@@ -671,7 +671,10 @@ bool HardwareEncoderChosen(IMFSinkWriter *writer, DWORD stream, std::wstring *wh
 }
 
 bool ConfigureWriter(IMFSinkWriter *writer, UINT32 w, UINT32 h, UINT32 fpsNum, UINT32 fpsDen, bool hardware,
-                     DWORD *stream, Failure *failure) {
+                     bool fullRange, DWORD *stream, Failure *failure) {
+    // Samples that span 0-255 are encoded as they are and marked so (H.264's video_full_range_flag),
+    // for the player to draw them as they are meant to look.
+    const UINT32 range = fullRange ? MFNominalRange_0_255 : MFNominalRange_16_235;
     const UINT32 bitrate = Bitrate(w, h, (double)fpsNum / fpsDen);
     ComPtr<IMFMediaType> h264;
     MFCreateMediaType(&h264);
@@ -683,6 +686,7 @@ bool ConfigureWriter(IMFSinkWriter *writer, UINT32 w, UINT32 h, UINT32 fpsNum, U
     MFSetAttributeSize(h264.Get(), MF_MT_FRAME_SIZE, w, h);
     MFSetAttributeRatio(h264.Get(), MF_MT_FRAME_RATE, fpsNum, fpsDen);
     MFSetAttributeRatio(h264.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    h264->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, range);
     HRESULT hr = writer->AddStream(h264.Get(), stream);
     if (FAILED(hr)) {
         *failure = Fail("transcode.error.encoder", L"adding the H.264 stream", hr);
@@ -697,6 +701,7 @@ bool ConfigureWriter(IMFSinkWriter *writer, UINT32 w, UINT32 h, UINT32 fpsNum, U
     MFSetAttributeSize(input.Get(), MF_MT_FRAME_SIZE, w, h);
     MFSetAttributeRatio(input.Get(), MF_MT_FRAME_RATE, fpsNum, fpsDen);
     MFSetAttributeRatio(input.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
+    input->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, range);
     // Settings the sink writer gives the encoder before its types are set. A graphics card's encoder
     // is told the rate and the key frames outright, so that no vendor's defaults decide them:
     // constant bitrate, which every one supports, an IDR picture every second, as Media
@@ -755,6 +760,9 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
     Frame frame;
     UINT32 fpsNum = 0, fpsDen = 1;
     if (!ConfigureVideo(reader.Get(), &frame, &fpsNum, &fpsDen, failure)) return false;
+    ComPtr<IMFMediaType> native;
+    const bool fullRange = SUCCEEDED(reader->GetNativeMediaType(kVideo, 0, &native)) &&
+                           MFGetAttributeUINT32(native.Get(), MF_MT_VIDEO_NOMINAL_RANGE, 0) == MFNominalRange_0_255;
     // A decoder may settle its output only with its first frame: HEVC's 3840 x 2176 turns out to
     // be 3840 x 2160 then, and a software decoder's 1080 lines come out as 1088 with the picture's
     // 1080 the visible part. The first read is made here, and the writer made for what arrives.
@@ -819,7 +827,8 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
         return false;
     };
     DWORD stream = 0;
-    if (!ConfigureWriter(writer.Get(), w, h, fpsNum, fpsDen, gpu != nullptr, &stream, failure)) return abandon(*failure);
+    if (!ConfigureWriter(writer.Get(), w, h, fpsNum, fpsDen, gpu != nullptr, fullRange, &stream, failure))
+        return abandon(*failure);
     if (gpu) {
         // Given a device manager the sink writer may still settle on the processor's encoder, when
         // the card's refuses the format (too large for it, say): the processor path, done slowly.

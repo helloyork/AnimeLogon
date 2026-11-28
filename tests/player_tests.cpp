@@ -1044,6 +1044,19 @@ TEST(PlayerKnowsAFullRangeVideo) {
     const transcode::Result r = transcode::Run(source, scratch + L"\\copied", L"Full", cancel, nullptr);
     CHECK(r.ok && r.copied);
     CHECK(rangeOf(scratch + L"\\copied\\video.mp4") == 1);
+    // Encoded again, on the processor and on the graphics card where there is one.
+    for (const transcode::Path path : {transcode::Path::Cpu, transcode::Path::Hardware}) {
+        if (path == transcode::Path::Hardware && transcode::HardwareEncoders().empty()) break;
+        const bool card = path == transcode::Path::Hardware;
+        transcode::Options options;
+        options.path = path;
+        const std::wstring out = scratch + (card ? L"\\card" : L"\\processor");
+        const transcode::Result e = transcode::Run(source, out, L"Full", cancel, nullptr, options);
+        CHECK(e.ok && !e.copied && e.hardware == card);
+        const int range = rangeOf(out + L"\\video.mp4");
+        if (range != 1) std::printf("  encoded on the %s: range %d\n", card ? "graphics card" : "processor", range);
+        CHECK(range == 1);
+    }
     animelogon::secure::RemoveTree(scratch);
 }
 
