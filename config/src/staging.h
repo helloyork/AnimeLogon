@@ -45,9 +45,11 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 
 // An .altheme, staged for --commit-package. The archive must pass package::Reader; its
 // theme.xml must parse; the wallpaper file it carries must be the one theme.xml names (or none
-// when theme.xml names a built-in wallpaper or none), and its component files exactly those
-// theme.xml names. Components are written normalised, the wallpaper goes through the same
-// normalisation as Media, and theme.xml is written afresh, named `name` (cut as Media cuts it)
+// when theme.xml names a built-in wallpaper or none), its component files exactly those theme.xml
+// names, and its music file the one theme.xml names, if any. Components are written normalised,
+// the wallpaper goes through the same normalisation as Media, the music is decoded into
+// dir\music\ as Sound does it (at most files::kMaxSoundSeconds), and theme.xml is written afresh,
+// named `name` (cut as Media cuts it)
 // when one is given (a Steam Workshop item's title), otherwise as the package names it.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
@@ -57,9 +59,10 @@ Result Component(const std::wstring &source, const std::wstring &dir);
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
 // `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with
-// its name. Refused when it holds no sound Windows can decode or lasts longer than `maxSeconds`.
-// `id` receives the id the library will keep it under (the SHA-256 of sound.wav), `seconds` how
-// long it plays. Needs COM on the calling thread.
-Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds);
+// its name (`shownAs`, or the file's own). Refused when it holds no sound Windows can decode or lasts
+// longer than `maxSeconds`. `id` receives the id the library will keep it under (the SHA-256 of
+// sound.wav), `seconds` how long it plays. Needs COM on the calling thread.
+Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds,
+             const std::wstring &shownAs = L"");
 
 }  // namespace staging

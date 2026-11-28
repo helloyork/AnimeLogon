@@ -340,6 +340,7 @@ struct Contents {
     std::map<std::string, std::string> xml;     // theme.xml and components/<name>.xml, by entry name
     std::map<std::string, fs::path> files;      // every entry, and where it is when it is a file on disk
     std::string wallpaper;                      // its entry name, if there is one
+    std::string music;                          // likewise
 };
 
 bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *problems) {
@@ -367,12 +368,16 @@ bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *
         package::Kind kind = package::Kind::Theme;
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             problems->push_back(FromUtf8(name) + L" is not part of a theme package (names are lowercase: theme.xml, "
-                                                 L"components/<name>.xml, wallpaper.<ext>, preview.png)");
+                                                 L"components/<name>.xml, wallpaper.<ext>, music.<ext>, preview.png)");
             continue;
         }
         if (kind == package::Kind::Wallpaper) {
             if (!c->wallpaper.empty()) problems->push_back(L"more than one wallpaper file");
             c->wallpaper = name;
+        }
+        if (kind == package::Kind::Music) {
+            if (!c->music.empty()) problems->push_back(L"more than one music file");
+            c->music = name;
         }
         if (kind == package::Kind::Theme || kind == package::Kind::Component) {
             std::string bytes;
@@ -399,6 +404,7 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
         }
         c->files[e.name] = fs::path();
         if (e.kind == package::Kind::Wallpaper) c->wallpaper = e.name;
+        if (e.kind == package::Kind::Music) c->music = e.name;
         if (e.kind == package::Kind::Theme || e.kind == package::Kind::Component) {
             std::vector<uint8_t> bytes;
             if (!reader.Read(e, package::kMaxXmlBytes, &bytes, &why)) problems->push_back(FromUtf8(e.name) + L": " + why);
@@ -431,6 +437,13 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
     if (!namesWallpaper && !c.wallpaper.empty())
         problems->push_back(FromUtf8(c.wallpaper) + L" is not used: theme.xml names the wallpaper \"" + t.wallpaper + L"\"");
     if (namesWallpaper) notes->push_back(t.wallpaper + L" is decoded only when AnimeLogon imports the package");
+    const bool namesMusic = theme::IsPackageMusicRef(t.music);
+    if (namesMusic && c.music.empty()) problems->push_back(L"theme.xml names " + t.music + L", which is missing");
+    if (namesMusic && !c.music.empty() && FromUtf8(c.music) != t.music)
+        problems->push_back(L"the music is " + FromUtf8(c.music) + L" but theme.xml names " + t.music);
+    if (!namesMusic && !c.music.empty())
+        problems->push_back(FromUtf8(c.music) + L" is not used: theme.xml names the music \"" + t.music + L"\"");
+    if (namesMusic) notes->push_back(t.music + L" is decoded only when AnimeLogon imports the package (at most 20 minutes)");
 
     std::vector<std::wstring> named;
     for (const std::wstring &file : theme::PackageFiles(t))

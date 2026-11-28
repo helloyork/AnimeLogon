@@ -84,6 +84,12 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
     plan.componentDisplays = first.theme.componentDisplays;
     plan.wake = first.theme.wake;
     plan.wakeSeconds = first.theme.wakeSeconds;
+    const animelogon::music::Music &music = first.theme.music;
+    if (music.Plays()) {
+        plan.music.path = music.path;
+        plan.music.volume = music.volume;
+        plan.music.soundTrack = music.source == animelogon::music::Source::Video;
+    }
     const bool span = settings.monitorMode == animelogon::MonitorMode::Span;
     const RECT bounds = animelogon::VirtualBounds(monitors);
     // Spanning, every display's part of the wall is blurred by the primary display's height.

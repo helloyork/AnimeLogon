@@ -22,6 +22,9 @@ public:
         std::wstring why;
         return secure::IsTrusted(path, &why);
     }
+    bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return files::LoadSound(id, file, why);
+    }
 };
 
 void Report(std::vector<std::wstring> *problems, const std::wstring &what) {
@@ -68,6 +71,11 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         }
         if (loaded) r.wallpaper = std::move(wallpaper);
     }
+    std::vector<std::wstring> musicProblems;
+    r.music = music::Resolve(own, &overrides, r.wallpaper ? &*r.wallpaper : nullptr,
+                             [&](const std::wstring &file, files::File *f) { return store.LoadSound(file, f, nullptr); },
+                             &musicProblems);
+    for (const std::wstring &p : musicProblems) Report(problems, L"theme " + id + L": " + p);
     if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Scene && !r.wallpaper->sceneLegacy) {
         std::vector<uint8_t> bytes; scenegraph::Document doc;
         if (secure::ReadFileBytes(r.wallpaper->scenePath,&bytes,scenegraph::kMaxTextBytes) &&

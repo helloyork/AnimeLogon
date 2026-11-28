@@ -117,6 +117,15 @@ public:
         if (BuiltInComponent(id, out)) return true;
         return skin::Parse(ReadText(store::In(t_, ComponentFilePath(id)), 64 * 1024), out, why);
     }
+    bool LoadSound(const std::wstring &id, animelogon::files::File *out, std::wstring *why) const override {
+        using namespace animelogon;
+        if (!files::IsFileId(id) || GetFileAttributesW(store::In(t_, files::SoundPath(id)).c_str()) == INVALID_FILE_ATTRIBUTES)
+            return why && (*why = L"not in the library", false);
+        if (!files::Parse(ReadText(store::In(t_, files::InfoPath(id)), files::kMaxInfoBytes), out, why)) return false;
+        out->id = id;
+        out->path = store::In(t_, files::SoundPath(id));
+        return true;
+    }
 
 private:
     const store::Target &t_;

@@ -441,6 +441,71 @@ TEST(ExportLeavesASilentVideoAsItIs) {
     secure::RemoveTree(scratch);
 }
 
+// A theme's own music goes out as music.m4a, AAC, the same every time, and comes back from it as
+// sound as long as it was, kept in the library again.
+TEST(ExportCarriesTheThemesMusic) {
+    if (!MediaFoundationHere()) return Skipped();
+    const Media media;
+    const std::wstring scratch = ScratchDir();
+    scratch::PlainTarget t(scratch + L"\\data");
+    // Three seconds of a sweep, installed as the music of a theme from a package.
+    std::vector<uint8_t> pcm(kRate * 4 * 3);
+    for (size_t i = 0; i < pcm.size() / 4; ++i) {
+        const int16_t s = Sweep(i);
+        memcpy(&pcm[i * 4], &s, 2);
+        memcpy(&pcm[i * 4 + 2], &s, 2);
+    }
+    const std::vector<uint8_t> wav = CanonicalWav(pcm.data(), pcm.size());
+    const std::wstring staged = ImportDir(scratch);
+    theme::Theme th;
+    th.name = L"Rain";
+    th.music = L"music.wav";
+    th.musicVolume = 0.6f;
+    const std::string xml = theme::Normalize(th);
+    files::File f;
+    f.name = L"Rain";
+    f.seconds = 3;
+    const std::string ini = files::Serialize(f);
+    CHECK(WriteAll(staged + L"\\theme.xml", std::vector<uint8_t>(xml.begin(), xml.end())));
+    CHECK(!NewDir(staged + L"\\music").empty() && WriteAll(staged + L"\\music\\sound.wav", wav) &&
+          WriteAll(staged + L"\\music\\file.ini", std::vector<uint8_t>(ini.begin(), ini.end())));
+    store::PackageResult r;
+    CHECK(store::CommitPackage(t, staged, &r) == commit::kOk && files::IsFileId(r.musicId));
+
+    const scratch::ScratchStore disk(t);
+    std::vector<package::Item> items, twice;
+    std::wstring error;
+    CHECK(exporter::Build(r.themeId, Settings{}, disk, NewDir(scratch + L"\\work1"), &items, &error));
+    CHECK(exporter::Build(r.themeId, Settings{}, disk, NewDir(scratch + L"\\work2"), &twice, &error));
+    std::vector<uint8_t> zip, again;
+    CHECK(package::WriteToMemory(items, &zip, nullptr) && package::WriteToMemory(twice, &again, nullptr) && zip == again);
+    package::Reader reader;
+    CHECK(reader.OpenBytes(zip, nullptr) && reader.Music() && reader.Music()->name == "music.m4a");
+    std::vector<uint8_t> text;
+    theme::Theme packed;
+    CHECK(reader.Read(reader.Theme(), package::kMaxXmlBytes, &text, nullptr) &&
+          theme::Parse(std::string_view((const char *)text.data(), text.size()), theme::Form::Package, &packed, nullptr));
+    CHECK(packed.music == L"music.m4a" && std::abs(packed.musicVolume - 0.6f) < 1e-6);
+    const std::wstring m4a = scratch + L"\\music.m4a";
+    CHECK(reader.Extract(*reader.Music(), m4a, nullptr));
+    const std::vector<Track> tracks = Tracks(m4a);
+    CHECK(tracks.size() == 1 && tracks[0].major == MFMediaType_Audio && tracks[0].subtype == MFAudioFormat_AAC && tracks[0].readToEnd);
+
+    // Imported again: decoded into the library's form, about as long as before (the encoder's
+    // priming and the last access unit's padding come on top), and kept as a library file.
+    const std::wstring file = scratch + L"\\shared.altheme";
+    CHECK(WriteAll(file, zip));
+    const std::wstring back = ImportDir(scratch);
+    std::atomic<bool> cancel{false};
+    CHECK(staging::Package(file, back, cancel, nullptr).ok);
+    CHECK(!Exists(back + L"\\music.m4a"));
+    const size_t before = pcm.size() / 4, after = Left(back + L"\\music\\sound.wav").size();
+    CHECK(after + 1024 >= before && after <= before + 4096);
+    store::PackageResult second;
+    CHECK(store::CommitPackage(t, back, &second) == commit::kOk && files::IsFileId(second.musicId));
+    secure::RemoveTree(scratch);
+}
+
 TEST(RemuxRefusesWhatTheTranscoderDidNotWrite) {
     const std::wstring scratch = ScratchDir();
     const std::wstring out = scratch + L"\\out.mp4";

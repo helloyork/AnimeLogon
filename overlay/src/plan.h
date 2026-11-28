@@ -84,8 +84,18 @@ struct Display {
     bool showComponents = false;
 };
 
+// The background music (animelogon/music.h): only one plays, the primary display's theme's.
+struct Music {
+    std::wstring path;     // the WAV; empty for none
+    float volume = 1.0f;   // the theme's own volume for it, 0..1
+    // Whether it is the primary display's wallpaper's sound track, which plays in step with the
+    // video; otherwise a music file, which keeps its own time.
+    bool soundTrack = false;
+};
+
 struct Plan {
     std::vector<Display> displays;  // in EnumerateMonitors' order, the primary display first
+    Music music;
     animelogon::ComponentDisplays componentDisplays = animelogon::ComponentDisplays::Auto;
     // How every display gives way when woken: as the primary display's theme says, since a wake
     // anywhere takes all of them away together.

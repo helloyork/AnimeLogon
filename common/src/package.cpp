@@ -147,6 +147,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Scene: return scenegraph::kMaxTextBytes;
     case Kind::Preview: return kMaxPreviewBytes;
     case Kind::Wallpaper: return extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::Music: return kMaxMusicBytes;
     case Kind::Asset:
         if (extension == "hlsl") return scenegraph::kMaxShaderBytes;
         if (extension == "json") return scenegraph::kMaxLottieBytes;
@@ -163,6 +164,7 @@ int Rank(Kind kind) {
     case Kind::Wallpaper: return 1;
     case Kind::Component: return 2;
     case Kind::Preview: return 3;
+    case Kind::Music: return 4;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
     }
@@ -190,19 +192,21 @@ bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind 
 }
 
 bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why) {
-    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0;
+    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0;
     for (Kind k : kinds) {
         themes += k == Kind::Theme;
         wallpapers += k == Kind::Wallpaper;
         components += k == Kind::Component;
         scenes += k == Kind::Scene;
         assets += k == Kind::Asset;
+        music += k == Kind::Music;
     }
     if (scenes == 1 && themes == 0 && components == 0) return true;
     if (kinds.size() > kMaxEntries) { *why = Format(L"has %zu entries, more than %zu",kinds.size(),kMaxEntries); return false; }
     if (scenes || assets) *why = L"scene assets require a standalone scene.xml archive";
     else if (themes != 1) *why = L"has no theme.xml";
     else if (wallpapers > 1) *why = L"has more than one wallpaper";
+    else if (music > 1) *why = L"has more than one music file";
     else if (components > kMaxComponents) *why = Format(L"has %zu components, more than %zu", components, kMaxComponents);
     else return true;
     return false;
@@ -471,6 +475,7 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (theme::IsPackageWallpaperRef(wide)) k = Kind::Wallpaper;
     else if (wide == L"preview.png") k = Kind::Preview;
     else if (theme::IsPackageComponentRef(wide)) k = Kind::Component;
+    else if (theme::IsPackageMusicRef(wide)) k = Kind::Music;
     else if (scenegraph::IsPackagePath(wide) && IsSceneFile(ExtensionOf(name))) k = Kind::Asset;
     else return false;
     if (kind) *kind = k;
@@ -816,6 +821,12 @@ const Entry &Reader::Theme() const {
 const Entry *Reader::Wallpaper() const {
     for (const Entry &e : entries_)
         if (e.kind == Kind::Wallpaper) return &e;
+    return nullptr;
+}
+
+const Entry *Reader::Music() const {
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Music) return &e;
     return nullptr;
 }
 

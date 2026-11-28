@@ -8,6 +8,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/image.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
@@ -128,7 +129,29 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         wallpaper.name = ToUtf8(wallpaperFile);
     }
 
-    if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why))
+    // The music, when it is a file of the library: the person's own, or the one the theme came with.
+    std::wstring musicFile;
+    package::Item music;
+    if (t.music != kMusicVideo && t.music != kMusicNone) {
+        files::File f;
+        if (!store.LoadSound(t.music, &f, &why)) {
+            // A file no longer there is not played either (music.h): the theme goes without it.
+            ALOG(L"export: theme %s: music %s: %s -- left out", themeId.c_str(), t.music.c_str(), why.c_str());
+            t.music = kMusicVideo;
+        } else {
+            musicFile = L"music.m4a";
+            music.name = "music.m4a";
+            music.file = workDir + L"\\music.m4a";
+            switch (remux::SoundOnly(f.path, music.file, &why)) {
+            case remux::Status::Ok: break;
+            case remux::Status::NoMediaFoundation:
+                return Fail(error, animelogon::i18n::Tr("export.error.aac"), L"music " + t.music + L": " + why);
+            default: return Fail(error, animelogon::i18n::Tr("export.error.audio"), L"music " + t.music + L": " + why);
+            }
+        }
+    }
+
+    if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why, musicFile))
         return Fail(error, animelogon::i18n::Tr("export.error.failed"), L"theme " + themeId + L": " + why);
     // With the overrides baked in the theme may have grown past what a theme.xml may hold.
     const std::string text = theme::Normalize(t);
@@ -139,6 +162,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     items->push_back({"theme.xml", L"", Bytes(text)});
     if (!wallpaper.name.empty()) items->push_back(std::move(wallpaper));
     for (package::Item &c : components) items->push_back(std::move(c));
+    if (!music.name.empty()) items->push_back(std::move(music));
     return true;
 }
 

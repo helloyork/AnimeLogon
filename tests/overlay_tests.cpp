@@ -461,6 +461,36 @@ TEST(ComposePlacesAnImageAsTheShaderDoes) {
     CHECK(half.size() == 2 * 2 * 3 && half[2] > half[0] && half[3] > half[5]);
 }
 
+// One background music plays: the primary display's theme's, its wallpaper's sound track unless the
+// theme or the user says otherwise.
+TEST(PlanPlaysThePrimaryDisplaysMusic) {
+    FakeStore store = Store();
+    const std::wstring withSound = L"dddddddddddddddd";
+    store.themes[withSound] = "<theme format=\"1\" name=\"D\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/></theme>";
+    Settings s;
+    s.theme = withSound;
+    plan::Plan p = plan::Build(s, Monitors(), store);
+    CHECK(p.music.soundTrack && p.music.path == store.wallpapers[kVideoX].audioPath && p.music.volume == 1.0f);
+    s.themeOverrides[withSound].musicVolume = 0.25f;
+    CHECK(plan::Build(s, Monitors(), store).music.volume == 0.25f);
+    s.themeOverrides[withSound].music = L"none";
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.themeOverrides.clear();
+    // A wallpaper without sound, or a file the library does not have, gives none.
+    s.theme = kThemeV;
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.themeOverrides[kThemeV].music = std::wstring(64, L'a');
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.themeOverrides.clear();
+    // Per monitor, only the primary display's theme counts.
+    s.monitorMode = MonitorMode::PerMonitor;
+    s.screens[L"00000000000000bb"] = withSound;
+    CHECK(plan::Build(s, Monitors(), store).music.path.empty());
+    s.theme = withSound;
+    s.screens[L"00000000000000bb"] = kThemeV;
+    CHECK(plan::Build(s, Monitors(), store).music.soundTrack);
+}
+
 // A theme's brightness reaches the display it is on, from theme.xml or from settings.ini.
 TEST(PlanCarriesTheThemesBrightness) {
     FakeStore store = Store();

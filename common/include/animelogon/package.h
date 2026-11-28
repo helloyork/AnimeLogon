@@ -13,6 +13,8 @@
 //                                   kMaxPictureBytes, a video up to the archive's limit.
 //                                   Whether theme.xml and the entries agree is the
 //                                   importer's check, not the reader's.
+//   music.wav, music.mp3,           at most one of the four, the one theme.xml's <music> names;
+//   music.m4a, music.flac           at most kMaxMusicBytes
 //   components/<name>.xml           0 to kMaxComponents, <name> matching
 //                                   [a-z0-9][a-z0-9_-]{0,31}; each at most kMaxXmlBytes
 //   (The wallpaper and component names are checked by theme::IsPackageWallpaperRef and
@@ -57,8 +59,10 @@ constexpr size_t kMaxComponents = 8;
 constexpr uint32_t kMaxXmlBytes = 64 * 1024;
 constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
+// A theme's music: room for the longest the library keeps (files.h), 20 minutes, as a WAV at 48 kHz.
+constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
 
-enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset };
+enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music };
 
 // Is `name` one the format allows? `kind` (optional) receives what it is.
 bool Classify(std::string_view name, Kind *kind);
@@ -103,6 +107,7 @@ public:
     // archive carries none.
     const Entry &Theme() const;
     const Entry *Wallpaper() const;
+    const Entry *Music() const;  // the music file, or nullptr when the archive carries none
 
     // Reads an entry into memory, refusing one larger than `limit`, and checks its CRC
     // again.

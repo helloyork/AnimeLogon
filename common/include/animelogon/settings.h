@@ -157,20 +157,33 @@ struct AudioSource {
 
 // The audio system: one switch, one device and one volume for every sound AnimeLogon plays, and each
 // source's own switch and volume under them. What reaches the speakers is volume x the source's
-// volume x anything the source itself says (a scene greeting's own volume), and then Windows' own
-// volumes; Windows muting the device silences all of it.
+// volume x the theme's own volume for it, and then Windows' own volumes; Windows muting the device
+// silences all of it.
 struct AudioSettings {
     bool enabled = false;
     std::wstring device;  // empty: follow the signed-in user's default device
     int volume = 80;      // 0..100
-    AudioSource videoTrack;
+    // `video_audio`, `video_audio_volume`: the background music the logon screen plays (music.h) --
+    // the theme's own music, the user's in its place, or its wallpaper's sound track. The keys keep
+    // the names they had when a video's sound track was the only music there was.
+    AudioSource music;
     // `greeting_audio`, `greeting_audio_volume`: the themes' greetings, played once the person reaches
     // their desktop (greeting.h) by their own session's agent, not by the logon screen.
     AudioSource greeting;
-    // `video_audio_yield`: the video's sound track is silent while another program makes sound on
-    // the same device, and comes back once it has been quiet for a while.
-    bool videoYields = true;
+    // `video_audio_yield`: the background music is silent while another program makes sound on the
+    // same device, and comes back once it has been quiet for a while.
+    bool musicYields = true;
 };
+// How loud a theme's background music plays before Windows' own volumes, 0..1: AnimeLogon's volume x
+// the music's x the theme's own music volume (0..1). 0 when the audio system or the music is off.
+float MusicGain(const AudioSettings &audio, double themeVolume);
+
+// What a theme's background music is (theme.h <music>, settings.ini theme.<id>.music): its
+// wallpaper's sound track, none at all, or a sound file of the library (64 lowercase hex digits,
+// files.h).
+constexpr const wchar_t *kMusicVideo = L"video";
+constexpr const wchar_t *kMusicNone = L"none";
+bool IsMusicRef(std::wstring_view ref);
 // How loud a theme's greeting plays before Windows' own volumes, 0..1: AnimeLogon's volume x the
 // greetings' x the theme's own greeting volume (0..1). 0 when the audio system or greetings are off.
 float GreetingGain(const AudioSettings &audio, double themeVolume);
@@ -190,7 +203,8 @@ struct InstanceOverrides {
 };
 
 // What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .wake /
-// .wake-duration / .brightness / .blur / .greeting / .greeting-volume / .greeting-sounds / .<instance>.*.
+// .wake-duration / .brightness / .blur / .greeting / .greeting-volume / .greeting-sounds / .music /
+// .music-volume / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
     std::optional<Scaling> fit;
@@ -202,6 +216,9 @@ struct ThemeOverrides {
     std::optional<bool> greeting;                       // theme.<theme id>.greeting: on or off
     std::optional<float> greetingVolume;                // theme.<theme id>.greeting-volume, 0..1
     std::optional<std::vector<std::wstring>> greetingSounds;  // theme.<theme id>.greeting-sounds, comma-separated
+    // The theme's background music (music.h), in place of the theme's own:
+    std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or a library file id
+    std::optional<float> musicVolume;   // theme.<theme id>.music-volume, 0..1
     skin::Values wallpaperValues;  // scene settings and pN layer adjustments
     std::map<std::wstring, InstanceOverrides> instances;  // by instance id
 };
@@ -286,6 +303,8 @@ bool ParseWakeSeconds(std::wstring_view text, float *out);
 bool ParseBrightness(std::wstring_view text, float *out);
 // A wallpaper's blur, from 0 to kBlurMax.
 bool ParseBlur(std::wstring_view text, float *out);
+// A volume a theme gives its music or greeting, 0 to 1.
+bool ParseThemeVolume(std::wstring_view text, float *out);
 // Scales the colour of `count` pixels `stride` bytes apart (3 for B G R, 4 for B G R A, whose
 // fourth byte is left alone) by `brightness`, rounding to nearest: as the logon screen's shader
 // draws a wallpaper of that brightness. Nothing happens at 1.

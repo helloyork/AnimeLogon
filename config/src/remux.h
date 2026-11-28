@@ -36,4 +36,10 @@ enum class Status {
 Status WithSound(const std::wstring &videoMp4, const std::wstring &audioWav, const std::wstring &outMp4,
                  std::wstring *why);
 
+// A sound alone, as an M4A that holds only the AAC-LC track encoded from `audioWav` (the form the
+// transcoder and the library keep sound in): ftyp, one mdat with the sound as one chunk, then moov.
+// For a theme's music file (the music.m4a of an .altheme). Like WithSound, every time in it is 0 and
+// the same WAV gives the same bytes on the same Windows.
+Status SoundOnly(const std::wstring &audioWav, const std::wstring &outM4a, std::wstring *why);
+
 }  // namespace remux

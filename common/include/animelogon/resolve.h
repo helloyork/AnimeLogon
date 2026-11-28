@@ -23,6 +23,8 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/files.h"
+#include "animelogon/music.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
@@ -46,6 +48,8 @@ struct ResolvedTheme {
     float brightness = kBrightness;  // how bright the wallpaper is drawn
     float blur = 0.0f;               // how much it is blurred, a percentage of the display's height
     skin::Values wallpaperValues;
+    // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
+    music::Music music;
     std::vector<ResolvedComponent> components;  // the visible instances, in the theme's order
     // The displays the components are drawn on. Which display Auto means is the overlay's to find.
     ComponentDisplays componentDisplays = ComponentDisplays::Auto;
@@ -63,6 +67,11 @@ public:
     // administrators-only.
     virtual bool HasPicture(const std::wstring &path) const {
         (void)path;
+        return false;
+    }
+    // A sound file of the library (files.h LoadSound).
+    virtual bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const {
+        (void)id, (void)file, (void)why;
         return false;
     }
 };

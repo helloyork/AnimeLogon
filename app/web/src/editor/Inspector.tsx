@@ -23,11 +23,11 @@ import {
   Warning16Regular,
 } from '@fluentui/react-icons';
 import { ARRIVE, calm } from '../motion';
-import { greetingUrl, send, wallpaperUrl } from '../native';
+import { greetingUrl, musicUrl, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, select, setState, showSoundSettings, useStore } from '../store';
-import type { Greeting, Instance, Part, SceneControls, Setting } from '../types';
+import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, type View } from './fields';
@@ -256,10 +256,85 @@ function GreetingView({ g }: { g: Greeting }) {
   );
 }
 
+// The one sound the lock screen loops while it shows this theme: the user's own audio, the theme's own
+// music, or its wallpaper's audio, and how loud.
+function MusicView({ m }: { m: Music }) {
+  const s = useStore();
+  const a = s.lib!.settings.audio;
+  const [playing, setPlaying] = useState(false);
+  const player = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => player.current?.pause(), []);
+  const url = m.source === 'none' ? '' : musicUrl(s.open!.id, m.source === 'file' ? m.file : 'video:' + m.video);
+  // What it plays changed: what was playing stops.
+  useEffect(() => {
+    player.current?.pause();
+    player.current = null;
+    setPlaying(false);
+  }, [url]);
+  useEffect(() => {
+    if (player.current) player.current.volume = Math.min(1, Math.max(0, m.volume));
+  }, [m.volume]);
+  const listen = () => {
+    if (playing) {
+      player.current?.pause();
+      setPlaying(false);
+      return;
+    }
+    const el = new Audio(url);
+    el.loop = true;
+    el.volume = Math.min(1, Math.max(0, m.volume));
+    void el.play().catch(() => setPlaying(false));
+    player.current = el;
+    setPlaying(true);
+  };
+  const ownFile = m.own !== 'video' && m.own !== 'none' && m.ownLabel !== '';
+  const options = [
+    ...(ownFile ? [{ value: m.own, label: tr('inspector.music.own') }] : []),
+    ...(m.videoHasSound ? [{ value: 'video', label: tr('inspector.music.video') }] : []),
+    ...(m.source === 'file' && m.file !== m.own ? [{ value: m.file, label: m.label }] : []),
+    { value: 'none', label: tr('inspector.music.none') },
+  ];
+  const value = m.source === 'file' ? m.file : m.source;
+  const name = m.source === 'file' ? (m.file === m.own ? tr('inspector.music.own') : m.label) : tr('inspector.music.video');
+  const off = m.source === 'none' ? null : !a.enabled ? 'sound' : !a.video ? 'video-sound' : null;
+  return (
+    <>
+      {off && <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.music' : 'notice.sound_off.music_source')} />}
+      <div className="props">
+        <ChoiceField id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} value={value}
+          modified={m.modified} options={options} write={v => edit('music', { ref: v })} onReset={() => edit('music', { ref: m.own })} />
+        {m.source !== 'none' && (
+          <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
+            modified={m.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
+            write={(v, gesture) => edit('musicVolume', { value: v, ...(gesture ? { gesture } : {}) })}
+            onReset={() => edit('musicVolume', { value: m.ownVolume })} />
+        )}
+      </div>
+      {m.source !== 'none' ? (
+        <div className="list">
+          <div className="item sound">
+            <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
+              icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
+            <span className="tx">
+              <span className="ellipsis">{name}</span>
+              {m.source === 'file' && <small className="ellipsis">{seconds(m.seconds)}</small>}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <p className="inote">{tr('inspector.music.empty')}</p>
+      )}
+      <div className="adds">
+        <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} onClick={() => send('musicImport')}>{tr('inspector.music.choose')}</Button>
+        {(m.modified || m.volumeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
+      </div>
+    </>
+  );
+}
+
 function Overview() {
   const s = useStore();
-  const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'greeting']);
-  const audio = s.lib!.settings.audio;
+  const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'music', 'greeting']);
   const t = s.open!, wp = t.wallpaper, scene = wp.scene;
   const full = t.room <= 0;
   const others = s.lib!.themes.some(x => x.id !== t.id);
@@ -270,10 +345,6 @@ function Overview() {
         <div className="top"><h2 className="ititle ellipsis">{t.name}</h2></div>
       </div>
       <Section value="wallpaper" title={tr('inspector.wallpaper')} sections={sections}>
-        {wp.audio && (!audio.enabled || !audio.video) && (
-          <SoundOff what={!audio.enabled ? 'sound' : 'video-sound'}
-            text={tr(!audio.enabled ? 'notice.sound_off.wallpaper' : 'notice.sound_off.video')} />
-        )}
         <div className="wp">
           <img className="pic" src={wallpaperUrl(wp.ref)} alt="" draggable={false} />
           <div className="tx">
@@ -357,6 +428,9 @@ function Overview() {
               onReset={() => edit('wakeSeconds', { value: t.ownWakeSeconds })} />
           )}
         </div>
+      </Section>
+      <Section value="music" title={tr('inspector.music')} sections={sections}>
+        <MusicView m={t.music} />
       </Section>
       <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
         <GreetingView g={t.greeting} />

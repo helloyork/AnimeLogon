@@ -10,6 +10,7 @@ add_library(animelogon_common STATIC
     src/draw.cpp
     src/files.cpp
     src/greeting.cpp
+    src/music.cpp
     src/i18n.cpp
     src/image.cpp
     src/instance.cpp

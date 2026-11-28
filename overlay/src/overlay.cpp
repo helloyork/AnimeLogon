@@ -610,6 +610,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     }
     for (const std::wstring &p : plan.problems) ALOG(L"theme: %s", p.c_str());
     for (const plan::Display &d : plan.displays) ALOG(L"theme: %s", plan::Describe(d).c_str());
+    if (plan.music.path.empty()) ALOG(L"theme: no background music");
+    else
+        ALOG(L"theme: background music %s at %g", plan.music.soundTrack ? L"the wallpaper's sound track" : plan.music.path.c_str(),
+             plan.music.volume);
 
     // One window per display. `shown[i]` is what targets[i] came from.
     std::vector<Presenter::Target> targets;
@@ -908,11 +912,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     LiveEnd end = LiveEnd::Leave;
     Beat();
 
-    // The audio configuration is global (the audio system's own); the only source a theme has
-    // is its wallpaper's sound track, when the wallpaper is a video with one.
+    // The audio configuration is global (the audio system's own); what plays is the primary
+    // display's theme's background music (plan.h Music): its wallpaper's sound track, in step with
+    // the video, or a music file in its own time.
     AudioSystem audio;
     audio.Open(settings.audio);
-    std::wstring track;  // the wallpaper whose sound track plays, if any
+    std::wstring track;  // the wallpaper whose sound track plays as the music, if any
 
     // A spectrum listens to the output device while the screen is up, and is drawn every frame
     // while its bands move (animelogon/audiocapture.h). It listens to the signed-in person's output.
@@ -932,12 +937,17 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     if (!opt.windowed && !done) {
         AudioSystem::RememberConsoleDefault();
         const plan::Wallpaper &first = targets.front().wallpaper;
-        if ((first.source == plan::Source::Video || (first.source == plan::Source::Scene && !scenes.Static(first.id))) && !first.audioPath.empty()) {
-            // Looped at the video's own length, so that sound and picture stay together.
-            const auto player = players.find(first.id);
-            const double loop = player != players.end() ? player->second->durationSeconds() : 0.0;
-            audio.PlayVideoTrack(first.audioPath, 0.0, kFadeSeconds, loop);
-            track = first.id;
+        if (plan.music.soundTrack) {
+            if ((first.source == plan::Source::Video || (first.source == plan::Source::Scene && !scenes.Static(first.id))) &&
+                !first.audioPath.empty()) {
+                // Looped at the video's own length, so that sound and picture stay together.
+                const auto player = players.find(first.id);
+                const double loop = player != players.end() ? player->second->durationSeconds() : 0.0;
+                audio.PlayVideoTrack(first.audioPath, 0.0, kFadeSeconds, loop, plan.music.volume);
+                track = first.id;
+            }
+        } else if (!plan.music.path.empty()) {
+            audio.PlayMusic(plan.music.path, kFadeSeconds, plan.music.volume);
         }
     }
 

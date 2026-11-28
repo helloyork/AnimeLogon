@@ -292,6 +292,12 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
             return Error(animelogon::i18n::Tr("package.error.unused_component", {{L"name", FromUtf8(e.name)}}));
     for (const std::wstring &file : named)
         if (!reader.Find(ToUtf8(file))) return Error(animelogon::i18n::Tr("package.error.no_component", {{L"name", file}}));
+    const package::Entry *music = reader.Music();
+    const bool namesMusic = theme::IsPackageMusicRef(t.music);
+    if (namesMusic && !music) return Error(animelogon::i18n::Tr("package.error.no_music", {{L"name", t.music}}));
+    if (namesMusic && FromUtf8(music->name) != t.music)
+        return Error(animelogon::i18n::Tr("package.error.music_mismatch", {{L"name", FromUtf8(music->name)}, {L"named", t.music}}));
+    if (!namesMusic && music) return Error(animelogon::i18n::Tr("package.error.unused_music", {{L"name", FromUtf8(music->name)}}));
 
     // Components, normalised.
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
@@ -343,6 +349,20 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
         if (!r.ok) return r;
     }
 
+    // The music, as a sound file chosen for the library is: decoded into the library's form in
+    // dir\music\, for the elevated side to keep in files\ (files.h). The packed file is taken out of
+    // the archive to be decoded, then removed, so that the staging holds only what is committed.
+    if (namesMusic) {
+        const std::wstring packed = dir + L"\\" + t.music, musicDir = dir + L"\\music";
+        if (!paths::CreateDirectories(musicDir) || !reader.Extract(*music, packed, &why)) {
+            ALOG(L"import: %s %s %s", source.c_str(), t.music.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        const Result r = Sound(packed, musicDir, files::kMaxSoundSeconds, nullptr, nullptr, t.name);
+        DeleteFileW(packed.c_str());
+        if (!r.ok) return r;
+    }
+
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
     Result r;
@@ -365,8 +385,9 @@ Result Component(const std::wstring &source, const std::wstring &dir) {
     return r;
 }
 
-Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds) {
-    std::wstring name = FileName(source);
+Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds,
+             const std::wstring &shownAs) {
+    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
     // Shown as text: no folder, no control characters, a sensible length.
     name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
     if (name.size() > 128) name.resize(128);

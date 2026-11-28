@@ -1070,6 +1070,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     }
 
     std::vector<uint8_t> body;
+    std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
     std::wstring type;
     std::wstring sceneBounds;
     std::wstring partBox;  // X-Part-Box: where a lone panel is, in fractions of the picture
@@ -1172,6 +1173,16 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     if (s.ref == ref) wav = s.path;
             std::wstring why;
             if (!wav.empty() && secure::IsTrusted(wav, &why)) secure::ReadFileBytes(wav, &body, 64ull * 1024 * 1024);
+        }
+        type = L"audio/wav";
+    } else if (path.rfind(L"music/", 0) == 0 && EndsWith(path, L".wav")) {
+        // A theme's background music as it plays now, for the page to listen to: music/<theme>.wav. It
+        // may last minutes, so it goes out as it is read.
+        const std::wstring id = path.substr(6, path.size() - 10);
+        if (library_.Entry(id)) {
+            const music::Music m = library_.Music(id);
+            std::wstring why;
+            if (m.source != music::Source::None && secure::IsTrusted(m.path, &why)) streamed = m.path;
         }
         type = L"audio/wav";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
@@ -1314,6 +1325,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         (sceneBounds.empty() ? L"" : L"\r\nX-Scene-Bounds: "+sceneBounds) +
         (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox);
     if (!body.empty()) stream.Attach(SHCreateMemStream(body.data(), (UINT)body.size()));
+    else if (!streamed.empty())
+        SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);
     if (stream) env_->CreateWebResourceResponse(stream.Get(), 200, L"OK", headers.c_str(), &response);
     else env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
     if (response) args->put_Response(response.Get());
@@ -1431,7 +1444,15 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"greetingReset") {
         Edited(library_.ResetGreeting(), false, seq);
     } else if (op == L"greetingImport") {
-        ImportGreetingSound();
+        ImportSound(false);
+    } else if (op == L"music") {
+        Edited(library_.SetMusic(m[L"ref"].Str()), false, seq);
+    } else if (op == L"musicVolume") {
+        Edited(library_.SetMusicVolume((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"musicReset") {
+        Edited(library_.ResetMusic(), false, seq);
+    } else if (op == L"musicImport") {
+        ImportSound(true);
     } else if (op == L"reset") {
         Edited(library_.Reset(), false, seq);
     } else if (op == L"undo") {
@@ -1885,7 +1906,7 @@ void Host::ImportComponent(bool add) {
     SendState();
 }
 
-void Host::ImportGreetingSound() {
+void Host::ImportSound(bool music) {
     if (RefuseWhileBusy() || library_.open().empty()) return;
     const std::wstring path =
         PickFile(hwnd_,
@@ -1900,7 +1921,12 @@ void Host::ImportGreetingSound() {
     }
     std::wstring id;
     double seconds = 0;
-    const staging::Result r = staging::Sound(path, dir, scenegraph::kMaxSoundSeconds, &id, &seconds);
+    // A greeting is a short sound; music may last as long as the library keeps any (files.h). Decoding
+    // minutes of it takes a moment, during which the window waits.
+    const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    const staging::Result r =
+        staging::Sound(path, dir, music ? files::kMaxSoundSeconds : scenegraph::kMaxSoundSeconds, &id, &seconds);
+    SetCursor(was);
     if (!r.ok) {
         secure::RemoveTree(dir);
         Problem(r.error);
@@ -1911,6 +1937,11 @@ void Host::ImportGreetingSound() {
     const int code = library_.stores().LoadFile(id, &known) ? commit::kOk
                                                            : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" audio");
     secure::RemoveTree(dir);
+    if (code == commit::kOk && music) {
+        Toast(i18n::Tr("msg.music_set", {{L"name", r.name}}));
+        Edited(library_.SetMusic(id), false, 0);
+        return;
+    }
     if (code == commit::kOk) {
         Toast(i18n::Tr("msg.greeting_added", {{L"name", r.name}}));
         Edited(library_.AddGreetingSound(id), false, 0);

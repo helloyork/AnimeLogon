@@ -1,9 +1,10 @@
 // Themes: what one display looks like -- one wallpaper and up to 8 components placed over it.
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
-//   <theme format="1" name="Seaside" author="Nomen">
+//   <theme format="2" name="Seaside" author="Nomen">
 //     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" brightness="0.7" blur="1.5"/>
 //     <wake style="slide" duration="0.8"/>
+//     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6"/>
 //     <component id="clock" ref="clock">
 //       <set key="p1.anchor" value="bottom-left"/>
 //       <set key="p1.l1.t1.weight" value="600"/>
@@ -17,21 +18,29 @@
 // - <wake style? duration?>, at most once: how the logon screen gives way to the sign-in screen
 //   when woken (settings.h WakeStyle: fade, zoom, slide or cut) and over how many seconds
 //   (0.1 to 2). Without it, a fade over 0.5 s.
+// - <music ref volume?>, at most once: the background music the logon screen plays while it shows
+//   the theme (music.h). `ref` is "video", the wallpaper's own sound track; "none", silence; or a
+//   sound file -- installed, a library file id (files.h); in a package, music.wav, .mp3, .m4a or
+//   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. Without <music>, the wallpaper's
+//   sound track at full volume.
 // - <component id ref visible?>, at most 8. `id` names the instance, [a-z][a-z0-9-]{0,15},
 //   unique and neither "wallpaper" nor "fit"; one component may be placed twice.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` must be 1. `name` (1 to 40 characters) and `author` (0 to 40) are shown only in
-//   the settings app, never on the logon screen.
+// - `format` is 1, or 2 for a theme with <music>: a theme written with <music> says 2, so that an
+//   AnimeLogon from before <music> calls it a theme for a newer AnimeLogon rather than a damaged one;
+//   one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
+//   40) are shown only in the settings app, never on the logon screen.
 // - The file is at most 64 KB, and so is its normalised form; unknown elements and attributes
 //   are refused.
 //
 // An installed theme lives in %ProgramData%\AnimeLogon\themes\<id>\theme.xml, written only by
 // the settings app's elevated helper, and its refs name ids: a wallpaper id, "default" or
-// "none"; a component id. In a theme package (.altheme) the refs name the package's files
-// instead: wallpaper.mp4, .png, .jpg or .webp, and components/<name>.xml; built-in ids
-// ("default", "none", "clock") mean the same in both. ToInstalled and ToPackage rewrite them.
+// "none"; a component id; a library file id for the music. In a theme package (.altheme) the refs
+// name the package's files instead: wallpaper.mp4, .png, .jpg or .webp, components/<name>.xml and
+// music.wav, .mp3, .m4a or .flac; built-in ids ("default", "none", "clock", "video") mean the same
+// in both. ToInstalled and ToPackage rewrite them.
 //
 // What the person changes is never written into theme.xml: it is kept as overrides in
 // settings.ini (settings.h) and applied over the theme by Edited, and by ResolveTheme
@@ -69,12 +78,14 @@ struct Theme {
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;
     float blur = 0.0f;
+    std::wstring music = L"video";  // the music's ref (settings.h kMusicVideo, kMusicNone, a file)
+    float musicVolume = 1.0f;
     std::vector<Instance> components;
 
     const Instance *Find(const std::wstring &instanceId) const;
 };
 
-// `newer` is set when the file is refused only because its format is newer than 1, so the
+// `newer` is set when the file is refused only because its format is newer than 2, so the
 // settings app can say that this theme needs a newer AnimeLogon.
 bool Parse(std::string_view utf8, Form form, Theme *theme, std::wstring *error, bool *newer = nullptr);
 // The theme as it is stored or packed: written afresh, so nothing unchecked survives. Sets are
@@ -87,22 +98,25 @@ bool IsInstanceId(const std::wstring &id);
 bool IsSetKey(const std::wstring &key);
 bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .jpg, .webp
 bool IsPackageComponentRef(const std::wstring &ref);  // components/<name>.xml, name [a-z0-9][a-z0-9_-]{0,31}
+bool IsPackageMusicRef(const std::wstring &ref);      // music.wav, .mp3, .m4a, .flac
 
 // The files a package-form theme names: its wallpaper file, if it names one, then each
-// component file once. Built-in refs name no file.
+// component file once, then its music file, if it names one. Built-in refs name no file.
 std::vector<std::wstring> PackageFiles(const Theme &theme);
 // Package form to installed form, for the importer. `wallpaperId` is what the wallpaper file
-// was installed as; `componentIds` maps each component file to the id it was installed as.
-// Built-in refs are kept. Fails, leaving `theme` alone, when a file has no id.
+// was installed as; `componentIds` maps each component file to the id it was installed as;
+// `musicId` is the library file the music file was kept as. Built-in refs are kept. Fails,
+// leaving `theme` alone, when a file has no id.
 bool ToInstalled(Theme *theme, const std::wstring &wallpaperId, const std::map<std::wstring, std::wstring> &componentIds,
-                 std::wstring *error);
+                 std::wstring *error, const std::wstring &musicId = L"");
 // Installed form to package form, for export: the reverse, with `wallpaperFile` (one of the
-// package wallpaper names) and `componentFiles` mapping each component id to its file.
+// package wallpaper names), `componentFiles` mapping each component id to its file, and
+// `musicFile` (one of the package music names) for a music file.
 bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<std::wstring, std::wstring> &componentFiles,
-               std::wstring *error);
+               std::wstring *error, const std::wstring &musicFile = L"");
 
 // The theme with settings.ini's overrides for it applied, as the settings app shows and exports
-// it: the wallpaper and fit replaced; instances hidden, shown, added (an override with a `ref`
+// it: the wallpaper, fit and music replaced; instances hidden, shown, added (an override with a `ref`
 // for an instance the theme does not have) or given another component (whose sets then start
 // empty); override values placed over the sets. Values are not checked against the components
 // here (ResolveTheme does that), and the result may exceed kMaxSets: check it with Parse before

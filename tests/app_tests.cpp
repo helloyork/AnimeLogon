@@ -62,6 +62,14 @@ public:
     mutable std::wstring written;
     mutable int writes = 0;
     rotation::State rotationState;
+    std::map<std::wstring, files::File> files;  // the library's sound files
+
+    bool LoadFile(const std::wstring &id, files::File *out) const override {
+        const auto it = files.find(id);
+        if (it == files.end()) return false;
+        *out = it->second;
+        return true;
+    }
 
     const ThemeStore &Store() const override { return store; }
     rotation::State ReadRotation() const override { return rotationState; }
@@ -331,6 +339,46 @@ TEST(AppLibraryGreetingFollowsTheSceneUntilChanged) {
     CHECK(o.greeting && *o.greeting && o.greetingSounds && o.greetingSounds->size() == 1);
     // Undone in one step, both together.
     CHECK(library.Undo() && !library.settings().OverridesFor(kThemeT).greeting);
+}
+
+// A theme's background music follows the theme until changed: only what differs is kept, only music
+// it can play is taken, and the page is told what plays and what the theme gives.
+TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
+    auto stores = Stores();
+    WallpaperInfo &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Video;
+    wp.hasAudio = true;
+    wp.audioPath = L"C:\\library\\wallpapers\\1111111111111111\\audio.wav";
+    const std::wstring mine(64, L'c');
+    files::File f;
+    f.id = mine;
+    f.name = L"Rain.mp3";
+    f.seconds = 95;
+    f.path = L"C:\\library\\files\\" + mine + L".wav";
+    stores.files[mine] = f;
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    CHECK(library.Music(kThemeT).source == music::Source::Video);
+    // Saying what the theme says keeps nothing.
+    CHECK(library.SetMusic(L"video") && library.SetMusicVolume(1.0f, 0) && library.Modifications(kThemeT) == 0);
+    CHECK(library.SetMusic(mine) && library.SetMusicVolume(0.25f, 0) && library.Modifications(kThemeT) == 2);
+    music::Music m = library.Music(kThemeT);
+    CHECK(m.source == music::Source::File && m.label == L"Rain.mp3" && std::abs(m.volume - 0.25f) < 1e-6);
+    CHECK(!library.SetMusic(L"music.mp3") && !library.SetMusic(std::wstring(64, L'd')) && !library.SetMusicVolume(1.5f, 0));
+    CHECK(library.Save());
+    const ThemeOverrides saved = ParseSettings(stores.written).OverridesFor(kThemeT);
+    CHECK(saved.music && *saved.music == mine && saved.musicVolume && std::abs(*saved.musicVolume - 0.25f) < 1e-6);
+    json::Writer writer;
+    library.WriteOpen(writer);
+    json::Value opened;
+    CHECK(json::Parse(writer.text(), &opened));
+    const auto &music = opened[L"music"];
+    CHECK(music[L"source"].Str() == L"file" && music[L"file"].Str() == mine && music[L"label"].Str() == L"Rain.mp3");
+    CHECK(music[L"modified"].Bool() && music[L"volumeModified"].Bool() && music[L"own"].Str() == L"video");
+    CHECK(music[L"videoHasSound"].Bool() && music[L"video"].Str() == kWallpaperX);
+    CHECK(library.ResetMusic() && library.Modifications(kThemeT) == 0 && !library.ResetMusic());
+    CHECK(library.SetMusic(L"none") && library.Music(kThemeT).source == music::Source::None);
+    CHECK(library.Undo() && library.Music(kThemeT).source == music::Source::Video);
 }
 
 TEST(AppLibraryKeepsOnlyRealChanges) {

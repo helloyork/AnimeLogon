@@ -7,7 +7,9 @@
 // pixels. A video wallpaper without sound goes in as its video.mp4, unchanged; one with sound as
 // a new MP4 holding the same H.264 track and its audio.wav encoded as AAC (remux.h), since the
 // format has one wallpaper.mp4 and no separate place for the sound. Each imported component goes
-// in as components/<its id>.xml; the built-in clock as no file. No preview.png.
+// in as components/<its id>.xml; the built-in clock as no file. Music of the theme's own or the
+// user's (music.h) goes in as music.m4a, AAC encoded from the library's WAV (remux.h SoundOnly); the
+// wallpaper's sound track, or none, as no file. No preview.png.
 // The same theme with the same overrides always gives the same bytes.
 #pragma once
 

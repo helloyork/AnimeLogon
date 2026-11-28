@@ -703,7 +703,65 @@ Status Write(const InputFile &source, Video &v, const Aac &aac, const std::wstri
     return Status::Ok;
 }
 
+// The M4A of a sound alone: an M4A brand, then the access units as one chunk, then a movie whose one
+// track is the sound, in the sound's own timescale.
+Status WriteSoundOnly(const Aac &aac, const std::wstring &path, std::wstring *why) {
+    const uint64_t duration = (uint64_t)aac.sizes.size() * kAacFrameLength;
+    if (duration > 0xFFFFFFFF) return Refuse(why, L"the sound is too long for an M4A's 32-bit duration");
+    Builder ftyp;
+    const size_t f = ftyp.Open("ftyp");
+    ftyp.Bytes("M4A ", 4);
+    ftyp.U32(0);
+    ftyp.Bytes("M4A mp42isom", 12);
+    ftyp.Close(f);
+    const uint64_t mdatBytes = 8 + aac.bytes.size();
+    const uint64_t chunkAt = ftyp.out.size() + 8;
+    Builder mvhd;
+    const size_t m = mvhd.OpenFull("mvhd", 0);
+    mvhd.U32(0), mvhd.U32(0);  // created, modified
+    mvhd.U32(kRate);
+    mvhd.U32((uint32_t)duration);
+    mvhd.U32(0x00010000);  // rate 1.0
+    mvhd.U16(0x0100);      // volume 1.0
+    mvhd.Zeros(10);
+    for (uint32_t v : {0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u}) mvhd.U32(v);  // identity
+    mvhd.Zeros(24);  // pre-defined
+    mvhd.U32(2);     // next_track_ID
+    mvhd.Close(m);
+    const std::vector<uint8_t> sound = SoundTrak(aac, 1, duration, chunkAt);
+    const uint64_t moovBytes = 8 + mvhd.out.size() + sound.size();
+    if (ftyp.out.size() + mdatBytes + moovBytes > 0xFFFFFFFF) return Refuse(why, L"the sound comes to 4 GB or more", Status::TooLarge);
+    uint8_t mdat[8], moov[8];
+    PutBe32(mdat, (uint32_t)mdatBytes);
+    memcpy(mdat + 4, "mdat", 4);
+    PutBe32(moov, (uint32_t)moovBytes);
+    memcpy(moov + 4, "moov", 4);
+    OutputFile out(path);
+    if (!out.Opened() || !out.Write(ftyp.out) || !out.Write(mdat, sizeof(mdat)) || !out.Write(aac.bytes) ||
+        !out.Write(moov, sizeof(moov)) || !out.Write(mvhd.out) || !out.Write(sound) || !out.Finish())
+        return Refuse(why, L"cannot write the M4A");
+    return Status::Ok;
+}
+
 }  // namespace
+
+Status SoundOnly(const std::wstring &audioWav, const std::wstring &outM4a, std::wstring *why) {
+    DeleteFileW(outM4a.c_str());
+    InputFile wav;
+    if (!wav.Open(audioWav)) return Refuse(why, L"the sound cannot be opened");
+    uint8_t header[kWavHeaderBytes];
+    const uint64_t pcmBytes = wav.ReadAt(0, header, sizeof(header)) ? PcmBytes(header, wav.Size()) : 0;
+    if (!pcmBytes) return Refuse(why, L"the sound is not 48 kHz 16-bit stereo PCM");
+    if (!MediaFoundationPresent()) return Refuse(why, L"Media Foundation is not installed", Status::NoMediaFoundation);
+    const ComScope com;
+    if (!com.Usable()) return Refuse(why, L"COM cannot be initialised");
+    const MfScope mf;
+    if (!mf.ok) return Refuse(why, L"Media Foundation does not start", Status::NoMediaFoundation);
+    Aac aac;
+    const Status encoded = EncodeAac(wav, pcmBytes, &aac, why);
+    if (encoded != Status::Ok) return encoded;
+    return WriteSoundOnly(aac, outM4a, why);
+}
 
 Status WithSound(const std::wstring &videoMp4, const std::wstring &audioWav, const std::wstring &outMp4,
                  std::wstring *why) {

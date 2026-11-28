@@ -10,6 +10,7 @@
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/greeting.h"
+#include "animelogon/music.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
 #include "animelogon/settings.h"
@@ -141,6 +142,15 @@ public:
     bool ResetGreeting();
     // Theme `id`'s greeting as it is now, with the library's files.
     animelogon::greeting::Greeting Greeting(const std::wstring &id) const;
+    // The open theme's background music (music.h): "video" for its wallpaper's sound track, "none",
+    // or a library file id, and its volume (0 to 1), each kept as an override only where it differs
+    // from what the theme itself gives. A file must be in the library.
+    bool SetMusic(const std::wstring &ref);
+    bool SetMusicVolume(float volume, int gesture);
+    // Puts back what the theme itself gives.
+    bool ResetMusic();
+    // Theme `id`'s background music as it is now, with the library's files.
+    animelogon::music::Music Music(const std::wstring &id) const;
     bool Reset();
     bool Undo();
     bool Redo();

@@ -66,7 +66,8 @@ double Tenths(float blur) { return std::round(blur * 10.0) / 10.0; }
 bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values.empty(); }
 bool Empty(const ThemeOverrides &o) {
     return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.greeting &&
-           !o.greetingVolume && !o.greetingSounds && o.wallpaperValues.empty() && o.instances.empty();
+           !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && o.wallpaperValues.empty() &&
+           o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
@@ -261,7 +262,7 @@ int Library::Modifications(const std::wstring &id) const {
     const ThemeOverrides &o = set_.OverridesFor(id);
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
             (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.greeting ? 1 : 0) + (o.greetingVolume ? 1 : 0) +
-            (o.greetingSounds ? 1 : 0) + (int)o.wallpaperValues.size();
+            (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) + (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }
@@ -807,6 +808,45 @@ bool Library::ResetGreeting() {
     return true;
 }
 
+animelogon::music::Music Library::Music(const std::wstring &id) const {
+    WallpaperInfo info;
+    const bool wallpaper = stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr);
+    const auto it = set_.themeOverrides.find(id);
+    return music::Resolve(Own(id), it == set_.themeOverrides.end() ? nullptr : &it->second, wallpaper ? &info : nullptr,
+                          [this](const std::wstring &file, files::File *out) { return stores_.LoadFile(file, out); });
+}
+
+bool Library::SetMusic(const std::wstring &ref) {
+    files::File f;
+    if (open_.empty() || !IsMusicRef(ref) || (files::IsFileId(ref) && !stores_.LoadFile(ref, &f))) return false;
+    Step(0);
+    if (ref == Own(open_).music) Overrides().music.reset();
+    else Overrides().music = ref;
+    Tidy();
+    return true;
+}
+
+bool Library::SetMusicVolume(float volume, int gesture) {
+    if (open_.empty() || !(volume >= 0.0f && volume <= 1.0f)) return false;
+    Step(gesture);
+    volume = std::round(volume * 100.0f) / 100.0f;
+    if (std::fabs(volume - Own(open_).musicVolume) < 0.001f) Overrides().musicVolume.reset();
+    else Overrides().musicVolume = volume;
+    Tidy();
+    return true;
+}
+
+bool Library::ResetMusic() {
+    if (open_.empty()) return false;
+    const ThemeOverrides &o = set_.OverridesFor(open_);
+    if (!o.music && !o.musicVolume) return false;
+    Step(0);
+    Overrides().music.reset();
+    Overrides().musicVolume.reset();
+    Tidy();
+    return true;
+}
+
 bool Library::Reset() {
     if (open_.empty() || !set_.themeOverrides.count(open_)) return false;
     Step(0);
@@ -944,11 +984,11 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
     } else if (key == L"audio.volume") {
         ok = percent(&set_.audio.volume);
     } else if (key == L"audio.video") {
-        ok = flag(&set_.audio.videoTrack.enabled);
+        ok = flag(&set_.audio.music.enabled);
     } else if (key == L"audio.videoVolume") {
-        ok = percent(&set_.audio.videoTrack.volume);
+        ok = percent(&set_.audio.music.volume);
     } else if (key == L"audio.videoYield") {
-        ok = flag(&set_.audio.videoYields);
+        ok = flag(&set_.audio.musicYields);
     } else if (key == L"audio.greeting") {
         ok = flag(&set_.audio.greeting.enabled);
     } else if (key == L"audio.greetingVolume") {
@@ -1134,8 +1174,8 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
     w.Key(L"audio").BeginObject();
     w.Member(L"enabled", set_.audio.enabled).Member(L"device", set_.audio.device).Member(L"volume", set_.audio.volume);
-    w.Member(L"video", set_.audio.videoTrack.enabled).Member(L"videoVolume", set_.audio.videoTrack.volume);
-    w.Member(L"videoYield", set_.audio.videoYields);
+    w.Member(L"video", set_.audio.music.enabled).Member(L"videoVolume", set_.audio.music.volume);
+    w.Member(L"videoYield", set_.audio.musicYields);
     w.Member(L"greeting", set_.audio.greeting.enabled).Member(L"greetingVolume", set_.audio.greeting.volume);
     w.EndObject();
     w.EndObject();
@@ -1250,6 +1290,22 @@ void Library::WriteOpen(json::Writer &w) const {
         for (const greeting::Sound &s : g.offered)
             if (std::none_of(g.sounds.begin(), g.sounds.end(), [&](const greeting::Sound &x) { return x.ref == s.ref; })) sound(s);
         w.EndArray().EndObject();
+    }
+    // The background music: what plays now and why, what the theme itself gives, and whether the
+    // wallpaper has a sound track to offer.
+    {
+        const music::Music m = Music(open_);
+        auto source = [](music::Source s) {
+            return s == music::Source::File ? L"file" : s == music::Source::Video ? L"video" : L"none";
+        };
+        w.Key(L"music").BeginObject();
+        w.Member(L"source", source(m.source)).Member(L"chosen", m.chosen).Member(L"modified", o.music.has_value());
+        w.Member(L"file", m.file).Member(L"label", m.label).Member(L"seconds", std::round(m.seconds * 10.0) / 10.0);
+        w.Member(L"own", m.own).Member(L"ownLabel", m.ownLabel).Member(L"ownSeconds", std::round(m.ownSeconds * 10.0) / 10.0);
+        w.Member(L"volume", Percents(m.volume)).Member(L"ownVolume", Percents(m.ownVolume));
+        w.Member(L"volumeModified", o.musicVolume.has_value());
+        w.Member(L"videoHasSound", m.videoHasSound).Member(L"video", m.videoHasSound ? edited.wallpaper : L"");
+        w.EndObject();
     }
     w.Member(L"fit", ToString(edited.fit)).Member(L"fitModified", o.fit.has_value());
     // What the theme itself says, to put back.

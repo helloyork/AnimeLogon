@@ -26,6 +26,9 @@ export const layerUrl = (id: string, revision: number, width: number, tick: numb
 export const wallpaperUrl = (ref: string) => `${ORIGIN}wallpaper/${ref}.bmp`;
 // One of a theme's greeting sounds, to listen to on its page.
 export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${theme}/${ref}.wav`;
+// A theme's background music as it plays now, to listen to; `what` changes with it, so that the page
+// loads it afresh.
+export const musicUrl = (theme: string, what: string) => `${ORIGIN}music/${theme}.wav?m=${encodeURIComponent(what)}`;
 export const lockUrl = (id: string, which: 'still' | 'full', query: string) => `${ORIGIN}lock/${id}/${which}.bmp?${query}`;
 
 // Every response says no-store, so a picture shown twice would be drawn twice. Pictures that are

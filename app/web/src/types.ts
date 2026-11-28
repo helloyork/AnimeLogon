@@ -247,6 +247,26 @@ export interface OpenTheme {
   room: number;       // how many more components fit
   instances: Instance[];
   greeting: Greeting;
+  music: Music;
+}
+
+// The one sound the lock screen loops while it shows the theme: the user's choice, else the theme's
+// own, else its wallpaper's audio. `chosen` and `own` are 'video', 'none' or a library file id.
+export interface Music {
+  source: 'file' | 'video' | 'none';  // what plays
+  chosen: string;
+  modified: boolean;
+  file: string;         // source 'file': its id
+  label: string;        // source 'file': its name
+  seconds: number;
+  own: string;
+  ownLabel: string;     // the theme's own file, when it has one that is there
+  ownSeconds: number;
+  volume: number;       // 0..1
+  ownVolume: number;
+  volumeModified: boolean;
+  videoHasSound: boolean;
+  video: string;        // the wallpaper whose audio it is, when it has some
 }
 
 // A sound a theme's greeting plays: one of its scene's own, or a file of the library.

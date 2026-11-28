@@ -32,6 +32,14 @@ bool IsGreetingSoundRef(std::wstring_view ref) {
         if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-')) return false;
     return true;
 }
+
+bool IsMusicRef(std::wstring_view ref) {
+    if (ref == kMusicVideo || ref == kMusicNone) return true;
+    if (ref.size() != 64) return false;
+    for (wchar_t c : ref)
+        if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return false;
+    return true;
+}
 namespace {
 
 constexpr int kReadAttempts = 5;
@@ -157,6 +165,17 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         s->themeOverrides[themeId].greetingSounds = std::move(sounds);
         return true;
     }
+    if (what == L"music") {
+        if (!IsMusicRef(value)) return false;
+        s->themeOverrides[themeId].music = std::wstring(value);
+        return true;
+    }
+    if (what == L"music-volume") {
+        float volume = 1.0f;
+        if (!ParseThemeVolume(value, &volume)) return false;
+        s->themeOverrides[themeId].musicVolume = volume;
+        return true;
+    }
     const size_t inner = what.find(L'.');
     if (inner == std::wstring_view::npos) return false;
     const std::wstring instance(what.substr(0, inner));
@@ -261,6 +280,8 @@ bool ParseWakeSeconds(std::wstring_view text, float *out) {
 bool ParseBrightness(std::wstring_view text, float *out) { return ParseBoundedFloat(text, kBrightnessMin, kBrightness, out); }
 
 bool ParseBlur(std::wstring_view text, float *out) { return ParseBoundedFloat(text, 0.0f, kBlurMax, out); }
+
+bool ParseThemeVolume(std::wstring_view text, float *out) { return ParseBoundedFloat(text, 0.0f, 1.0f, out); }
 
 void ApplyBrightness(uint8_t *pixels, size_t count, int stride, float brightness) {
     if (brightness >= 1.0f) return;
@@ -483,11 +504,11 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
         } else if (key == L"audio_volume") {
             ok = ParseVolume(value, &s.audio.volume);
         } else if (key == L"video_audio") {
-            ok = ParseBool(value, &s.audio.videoTrack.enabled);
+            ok = ParseBool(value, &s.audio.music.enabled);
         } else if (key == L"video_audio_volume") {
-            ok = ParseVolume(value, &s.audio.videoTrack.volume);
+            ok = ParseVolume(value, &s.audio.music.volume);
         } else if (key == L"video_audio_yield") {
-            ok = ParseBool(value, &s.audio.videoYields);
+            ok = ParseBool(value, &s.audio.musicYields);
         } else if (key == L"greeting_audio") {
             ok = ParseBool(value, &s.audio.greeting.enabled);
         } else if (key == L"greeting_audio_volume") {
@@ -573,6 +594,8 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
             for (const std::wstring &ref : *o.greetingSounds) list += (list.empty() ? L"" : L",") + ref;
             *out += prefix + L"greeting-sounds = " + list + L"\r\n";
         }
+        if (o.music) *out += prefix + L"music = " + *o.music + L"\r\n";
+        if (o.musicVolume) *out += prefix + L"music-volume = " + Format(L"%g", *o.musicVolume) + L"\r\n";
         for (const auto &[key, value] : o.wallpaperValues)
             *out += prefix + L"wallpaper." + key + L" = " + value + L"\r\n";
         for (const auto &[instance, io] : o.instances) {
@@ -617,9 +640,9 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"audio = " + std::wstring(s.audio.enabled ? L"true" : L"false") + L"\r\n";
     out += L"audio_device = " + (s.audio.device.empty() ? std::wstring(L"auto") : s.audio.device) + L"\r\n";
     out += L"audio_volume = " + std::to_wstring(s.audio.volume) + L"\r\n";
-    out += L"video_audio = " + std::wstring(s.audio.videoTrack.enabled ? L"true" : L"false") + L"\r\n";
-    out += L"video_audio_volume = " + std::to_wstring(s.audio.videoTrack.volume) + L"\r\n";
-    out += L"video_audio_yield = " + std::wstring(s.audio.videoYields ? L"true" : L"false") + L"\r\n";
+    out += L"video_audio = " + std::wstring(s.audio.music.enabled ? L"true" : L"false") + L"\r\n";
+    out += L"video_audio_volume = " + std::to_wstring(s.audio.music.volume) + L"\r\n";
+    out += L"video_audio_yield = " + std::wstring(s.audio.musicYields ? L"true" : L"false") + L"\r\n";
     out += L"greeting_audio = " + std::wstring(s.audio.greeting.enabled ? L"true" : L"false") + L"\r\n";
     out += L"greeting_audio_volume = " + std::to_wstring(s.audio.greeting.volume) + L"\r\n";
     out += L"tray = " + std::wstring(s.tray ? L"true" : L"false") + L"\r\n";
@@ -649,6 +672,12 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"render_particles = " + std::to_wstring(r.particles) + L"\r\n";
     AppendOverrides(s, &out);
     return out;
+}
+
+float MusicGain(const AudioSettings &a, double themeVolume) {
+    if (!a.enabled || !a.music.enabled) return 0.0f;
+    const double theme = themeVolume > 0 ? (themeVolume < 1 ? themeVolume : 1.0) : 0.0;
+    return (float)(a.volume / 100.0 * (a.music.volume / 100.0) * theme);
 }
 
 float GreetingGain(const AudioSettings &a, double themeVolume) {

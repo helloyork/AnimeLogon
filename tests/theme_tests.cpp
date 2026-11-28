@@ -193,7 +193,7 @@ TEST(ThemeNewerFormat) {
     theme::Theme t;
     std::wstring error;
     bool newer = false;
-    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"2\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
+    CHECK(!theme::Parse(Theme(kWallpaper + "<scene/>", "format=\"3\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(newer);
     CHECK(!theme::Parse(Theme(kWallpaper, "format=\"x\" name=\"t\""), theme::Form::Installed, &t, &error, &newer));
     CHECK(!newer);

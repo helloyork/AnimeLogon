@@ -1,16 +1,17 @@
 # Themes and theme packages
 
-A theme is one wallpaper and up to 8 components placed over it. A theme package (`.altheme`)
-carries a theme with its wallpaper and component files, for sharing. AnimeLogon exports and
-imports them; you can also build one by hand.
+A theme is one wallpaper and up to 8 components placed over it, and the background music the lock
+screen plays with it. A theme package (`.altheme`) carries a theme with its wallpaper, component and
+music files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
-## theme.xml (format 1)
+## theme.xml (format 1 or 2)
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
-<theme format="1" name="Evening" author="Your name">
+<theme format="2" name="Evening" author="Your name">
   <wallpaper ref="wallpaper.mp4" fit="fill" brightness="0.8" blur="0"/>
   <wake style="slide" duration="0.6"/>
+  <music ref="music.m4a" volume="0.7"/>
   <component id="clock" ref="clock">
     <set key="position" value="bottom-left"/>
     <set key="p1.l1.t1.weight" value="600"/>
@@ -20,8 +21,10 @@ imports them; you can also build one by hand.
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `1`; `name` 1–40 characters; `author` up to 40. At most
-  64 KB. Unknown elements and attributes are refused.
+- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, otherwise `1`;
+  AnimeLogon versions from before `<music>` read only format 1 and say that a format 2 theme needs a
+  newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  attributes are refused.
 - `<wallpaper ref fit brightness? blur?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `default` for AnimeLogon's built-in wallpaper; `none` for black.
@@ -30,6 +33,15 @@ imports them; you can also build one by hand.
 - `<wake style? duration?>`, at most once: how the lock screen gives way to the sign-in screen.
   `style` is `fade`, `zoom`, `slide` or `cut`; `duration` 0.1 to 2 seconds. Default: a fade over
   0.5 seconds.
+- `<music ref volume?>`, at most once, format 2 only: the background music the lock screen loops
+  while it shows the theme. Only one plays at a time: with several displays, the main display's
+  theme's.
+  - `ref`: `music.wav`, `music.mp3`, `music.m4a` or `music.flac` in the package, at most 20 minutes;
+    `video` for the wallpaper's own audio (a video wallpaper, or a scene's video); `none` for
+    silence.
+  - `volume`: 0 to 1, default 1.
+  - Without `<music>`, the wallpaper's own audio plays, if it has any. The person can always choose
+    other music, or none, for the theme in AnimeLogon.
 - `<component id ref visible?>`, up to 8.
   - `id` names this placement: a lowercase letter, then up to 15 lowercase letters, digits or `-`.
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
@@ -53,6 +65,7 @@ these entries, with these lowercase names, and nothing else:
 | `theme.xml` | required, at most 64 KB |
 | `wallpaper.mp4`, `.png`, `.jpg` or `.webp` | the one `theme.xml` names; none when it names `default` or `none` |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 8, each at most 64 KB |
+| `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
 | `preview.png` | optional, at most 16 MB |
 
 AnimeLogon refuses a package with compressed entries, folders as entries, other files, encryption,
@@ -66,6 +79,7 @@ Lay the package out in a folder:
 evening\
   theme.xml
   wallpaper.mp4            optional
+  music.m4a                optional
   components\
     weekday.xml
 ```

@@ -24,7 +24,9 @@
 //                       wallpaper\, staged as for --commit-wallpaper, exactly when theme.xml
 //                       names a wallpaper file, and of the kind its name says (wallpaper.mp4 a
 //                       video; .png, .jpg or .webp an image);
-//                       components\<name>.xml for each components/<name>.xml theme.xml names.
+//                       components\<name>.xml for each components/<name>.xml theme.xml names;
+//                       music\, staged as for --commit-file, exactly when theme.xml names a
+//                       music file (music.wav, .mp3, .m4a or .flac).
 //
 // Everything is written through a Target, so tests can run the same code against a plain
 // directory without elevation.
@@ -86,12 +88,15 @@ int RemoveTheme(const Target &t, const std::wstring &id);
 // sound.wav, which the settings app works out as well; `id` receives it.
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
 
-// The library files settings.ini names: every theme's greeting sounds that are files (files.h).
+// The library files settings.ini names: every theme's greeting sounds and music that are files (files.h).
 std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);
-// Removes the library files that settings.ini (Target::ReadSettings) does not name, except `keep` and
-// files written in the last ten minutes -- a file just committed that the settings app has yet to
-// name. Does nothing when settings.ini could not be read without a problem: a line it could not
-// read might have named a file.
+// Adds the library files the installed themes name (their music) to `named`; false when a theme
+// cannot be read, which might have named one.
+bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named);
+// Removes the library files that neither settings.ini (Target::ReadSettings) nor an installed theme
+// names, except `keep` and files written in the last ten minutes -- a file just committed that the
+// settings app has yet to name. Does nothing when settings.ini or a theme could not be read without a
+// problem: what could not be read might have named a file.
 void RemoveUnnamedFiles(const Target &t, const std::wstring &keep = {});
 
 // What --commit-package did.
@@ -101,6 +106,7 @@ struct PackageResult {
     bool wallpaperReused = false;                      // an installed wallpaper with the same sha256
     std::map<std::wstring, std::wstring> components;   // package file -> component id
     std::vector<std::wstring> componentsReused;        // ids that were installed already
+    std::wstring musicId;                              // the library file its music was kept as, if it has one
 };
 
 // Installs a staged theme package under new ids. The wallpaper is one already installed when

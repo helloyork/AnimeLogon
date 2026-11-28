@@ -38,6 +38,7 @@ constexpr const wchar_t *kComponentName = L"component.xml";
 constexpr const wchar_t *kThemeName = L"theme.xml";
 constexpr const wchar_t *kWallpaperDirName = L"wallpaper";
 constexpr const wchar_t *kComponentsDirName = L"components";
+constexpr const wchar_t *kMusicDirName = L"music";
 
 class Disk_ : public Target {
 public:
@@ -330,6 +331,78 @@ bool ReadStagedTheme(const std::wstring &file, theme::Form form, theme::Theme *o
     return true;
 }
 
+// A staged sound file: sound.wav, canonical (wallpaper.h IsCanonicalWav) and no longer than the
+// library keeps, and file.ini, which gives only its name. Its id is the SHA-256 of sound.wav, worked
+// out here; how long it plays is worked out from its size.
+struct StagedSound {
+    Handle sound;
+    files::File info;
+};
+
+bool ReadStagedSound(const std::wstring &dir, StagedSound *s, std::wstring *why) {
+    if (!HoldsExactly(dir, {L"sound.wav", L"file.ini"}, {}, why)) return false;
+    s->sound = OpenSource(dir + L"\\sound.wav", why);
+    if (!s->sound) return false;
+    const uint64_t size = SizeOf(s->sound.get());
+    uint8_t head[kWavHeaderBytes]{};
+    if (size > kWavHeaderBytes + (uint64_t)(files::kMaxSoundSeconds * 48000) * 4 ||
+        !ReadHead(s->sound.get(), head, kWavHeaderBytes) || !IsCanonicalWav(head, kWavHeaderBytes, size))
+        return Fail(why, L"sound.wav is not a sound the library keeps");
+    Sha256 hash;
+    if (!hash.UpdateFromHandle(s->sound.get()) || !Rewind(s->sound.get())) return Fail(why, L"sound.wav could not be read");
+    const std::wstring id = hash.Finish();
+    if (!files::IsFileId(id)) return Fail(why, L"sound.wav could not be hashed");
+    Handle infoFile = OpenSource(dir + L"\\file.ini", why);
+    if (!infoFile) return false;
+    std::vector<uint8_t> info;
+    std::wstring reason;
+    if (!secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
+        !files::Parse(std::string_view((const char *)info.data(), info.size()), &s->info, &reason))
+        return Fail(why, L"file.ini: " + reason);
+    s->info.id = id;
+    s->info.seconds = (double)(size - kWavHeaderBytes) / (48000.0 * 4);
+    return true;
+}
+
+// Whether the library has file `id`: its sound and its .ini, administrators-only.
+bool HasFile(const Target &t, const std::wstring &id) {
+    std::wstring reason;
+    return files::IsFileId(id) && t.Trusted(In(t, files::SoundPath(id)), &reason) &&
+           t.Trusted(In(t, files::InfoPath(id)), &reason);
+}
+
+// Keeps a staged sound in files\ unless the library has it already; `wrote` says whether it was
+// written here, so that a command that fails later can take it out again.
+bool KeepSound(const Target &t, StagedSound &s, bool *wrote, std::wstring *why) {
+    *wrote = false;
+    const std::wstring &id = s.info.id;
+    if (HasFile(t, id)) {
+        ALOG(L"file: %s is in the library already", id.c_str());
+        return true;
+    }
+    const std::wstring wav = In(t, files::SoundPath(id)), ini = In(t, files::InfoPath(id));
+    DWORD e = t.MakeDirectory(In(t, files::Dir()));
+    t.RemoveTree(wav);
+    t.RemoveTree(ini);
+    // The sound first, then what is shown of it: until both are there nothing names it.
+    if (e == ERROR_SUCCESS) e = t.CopyInto(s.sound.get(), wav);
+    const std::string text = files::Serialize(s.info);
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(ini, text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(wav);
+        t.RemoveTree(ini);
+        return Fail(why, Format(L"writing %s failed (%lu)", id.c_str(), e));
+    }
+    ALOG(L"file: %s (%.1f s) is in the library as %s", s.info.name.c_str(), s.info.seconds, id.c_str());
+    *wrote = true;
+    return true;
+}
+
+void RemoveFile(const Target &t, const std::wstring &id) {
+    t.RemoveTree(In(t, files::SoundPath(id)));
+    t.RemoveTree(In(t, files::InfoPath(id)));
+}
+
 // --- what is installed ------------------------------------------------------------------------
 
 bool ReadInstalled(const Target &t, const std::wstring &file, size_t limit, std::vector<uint8_t> *bytes,
@@ -399,6 +472,7 @@ bool RefsInstalled(const Target &t, const theme::Theme &th, std::wstring *why) {
     for (const theme::Instance &i : th.components)
         if (i.ref != kClockComponent && !InstalledComponent(t, i.ref, nullptr, &reason))
             return Fail(why, L"component " + i.ref + L": " + reason);
+    if (files::IsFileId(th.music) && !HasFile(t, th.music)) return Fail(why, L"music " + th.music + L" is not in the library");
     return true;
 }
 
@@ -509,11 +583,28 @@ bool Target::ReadSettings(Settings *out) const {
 
 std::set<std::wstring> FilesNamedBy(const Settings &settings) {
     std::set<std::wstring> named;
-    for (const auto &[theme, o] : settings.themeOverrides)
+    for (const auto &[theme, o] : settings.themeOverrides) {
         if (o.greetingSounds)
             for (const std::wstring &ref : *o.greetingSounds)
                 if (files::IsFileId(ref)) named.insert(ref);
+        if (o.music && files::IsFileId(*o.music)) named.insert(*o.music);
+    }
     return named;
+}
+
+bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named) {
+    for (const std::wstring &id : Entries(In(t, ThemesDir()))) {
+        std::vector<uint8_t> bytes;
+        theme::Theme th;
+        std::wstring why;
+        if (!ReadInstalled(t, In(t, ThemeFilePath(id)), theme::kMaxBytes, &bytes, &why) ||
+            !theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Installed, &th, &why)) {
+            ALOG(L"file: theme %s cannot be read (%s)", id.c_str(), why.c_str());
+            return false;
+        }
+        if (files::IsFileId(th.music)) named->insert(th.music);
+    }
+    return true;
 }
 
 void RemoveUnnamedFiles(const Target &t, const std::wstring &keep) {
@@ -522,7 +613,11 @@ void RemoveUnnamedFiles(const Target &t, const std::wstring &keep) {
         ALOG(L"file: settings.ini could not be read cleanly -- no library file is removed");
         return;
     }
-    const std::set<std::wstring> named = FilesNamedBy(settings);
+    std::set<std::wstring> named = FilesNamedBy(settings);
+    if (!FilesNamedByThemes(t, &named)) {
+        ALOG(L"file: a theme could not be read -- no library file is removed");
+        return;
+    }
     const std::wstring dir = In(t, files::Dir());
     FILETIME now{};
     GetSystemTimeAsFileTime(&now);
@@ -552,45 +647,11 @@ int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kin
     if (!IsImportDir(dir) || kind != L"audio") return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"file: data directory", why);
-    if (!HoldsExactly(dir, {L"sound.wav", L"file.ini"}, {}, &why)) return Refused(L"file: refused", why);
-    Handle sound = OpenSource(dir + L"\\sound.wav", &why);
-    if (!sound) return Refused(L"file: refused", why);
-    const uint64_t size = SizeOf(sound.get());
-    uint8_t head[kWavHeaderBytes]{};
-    if (size > kWavHeaderBytes + (uint64_t)(files::kMaxSoundSeconds * 48000) * 4 || !ReadHead(sound.get(), head, kWavHeaderBytes) ||
-        !IsCanonicalWav(head, kWavHeaderBytes, size))
-        return Refused(L"file: refused", L"sound.wav is not a sound the library keeps");
-    Sha256 hash;
-    if (!hash.UpdateFromHandle(sound.get()) || !Rewind(sound.get())) return Refused(L"file: refused", L"sound.wav could not be read");
-    const std::wstring id = hash.Finish();
-    if (!files::IsFileId(id)) return Refused(L"file: refused", L"sound.wav could not be hashed");
-    Handle infoFile = OpenSource(dir + L"\\file.ini", &why);
-    std::vector<uint8_t> info;
-    files::File f;
-    if (!infoFile || !secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
-        !files::Parse(std::string_view((const char *)info.data(), info.size()), &f, &why))
-        return Refused(L"file: refused", L"file.ini: " + why);
-    // Only the name is taken from the staging; how long it plays is worked out from the sound itself.
-    f.seconds = (double)(size - kWavHeaderBytes) / (48000.0 * 4);
-    const std::wstring wav = In(t, files::SoundPath(id)), ini = In(t, files::InfoPath(id));
-    std::wstring reason;
-    if (t.Trusted(wav, &reason) && t.Trusted(ini, &reason)) {
-        ALOG(L"file: %s is in the library already", id.c_str());
-    } else {
-        DWORD e = t.MakeDirectory(In(t, files::Dir()));
-        t.RemoveTree(wav);
-        t.RemoveTree(ini);
-        // The sound first, then what is shown of it: until both are there nothing names it.
-        if (e == ERROR_SUCCESS) e = t.CopyInto(sound.get(), wav);
-        const std::string text = files::Serialize(f);
-        if (e == ERROR_SUCCESS) e = t.WriteBytes(ini, text.data(), text.size());
-        if (e != ERROR_SUCCESS) {
-            t.RemoveTree(wav);
-            t.RemoveTree(ini);
-            return Refused(L"file", Format(L"writing %s failed (%lu)", id.c_str(), e));
-        }
-        ALOG(L"file: %s (%.1f s) is in the library as %s", f.name.c_str(), f.seconds, id.c_str());
-    }
+    StagedSound s;
+    if (!ReadStagedSound(dir, &s, &why)) return Refused(L"file: refused", why);
+    bool wrote = false;
+    if (!KeepSound(t, s, &wrote, &why)) return Refused(L"file", why);
+    const std::wstring id = s.info.id;
     RemoveUnnamedFiles(t, id);
     if (idOut) *idOut = id;
     return commit::kOk;
@@ -686,12 +747,17 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     std::vector<std::wstring> componentFiles;  // "<name>.xml", for each components/<name>.xml
     for (const std::wstring &file : theme::PackageFiles(th))
         if (theme::IsPackageComponentRef(file)) componentFiles.push_back(file.substr(file.find(L'/') + 1));
+    const bool hasMusic = theme::IsPackageMusicRef(th.music);
     std::vector<std::wstring> dirs;
     if (hasWallpaper) dirs.push_back(kWallpaperDirName);
     if (!componentFiles.empty()) dirs.push_back(kComponentsDirName);
+    if (hasMusic) dirs.push_back(kMusicDirName);
     if (!HoldsExactly(dir, {kThemeName}, dirs, &why) ||
         (!componentFiles.empty() && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, {}, &why)))
         return Refused(L"package: refused", why);
+    // The music, staged as for --commit-file: kept in the library's files\, once however often it comes.
+    StagedSound music;
+    if (hasMusic && !ReadStagedSound(dir + L"\\" + kMusicDirName, &music, &why)) return Refused(L"package: refused", L"music: " + why);
 
     StagedWallpaper w;
     if (hasWallpaper) {
@@ -743,15 +809,19 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         }
         r.components[file] = it->second;
     }
-    if (!theme::ToInstalled(&th, r.wallpaperId, r.components, &why)) return Refused(L"package: refused", why);
+    if (hasMusic) r.musicId = music.info.id;
+    if (!theme::ToInstalled(&th, r.wallpaperId, r.components, &why, r.musicId)) return Refused(L"package: refused", why);
     r.themeId = FreshId(In(t, ThemesDir()), &taken);
 
-    // Components, then the wallpaper, then the theme that names them; all or nothing.
+    // Components, the wallpaper and the music, then the theme that names them; all or nothing.
     std::vector<std::wstring> written;
+    bool musicWritten = false;
     auto undo = [&](const std::wstring &what) {
         for (auto it = written.rbegin(); it != written.rend(); ++it) t.RemoveTree(*it);
+        if (musicWritten) RemoveFile(t, r.musicId);
         return Refused(L"package", what);
     };
+    if (hasMusic && !KeepSound(t, music, &musicWritten, &why)) return undo(why);
     for (const auto &[id, text] : toWrite) {
         if (!WriteComponent(t, id, *text, &why)) return undo(why);
         written.push_back(In(t, ComponentDir(id)));
@@ -761,9 +831,9 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         written.push_back(In(t, WallpaperDir(r.wallpaperId)));
     }
     if (!WriteTheme(t, r.themeId, th, &why)) return undo(why);
-    ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused", r.themeId.c_str(),
+    ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s", r.themeId.c_str(),
          r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",
-         toWrite.size(), r.componentsReused.size());
+         toWrite.size(), r.componentsReused.size(), th.music.c_str());
     if (result) *result = std::move(r);
     return commit::kOk;
 }
