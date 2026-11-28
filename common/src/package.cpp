@@ -157,6 +157,9 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
         if (extension == "tex") return scenegraph::kMaxTextureBytes;
         if (extension == "wav" || extension == "mp3" || extension == "m4a" || extension == "flac") return scenegraph::kMaxSoundBytes;
         return extension == "mp4" || extension == "mov" || extension == "mkv" || extension == "webm" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::PluginManifest: return kMaxPluginManifestBytes;
+    case Kind::PluginSignature: return kPluginSignatureBytes;
+    case Kind::PluginFile: return kMaxPluginFileBytes;
     }
     return 0;
 }
@@ -172,13 +175,28 @@ int Rank(Kind kind) {
     case Kind::Asset: return 1;
     case Kind::Alc: return 0;
     case Kind::Part: return 1;
+    case Kind::PluginManifest: return 0;
+    case Kind::PluginSignature: return 1;
+    case Kind::PluginFile: return 2;
     }
     return 4;
 }
 
+// A name in a plugin archive: plugin.xml, plugin.sig, or one of the files plugin.xml lists, which
+// the plugin's own reader matches against that list. Printable ASCII without spaces, so a name
+// widens to the same path on every machine.
+bool ClassifyPlugin(std::string_view name, Kind *kind) {
+    if (name.empty() || name.size() > 64) return false;
+    for (char c : name)
+        if ((unsigned char)c <= 32 || (unsigned char)c > 126) return false;
+    *kind = name == "plugin.xml" ? Kind::PluginManifest : name == "plugin.sig" ? Kind::PluginSignature : Kind::PluginFile;
+    return true;
+}
+
 // Checks one name against everything before it, then against the list; both the reader
-// and the writer go through here.
-bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind *kind, std::wstring *why) {
+// and the writer go through here. `plugin` reads it by the plugin archive's rules instead.
+bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind *kind, std::wstring *why,
+           bool plugin = false) {
     if (const wchar_t *p = NameProblem(name)) {
         *why = Shown(name) + p;
         return false;
@@ -189,14 +207,22 @@ bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind 
             return false;
         }
     }
-    if (!Classify(name, kind)) {
-        *why = Shown(name) + L" is not a file a theme package may hold";
+    if (plugin ? !ClassifyPlugin(name, kind) : !Classify(name, kind)) {
+        *why = Shown(name) + (plugin ? L" is not a name a plugin package may use" : L" is not a file a theme package may hold");
         return false;
     }
     return true;
 }
 
-bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why) {
+bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = false) {
+    if (plugin) {
+        const auto count = [&](Kind k) { return (size_t)std::count(kinds.begin(), kinds.end(), k); };
+        if (kinds.size() > kMaxPluginEntries) *why = Format(L"has %zu entries, more than %zu", kinds.size(), kMaxPluginEntries);
+        else if (count(Kind::PluginManifest) != 1) *why = L"has no plugin.xml";
+        else if (count(Kind::PluginSignature) != 1) *why = L"has no plugin.sig";
+        else return true;
+        return false;
+    }
     size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0;
     for (Kind k : kinds) {
         alcs += k == Kind::Alc;
@@ -340,7 +366,7 @@ struct Planned {
     Kind kind;
 };
 
-bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstring *why) {
+bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstring *why, bool plugin) {
     if (items.size() > kMaxSceneEntries) {
         *why = Format(L"has %zu entries, more than %zu", items.size(), kMaxSceneEntries);
         return false;
@@ -349,12 +375,12 @@ bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstri
     std::vector<Kind> kinds;
     for (const Item &item : items) {
         Kind kind = Kind::Theme;
-        if (!Admit(item.name, names, &kind, why)) return false;
+        if (!Admit(item.name, names, &kind, why, plugin)) return false;
         names.push_back(item.name);
         kinds.push_back(kind);
         plan->push_back({&item, kind});
     }
-    if (!CountsFit(kinds, why)) return false;
+    if (!CountsFit(kinds, why, plugin)) return false;
     std::sort(plan->begin(), plan->end(), [](const Planned &a, const Planned &b) {
         return Rank(a.kind) != Rank(b.kind) ? Rank(a.kind) < Rank(b.kind) : a.item->name < b.item->name;
     });
@@ -434,9 +460,9 @@ bool WriteEntry(const Planned &p, Sink &sink, uint32_t *crcOut, uint32_t *sizeOu
     return ok;
 }
 
-bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why) {
+bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why, bool plugin = false) {
     std::vector<Planned> plan;
-    if (!Plan(items, &plan, why)) return false;
+    if (!Plan(items, &plan, why, plugin)) return false;
     std::vector<uint8_t> directory;
     for (const Planned &p : plan) {
         const uint32_t offset = (uint32_t)sink.Size();
@@ -537,6 +563,26 @@ void Reader::Close() {
 }
 
 bool Reader::Open(const std::wstring &path, std::wstring *why) {
+    plugin_ = false;
+    return OpenFile(path, why);
+}
+
+bool Reader::OpenPlugin(const std::wstring &path, std::wstring *why) {
+    plugin_ = true;
+    return OpenFile(path, why);
+}
+
+bool Reader::OpenBytes(std::vector<uint8_t> bytes, std::wstring *why) {
+    plugin_ = false;
+    return OpenMemory(std::move(bytes), why);
+}
+
+bool Reader::OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why) {
+    plugin_ = true;
+    return OpenMemory(std::move(bytes), why);
+}
+
+bool Reader::OpenFile(const std::wstring &path, std::wstring *why) {
     Close();
     compressed_ = false;
     std::wstring local;
@@ -562,7 +608,7 @@ bool Reader::Open(const std::wstring &path, std::wstring *why) {
     return true;
 }
 
-bool Reader::OpenBytes(std::vector<uint8_t> bytes, std::wstring *why) {
+bool Reader::OpenMemory(std::vector<uint8_t> bytes, std::wstring *why) {
     Close();
     std::wstring local;
     if (!why) why = &local;
@@ -722,7 +768,7 @@ bool Reader::Check(std::wstring *why) {
             return false;
         }
         Kind kind = Kind::Theme;
-        if (!Admit(name, names, &kind, why)) return false;
+        if (!Admit(name, names, &kind, why, plugin_)) return false;
         if (const wchar_t *p = AttributeProblem(external)) {
             *why = who + p;
             return false;
@@ -744,7 +790,7 @@ bool Reader::Check(std::wstring *why) {
         *why = L"has a damaged central directory";
         return false;
     }
-    if (!CountsFit(kinds, why)) return false;
+    if (!CountsFit(kinds, why, plugin_)) return false;
 
     // Each local header must agree with the directory, and the entries, directory and end
     // record must cover the file exactly.
@@ -948,6 +994,15 @@ bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, st
     if (!why) why = &local;
     MemorySink sink(out);
     if (WriteArchive(items, sink, why)) return true;
+    out->clear();
+    return false;
+}
+
+bool WritePluginToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    MemorySink sink(out);
+    if (WriteArchive(items, sink, why, true)) return true;
     out->clear();
     return false;
 }

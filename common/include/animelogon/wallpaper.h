@@ -12,6 +12,10 @@
 // writes into wallpapers\ itself. It is the default theme's wallpaper and otherwise an ordinary
 // entry, loaded and trusted like any other; while it is missing, the default theme shows the
 // built-in "default" in its place.
+//
+// A signed plugin (plugin.h) is installed as the wallpaper whose id is the plugin's own, holding
+// wallpaper.ini, plugin.xml, plugin.sig and the files plugin.xml lists. A newer version of the same
+// plugin replaces that directory whole, so its id, and everything naming it, stays.
 #pragma once
 
 #include <cstdint>
@@ -22,7 +26,7 @@
 
 namespace animelogon {
 
-enum class WallpaperKind { Image, Video, Scene };
+enum class WallpaperKind { Image, Video, Scene, Plugin };
 
 struct WallpaperInfo {
     std::wstring id;
@@ -40,14 +44,18 @@ struct WallpaperInfo {
     bool sceneVideo = false;
     int sceneTrialWidth = 0, sceneTrialHeight = 0;
     int sceneFps = 60, sceneScale = 100, sceneP95Us = 0;
+    // Plugin only: the plugin's version and the contract it speaks, as its plugin.xml says.
+    std::wstring pluginVersion;
+    int pluginContract = 0;
     // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp, or
-    // of video.mp4 followed by those of audio.wav. The elevated helper fills it in and uses it to
-    // find a wallpaper that is already installed. Empty when unknown.
+    // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml. The elevated
+    // helper fills it in and uses it to find a wallpaper that is already installed. Empty when unknown.
     std::wstring sha256;
 
     // Filled in by LoadWallpaper; never stored in wallpaper.ini.
     std::wstring videoPath, audioPath, imagePath;  // empty where the wallpaper has no such file
     std::wstring scenePath;
+    std::wstring pluginPath;  // a plugin's plugin.xml
     // A scene in the first scene format, which is no longer played: only its still picture is shown.
     bool sceneLegacy = false;
     uint64_t bytes = 0;                            // the payload on disk

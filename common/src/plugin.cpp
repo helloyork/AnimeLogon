@@ -1,0 +1,644 @@
+#include "animelogon/plugin.h"
+
+#include <windows.h>
+#include <bcrypt.h>
+#include <tlhelp32.h>
+
+#include <algorithm>
+#include <cwchar>
+#include <set>
+
+#include "animelogon/files.h"
+#include "animelogon/secure.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+#include "animelogon/xml.h"
+
+namespace animelogon::plugin {
+namespace {
+
+bool Fail(std::wstring *why, const std::wstring &what) {
+    if (why) *why = what;
+    return false;
+}
+
+bool IsLowerHex(std::wstring_view s, size_t n) {
+    if (s.size() != n) return false;
+    for (wchar_t c : s)
+        if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return false;
+    return true;
+}
+
+bool IsLanguage(const std::wstring &lang) { return lang == L"zh-Hans" || lang == L"zh-Hant" || lang == L"en" || lang == L"ja"; }
+
+// Printable text of 1..limit characters on one line.
+bool IsLabel(const std::wstring &text, size_t limit) {
+    if (text.empty() || text.size() > limit) return false;
+    for (wchar_t c : text)
+        if (c < 0x20 || c == 0x7F) return false;
+    return true;
+}
+
+// A whole decimal number, nothing before or after it.
+bool ParseNumber(const std::wstring &text, double *out) {
+    if (text.empty() || text.size() > 32) return false;
+    wchar_t *end = nullptr;
+    const double v = std::wcstod(text.c_str(), &end);
+    if (!end || *end || !(v == v) || v > 1e12 || v < -1e12) return false;
+    *out = v;
+    return true;
+}
+
+bool ParsePositive(const std::wstring &text, long long limit, long long *out) {
+    long long n = 0;
+    if (!ParseInt(text, &n) || n < 0 || n > limit) return false;
+    *out = n;
+    return true;
+}
+
+// A file name in the archive as plugin.xml may list it: what the plugin archive admits (package.h),
+// without "..", a leading or trailing '/', or a backslash, and not plugin.xml or plugin.sig.
+bool IsFilePath(const std::wstring &path) {
+    if (path.empty() || path.size() > 64 || path == kManifestName || path == kSignatureName) return false;
+    for (wchar_t c : path)
+        if (c <= 32 || c > 126 || c == L'\\') return false;
+    if (path.front() == L'/' || path.back() == L'/') return false;
+    for (size_t start = 0;;) {
+        const size_t end = path.find(L'/', start);
+        const std::wstring part = path.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+        if (part.empty() || part == L"." || part == L"..") return false;
+        if (end == std::wstring::npos) break;
+        start = end + 1;
+    }
+    return true;
+}
+
+bool SameNoCase(const std::string &a, const std::string &b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return false;
+    return true;
+}
+
+class ManifestReader {
+public:
+    explicit ManifestReader(Manifest *m) : m_(*m) {}
+
+    bool Read(const xml::Element &root) {
+        if (root.name != L"plugin") return Fail(root, L"the root element must be <plugin>");
+        const std::wstring *id = nullptr, *version = nullptr, *contract = nullptr, *key = nullptr, *arch = nullptr;
+        for (const auto &[name, value] : root.attributes) {
+            if (name == L"id") id = &value;
+            else if (name == L"version") version = &value;
+            else if (name == L"contract") contract = &value;
+            else if (name == L"key") key = &value;
+            else if (name == L"arch") arch = &value;
+            else return Fail(root, L"unknown attribute " + name);
+        }
+        long long n = 0;
+        if (!id || !IsLowerHex(*id, 16)) return Fail(root, L"id must be 16 lowercase hex digits");
+        if (!version || !IsVersion(*version)) return Fail(root, L"version must be up to four dotted numbers");
+        if (!contract || !ParsePositive(*contract, 1000000, &n) || !n) return Fail(root, L"contract must be a positive number");
+        m_.contract = (int)n;
+        if (!key || !ParsePositive(*key, 1000000, &n) || !n) return Fail(root, L"key must be a positive number");
+        m_.key = (int)n;
+        if (!arch || (*arch != L"x64" && *arch != L"arm64")) return Fail(root, L"arch must be x64 or arm64");
+        m_.id = *id, m_.version = *version, m_.arch = *arch;
+
+        std::set<std::wstring> once;
+        const xml::Element *settings = nullptr, *migrate = nullptr;
+        for (const xml::Element &e : root.children) {
+            if (e.name != L"name" && !once.insert(e.name).second) return Fail(e, L"<" + e.name + L"> may appear once");
+            if (e.name == L"name") {
+                if (!Name(e)) return false;
+            } else if (e.name == L"scene") {
+                if (!Scene(e)) return false;
+            } else if (e.name == L"engine") {
+                const std::wstring *exe = e.Find(L"exe");
+                if (e.attributes.size() != 1 || !exe || !e.children.empty()) return Fail(e, L"<engine> has only exe");
+                m_.engine = ToUtf8(*exe);
+            } else if (e.name == L"timing") {
+                const std::wstring *ms = e.Find(L"prepare_after_desktop_ms");
+                if (e.attributes.size() != 1 || !ms || !e.children.empty() || !ParsePositive(*ms, 3600000, &n))
+                    return Fail(e, L"<timing> has only prepare_after_desktop_ms, 0 to 3600000");
+                m_.prepareAfterDesktopMs = (unsigned)n;
+            } else if (e.name == L"settings") {
+                settings = &e;
+            } else if (e.name == L"migrate") {
+                migrate = &e;
+            } else if (e.name == L"files") {
+                if (!Files(e)) return false;
+            } else {
+                return Fail(e, L"unknown element <" + e.name + L">");
+            }
+        }
+        if (m_.names.empty()) return Fail(root, L"a plugin needs a <name>");
+        if (!once.count(L"scene") || !once.count(L"engine") || !once.count(L"files"))
+            return Fail(root, L"a plugin needs <scene>, <engine> and <files>");
+        if (!m_.Find(m_.still) || !m_.Find(m_.thumb)) return Fail(root, L"the still and thumbnail must be listed files");
+        if (m_.engine.compare(0, 7, "engine/") != 0 || m_.engine.size() < 12 ||
+            !SameNoCase(m_.engine.substr(m_.engine.size() - 4), ".exe") || !m_.Find(m_.engine))
+            return Fail(root, L"the engine must be a listed .exe under engine/");
+        if (settings && !Settings(*settings)) return false;
+        if (migrate && !Migrate(*migrate)) return false;
+        return true;
+    }
+
+    const std::wstring &error() const { return error_; }
+
+private:
+    bool Fail(const xml::Element &e, const std::wstring &what) {
+        if (error_.empty()) error_ = Format(L"line %d: %s", e.line, what.c_str());
+        return false;
+    }
+    bool FailText(const std::wstring &what) {
+        if (error_.empty()) error_ = what;
+        return false;
+    }
+
+    bool Name(const xml::Element &e) {
+        const std::wstring *lang = e.Find(L"lang"), *text = e.Find(L"text");
+        if (e.attributes.size() != 2 || !lang || !text || !e.children.empty()) return Fail(e, L"<name> has only lang and text");
+        if (!IsLanguage(*lang)) return Fail(e, L"unknown language " + *lang);
+        if (!IsLabel(*text, kMaxName)) return Fail(e, L"a name is 1 to 64 printable characters");
+        if (!m_.names.emplace(*lang, *text).second) return Fail(e, L"a second name in " + *lang);
+        return true;
+    }
+
+    bool Scene(const xml::Element &e) {
+        const std::wstring *width = e.Find(L"width"), *height = e.Find(L"height"), *still = e.Find(L"still"), *thumb = e.Find(L"thumb");
+        long long w = 0, h = 0;
+        if (e.attributes.size() != 4 || !width || !height || !still || !thumb || !e.children.empty())
+            return Fail(e, L"<scene> has width, height, still and thumb");
+        if (!ParsePositive(*width, 16384, &w) || !ParsePositive(*height, 16384, &h) || !w || !h)
+            return Fail(e, L"width and height must be 1 to 16384");
+        m_.width = (int)w, m_.height = (int)h;
+        m_.still = ToUtf8(*still), m_.thumb = ToUtf8(*thumb);
+        return true;
+    }
+
+    bool Files(const xml::Element &list) {
+        if (!list.attributes.empty()) return Fail(list, L"<files> takes no attributes");
+        for (const xml::Element &e : list.children) {
+            const std::wstring *path = e.Find(L"path"), *bytes = e.Find(L"bytes"), *sha = e.Find(L"sha256");
+            long long n = 0;
+            if (e.name != L"file" || e.attributes.size() != 3 || !path || !bytes || !sha || !e.children.empty())
+                return Fail(e, L"<files> holds <file path bytes sha256/>");
+            if (!IsFilePath(*path)) return Fail(e, L"not a file name a plugin may use: " + *path);
+            if (!ParsePositive(*bytes, package::kMaxPluginFileBytes, &n)) return Fail(e, L"bad size for " + *path);
+            if (!IsLowerHex(*sha, 64)) return Fail(e, L"bad sha256 for " + *path);
+            File f{ToUtf8(*path), (uint64_t)n, *sha};
+            for (const File &o : m_.files)
+                if (SameNoCase(o.path, f.path)) return Fail(e, *path + L" is listed twice");
+            m_.files.push_back(std::move(f));
+            if (m_.files.size() > package::kMaxPluginEntries - 2) return Fail(e, L"too many files");
+        }
+        return true;
+    }
+
+    // <tr lang label [detail]/> into `texts`.
+    bool Translation(const xml::Element &e, std::map<std::wstring, Text> *texts, bool detailAllowed) {
+        Text t;
+        std::wstring lang;
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"lang") lang = value;
+            else if (name == L"label") t.label = value;
+            else if (name == L"detail" && detailAllowed) t.detail = value;
+            else return Fail(e, L"unknown attribute " + name);
+        }
+        if (!IsLanguage(lang)) return Fail(e, L"unknown language " + lang);
+        if (!IsLabel(t.label, kMaxLabel)) return Fail(e, L"a label is 1 to 48 printable characters");
+        if (!t.detail.empty() && !IsLabel(t.detail, kMaxDetail)) return Fail(e, L"a detail is up to 120 printable characters");
+        if (!e.children.empty()) return Fail(e, L"<tr> holds nothing");
+        if (!texts->emplace(lang, t).second) return Fail(e, L"a second <tr> in " + lang);
+        return true;
+    }
+
+    bool Settings(const xml::Element &list) {
+        if (!list.attributes.empty()) return Fail(list, L"<settings> takes no attributes");
+        for (const xml::Element &e : list.children) {
+            if (e.name == L"group") {
+                const std::wstring *label = e.Find(L"label");
+                if (e.attributes.size() != 1 || !label || !IsLabel(*label, kMaxLabel)) return Fail(e, L"a group has only a label");
+                std::map<std::wstring, Text> texts;
+                for (const xml::Element &c : e.children)
+                    if (c.name == L"tr" && !Translation(c, &texts, false)) return false;
+                std::map<std::wstring, std::wstring> labels;
+                for (const auto &[lang, t] : texts) labels[lang] = t.label;
+                for (const xml::Element &c : e.children) {
+                    if (c.name == L"tr") continue;
+                    if (c.name == L"group") return Fail(c, L"groups do not nest");
+                    if (!Setting(c, *label, labels)) return false;
+                }
+            } else if (!Setting(e, L"", {})) {
+                return false;
+            }
+        }
+        for (const plugin::Setting &s : m_.settings)
+            if (!s.when.empty() && !When(s)) return false;
+        return true;
+    }
+
+    bool Setting(const xml::Element &e, const std::wstring &group, const std::map<std::wstring, std::wstring> &groupTexts) {
+        plugin::Setting s;
+        s.group = group;
+        s.groupTexts = groupTexts;
+        skin::Setting &b = s.base;
+        if (e.name == L"toggle") b.kind = skin::SettingKind::Toggle;
+        else if (e.name == L"number") b.kind = skin::SettingKind::Number;
+        else if (e.name == L"choice") b.kind = skin::SettingKind::Choice;
+        else if (e.name == L"file") b.kind = skin::SettingKind::Text;
+        else return Fail(e, L"unknown setting <" + e.name + L">");
+        const std::wstring *def = nullptr, *min = nullptr, *max = nullptr, *step = nullptr, *kind = nullptr;
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"id") b.id = value;
+            else if (name == L"label") b.label = value;
+            else if (name == L"detail") b.detail = value;
+            else if (name == L"when") s.when = value;
+            else if (name == L"default" && e.name != L"file") def = &value;
+            else if (name == L"min" && e.name == L"number") min = &value;
+            else if (name == L"max" && e.name == L"number") max = &value;
+            else if (name == L"step" && e.name == L"number") step = &value;
+            else if (name == L"kind" && e.name == L"file") kind = &value;
+            else return Fail(e, L"unknown attribute " + name);
+        }
+        if (!skin::IsSettingId(b.id)) return Fail(e, L"a setting id is 1 to 32 of a-z, 0-9 and '-'");
+        if (m_.FindSetting(b.id)) return Fail(e, L"setting " + b.id + L" is repeated");
+        if (!IsLabel(b.label, kMaxLabel)) return Fail(e, L"setting " + b.id + L" needs a label of up to 48 characters");
+        if (!b.detail.empty() && !IsLabel(b.detail, kMaxDetail)) return Fail(e, L"setting " + b.id + L" has a bad detail");
+        for (const xml::Element &c : e.children) {
+            if (c.name == L"tr") {
+                if (!Translation(c, &s.texts, true)) return false;
+            } else if (c.name == L"option" && e.name == L"choice") {
+                if (!Option(c, &s)) return false;
+            } else {
+                return Fail(c, L"unexpected <" + c.name + L"> in setting " + b.id);
+            }
+        }
+        if (e.name == L"toggle") {
+            b.options = {{L"on", L"on"}, {L"off", L"off"}};
+            if (!def || (*def != L"on" && *def != L"off")) return Fail(e, L"a toggle's default is on or off");
+        } else if (e.name == L"number") {
+            double d = 0;
+            if (!min || !max || !ParseNumber(*min, &b.min) || !ParseNumber(*max, &b.max) || b.min >= b.max ||
+                (step && (!ParseNumber(*step, &b.step) || b.step <= 0)))
+                return Fail(e, L"a number needs min < max and a positive step");
+            if (!def || !ParseNumber(*def, &d) || d < b.min || d > b.max) return Fail(e, L"a number's default lies within min and max");
+        } else if (e.name == L"choice") {
+            if (b.options.empty()) return Fail(e, L"a choice needs options");
+            if (!def || std::none_of(b.options.begin(), b.options.end(), [&](const skin::Option &o) { return o.value == *def; }))
+                return Fail(e, L"a choice's default is one of its options");
+        } else {
+            if (!kind || (*kind != L"audio" && *kind != L"font")) return Fail(e, L"a file's kind is audio or font");
+            s.file = *kind;
+        }
+        if (def) b.fallback = *def;
+        m_.settings.push_back(std::move(s));
+        if (m_.settings.size() > kMaxSettings) return Fail(e, L"too many settings");
+        return true;
+    }
+
+    bool Option(const xml::Element &e, plugin::Setting *s) {
+        const std::wstring *value = nullptr, *label = nullptr;
+        std::map<std::wstring, Text> texts;
+        for (const auto &[name, v] : e.attributes) {
+            if (name == L"value") value = &v;
+            else if (name == L"label") label = &v;
+            else return Fail(e, L"unknown attribute " + name);
+        }
+        if (!value || !IsLabel(*value, 64) || !label || !IsLabel(*label, kMaxLabel)) return Fail(e, L"an option has a value and a label");
+        for (const skin::Option &o : s->base.options)
+            if (o.value == *value) return Fail(e, L"option " + *value + L" is repeated");
+        for (const xml::Element &c : e.children)
+            if (c.name != L"tr" || !Translation(c, &texts, false)) return error_.empty() ? Fail(c, L"an option holds only <tr>") : false;
+        if (s->base.options.size() >= skin::kMaxOptions) return Fail(e, L"too many options");
+        s->base.options.push_back({*value, *label});
+        for (const auto &[lang, t] : texts) s->options[lang][*value] = t.label;
+        return true;
+    }
+
+    // "$id", "!$id" or "$id=value", naming another toggle or choice.
+    bool When(const plugin::Setting &s) {
+        std::wstring w = s.when;
+        const bool negated = !w.empty() && w[0] == L'!';
+        if (negated) w.erase(0, 1);
+        if (w.size() < 2 || w[0] != L'$') return FailText(L"setting " + s.base.id + L": when is $id, !$id or $id=value");
+        const size_t eq = w.find(L'=');
+        const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
+        const plugin::Setting *other = m_.FindSetting(id);
+        if (!other || other == &s || (other->base.kind != skin::SettingKind::Toggle && other->base.kind != skin::SettingKind::Choice) ||
+            !other->file.empty())
+            return FailText(L"setting " + s.base.id + L": when must name another toggle or choice");
+        if (eq != std::wstring::npos) {
+            const std::wstring value = w.substr(eq + 1);
+            if (negated || std::none_of(other->base.options.begin(), other->base.options.end(),
+                                        [&](const skin::Option &o) { return o.value == value; }))
+                return FailText(L"setting " + s.base.id + L": when compares with a value of " + id);
+        }
+        return true;
+    }
+
+    bool Migrate(const xml::Element &list) {
+        if (!list.attributes.empty()) return Fail(list, L"<migrate> takes no attributes");
+        for (const xml::Element &e : list.children) {
+            const std::wstring *from = e.Find(L"from"), *to = e.Find(L"to");
+            if (e.name != L"key" || e.attributes.size() != 2 || !from || !to || !e.children.empty())
+                return Fail(e, L"<migrate> holds <key from to/>");
+            if (!skin::IsSettingId(*from) || !m_.FindSetting(*to)) return Fail(e, L"a migrated key ends at a setting of this version");
+            m_.migrate.emplace_back(*from, *to);
+        }
+        return true;
+    }
+
+    Manifest &m_;
+    std::wstring error_;
+};
+
+// --- signatures --------------------------------------------------------------------------------
+
+struct Provider {
+    BCRYPT_ALG_HANDLE h = nullptr;
+    explicit Provider(const wchar_t *id) {
+        if (BCryptOpenAlgorithmProvider(&h, id, nullptr, 0) != 0) h = nullptr;
+    }
+    ~Provider() {
+        if (h) BCryptCloseAlgorithmProvider(h, 0);
+    }
+};
+
+bool Digest(const void *message, size_t size, uint8_t out[32]) {
+    Provider sha(BCRYPT_SHA256_ALGORITHM);
+    return sha.h && size <= 0xFFFFFFFFu &&
+           BCryptHash(sha.h, nullptr, 0, (PUCHAR)message, (ULONG)size, out, 32) == 0;
+}
+
+bool HashFile(const std::wstring &path, uint64_t *bytes, std::wstring *sha) {
+    std::wstring reason;
+    HANDLE h = secure::OpenPlainFile(path, &reason);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size{};
+    Sha256 hash;
+    const bool ok = GetFileSizeEx(h, &size) && hash.UpdateFromHandle(h);
+    CloseHandle(h);
+    if (!ok) return false;
+    *bytes = (uint64_t)size.QuadPart;
+    *sha = hash.Finish();
+    return !sha->empty();
+}
+
+bool CheckOpened(Checked *c, std::wstring *why, const Trust &trust) {
+    const package::Reader &r = *c->reader;
+    const package::Entry *xml = r.Find("plugin.xml"), *sig = r.Find("plugin.sig");
+    if (!xml || !sig) return Fail(why, L"has no plugin.xml or plugin.sig");
+    std::wstring reason;
+    if (!r.Read(*xml, package::kMaxPluginManifestBytes, &c->xml, &reason)) return Fail(why, L"plugin.xml " + reason);
+    if (!r.Read(*sig, package::kPluginSignatureBytes, &c->signature, &reason)) return Fail(why, L"plugin.sig " + reason);
+    Manifest &m = c->manifest;
+    if (!ParseManifest(std::string_view((const char *)c->xml.data(), c->xml.size()), &m, &reason))
+        return Fail(why, L"plugin.xml " + reason);
+    if (m.contract != kContract)
+        return Fail(why, Format(L"is made for contract %d, and this AnimeLogon speaks contract %d", m.contract, kContract));
+    if (!Verify(c->xml.data(), c->xml.size(), c->signature.data(), c->signature.size(), m.key, trust, why)) return false;
+    c->sha256 = Sha256Of(c->xml.data(), c->xml.size());
+    if (Revoked(m, c->sha256, trust, why)) return false;
+    if (m.arch != Architecture())
+        return Fail(why, Format(L"is made for %s, and this AnimeLogon runs as %s", m.arch.c_str(), Architecture()));
+    size_t files = 0;
+    std::vector<uint8_t> bytes;
+    for (const package::Entry &e : r.Entries()) {
+        if (e.kind != package::Kind::PluginFile) continue;
+        ++files;
+        const File *f = m.Find(e.name);
+        const std::wstring who = FromUtf8(e.name);
+        if (!f || f->path != e.name) return Fail(why, who + L" is not listed in plugin.xml");
+        if (f->bytes != e.size) return Fail(why, who + L" is not the size plugin.xml says");
+        if (!r.Read(e, package::kMaxPluginFileBytes, &bytes, &reason)) return Fail(why, who + L" " + reason);
+        if (Sha256Of(bytes.data(), bytes.size()) != f->sha256) return Fail(why, who + L" does not hash to what plugin.xml says");
+    }
+    if (files != m.files.size()) return Fail(why, L"is missing a file plugin.xml lists");
+    return true;
+}
+
+}  // namespace
+
+const wchar_t *Architecture() {
+#if defined(_M_ARM64)
+    return L"arm64";
+#else
+    return L"x64";
+#endif
+}
+
+const File *Manifest::Find(std::string_view path) const {
+    for (const File &f : files)
+        if (f.path == path) return &f;
+    return nullptr;
+}
+
+const Setting *Manifest::FindSetting(std::wstring_view settingId) const {
+    for (const Setting &s : settings)
+        if (s.base.id == settingId) return &s;
+    return nullptr;
+}
+
+std::wstring Manifest::Name(std::wstring_view language) const {
+    for (const auto &[lang, name] : names)
+        if (lang == language) return name;
+    const auto hans = names.find(L"zh-Hans");
+    if (hans != names.end()) return hans->second;
+    return names.empty() ? std::wstring() : names.begin()->second;
+}
+
+bool ParseManifest(std::string_view utf8, Manifest *out, std::wstring *why) {
+    xml::Limits limits;
+    limits.bytes = package::kMaxPluginManifestBytes;
+    limits.depth = 6;  // plugin > settings > group > choice > option > tr
+    limits.elements = 4096;
+    limits.attributes = 16;
+    xml::Element root;
+    std::wstring error;
+    if (!xml::Parse(utf8, &root, &error, limits)) return Fail(why, error);
+    Manifest m;
+    ManifestReader reader(&m);
+    if (!reader.Read(root)) return Fail(why, reader.error());
+    *out = std::move(m);
+    return true;
+}
+
+bool IsVersion(std::wstring_view version) {
+    size_t parts = 0, digits = 0;
+    for (size_t i = 0; i <= version.size(); ++i) {
+        if (i == version.size() || version[i] == L'.') {
+            if (!digits || ++parts > 4) return false;
+            digits = 0;
+        } else if (version[i] >= L'0' && version[i] <= L'9') {
+            if (++digits > 9) return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+int CompareVersions(std::wstring_view a, std::wstring_view b) {
+    auto next = [](std::wstring_view &s) {
+        long long n = 0;
+        size_t i = 0;
+        for (; i < s.size() && s[i] != L'.'; ++i) n = n * 10 + (s[i] - L'0');
+        s.remove_prefix(i < s.size() ? i + 1 : i);
+        return n;
+    };
+    while (!a.empty() || !b.empty()) {
+        const long long x = next(a), y = next(b);
+        if (x != y) return x < y ? -1 : 1;
+    }
+    return 0;
+}
+
+bool Accepts(const Setting &s, const std::wstring &value) {
+    if (!s.file.empty()) return value.empty() || files::IsFileId(value);
+    switch (s.base.kind) {
+    case skin::SettingKind::Toggle:
+    case skin::SettingKind::Choice:
+        return std::any_of(s.base.options.begin(), s.base.options.end(), [&](const skin::Option &o) { return o.value == value; });
+    case skin::SettingKind::Number: {
+        double v = 0;
+        return ParseNumber(value, &v) && v >= s.base.min && v <= s.base.max;
+    }
+    default:
+        return false;
+    }
+}
+
+const Trust &Release() {
+    // The keys AnimeLogon's owner signs plugins with, by number, and what has been withdrawn. While
+    // there are no keys here, every plugin is refused.
+    static const Trust trust{};
+    return trust;
+}
+
+bool Verify(const void *message, size_t size, const uint8_t *signature, size_t signatureBytes, int key,
+            const Trust &trust, std::wstring *why) {
+    const Key *k = nullptr;
+    for (const Key &candidate : trust.keys)
+        if (candidate.number == key) k = &candidate;
+    if (!k) return Fail(why, Format(L"is signed with key %d, which this AnimeLogon does not have", key));
+    if (signatureBytes != 64) return Fail(why, L"has a signature of the wrong size");
+    uint8_t digest[32];
+    if (!Digest(message, size, digest)) return Fail(why, L"could not be hashed");
+    Provider ecdsa(BCRYPT_ECDSA_P256_ALGORITHM);
+    if (!ecdsa.h) return Fail(why, L"could not be checked: no ECDSA P-256 provider");
+    uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64];
+    auto *header = reinterpret_cast<BCRYPT_ECCKEY_BLOB *>(blob);
+    header->dwMagic = BCRYPT_ECDSA_PUBLIC_P256_MAGIC;
+    header->cbKey = 32;
+    memcpy(blob + sizeof(BCRYPT_ECCKEY_BLOB), k->x, 32);
+    memcpy(blob + sizeof(BCRYPT_ECCKEY_BLOB) + 32, k->y, 32);
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (BCryptImportKeyPair(ecdsa.h, nullptr, BCRYPT_ECCPUBLIC_BLOB, &handle, blob, sizeof(blob), 0) != 0)
+        return Fail(why, Format(L"could not be checked: key %d does not load", key));
+    const NTSTATUS status = BCryptVerifySignature(handle, nullptr, digest, sizeof(digest), (PUCHAR)signature, 64, 0);
+    BCryptDestroyKey(handle);
+    if (status != 0) return Fail(why, L"is not signed by its key: plugin.sig does not match plugin.xml");
+    return true;
+}
+
+bool Revoked(const Manifest &m, const std::wstring &manifestSha256, const Trust &trust, std::wstring *why) {
+    if (std::find(trust.revokedKeys.begin(), trust.revokedKeys.end(), m.key) != trust.revokedKeys.end())
+        return !Fail(why, Format(L"is signed with key %d, which has been withdrawn", m.key));
+    if (std::find(trust.revokedManifests.begin(), trust.revokedManifests.end(), manifestSha256) != trust.revokedManifests.end())
+        return !Fail(why, L"has been withdrawn");
+    return false;
+}
+
+bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why, const Trust &trust) {
+    Checked c;
+    c.reader = std::make_unique<package::Reader>();
+    std::wstring reason;
+    if (!c.reader->OpenPlugin(path, &reason)) return Fail(why, reason);
+    if (!CheckOpened(&c, why, trust)) return false;
+    *out = std::move(c);
+    return true;
+}
+
+bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why, const Trust &trust) {
+    Checked c;
+    c.reader = std::make_unique<package::Reader>();
+    std::wstring reason;
+    if (!c.reader->OpenPluginBytes(std::move(bytes), &reason)) return Fail(why, reason);
+    if (!CheckOpened(&c, why, trust)) return false;
+    *out = std::move(c);
+    return true;
+}
+
+std::wstring LocalPath(const std::wstring &dir, std::string_view path) {
+    std::wstring out = dir + L"\\";
+    for (char c : path) out += c == '/' ? L'\\' : (wchar_t)(unsigned char)c;
+    return out;
+}
+
+bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why, const Trust &trust) {
+    std::vector<uint8_t> xml, sig;
+    std::wstring reason;
+    const std::wstring xmlPath = dir + L"\\" + kManifestName, sigPath = dir + L"\\" + kSignatureName;
+    if (!secure::IsTrusted(xmlPath, &reason)) return Fail(why, L"plugin.xml " + reason);
+    if (!secure::IsTrusted(sigPath, &reason)) return Fail(why, L"plugin.sig " + reason);
+    if (!secure::ReadFileBytes(xmlPath, &xml, package::kMaxPluginManifestBytes) ||
+        !secure::ReadFileBytes(sigPath, &sig, package::kPluginSignatureBytes))
+        return Fail(why, L"plugin.xml or plugin.sig could not be read");
+    Manifest m;
+    if (!ParseManifest(std::string_view((const char *)xml.data(), xml.size()), &m, &reason)) return Fail(why, L"plugin.xml " + reason);
+    if (m.contract != kContract) return Fail(why, Format(L"is made for contract %d", m.contract));
+    if (!Verify(xml.data(), xml.size(), sig.data(), sig.size(), m.key, trust, why)) return false;
+    if (Revoked(m, Sha256Of(xml.data(), xml.size()), trust, why)) return false;
+    if (m.arch != Architecture()) return Fail(why, L"is made for " + m.arch);
+    for (const File &f : m.files) {
+        if (f.path.compare(0, 7, "engine/") != 0) continue;
+        const std::wstring path = LocalPath(dir, f.path);
+        uint64_t bytes = 0;
+        std::wstring sha;
+        if (!secure::IsTrusted(path, &reason)) return Fail(why, FromUtf8(f.path) + L" " + reason);
+        if (!HashFile(path, &bytes, &sha)) return Fail(why, FromUtf8(f.path) + L" could not be read");
+        if (bytes != f.bytes || sha != f.sha256) return Fail(why, FromUtf8(f.path) + L" is not the file plugin.xml lists");
+    }
+    *out = std::move(m);
+    return true;
+}
+
+bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
+    const std::wstring prefix = dir + L"\\";
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    std::vector<HANDLE> ending;
+    bool ok = true;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    for (BOOL more = Process32FirstW(snap, &e); more; more = Process32NextW(snap, &e)) {
+        if (e.th32ProcessID == 0 || e.th32ProcessID == GetCurrentProcessId()) continue;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+        if (!h) continue;
+        wchar_t image[MAX_PATH * 2];
+        DWORD n = ARRAYSIZE(image);
+        const bool inside = QueryFullProcessImageNameW(h, 0, image, &n) && n > prefix.size() &&
+                            EqualsNoCase(std::wstring_view(image, prefix.size()), prefix);
+        CloseHandle(h);
+        if (!inside) continue;
+        h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, e.th32ProcessID);
+        if (!h || !TerminateProcess(h, 1)) {
+            ok = false;
+            if (h) CloseHandle(h);
+            continue;
+        }
+        ending.push_back(h);
+    }
+    CloseHandle(snap);
+    const ULONGLONG until = GetTickCount64() + waitMs;
+    for (HANDLE h : ending) {
+        const ULONGLONG now = GetTickCount64();
+        if (WaitForSingleObject(h, now < until ? (DWORD)(until - now) : 0) != WAIT_OBJECT_0) ok = false;
+        CloseHandle(h);
+    }
+    return ok;
+}
+
+}  // namespace animelogon::plugin

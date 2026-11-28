@@ -90,6 +90,8 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
+# Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
+target_sources(animelogon_tests PRIVATE plugin_tests.cpp)
 # A theme's background music: the format, settings.ini, which plays, and the library keeping it.
 target_sources(animelogon_tests PRIVATE music_tests.cpp)
 # Where the library is: the drives an install may go on, and the stores following the library.

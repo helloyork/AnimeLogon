@@ -9,7 +9,8 @@
 //   - payloads are checked for the one shape the logon screen reads: an MP4, canonical WAV
 //     (wallpaper.h), a canonical bitmap of the size wallpaper.ini declares (bitmap.h);
 //   - a wallpaper's sha256 is computed here from its payload, never taken from the staging;
-//   - an id is never reused: a command that would write over an existing entry fails;
+//   - an id is never reused: a command that would write over an existing entry fails (except
+//     --commit-plugin, below);
 //   - on any failure everything the command wrote is removed again.
 //
 // What a staged directory holds, and nothing else (no links, no other names):
@@ -27,6 +28,11 @@
 //                       components\<name>.xml for each components/<name>.xml theme.xml names;
 //                       music\, staged as for --commit-file, exactly when theme.xml names a
 //                       music file (music.wav, .mp3, .m4a or .flac).
+//   --commit-plugin     plugin.alplugin, a signed plugin (plugin.h), checked in full here: the
+//                       signature against the keys built into this program, and every file against
+//                       the manifest. It is installed as the wallpaper of the plugin's own id; a newer
+//                       or the same version replaces an installed one whole, in place, and an older
+//                       one is refused.
 //
 // Everything is written through a Target, so tests can run the same code against a plain
 // directory without elevation.
@@ -40,6 +46,10 @@
 #include <vector>
 
 #include "animelogon/settings.h"
+
+namespace animelogon::plugin {
+struct Trust;
+}
 
 namespace store {
 
@@ -60,6 +70,8 @@ public:
     // Copies the rest of `source`, from its current position, into a new `file`.
     virtual DWORD CopyInto(HANDLE source, const std::wstring &file) const = 0;
     virtual DWORD RemoveTree(const std::wstring &dir) const = 0;
+    // Renames a directory in the stores to a name that is free, keeping what it holds and its ACL.
+    virtual DWORD Move(const std::wstring &from, const std::wstring &to) const;
     // settings.ini as it is now, for what it still names; false when it could not be read cleanly.
     virtual bool ReadSettings(animelogon::Settings *out) const;
 };
@@ -78,6 +90,7 @@ bool IsImportDir(const std::wstring &dir);
 // cannot be written or removed. Neither can the bundled wallpaper (kBundledWallpaper), which
 // install.exe writes: committing under its id is kBadArgs, and removing it is kOk and does nothing.
 int CommitWallpaper(const Target &t, const std::wstring &id, const std::wstring &dir);
+// Also ends a plugin's program still running from the wallpaper's directory.
 int RemoveWallpaper(const Target &t, const std::wstring &id);
 int CommitComponent(const Target &t, const std::wstring &id, const std::wstring &dir);
 int RemoveComponent(const Target &t, const std::wstring &id);
@@ -87,6 +100,19 @@ int RemoveTheme(const Target &t, const std::wstring &id);
 // A staged sound file into the library's files\ (`kind` is "audio"). Its id is the SHA-256 of
 // sound.wav, which the settings app works out as well; `id` receives it.
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
+
+// What --commit-plugin did.
+struct PluginResult {
+    std::wstring id;                // the plugin's, which is its wallpaper's
+    std::wstring version;
+    std::wstring previousVersion;   // the version it replaced; empty for a new install
+};
+// Installs a staged signed plugin: a new install, or in place of an installed one with the same id
+// and an older or the same version, after ending its program if it is running. The new files are
+// written beside the old, which they replace only once complete. `trust` is plugin::Release() unless
+// a test gives its own keys.
+int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result = nullptr,
+                 const animelogon::plugin::Trust *trust = nullptr);
 
 // The library files settings.ini names: every theme's greeting sounds and music that are files (files.h).
 std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);

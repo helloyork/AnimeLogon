@@ -30,6 +30,15 @@
 //   preview.png                     optional
 // with at most kMaxComponentEntries entries. Neither kind of archive may hold the other's files.
 //
+// .alplugin, a signed plugin (plugin.h), is read only through OpenPlugin, and no other archive
+// may hold any of its files:
+//   plugin.xml                      exactly one; at most kMaxPluginManifestBytes
+//   plugin.sig                      exactly one; kPluginSignatureBytes
+//   anything else                   the files plugin.xml lists, each at most kMaxPluginFileBytes;
+//                                   names of printable ASCII without spaces, at most 64 bytes
+// with at most kMaxPluginEntries entries. Every other kind of archive refuses a program or
+// library (.exe, .dll, .sys) and plugin.xml simply by never listing them.
+//
 // The reader refuses, saying why in one line for the log:
 //   - an archive over kMaxArchiveBytes, with more than kMaxEntries entries, or with an
 //     archive comment;
@@ -72,10 +81,16 @@ constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::
 constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
 
 // Alc and Part: a component archive's component.alc, and its assets and modules.
-enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part };
+// PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
+// the rest.
+enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;
+constexpr size_t kMaxPluginEntries = 512;  // with 64-byte names, a central directory well inside its cap
+constexpr uint32_t kMaxPluginManifestBytes = 256 * 1024;
+constexpr uint32_t kPluginSignatureBytes = 64;
+constexpr uint32_t kMaxPluginFileBytes = 256 * 1024 * 1024;
 
 // Is `name` one the format allows? `kind` (optional) receives what it is.
 bool Classify(std::string_view name, Kind *kind);
@@ -107,6 +122,9 @@ public:
     bool Open(const std::wstring &path, std::wstring *why);
     // The same for an archive already in memory.
     bool OpenBytes(std::vector<uint8_t> bytes, std::wstring *why);
+    // Open and OpenBytes for a plugin archive, by the plugin's rules above instead of the others'.
+    bool OpenPlugin(const std::wstring &path, std::wstring *why);
+    bool OpenPluginBytes(std::vector<uint8_t> bytes, std::wstring *why);
     void Close();
     // After a refused Open: true when the reason was an entry that is compressed, which is what
     // a zip tool makes unless it is told to store, so the settings app can say how to fix it.
@@ -135,6 +153,8 @@ public:
     HANDLE File() const { return file_; }
 
 private:
+    bool OpenFile(const std::wstring &path, std::wstring *why);
+    bool OpenMemory(std::vector<uint8_t> bytes, std::wstring *why);
     bool Check(std::wstring *why);
     bool ReadAt(uint64_t offset, void *buffer, size_t size) const;
     bool CrcOf(const Entry &entry, uint32_t *crc) const;
@@ -144,6 +164,7 @@ private:
     uint64_t size_ = 0;
     std::vector<Entry> entries_;
     bool compressed_ = false;
+    bool plugin_ = false;  // checked by the plugin archive's rules
 };
 
 // One entry for the writer: its archive name, and its bytes, read from `file` when that is
@@ -162,5 +183,7 @@ struct Item {
 bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstring *why);
 // The same into memory.
 bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
+// A plugin archive into memory, by the plugin's rules: plugin.xml, plugin.sig, then the rest by name.
+bool WritePluginToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
 
 }  // namespace animelogon::package

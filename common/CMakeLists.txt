@@ -26,6 +26,7 @@ add_library(animelogon_common STATIC
     src/others.cpp
     src/package.cpp
     src/paths.cpp
+    src/plugin.cpp
     src/resolve.cpp
     src/rotation.cpp
     src/scenegraph.cpp

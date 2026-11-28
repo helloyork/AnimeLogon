@@ -7,6 +7,7 @@
 
 #include "animelogon/library.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
@@ -66,6 +67,19 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
     WallpaperInfo w;
     if (!ParseWallpaperInfo(FromUtf8(bytes), &w, &reason)) return *why = L"wallpaper.ini " + reason, false;
     w.id = id;
+    if (w.kind == WallpaperKind::Plugin) {
+        // Its manifest and signature, and the size of what the manifest lists. Before anything starts
+        // the plugin, plugin::CheckInstalled verifies the signature again and hashes its program.
+        w.pluginPath = WallpaperDir(id) + L"\\" + plugin::kManifestName;
+        if (!TrustedPayload(w.pluginPath, &w.bytes, why) ||
+            !TrustedPayload(WallpaperDir(id) + L"\\" + plugin::kSignatureName, &w.bytes, why) ||
+            !secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes))
+            return false;
+        plugin::Manifest m;
+        if (!plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, why)) return false;
+        if (m.id != id || m.version != w.pluginVersion) return *why = L"plugin.xml and wallpaper.ini disagree", false;
+        for (const plugin::File &f : m.files) w.bytes += f.bytes;
+    }
     if (w.kind == WallpaperKind::Scene) {
         w.scenePath = WallpaperDir(id) + L"\\scene.xml";
         w.imagePath = WallpaperDir(id) + L"\\still.bmp";
@@ -153,8 +167,10 @@ std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wal
 std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     const bool video = w.kind == WallpaperKind::Video || (w.kind == WallpaperKind::Scene && w.sceneVideo);
     std::wstring out = Format(L"type = %s\r\nname = %s\r\nsource = %s\r\nimported = %s\r\nwidth = %d\r\nheight = %d\r\n",
-                              w.kind == WallpaperKind::Scene ? L"scene" : video ? L"video" : L"image", OneLine(w.name).c_str(), OneLine(w.sourceName).c_str(),
-                              OneLine(w.importedAt).c_str(), w.width, w.height);
+                              w.kind == WallpaperKind::Plugin ? L"plugin" : w.kind == WallpaperKind::Scene ? L"scene" : video ? L"video" : L"image",
+                              OneLine(w.name).c_str(), OneLine(w.sourceName).c_str(), OneLine(w.importedAt).c_str(), w.width, w.height);
+    if (w.kind == WallpaperKind::Plugin)
+        out += Format(L"plugin_version = %s\r\ncontract = %d\r\n", OneLine(w.pluginVersion).c_str(), w.pluginContract);
     if (video)
         out += Format(L"frame_rate = %u/%u\r\nduration_ms = %lld\r\naudio = %s\r\n", w.frameRateNum, w.frameRateDen,
                       w.durationMs, w.hasAudio ? L"true" : L"false");
@@ -209,6 +225,8 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
                 if (n < 0 || n > 10000000) badTier = true; else w.sceneP95Us = (int)n;
             }
         }
+        else if (key == L"plugin_version") w.pluginVersion = value;
+        else if (key == L"contract" && ParseInt(value, &n) && n > 0 && n <= 1000000) w.pluginContract = (int)n;
         else if (key == L"sha256") {
             badHash = !IsLowerHex(value, 64);
             if (!badHash) w.sha256 = value;
@@ -227,9 +245,22 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
     if (type == L"image") w.kind = WallpaperKind::Image;
     else if (type == L"video") w.kind = WallpaperKind::Video;
     else if (type == L"scene") w.kind = WallpaperKind::Scene;
+    else if (type == L"plugin") w.kind = WallpaperKind::Plugin;
     else return fail(L"has an unknown type");
     if (!haveWidth || !haveHeight) return fail(L"has no valid width and height");
     if (badHash) return fail(L"has a bad sha256");
+    if (w.kind == WallpaperKind::Plugin) {
+        // A plugin draws itself: none of the video's or scene's fields apply.
+        if (!plugin::IsVersion(w.pluginVersion) || !w.pluginContract) return fail(L"has no valid plugin version and contract");
+        WallpaperInfo p;
+        p.kind = w.kind, p.name = w.name, p.sourceName = w.sourceName, p.importedAt = w.importedAt;
+        p.width = w.width, p.height = w.height, p.sha256 = w.sha256;
+        p.pluginVersion = w.pluginVersion, p.pluginContract = w.pluginContract;
+        *info = std::move(p);
+        return true;
+    }
+    w.pluginVersion.clear();
+    w.pluginContract = 0;
     if (w.kind == WallpaperKind::Scene && (badTier || (w.sceneTrialWidth == 0) != (w.sceneTrialHeight == 0) ||
         (uint64_t)w.sceneTrialWidth*w.sceneTrialHeight > 64*1024*1024)) return fail(L"has an invalid scene trial profile");
     if (w.kind == WallpaperKind::Image || (w.kind == WallpaperKind::Scene && !w.sceneVideo)) {

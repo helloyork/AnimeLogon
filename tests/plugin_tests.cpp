@@ -1,0 +1,424 @@
+// Signed plugins (plugin.h): the manifest, signatures and withdrawals, the plugin archive and the
+// other archives' refusal of programs (package.h), and the elevated helper's install, in-place
+// upgrade and removal (store.h), against a key made for each run. Nothing here is signed with a key
+// a release build accepts.
+#include "check.h"
+
+#include <windows.h>
+#include <bcrypt.h>
+
+#include <algorithm>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "animelogon/package.h"
+#include "animelogon/paths.h"
+#include "animelogon/plugin.h"
+#include "animelogon/secure.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+#include "animelogon/wallpaper.h"
+
+#include "commit.h"
+#include "scratch.h"
+#include "store.h"
+
+using namespace animelogon;
+
+namespace {
+
+// An ECDSA P-256 key pair made for this run.
+class TestKey {
+public:
+    explicit TestKey(int number) {
+        pub_.number = number;
+        uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64] = {};
+        ULONG n = 0;
+        ok_ = BCryptOpenAlgorithmProvider(&alg_, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 &&
+              BCryptGenerateKeyPair(alg_, &key_, 256, 0) == 0 && BCryptFinalizeKeyPair(key_, 0) == 0 &&
+              BCryptExportKey(key_, nullptr, BCRYPT_ECCPUBLIC_BLOB, blob, sizeof(blob), &n, 0) == 0 && n == sizeof(blob);
+        memcpy(pub_.x, blob + sizeof(BCRYPT_ECCKEY_BLOB), 32);
+        memcpy(pub_.y, blob + sizeof(BCRYPT_ECCKEY_BLOB) + 32, 32);
+    }
+    ~TestKey() {
+        if (key_) BCryptDestroyKey(key_);
+        if (alg_) BCryptCloseAlgorithmProvider(alg_, 0);
+    }
+    bool ok() const { return ok_; }
+    const plugin::Key &pub() const { return pub_; }
+    std::vector<uint8_t> Sign(const std::string &message) const {
+        uint8_t digest[32] = {};
+        BCRYPT_ALG_HANDLE sha = nullptr;
+        std::vector<uint8_t> sig(64);
+        ULONG n = 0;
+        if (BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
+            BCryptHash(sha, nullptr, 0, (PUCHAR)message.data(), (ULONG)message.size(), digest, 32);
+            BCryptCloseAlgorithmProvider(sha, 0);
+        }
+        BCryptSignHash(key_, nullptr, digest, 32, sig.data(), 64, &n, 0);
+        return sig;
+    }
+
+private:
+    BCRYPT_ALG_HANDLE alg_ = nullptr;
+    BCRYPT_KEY_HANDLE key_ = nullptr;
+    plugin::Key pub_;
+    bool ok_ = false;
+};
+
+const char *kSettings =
+    "  <settings>\n"
+    "    <group label=\"Rooms\">\n"
+    "      <tr lang=\"ja\" label=\"Heya\"/>\n"
+    "      <toggle id=\"room-a\" label=\"A\" default=\"on\"><tr lang=\"en\" label=\"Room A\"/></toggle>\n"
+    "      <toggle id=\"room-b\" label=\"B\" default=\"on\"/>\n"
+    "    </group>\n"
+    "    <toggle id=\"voice\" label=\"Voice\" detail=\"Greetings and replies\" default=\"off\"/>\n"
+    "    <number id=\"volume\" label=\"Volume\" min=\"0\" max=\"100\" step=\"1\" default=\"50\" when=\"$voice\"/>\n"
+    "    <choice id=\"lang\" label=\"Language\" default=\"zh\" when=\"$voice\">\n"
+    "      <option value=\"zh\" label=\"Chinese\"><tr lang=\"ja\" label=\"Chugokugo\"/></option>\n"
+    "      <option value=\"en\" label=\"English\"/>\n"
+    "    </choice>\n"
+    "    <file id=\"music\" kind=\"audio\" label=\"Music\" when=\"!$voice\"/>\n"
+    "    <file id=\"font\" kind=\"font\" label=\"Font\" when=\"$lang=en\"/>\n"
+    "  </settings>\n"
+    "  <migrate><key from=\"old-volume\" to=\"volume\"/></migrate>\n";
+
+struct FakePlugin {
+    std::string id = "0123456789abcdef", version = "1.0.0", arch = ToUtf8(plugin::Architecture());
+    int contract = plugin::kContract, key = 7;
+    std::map<std::string, std::string> files = {
+        {"engine/engine.exe", "MZ not really a program"},
+        {"assets/room.bin", "the room"},
+        {"still.png", "a still"},
+        {"thumb.png", "a thumbnail"},
+    };
+
+    std::string Manifest() const {
+        std::string x = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"" + id + "\" version=\"" + version +
+                        "\" contract=\"" + std::to_string(contract) + "\" key=\"" + std::to_string(key) + "\" arch=\"" + arch + "\">\n";
+        x += "  <name lang=\"en\" text=\"A test plugin\"/>\n  <name lang=\"zh-Hans\" text=\"Test\"/>\n";
+        x += "  <scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>\n";
+        x += "  <engine exe=\"engine/engine.exe\"/>\n  <timing prepare_after_desktop_ms=\"15000\"/>\n";
+        x += kSettings;
+        x += "  <files>\n";
+        for (const auto &[path, bytes] : files)
+            x += "    <file path=\"" + path + "\" bytes=\"" + std::to_string(bytes.size()) + "\" sha256=\"" +
+                 ToUtf8(Sha256Of(bytes.data(), bytes.size())) + "\"/>\n";
+        return x + "  </files>\n</plugin>\n";
+    }
+};
+
+std::vector<uint8_t> Pack(const std::string &xml, const std::vector<uint8_t> *sig, const std::map<std::string, std::string> &files) {
+    std::vector<package::Item> items;
+    items.push_back({"plugin.xml", L"", std::vector<uint8_t>(xml.begin(), xml.end())});
+    if (sig) items.push_back({"plugin.sig", L"", *sig});
+    for (const auto &[path, bytes] : files) items.push_back({path, L"", std::vector<uint8_t>(bytes.begin(), bytes.end())});
+    std::vector<uint8_t> out;
+    std::wstring why;
+    package::WritePluginToMemory(items, &out, &why);
+    return out;
+}
+
+// The plugin's archive, signed by `key`.
+std::vector<uint8_t> Signed(const FakePlugin &p, const TestKey &key) {
+    const std::string xml = p.Manifest();
+    const std::vector<uint8_t> sig = key.Sign(xml);
+    return Pack(xml, &sig, p.files);
+}
+
+plugin::Trust TrustOf(const TestKey &key) {
+    plugin::Trust t;
+    t.keys.push_back(key.pub());
+    return t;
+}
+
+bool Checks(std::vector<uint8_t> archive, const plugin::Trust &trust, std::wstring *why = nullptr) {
+    plugin::Checked c;
+    std::wstring local;
+    return plugin::CheckArchiveBytes(std::move(archive), &c, why ? why : &local, trust);
+}
+
+bool Contains(const std::wstring &text, const wchar_t *part) { return text.find(part) != std::wstring::npos; }
+
+std::wstring ScratchDir() {
+    wchar_t temp[MAX_PATH + 1];
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    std::wstring dir = temp;
+    while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
+    dir += L"\\animelogon-plugin-test-" + RandomHex(6);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
+
+// An import directory holding `archive` as the elevated helper expects it.
+std::wstring Stage(const std::wstring &scratch, const std::vector<uint8_t> &archive) {
+    const std::wstring dir = scratch + L"\\AnimeLogon\\import\\" + RandomHex(6);
+    paths::CreateDirectories(dir);
+    scratch::WriteFileBytes(dir + L"\\plugin.alplugin", archive.data(), archive.size());
+    return dir;
+}
+
+bool Exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+}  // namespace
+
+TEST(PluginManifestReads) {
+    plugin::Manifest m;
+    std::wstring why;
+    const FakePlugin p;
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
+    CHECK(m.id == L"0123456789abcdef" && m.version == L"1.0.0" && m.contract == plugin::kContract && m.key == 7);
+    CHECK(m.arch == plugin::Architecture() && m.width == 3840 && m.height == 2160 && m.prepareAfterDesktopMs == 15000);
+    CHECK(m.engine == "engine/engine.exe" && m.still == "still.png" && m.thumb == "thumb.png" && m.files.size() == 4);
+    CHECK(m.Name(L"en") == L"A test plugin" && m.Name(L"ja") == L"Test");
+    CHECK(m.settings.size() == 7);
+    const plugin::Setting *a = m.FindSetting(L"room-a"), *volume = m.FindSetting(L"volume"), *lang = m.FindSetting(L"lang"),
+                          *music = m.FindSetting(L"music");
+    CHECK(a && a->group == L"Rooms" && a->groupTexts.at(L"ja") == L"Heya" && a->texts.at(L"en").label == L"Room A");
+    CHECK(a && a->base.kind == skin::SettingKind::Toggle && a->base.fallback == L"on");
+    CHECK(volume && volume->base.kind == skin::SettingKind::Number && volume->base.max == 100 && volume->when == L"$voice");
+    CHECK(lang && lang->base.options.size() == 2 && lang->options.at(L"ja").at(L"zh") == L"Chugokugo");
+    CHECK(music && music->file == L"audio" && music->base.fallback.empty() && music->group.empty());
+    CHECK(m.migrate.size() == 1 && m.migrate[0].first == L"old-volume" && m.migrate[0].second == L"volume");
+    // Values a theme may give.
+    CHECK(a && plugin::Accepts(*a, L"off") && !plugin::Accepts(*a, L"false"));
+    CHECK(volume && plugin::Accepts(*volume, L"0") && plugin::Accepts(*volume, L"62.5") && !plugin::Accepts(*volume, L"101"));
+    CHECK(lang && plugin::Accepts(*lang, L"en") && !plugin::Accepts(*lang, L"fr"));
+    CHECK(music && plugin::Accepts(*music, L"") && !plugin::Accepts(*music, L"C:\\music.wav"));
+}
+
+TEST(PluginManifestRefuses) {
+    const std::string good = FakePlugin().Manifest();
+    const auto refuses = [&](const std::string &from, const std::string &to) {
+        std::string x = good;
+        const size_t at = x.find(from);
+        if (at == std::string::npos) return std::printf("  no %s in the manifest\n", from.c_str()), false;
+        x.replace(at, from.size(), to);
+        plugin::Manifest m;
+        std::wstring why;
+        return !plugin::ParseManifest(x, &m, &why) && !why.empty();
+    };
+    CHECK(refuses("<plugin id=\"0123456789abcdef\"", "<plugin id=\"0123456789ABCDEF\""));
+    CHECK(refuses("version=\"1.0.0\"", "version=\"1.0.0-beta\""));
+    CHECK(refuses("arch=\"", "arch=\"x86\" x=\""));
+    CHECK(refuses("<plugin ", "<plugins "));
+    CHECK(refuses("<timing ", "<extra/>\n  <timing "));
+    CHECK(refuses("  <name lang=\"en\" text=\"A test plugin\"/>\n", "  <name lang=\"fr\" text=\"Un test\"/>\n"));
+    CHECK(refuses("<engine exe=\"engine/engine.exe\"/>", "<engine exe=\"assets/room.bin\"/>"));
+    CHECK(refuses("still=\"still.png\"", "still=\"missing.png\""));
+    CHECK(refuses("<scene width=\"3840\"", "<scene width=\"0\""));
+    CHECK(refuses("<file path=\"assets/room.bin\"", "<file path=\"../room.bin\""));
+    CHECK(refuses("<file path=\"assets/room.bin\"", "<file path=\"thumb.png\""));
+    CHECK(refuses("<toggle id=\"room-b\"", "<toggle id=\"room-a\""));
+    CHECK(refuses("<toggle id=\"room-b\"", "<toggle id=\"room_b\""));
+    CHECK(refuses("label=\"B\" default=\"on\"", "label=\"B\" default=\"true\""));
+    CHECK(refuses("default=\"50\"", "default=\"150\""));
+    CHECK(refuses("default=\"zh\"", "default=\"fr\""));
+    CHECK(refuses("kind=\"audio\"", "kind=\"video\""));
+    CHECK(refuses("when=\"!$voice\"", "when=\"$music\""));
+    CHECK(refuses("when=\"!$voice\"", "when=\"$voice=maybe\""));
+    CHECK(refuses("when=\"!$voice\"", "when=\"voice\""));
+    CHECK(refuses("label=\"Voice\"", "label=\"" + std::string(49, 'v') + "\""));
+    CHECK(refuses("to=\"volume\"", "to=\"nothing\""));
+    CHECK(refuses("<group label=\"Rooms\">", "<group label=\"Rooms\"><group label=\"Inner\"/>"));
+    std::string many = "  <settings>\n";
+    for (int i = 0; i < 33; ++i) many += "    <toggle id=\"t" + std::to_string(i) + "\" label=\"T\" default=\"on\"/>\n";
+    many += "  </settings>\n  <migrate/>\n";
+    CHECK(refuses(kSettings, many));
+}
+
+TEST(PluginVersions) {
+    CHECK(plugin::IsVersion(L"1") && plugin::IsVersion(L"1.8.0") && plugin::IsVersion(L"10.0.0.1"));
+    CHECK(!plugin::IsVersion(L"") && !plugin::IsVersion(L"1..0") && !plugin::IsVersion(L"1.0.") && !plugin::IsVersion(L"1.2.3.4.5"));
+    CHECK(!plugin::IsVersion(L"v1") && !plugin::IsVersion(L"1.0-rc"));
+    CHECK(plugin::CompareVersions(L"1.8.0", L"1.8") == 0 && plugin::CompareVersions(L"1.9", L"1.10") < 0);
+    CHECK(plugin::CompareVersions(L"2.0.0", L"1.99.99") > 0 && plugin::CompareVersions(L"1.8.0", L"1.8.0.1") < 0);
+}
+
+TEST(PluginArchiveVerifies) {
+    TestKey key(7);
+    CHECK(key.ok());
+    const FakePlugin p;
+    const plugin::Trust trust = TrustOf(key);
+    std::wstring why;
+    plugin::Checked c;
+    CHECK(plugin::CheckArchiveBytes(Signed(p, key), &c, &why, trust));
+    CHECK(c.manifest.id == L"0123456789abcdef" && c.signature.size() == 64);
+    CHECK(c.sha256 == Sha256Of(c.xml.data(), c.xml.size()));
+    // A release build has no key for it.
+    CHECK(!Checks(Signed(p, key), plugin::Release(), &why) && Contains(why, L"key 7"));
+}
+
+TEST(PluginArchiveRefusesWhatDoesNotVerify) {
+    TestKey key(7), other(7), second(8);
+    const FakePlugin p;
+    const plugin::Trust trust = TrustOf(key);
+    std::wstring why;
+    const std::string xml = p.Manifest();
+    const std::vector<uint8_t> sig = key.Sign(xml);
+
+    // Signed by another key with the same number, or not signed at all.
+    CHECK(!Checks(Signed(p, other), trust, &why) && Contains(why, L"not signed"));
+    CHECK(Pack(xml, nullptr, p.files).empty());
+    std::vector<uint8_t> shortSig(sig.begin(), sig.begin() + 63);
+    CHECK(!Checks(Pack(xml, &shortSig, p.files), trust, &why));
+    // A manifest changed after signing.
+    std::string changed = xml;
+    changed.replace(changed.find("1.0.0"), 5, "1.0.1");
+    CHECK(!Checks(Pack(changed, &sig, p.files), trust, &why) && Contains(why, L"not signed"));
+    // A file changed, missing or added after signing.
+    auto files = p.files;
+    files["assets/room.bin"] = "the rooM";
+    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"hash"));
+    files = p.files;
+    files["assets/room.bin"] = "the room, longer";
+    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"size"));
+    files = p.files;
+    files.erase("assets/room.bin");
+    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"missing"));
+    files = p.files;
+    files["engine/helper.dll"] = "MZ";
+    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"not listed"));
+    // Signed with a key this build does not have, or one withdrawn; a withdrawn manifest.
+    FakePlugin eight = p;
+    eight.key = 8;
+    CHECK(!Checks(Signed(eight, second), trust, &why) && Contains(why, L"key 8"));
+    plugin::Trust withdrawn = trust;
+    withdrawn.revokedKeys.push_back(7);
+    CHECK(!Checks(Signed(p, key), withdrawn, &why) && Contains(why, L"withdrawn"));
+    withdrawn = trust;
+    withdrawn.revokedManifests.push_back(Sha256Of(xml.data(), xml.size()));
+    CHECK(!Checks(Pack(xml, &sig, p.files), withdrawn, &why) && Contains(why, L"withdrawn"));
+    // Made for another architecture or contract, though properly signed.
+    FakePlugin arm = p;
+    arm.arch = arm.arch == "x64" ? "arm64" : "x64";
+    CHECK(!Checks(Signed(arm, key), trust, &why) && Contains(why, L"runs as"));
+    FakePlugin later = p;
+    later.contract = plugin::kContract + 1;
+    CHECK(!Checks(Signed(later, key), trust, &why) && Contains(why, L"contract"));
+    // A damaged archive: one byte of a file flipped behind the archive's back.
+    std::vector<uint8_t> bytes = Signed(p, key);
+    const std::string needle = "the room";
+    const auto at = std::search(bytes.begin(), bytes.end(), needle.begin(), needle.end());
+    CHECK(at != bytes.end());
+    if (at != bytes.end()) *at ^= 1;
+    CHECK(!Checks(bytes, trust, &why));
+}
+
+TEST(PluginFilesStayOutOfOtherArchives) {
+    // No other kind of archive may carry a program or a plugin manifest.
+    for (const char *name : {"plugin.xml", "plugin.sig", "engine/engine.exe", "engine.exe", "a.dll", "driver.sys", "assets/x.dll",
+                             "assets/engine.exe", "lib/x.dll"})
+        CHECK(!package::Classify(name, nullptr));
+    TestKey key(7);
+    const std::vector<uint8_t> archive = Signed(FakePlugin(), key);
+    package::Reader r;
+    std::wstring why;
+    CHECK(!r.OpenBytes(archive, &why));
+    CHECK(r.OpenPluginBytes(archive, &why));
+    // And a plugin archive holds a manifest and a signature, whatever else it has.
+    std::vector<uint8_t> out;
+    CHECK(!package::WritePluginToMemory({{"engine/engine.exe", L"", {'M', 'Z'}}}, &out, &why));
+    CHECK(!package::WritePluginToMemory({{"plugin.xml", L"", {'<'}}, {"has space.txt", L"", {'x'}}, {"plugin.sig", L"", {'s'}}},
+                                        &out, &why));
+}
+
+TEST(PluginWallpaperInfoRoundTrips) {
+    WallpaperInfo w;
+    w.kind = WallpaperKind::Plugin;
+    w.name = L"A plugin";
+    w.width = 3840;
+    w.height = 2160;
+    w.importedAt = L"2026-11-28T12:00:00";
+    w.pluginVersion = L"1.8.0";
+    w.pluginContract = 1;
+    w.sha256 = std::wstring(64, L'a');
+    WallpaperInfo back;
+    std::wstring why;
+    CHECK(ParseWallpaperInfo(SerializeWallpaperInfo(w), &back, &why));
+    CHECK(back.kind == WallpaperKind::Plugin && back.name == w.name && back.width == 3840 && back.height == 2160);
+    CHECK(back.pluginVersion == L"1.8.0" && back.pluginContract == 1 && back.sha256 == w.sha256 && !back.hasAudio);
+    CHECK(!ParseWallpaperInfo(L"type = plugin\r\nwidth = 10\r\nheight = 10\r\ncontract = 1\r\n", &back, &why));
+    CHECK(!ParseWallpaperInfo(L"type = plugin\r\nwidth = 10\r\nheight = 10\r\nplugin_version = 1.0\r\n", &back, &why));
+    // A video keeps no plugin fields.
+    CHECK(ParseWallpaperInfo(L"type = video\r\nwidth = 10\r\nheight = 10\r\nframe_rate = 30/1\r\nduration_ms = 1000\r\nplugin_version = 1.0\r\ncontract = 1\r\n",
+                             &back, &why));
+    CHECK(back.kind == WallpaperKind::Video && back.pluginVersion.empty() && back.pluginContract == 0);
+}
+
+TEST(PluginCommandLine) {
+    std::vector<commit::Command> commands;
+    const std::wstring dir = L"C:\\Users\\someone\\AppData\\Local\\AnimeLogon\\import\\0123456789ab";
+    CHECK(commit::Parse({L"--commit-plugin", dir}, &commands) == commit::kOk);
+    CHECK(commands.size() == 1 && commands[0].name == L"--commit-plugin" && commands[0].args.at(0) == dir);
+    CHECK(commit::Parse({L"--commit-plugin", L"C:\\Windows\\Temp"}, &commands) == commit::kBadArgs);
+    CHECK(commit::Parse({L"--commit-plugin"}, &commands) == commit::kBadArgs);
+}
+
+TEST(PluginInstallsUpgradesAndRefusesOlder) {
+    const std::wstring scratch = ScratchDir();
+    scratch::PlainTarget t(scratch + L"\\data");
+    TestKey key(7);
+    const plugin::Trust trust = TrustOf(key);
+    FakePlugin p;
+    const std::wstring id = L"0123456789abcdef";
+    const std::wstring dir = store::In(t, WallpaperDir(id));
+    store::PluginResult r;
+
+    // Without the key, nothing is written.
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r) == commit::kFailed);
+    CHECK(!Exists(dir));
+
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
+    CHECK(r.id == id && r.version == L"1.0.0" && r.previousVersion.empty());
+    CHECK(Exists(dir + L"\\engine\\engine.exe") && Exists(dir + L"\\assets\\room.bin") && Exists(dir + L"\\still.png"));
+    CHECK(Exists(dir + L"\\plugin.xml") && Exists(dir + L"\\plugin.sig") && Exists(dir + L"\\wallpaper.ini"));
+    CHECK(scratch::ReadText(dir + L"\\assets\\room.bin", 1024) == "the room");
+    const std::string xml = p.Manifest();
+    CHECK(scratch::ReadText(dir + L"\\plugin.xml", 1 << 20) == xml);
+    WallpaperInfo info;
+    std::wstring why;
+    CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(dir + L"\\wallpaper.ini", 1 << 16)), &info, &why));
+    CHECK(info.kind == WallpaperKind::Plugin && info.pluginVersion == L"1.0.0" && info.pluginContract == plugin::kContract);
+    CHECK(info.name == L"Test" && info.width == 3840 && info.sha256 == Sha256Of(xml.data(), xml.size()));
+
+    // The same version again repairs it in place.
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
+    CHECK(r.previousVersion == L"1.0.0");
+
+    // A newer version replaces it whole: a file it no longer has is gone, nothing is left beside it.
+    FakePlugin newer = p;
+    newer.version = "1.1.0";
+    newer.files.erase("assets/room.bin");
+    newer.files["assets/sub/new.bin"] = "a new room";
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(newer, key)), &r, &trust) == commit::kOk);
+    CHECK(r.version == L"1.1.0" && r.previousVersion == L"1.0.0");
+    CHECK(!Exists(dir + L"\\assets\\room.bin") && Exists(dir + L"\\assets\\sub\\new.bin"));
+    CHECK(!Exists(dir + L".new") && !Exists(dir + L".old"));
+
+    // An older version is refused, and what is installed stays.
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kFailed);
+    CHECK(Exists(dir + L"\\assets\\sub\\new.bin"));
+
+    // A staging directory with anything else in it is refused.
+    const std::wstring extra = Stage(scratch, Signed(newer, key));
+    scratch::WriteFileBytes(extra + L"\\notes.txt", "x", 1);
+    CHECK(store::CommitPlugin(t, extra, &r, &trust) == commit::kFailed);
+
+    // An id that belongs to another kind of wallpaper is not taken over.
+    FakePlugin squatter = p;
+    squatter.id = "00000000000000aa";
+    const std::wstring taken = store::In(t, WallpaperDir(L"00000000000000aa"));
+    paths::CreateDirectories(taken);
+    const std::string image = "type = image\r\nwidth = 4\r\nheight = 4\r\n";
+    scratch::WriteFileBytes(taken + L"\\wallpaper.ini", image.data(), image.size());
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(squatter, key)), &r, &trust) == commit::kFailed);
+    CHECK(scratch::ReadText(taken + L"\\wallpaper.ini", 1024) == image);
+
+    // Removed like any wallpaper.
+    CHECK(store::RemoveWallpaper(t, id) == commit::kOk);
+    CHECK(!Exists(dir));
+    secure::RemoveTree(scratch);
+}

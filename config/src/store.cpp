@@ -11,6 +11,7 @@
 #include "animelogon/library.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/skin.h"
@@ -524,6 +525,9 @@ bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *
                 std::wstring path = WallpaperDir(id) + L"\\" + name; std::replace(path.begin(), path.end(), L'/', L'\\'); payload.push_back(path);
             }
         }
+    } else if (w.kind == WallpaperKind::Plugin) {
+        payload.push_back(WallpaperDir(id) + L"\\" + plugin::kManifestName);
+        payload.push_back(WallpaperDir(id) + L"\\" + plugin::kSignatureName);
     } else if (w.kind == WallpaperKind::Image) payload.push_back(WallpaperImagePath(id));
     else payload.push_back(WallpaperVideoPath(id));
     if (w.hasAudio) payload.push_back(WallpaperAudioPath(id));
@@ -700,6 +704,10 @@ bool Target::ReadSettings(Settings *out) const {
     return problems.empty() || (problems.size() == 1 && problems.front().find(L"no valid theme") != std::wstring::npos);
 }
 
+DWORD Target::Move(const std::wstring &from, const std::wstring &to) const {
+    return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) ? ERROR_SUCCESS : GetLastError();
+}
+
 std::set<std::wstring> FilesNamedBy(const Settings &settings) {
     std::set<std::wstring> named;
     for (const auto &[theme, o] : settings.themeOverrides) {
@@ -815,7 +823,110 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
     // that happened to share its payload (a theme package or Workshop item made from the default
     // theme), and the rest of the same command line still goes ahead.
     if (id == kBundledWallpaper) return commit::kOk;
+    // A plugin's program holds its files open while it runs; nothing else ever runs from here.
+    plugin::EndProcessesIn(In(t, WallpaperDir(id)));
     return t.RemoveTree(In(t, WallpaperDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
+}
+
+int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result, const plugin::Trust *trust) {
+    if (!IsImportDir(dir)) return commit::kBadArgs;
+    constexpr const wchar_t *kArchiveName = L"plugin.alplugin";
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"plugin: data directory", why);
+    if (!HoldsExactly(dir, {kArchiveName}, {}, &why)) return Refused(L"plugin: refused", why);
+    // The archive is opened once, and no one can write it while it stays open; everything below
+    // reads it through that one handle. Whatever the staged name led to, nothing is written unless
+    // all of it verifies.
+    plugin::Checked c;
+    if (!plugin::CheckArchive(dir + L"\\" + kArchiveName, &c, &why, trust ? *trust : plugin::Release()))
+        return Refused(L"plugin: refused", why);
+    const plugin::Manifest &m = c.manifest;
+    if (!IsWallpaperId(m.id) || m.id == kBundledWallpaper) return Refused(L"plugin: refused", L"its id is not one a wallpaper may have");
+
+    const std::wstring target = In(t, WallpaperDir(m.id));
+    const std::wstring incoming = target + L".new", outgoing = target + L".old";
+    std::wstring previous;
+    if (Exists(target)) {
+        // Only an earlier or the same version of this plugin is replaced. A directory without a
+        // wallpaper.ini that reads is no wallpaper at all, and is replaced too.
+        std::vector<uint8_t> bytes;
+        WallpaperInfo old;
+        std::wstring reason;
+        if (ReadInstalled(t, In(t, WallpaperInfoPath(m.id)), kMaxIniBytes, &bytes, nullptr) &&
+            ParseWallpaperInfo(FromUtf8(WithoutBom(bytes)), &old, &reason)) {
+            if (old.kind != WallpaperKind::Plugin) return Refused(L"plugin: refused", L"its id belongs to another wallpaper");
+            if (plugin::CompareVersions(m.version, old.pluginVersion) < 0)
+                return Refused(L"plugin: refused", L"version " + m.version + L" is older than the installed " + old.pluginVersion);
+            previous = old.pluginVersion;
+        }
+    }
+
+    // Leftovers of a run that was cut short.
+    t.RemoveTree(incoming);
+    t.RemoveTree(outgoing);
+    DWORD e = t.MakeDirectory(In(t, WallpapersDir()));
+    if (e == ERROR_SUCCESS) e = t.MakeDirectory(incoming);
+    if (e != ERROR_SUCCESS) return Refused(L"plugin", Format(L"%s cannot be made (%lu)", incoming.c_str(), e));
+    std::set<std::wstring> made;
+    std::vector<uint8_t> bytes;
+    for (const package::Entry &entry : c.reader->Entries()) {
+        if (entry.kind != package::Kind::PluginFile) continue;
+        const plugin::File *f = m.Find(entry.name);
+        const std::wstring path = plugin::LocalPath(incoming, entry.name);
+        for (size_t slash = path.find(L'\\', incoming.size() + 1); e == ERROR_SUCCESS && slash != std::wstring::npos;
+             slash = path.find(L'\\', slash + 1))
+            if (made.insert(path.substr(0, slash)).second) e = t.MakeDirectory(path.substr(0, slash));
+        // The bytes written are the bytes hashed, read once more through the open archive.
+        if (e == ERROR_SUCCESS && (!f || !c.reader->Read(entry, package::kMaxPluginFileBytes, &bytes, &why) ||
+                                   Sha256Of(bytes.data(), bytes.size()) != f->sha256))
+            e = ERROR_INVALID_DATA;
+        if (e == ERROR_SUCCESS) e = t.WriteBytes(path, bytes.data(), bytes.size());
+        if (e != ERROR_SUCCESS) break;
+    }
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(incoming + L"\\" + plugin::kManifestName, c.xml.data(), c.xml.size());
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(incoming + L"\\" + plugin::kSignatureName, c.signature.data(), c.signature.size());
+    if (e == ERROR_SUCCESS) {
+        WallpaperInfo info;
+        info.kind = WallpaperKind::Plugin;
+        info.name = m.Name(L"zh-Hans");
+        info.width = m.width;
+        info.height = m.height;
+        info.pluginVersion = m.version;
+        info.pluginContract = m.contract;
+        info.sha256 = c.sha256;
+        SYSTEMTIME st;
+        GetLocalTime(&st);
+        info.importedAt = Format(L"%04u-%02u-%02uT%02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        const std::string ini = ToUtf8(SerializeWallpaperInfo(info));
+        // wallpaper.ini last: until it is there, nothing reads the entry.
+        e = t.WriteBytes(incoming + L"\\" + kInfoName, ini.data(), ini.size());
+    }
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(incoming);
+        return Refused(L"plugin", Format(L"writing plugin %s failed (%lu)", m.id.c_str(), e));
+    }
+
+    // The swap: the old directory out of the way, the new one into its place, the old one gone.
+    const bool replacing = Exists(target);
+    if (replacing) {
+        if (!plugin::EndProcessesIn(target)) ALOG(L"plugin: a program running from %s could not be ended", target.c_str());
+        e = t.Move(target, outgoing);
+        if (e != ERROR_SUCCESS) {
+            t.RemoveTree(incoming);
+            return Refused(L"plugin", Format(L"the installed plugin %s cannot be moved aside (%lu)", m.id.c_str(), e));
+        }
+    }
+    e = t.Move(incoming, target);
+    if (e != ERROR_SUCCESS) {
+        if (replacing) t.Move(outgoing, target);
+        t.RemoveTree(incoming);
+        return Refused(L"plugin", Format(L"plugin %s cannot be put in place (%lu)", m.id.c_str(), e));
+    }
+    if (replacing && t.RemoveTree(outgoing) != ERROR_SUCCESS) ALOG(L"plugin: %s could not be removed", outgoing.c_str());
+    ALOG(L"plugin: %s %s installed%s%s", m.id.c_str(), m.version.c_str(), previous.empty() ? L"" : L" in place of ",
+         previous.c_str());
+    if (result) *result = {m.id, m.version, previous};
+    return commit::kOk;
 }
 
 int CommitComponent(const Target &t, const std::wstring &id, const std::wstring &dir) {

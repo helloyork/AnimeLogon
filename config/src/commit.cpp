@@ -34,6 +34,7 @@ const Spec kSpecs[] = {
     {L"--remove-theme", {Arg::ImportedId}},
     {L"--commit-package", {Arg::Dir}},
     {L"--commit-file", {Arg::Dir, Arg::FileKind}},
+    {L"--commit-plugin", {Arg::Dir}},
     {L"--switch-on", {}},
     {L"--switch-off", {}},
 };
@@ -108,6 +109,7 @@ int Execute(const Command &c, const store::Target &t) {
     if (n == L"--remove-theme") return store::RemoveTheme(t, c.args.at(0));
     if (n == L"--commit-package") return store::CommitPackage(t, c.args.at(0));
     if (n == L"--commit-file") return store::CommitFile(t, c.args.at(0), c.args.at(1));
+    if (n == L"--commit-plugin") return store::CommitPlugin(t, c.args.at(0));
     if (n == L"--switch-on") return SwitchOn();
     if (n == L"--switch-off") return SwitchOff();
     return kBadArgs;
