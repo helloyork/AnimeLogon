@@ -221,11 +221,7 @@ bool LoadStored(const std::wstring &id, skin::Skin *component, std::wstring *why
         auto parsed = std::make_shared<alc::Component>();
         if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), parsed.get(), &reason))
             return *why = L"component.alc " + reason, false;
-        skin::Skin s;
-        s.name = parsed->name;
-        s.author = parsed->author;
-        s.format2 = std::move(parsed);
-        *component = std::move(s);
+        *component = skin::FromFormat2(std::move(parsed), ComponentDir(id));
         return true;
     }
     const std::wstring path = ComponentFilePath(id);

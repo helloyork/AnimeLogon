@@ -54,7 +54,11 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
 
-// A component file (.xml), staged for --commit-component as dir\component.xml, normalised.
+// A component file (.xml), staged for --commit-component as dir\component.xml, normalised. A
+// format 2 component -- a component.alc, standing for the folder it is in, or an .alcomponent --
+// is staged as dir\component.alc once it reads, with its assets as they are under dir\assets\,
+// each image decoded into the canonical bitmap the logon screen reads (alc::ImageFile) under
+// dir\images\, and its modules under dir\lib\.
 Result Component(const std::wstring &source, const std::wstring &dir);
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for

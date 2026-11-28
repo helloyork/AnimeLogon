@@ -9,8 +9,13 @@
 //       as the settings app's importer checks it, except that the wallpaper is not decoded; on top
 //       of that, every value theme.xml sets must be one its component takes, since any other is
 //       ignored when the theme is shown.
+//       A format 2 component -- a component.alc, standing for its folder, or an .alcomponent -- is
+//       read as the importer reads it, every asset decoded as the import decodes it; what it reads
+//       and what it may do are summarised.
 //   component_check --pack <folder> <out.altheme>
 //       Checks the folder as above and writes it as an .altheme (a zip of stored entries).
+//   component_check --pack-component <folder> <out.alcomponent>
+//       Checks a format 2 component's folder (component.alc, assets\, lib\) and packs it.
 //   component_check --builtin <id>
 //       Prints a built-in component (clock, battery, media, countdown, spectrum) to start from.
 //   component_check --write-reference <file>
@@ -28,6 +33,12 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
+
+#include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
+#include "animelogon/componentimages.h"
 #include <iterator>
 #include <map>
 #include <string>
@@ -479,12 +490,123 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
     *summary = Format(L"theme \"%s\", %zu component(s)", t.name.c_str(), t.components.size());
 }
 
+// A format 2 component's files by their names in an .alcomponent: from the archive, or from the
+// folder a component.alc is in (component.alc, assets/..., lib/<name>.lua).
+bool Format2Files(const fs::path &path, std::map<std::string, std::vector<uint8_t>> *files, std::vector<std::wstring> *problems) {
+    std::wstring why;
+    if (_wcsicmp(path.extension().c_str(), L".alcomponent") == 0) {
+        package::Reader reader;
+        if (!reader.Open(path.wstring(), &why)) {
+            problems->push_back(why);
+            if (reader.Compressed()) problems->push_back(L"an .alcomponent must be a zip of stored entries: use component_check --pack-component");
+            return false;
+        }
+        for (const package::Entry &e : reader.Entries()) {
+            std::vector<uint8_t> bytes;
+            if (!reader.Read(e, package::kMaxPartBytes, &bytes, &why)) return problems->push_back(why), false;
+            (*files)[e.name] = std::move(bytes);
+        }
+        return true;
+    }
+    std::error_code ec;
+    const fs::path folder = fs::is_directory(path, ec) ? path : fs::absolute(path, ec).parent_path();
+    for (auto it = fs::recursive_directory_iterator(folder, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        if (!it->is_regular_file(ec)) continue;
+        const std::wstring rel = fs::relative(it->path(), folder, ec).generic_wstring();
+        std::string name;
+        for (wchar_t c : rel) name.push_back(c >= 0x20 && c <= 0x7E ? (char)c : '?');
+        package::Kind kind;
+        if (!package::Classify(name, &kind) || (kind != package::Kind::Alc && kind != package::Kind::Part && kind != package::Kind::Preview))
+            continue;  // the folder may hold notes and sources besides
+        if (kind == package::Kind::Alc && !fs::is_directory(path, ec)) continue;  // the file given stands for it
+        std::string bytes;
+        if (!ReadFile(it->path(), package::kMaxPartBytes, &bytes)) return problems->push_back(FromUtf8(name) + L" cannot be read"), false;
+        (*files)[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+    }
+    if (!fs::is_directory(path, ec)) {
+        std::string bytes;
+        if (!ReadFile(path, alc::kMaxBytes, &bytes)) return problems->push_back(L"cannot be read, or larger than 512 KB"), false;
+        files->insert_or_assign("component.alc", std::vector<uint8_t>(bytes.begin(), bytes.end()));
+    }
+    return true;
+}
+
+// Checks a format 2 component as the importer would, and says what it is.
+void CheckFormat2(const fs::path &path, std::vector<std::wstring> *problems, std::vector<std::wstring> *notes, std::wstring *summary) {
+    std::map<std::string, std::vector<uint8_t>> files;
+    if (!Format2Files(path, &files, problems)) return;
+    const auto alcFile = files.find("component.alc");
+    if (alcFile == files.end()) return problems->push_back(L"there is no component.alc");
+    auto c = std::make_shared<alc::Component>();
+    std::wstring why;
+    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why))
+        return problems->push_back(L"component.alc: " + why);
+    size_t images = 0;
+    for (const auto &[name, bytes] : files) {
+        const std::wstring wide = FromUtf8(name);
+        if (!alc::IsAssetPath(wide)) continue;
+        image::Picture picture;
+        if (!DecodeAsset(wide, bytes, &picture, &why)) problems->push_back(wide + L" " + why);
+        else ++images;
+    }
+    // Images the markup names outright must be there; a name built from data is checked when drawn.
+    std::function<void(const std::vector<alc::Node> &)> scan = [&](const std::vector<alc::Node> &nodes) {
+        for (const alc::Node &n : nodes) {
+            if (n.kind == alc::Node::Kind::Element && n.name == L"image")
+                if (const alc::Attribute *src = n.Find(L"src"); src && src->kind == alc::Attribute::Kind::Literal &&
+                                                                 !files.count(ToUtf8(src->literal)))
+                    problems->push_back(L"<image src=\"" + src->literal + L"\"> names an asset that is not there");
+            scan(n.children);
+            for (const auto &b : n.branches) scan(b);
+            scan(n.otherwise);
+        }
+    };
+    scan(c->markup);
+    const alc::Reads reads = alc::Instance(c, {}).reads();
+    std::wstring what;
+    auto add = [&](bool yes, const wchar_t *word) {
+        if (yes) what += (what.empty() ? L"" : L", ") + std::wstring(word);
+    };
+    add(reads.seconds, L"seconds");
+    add(reads.battery, L"the battery");
+    add(reads.media, L"what is playing");
+    add(reads.session, L"the session");
+    add(reads.audio, L"the sound playing");
+    *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
+    if (!what.empty()) *summary += L"; reads " + what;
+    if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");
+    if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
+    if (!c->feed.empty()) notes->push_back(Format(L"it declares %zu Feed module(s)", c->feed.size()));
+    if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
+}
+
+int PackComponent(const fs::path &folder, const fs::path &out) {
+    std::vector<std::wstring> problems, notes;
+    std::wstring summary;
+    CheckFormat2(folder / L"component.alc", &problems, &notes, &summary);
+    for (const std::wstring &p : problems) Print(folder.wstring() + L": " + p);
+    if (!problems.empty()) return 1;
+    std::map<std::string, std::vector<uint8_t>> files;
+    Format2Files(folder / L"component.alc", &files, &problems);
+    std::vector<package::Item> items;
+    for (auto &[name, bytes] : files) items.push_back({name, L"", std::move(bytes)});
+    std::wstring why;
+    if (!package::Write(items, out.wstring(), &why)) {
+        Print(out.wstring() + L": " + why);
+        return 1;
+    }
+    Print(out.wstring() + L": packed, " + summary);
+    return 0;
+}
+
 bool CheckPath(const fs::path &path) {
     std::vector<std::wstring> problems, notes;
     std::wstring summary;
     std::error_code ec;
     const std::wstring shown = path.wstring();
-    if (fs::is_directory(path, ec) || path.filename() == L"theme.xml") {
+    if (_wcsicmp(path.extension().c_str(), L".alc") == 0 || _wcsicmp(path.extension().c_str(), L".alcomponent") == 0) {
+        CheckFormat2(path, &problems, &notes, &summary);
+    } else if (fs::is_directory(path, ec) || path.filename() == L"theme.xml") {
         // A theme.xml is checked with the folder it is in, as the package it belongs to.
         Contents c;
         const fs::path folder = fs::is_directory(path, ec) ? path : fs::absolute(path, ec).parent_path();
@@ -544,6 +666,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc < 2) return Usage();
     const std::wstring first = argv[1];
     if (first == L"--pack") return argc == 4 ? Pack(argv[2], argv[3]) : Usage();
+    if (first == L"--pack-component") return argc == 4 ? PackComponent(argv[2], argv[3]) : Usage();
     if (first == L"--write-reference") return argc == 3 ? WriteReference(argv[2]) : Usage();
     if (first == L"--check-reference") return argc == 3 ? CheckReference(argv[2]) : Usage();
     if (first == L"--builtin") {

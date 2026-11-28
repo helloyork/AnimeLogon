@@ -1095,3 +1095,76 @@ TEST(ImportDirIsNamedByItsRealPath) {
     RemoveDirectoryW(moved.c_str());
     secure::RemoveTree(scratch);
 }
+
+TEST(ImportFormat2Component) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::string alcText =
+        "<meta format=\"2\" name=\"Sky\" author=\"someone\"/>\n"
+        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{time.text}</text></line></panel>\n";
+    const std::string svg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#FFD54A\"/></svg>";
+    std::vector<uint8_t> dot((size_t)8 * 8 * 4, 255);
+    std::vector<uint8_t> png;
+    std::wstring why;
+    CHECK(image::EncodePng(8, 8, dot.data(), dot.size(), &png, &why));
+
+    // A folder: its component.alc stands for it; files that are not assets or modules stay behind.
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src + L"\\assets\\sub");
+    paths::CreateDirectories(src + L"\\lib");
+    WriteAll(src + L"\\component.alc", alcText);
+    WriteAll(src + L"\\assets\\sun.svg", svg);
+    WriteAll(src + L"\\assets\\sub\\dot.png", png.data(), png.size());
+    WriteAll(src + L"\\assets\\notes.txt", std::string("not an image"));
+    WriteAll(src + L"\\lib\\util.lua", std::string("return {}"));
+    WriteAll(src + L"\\readme.md", std::string("# Sky"));
+    const std::wstring staged = ImportDir(scratch);
+    const staging::Result r = staging::Component(src + L"\\component.alc", staged);
+    CHECK(r.ok && r.name == L"Sky");
+    CHECK(Exists(staged + L"\\component.alc") && Exists(staged + L"\\assets\\sun.svg") && Exists(staged + L"\\lib\\util.lua"));
+    CHECK(!Exists(staged + L"\\assets\\notes.txt") && !Exists(staged + L"\\readme.md"));
+    const std::vector<uint8_t> sunBmp = ReadAll(staged + L"\\images\\sun.svg.bmp");
+    int w = 0, h = 0;
+    CHECK(bitmap::ReadSize(sunBmp.data(), sunBmp.size(), sunBmp.size(), &w, &h) && w == 512 && h == 512);
+    CHECK(Exists(staged + L"\\images\\sub\\dot.png.bmp"));
+
+    // The elevated helper reads it all again and writes the entry, component.alc last.
+    CHECK(store::CommitComponent(t, kIdA, staged) == commit::kOk);
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+    CHECK(Text(ReadAll(installed + L"\\component.alc")) == alcText);
+    CHECK(ReadAll(installed + L"\\images\\sun.svg.bmp") == sunBmp);
+    CHECK(Exists(installed + L"\\images\\sub\\dot.png.bmp") && Exists(installed + L"\\assets\\sub\\dot.png") &&
+          Exists(installed + L"\\lib\\util.lua"));
+
+    // Anything else in the staged folder, or a picture where a canonical bitmap belongs, is refused.
+    const std::wstring extra = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", extra).ok);
+    WriteAll(extra + L"\\assets\\run.exe", std::string("MZ"));
+    CHECK(store::CommitComponent(t, kIdB, extra) == commit::kFailed && !Exists(store::In(t, ComponentDir(kIdB))));
+    const std::wstring fake = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", fake).ok);
+    DeleteFileW((fake + L"\\images\\sun.svg.bmp").c_str());
+    WriteAll(fake + L"\\images\\sun.svg.bmp", png.data(), png.size());
+    CHECK(store::CommitComponent(t, kIdB, fake) == commit::kFailed);
+    const std::wstring broken = ImportDir(scratch);
+    WriteAll(broken + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/><panel><text>{nosuch}</text></panel>"));
+    CHECK(store::CommitComponent(t, kIdB, broken) == commit::kFailed);
+
+    // An .alcomponent: the same files, packed.
+    std::vector<package::Item> items = {{"component.alc", L"", std::vector<uint8_t>(alcText.begin(), alcText.end())},
+                                        {"assets/sun.svg", L"", std::vector<uint8_t>(svg.begin(), svg.end())},
+                                        {"assets/sub/dot.png", L"", png}};
+    std::vector<uint8_t> zip;
+    CHECK(package::WriteToMemory(items, &zip, &why));
+    package::Reader reader;
+    CHECK(reader.OpenBytes(zip, &why));
+    const std::wstring packed = scratch + L"\\sky.alcomponent";
+    WriteAll(packed, zip.data(), zip.size());
+    const std::wstring fromZip = ImportDir(scratch);
+    CHECK(staging::Component(packed, fromZip).ok && Exists(fromZip + L"\\images\\sub\\dot.png.bmp"));
+    // A theme package's names are not a component archive's, nor the other way round.
+    items.push_back({"theme.xml", L"", Bytes("<theme format=\"1\" name=\"x\"/>")});
+    CHECK(!package::WriteToMemory(items, &zip, &why));
+    secure::RemoveTree(scratch);
+}

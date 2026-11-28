@@ -1,0 +1,27 @@
+<meta format="2" name="Greeting" author="AnimeLogon"/>
+
+<!-- A picture chosen by the time of day and a line of words the user writes, with a different
+     line on the start-up screen. -->
+<settings>
+  <text id="words" label="Words" default="Welcome back" max="60"/>
+  <number id="size" label="Size" default="4" min="2" max="8" step="0.5"/>
+</settings>
+
+<panel anchor="top-left" size={settings.size} margin="5">
+  <shadow blur="0.1" opacity="0.3"/>
+  {@const day = time.hour >= 6 and time.hour < 18}
+  <line>
+    <image src="assets/{day and 'sun' or 'moon'}.svg" size="1.2"/>
+    {#if session.state == "locked"}
+      <text space="0.3" weight="light">{settings.words}</text>
+    {:else}
+      <text space="0.3" weight="light">{day and "Good day" or "Good evening"}</text>
+    {/if}
+  </line>
+  {#if media.title}
+    <line gap="0.2">
+      <text size="0.45" opacity="0.8" max="18">{media.title}</text>
+      <bar value={media.progress} length="4" space="0.4"/>
+    </line>
+  {/if}
+</panel>

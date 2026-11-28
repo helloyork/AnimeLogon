@@ -501,6 +501,7 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
 }
 
 void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format) {
+    if (instance_ || skin.images != skin_.images) images_.clear();
     instance_.reset();
     style_ = style;
     format_ = FormatFor(format, style.locale);
@@ -514,7 +515,8 @@ ComPtr<ID2D1Bitmap1> SkinView::Image(const std::wstring &asset) {
     ComPtr<ID2D1Bitmap1> bitmap;
     int w = 0, h = 0;
     std::vector<uint8_t> bgra;
-    if (instance_ && instance_->images() && dc_ && instance_->images()->Load(asset, &w, &h, &bgra) && w > 0 && h > 0 &&
+    const alc::Images *source = instance_ ? instance_->images() : skin_.images.get();
+    if (source && dc_ && source->Load(asset, &w, &h, &bgra) && w > 0 && h > 0 &&
         bgra.size() == (size_t)w * h * 4) {
         const D2D1_BITMAP_PROPERTIES1 props =
             D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));

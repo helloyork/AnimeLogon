@@ -27,6 +27,7 @@
 
 namespace animelogon::alc {
 struct Component;
+class Images;
 }
 
 namespace animelogon::skin {
@@ -41,7 +42,8 @@ constexpr size_t kMaxTemplate = 256;                   // characters of a text's
 constexpr size_t kMaxSettingId = 32;                   // characters of a setting id
 
 // Colors: a list of colours at places along a gradient (Stop, ParseStops).
-enum class SettingKind { Choice, Toggle, Number, Color, Font, Date, Colors };
+// Text: a line of words (a format 2 component's text or place setting).
+enum class SettingKind { Choice, Toggle, Number, Color, Font, Date, Colors, Text };
 
 struct Option {
     std::wstring value, label;
@@ -58,9 +60,12 @@ struct Skin {
     std::wstring name, author;
     std::vector<Setting> settings;
     xml::Element document;
-    // A format 2 component (alc.h) in place of the document: its settings are its own, not
-    // `settings`, and it is drawn by evaluating it (alcrender.h), not by Resolve.
+    // A format 2 component (alc.h) in place of the document. `settings` then offers its settings
+    // to the settings app in format 1's kinds (FromFormat2), while Accepts checks values by its own;
+    // the logon screen evaluates it (alcrender.h), and Resolve evaluates it once, at the moment it
+    // is called, for previews. `folder` is where it is installed, for its images.
     std::shared_ptr<const alc::Component> format2;
+    std::wstring folder;
 
     const Setting *Find(const std::wstring &id) const;
 };
@@ -69,6 +74,9 @@ struct Skin {
 using Values = std::map<std::wstring, std::wstring>;
 
 bool Parse(std::string_view utf8, Skin *skin, std::wstring *error);
+// A skin for a format 2 component installed in `folder`: its name, its settings in format 1's
+// kinds (a text or a place as Text, a switch with "on" and "off"), and the component itself.
+Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wstring &folder);
 // The skin as it is stored: parsed and written again, so nothing unchecked survives. The root
 // element is always written as <component>.
 std::string Normalize(const Skin &skin);
@@ -255,6 +263,8 @@ struct Panel {
 
 struct Resolved {
     std::vector<Panel> panels;
+    // A format 2 component's images (alcrender.h), for the images its panels show.
+    std::shared_ptr<const alc::Images> images;
 };
 
 Resolved Resolve(const Skin &skin, const Values &values);

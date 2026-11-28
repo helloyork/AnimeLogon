@@ -6,6 +6,7 @@
 #include <set>
 
 #include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
 #include "animelogon/clock.h"
 #include "animelogon/text.h"
 
@@ -274,6 +275,7 @@ bool Suits(const Setting &setting, const AttributeSpec &spec) {
                    setting.step == std::floor(setting.step);
         return spec.type == Type::Number && setting.min >= spec.min && setting.max <= spec.max;
     case SettingKind::Color: return spec.type == Type::Color;
+    case SettingKind::Text: return false;
     case SettingKind::Font: return spec.type == Type::Font;
     case SettingKind::Date: return spec.type == Type::Date;
     case SettingKind::Colors: return spec.type == Type::Stops;
@@ -983,6 +985,13 @@ bool IsDataName(const std::wstring &name) {
 
 std::vector<data::Source> SourcesOf(const Skin &skin) {
     std::set<data::Source> found;
+    if (skin.format2) {
+        const alc::Reads reads = alc::Instance(skin.format2, {}).reads();
+        if (reads.battery) found.insert(data::Source::Battery);
+        if (reads.media) found.insert(data::Source::Media);
+        if (reads.audio) found.insert(data::Source::Audio);
+        return {found.begin(), found.end()};
+    }
     auto names = [&](const std::wstring &value) {
         for (size_t i = value.find(L'{'); i != std::wstring::npos; i = value.find(L'{', i + 1)) {
             const size_t end = value.find(L'}', i);
@@ -1024,6 +1033,8 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
         std::vector<Stop> stops;
         return ParseStops(value, &stops);
     }
+    case SettingKind::Text:
+        return value.size() <= 128 && std::none_of(value.begin(), value.end(), [](wchar_t c) { return c < 0x20 || c == 0x7F; });
     }
     return false;
 }
@@ -1177,6 +1188,42 @@ std::vector<std::wstring> AdjustmentsOf(const Skin &skin, const std::wstring &se
     return keys;
 }
 
+Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wstring &folder) {
+    Skin s;
+    s.name = component->name;
+    s.author = component->author;
+    for (const alc::Setting &a : component->settings) {
+        Setting b;
+        b.id = a.id;
+        b.label = a.label;
+        b.detail = a.detail;
+        b.fallback = a.fallback;
+        switch (a.kind) {
+        case alc::SettingKind::Number:
+            b.kind = SettingKind::Number;
+            b.min = a.min, b.max = a.max, b.step = a.step;
+            break;
+        case alc::SettingKind::Toggle:
+            b.kind = SettingKind::Toggle;
+            b.options = {{L"true", L"on"}, {L"false", L"off"}};
+            b.fallback = a.fallback == L"true" || a.fallback == L"on" ? L"on" : L"off";
+            break;
+        case alc::SettingKind::Choice:
+            b.kind = SettingKind::Choice;
+            for (const alc::Option &o : a.options) b.options.push_back({o.value, o.label});
+            break;
+        case alc::SettingKind::Color: b.kind = SettingKind::Color; break;
+        case alc::SettingKind::Font: b.kind = SettingKind::Font; break;
+        case alc::SettingKind::Text:
+        case alc::SettingKind::Place: b.kind = SettingKind::Text; break;
+        }
+        s.settings.push_back(std::move(b));
+    }
+    s.format2 = std::move(component);
+    s.folder = folder;
+    return s;
+}
+
 bool Parse(std::string_view utf8, Skin *skin, std::wstring *error) {
     Skin parsed;
     if (!xml::Parse(utf8, &parsed.document, error)) return false;
@@ -1196,6 +1243,27 @@ std::string Normalize(const Skin &skin) {
 }
 
 Resolved Resolve(const Skin &skin, const Values &values) {
+    if (skin.format2) {
+        // Evaluated once, now, as on a lock screen with the battery and music previews show.
+        SYSTEMTIME local{};
+        GetLocalTime(&local);
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        const data::Snapshot sample = data::Sample(utc);
+        wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
+        GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+        alc::Moment moment;
+        moment.local = local;
+        moment.utc = utc;
+        moment.data = &sample;
+        moment.format = StandardFormat(locale);
+        moment.locked = true;
+        const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
+        Resolved out = alc::Instance(skin.format2, values, images).Render(moment);
+        out.images = images;
+        return out;
+    }
     Resolved out;
     size_t panels = 0;
     for (const xml::Element &p : skin.document.children) {

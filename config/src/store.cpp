@@ -4,6 +4,7 @@
 #include <cstring>
 #include <set>
 
+#include "animelogon/alc.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
@@ -320,6 +321,94 @@ bool ReadStagedComponent(const std::wstring &file, std::string *normalized, std:
     return true;
 }
 
+// A format 2 component as staging leaves it (staging::Component): component.alc, which must read,
+// and under assets\, images\ and lib\ only files of the names and kinds the component may carry,
+// read into memory here so what is checked is what is written.
+struct StagedFormat2 {
+    std::vector<uint8_t> alc;
+    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;  // relative, with '\\'
+};
+
+constexpr size_t kMaxFormat2Files = 1024;
+constexpr uint64_t kMaxFormat2Bytes = 512ull * 1024 * 1024;
+
+// Whether `rel` (under assets\, images\ or lib\, '\\' between names) may be there, and how many
+// bytes it may have.
+bool Format2File(const std::wstring &rel, size_t *limit) {
+    std::wstring slashed = rel;
+    std::replace(slashed.begin(), slashed.end(), L'\\', L'/');
+    if (alc::IsAssetPath(slashed)) return *limit = package::kMaxPartBytes, true;
+    if (slashed.compare(0, 4, L"lib/") == 0) {
+        std::string narrow;
+        for (wchar_t c : slashed) {
+            if (c < 0x20 || c > 0x7E) return false;
+            narrow.push_back((char)c);
+        }
+        package::Kind kind;
+        if (package::Classify(narrow, &kind) && kind == package::Kind::Part) return *limit = package::kMaxLuaBytes, true;
+        return false;
+    }
+    // images\<a path after assets\>.bmp
+    if (slashed.compare(0, 7, L"images/") != 0 || slashed.size() < 12 || slashed.compare(slashed.size() - 4, 4, L".bmp") != 0)
+        return false;
+    if (!alc::IsAssetPath(L"assets/" + slashed.substr(7, slashed.size() - 11))) return false;
+    *limit = bitmap::kHeaderBytes + (size_t)alc::kMaxImageSide * alc::kMaxImageSide * 4;
+    return true;
+}
+
+bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring *why) {
+    std::vector<std::wstring> dirs;
+    for (const wchar_t *d : {L"assets", L"images", L"lib"})
+        if (Exists(dir + L"\\" + d)) dirs.push_back(d);
+    if (!HoldsExactly(dir, {L"component.alc"}, dirs, why)) return false;
+    {
+        Handle h = OpenSource(dir + L"\\component.alc", why);
+        if (!h) return false;
+        if (!secure::ReadHandleBytes(h.get(), &out->alc, alc::kMaxBytes)) return Fail(why, L"component.alc is unreadable or too large");
+    }
+    alc::Component parsed;
+    std::wstring reason;
+    if (!alc::Parse(std::string_view((const char *)out->alc.data(), out->alc.size()), &parsed, &reason))
+        return Fail(why, L"component.alc " + reason);
+    uint64_t total = out->alc.size();
+    std::vector<std::wstring> pending(dirs.begin(), dirs.end());
+    while (!pending.empty()) {
+        const std::wstring rel = pending.back();
+        pending.pop_back();
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((dir + L"\\" + rel + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (find == INVALID_HANDLE_VALUE) return Fail(why, rel + L" cannot be listed");
+        bool ok = true;
+        do {
+            const std::wstring name = fd.cFileName;
+            if (name == L"." || name == L"..") continue;
+            const std::wstring child = rel + L"\\" + name;
+            size_t limit = 0;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ok = Fail(why, child + L" is a link");
+            else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (child.size() > 200) ok = Fail(why, child + L" is too deep");
+                else pending.push_back(child);
+            } else if (!Format2File(child, &limit)) ok = Fail(why, child + L" should not be there");
+            else if (out->files.size() >= kMaxFormat2Files) ok = Fail(why, L"the component has too many files");
+            else {
+                std::vector<uint8_t> bytes;
+                Handle h = OpenSource(dir + L"\\" + child, why);
+                int w = 0, ht = 0;
+                if (!h || !secure::ReadHandleBytes(h.get(), &bytes, limit)) ok = Fail(why, child + L" is unreadable or too large");
+                else if ((total += bytes.size()) > kMaxFormat2Bytes) ok = Fail(why, L"the component is too large");
+                else if (child.compare(0, 7, L"images\\") == 0 &&
+                         !(bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &ht) && w <= alc::kMaxImageSide &&
+                           ht <= alc::kMaxImageSide))
+                    ok = Fail(why, child + L" is not a canonical bitmap of a component's image");
+                else out->files.emplace_back(child, std::move(bytes));
+            }
+        } while (ok && FindNextFileW(find, &fd));
+        FindClose(find);
+        if (!ok) return false;
+    }
+    return true;
+}
+
 bool ReadStagedTheme(const std::wstring &file, theme::Form form, theme::Theme *out, std::wstring *why) {
     Handle h = OpenSource(file, why);
     if (!h) return false;
@@ -452,6 +541,16 @@ bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *
 
 bool InstalledComponent(const Target &t, const std::wstring &id, std::string *normalized, std::wstring *why) {
     std::vector<uint8_t> bytes;
+    // A format 2 component: its component.alc must read; `normalized` is then left empty.
+    if (Exists(In(t, ComponentAlcPath(id)))) {
+        if (!ReadInstalled(t, In(t, ComponentAlcPath(id)), alc::kMaxBytes, &bytes, why)) return false;
+        alc::Component parsed;
+        std::wstring reason;
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &reason))
+            return Fail(why, L"component.alc " + reason);
+        if (normalized) normalized->clear();
+        return true;
+    }
     if (!ReadInstalled(t, In(t, ComponentFilePath(id)), kMaxXmlBytes, &bytes, why)) return false;
     skin::Skin parsed;
     std::wstring reason;
@@ -522,6 +621,26 @@ bool WriteComponent(const Target &t, const std::wstring &id, const std::string &
     const std::wstring dir = In(t, ComponentDir(id));
     if (!NewEntry(t, In(t, ComponentsDir()), dir, why)) return false;
     const DWORD e = t.WriteBytes(In(t, ComponentFilePath(id)), text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(dir);
+        return Fail(why, Format(L"writing component %s failed (%lu)", id.c_str(), e));
+    }
+    return true;
+}
+
+bool WriteFormat2(const Target &t, const std::wstring &id, const StagedFormat2 &c, std::wstring *why) {
+    const std::wstring dir = In(t, ComponentDir(id));
+    if (!NewEntry(t, In(t, ComponentsDir()), dir, why)) return false;
+    DWORD e = ERROR_SUCCESS;
+    std::set<std::wstring> made;
+    for (const auto &[rel, bytes] : c.files) {
+        for (size_t slash = rel.find(L'\\'); e == ERROR_SUCCESS && slash != std::wstring::npos; slash = rel.find(L'\\', slash + 1))
+            if (made.insert(rel.substr(0, slash)).second) e = t.MakeDirectory(dir + L"\\" + rel.substr(0, slash));
+        if (e == ERROR_SUCCESS) e = t.WriteBytes(dir + L"\\" + rel, bytes.data(), bytes.size());
+        if (e != ERROR_SUCCESS) break;
+    }
+    // component.alc last: until it is there, nothing reads the entry as format 2.
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(In(t, ComponentAlcPath(id)), c.alc.data(), c.alc.size());
     if (e != ERROR_SUCCESS) {
         t.RemoveTree(dir);
         return Fail(why, Format(L"writing component %s failed (%lu)", id.c_str(), e));
@@ -703,6 +822,12 @@ int CommitComponent(const Target &t, const std::wstring &id, const std::wstring 
     if (!IsHex16(id) || !IsImportDir(dir)) return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"component: data directory", why);
+    if (Exists(dir + L"\\component.alc")) {
+        StagedFormat2 c;
+        if (!ReadStagedFormat2(dir, &c, &why)) return Refused(L"component: refused", why);
+        if (!WriteFormat2(t, id, c, &why)) return Refused(L"component", why);
+        return commit::kOk;
+    }
     std::string text;
     if (!HoldsExactly(dir, {kComponentName}, {}, &why) || !ReadStagedComponent(dir + L"\\" + kComponentName, &text, &why))
         return Refused(L"component: refused", why);

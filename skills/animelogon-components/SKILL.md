@@ -1,6 +1,6 @@
 ---
 name: animelogon-components
-description: Write, fix and package AnimeLogon lock-screen components, the XML files (root element <component>) that place clocks, dates, battery, now playing, countdowns and audio spectra over a theme's wallpaper, and the theme packages (.altheme) that carry them. Use when asked to create or change an AnimeLogon component or widget, turn a design or screenshot into one, find out why AnimeLogon refuses a component file, or build an .altheme to share.
+description: Write, fix and package AnimeLogon lock-screen components -- the XML files (root element <component>) and the format 2 component.alc folders that place clocks, dates, battery, now playing, countdowns, audio spectra, images and shapes over a theme's wallpaper -- and the theme packages (.altheme) that carry them. Use when asked to create or change an AnimeLogon component or widget, turn a design or screenshot into one, find out why AnimeLogon refuses a component file, or build an .altheme or .alcomponent to share.
 license: MIT. See LICENSE in this folder.
 ---
 
@@ -10,6 +10,11 @@ A component is a small, static XML file. AnimeLogon reads it with a strict reade
 the lock screen. It declares panels of text, progress bars and audio spectra, the data they show
 (`{time}`, `{battery.percent}`, `{media.title}`...) and settings the user can change in the
 AnimeLogon app. Nothing in it computes: there are no scripts, expressions, images or links.
+
+There are two formats. Format 1 (`component.xml`, below) is static. Format 2 (`component.alc`, a
+folder with its images) adds expressions computed from data, `{#if}` and `{#each}` blocks, images
+and shapes: [reference/format-2.md](reference/format-2.md). Use format 2 when a component needs any
+of those; examples are the `examples/format2-*` folders.
 
 Read these as you need them:
 

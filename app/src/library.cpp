@@ -185,6 +185,7 @@ const wchar_t *KindName(skin::SettingKind kind) {
     case skin::SettingKind::Font: return L"font";
     case skin::SettingKind::Date: return L"date";
     case skin::SettingKind::Colors: return L"colors";
+    case skin::SettingKind::Text: return L"text";
     default: return L"choice";
     }
 }

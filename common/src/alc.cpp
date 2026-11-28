@@ -111,7 +111,8 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
             double n;
             return ParseNumber(value, &n) && n >= setting.min && n <= setting.max;
         }
-        case SettingKind::Toggle: return value == L"true" || value == L"false";
+        // settings.ini keeps a switch as on or off, as the settings app writes every switch.
+        case SettingKind::Toggle: return value == L"true" || value == L"false" || value == L"on" || value == L"off";
         case SettingKind::Choice:
             return std::any_of(setting.options.begin(), setting.options.end(), [&](const Option &o) { return o.value == value; });
         case SettingKind::Color: return IsColor(value);
@@ -133,7 +134,7 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
             ParseNumber(text, &n);
             return expr::Value::Number(n);
         }
-        case SettingKind::Toggle: return expr::Value::Boolean(text == L"true");
+        case SettingKind::Toggle: return expr::Value::Boolean(text == L"true" || text == L"on");
         case SettingKind::Place: {
             double lat = 0, lon = 0;
             if (!ParsePlace(text, &lat, &lon)) return {};

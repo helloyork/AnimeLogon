@@ -1873,7 +1873,8 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
 
 void Host::ImportComponent(bool add) {
     if (RefuseWhileBusy()) return;
-    const std::wstring path = PickFile(hwnd_, Filters({{i18n::Tr("filter.components"), L"*.xml"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(), L"xml", false, L"");
+    // A format 1 component.xml, a format 2 component.alc (standing for its folder), or an .alcomponent.
+    const std::wstring path = PickFile(hwnd_, Filters({{i18n::Tr("filter.components"), L"*.xml;*.alc;*.alcomponent"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(), L"xml", false, L"");
     if (path.empty()) return;
     const std::wstring dir = staging::NewImportDir();
     if (dir.empty()) {

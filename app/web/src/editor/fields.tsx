@@ -169,6 +169,22 @@ export function DateField({ id, label, detail, value, modified, write, onReset }
   );
 }
 
+// A line of words: a format 2 component's text or place setting. Written when the field is left;
+// the native side refuses what the setting cannot take, and the field shows the value again.
+export function TextField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
+  const [text, setText] = useState(value);
+  useEffect(() => setText(value), [value]);
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+      <label className="field">
+        <input id={id} type="text" value={text} maxLength={128} spellCheck={false} onChange={e => setText(e.currentTarget.value)}
+          onBlur={() => (text !== value ? write(text) : undefined)}
+          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
+      </label>
+    </Prop>
+  );
+}
+
 /* --- fonts --- */
 const fontStack = (stored: string) => (stored ? `"${stored}", var(--font)` : 'var(--font-display)');
 
@@ -513,6 +529,8 @@ export function SettingField({ instId, setting: s, onReset }: { instId: string; 
       return <FontField {...common} value={s.value} write={write} />;
     case 'date':
       return <DateField {...common} value={s.value} write={write} />;
+    case 'text':
+      return <TextField {...common} value={s.value} write={write} />;
     default:
       return <ChoiceField {...common} options={s.options} value={s.value} write={write} />;
   }

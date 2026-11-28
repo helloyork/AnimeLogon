@@ -12,7 +12,7 @@ add_executable(import_cli import_cli.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/store.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
-target_link_libraries(import_cli PRIVATE animelogon_common animelogon_scene_host mfplat mfreadwrite mfuuid ole32)
+target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host mfplat mfreadwrite mfuuid ole32)
 # The importer's messages come from res/locales.
 animelogon_locales_rc(tool_locales)
 target_sources(import_cli PRIVATE ${tool_locales})
@@ -23,12 +23,14 @@ target_link_libraries(skin_preview PRIVATE animelogon_render ole32)
 # Components and theme packages checked by AnimeLogon's own readers, packages packed, and the
 # component attribute reference written (skills/animelogon-components).
 add_executable(component_check component_check.cpp)
-target_link_libraries(component_check PRIVATE animelogon_common)
+target_link_libraries(component_check PRIVATE animelogon_common animelogon_render)
 # The component skill's examples are what AnimeLogon accepts, and its attribute reference is the one
 # the reader gives.
 set(component_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-components)
 file(GLOB component_examples CONFIGURE_DEPENDS ${component_skill}/examples/*.xml)
 add_test(NAME component_examples COMMAND component_check ${component_examples} ${component_skill}/examples/theme)
+file(GLOB format2_examples CONFIGURE_DEPENDS ${component_skill}/examples/*/component.alc)
+add_test(NAME component_format2_examples COMMAND component_check ${format2_examples})
 add_test(NAME component_reference COMMAND component_check --check-reference ${component_skill}/reference/attributes.md)
 
 # Scenes checked by AnimeLogon's own reader and shader contract, and the scene attribute reference
@@ -59,7 +61,7 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
-target_link_libraries(scene_preview PRIVATE animelogon_scene_preview mfplat mfreadwrite mfuuid ole32)
+target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render mfplat mfreadwrite mfuuid ole32)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)
 

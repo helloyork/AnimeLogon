@@ -21,6 +21,15 @@
 //   theme::IsPackageComponentRef, so an entry is allowed exactly when theme.xml could name it.)
 //   preview.png                     optional; at most kMaxPreviewBytes
 //
+// .alcomponent, a format 2 component packed for sharing (alc.h), is the same kind of archive
+// holding instead:
+//   component.alc                   exactly one; at most alc::kMaxBytes
+//   assets/...                      its images (alc::IsAssetPath); each at most kMaxPartBytes
+//   lib/<name>.lua                  modules its scripts require, <name> matching [a-z0-9_]{1,32};
+//                                   each at most kMaxLuaBytes
+//   preview.png                     optional
+// with at most kMaxComponentEntries entries. Neither kind of archive may hold the other's files.
+//
 // The reader refuses, saying why in one line for the log:
 //   - an archive over kMaxArchiveBytes, with more than kMaxEntries entries, or with an
 //     archive comment;
@@ -62,7 +71,11 @@ constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::
 // A theme's music: room for the longest the library keeps (files.h), 20 minutes, as a WAV at 48 kHz.
 constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
 
-enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music };
+// Alc and Part: a component archive's component.alc, and its assets and modules.
+enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part };
+constexpr size_t kMaxComponentEntries = 512;
+constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
+constexpr uint32_t kMaxLuaBytes = 256 * 1024;
 
 // Is `name` one the format allows? `kind` (optional) receives what it is.
 bool Classify(std::string_view name, Kind *kind);

@@ -7,7 +7,9 @@
 #include <cwchar>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/componentimages.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
@@ -371,7 +373,131 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
     return r;
 }
 
+namespace {
+
+constexpr size_t kMaxComponentFiles = 512;
+constexpr uint64_t kMaxComponentTotal = 256ull * 1024 * 1024;
+
+// Makes the folders `relative` (a/b/c.png) needs under `dir`.
+bool MakeParents(const std::wstring &dir, const std::wstring &relative) {
+    std::wstring at = dir;
+    for (size_t start = 0, slash; (slash = relative.find(L'/', start)) != std::wstring::npos; start = slash + 1) {
+        at += L"\\" + relative.substr(start, slash - start);
+        if (!CreateDirectoryW(at.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS) return false;
+    }
+    return true;
+}
+
+std::wstring Native(std::wstring relative) {
+    std::replace(relative.begin(), relative.end(), L'/', L'\\');
+    return relative;
+}
+
+// The files under `folder`\`sub` (assets or lib), as names relative to `folder` with '/', that
+// `fits` admits; links and anything else are passed over.
+bool Gather(const std::wstring &folder, const std::wstring &sub, bool (*fits)(const std::wstring &),
+            std::vector<std::pair<std::wstring, std::vector<uint8_t>>> *out, uint64_t *total, std::wstring *why) {
+    std::vector<std::wstring> pending{sub};
+    while (!pending.empty()) {
+        const std::wstring rel = pending.back();
+        pending.pop_back();
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((folder + L"\\" + Native(rel) + L"\\*").c_str(), FindExInfoBasic, &fd,
+                                       FindExSearchNameMatch, nullptr, 0);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = fd.cFileName;
+            if (name == L"." || name == L".." || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring child = rel + L"/" + name;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (child.size() < 200) pending.push_back(child);
+                continue;
+            }
+            if (!fits(child)) continue;
+            if (out->size() >= kMaxComponentFiles) {
+                FindClose(find);
+                *why = L"it has more than 512 files";
+                return false;
+            }
+            std::vector<uint8_t> bytes;
+            if (!secure::ReadFileBytes(folder + L"\\" + Native(child), &bytes, package::kMaxPartBytes) ||
+                (*total += bytes.size()) > kMaxComponentTotal) {
+                FindClose(find);
+                *why = child + L" cannot be read, or is too large";
+                return false;
+            }
+            out->emplace_back(child, std::move(bytes));
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    return true;
+}
+
+bool IsModule(const std::wstring &name) {
+    std::string narrow;
+    for (wchar_t c : name) {
+        if (c < 0x20 || c > 0x7E) return false;
+        narrow.push_back((char)c);
+    }
+    package::Kind kind;
+    return name.compare(0, 4, L"lib/") == 0 && package::Classify(narrow, &kind) && kind == package::Kind::Part;
+}
+
+bool IsAsset(const std::wstring &name) { return alc::IsAssetPath(name); }
+
+Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
+    std::vector<uint8_t> alcBytes;
+    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
+    std::wstring why;
+    if (Extension(source) == L"alcomponent") {
+        package::Reader archive;
+        if (!archive.Open(source, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+        for (const package::Entry &e : archive.Entries()) {
+            std::vector<uint8_t> bytes;
+            if (e.kind == package::Kind::Preview) continue;
+            if (!archive.Read(e, e.kind == package::Kind::Alc ? alc::kMaxBytes : package::kMaxPartBytes, &bytes, &why))
+                return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+            if (e.kind == package::Kind::Alc) alcBytes = std::move(bytes);
+            else if (e.kind == package::Kind::Part) files.emplace_back(std::wstring(e.name.begin(), e.name.end()), std::move(bytes));
+            else return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", L"it is not a component archive"}}));
+        }
+    } else {
+        // A component.alc stands for its folder.
+        const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
+        uint64_t total = 0;
+        if (!secure::ReadFileBytes(source, &alcBytes, alc::kMaxBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
+        if (!Gather(folder, L"assets", IsAsset, &files, &total, &why) || !Gather(folder, L"lib", IsModule, &files, &total, &why))
+            return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    }
+    alc::Component parsed;
+    if (!alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why))
+        return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    for (const auto &[name, bytes] : files) {
+        if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        if (!IsAsset(name)) continue;
+        // The pixels the logon screen reads, decoded here, as the person, never there.
+        image::Picture picture;
+        if (!animelogon::DecodeAsset(name, bytes, &picture, &why))
+            return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", name + L" " + why}}));
+        const std::vector<uint8_t> canonical =
+            bitmap::BuildPremultiplied(picture.width, picture.height, picture.bgra.data(), picture.bgra.size());
+        const std::wstring image = L"images/" + name.substr(7) + L".bmp";
+        if (canonical.empty() || !MakeParents(dir, image) || !WriteNew(dir + L"\\" + Native(image), canonical.data(), canonical.size()))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+    }
+    if (!WriteNew(dir + L"\\component.alc", alcBytes.data(), alcBytes.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
+    Result r;
+    r.ok = true;
+    r.name = parsed.name;
+    return r;
+}
+
+}  // namespace
+
 Result Component(const std::wstring &source, const std::wstring &dir) {
+    const std::wstring ext = Extension(source);
+    if (ext == L"alc" || ext == L"alcomponent") return FormatTwo(source, dir);
     std::vector<uint8_t> bytes;
     skin::Skin parsed;
     std::wstring why;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "animelogon/alc.h"
 #include "animelogon/image.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -148,6 +149,8 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Preview: return kMaxPreviewBytes;
     case Kind::Wallpaper: return extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
+    case Kind::Alc: return alc::kMaxBytes;
+    case Kind::Part: return extension == "lua" ? kMaxLuaBytes : kMaxPartBytes;
     case Kind::Asset:
         if (extension == "hlsl") return scenegraph::kMaxShaderBytes;
         if (extension == "json") return scenegraph::kMaxLottieBytes;
@@ -167,6 +170,8 @@ int Rank(Kind kind) {
     case Kind::Music: return 4;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
+    case Kind::Alc: return 0;
+    case Kind::Part: return 1;
     }
     return 4;
 }
@@ -192,14 +197,25 @@ bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind 
 }
 
 bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why) {
-    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0;
+    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0;
     for (Kind k : kinds) {
+        alcs += k == Kind::Alc;
+        parts += k == Kind::Part;
         themes += k == Kind::Theme;
         wallpapers += k == Kind::Wallpaper;
         components += k == Kind::Component;
         scenes += k == Kind::Scene;
         assets += k == Kind::Asset;
         music += k == Kind::Music;
+    }
+    if (alcs || parts) {
+        const size_t previews = (size_t)std::count(kinds.begin(), kinds.end(), Kind::Preview);
+        if (alcs == 1 && previews <= 1 && alcs + parts + previews == kinds.size() && kinds.size() <= kMaxComponentEntries)
+            return true;
+        *why = alcs != 1 ? L"component files require one component.alc"
+               : kinds.size() > kMaxComponentEntries ? Format(L"has %zu entries, more than %zu", kinds.size(), kMaxComponentEntries)
+                                                     : L"a component archive holds only component.alc, assets/, lib/ and preview.png";
+        return false;
     }
     if (scenes == 1 && themes == 0 && components == 0) return true;
     if (kinds.size() > kMaxEntries) { *why = Format(L"has %zu entries, more than %zu",kinds.size(),kMaxEntries); return false; }
@@ -451,6 +467,16 @@ bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why)
 
 }  // namespace
 
+// lib/<name>.lua: a module a component's scripts require.
+bool IsModuleName(const std::wstring &name) {
+    if (name.size() < 9 || name.compare(0, 4, L"lib/") != 0 || name.compare(name.size() - 4, 4, L".lua") != 0) return false;
+    const std::wstring stem = name.substr(4, name.size() - 8);
+    if (stem.empty() || stem.size() > 32) return false;
+    for (wchar_t c : stem)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
+    return true;
+}
+
 // What a scene package may carry besides scene.xml: pictures (or textures exported from the
 // library), Lottie files, shader sources, one video and sounds.
 bool IsSceneFile(std::string_view extension) {
@@ -465,12 +491,16 @@ bool Classify(std::string_view name, Kind *kind) {
     // Every allowed name is printable ASCII, so widening byte by byte is exact, and the
     // wallpaper and component names are checked by the same functions that check theme.xml's
     // refs: an entry is allowed exactly when a package theme could name it.
-    if (name.empty() || name.size() > 64) return false;
+    if (name.empty() || name.size() > 200) return false;
     for (char c : name)
         if ((unsigned char)c < 32 || (unsigned char)c > 126) return false;
     const std::wstring wide(name.begin(), name.end());
     Kind k = Kind::Theme;
-    if (wide == L"theme.xml") k = Kind::Theme;
+    if (alc::IsAssetPath(wide)) k = Kind::Part;  // a component archive's, the only names past 64
+    else if (name.size() > 64) return false;
+    else if (wide == L"component.alc") k = Kind::Alc;
+    else if (IsModuleName(wide)) k = Kind::Part;
+    else if (wide == L"theme.xml") k = Kind::Theme;
     else if (wide == L"scene.xml") k = Kind::Scene;
     else if (theme::IsPackageWallpaperRef(wide)) k = Kind::Wallpaper;
     else if (wide == L"preview.png") k = Kind::Preview;
