@@ -961,6 +961,50 @@ TEST(TranscodedVideoPlaysInThePlayer) {
     animelogon::secure::RemoveTree(scratch);
 }
 
+// A clip already in H.264 the logon screen plays is copied rather than encoded again: from Media
+// Foundation's encoder at the High profile, with pictures reordered, and at Baseline. What is written
+// plays in the overlay's player, in software and on the hardware path, with every quadrant in place
+// and as long a loop as the source.
+TEST(CopiedVideoPlaysInThePlayer) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp, gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    const bool hardwareDecoding = MakeDevice(true, &gpu) && SUCCEEDED(MFCreateDXGIDeviceManager(&token, &manager)) &&
+                                  SUCCEEDED(manager->ResetDevice(gpu.Get(), token));
+    const std::wstring scratch = ScratchDir();
+    for (const UINT32 profile : {kHigh, kBaseline}) {
+        const bool high = profile == kHigh;
+        const std::wstring clip = scratch + (high ? L"\\high.mp4" : L"\\baseline.mp4");
+        if (!MakeClip(clip, 1280, 720, 20, profile)) {
+            animelogon::secure::RemoveTree(scratch);
+            return Skipped("Media Foundation cannot encode H.264 here");
+        }
+        const std::wstring out = scratch + (high ? L"\\high" : L"\\baseline");
+        transcode::Source source;
+        source.path = clip;
+        std::atomic<bool> cancel{false};
+        const transcode::Result r = transcode::Run(source, out, L"Quadrants", cancel, nullptr);
+        CHECK(r.ok && r.copied && !r.hardware);
+        if (!r.ok) {
+            std::printf("  %s: %ls\n", high ? "High" : "Baseline", r.error.c_str());
+            continue;
+        }
+        CHECK(r.info.width == 1280 && r.info.height == 720 && r.info.frameRateNum == 30 && r.info.frameRateDen == 1);
+        CHECK(r.info.durationMs >= 666 && r.info.durationMs <= 667);
+        const std::wstring play = scratch + (high ? L"\\play-high" : L"\\play-baseline");
+        CreateDirectoryW(play.c_str(), nullptr);
+        CHECK(CopyFileW((out + L"\\video.mp4").c_str(), (play + L"\\quadrants 1280x720.mp4").c_str(), TRUE));
+        std::printf("  copied from %s:\n", high ? "High" : "Baseline");
+        if (!PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
+        if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1280, 720))
+            return Stalled(media, gpu.Get(), true);
+    }
+    animelogon::secure::RemoveTree(scratch);
+}
+
 // The settings app converts in a child process at below-normal priority: started from this program
 // here, with the video named by its path and then read where it lies through an inherited handle,
 // as a theme package's is. Its result comes back as the conversion's own would, and a cancel stops it.
@@ -1025,9 +1069,10 @@ TEST(ConversionRunsApartAtBelowNormalPriority) {
     const std::wstring out = scratch + L"\\cancelled";
     transcode::Source source;
     source.path = clip;
-    std::atomic<bool> cancel{false};
-    const transcode::Result r =
-        transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) { if (f > 0.2) cancel = true; }, self);
+    // Cancelled before it starts: the copy of a clip this short would be done before a cancel on the way
+    // reached it.
+    std::atomic<bool> cancel{true};
+    const transcode::Result r = transcode::RunApart(source, out, L"Quadrants", cancel, nullptr, self);
     CHECK(!r.ok && !r.error.empty());
     CHECK(GetFileAttributesW((out + L"\\wallpaper.ini").c_str()) == INVALID_FILE_ATTRIBUTES);
     animelogon::secure::RemoveTree(scratch);
