@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -249,6 +250,21 @@ TEST(PluginArchiveVerifies) {
     CHECK(c.sha256 == Sha256Of(c.xml.data(), c.xml.size()));
     // A release build has no key for it.
     CHECK(!Checks(Signed(p, key), plugin::Release(), &why) && Contains(why, L"key 7"));
+}
+
+TEST(PluginReleaseKeys) {
+    const plugin::Trust &t = plugin::Release();
+    CHECK(!t.keys.empty() && t.keys.front().number == 1);
+    // Each loads as a point on the curve -- a made-up signature is refused as not matching, not as a
+    // key that does not load -- and no number appears twice.
+    const uint8_t madeUp[64] = {1, 2, 3};
+    std::set<int> numbers;
+    for (const plugin::Key &k : t.keys) {
+        std::wstring why;
+        CHECK(!plugin::Verify("plugin.xml", 10, madeUp, sizeof(madeUp), k.number, t, &why));
+        CHECK(Contains(why, L"not signed"));
+        CHECK(numbers.insert(k.number).second);
+    }
 }
 
 TEST(PluginArchiveRefusesWhatDoesNotVerify) {
