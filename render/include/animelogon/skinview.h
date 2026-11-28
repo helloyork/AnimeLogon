@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/clock.h"
 #include "animelogon/skin.h"
 #include "animelogon/spectrum.h"
@@ -39,6 +40,12 @@ public:
 
     // `format` is the regional format; the style may put the words in another language.
     void Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format);
+    // A format 2 component's placement, evaluated again on each Tick that finds something it reads
+    // changed (alc::Instance).
+    void Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format);
+    // Who is at the screen, for a format 2 component's session.*: somebody signed in has locked
+    // it (`locked`, with their name), or nobody is signed in.
+    void SetSession(bool locked, const std::wstring &user);
     // The battery and what is playing, for the next Tick.
     void SetData(const data::Snapshot &snapshot);
 
@@ -145,6 +152,12 @@ private:
         spectrum::Bands bands;
     };
 
+    // Takes `skin` as what is drawn. With `keepBands`, spectra that are where they were keep their
+    // bands moving; otherwise every spectrum starts at rest.
+    void Apply(const skin::Resolved &skin, bool keepBands);
+    // Evaluates the format 2 placement again if something it reads has changed since; true when
+    // what is drawn changed.
+    bool Evaluate(const SYSTEMTIME &now, uint64_t utc);
     bool Build(Built &built, size_t panel, UINT width, UINT height);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
@@ -166,6 +179,15 @@ private:
     void DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px);
 
     skin::Resolved skin_;
+    std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
+    bool locked_ = false;
+    std::wstring user_;
+    unsigned sessionVersion_ = 0;
+    // When the placement was last evaluated, with which data and session; `evaluated` false until
+    // it has been.
+    bool evaluated_ = false;
+    SYSTEMTIME evaluatedAt_{};
+    unsigned dataEvaluated_ = 0, sessionEvaluated_ = 0;
     ClockStyle style_;
     RegionalFormat format_;  // in the style's language
     // Panel, line, text: the words, or for a bar its fraction; empty where nothing is drawn.

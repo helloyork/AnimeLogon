@@ -866,7 +866,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
         bool any = false;
         for (const plan::Display *d : shown) any = any || !d->components.empty();
         if (!any) return;
-        if (!layerReady) layerReady = layer.Init(presenter.device()) ? 1 : -1;
+        if (!layerReady) {
+            layerReady = layer.Init(presenter.device()) ? 1 : -1;
+            // Format 2 components show what they choose for the lock screen or the start-up screen.
+            const screen::Session at = screen::ReadSession(g_overlay.session);
+            layer.SetSession(at.signedIn, at.user);
+        }
         if (layerReady < 0) return;
         std::vector<std::vector<size_t>> perTarget(targets.size());
         for (size_t i = 0; i < shown.size(); ++i) {
@@ -874,7 +879,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
                 auto it = byKey.find(c.key);
                 if (it == byKey.end()) {
                     size_t index = kNone;
-                    if (!layer.Add(c.drawing, settings.clock, format, &index)) {
+                    if (c.format2 ? !layer.Add(c.format2, settings.clock, format, &index)
+                                   : !layer.Add(c.drawing, settings.clock, format, &index)) {
                         ALOG(L"components: %s could not be set up -- left out", c.key.c_str());
                         index = kNone;
                     }

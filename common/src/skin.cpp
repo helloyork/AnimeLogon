@@ -5,6 +5,7 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/alc.h"
 #include "animelogon/clock.h"
 #include "animelogon/text.h"
 
@@ -712,7 +713,173 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.peak = a.Number(L"peak", s.peak);
 }
 
+// A panel's own attributes, its settings and adjustments applied: everything but its lines,
+// shadows, backdrop and condition.
+void ReadPanelOwn(Applied &a, Panel *panel) {
+    const int anchor = IndexOf(kAnchors, a.String(L"anchor", L"top"));
+    panel->anchor = anchor < 0 ? 1 : anchor;
+    panel->size = a.Number(L"size", panel->size);
+    panel->margin = a.Number(L"margin", panel->margin);
+    panel->offsetX = a.Number(L"offset-x", 0.0f);
+    panel->offsetY = a.Number(L"offset-y", 0.0f);
+    const std::wstring align = a.String(L"align", L"auto");
+    panel->align = align == L"left" ? Align::Left : align == L"center" ? Align::Center : align == L"right" ? Align::Right
+                                                                                                        : Align::Auto;
+    data::ParseDate(a.String(L"until"), &panel->until);
+    const std::wstring enter = a.String(L"enter", L"fade");
+    panel->enter = enter == L"rise" ? Enter::Rise : enter == L"zoom" ? Enter::Zoom : enter == L"none" ? Enter::None : Enter::Fade;
+    panel->enterDelay = a.Number(L"enter-delay", panel->enterDelay);
+    panel->enterDuration = a.Number(L"enter-duration", panel->enterDuration);
+    panel->opacity = a.Number(L"opacity", panel->opacity);
+}
+
+void ReadLineOwn(Applied &a, Line *line) {
+    line->gap = a.Number(L"gap", line->gap);
+    line->shown = a.String(L"show", L"true") != L"false";
+}
+
+// A text, bar or spectrum's attributes but its name, condition and value: format 1 names data
+// in a value, format 2 evaluates it.
+void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
+    text->bar = element == L"bar";
+    text->spectrum = element == L"spectrum";
+    text->shown = a.String(L"show", L"true") != L"false";
+    if (text->spectrum) {
+        ReadSpectrum(a, text);
+        return;
+    }
+    if (text->bar) {
+        text->length = a.Number(L"length", text->length);
+        text->thickness = a.Number(L"thickness", text->thickness);
+        text->radius = a.Number(L"radius", text->radius);
+        text->color = a.Color(L"color", text->color);
+        text->opacity = a.Number(L"opacity", 1.0f);
+        text->track = a.Color(L"track", text->track);
+        text->trackOpacity = a.Number(L"track-opacity", text->trackOpacity);
+        text->space = a.Number(L"space", 0.0f);
+        return;
+    }
+    text->font = a.String(L"font");
+    text->size = a.Number(L"size", 1.0f);
+    const int weight = WeightOf(a.String(L"weight", L"regular"));
+    text->weight = weight ? weight : 400;
+    text->italic = a.String(L"style") == L"italic";
+    text->color = a.Color(L"color", text->color);
+    text->opacity = a.Number(L"opacity", 1.0f);
+    text->tracking = a.Number(L"tracking", 0.0f);
+    text->space = a.Number(L"space", 0.0f);
+    const std::wstring textCase = a.String(L"case");
+    text->textCase = textCase == L"upper" ? Case::Upper : textCase == L"lower" ? Case::Lower : Case::None;
+    text->hang = a.String(L"hang") == L"true";
+    text->rise = a.Number(L"rise", 0.0f);
+    text->max = a.Number(L"max", 0.0f);
+    text->tabular = a.String(L"figures") == L"tabular";
+    text->strike = a.String(L"strike") == L"true";
+}
+
+void ReadShadowOwn(Applied &a, Shadow *s) {
+    s->blur = a.Number(L"blur", s->blur);
+    s->opacity = a.Number(L"opacity", s->opacity);
+    s->x = a.Number(L"x", 0.0f);
+    s->y = a.Number(L"y", 0.0f);
+    s->color = a.Color(L"color", s->color);
+}
+
+void ReadBackdropOwn(Applied &a, Panel *panel) {
+    panel->backdrop = a.Number(L"opacity", 0.0f);
+    panel->backdropColor = a.Color(L"color", panel->backdropColor);
+    panel->backdropShape = a.String(L"shape") == L"plate" ? Shape::Plate : Shape::Glow;
+    panel->backdropRadius = a.Number(L"radius", panel->backdropRadius);
+    panel->backdropPaddingX = a.Number(L"padding-x", panel->backdropPaddingX);
+    panel->backdropPaddingY = a.Number(L"padding-y", panel->backdropPaddingY);
+}
+
+// --- format 2 -------------------------------------------------------------------------------
+
+// What format 1 writes that format 2 writes otherwise (skin.h).
+bool LeftToFormat1(const std::wstring &element, const std::wstring &attribute) {
+    return attribute == L"label" || attribute == L"when" || attribute == L"show" || attribute == L"until" ||
+           (attribute == L"value" && element == L"text");
+}
+
+const AttributeSpec kStrike{L"strike", Type::Bool, 0, 0, false};
+
+const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring &attribute) {
+    if (element == L"text" && attribute == L"strike") return &kStrike;
+    if (LeftToFormat1(element, attribute)) return nullptr;
+    return SpecFor(element, attribute);
+}
+
+const Skin &NoSkin() {
+    static const Skin none;
+    return none;
+}
+
+const Values &NoValues() {
+    static const Values none;
+    return none;
+}
+
 }  // namespace
+
+bool TakesAttribute(const std::wstring &element, const std::wstring &attribute) {
+    return Format2Spec(element, attribute) != nullptr;
+}
+
+bool IsAttributeValue(const std::wstring &element, const std::wstring &attribute, const std::wstring &value) {
+    if (element == L"bar" && attribute == L"value") {
+        double v = 0;
+        return ParseNumber(value, &v) && v >= 0.0 && v <= 1.0;
+    }
+    const AttributeSpec *spec = Format2Spec(element, attribute);
+    // Format 2 reads a setting in an expression, never by "$id".
+    return spec && !(spec->type != Type::Label && !value.empty() && value[0] == L'$') && Check(*spec, value);
+}
+
+namespace {
+
+// An element of `name` holding those of the evaluated attributes its format 2 element takes
+// with values they can be, for Applied to read.
+xml::Element Format2Element(const std::wstring &name, const Evaluated &attributes) {
+    xml::Element e;
+    e.name = name;
+    for (const auto &[attribute, value] : attributes)
+        if (IsAttributeValue(name, attribute, value)) e.attributes.emplace_back(attribute, value);
+    return e;
+}
+
+}  // namespace
+
+void ReadPanel(const Evaluated &attributes, Panel *panel) {
+    const xml::Element e = Format2Element(L"panel", attributes);
+    Applied a(NoSkin(), NoValues(), e, L"");
+    ReadPanelOwn(a, panel);
+}
+
+void ReadLine(const Evaluated &attributes, Line *line) {
+    const xml::Element e = Format2Element(L"line", attributes);
+    Applied a(NoSkin(), NoValues(), e, L"");
+    ReadLineOwn(a, line);
+}
+
+void ReadText(const std::wstring &element, const Evaluated &attributes, Text *text) {
+    const xml::Element e = Format2Element(element, attributes);
+    Applied a(NoSkin(), NoValues(), e, L"");
+    ReadTextOwn(a, element, text);
+}
+
+void ReadShadow(const Evaluated &attributes, Shadow *shadow) {
+    const xml::Element e = Format2Element(L"shadow", attributes);
+    Applied a(NoSkin(), NoValues(), e, L"");
+    ReadShadowOwn(a, shadow);
+}
+
+void ReadBackdrop(const Evaluated &attributes, Panel *panel) {
+    const xml::Element e = Format2Element(L"backdrop", attributes);
+    Applied a(NoSkin(), NoValues(), e, L"");
+    ReadBackdropOwn(a, panel);
+}
+
 
 bool ParseStops(const std::wstring &text, std::vector<Stop> *out) {
     if (text.empty() || text.size() > 200) return false;
@@ -933,6 +1100,11 @@ bool IsAdjustmentValue(const std::wstring &key, const std::wstring &value) {
 }
 
 bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &value) {
+    // A format 2 component takes values for its settings only.
+    if (skin.format2) {
+        const alc::Setting *setting = skin.format2->FindSetting(key);
+        return setting && alc::IsValue(*setting, value);
+    }
     // Setting ids never contain a dot and adjustment keys always do.
     if (const Setting *setting = skin.Find(key)) return IsValue(*setting, value);
     std::wstring element, attribute;
@@ -979,22 +1151,8 @@ Resolved Resolve(const Skin &skin, const Values &values) {
         Panel panel;
         const std::wstring pk = L"p" + std::to_wstring(++panels);
         Applied a(skin, values, p, pk);
-        const int anchor = IndexOf(kAnchors, a.String(L"anchor", L"top"));
-        panel.anchor = anchor < 0 ? 1 : anchor;
-        panel.size = a.Number(L"size", panel.size);
-        panel.margin = a.Number(L"margin", panel.margin);
-        panel.offsetX = a.Number(L"offset-x", 0.0f);
-        panel.offsetY = a.Number(L"offset-y", 0.0f);
-        const std::wstring align = a.String(L"align", L"auto");
-        panel.align = align == L"left" ? Align::Left : align == L"center" ? Align::Center : align == L"right" ? Align::Right
-                                                                                                           : Align::Auto;
+        ReadPanelOwn(a, &panel);
         panel.when = ConditionOf(p);
-        data::ParseDate(a.String(L"until"), &panel.until);
-        const std::wstring enter = a.String(L"enter", L"fade");
-        panel.enter = enter == L"rise" ? Enter::Rise : enter == L"zoom" ? Enter::Zoom : enter == L"none" ? Enter::None : Enter::Fade;
-        panel.enterDelay = a.Number(L"enter-delay", panel.enterDelay);
-        panel.enterDuration = a.Number(L"enter-duration", panel.enterDuration);
-        panel.opacity = a.Number(L"opacity", panel.opacity);
         size_t lines = 0, shadows = 0;
         for (const xml::Element &e : p.children) {
             const std::wstring key = e.name == L"line"     ? pk + L".l" + std::to_wstring(++lines)
@@ -1003,76 +1161,90 @@ Resolved Resolve(const Skin &skin, const Values &values) {
             Applied c(skin, values, e, key);
             if (e.name == L"line") {
                 Line line;
-                line.gap = c.Number(L"gap", line.gap);
+                ReadLineOwn(c, &line);
                 line.when = ConditionOf(e);
-                line.shown = c.String(L"show", L"true") != L"false";
                 size_t texts = 0, bars = 0, spectra = 0;
                 for (const xml::Element &t : e.children) {
                     Text text;
-                    text.bar = t.name == L"bar";
-                    text.spectrum = t.name == L"spectrum";
-                    text.name = text.spectrum ? L"a" + std::to_wstring(++spectra)
-                                : text.bar    ? L"r" + std::to_wstring(++bars)
-                                              : L"t" + std::to_wstring(++texts);
+                    const bool bar = t.name == L"bar", spectrum = t.name == L"spectrum";
+                    text.name = spectrum ? L"a" + std::to_wstring(++spectra)
+                                : bar    ? L"r" + std::to_wstring(++bars)
+                                         : L"t" + std::to_wstring(++texts);
                     Applied ta(skin, values, t, key + L"." + text.name);
+                    ReadTextOwn(ta, t.name, &text);
                     text.when = ConditionOf(t);
-                    text.shown = ta.String(L"show", L"true") != L"false";
-                    if (text.spectrum) {
-                        ReadSpectrum(ta, &text);
-                        line.texts.push_back(std::move(text));
-                        continue;
-                    }
-                    text.value = ta.String(L"value");
-                    if (text.bar) {
-                        text.length = ta.Number(L"length", text.length);
-                        text.thickness = ta.Number(L"thickness", text.thickness);
-                        text.radius = ta.Number(L"radius", text.radius);
-                        text.color = ta.Color(L"color", text.color);
-                        text.opacity = ta.Number(L"opacity", 1.0f);
-                        text.track = ta.Color(L"track", text.track);
-                        text.trackOpacity = ta.Number(L"track-opacity", text.trackOpacity);
-                        text.space = ta.Number(L"space", 0.0f);
-                        line.texts.push_back(std::move(text));
-                        continue;
-                    }
-                    text.font = ta.String(L"font");
-                    text.size = ta.Number(L"size", 1.0f);
-                    const int weight = WeightOf(ta.String(L"weight", L"regular"));
-                    text.weight = weight ? weight : 400;
-                    text.italic = ta.String(L"style") == L"italic";
-                    text.color = ta.Color(L"color", text.color);
-                    text.opacity = ta.Number(L"opacity", 1.0f);
-                    text.tracking = ta.Number(L"tracking", 0.0f);
-                    text.space = ta.Number(L"space", 0.0f);
-                    const std::wstring textCase = ta.String(L"case");
-                    text.textCase = textCase == L"upper" ? Case::Upper : textCase == L"lower" ? Case::Lower : Case::None;
-                    text.hang = ta.String(L"hang") == L"true";
-                    text.rise = ta.Number(L"rise", 0.0f);
-                    text.max = ta.Number(L"max", 0.0f);
-                    text.tabular = ta.String(L"figures") == L"tabular";
+                    if (!spectrum) text.value = ta.String(L"value");
                     line.texts.push_back(std::move(text));
                 }
                 panel.lines.push_back(std::move(line));
             } else if (e.name == L"shadow") {
                 Shadow s;
-                s.blur = c.Number(L"blur", s.blur);
-                s.opacity = c.Number(L"opacity", s.opacity);
-                s.x = c.Number(L"x", 0.0f);
-                s.y = c.Number(L"y", 0.0f);
-                s.color = c.Color(L"color", s.color);
+                ReadShadowOwn(c, &s);
                 panel.shadows.push_back(s);
             } else if (e.name == L"backdrop") {
-                panel.backdrop = c.Number(L"opacity", 0.0f);
-                panel.backdropColor = c.Color(L"color", panel.backdropColor);
-                panel.backdropShape = c.String(L"shape") == L"plate" ? Shape::Plate : Shape::Glow;
-                panel.backdropRadius = c.Number(L"radius", panel.backdropRadius);
-                panel.backdropPaddingX = c.Number(L"padding-x", panel.backdropPaddingX);
-                panel.backdropPaddingY = c.Number(L"padding-y", panel.backdropPaddingY);
+                ReadBackdropOwn(c, &panel);
             }
         }
         out.panels.push_back(std::move(panel));
     }
     return out;
+}
+
+namespace {
+
+bool Same(const std::optional<data::Condition> &a, const std::optional<data::Condition> &b) {
+    if (a.has_value() != b.has_value()) return false;
+    return !a || (a->name == b->name && a->op == b->op && a->value == b->value);
+}
+
+bool Same(const Spectrum &a, const Spectrum &b) {
+    if (a.stops.size() != b.stops.size()) return false;
+    for (size_t i = 0; i < a.stops.size(); ++i)
+        if (a.stops[i].at != b.stops[i].at || a.stops[i].color != b.stops[i].color) return false;
+    return a.bands == b.bands && a.low == b.low && a.high == b.high && a.sensitivity == b.sensitivity &&
+           a.smoothing == b.smoothing && a.mode == b.mode && a.direction == b.direction && a.bass == b.bass &&
+           a.height == b.height && a.gap == b.gap && a.floor == b.floor && a.stroke == b.stroke &&
+           a.gradient == b.gradient && a.flow == b.flow && a.idleOpacity == b.idleOpacity && a.peak == b.peak;
+}
+
+bool Same(const Text &a, const Text &b) {
+    return a.name == b.name && Same(a.when, b.when) && a.shown == b.shown && a.value == b.value && a.font == b.font &&
+           a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.color == b.color &&
+           a.opacity == b.opacity && a.tracking == b.tracking && a.space == b.space && a.textCase == b.textCase &&
+           a.hang == b.hang && a.rise == b.rise && a.max == b.max && a.tabular == b.tabular && a.bar == b.bar &&
+           a.length == b.length && a.thickness == b.thickness && a.radius == b.radius && a.track == b.track &&
+           a.trackOpacity == b.trackOpacity && a.spectrum == b.spectrum && (!a.spectrum || Same(a.audio, b.audio)) &&
+           a.literal == b.literal && a.fraction == b.fraction && a.strike == b.strike;
+}
+
+bool Same(const Panel &a, const Panel &b) {
+    if (a.lines.size() != b.lines.size() || a.shadows.size() != b.shadows.size()) return false;
+    for (size_t l = 0; l < a.lines.size(); ++l) {
+        const Line &x = a.lines[l], &y = b.lines[l];
+        if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size()) return false;
+        for (size_t t = 0; t < x.texts.size(); ++t)
+            if (!Same(x.texts[t], y.texts[t])) return false;
+    }
+    for (size_t i = 0; i < a.shadows.size(); ++i) {
+        const Shadow &x = a.shadows[i], &y = b.shadows[i];
+        if (x.blur != y.blur || x.opacity != y.opacity || x.x != y.x || x.y != y.y || x.color != y.color) return false;
+    }
+    return a.anchor == b.anchor && a.size == b.size && a.margin == b.margin && a.offsetX == b.offsetX &&
+           a.offsetY == b.offsetY && a.align == b.align && a.backdrop == b.backdrop &&
+           a.backdropColor == b.backdropColor && a.backdropShape == b.backdropShape &&
+           a.backdropRadius == b.backdropRadius && a.backdropPaddingX == b.backdropPaddingX &&
+           a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
+           a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
+           a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration;
+}
+
+}  // namespace
+
+bool operator==(const Resolved &a, const Resolved &b) {
+    if (a.panels.size() != b.panels.size()) return false;
+    for (size_t p = 0; p < a.panels.size(); ++p)
+        if (!Same(a.panels[p], b.panels[p])) return false;
+    return true;
 }
 
 bool Listens(const Resolved &skin) {

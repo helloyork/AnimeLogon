@@ -61,6 +61,24 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     return true;
 }
 
+bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instance, const animelogon::ClockStyle &style,
+                         const animelogon::RegionalFormat &format, size_t *index) {
+    if (!d2d_ || !instance) return false;
+    auto view = std::make_unique<animelogon::SkinView>();
+    if (!view->Init(d2d_.Get())) return false;
+    view->SetSession(locked_, user_);
+    view->Set(std::move(instance), style, format);
+    *index = views_.size();
+    views_.push_back(std::move(view));
+    return true;
+}
+
+void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
+    locked_ = locked;
+    user_ = user;
+    for (auto &view : views_) view->SetSession(locked, user);
+}
+
 void ComponentLayer::SetData(const animelogon::data::Snapshot &snapshot) {
     for (auto &view : views_) view->SetData(snapshot);
 }

@@ -75,9 +75,12 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
         if (found != resolved.end()) return found->second;
         Resolution &r = resolved[alike];
         r.theme = animelogon::ResolveTheme(settings, m.key, store, &plan.problems);
-        for (const animelogon::ResolvedComponent &c : r.theme.components)
-            r.components.push_back({L"theme " + r.theme.themeId + L"/" + c.instance, c.instance, c.component,
-                                    animelogon::skin::Resolve(c.skin, c.values)});
+        for (const animelogon::ResolvedComponent &c : r.theme.components) {
+            plan::Component placed{L"theme " + r.theme.themeId + L"/" + c.instance, c.instance, c.component, {}, nullptr};
+            if (c.skin.format2) placed.format2 = std::make_shared<animelogon::alc::Instance>(c.skin.format2, c.values);
+            else placed.drawing = animelogon::skin::Resolve(c.skin, c.values);
+            r.components.push_back(std::move(placed));
+        }
         return r;
     };
 

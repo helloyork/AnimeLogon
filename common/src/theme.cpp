@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cwchar>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/library.h"
 #include "animelogon/paths.h"
@@ -240,7 +241,8 @@ bool IsInstanceId(const std::wstring &id) {
 bool IsSetKey(const std::wstring &key) {
     // theme.<id>.<instance>.ref and .visible in settings.ini are the instance's own.
     if (key == L"ref" || key == L"visible") return false;
-    return skin::IsSettingId(key) || skin::IsAdjustmentKey(key);
+    // Format 2 setting ids may have _ in them (alc.h).
+    return skin::IsSettingId(key) || alc::IsSettingId(key) || skin::IsAdjustmentKey(key);
 }
 
 bool IsPackageWallpaperRef(const std::wstring &ref) {

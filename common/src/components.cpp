@@ -5,6 +5,7 @@
 #include <map>
 #include <mutex>
 
+#include "animelogon/alc.h"
 #include "animelogon/library.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -210,9 +211,24 @@ bool IsDirectory(const std::wstring &path) {
 }
 
 bool LoadStored(const std::wstring &id, skin::Skin *component, std::wstring *why) {
-    const std::wstring path = ComponentFilePath(id);
     std::vector<uint8_t> bytes;
     std::wstring reason;
+    // A format 2 component's folder holds component.alc in place of component.xml.
+    const std::wstring alcPath = ComponentAlcPath(id);
+    if (GetFileAttributesW(alcPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        if (!secure::IsTrusted(alcPath, &reason)) return *why = L"component.alc " + reason, false;
+        if (!secure::ReadFileBytes(alcPath, &bytes, alc::kMaxBytes)) return *why = L"component.alc could not be read", false;
+        auto parsed = std::make_shared<alc::Component>();
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), parsed.get(), &reason))
+            return *why = L"component.alc " + reason, false;
+        skin::Skin s;
+        s.name = parsed->name;
+        s.author = parsed->author;
+        s.format2 = std::move(parsed);
+        *component = std::move(s);
+        return true;
+    }
+    const std::wstring path = ComponentFilePath(id);
     if (!secure::IsTrusted(path, &reason)) return *why = L"component.xml " + reason, false;
     if (!secure::ReadFileBytes(path, &bytes, kMaxComponentBytes)) return *why = L"component.xml could not be read", false;
     skin::Skin parsed;
@@ -268,6 +284,7 @@ std::wstring NewComponentId() { return RandomHex(8); }
 std::wstring ComponentsDir() { return library::Dir() + L"\\components"; }
 std::wstring ComponentDir(const std::wstring &id) { return ComponentsDir() + L"\\" + id; }
 std::wstring ComponentFilePath(const std::wstring &id) { return ComponentDir(id) + L"\\component.xml"; }
+std::wstring ComponentAlcPath(const std::wstring &id) { return ComponentDir(id) + L"\\component.alc"; }
 
 bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) {
     if (BuiltInComponent(id, component)) return true;

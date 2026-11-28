@@ -185,6 +185,25 @@ bool SkinPreview::Render(const Picture &background, const skin::Resolved &skin, 
                          const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
                          std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
                          const spectrum::Frame *audio) {
+    return Finish(background, [&](SkinView &v) { v.Set(skin, style, format); }, now, out, bounds, transparent, data, audio);
+}
+
+bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const alc::Instance> &instance, bool locked,
+                         const ClockStyle &style, const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
+                         std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
+                         const spectrum::Frame *audio) {
+    return Finish(
+        background,
+        [&](SkinView &v) {
+            v.SetSession(locked, L"");
+            v.Set(instance, style, format);
+        },
+        now, out, bounds, transparent, data, audio);
+}
+
+bool SkinPreview::Finish(const Picture &background, const std::function<void(SkinView &)> &set, const SYSTEMTIME &now,
+                         Picture *out, std::vector<SkinView::Bound> *bounds, bool transparent,
+                         const data::Snapshot *data, const spectrum::Frame *audio) {
     if (!background.width || !background.height || !Ready()) return false;
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = background.width;
@@ -203,7 +222,7 @@ bool SkinPreview::Render(const Picture &background, const skin::Resolved &skin, 
     if (FAILED(device_->CreateTexture2D(&desc, &init, &target)) || FAILED(target.As(&surface)) ||
         FAILED(view_.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap)))
         return false;
-    view_.Set(skin, style, format);
+    set(view_);
     view_.SetData(data ? *data : data::Snapshot{});
     view_.SettleAudio(audio ? *audio : spectrum::Sample());
     view_.Tick(now);

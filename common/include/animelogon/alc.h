@@ -54,12 +54,15 @@ struct Setting {
     std::wstring id, label, detail, fallback;  // `fallback` is the default value as written
     std::vector<Option> options;               // Choice
     double min = 0, max = 100, step = 1;       // Number
-    size_t length = 200;                       // Text: the most characters
+    size_t length = 128;                       // Text: the most characters, 128 at most (settings.ini's)
 };
 
 // Whether `value` is one this setting can take, written as settings.ini keeps it: a number,
 // "true"/"false", an option's value, #RRGGBB[AA], text, a font family, or "lat,lon".
 bool IsValue(const Setting &setting, const std::wstring &value);
+// The shape of a setting's (or a Feed module's) id: a lowercase letter, then lowercase letters,
+// digits and _, 32 at most. Expressions read it as settings.<id>, so it is a Lua name.
+bool IsSettingId(const std::wstring &id);
 // The setting's value as expressions read it: a number, a boolean, a string, or for a place a
 // table {lat, lon, id}. `stored` is the value kept for the placement, if any and usable.
 expr::Value ValueOf(const Setting &setting, const std::wstring *stored);

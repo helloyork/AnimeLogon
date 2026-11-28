@@ -178,8 +178,8 @@ TEST(alc_attribute_values) {
     CHECK(panel.Find(L"opacity")->kind == alc::Attribute::Kind::Expression);
     CHECK(panel.Find(L"margin")->kind == alc::Attribute::Kind::Expression);  // "{x}" is {x}
     CHECK(panel.Find(L"anchor")->kind == alc::Attribute::Kind::Template);
-    CHECK(Read(kMeta + L"<panel><line><text italic>x</text></line></panel>", &c));
-    CHECK(c.markup[0].children[0].children[0].Find(L"italic")->literal == L"true");
+    CHECK(Read(kMeta + L"<panel><line><text hang>x</text></line></panel>", &c));
+    CHECK(c.markup[0].children[0].children[0].Find(L"hang")->literal == L"true");
     CHECK(Read(kMeta + L"<panel><line><text>{\"}\" .. '{'}</text></line></panel>", &c));  // braces in strings
 }
 
@@ -253,6 +253,26 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));
     CHECK(Fails(kMeta + L"{#each store.tasks}<panel/>{/each}", L"names the item"));
     CHECK(Fails(kMeta + L"<panel><line><text>{'open}</text></line></panel>", L"not closed"));
+    // Format 1's elements take format 1's attributes, written the same way.
+    CHECK(Fails(kMeta + L"<panel><line><text value=\"x\">y</text></line></panel>", L"holds its words inside it"));
+    CHECK(Fails(kMeta + L"<panel color=\"#FFFFFF\"/>", L"<panel> has no attribute color"));
+    CHECK(Fails(kMeta + L"<panel anchor=\"middle\"/>", L"is not a value for anchor"));
+    CHECK(Fails(kMeta + L"<panel size=\"$big\"/>", L"is not a value for size"));
+    CHECK(Fails(kMeta + L"<panel><line when=\"media.title\"/></panel>", L"<line> has no attribute when"));
+    CHECK(Fails(kMeta + L"<panel><line><bar/></line></panel>", L"needs a value from 0 to 1"));
+    CHECK(Fails(kMeta + L"<panel><shadow></shadow></panel>", L"holds nothing"));
+    CHECK(Fails(kMeta + L"<panel><line><shadow/></line></panel>", L"<line> cannot hold <shadow>"));
+}
+
+TEST(alc_reads_format_1_elements) {
+    alc::Component c;
+    CHECK(Read(kMeta + L"<panel anchor=\"bottom-left\" enter=\"rise\"><shadow blur=\"0.2\"/><backdrop opacity=\"0.3\" shape=\"plate\"/>"
+                       L"<line gap=\"0.5\"><text strike weight=\"semibold\" figures=\"tabular\">x</text><bar value=\"0.5\"/>"
+                       L"<spectrum bands=\"32\" mode=\"line\"/></line></panel>",
+               &c));
+    const Node &panel = c.markup[0];
+    CHECK(panel.children.size() == 3 && panel.children[0].name == L"shadow" && panel.children[1].name == L"backdrop");
+    CHECK(Read(kMeta + L"<panel opacity={battery.level} anchor=\"{'top'}\"><line><bar value={media.progress}/></line></panel>", &c));
 }
 
 TEST(alc_locals_follow_blocks) {

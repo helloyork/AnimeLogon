@@ -1,0 +1,85 @@
+// Drawing a format 2 component (alc.h): its markup evaluated, for one placement at one moment,
+// into the panels, lines and texts the component renderer draws (skin::Resolved). The screen
+// evaluates a placement again whenever something it reads changes: the minute, or the second if
+// it reads seconds; the battery; what is playing.
+//
+// What the markup reads, besides its own {#each} and {@const} names:
+//   time      hour, minute, second, year, month, day, weekday (1 Monday .. 7 Sunday) as numbers;
+//             text, ampm, date, long, dayname, monthname as words in the clock's style and
+//             language, the same words format 1's {time}, {ampm}, {date}, {date.long}, {weekday}
+//             and {month} give.
+//   battery   percent (0..100), level (0..1), seconds_left, saver; state (none, charging,
+//             discharging, plugged); remaining, remaining_long, status and glyph as words.
+//   power     source (none, battery, mains); status as words.
+//   media     state (none, playing, paused); title, artist, album, app; position and duration in
+//             seconds, progress (0..1); position_text, duration_text, glyph and status as words.
+//   session   state ("locked" while somebody signed in has locked the computer, else "startup");
+//             user, the signed-in person's name while locked.
+//   settings  the placement's values for the component's settings (alc::ValueOf).
+//   store, public, system   empty for now; service.ready is false.
+// Whatever has no value is nil, and words that would be empty are nil too, so `a or b` falls back.
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <string>
+
+#include "animelogon/alc.h"
+#include "animelogon/clock.h"
+#include "animelogon/data.h"
+#include "animelogon/skin.h"
+
+namespace animelogon::alc {
+
+// Everything a component's markup reads besides its settings, at one moment.
+struct Moment {
+    SYSTEMTIME local{};  // the time on the clock
+    uint64_t utc = 0;    // the same moment as UTC FILETIME ticks, for how far playback has got
+    const data::Snapshot *data = nullptr;  // the battery and what is playing; null: neither
+    ClockStyle style;                      // what the clock says
+    RegionalFormat format;                 // in the style's language already (FormatFor)
+    bool locked = false;                   // session.state
+    std::wstring user;                     // session.user, while locked
+};
+
+// Which parts of a moment a component's markup reads, so it is evaluated again only when they
+// change.
+struct Reads {
+    bool seconds = false;   // time.second, or the whole time table
+    bool playback = false;  // where playback is (media.position, progress, position_text)
+    bool battery = false;   // battery.* or power.*
+    bool media = false;
+    bool session = false;
+    bool audio = false;  // it has a spectrum
+};
+
+// The most one evaluation draws. What lies beyond is left out: these are limits against a
+// component that runs away, not part of what a component may say.
+constexpr size_t kMaxPanels = 32;    // panels
+constexpr size_t kMaxLines = 64;     // lines of one panel
+constexpr size_t kMaxItems = 64;     // texts, bars and spectra of one line
+constexpr size_t kMaxRepeats = 1000; // times one {#each} repeats its body
+constexpr size_t kMaxWords = 4096;   // characters of one text
+constexpr int kRenderSteps = 200000; // expression steps for one evaluation (expr::Budget)
+
+// One placement of a component: the component and the values its settings have there.
+class Instance {
+public:
+    // `values` by setting id, as settings.ini and the theme keep them; values a setting cannot
+    // take fall back to its default.
+    Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values);
+
+    skin::Resolved Render(const Moment &moment) const;
+    const Reads &reads() const { return reads_; }
+    const Component &component() const { return *component_; }
+
+private:
+    std::shared_ptr<const Component> component_;
+    expr::Value settings_;  // a table, by setting id
+    Reads reads_;
+};
+
+}  // namespace animelogon::alc

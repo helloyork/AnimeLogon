@@ -24,6 +24,7 @@ Session ReadSession(DWORD session) {
     DWORD n = 0;
     if (WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSUserName, &user, &n)) {
         s.signedIn = user && user[0];
+        if (s.signedIn) s.user = user;
         WTSFreeMemory(user);
     }
     LPWSTR raw = nullptr;

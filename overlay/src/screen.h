@@ -20,6 +20,7 @@ bool InputDesktopIsSecure();
 struct Session {
     bool console = false;   // this process's session is the console session
     bool signedIn = false;
+    std::wstring user;  // the signed-in account's name
     bool locked = false;
     // The session's connect state (WTS_CONNECTSTATE_CLASS). A lock screen is a session that is
     // Active; the logon screen at boot or after a sign-out is one that is Connected. Windows

@@ -1,5 +1,7 @@
 #include "animelogon/alc.h"
 
+#include "animelogon/skin.h"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -64,14 +66,14 @@ bool IsColor(const std::wstring &text) {
     return true;
 }
 
+}  // namespace
+
 bool IsSettingId(const std::wstring &id) {
     if (id.empty() || id.size() > 32 || !(id[0] >= L'a' && id[0] <= L'z')) return false;
     for (wchar_t c : id)
         if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
     return true;
 }
-
-}  // namespace
 
 bool IsValue(const Setting &setting, const std::wstring &value) {
     switch (setting.kind) {
@@ -119,8 +121,10 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
 
 namespace {
 
-const wchar_t *const kElements[] = {L"panel", L"line",    L"text",   L"image",   L"shape", L"bar",
-                                    L"spectrum", L"button", L"slider", L"animate", L"pages", L"chart"};
+const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", L"shape", L"bar",    L"spectrum",
+                                    L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop"};
+// The elements format 1 has too: they take its attributes (skin::TakesAttribute).
+const wchar_t *const kFormat1[] = {L"panel", L"line", L"text", L"bar", L"spectrum", L"shadow", L"backdrop"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
 const wchar_t *const kFeedModules[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time",
                                        L"place", L"secret", L"host", L"status", L"note"};
@@ -138,7 +142,7 @@ bool OneOf(const std::wstring &name, const wchar_t *const (&list)[N]) {
 bool Holds(const std::wstring &parent, const std::wstring &child) {
     if (child == L"animate") return !parent.empty() && parent != L"animate";
     if (parent.empty()) return child == L"panel";
-    if (parent == L"panel") return child == L"line" || OneOf(child, kInline);
+    if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || OneOf(child, kInline);
     if (parent == L"line") return OneOf(child, kInline);
     if (parent == L"button") return OneOf(child, kInline) && child != L"button";
     if (parent == L"pages") return child == L"line" || OneOf(child, kInline);
@@ -438,7 +442,7 @@ private:
             }
             if (s.kind == SettingKind::Text && e.Find(L"max")) {
                 double n;
-                if (!ParseNumber(Get(e, L"max"), &n) || n < 1 || n > 2000 || n != std::floor(n)) return Fail(eat, L"a text's max is 1 to 2000");
+                if (!ParseNumber(Get(e, L"max"), &n) || n < 1 || n > 128 || n != std::floor(n)) return Fail(eat, L"a text's max is 1 to 128");
                 s.length = static_cast<size_t>(n);
             }
             for (const xml::Element &o : e.children) {
@@ -907,6 +911,18 @@ private:
                 node.attributes.push_back(std::move(attribute));
             }
         }
+        if (OneOf(node.name, kFormat1)) {
+            for (const Attribute &a : node.attributes) {
+                if (!skin::TakesAttribute(node.name, a.name)) {
+                    if (node.name == L"text" && a.name == L"value") return Fail(at, L"a <text> holds its words inside it, not in value");
+                    return Fail(at, L"<" + node.name + L"> has no attribute " + a.name);
+                }
+                if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(node.name, a.name, a.literal))
+                    return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <" + node.name + L">");
+            }
+            if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
+        }
+        if ((node.name == L"shadow" || node.name == L"backdrop") && !closed) return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
             Stop stop;
             if (!Children(&node.children, node.name, node.name == L"text", depth + 1, &stop)) return false;

@@ -16,12 +16,18 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "animelogon/data.h"
 #include "animelogon/xml.h"
+
+namespace animelogon::alc {
+struct Component;
+}
 
 namespace animelogon::skin {
 
@@ -52,6 +58,9 @@ struct Skin {
     std::wstring name, author;
     std::vector<Setting> settings;
     xml::Element document;
+    // A format 2 component (alc.h) in place of the document: its settings are its own, not
+    // `settings`, and it is drawn by evaluating it (alcrender.h), not by Resolve.
+    std::shared_ptr<const alc::Component> format2;
 
     const Setting *Find(const std::wstring &id) const;
 };
@@ -190,6 +199,12 @@ struct Text {
 
     bool spectrum = false;  // a spectrum: `audio`, and length, radius, opacity and space
     Spectrum audio;
+
+    // Format 2 evaluates its texts before they are drawn: `value` is then the words themselves,
+    // never filled in, and a bar's fraction is `fraction` (negative: none, so nothing is drawn).
+    bool literal = false;
+    float fraction = -1.0f;
+    bool strike = false;  // a line through the words
 };
 
 struct Line {
@@ -230,6 +245,8 @@ struct Resolved {
 };
 
 Resolved Resolve(const Skin &skin, const Values &values);
+bool operator==(const Resolved &a, const Resolved &b);
+inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }
 // Whether a panel holds a spectrum, so the logon screen has to listen to its output device.
 bool Listens(const Resolved &skin);
 
@@ -237,6 +254,29 @@ bool Listens(const Resolved &skin);
 bool IsDataName(const std::wstring &name);
 // The sources of the data the component shows or tests, besides the clock, in data::Source order.
 std::vector<data::Source> SourcesOf(const Skin &skin);
+
+// --- format 2's elements --------------------------------------------------------------------
+//
+// A format 2 component (alc.h) is evaluated into the same panels, lines and texts. Its panel,
+// line, text, bar, spectrum, shadow and backdrop take the attributes format 1's do, written and
+// read the same way, except those format 2 says otherwise: the words are inside <text>, blocks
+// decide what is shown, and settings are read in expressions, so there is no label, when, show,
+// until or text value; a bar's value is a number from 0 to 1; and a text may be struck through.
+
+// Whether `element` takes `attribute` in format 2.
+bool TakesAttribute(const std::wstring &element, const std::wstring &attribute);
+// Whether `value` is one that attribute can be.
+bool IsAttributeValue(const std::wstring &element, const std::wstring &attribute, const std::wstring &value);
+
+// An element's attributes once evaluated, by name. Values the attribute cannot be are passed
+// over, so the attribute keeps its default.
+using Evaluated = std::vector<std::pair<std::wstring, std::wstring>>;
+void ReadPanel(const Evaluated &attributes, Panel *panel);  // the panel's own attributes only
+void ReadLine(const Evaluated &attributes, Line *line);     // the line's own attributes only
+// A text, bar or spectrum (`element`), its value left to the caller.
+void ReadText(const std::wstring &element, const Evaluated &attributes, Text *text);
+void ReadShadow(const Evaluated &attributes, Shadow *shadow);
+void ReadBackdrop(const Evaluated &attributes, Panel *panel);
 
 // --- the format, described ---------------------------------------------------------------
 //

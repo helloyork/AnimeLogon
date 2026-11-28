@@ -14,9 +14,11 @@
 
 #include <windows.h>
 
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/blur.h"
 #include "animelogon/monitors.h"
 #include "animelogon/resolve.h"
@@ -72,6 +74,9 @@ struct Component {
     std::wstring instance;   // its id within the theme
     std::wstring component;  // the component it places
     animelogon::skin::Resolved drawing;
+    // A format 2 component's placement, evaluated on the screen as its data changes; `drawing`
+    // is then empty.
+    std::shared_ptr<const animelogon::alc::Instance> format2;
 };
 
 struct Display {

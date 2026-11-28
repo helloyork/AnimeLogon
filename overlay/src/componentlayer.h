@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "animelogon/skinview.h"
@@ -23,10 +24,15 @@ public:
     // `index` is how Draw names it. False if it cannot be drawn.
     bool Add(const animelogon::skin::Resolved &drawing, const animelogon::ClockStyle &style,
              const animelogon::RegionalFormat &format, size_t *index);
+    // The same for a format 2 component's placement.
+    bool Add(std::shared_ptr<const animelogon::alc::Instance> instance, const animelogon::ClockStyle &style,
+             const animelogon::RegionalFormat &format, size_t *index);
     size_t size() const { return views_.size(); }
 
     // The battery and what is playing, for every instance.
     void SetData(const animelogon::data::Snapshot &snapshot);
+    // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
+    void SetSession(bool locked, const std::wstring &user);
     // What the output device plays, for every instance's spectra, once a frame; whether any
     // instance has one, and whether one is still moving.
     void SetAudio(const animelogon::spectrum::Frame &frame);
@@ -52,4 +58,6 @@ private:
     // Each instance has its own device context; Direct2D shares the target between them, as
     // they come from one device.
     std::vector<std::unique_ptr<animelogon::SkinView>> views_;
+    bool locked_ = false;
+    std::wstring user_;
 };

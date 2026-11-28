@@ -312,23 +312,79 @@ void SkinView::Release() {
     version_ = 0;
 }
 
-void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format) {
+void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
+    std::vector<Audio> before = std::move(spectra_);
     skin_ = skin;
-    style_ = style;
-    format_ = FormatFor(format, style.locale);
     everySecond_ = false;
     spectra_.clear();
     for (size_t p = 0; p < skin_.panels.size(); ++p)
         for (size_t l = 0; l < skin_.panels[p].lines.size(); ++l) {
             const skin::Line &line = skin_.panels[p].lines[l];
             for (size_t t = 0; t < line.texts.size(); ++t) {
-                everySecond_ = everySecond_ || FollowsPlayback(line.texts[t].value);
+                // Format 2's words are evaluated before they get here: they name no data.
+                everySecond_ = everySecond_ || (!line.texts[t].literal && FollowsPlayback(line.texts[t].value));
                 if (line.texts[t].spectrum) spectra_.push_back({p, l, t, {}});
             }
         }
+    // A format 2 component evaluated again keeps its spectra where they were: their bands go on
+    // moving rather than dropping to rest.
+    if (keepBands && before.size() == spectra_.size())
+        for (size_t i = 0; i < spectra_.size(); ++i)
+            if (before[i].panel == spectra_[i].panel && before[i].line == spectra_[i].line && before[i].text == spectra_[i].text)
+                spectra_[i].bands = std::move(before[i].bands);
     words_.clear();
     ++version_;
+}
+
+void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format) {
+    instance_.reset();
+    style_ = style;
+    format_ = FormatFor(format, style.locale);
+    Apply(skin, false);
     Tick();
+}
+
+void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format) {
+    instance_ = std::move(instance);
+    style_ = style;
+    format_ = FormatFor(format, style.locale);
+    evaluated_ = false;
+    Apply({}, false);
+    Tick();
+}
+
+void SkinView::SetSession(bool locked, const std::wstring &user) {
+    if (locked == locked_ && user == user_) return;
+    locked_ = locked;
+    user_ = user;
+    ++sessionVersion_;
+}
+
+bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
+    const alc::Reads &reads = instance_->reads();
+    const bool sameMinute = now.wMinute == evaluatedAt_.wMinute && now.wHour == evaluatedAt_.wHour &&
+                            now.wDay == evaluatedAt_.wDay && now.wMonth == evaluatedAt_.wMonth &&
+                            now.wYear == evaluatedAt_.wYear;
+    const bool everySecond = reads.seconds || (reads.playback && data_.media.state == data::MediaState::Playing);
+    if (evaluated_ && (everySecond ? sameMinute && now.wSecond == evaluatedAt_.wSecond : sameMinute) &&
+        dataEvaluated_ == dataVersion_ && sessionEvaluated_ == sessionVersion_)
+        return false;
+    evaluated_ = true;
+    evaluatedAt_ = now;
+    dataEvaluated_ = dataVersion_;
+    sessionEvaluated_ = sessionVersion_;
+    alc::Moment moment;
+    moment.local = now;
+    moment.utc = utc;
+    moment.data = &data_;
+    moment.style = style_;
+    moment.format = format_;
+    moment.locked = locked_;
+    moment.user = user_;
+    const skin::Resolved drawn = instance_->Render(moment);
+    if (drawn == skin_) return false;
+    Apply(drawn, true);
+    return true;
 }
 
 void SkinView::SetData(const data::Snapshot &snapshot) {
@@ -363,6 +419,12 @@ bool SkinView::Tick() {
 }
 
 bool SkinView::Tick(const SYSTEMTIME &now, uint64_t utc) {
+    if (!utc) {
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+    }
+    if (instance_) Evaluate(now, utc);
     const bool playing = everySecond_ && data_.media.state == data::MediaState::Playing;
     if (!words_.empty() && dataShown_ == dataVersion_ && now.wMinute == shown_.wMinute && now.wHour == shown_.wHour &&
         now.wDay == shown_.wDay && now.wMonth == shown_.wMonth && now.wYear == shown_.wYear &&
@@ -370,11 +432,6 @@ bool SkinView::Tick(const SYSTEMTIME &now, uint64_t utc) {
         return false;
     shown_ = now;
     dataShown_ = dataVersion_;
-    if (!utc) {
-        FILETIME ft{};
-        GetSystemTimeAsFileTime(&ft);
-        utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
-    }
     std::vector<std::vector<std::vector<std::wstring>>> words;
     for (const skin::Panel &p : skin_.panels) {
         auto &panel = words.emplace_back();
@@ -391,6 +448,9 @@ bool SkinView::Tick(const SYSTEMTIME &now, uint64_t utc) {
                 if (lineShown && t.shown && holds(t.when)) {
                     double f = 0.0;
                     if (t.spectrum) w = L"~";  // shown; what it shows is drawn every frame
+                    else if (t.literal && t.bar) {
+                        if (t.fraction >= 0.0f) w = std::to_wstring((int)std::lround(t.fraction * 10000.0f));
+                    } else if (t.literal) w = Cased(t.value, t.textCase, format_.locale);
                     else if (!t.bar) w = Cased(FillText(t.value, format_, style_, now, &context), t.textCase, format_.locale);
                     else if (t.value.size() > 2 && data::FractionOf(t.value.substr(1, t.value.size() - 2), context, &f))
                         w = std::to_wstring((int)std::lround(f * 10000.0));  // in ten-thousandths
@@ -538,6 +598,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &, const skin::Line &source,
             const size_t index = (size_t)(r.text - source.texts.data());
             const ComPtr<IDWriteTextLayout> own = Alone(t, words[index], px);
             if (!own) return false;
+            if (t.strike) own->SetStrikethrough(TRUE, {0, (UINT32)words[index].size()});
             ComPtr<IDWriteInlineObject> raised;
             raised.Attach(new Raised(dc_.Get(), own, brush, r.lead, t.rise * px));
             line.layout->SetInlineObject(raised.Get(), range);
@@ -548,6 +609,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &, const skin::Line &source,
         line.layout->SetFontStyle(t.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, range);
         line.layout->SetFontSize(px * t.size, range);
         line.layout->SetDrawingEffect(brush.Get(), range);
+        if (t.strike) line.layout->SetStrikethrough(TRUE, range);
         Figures(line.layout.Get(), t, range);
         if (spaced) {
             // Tracking is in the text's own em; the space before it in the panel's.

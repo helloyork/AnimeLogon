@@ -1,10 +1,13 @@
 // Draws a skin over a still image, for judging its look without a lock screen:
-// skin_preview <background> <out.png> [--skin skin.xml] [--locale ll-CC] [--time HH:MM] [--date YYYY-MM-DD]
+// skin_preview <background> <out.png> [--skin skin.xml|component.alc] [--startup] [--locale ll-CC]
+//              [--time HH:MM[:SS]] [--date YYYY-MM-DD]
 //              [--hours auto|12|24] [--ampm on|off] [--date-style weekday|long|none] [--language ll-CC]
 //              [--component battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration"] [--audio <sound.wav>|silence [--at seconds]]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
-// Without --skin or --component it draws the default clock. --locale stands in for the regional
+// Without --skin or --component it draws the default clock. A component.alc (format 2) is drawn as
+// on a lock screen, or with --startup as on the start-up screen nobody is signed in to. --locale
+// stands in for the regional
 // format. Without --data there is no battery and nothing playing; with mains, a machine without a
 // battery, on mains power, playing nothing; with idle, the sample battery and nothing playing; with
 // charging and plugged, a battery on mains power, charging or full. --media says what is playing
@@ -23,9 +26,11 @@
 #include <cwchar>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
@@ -101,6 +106,7 @@ int wmain(int argc, wchar_t **argv) {
     GetLocalTime(&now);
     skin::Skin s = skin::Default();
     skin::Values values;
+    bool locked = true;
     wchar_t user[LOCALE_NAME_MAX_LENGTH] = L"en-US";
     GetUserDefaultLocaleName(user, ARRAYSIZE(user));
     std::wstring locale = user;
@@ -115,7 +121,8 @@ int wmain(int argc, wchar_t **argv) {
         const std::wstring arg = argv[i];
         const bool more = i + 1 < argc;
         if (arg == L"--time" && more) {
-            swscanf_s(argv[++i], L"%hu:%hu", &now.wHour, &now.wMinute);
+            now.wSecond = 0;
+            swscanf_s(argv[++i], L"%hu:%hu:%hu", &now.wHour, &now.wMinute, &now.wSecond);
         } else if (arg == L"--date" && more) {
             swscanf_s(argv[++i], L"%hu-%hu-%hu", &now.wYear, &now.wMonth, &now.wDay);
             FILETIME ft;  // recomputes the weekday
@@ -131,11 +138,23 @@ int wmain(int argc, wchar_t **argv) {
             Parse(argv[++i], &style.date);
         } else if (arg == L"--language" && more) {
             style.locale = argv[++i];
+        } else if (arg == L"--startup") {
+            locked = false;
         } else if (arg == L"--skin" && more) {
             std::ifstream in(argv[++i], std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             std::wstring error;
-            if (!skin::Parse(text, &s, &error)) {
+            const std::wstring path = argv[i];
+            if (path.size() > 4 && _wcsicmp(path.c_str() + path.size() - 4, L".alc") == 0) {
+                auto c = std::make_shared<alc::Component>();
+                if (!alc::Parse(text, c.get(), &error)) {
+                    std::fwprintf(stderr, L"%s: %s\n", argv[i], error.c_str());
+                    return 1;
+                }
+                s = skin::Skin{};
+                s.name = c->name;
+                s.format2 = std::move(c);
+            } else if (!skin::Parse(text, &s, &error)) {
                 std::fwprintf(stderr, L"%s: %s\n", argv[i], error.c_str());
                 return 1;
             }
@@ -196,7 +215,8 @@ int wmain(int argc, wchar_t **argv) {
     }
     for (const auto &[id, value] : values) {
         const skin::Setting *setting = s.Find(id);
-        if (setting ? !skin::IsValue(*setting, value) : !skin::IsAdjustmentValue(id, value))
+        if (s.format2 ? !skin::Accepts(s, id, value)
+                      : setting ? !skin::IsValue(*setting, value) : !skin::IsAdjustmentValue(id, value))
             std::fwprintf(stderr, L"%s=%s is not a value of this skin; using the default\n", id.c_str(), value.c_str());
     }
 
@@ -212,8 +232,13 @@ int wmain(int argc, wchar_t **argv) {
         return 1;
     }
     SkinPreview preview;
-    if (!preview.Render(background, skin::Resolve(s, values), style, StandardFormat(locale), now, &out, nullptr, false,
-                        withData ? &snapshot : nullptr, sound.empty() ? nullptr : &audio)) {
+    const bool drawn =
+        s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values), locked, style,
+                                   StandardFormat(locale), now, &out, nullptr, false, withData ? &snapshot : nullptr,
+                                   sound.empty() ? nullptr : &audio)
+                  : preview.Render(background, skin::Resolve(s, values), style, StandardFormat(locale), now, &out,
+                                   nullptr, false, withData ? &snapshot : nullptr, sound.empty() ? nullptr : &audio);
+    if (!drawn) {
         std::fwprintf(stderr, L"the skin could not be drawn\n");
         return 1;
     }

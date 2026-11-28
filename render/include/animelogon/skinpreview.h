@@ -6,6 +6,8 @@
 #include <wrl/client.h>
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,9 +36,19 @@ public:
                 const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
                 std::vector<SkinView::Bound> *bounds = nullptr, bool transparent = false,
                 const data::Snapshot *data = nullptr, const spectrum::Frame *audio = nullptr);
+    // The same for a format 2 component's placement, evaluated at `now`, as on a lock screen
+    // (`locked`) or the start-up screen.
+    bool Render(const Picture &background, const std::shared_ptr<const alc::Instance> &instance, bool locked,
+                const ClockStyle &style, const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
+                std::vector<SkinView::Bound> *bounds = nullptr, bool transparent = false,
+                const data::Snapshot *data = nullptr, const spectrum::Frame *audio = nullptr);
 
 private:
     bool Ready();
+    // Render's work once `set` has given the view what to draw.
+    bool Finish(const Picture &background, const std::function<void(SkinView &)> &set, const SYSTEMTIME &now,
+                Picture *out, std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
+                const spectrum::Frame *audio);
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
