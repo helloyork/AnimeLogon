@@ -2,6 +2,11 @@
 //
 // Hardware decoding is tried first and software decoding is the fallback; either way the
 // frames arrive as a luma and a chroma texture the presenter samples directly.
+//
+// With a crossfade (looping.h) each time round ends early, where the next starts, and a second
+// decoder of the same file -- opened in the background, so that the first frame is not kept
+// waiting -- plays the part cut off, from there to the file's end, under the start of the next
+// time round. Only while the two overlap does FrameAt hand back both.
 #pragma once
 
 #include <windows.h>
@@ -12,6 +17,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -24,8 +30,11 @@ public:
     VideoPlayer(const VideoPlayer &) = delete;
     VideoPlayer &operator=(const VideoPlayer &) = delete;
 
-    // `manager` may be null, which forces software decoding.
-    bool Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager);
+    // `manager` may be null, which forces software decoding. `crossfadeSeconds`, 0 for a cut: how
+    // the loop goes back to its start (looping.h), in whole frames and at most a third of the loop.
+    // A file that does not say how long it is loops with a cut.
+    bool Open(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager,
+              double crossfadeSeconds = 0.0);
     void Close();
 
     struct Frame {
@@ -34,10 +43,17 @@ public:
         // The visible part of the texture, as a fraction of its size.
         float uMax = 1.0f, vMax = 1.0f;
         double time = 0;  // decoded presentation time, including loops
+        // In a crossfade, the end of the time round before, under this frame: how much of it shows
+        // (0 for none, the rest of the time), and its planes and visible part.
+        float from = 0.0f;
+        ID3D11ShaderResourceView *fromLuma = nullptr;
+        ID3D11ShaderResourceView *fromChroma = nullptr;
+        float fromUMax = 1.0f, fromVMax = 1.0f;
     };
 
-    // The newest decoded frame due at `t` (seconds since playback began, never wrapping).
-    // Returns false until the first frame exists. `changed` says whether it is new.
+    // The newest decoded frame due at `t` (seconds since playback began, never wrapping), and in
+    // a crossfade the outgoing one under it. Returns false until the first frame exists. `changed`
+    // says whether the picture is new, as it is at every call while the two blend.
     bool FrameAt(double t, Frame *frame, bool *changed);
 
     int width() const { return displayW_; }
@@ -47,6 +63,8 @@ public:
     // How long the file says it is, in seconds: one loop, which its sound track is looped to as
     // well (audio.h). 0 when it does not say.
     double durationSeconds() const { return duration_; }
+    // The crossfade the loop got (Open), 0 for a cut: what its sound track is to crossfade over too.
+    double crossfadeSeconds() const { return crossfade_; }
     // True once decoding has stopped for good; failure() then says why, for the log.
     bool failed() const { return failed_.load(); }
     std::wstring failure() const { return failed() ? failure_ : std::wstring(); }
@@ -68,6 +86,22 @@ private:
         Microsoft::WRL::ComPtr<IMFSample> sample;
     };
 
+    // The part of the file the decoder plays each time round, in seconds from its first frame, and
+    // how long a time round lasts on the clock. The default plays it all, a time round as long as
+    // its frames turn out to be.
+    struct Range {
+        double from = 0.0;
+        double to = 0.0;      // 0 for the file's end
+        double period = 0.0;  // 0 for as long as the frames from `from` to the end
+    };
+
+    // Opens the file and makes the slots, ready for Start. `log` adds what the decoder is for.
+    bool Prepare(const std::wstring &path, ID3D11Device *device, IMFDXGIDeviceManager *manager, const wchar_t *log);
+    void Start();
+    // Seeks for the time round to begin at `from` seconds: to the key frame before it.
+    void SeekTo(double from);
+    // FrameAt for this decoder's own frames alone.
+    bool Latest(double t, Frame *frame, bool *changed);
     bool CreateReader(bool hardware);
     // Takes the frame size, visible part, row pitch and frame rate from the reader's output type.
     // False if the size is not one the slots can be made for.
@@ -94,9 +128,20 @@ private:
     LONG stride_ = 0;
     double frameSeconds_ = 1.0 / 30.0;
     double duration_ = 0.0;
+    // The first frame's presentation time, which the file's seconds count from; -1 until known.
+    LONGLONG firstTs_ = -1;
     // The read Open made on the software path, which Decode takes as its first.
     ReadResult first_;
     bool haveFirst_ = false;
+    Range range_;
+
+    // The crossfade: its length (0 for none), and the decoder of the end of each time round, which
+    // `opener_` opens and then marks ready.
+    double crossfade_ = 0.0;
+    std::unique_ptr<VideoPlayer> tail_;
+    std::thread opener_;
+    std::atomic<bool> tailReady_{false};
+    float lastFrom_ = 0.0f;
 
     std::vector<Slot> slots_;
     size_t readIndex_ = 0;   // next slot the decoder fills is (readIndex_ + queued_)

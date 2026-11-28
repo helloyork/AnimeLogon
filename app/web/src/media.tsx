@@ -18,9 +18,59 @@ const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', hei
 // `slices`, when spanning: the displays of the wall the element stands for (store.ts wallSlices).
 // The logon screen blurs each display on its own, its edges held, by a share of the main display's
 // height on every one (app/src/pictures.cpp BlurWallpaper), and so does this.
-export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; brightness?: number; blur?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
+// `crossfade`, seconds, as the logon screen loops it (overlay/src/looping.h): a second element of the
+// same video, waiting at its start, begins that long before the end and fades in over the first,
+// which then waits at the start in its turn. At most a third of the video crossfades.
+export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, crossfade = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; brightness?: number; blur?: number; crossfade?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
   const ref = useRef<HTMLVideoElement>(null);
+  const second = useRef<HTMLVideoElement>(null);
   const faded = useRef('');
+  const looping = crossfade > 0;
+  useEffect(() => {
+    const first = ref.current, next = second.current;
+    if (!looping || !first || !next) return;
+    let playing = first, waiting = next, fading: Animation | null = null, frame = 0;
+    for (const v of [first, next]) v.style.zIndex = '';
+    first.style.opacity = '';
+    next.style.opacity = '0';
+    const tick = () => {
+      frame = requestAnimationFrame(tick);
+      const length = playing.duration;
+      if (fading || playing.paused || !(length > 0) || !Number.isFinite(length)) return;
+      const seconds = Math.min(crossfade, length / 3);
+      if (playing.currentTime < length - seconds) return;
+      const incoming = waiting, outgoing = playing;
+      incoming.style.zIndex = '1';
+      outgoing.style.zIndex = '0';
+      incoming.currentTime = 0;
+      void incoming.play().catch(() => {});
+      fading = incoming.animate([{ opacity: 0 }, { opacity: 1 }], { duration: seconds * 1000, easing: 'linear', fill: 'forwards' });
+      fading.onfinish = () => {
+        incoming.style.opacity = '1';
+        fading?.cancel();
+        outgoing.style.opacity = '0';
+        outgoing.pause();
+        outgoing.currentTime = 0;
+        playing = incoming;
+        waiting = outgoing;
+        fading = null;
+      };
+    };
+    // A video whose length is not known yet starts again with a cut, as it would without a crossfade.
+    const ended = (e: Event) => {
+      if (e.target !== playing || fading) return;
+      playing.currentTime = 0;
+      void playing.play().catch(() => {});
+    };
+    frame = requestAnimationFrame(tick);
+    for (const v of [first, next]) v.addEventListener('ended', ended);
+    return () => {
+      cancelAnimationFrame(frame);
+      fading?.cancel();
+      for (const v of [first, next]) v.removeEventListener('ended', ended);
+      next.pause();
+    };
+  }, [looping, crossfade, wallpaper]);
   const filterId = 'blur' + useId().replace(/[^a-zA-Z0-9]/g, '');
   // The blur's standard deviation is a share of the height of the display the element stands for.
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -77,24 +127,38 @@ export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, fade 
         </filter>
       </svg>
     )}
-    <video
-      ref={ref}
-      src={videoUrl(wallpaper)}
-      muted
-      loop
-      playsInline
-      preload="auto"
-      aria-hidden="true"
-      style={{ ...fill, objectFit: OBJECT_FIT[fit] || 'cover', ...(filters ? { filter: filters } : {}), ...style }}
-      onPlaying={e => {
-        if (faded.current !== wallpaper) {
-          faded.current = wallpaper;
-          if (fade && !calm()) e.currentTarget.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'linear' });
-        }
-        onPlaying?.();
-      }}
-      onError={() => setState({ noVideo: true })}
-    />
+    {(() => {
+      const look: CSSProperties = { ...fill, objectFit: OBJECT_FIT[fit] || 'cover', ...(filters ? { filter: filters } : {}) };
+      const video = (
+        <video
+          ref={ref}
+          src={videoUrl(wallpaper)}
+          muted
+          loop={!looping}
+          playsInline
+          preload="auto"
+          aria-hidden="true"
+          style={looping ? look : { ...look, ...style }}
+          onPlaying={e => {
+            if (faded.current !== wallpaper) {
+              faded.current = wallpaper;
+              if (fade && !calm()) e.currentTarget.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'linear' });
+            }
+            onPlaying?.();
+          }}
+          onError={() => setState({ noVideo: true })}
+        />
+      );
+      if (!looping) return video;
+      // The two stand in one box, which takes what the caller gives the video; their own opacity is
+      // the crossfade's.
+      return (
+        <div style={{ ...fill, ...style }}>
+          {video}
+          <video ref={second} src={videoUrl(wallpaper)} muted playsInline preload="auto" aria-hidden="true" style={{ ...look, opacity: 0 }} />
+        </div>
+      );
+    })()}
     </>
   );
 }

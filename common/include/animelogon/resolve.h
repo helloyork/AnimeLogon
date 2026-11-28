@@ -47,6 +47,7 @@ struct ResolvedTheme {
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;  // how bright the wallpaper is drawn
     float blur = 0.0f;               // how much it is blurred, a percentage of the display's height
+    float crossfade = 0.0f;          // seconds a video wallpaper's loop crossfades over, 0 for a cut
     skin::Values wallpaperValues;
     // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
     music::Music music;

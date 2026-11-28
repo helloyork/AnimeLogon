@@ -376,6 +376,10 @@ TEST(AppLibraryMusicFollowsTheThemeUntilChanged) {
     CHECK(music[L"source"].Str() == L"file" && music[L"file"].Str() == mine && music[L"label"].Str() == L"Rain.mp3");
     CHECK(music[L"modified"].Bool() && music[L"volumeModified"].Bool() && music[L"own"].Str() == L"video");
     CHECK(music[L"videoHasSound"].Bool() && music[L"video"].Str() == kWallpaperX);
+    CHECK(music[L"crossfade"].Num() == 0.0 && !music[L"crossfadeModified"].Bool());
+    // A music file's crossfade, kept to tenths, and put back with the rest.
+    CHECK(library.SetMusicCrossfade(2.04f, 0) && std::abs(library.Music(kThemeT).crossfade - 2.0f) < 1e-6);
+    CHECK(!library.SetMusicCrossfade(6.0f, 0) && library.Modifications(kThemeT) == 3);
     CHECK(library.ResetMusic() && library.Modifications(kThemeT) == 0 && !library.ResetMusic());
     CHECK(library.SetMusic(L"none") && library.Music(kThemeT).source == music::Source::None);
     CHECK(library.Undo() && library.Music(kThemeT).source == music::Source::Video);
@@ -568,6 +572,18 @@ TEST(AppLibraryWallpaperAndFit) {
     CHECK(l.SetBlur(2.84f, 0) && l.Edited(kThemeT).blur == 2.8f && l.settings().themeOverrides.at(kThemeT).blur == 2.8f);
     CHECK(!l.SetBlur(-0.5f, 0) && !l.SetBlur(5.5f, 0) && l.Edited(kThemeT).blur == 2.8f);
     CHECK(l.SetBlur(0.0f, 0) && !l.settings().themeOverrides.at(kThemeT).blur);
+    // The loop's crossfade: tenths kept, a cut clears the override, out of range refused; the page
+    // is told what it is and what the theme gives.
+    CHECK(l.SetCrossfade(1.26f, 0) && l.Edited(kThemeT).crossfade == 1.3f && l.settings().themeOverrides.at(kThemeT).crossfade == 1.3f);
+    CHECK(!l.SetCrossfade(-0.1f, 0) && !l.SetCrossfade(5.5f, 0) && l.Edited(kThemeT).crossfade == 1.3f);
+    {
+        json::Writer writer;
+        l.WriteOpen(writer);
+        json::Value opened;
+        CHECK(json::Parse(writer.text(), &opened));
+        CHECK(opened[L"crossfade"].Num() == 1.3 && opened[L"crossfadeModified"].Bool() && opened[L"ownCrossfade"].Num() == 0.0);
+    }
+    CHECK(l.SetCrossfade(0.0f, 0) && !l.settings().themeOverrides.at(kThemeT).crossfade);
     CHECK(l.SetWallpaper(kNoWallpaper) && l.Edited(kThemeT).wallpaper == kNoWallpaper);
 }
 

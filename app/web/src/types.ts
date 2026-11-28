@@ -106,6 +106,7 @@ export interface ThemeEntry {
   fit: Fit;
   brightness: number;       // how bright the wallpaper is drawn, 0.1 to 1
   blur: number;             // how much it is blurred, a percentage of the display's height, 0 to 5
+  crossfade: number;        // seconds a video wallpaper's loop crossfades over, 0 for a cut
   wake: Wake;
   wakeSeconds: number;
   sceneStatic: boolean;
@@ -238,6 +239,9 @@ export interface OpenTheme {
   blur: number;
   blurModified: boolean;
   ownBlur: number;
+  crossfade: number;  // seconds a video wallpaper's loop crossfades over, 0 for a cut
+  crossfadeModified: boolean;
+  ownCrossfade: number;
   wake: Wake;
   wakeModified: boolean;
   wakeSeconds: number;
@@ -265,6 +269,9 @@ export interface Music {
   volume: number;       // 0..1
   ownVolume: number;
   volumeModified: boolean;
+  crossfade: number;    // source 'file': seconds its loop crossfades over, 0 for a cut
+  ownCrossfade: number;
+  crossfadeModified: boolean;
   videoHasSound: boolean;
   video: string;        // the wallpaper whose audio it is, when it has some
 }

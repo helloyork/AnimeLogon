@@ -1431,6 +1431,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetBrightness((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"blur") {
         Edited(library_.SetBlur((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"crossfade") {
+        Edited(library_.SetCrossfade((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"greeting") {
         Edited(library_.SetGreeting(m[L"on"].Bool()), false, seq);
     } else if (op == L"greetingVolume") {
@@ -1449,6 +1451,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetMusic(m[L"ref"].Str()), false, seq);
     } else if (op == L"musicVolume") {
         Edited(library_.SetMusicVolume((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"musicCrossfade") {
+        Edited(library_.SetMusicCrossfade((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"musicReset") {
         Edited(library_.ResetMusic(), false, seq);
     } else if (op == L"musicImport") {

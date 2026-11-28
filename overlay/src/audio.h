@@ -32,18 +32,22 @@ public:
 
     // Loops the video's sound track, a 48 kHz, 16-bit stereo WAV file, from `position` seconds,
     // fading in, every `loopSeconds` -- the video's own length, so the two stay together
-    // (soundloop.h); 0 for the file's own length. The video then follows its clock (TrackClock).
+    // (soundloop.h); 0 for the file's own length. With `crossfadeSeconds` the start of each time
+    // round is mixed over the end of the one before, as the video blends its frames (looping.h);
+    // given the video's crossfade, the two meet at every seam together. The video then follows its
+    // clock (TrackClock).
     // Before the output is open it is only remembered, and starts once it is from where the picture
     // is then (Tick). While other programs make sound and the settings say video_audio_yield, it
     // plays muted, and comes back once they have been quiet for a few seconds; a program that only
     // repeats it, listening to the output, does not count (soundyield.h). `volume` is the theme's
     // own for its music, 0..1, under the music's volume in the settings.
     bool PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
-                        float volume);
-    // Loops a music file of the same form from its start, at its own length, fading in, as the
+                        double crossfadeSeconds, float volume);
+    // Loops a music file of the same form from its start, at its own length, crossfading at each
+    // seam over `crossfadeSeconds` (0 for a cut, at most a third of the file), fading in, as the
     // video's sound track plays but in its own time: nothing follows its clock. Before the output is
     // open it is only remembered, and starts from its start once it is.
-    bool PlayMusic(const std::wstring &wavPath, float fadeInSeconds, float volume);
+    bool PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume);
     void FadeOut(float seconds);
     void Pause();
     void Resume();
@@ -81,7 +85,7 @@ private:
     IXAudio2MasteringVoice *master_ = nullptr;
     std::unique_ptr<Track> track_;
     std::wstring wantTrack_;
-    double wantLoop_ = 0.0;
+    double wantLoop_ = 0.0, wantCrossfade_ = 0.0;
     float wantFade_ = 0.0f, wantVolume_ = 1.0f;
     bool wantPlay_ = false;
     bool wantFollows_ = true;  // the remembered track is the video's sound track

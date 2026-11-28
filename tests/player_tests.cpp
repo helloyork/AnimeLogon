@@ -163,6 +163,31 @@ bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT3
     return SUCCEEDED(writer->Finalize());
 }
 
+// A clip whose frames say which they are: frame f is one flat grey of luma kCountBase + f * kCountStep,
+// so a frame read back names its number however the encoder rounded it.
+constexpr int kCountBase = 30, kCountStep = 6;
+
+bool MakeCountingClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames) {
+    ComPtr<IMFAttributes> attrs;
+    MFCreateAttributes(&attrs, 1);
+    attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    ComPtr<IMFSinkWriter> writer;
+    DWORD video = 0;
+    if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
+        FAILED(writer->AddStream(VideoType(MFVideoFormat_H264, w, h, kHigh).Get(), &video)) ||
+        FAILED(writer->SetInputMediaType(video, VideoType(MFVideoFormat_NV12, w, h).Get(), nullptr)) ||
+        FAILED(writer->BeginWriting()))
+        return false;
+    std::vector<uint8_t> picture((size_t)w * h * 3 / 2, 128);
+    for (UINT32 f = 0; f < frames; ++f) {
+        std::fill(picture.begin(), picture.begin() + (size_t)w * h, (uint8_t)(kCountBase + f * kCountStep));
+        const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
+        ComPtr<IMFSample> frame = SampleOf(picture.data(), picture.size(), at, next - at);
+        if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
+    }
+    return SUCCEEDED(writer->Finalize());
+}
+
 // --- the MP4 itself -------------------------------------------------------------------------------
 
 uint32_t Be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -559,6 +584,68 @@ bool FailsWhenTheSizeChanges(const std::wstring &clip, ID3D11Device *device, IMF
     return true;
 }
 
+// The number of the frame a counting clip's luma plane shows (MakeCountingClip), read in its middle.
+int FrameNumber(ID3D11Device *device, ID3D11ShaderResourceView *luma, float uMax, float vMax) {
+    Plane p;
+    if (!ReadBack(device, luma, &p)) return -1;
+    const UINT x = (UINT)(p.width * uMax / 2), y = (UINT)(p.height * vMax / 2);
+    return (int)std::lround((p.at(x, y, 0) - kCountBase) / (double)kCountStep);
+}
+
+// Plays a counting clip of 30 frames, crossfading over 6, a frame at a time through three seams: each
+// time round is 24 frames, and under the first 6 of every one but the first, frames 24 to 29 of the
+// time round before show, fading from all of the picture to a sixth of it. Returns false if the
+// decoder stopped (see Abandon).
+bool CrossfadesTheLoop(const std::wstring &clip, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
+    constexpr int kFrames = 30, kFade = 6, kPeriod = kFrames - kFade;
+    auto player = std::make_unique<VideoPlayer>();
+    const bool opened = player->Open(clip, device, manager, 0.2);
+    CHECK(opened);
+    if (!opened) return true;
+    const double step = player->frameSeconds();
+    CHECK(std::fabs(player->crossfadeSeconds() - kFade * step) < 1e-6);
+    const int frames = kPeriod * 3 + kFade + 2;
+    int wrong = 0, blended = 0;
+    for (int i = 0; i < frames; ++i) {
+        const double t = i * step;
+        const int into = i % kPeriod;
+        const bool overlap = i >= kPeriod && into < kFade;
+        // The frame due, and in an overlap the outgoing one: the two decoders go at their own pace.
+        VideoPlayer::Frame f;
+        bool fresh = false, there = false;
+        for (const ULONGLONG until = GetTickCount64() + 15000; GetTickCount64() < until && !player->failed();) {
+            if (player->FrameAt(t, &f, &fresh) && std::fabs(f.time - t) < step * 0.5 && (!overlap || f.from > 0.0f)) {
+                there = true;
+                break;
+            }
+            Sleep(1);
+        }
+        if (!there && player->failed()) {
+            std::printf("  the player failed: %ls\n", player->failure().c_str());
+            Failed("the crossfading clip did not play");
+            return true;
+        }
+        if (!there) return Abandon(std::move(player), "the crossfading clip", i, frames);
+        const int shows = FrameNumber(device, f.luma, f.uMax, f.vMax);
+        if (shows != into && ++wrong <= 6) std::printf("  at frame %d: frame %d shows, not %d\n", i, shows, into);
+        if (overlap) {
+            ++blended;
+            const int under = FrameNumber(device, f.fromLuma, f.fromUMax, f.fromVMax);
+            const double weight = 1.0 - (double)into / kFade;
+            if ((under != kPeriod + into || std::fabs(f.from - weight) > 1e-3) && ++wrong <= 6)
+                std::printf("  at frame %d: frame %d under it at %.3f, not %d at %.3f\n", i, under, f.from,
+                            kPeriod + into, weight);
+        } else if (f.from != 0.0f && ++wrong <= 6) {
+            std::printf("  at frame %d: something under it at %.3f\n", i, f.from);
+        }
+    }
+    CHECK(wrong == 0);
+    CHECK(blended == kFade * 3);
+    std::printf("  %s decoding: %d frames, three seams crossfaded over %d frames each\n",
+                player->hardware() ? "hardware" : "software", frames, kFade);
+    return true;
+}
+
 }  // namespace
 
 TEST(PlayerDecodes1080pInSoftwareAndLoops) {
@@ -639,6 +726,40 @@ TEST(PlayerStillDecodesOnTheHardwarePath) {
     CHECK(MakeClip(a, 640, 360, 15, kBaseline) && MakeClip(b, 320, 240, 15, kBaseline));
     CHECK(ReadTrack(a, &first) && ReadTrack(b, &second) && Splice(spliced, first, second));
     if (!FailsWhenTheSizeChanges(spliced, device.Get(), manager.Get(), 15)) return Stalled(media, device.Get(), true);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A loop that crossfades: the end of each time round, played by a second decoder, under the start
+// of the next (looping.h), in software and on the hardware path.
+TEST(PlayerCrossfadesItsLoopInSoftware) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> device;
+    if (!media.mf || !MakeDevice(false, &device)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir(), clip = scratch + L"\\counting.mp4";
+    if (!MakeCountingClip(clip, 320, 240, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    if (!CrossfadesTheLoop(clip, device.Get(), nullptr)) return Stalled(media, device.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+TEST(PlayerCrossfadesItsLoopOnTheHardwarePath) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> device;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!media.mf || !MakeDevice(true, &device) || FAILED(MFCreateDXGIDeviceManager(&token, &manager)) ||
+        FAILED(manager->ResetDevice(device.Get(), token)))
+        return Skipped("no hardware device with video support");
+    const std::wstring scratch = ScratchDir(), clip = scratch + L"\\counting.mp4";
+    if (!MakeCountingClip(clip, 640, 360, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    if (!CrossfadesTheLoop(clip, device.Get(), manager.Get())) return Stalled(media, device.Get(), true);
     animelogon::secure::RemoveTree(scratch);
 }
 

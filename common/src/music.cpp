@@ -16,6 +16,8 @@ Music Resolve(const theme::Theme &theme, const ThemeOverrides *o, const Wallpape
     m.ownVolume = theme.musicVolume;
     m.chosen = o && o->music ? *o->music : m.own;
     m.volume = o && o->musicVolume ? *o->musicVolume : m.ownVolume;
+    m.ownCrossfade = theme.musicCrossfade;
+    m.crossfade = o && o->musicCrossfade ? *o->musicCrossfade : m.ownCrossfade;
 
     auto lookUp = [&](const std::wstring &ref, files::File *f) {
         return files::IsFileId(ref) && file && file(ref, f);

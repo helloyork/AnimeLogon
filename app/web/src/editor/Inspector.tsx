@@ -309,6 +309,12 @@ function MusicView({ m }: { m: Music }) {
             write={(v, gesture) => edit('musicVolume', { value: v, ...(gesture ? { gesture } : {}) })}
             onReset={() => edit('musicVolume', { value: m.ownVolume })} />
         )}
+        {m.source === 'file' && (
+          <NumberField id="music-crossfade" label={tr('inspector.music.crossfade')} detail={tr('inspector.music.crossfade.detail')} min={0} max={5}
+            step={0.1} value={String(m.crossfade)} modified={m.crossfadeModified} view={{ factor: 1, digits: 1, unit: () => tr('unit.seconds') }}
+            write={(v, gesture) => edit('musicCrossfade', { value: v, ...(gesture ? { gesture } : {}) })}
+            onReset={() => edit('musicCrossfade', { value: m.ownCrossfade })} />
+        )}
       </div>
       {m.source !== 'none' ? (
         <div className="list">
@@ -326,7 +332,7 @@ function MusicView({ m }: { m: Music }) {
       )}
       <div className="adds">
         <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} onClick={() => send('musicImport')}>{tr('inspector.music.choose')}</Button>
-        {(m.modified || m.volumeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
+        {(m.modified || m.volumeModified || m.crossfadeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
       </div>
     </>
   );
@@ -369,6 +375,12 @@ function Overview() {
               value={String(t.blur)} modified={t.blurModified} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
               write={(v, gesture) => edit('blur', { value: v, ...(gesture ? { gesture } : {}) })}
               onReset={() => edit('blur', { value: t.ownBlur })} />
+            {wp.kind === 'video' && (
+              <NumberField id="wp-crossfade" label={tr('inspector.crossfade')} detail={tr('inspector.crossfade.detail')} min={0} max={5} step={0.1}
+                value={String(t.crossfade)} modified={t.crossfadeModified} view={{ factor: 1, digits: 1, unit: () => tr('unit.seconds') }}
+                write={(v, gesture) => edit('crossfade', { value: v, ...(gesture ? { gesture } : {}) })}
+                onReset={() => edit('crossfade', { value: t.ownCrossfade })} />
+            )}
             {scene && sceneFields(scene.settings)}
           </div>
         )}

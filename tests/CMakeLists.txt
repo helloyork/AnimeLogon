@@ -49,6 +49,9 @@ target_sources(animelogon_tests PRIVATE runtime_tests.cpp)
 # The wallpaper's sound track giving way to other programs' sound, and not to one that only repeats
 # it (header-only).
 target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
+# A loop crossfading back to its start: the format, settings.ini, and the arithmetic the player and
+# the sound share (header-only).
+target_sources(animelogon_tests PRIVATE loop_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)

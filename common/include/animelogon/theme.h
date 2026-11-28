@@ -2,35 +2,38 @@
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
 //   <theme format="2" name="Seaside" author="Nomen">
-//     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" brightness="0.7" blur="1.5"/>
+//     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" brightness="0.7" blur="1.5" crossfade="1"/>
 //     <wake style="slide" duration="0.8"/>
-//     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6"/>
+//     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6" crossfade="2"/>
 //     <component id="clock" ref="clock">
 //       <set key="p1.anchor" value="bottom-left"/>
 //       <set key="p1.l1.t1.weight" value="600"/>
 //     </component>
 //   </theme>
 //
-// - <wallpaper ref fit brightness? blur?>, exactly once. `fit` is fill, fit or stretch;
+// - <wallpaper ref fit brightness? blur? crossfade?>, exactly once. `fit` is fill, fit or stretch;
 //   `brightness`, from 0.1 to 1, how bright the wallpaper is drawn (settings.h kBrightness), 1
 //   without it; `blur`, from 0 to 5, how much it is blurred (a percentage of the display's height,
-//   blur.h), 0 without it.
+//   blur.h), 0 without it; `crossfade`, from 0 to 5 seconds, how a video wallpaper goes back to its
+//   start (settings.h kCrossfadeMax), its sound track with it, 0 -- a cut -- without it. Only in
+//   format 2.
 // - <wake style? duration?>, at most once: how the logon screen gives way to the sign-in screen
 //   when woken (settings.h WakeStyle: fade, zoom, slide or cut) and over how many seconds
 //   (0.1 to 2). Without it, a fade over 0.5 s.
 // - <music ref volume?>, at most once: the background music the logon screen plays while it shows
 //   the theme (music.h). `ref` is "video", the wallpaper's own sound track; "none", silence; or a
 //   sound file -- installed, a library file id (files.h); in a package, music.wav, .mp3, .m4a or
-//   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. Without <music>, the wallpaper's
-//   sound track at full volume.
+//   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. `crossfade`, from 0 to 5 seconds,
+//   how a sound file goes back to its start, 0 without it; the wallpaper's sound track loops as its
+//   picture does instead. Without <music>, the wallpaper's sound track at full volume.
 // - <component id ref visible?>, at most 8. `id` names the instance, [a-z][a-z0-9-]{0,15},
 //   unique and neither "wallpaper" nor "fit"; one component may be placed twice.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <music>: a theme written with <music> says 2, so that an
-//   AnimeLogon from before <music> calls it a theme for a newer AnimeLogon rather than a damaged one;
-//   one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
+// - `format` is 1, or 2 for a theme with <music> or a wallpaper crossfade: a theme written with
+//   either says 2, so that an AnimeLogon from before them calls it a theme for a newer AnimeLogon
+//   rather than a damaged one; one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
 //   40) are shown only in the settings app, never on the logon screen.
 // - The file is at most 64 KB, and so is its normalised form; unknown elements and attributes
 //   are refused.
@@ -78,8 +81,10 @@ struct Theme {
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;
     float blur = 0.0f;
+    float crossfade = 0.0f;  // seconds the video wallpaper's loop crossfades over, 0 for a cut
     std::wstring music = L"video";  // the music's ref (settings.h kMusicVideo, kMusicNone, a file)
     float musicVolume = 1.0f;
+    float musicCrossfade = 0.0f;  // seconds a music file's loop crossfades over, 0 for a cut
     std::vector<Instance> components;
 
     const Instance *Find(const std::wstring &instanceId) const;

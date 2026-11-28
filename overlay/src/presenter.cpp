@@ -30,8 +30,11 @@ struct Params {
     float uvMax[2];
     float dim;
     float source;  // 0 black, 1 the video, 2 a picture: the still, an image wallpaper or the gradient
+    // A picture: how much of the scene shows over it. The video: how much of its outgoing frame shows
+    // under it, where its loop crossfades, with that frame's visible part.
     float mix;
-    float padding[3];
+    float fromUvMax[2];
+    float padding;
     float liveScale[2], liveOffset[2];
 };
 static_assert(sizeof(Params) % 16 == 0, "constant buffer size");
@@ -541,8 +544,9 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         // The theme's brightness darkens its wallpaper further. Not the still: the sign-in
         // background it is was baked with that brightness already (bake.h).
         p.dim = pic.kind == Picture::Kind::Still ? dim : 1.0f - (1.0f - dim) * t.wallpaper.brightness;
-        // t0 and t1 the video's planes, t2 a picture.
-        ID3D11ShaderResourceView *views[4] = {};
+        // t0 and t1 the video's planes, t2 a picture, t3 a scene over it, t4 and t5 the planes of
+        // the video's outgoing frame where its loop crossfades.
+        ID3D11ShaderResourceView *views[6] = {};
         bool placed = false;
         layout::Mapping m;
         switch (pic.kind) {
@@ -554,6 +558,13 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
                 p.uvMax[1] = pic.frame->vMax;
                 views[0] = pic.frame->luma;
                 views[1] = pic.frame->chroma;
+                if (pic.frame->from > 0.0f && pic.frame->fromLuma && pic.frame->fromChroma) {
+                    p.mix = pic.frame->from;
+                    p.fromUvMax[0] = pic.frame->fromUMax;
+                    p.fromUvMax[1] = pic.frame->fromVMax;
+                    views[4] = pic.frame->fromLuma;
+                    views[5] = pic.frame->fromChroma;
+                }
                 placed = true;
             }
             break;
@@ -619,10 +630,10 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         context_->PSSetConstantBuffers(0, 1, cb);
         ID3D11SamplerState *samplers[] = {sampler_.Get()};
         context_->PSSetSamplers(0, 1, samplers);
-        context_->PSSetShaderResources(0, 4, views);
+        context_->PSSetShaderResources(0, 6, views);
         context_->Draw(3, 0);
-        ID3D11ShaderResourceView *none[4] = {};
-        context_->PSSetShaderResources(0, 4, none);
+        ID3D11ShaderResourceView *none[6] = {};
+        context_->PSSetShaderResources(0, 6, none);
         context_->OMSetRenderTargets(0, nullptr, nullptr);
         if (blurred) blur_->End(context_.Get(), rtv.Get());
         if (components_ && t.showComponents && !componentsFailed_ && componentOpacity_ > 0.0f &&

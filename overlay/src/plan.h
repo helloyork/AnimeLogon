@@ -56,6 +56,9 @@ struct Wallpaper {
     // display's, on every display of the wall, so that the displays match each other -- and the
     // settings app's pictures of the wall (app/src/wall.h WallSigma), which measure it the same way.
     int blurHeight = 0;
+    // A video's crossfade back to its start, in seconds (looping.h); 0 for a cut. Scenes loop their
+    // video as they say.
+    float crossfade = 0.0f;
 };
 
 // The blur's standard deviation in pixels on a display `displayHeight` tall (blur.h).
@@ -91,6 +94,9 @@ struct Music {
     // Whether it is the primary display's wallpaper's sound track, which plays in step with the
     // video; otherwise a music file, which keeps its own time.
     bool soundTrack = false;
+    // A music file's crossfade back to its start, in seconds; 0 for a cut. The sound track takes its
+    // video's instead.
+    float crossfade = 0.0f;
 };
 
 struct Plan {

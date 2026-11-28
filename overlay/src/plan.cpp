@@ -43,6 +43,7 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         w.source = Source::Video;
         w.path = info.videoPath;
         if (info.hasAudio) w.audioPath = info.audioPath;
+        w.crossfade = theme.crossfade;
     }
     return w;
 }
@@ -89,6 +90,7 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
         plan.music.path = music.path;
         plan.music.volume = music.volume;
         plan.music.soundTrack = music.source == animelogon::music::Source::Video;
+        if (music.source == animelogon::music::Source::File) plan.music.crossfade = music.crossfade;
     }
     const bool span = settings.monitorMode == animelogon::MonitorMode::Span;
     const RECT bounds = animelogon::VirtualBounds(monitors);
@@ -135,6 +137,8 @@ std::wstring Describe(const Display &d) {
                                   ? animelogon::Format(L" at %g brightness", d.wallpaper.brightness)
                                   : std::wstring();
     if (d.wallpaper.blur > 0.0f) brightness += animelogon::Format(L", blurred by %g%%", d.wallpaper.blur);
+    if (d.wallpaper.crossfade > 0.0f)
+        brightness += animelogon::Format(L", looping with a %g s crossfade", d.wallpaper.crossfade);
     return animelogon::Format(L"display %s%s %ldx%ld: theme %s, %s, %s%s, %zu component(s)%s", d.monitorKey.c_str(),
                               d.primary ? L" (primary)" : L"", d.rect.right - d.rect.left, d.rect.bottom - d.rect.top,
                               d.themeId.c_str(), wallpaper.c_str(),

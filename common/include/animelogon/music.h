@@ -41,10 +41,14 @@ struct Music {
     std::wstring label;   // Source::File: the file's name
     double seconds = 0;   // Source::File: how long it plays before it loops
     float volume = 1.0f;  // the theme's own, 0..1
+    // Source::File: seconds its loop crossfades over, 0 for a cut. The sound track loops as the
+    // video does instead (ResolvedTheme::crossfade).
+    float crossfade = 0.0f;
     // What settings.ini and the theme name, before anything is found missing: "video", "none" or a
     // library file id.
     std::wstring chosen, own;
     float ownVolume = 1.0f;
+    float ownCrossfade = 0.0f;
     std::wstring ownLabel;  // the theme's own file's name, when it is a file that is there
     double ownSeconds = 0;
     // Whether the wallpaper shown has a sound track, and the WAV that holds it.

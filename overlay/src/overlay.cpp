@@ -662,7 +662,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
             if (w.source == plan::Source::Scene && scenes.Static(w.id)) continue;
             Beat();  // opening reads the first frame, which a stuck decoder may never hand over
             auto player = std::make_shared<VideoPlayer>();
-            if (player->Open(w.source == plan::Source::Scene ? w.videoPath : w.path, presenter.device(), presenter.videoManager())) {
+            // A video wallpaper loops as its theme says (looping.h); one that two themes show
+            // loops as the first display's does. A scene's video loops with a cut.
+            const double crossfade = w.source == plan::Source::Video ? w.crossfade : 0.0;
+            if (player->Open(w.source == plan::Source::Scene ? w.videoPath : w.path, presenter.device(), presenter.videoManager(),
+                             crossfade)) {
                 players[w.id] = player;
             } else {
                 ALOG(L"overlay: %s could not be opened", w.id.c_str());
@@ -940,14 +944,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
         if (plan.music.soundTrack) {
             if ((first.source == plan::Source::Video || (first.source == plan::Source::Scene && !scenes.Static(first.id))) &&
                 !first.audioPath.empty()) {
-                // Looped at the video's own length, so that sound and picture stay together.
+                // Looped at the video's own length and crossfaded as it is, so that sound and picture
+                // stay together and meet at every seam together.
                 const auto player = players.find(first.id);
                 const double loop = player != players.end() ? player->second->durationSeconds() : 0.0;
-                audio.PlayVideoTrack(first.audioPath, 0.0, kFadeSeconds, loop, plan.music.volume);
+                const double crossfade = player != players.end() ? player->second->crossfadeSeconds() : 0.0;
+                audio.PlayVideoTrack(first.audioPath, 0.0, kFadeSeconds, loop, crossfade, plan.music.volume);
                 track = first.id;
             }
         } else if (!plan.music.path.empty()) {
-            audio.PlayMusic(plan.music.path, kFadeSeconds, plan.music.volume);
+            audio.PlayMusic(plan.music.path, kFadeSeconds, plan.music.crossfade, plan.music.volume);
         }
     }
 

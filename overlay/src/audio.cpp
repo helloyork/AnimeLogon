@@ -16,6 +16,7 @@
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
+#include "looping.h"
 #include "soundloop.h"
 
 using Microsoft::WRL::ComPtr;
@@ -222,11 +223,13 @@ struct AudioSystem::Watch {
 struct AudioSystem::Track {
     HANDLE file = INVALID_HANDLE_VALUE;
     uint64_t dataOffset = 0, dataBytes = 0;
-    // One loop, in bytes: the video's length (soundloop.h). Past the end of the data and short
-    // of this it plays silence.
-    uint64_t loopBytes = 0;
-    uint64_t cursor = 0;  // next byte of the loop to queue
-    uint64_t startFrame = 0;  // the frame it started playing from
+    // Its loop (looping.h): the video's length (soundloop.h) or the file's, and its crossfade. Past
+    // the end of the data and short of the loop it plays silence.
+    looping::Sound loop;
+    // Frames on the loop's clock, which never wraps (looping.h): the next one to queue, and the one
+    // it started playing from.
+    uint64_t position = 0;
+    uint64_t startFrame = 0;
     // Whether the picture follows its clock: the video's sound track does, a music file does not.
     bool follows = true;
     float volume = 1.0f;  // the theme's own for its music
@@ -263,35 +266,29 @@ struct AudioSystem::Track {
         duckMs = (ULONGLONG)(seconds * 1000.0f);
     }
 
+    // `count` frames of the loop from frame `first` on its clock, crossfaded at its seams.
+    bool Mix(uint64_t first, uint64_t count, int16_t *out) {
+        return looping::Fill(out, count, first, loop, [&](uint64_t at, uint64_t frames, int16_t *dst) {
+            LARGE_INTEGER where;
+            where.QuadPart = (LONGLONG)(dataOffset + at * kFrameBytes);
+            const DWORD want = (DWORD)(frames * kFrameBytes);
+            DWORD got = 0;
+            return SetFilePointerEx(file, where, nullptr, FILE_BEGIN) && ReadFile(file, dst, want, &got, nullptr) &&
+                   got == want;
+        });
+    }
+
     bool Feed() {
         XAUDIO2_VOICE_STATE st{};
         voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
         while (st.BuffersQueued < (UINT32)kBuffers) {
             std::vector<uint8_t> &buf = buffers[nextBuffer];
             buf.resize(kBufferBytes);
-            size_t filled = 0;
-            while (filled < buf.size()) {
-                if (cursor >= loopBytes) cursor = 0;  // loop
-                const uint64_t end = std::min(dataBytes, loopBytes);
-                if (cursor >= end) {  // the file is shorter than the picture: silence to the loop's end
-                    const size_t gap = (size_t)std::min<uint64_t>(buf.size() - filled, loopBytes - cursor);
-                    memset(buf.data() + filled, 0, gap);
-                    filled += gap;
-                    cursor += gap;
-                    continue;
-                }
-                LARGE_INTEGER at;
-                at.QuadPart = (LONGLONG)(dataOffset + cursor);
-                const DWORD want = (DWORD)std::min<uint64_t>(buf.size() - filled, end - cursor);
-                DWORD got = 0;
-                if (!SetFilePointerEx(file, at, nullptr, FILE_BEGIN) ||
-                    !ReadFile(file, buf.data() + filled, want, &got, nullptr) || !got)
-                    return false;
-                filled += got;
-                cursor += got;
-            }
+            const uint64_t frames = kBufferBytes / kFrameBytes;
+            if (!Mix(position, frames, reinterpret_cast<int16_t *>(buf.data()))) return false;
+            position += frames;
             XAUDIO2_BUFFER b{};
-            b.AudioBytes = (UINT32)filled;
+            b.AudioBytes = (UINT32)buf.size();
             b.pAudioData = buf.data();
             if (FAILED(voice->SubmitSourceBuffer(&b))) return false;
             nextBuffer = (nextBuffer + 1) % kBuffers;
@@ -427,13 +424,13 @@ void AudioSystem::Opened(double pictureClock) {
         // Where the picture is now: the sound joins it there, so that from here on the video,
         // which follows the sound's clock, carries on without a jump.
         wantPlay_ = false;
-        if (wantFollows_) PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantVolume_);
-        else PlayMusic(wantTrack_, wantFade_, wantVolume_);
+        if (wantFollows_) PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantCrossfade_, wantVolume_);
+        else PlayMusic(wantTrack_, wantFade_, wantCrossfade_, wantVolume_);
     }
 }
 
-bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, float volume) {
-    if (!PlayVideoTrack(wavPath, 0.0, fadeInSeconds, 0.0, volume)) {
+bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume) {
+    if (!PlayVideoTrack(wavPath, 0.0, fadeInSeconds, 0.0, crossfadeSeconds, volume)) {
         wantFollows_ = false;  // remembered, if it was: once the output is open it starts from its start
         return false;
     }
@@ -442,11 +439,12 @@ bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, fl
 }
 
 bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, float fadeInSeconds, double loopSeconds,
-                                 float volume) {
+                                 double crossfadeSeconds, float volume) {
     if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f) return false;
     if (!engine_) {
         wantTrack_ = wavPath;
         wantLoop_ = loopSeconds;
+        wantCrossfade_ = crossfadeSeconds;
         wantFade_ = fadeInSeconds;
         wantVolume_ = volume;
         wantFollows_ = true;
@@ -467,20 +465,24 @@ bool AudioSystem::PlayVideoTrack(const std::wstring &wavPath, double position, f
     wfx.nBlockAlign = kFrameBytes;
     wfx.nAvgBytesPerSec = kRate * kFrameBytes;
     if (HRESULT hr = engine_->CreateSourceVoice(&t->voice, &wfx); FAILED(hr)) return failed(L"no voice", hr);
-    const uint64_t fileFrames = t->dataBytes / kFrameBytes;
-    const uint64_t frames = soundloop::LoopFrames(fileFrames, loopSeconds, kRate);
-    t->loopBytes = frames * kFrameBytes;
-    const double loop = (double)frames / kRate;
-    const double within = loop > 0 ? std::fmod(std::max(0.0, position), loop) : 0.0;
-    t->startFrame = std::min<uint64_t>((uint64_t)(within * kRate), frames - 1);
-    t->cursor = t->startFrame * kFrameBytes;
+    t->loop.file = t->dataBytes / kFrameBytes;
+    t->loop.loop = soundloop::LoopFrames(t->loop.file, loopSeconds, kRate);
+    // The video's crossfade is already in whole frames and within a third of the loop; this keeps a
+    // music file's there too.
+    const double fade = looping::CrossfadeSeconds(crossfadeSeconds, (double)t->loop.loop / kRate, 1.0 / kRate);
+    t->loop.fade = std::min<uint64_t>((uint64_t)std::llround(fade * kRate), t->loop.loop / 3);
+    t->startFrame = t->position = (uint64_t)std::llround(std::max(0.0, position) * kRate);
     t->startPosition = position;
     t->volume = std::clamp(volume, 0.0f, 1.0f);
     t->voice->SetVolume(0.0f);
     if (!t->Feed()) return failed(L"the file could not be read", E_FAIL);
     if (HRESULT hr = t->voice->Start(0); FAILED(hr)) return failed(L"the voice would not start", hr);
-    ALOG(L"audio: the music plays from %.3f s of a %.3f s loop (the file is %.3f s) at %g", within, loop,
-         (double)fileFrames / kRate, t->volume);
+    const uint64_t period = t->loop.period();
+    std::wstring seam = t->loop.fade ? animelogon::Format(L", crossfading over %.3f s at each seam", (double)t->loop.fade / kRate)
+                                     : std::wstring();
+    ALOG(L"audio: the music plays from %.3f s of a %.3f s loop (the file is %.3f s)%s at %g",
+         (double)(t->startFrame % period) / kRate, (double)period / kRate, (double)t->loop.file / kRate, seam.c_str(),
+         t->volume);
     t->Fade(1.0f, fadeInSeconds);
     t->duck = t->duckFrom = t->duckTo = yield_.yielding() ? 0.0f : 1.0f;
     if (yield_.yielding()) ALOG(L"audio: other sound is playing -- the sound track starts muted");
@@ -520,28 +522,15 @@ bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
     Track &t = *track_;
     XAUDIO2_VOICE_STATE st{};
     t.voice->GetState(&st, 0);
-    const uint64_t frames = t.loopBytes / kFrameBytes, fileFrames = t.dataBytes / kFrameBytes;
-    if (!st.SamplesPlayed || !frames) return false;
-    count = (size_t)std::min<uint64_t>(count, frames);
-    // The count frames up to the one playing now, across the loop's seam if need be.
-    const uint64_t now = (t.startFrame + st.SamplesPlayed) % frames;
-    uint64_t at = (now + frames - count) % frames;
-    std::vector<int16_t> pcm(count * 2);  // zeros: past the file's end, the loop plays silence
-    for (size_t done = 0; done < count;) {
-        size_t run = (size_t)std::min<uint64_t>(count - done, frames - at);
-        if (at < fileFrames) {
-            run = (size_t)std::min<uint64_t>(run, fileFrames - at);
-            LARGE_INTEGER where;
-            where.QuadPart = (LONGLONG)(t.dataOffset + at * kFrameBytes);
-            DWORD got = 0;
-            if (!SetFilePointerEx(t.file, where, nullptr, FILE_BEGIN) ||
-                !ReadFile(t.file, pcm.data() + done * 2, (DWORD)(run * kFrameBytes), &got, nullptr) ||
-                got != run * kFrameBytes)
-                return false;
-        }
-        done += run;
-        at = (at + run) % frames;
-    }
+    const uint64_t period = t.loop.period();
+    if (!st.SamplesPlayed || !period) return false;
+    count = (size_t)std::min<uint64_t>(count, period);
+    // The count frames up to the one playing now, as they were mixed, across a seam if need be;
+    // silence before the loop's clock began.
+    const uint64_t now = t.startFrame + st.SamplesPlayed;
+    const uint64_t before = now < count ? count - now : 0;
+    std::vector<int16_t> pcm(count * 2);
+    if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
     // As loud as it reaches the device: its fade, its volume and the output's.
     const float scale =
         t.gain * t.duck * t.volume * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;

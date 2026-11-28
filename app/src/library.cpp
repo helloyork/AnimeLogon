@@ -65,9 +65,9 @@ double Tenths(float blur) { return std::round(blur * 10.0) / 10.0; }
 
 bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values.empty(); }
 bool Empty(const ThemeOverrides &o) {
-    return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.greeting &&
-           !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && o.wallpaperValues.empty() &&
-           o.instances.empty();
+    return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
+           !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
+           o.wallpaperValues.empty() && o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
@@ -261,8 +261,9 @@ theme::Theme Library::Edited(const std::wstring &id) const { return theme::Edite
 int Library::Modifications(const std::wstring &id) const {
     const ThemeOverrides &o = set_.OverridesFor(id);
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
-            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.greeting ? 1 : 0) + (o.greetingVolume ? 1 : 0) +
-            (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) + (int)o.wallpaperValues.size();
+            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
+            (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
+            (o.musicCrossfade ? 1 : 0) + (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }
@@ -725,6 +726,16 @@ bool Library::SetBlur(float blur, int gesture) {
     return true;
 }
 
+bool Library::SetCrossfade(float seconds, int gesture) {
+    if (open_.empty() || !(seconds >= 0.0f && seconds <= kCrossfadeMax)) return false;
+    Step(gesture);
+    seconds = std::round(seconds * 10.0f) / 10.0f;
+    if (std::fabs(seconds - Own(open_).crossfade) < 0.001f) Overrides().crossfade.reset();
+    else Overrides().crossfade = seconds;
+    Tidy();
+    return true;
+}
+
 animelogon::greeting::Greeting Library::Greeting(const std::wstring &id) const {
     WallpaperInfo info;
     std::vector<uint8_t> bytes;
@@ -836,13 +847,24 @@ bool Library::SetMusicVolume(float volume, int gesture) {
     return true;
 }
 
+bool Library::SetMusicCrossfade(float seconds, int gesture) {
+    if (open_.empty() || !(seconds >= 0.0f && seconds <= kCrossfadeMax)) return false;
+    Step(gesture);
+    seconds = std::round(seconds * 10.0f) / 10.0f;
+    if (std::fabs(seconds - Own(open_).musicCrossfade) < 0.001f) Overrides().musicCrossfade.reset();
+    else Overrides().musicCrossfade = seconds;
+    Tidy();
+    return true;
+}
+
 bool Library::ResetMusic() {
     if (open_.empty()) return false;
     const ThemeOverrides &o = set_.OverridesFor(open_);
-    if (!o.music && !o.musicVolume) return false;
+    if (!o.music && !o.musicVolume && !o.musicCrossfade) return false;
     Step(0);
     Overrides().music.reset();
     Overrides().musicVolume.reset();
+    Overrides().musicCrossfade.reset();
     Tidy();
     return true;
 }
@@ -1195,6 +1217,7 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
+        w.Member(L"crossfade", Tenths(edited.crossfade));
         w.Member(L"wake", ToString(edited.wake)).Member(L"wakeSeconds", (double)edited.wakeSeconds);
         const auto *wallpaper=Wallpaper(edited.wallpaper);
         const bool tooSlow = wallpaper && wallpaper->sceneFps == 0 && set_.render.quality == RenderQuality::Auto;
@@ -1304,6 +1327,8 @@ void Library::WriteOpen(json::Writer &w) const {
         w.Member(L"own", m.own).Member(L"ownLabel", m.ownLabel).Member(L"ownSeconds", std::round(m.ownSeconds * 10.0) / 10.0);
         w.Member(L"volume", Percents(m.volume)).Member(L"ownVolume", Percents(m.ownVolume));
         w.Member(L"volumeModified", o.musicVolume.has_value());
+        w.Member(L"crossfade", Tenths(m.crossfade)).Member(L"ownCrossfade", Tenths(m.ownCrossfade));
+        w.Member(L"crossfadeModified", o.musicCrossfade.has_value());
         w.Member(L"videoHasSound", m.videoHasSound).Member(L"video", m.videoHasSound ? edited.wallpaper : L"");
         w.EndObject();
     }
@@ -1313,6 +1338,8 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"brightness", Percents(edited.brightness)).Member(L"brightnessModified", o.brightness.has_value());
     w.Member(L"ownBrightness", Percents(own.brightness));
     w.Member(L"blur", Tenths(edited.blur)).Member(L"blurModified", o.blur.has_value()).Member(L"ownBlur", Tenths(own.blur));
+    w.Member(L"crossfade", Tenths(edited.crossfade)).Member(L"crossfadeModified", o.crossfade.has_value());
+    w.Member(L"ownCrossfade", Tenths(own.crossfade));
     w.Member(L"wake", ToString(edited.wake)).Member(L"wakeModified", o.wake.has_value());
     w.Member(L"wakeSeconds", (double)edited.wakeSeconds).Member(L"wakeSecondsModified", o.wakeSeconds.has_value());
     w.Member(L"ownWake", ToString(own.wake)).Member(L"ownWakeSeconds", (double)own.wakeSeconds);

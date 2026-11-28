@@ -53,6 +53,13 @@ constexpr float kBrightness = 1.0f, kBrightnessMin = 0.1f;
 // background by about 2.8.
 constexpr float kBlurMax = 5.0f;
 
+// How a looping video wallpaper, or a looping music file, goes back to its start: over this many
+// seconds the end of one time round fades out while the start of the next fades in, the picture
+// blended and the sound mixed at equal power; 0 cuts straight back, as a video that loops seamlessly
+// wants. The overlap shortens each time round by as much. A loop never spends more than a third of
+// itself crossfading, however long this is (overlay/src/looping.h).
+constexpr float kCrossfadeMax = 5.0f;
+
 // Which displays components are drawn on. Auto is the display Windows puts its password box on.
 enum class ComponentDisplays { Auto, Primary, All };
 
@@ -203,8 +210,8 @@ struct InstanceOverrides {
 };
 
 // What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .wake /
-// .wake-duration / .brightness / .blur / .greeting / .greeting-volume / .greeting-sounds / .music /
-// .music-volume / .<instance>.*.
+// .wake-duration / .brightness / .blur / .crossfade / .greeting / .greeting-volume / .greeting-sounds /
+// .music / .music-volume / .music-crossfade / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
     std::optional<Scaling> fit;
@@ -212,6 +219,7 @@ struct ThemeOverrides {
     std::optional<float> wakeSeconds;  // theme.<theme id>.wake-duration
     std::optional<float> brightness;   // theme.<theme id>.brightness
     std::optional<float> blur;         // theme.<theme id>.blur
+    std::optional<float> crossfade;    // theme.<theme id>.crossfade: the video wallpaper's loop, seconds
     // The theme's greeting (greeting.h), each in place of what its scene suggests:
     std::optional<bool> greeting;                       // theme.<theme id>.greeting: on or off
     std::optional<float> greetingVolume;                // theme.<theme id>.greeting-volume, 0..1
@@ -219,6 +227,7 @@ struct ThemeOverrides {
     // The theme's background music (music.h), in place of the theme's own:
     std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or a library file id
     std::optional<float> musicVolume;   // theme.<theme id>.music-volume, 0..1
+    std::optional<float> musicCrossfade;  // theme.<theme id>.music-crossfade: a music file's loop, seconds
     skin::Values wallpaperValues;  // scene settings and pN layer adjustments
     std::map<std::wstring, InstanceOverrides> instances;  // by instance id
 };
@@ -303,6 +312,8 @@ bool ParseWakeSeconds(std::wstring_view text, float *out);
 bool ParseBrightness(std::wstring_view text, float *out);
 // A wallpaper's blur, from 0 to kBlurMax.
 bool ParseBlur(std::wstring_view text, float *out);
+// A loop's crossfade in seconds, from 0 to kCrossfadeMax.
+bool ParseCrossfade(std::wstring_view text, float *out);
 // A volume a theme gives its music or greeting, 0 to 1.
 bool ParseThemeVolume(std::wstring_view text, float *out);
 // Scales the colour of `count` pixels `stride` bytes apart (3 for B G R, 4 for B G R A, whose

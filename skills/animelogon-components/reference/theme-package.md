@@ -9,9 +9,9 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <theme format="2" name="Evening" author="Your name">
-  <wallpaper ref="wallpaper.mp4" fit="fill" brightness="0.8" blur="0"/>
+  <wallpaper ref="wallpaper.mp4" fit="fill" brightness="0.8" blur="0" crossfade="1"/>
   <wake style="slide" duration="0.6"/>
-  <music ref="music.m4a" volume="0.7"/>
+  <music ref="music.m4a" volume="0.7" crossfade="2"/>
   <component id="clock" ref="clock">
     <set key="position" value="bottom-left"/>
     <set key="p1.l1.t1.weight" value="600"/>
@@ -21,15 +21,19 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, otherwise `1`;
-  AnimeLogon versions from before `<music>` read only format 1 and say that a format 2 theme needs a
-  newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+- `<theme format name author?>`: `format` is `2` for a theme with `<music>` or a wallpaper
+  `crossfade`, otherwise `1`; AnimeLogon versions from before them read only format 1 and say that a
+  format 2 theme needs a newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
-- `<wallpaper ref fit brightness? blur?>`, exactly once.
+- `<wallpaper ref fit brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `default` for AnimeLogon's built-in wallpaper; `none` for black.
   - `fit`: `fill` (cover the display, cropping), `fit` (whole wallpaper, with bars) or `stretch`.
   - `brightness`: 0.1 to 1, default 1. `blur`: 0 to 5 percent of the display's height, default 0.
+  - `crossfade`, format 2 only: 0 to 5 seconds, default 0. How a video wallpaper gets back to its
+    start: over this long its end fades out while its start fades in, its audio crossfading with
+    it, and each loop is that much shorter; at most a third of the video crossfades. 0 jumps
+    straight back, as a video made to loop seamlessly wants.
 - `<wake style? duration?>`, at most once: how the lock screen gives way to the sign-in screen.
   `style` is `fade`, `zoom`, `slide` or `cut`; `duration` 0.1 to 2 seconds. Default: a fade over
   0.5 seconds.
@@ -40,6 +44,9 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
     `video` for the wallpaper's own audio (a video wallpaper, or a scene's video); `none` for
     silence.
   - `volume`: 0 to 1, default 1.
+  - `crossfade`: 0 to 5 seconds, default 0. How a music file gets back to its start, as the
+    wallpaper's `crossfade` does; at most a third of the file crossfades. The wallpaper's own audio
+    loops with its video instead.
   - Without `<music>`, the wallpaper's own audio plays, if it has any. The person can always choose
     other music, or none, for the theme in AnimeLogon.
 - `<component id ref visible?>`, up to 8.

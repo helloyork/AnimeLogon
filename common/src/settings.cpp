@@ -137,6 +137,12 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         s->themeOverrides[themeId].blur = blur;
         return true;
     }
+    if (what == L"crossfade") {
+        float seconds = 0.0f;
+        if (!ParseCrossfade(value, &seconds)) return false;
+        s->themeOverrides[themeId].crossfade = seconds;
+        return true;
+    }
     if (what == L"greeting") {
         bool on = false;
         if (!ParseBool(value, &on)) return false;
@@ -174,6 +180,12 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         float volume = 1.0f;
         if (!ParseThemeVolume(value, &volume)) return false;
         s->themeOverrides[themeId].musicVolume = volume;
+        return true;
+    }
+    if (what == L"music-crossfade") {
+        float seconds = 0.0f;
+        if (!ParseCrossfade(value, &seconds)) return false;
+        s->themeOverrides[themeId].musicCrossfade = seconds;
         return true;
     }
     const size_t inner = what.find(L'.');
@@ -280,6 +292,8 @@ bool ParseWakeSeconds(std::wstring_view text, float *out) {
 bool ParseBrightness(std::wstring_view text, float *out) { return ParseBoundedFloat(text, kBrightnessMin, kBrightness, out); }
 
 bool ParseBlur(std::wstring_view text, float *out) { return ParseBoundedFloat(text, 0.0f, kBlurMax, out); }
+
+bool ParseCrossfade(std::wstring_view text, float *out) { return ParseBoundedFloat(text, 0.0f, kCrossfadeMax, out); }
 
 bool ParseThemeVolume(std::wstring_view text, float *out) { return ParseBoundedFloat(text, 0.0f, 1.0f, out); }
 
@@ -587,6 +601,7 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         if (o.wakeSeconds) *out += prefix + L"wake-duration = " + Format(L"%g", *o.wakeSeconds) + L"\r\n";
         if (o.brightness) *out += prefix + L"brightness = " + Format(L"%g", *o.brightness) + L"\r\n";
         if (o.blur) *out += prefix + L"blur = " + Format(L"%g", *o.blur) + L"\r\n";
+        if (o.crossfade) *out += prefix + L"crossfade = " + Format(L"%g", *o.crossfade) + L"\r\n";
         if (o.greeting) *out += prefix + L"greeting = " + (*o.greeting ? L"true" : L"false") + L"\r\n";
         if (o.greetingVolume) *out += prefix + L"greeting-volume = " + Format(L"%g", *o.greetingVolume) + L"\r\n";
         if (o.greetingSounds) {
@@ -596,6 +611,7 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         }
         if (o.music) *out += prefix + L"music = " + *o.music + L"\r\n";
         if (o.musicVolume) *out += prefix + L"music-volume = " + Format(L"%g", *o.musicVolume) + L"\r\n";
+        if (o.musicCrossfade) *out += prefix + L"music-crossfade = " + Format(L"%g", *o.musicCrossfade) + L"\r\n";
         for (const auto &[key, value] : o.wallpaperValues)
             *out += prefix + L"wallpaper." + key + L" = " + value + L"\r\n";
         for (const auto &[instance, io] : o.instances) {
