@@ -605,21 +605,31 @@ bool CrossfadesTheLoop(const std::wstring &clip, ID3D11Device *device, IMFDXGIDe
     const double step = player->frameSeconds();
     CHECK(std::fabs(player->crossfadeSeconds() - kFade * step) < 1e-6);
     const int frames = kPeriod * 3 + kFade + 2;
-    int wrong = 0, blended = 0;
+    int wrong = 0, blended = 0, late = 0;
     for (int i = 0; i < frames; ++i) {
         const double t = i * step;
         const int into = i % kPeriod;
         const bool overlap = i >= kPeriod && into < kFade;
-        // The frame due, and in an overlap the outgoing one: the two decoders go at their own pace.
+        // The frame due, and in an overlap the outgoing frame due under it. This clock moves on as
+        // soon as both are there, far faster than the clip's own 30 frames a second, and the two
+        // decoders go at their own pace: the end's, which after its seek for every time round decodes
+        // again from the key frame before the overlap, can be a frame or more behind the start's, its
+        // newest frame of the overlap standing in meanwhile (FrameAt). On a slow decoder -- the Basic
+        // Render Driver's on a GitHub runner -- it is. At the clip's own pace it has a whole time
+        // round for that.
         VideoPlayer::Frame f;
-        bool fresh = false, there = false;
+        bool fresh = false, there = false, waited = false;
         for (const ULONGLONG until = GetTickCount64() + 15000; GetTickCount64() < until && !player->failed();) {
-            if (player->FrameAt(t, &f, &fresh) && std::fabs(f.time - t) < step * 0.5 && (!overlap || f.from > 0.0f)) {
-                there = true;
-                break;
+            if (player->FrameAt(t, &f, &fresh) && std::fabs(f.time - t) < step * 0.5) {
+                if (!overlap || (f.from > 0.0f && std::fabs(f.fromTime - t) < step * 0.5)) {
+                    there = true;
+                    break;
+                }
+                if (f.from > 0.0f) waited = true;
             }
             Sleep(1);
         }
+        if (waited) ++late;
         if (!there && player->failed()) {
             std::printf("  the player failed: %ls\n", player->failure().c_str());
             Failed("the crossfading clip did not play");
@@ -641,8 +651,10 @@ bool CrossfadesTheLoop(const std::wstring &clip, ID3D11Device *device, IMFDXGIDe
     }
     CHECK(wrong == 0);
     CHECK(blended == kFade * 3);
-    std::printf("  %s decoding: %d frames, three seams crossfaded over %d frames each\n",
+    std::printf("  %s decoding: %d frames, three seams crossfaded over %d frames each",
                 player->hardware() ? "hardware" : "software", frames, kFade);
+    if (late) std::printf(", the end's decoder behind at %d of them", late);
+    std::printf("\n");
     return true;
 }
 

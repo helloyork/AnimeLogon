@@ -44,11 +44,14 @@ public:
         float uMax = 1.0f, vMax = 1.0f;
         double time = 0;  // decoded presentation time, including loops
         // In a crossfade, the end of the time round before, under this frame: how much of it shows
-        // (0 for none, the rest of the time), and its planes and visible part.
+        // (0 for none, the rest of the time), its planes and visible part, and its presentation
+        // time on the same timeline as `time` -- a frame or two short of it when the end's decoder
+        // has fallen behind and its newest frame of this overlap stands in.
         float from = 0.0f;
         ID3D11ShaderResourceView *fromLuma = nullptr;
         ID3D11ShaderResourceView *fromChroma = nullptr;
         float fromUMax = 1.0f, fromVMax = 1.0f;
+        double fromTime = 0;
     };
 
     // The newest decoded frame due at `t` (seconds since playback began, never wrapping), and in
