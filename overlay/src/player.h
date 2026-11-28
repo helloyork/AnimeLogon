@@ -52,6 +52,7 @@ public:
         ID3D11ShaderResourceView *fromChroma = nullptr;
         float fromUMax = 1.0f, fromVMax = 1.0f;
         double fromTime = 0;
+        bool fullRange = false;  // samples span 0-255, not 16-235
     };
 
     // The newest decoded frame due at `t` (seconds since playback began, never wrapping), and in
@@ -126,6 +127,7 @@ private:
     Microsoft::WRL::ComPtr<IMFSourceReader> reader_;
 
     bool hardware_ = false;
+    bool fullRange_ = false;
     UINT allocW_ = 0, allocH_ = 0;
     int displayW_ = 0, displayH_ = 0;
     LONG stride_ = 0;

@@ -45,6 +45,7 @@ struct Frame {
     int allocW = 0, allocH = 0, displayW = 0, displayH = 0;
     LONG pitch = 0;
     std::vector<uint8_t> luma, chroma;  // rows `pitch` apart
+    bool fullRange = false;             // samples span 0-255, not 16-235
 };
 
 bool Aperture(IMFMediaType *type, GUID key, UINT32 *w, UINT32 *h) {
@@ -98,6 +99,7 @@ bool FirstFrame(const std::wstring &path, Frame *f) {
             lock.pitch() < (LONG)aw)
             return false;
         f->pitch = lock.pitch();
+        f->fullRange = FullRange(reader.Get());
         f->luma.assign(lock.luma(), lock.luma() + (size_t)f->pitch * ah);
         f->chroma.assign(lock.chroma(), lock.chroma() + (size_t)f->pitch * (ah / 2));
         return true;
@@ -116,7 +118,7 @@ float Bilinear(const uint8_t *plane, int w, int h, LONG pitch, int channels, int
     return (top + (bottom - top) * fy) / 255.0f;
 }
 
-// The window's picture at `width` x `height`, as the shader draws it: BT.709 limited range,
+// The window's picture at `width` x `height`, as the shader draws it: BT.709, limited or full range,
 // black outside the video.
 std::vector<uint8_t> Compose(const Frame &f, const layout::Mapping &m, int windowW, int windowH, int width,
                              int height) {
@@ -136,13 +138,13 @@ std::vector<uint8_t> Compose(const Frame &f, const layout::Mapping &m, int windo
             }
             u *= uMax;
             v *= vMax;
-            const float yy = (Bilinear(luma, f.allocW, f.allocH, f.pitch, 1, 0, u * f.allocW, v * f.allocH) -
-                              16.0f / 255.0f) * (255.0f / 219.0f);
+            const float lumaScale = f.fullRange ? 1.0f : 255.0f / 219.0f, lumaFloor = f.fullRange ? 0.0f : 16.0f / 255.0f;
+            const float chromaScale = f.fullRange ? 1.0f : 255.0f / 224.0f;
+            const float yy = (Bilinear(luma, f.allocW, f.allocH, f.pitch, 1, 0, u * f.allocW, v * f.allocH) - lumaFloor) *
+                             lumaScale;
             const int cw = f.allocW / 2, ch = f.allocH / 2;
-            const float cb = (Bilinear(chroma, cw, ch, f.pitch, 2, 0, u * cw, v * ch) - 128.0f / 255.0f) *
-                             (255.0f / 224.0f);
-            const float cr = (Bilinear(chroma, cw, ch, f.pitch, 2, 1, u * cw, v * ch) - 128.0f / 255.0f) *
-                             (255.0f / 224.0f);
+            const float cb = (Bilinear(chroma, cw, ch, f.pitch, 2, 0, u * cw, v * ch) - 128.0f / 255.0f) * chromaScale;
+            const float cr = (Bilinear(chroma, cw, ch, f.pitch, 2, 1, u * cw, v * ch) - 128.0f / 255.0f) * chromaScale;
             const float rgb[3] = {yy + 1.5748f * cr, yy - 0.1873f * cb - 0.4681f * cr, yy + 1.8556f * cb};
             for (int i = 0; i < 3; ++i)
                 out[2 - i] = (uint8_t)std::lround(std::clamp(rgb[i], 0.0f, 1.0f) * 255.0f);

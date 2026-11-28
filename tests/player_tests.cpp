@@ -135,15 +135,21 @@ ComPtr<IMFSample> SampleOf(const uint8_t *bytes, size_t size, LONGLONG time, LON
 
 // `frames` frames of the quadrants at `w` x `h`, as H.264 in an MP4, by Media Foundation's sink
 // writer -- the encoder the settings app's transcoder uses.
-bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh) {
+bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh,
+              bool fullRange = false) {
     ComPtr<IMFAttributes> attrs;
     MFCreateAttributes(&attrs, 1);
     attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
     ComPtr<IMFSinkWriter> writer;
     DWORD video = 0;
+    const ComPtr<IMFMediaType> coded = VideoType(MFVideoFormat_H264, w, h, profile), raw = VideoType(MFVideoFormat_NV12, w, h);
+    if (fullRange) {
+        coded->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+        raw->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+    }
     if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
-        FAILED(writer->AddStream(VideoType(MFVideoFormat_H264, w, h, profile).Get(), &video)) ||
-        FAILED(writer->SetInputMediaType(video, VideoType(MFVideoFormat_NV12, w, h).Get(), nullptr)) ||
+        FAILED(writer->AddStream(coded.Get(), &video)) ||
+        FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
         FAILED(writer->BeginWriting()))
         return false;
     std::vector<uint8_t> picture((size_t)w * h * 3 / 2);
@@ -1002,6 +1008,42 @@ TEST(CopiedVideoPlaysInThePlayer) {
         if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1280, 720))
             return Stalled(media, gpu.Get(), true);
     }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A video whose samples span 0-255 says so to the player, which draws it so, before and after its
+// picture is copied for the logon screen; one in the usual 16-235 does not.
+TEST(PlayerKnowsAFullRangeVideo) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir();
+    auto rangeOf = [&](const std::wstring &clip) {
+        VideoPlayer player;
+        int range = -1;
+        if (!player.Open(clip, warp.Get(), nullptr)) return range;
+        Play(player, 1, 10.0, [&](int, const VideoPlayer::Frame &f) { range = f.fullRange ? 1 : 0; });
+        return range;
+    };
+    const std::wstring full = scratch + L"\\full.mp4", limited = scratch + L"\\limited.mp4";
+    if (!MakeClip(full, 640, 360, 10, kHigh, true) || !MakeClip(limited, 640, 360, 10)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    const int fullRange = rangeOf(full);
+    if (fullRange == 0) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation's encoder does not mark the clip as full range");
+    }
+    CHECK(fullRange == 1);
+    CHECK(rangeOf(limited) == 0);
+    transcode::Source source;
+    source.path = full;
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = transcode::Run(source, scratch + L"\\copied", L"Full", cancel, nullptr);
+    CHECK(r.ok && r.copied);
+    CHECK(rangeOf(scratch + L"\\copied\\video.mp4") == 1);
     animelogon::secure::RemoveTree(scratch);
 }
 
