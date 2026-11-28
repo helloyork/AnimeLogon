@@ -34,13 +34,14 @@ const wchar_t *const kFits[] = {L"contain", L"cover", L"fill"};
 const wchar_t *const kMasks[] = {L"rect", L"ellipse"};
 const wchar_t *const kLayouts[] = {L"flow", L"free"};
 const wchar_t *const kBlends[] = {L"normal", L"multiply", L"screen", L"overlay"};
+const wchar_t *const kResizes[] = {L"scale", L"none", L"free"};
 const wchar_t *const kPlaybacks[] = {L"normal", L"alternate"};
 const wchar_t *const kEasings[] = {L"linear", L"ease", L"ease-in", L"ease-out", L"ease-in-out"};
 enum class Type {
     Label, Anchor, Number, Align, Template, Font, Weight, Style, Color, Case, Bool, Condition, Date, Fraction, Enter,
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
-    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values
+    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -161,6 +162,7 @@ WordList WordsOf(Type type) {
     case Type::Mask: return Words(kMasks);
     case Type::Layout: return Words(kLayouts);
     case Type::Blend: return Words(kBlends);
+    case Type::Resize: return Words(kResizes);
     case Type::Playback: return Words(kPlaybacks);
     case Type::Easing: return Words(kEasings);
     default: return {nullptr, 0};
@@ -262,6 +264,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Mask:
     case Type::Layout:
     case Type::Blend:
+    case Type::Resize:
     case Type::Playback:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Path: {
@@ -658,6 +661,37 @@ const Offer *OfferFor(const std::wstring &element, const std::wstring &attribute
     return nullptr;
 }
 
+// A format 2 free panel that lets its width and height change apart (resize="free") offers its
+// box besides its place and size. 0 leaves it as large as what it holds.
+const Offer kBoxOffers[] = {
+    {L"panel", L"width", L"宽度", L"面板的宽度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
+    {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
+};
+
+// A moment as on a lock screen, now, with the battery and music the previews show.
+struct Sampled {
+    data::Snapshot sample;
+    alc::Moment moment;
+
+    Sampled() {
+        SYSTEMTIME local{};
+        GetLocalTime(&local);
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        sample = data::Sample(utc);
+        wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
+        GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+        moment.local = local;
+        moment.utc = utc;
+        moment.data = &sample;
+        moment.format = StandardFormat(locale);
+        moment.locked = true;
+    }
+    Sampled(const Sampled &) = delete;
+    Sampled &operator=(const Sampled &) = delete;
+};
+
 // p1, p1.l2, p1.l2.t1, p1.s1, p1.b: the element's name, and the element itself.
 const xml::Element *ElementAt(const Skin &skin, const std::wstring &key) {
     const xml::Element *at = &skin.document;
@@ -948,7 +982,10 @@ const AttributeSpec kLine2[] = {{L"opacity", Type::Number, 0, 1}};
 const AttributeSpec kPanel2[] = {{L"layout", Type::Layout},
                                  {L"width", Type::Number, 0, 80},
                                  {L"height", Type::Number, 0, 80},
-                                 {L"blend", Type::Blend}};
+                                 {L"blend", Type::Blend},
+                                 {L"resize", Type::Resize, 0, 0, false},
+                                 // What the theme page calls the panel among a component's others.
+                                 {L"label", Type::Label, 0, 0, false}};
 const AttributeSpec kBackdrop2[] = {{L"blur", Type::Number, 0, 2}};
 // How a line or an inline element is turned, scaled and moved, and where a free panel puts it.
 const AttributeSpec kTransform[] = {{L"rotate", Type::Number, -3600, 3600}, {L"scale", Type::Number, 0, 20},
@@ -1587,6 +1624,32 @@ std::wstring ValueOf(const Setting &setting, const Values &values) {
 
 std::vector<Part> Parts(const Skin &skin) {
     std::vector<Part> parts;
+    if (skin.format2) {
+        // Where each panel is and how large, which a user can always set (alc::IsPlacement);
+        // everything else is the component's to offer as settings.
+        const std::vector<alc::PanelInfo> &panels = skin.format2->panels;
+        for (size_t i = 0; i < panels.size(); ++i) {
+            const std::wstring pk = L"p" + std::to_wstring(i + 1);
+            Part part{pk, !panels[i].label.empty() ? panels[i].label : panels.size() == 1 ? L"整体" : Format(L"面板 %zu", i + 1), {}};
+            auto offer = [&](const Offer &o) {
+                if (std::wstring(o.element) != L"panel" || !alc::IsPlacement(*skin.format2, pk + L"." + o.attribute)) return;
+                Adjustment a;
+                a.key = pk + L"." + o.attribute;
+                a.label = o.label;
+                a.detail = o.detail;
+                a.control = o.control;
+                a.min = o.min;
+                a.max = o.max;
+                a.step = o.step;
+                a.options = OptionsOf(o.attribute);
+                part.adjustments.push_back(std::move(a));
+            };
+            for (const Offer &o : kOffers) offer(o);
+            for (const Offer &o : kBoxOffers) offer(o);
+            parts.push_back(std::move(part));
+        }
+        return parts;
+    }
     size_t panelCount = 0;
     for (const xml::Element &p : skin.document.children) panelCount += p.name == L"panel";
     auto offer = [](Part &part, const std::wstring &element, const std::wstring &key) {
@@ -1677,6 +1740,20 @@ std::vector<Part> Parts(const Skin &skin) {
 }
 
 std::wstring Effective(const Skin &skin, const Values &values, const Adjustment &adjustment) {
+    if (skin.format2) {
+        std::wstring attribute;
+        if (!alc::IsPlacement(*skin.format2, adjustment.key, nullptr, &attribute)) return L"";
+        if (const auto set = values.find(adjustment.key); set != values.end() && IsAttributeValue(L"panel", attribute, set->second))
+            return set->second;
+        const Sampled now;
+        const std::map<std::wstring, std::wstring> authored = alc::Instance(skin.format2, values).Authored(now.moment);
+        if (const auto it = authored.find(adjustment.key); it != authored.end()) return it->second;
+        const Offer *offer = OfferFor(L"panel", attribute);
+        if (!offer)
+            for (const Offer &o : kBoxOffers)
+                if (attribute == o.attribute) offer = &o;
+        return offer ? offer->fallback : L"";
+    }
     const size_t dot = adjustment.key.rfind(L'.');
     const xml::Element *e = dot == std::wstring::npos ? nullptr : ElementAt(skin, adjustment.key.substr(0, dot));
     if (!e) return L"";
@@ -1704,10 +1781,11 @@ bool IsAdjustmentValue(const std::wstring &key, const std::wstring &value) {
 }
 
 bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &value) {
-    // A format 2 component takes values for its settings only.
+    // A format 2 component takes values for its settings, and where its panels are and how large.
     if (skin.format2) {
-        const alc::Setting *setting = skin.format2->FindSetting(key);
-        return setting && alc::IsValue(*setting, value);
+        if (const alc::Setting *setting = skin.format2->FindSetting(key)) return alc::IsValue(*setting, value);
+        std::wstring attribute;
+        return alc::IsPlacement(*skin.format2, key, nullptr, &attribute) && IsAttributeValue(L"panel", attribute, value);
     }
     // Setting ids never contain a dot and adjustment keys always do.
     if (const Setting *setting = skin.Find(key)) return IsValue(*setting, value);
@@ -1786,22 +1864,9 @@ std::string Normalize(const Skin &skin) {
 Resolved Resolve(const Skin &skin, const Values &values) {
     if (skin.format2) {
         // Evaluated once, now, as on a lock screen with the battery and music previews show.
-        SYSTEMTIME local{};
-        GetLocalTime(&local);
-        FILETIME ft{};
-        GetSystemTimeAsFileTime(&ft);
-        const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
-        const data::Snapshot sample = data::Sample(utc);
-        wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
-        GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
-        alc::Moment moment;
-        moment.local = local;
-        moment.utc = utc;
-        moment.data = &sample;
-        moment.format = StandardFormat(locale);
-        moment.locked = true;
+        const Sampled now;
         const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
-        Resolved out = alc::Instance(skin.format2, values, images).Render(moment);
+        Resolved out = alc::Instance(skin.format2, values, images).Render(now.moment);
         out.images = images;
         return out;
     }

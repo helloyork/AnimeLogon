@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cwchar>
 #include <cwctype>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -25,6 +26,37 @@ const Setting *Component::FindSetting(std::wstring_view id) const {
     for (const Setting &s : settings)
         if (s.id == id) return &s;
     return nullptr;
+}
+
+std::vector<const Node *> PanelNodes(const std::vector<Node> &markup) {
+    std::vector<const Node *> out;
+    std::function<void(const std::vector<Node> &)> walk = [&](const std::vector<Node> &nodes) {
+        for (const Node &n : nodes) {
+            if (n.kind == Node::Kind::Element && n.name == L"panel") out.push_back(&n);
+            walk(n.children);
+            for (const auto &b : n.branches) walk(b);
+            walk(n.otherwise);
+        }
+    };
+    walk(markup);
+    return out;
+}
+
+bool IsPlacement(const Component &component, const std::wstring &key, size_t *panel, std::wstring *attribute) {
+    // p, a number from 1 without leading zeros, a dot, the attribute.
+    if (key.size() < 4 || key[0] != L'p' || key[1] < L'1' || key[1] > L'9') return false;
+    size_t i = 1, n = 0;
+    while (i < key.size() && key[i] >= L'0' && key[i] <= L'9' && n <= component.panels.size()) n = n * 10 + (key[i++] - L'0');
+    if (i >= key.size() || key[i] != L'.' || n == 0 || n > component.panels.size()) return false;
+    const std::wstring name = key.substr(i + 1);
+    const Resize resize = component.panels[n - 1].resize;
+    const bool known = name == L"anchor" || name == L"offset-x" || name == L"offset-y" || name == L"margin" ||
+                       (name == L"size" && resize != Resize::None) ||
+                       ((name == L"width" || name == L"height") && resize == Resize::Free);
+    if (!known) return false;
+    if (panel) *panel = n - 1;
+    if (attribute) *attribute = name;
+    return true;
 }
 
 const std::vector<std::wstring> &DataRoots() {
@@ -277,6 +309,13 @@ public:
         }
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals)) return Failed(error);
+        for (const Node *p : PanelNodes(out_->markup)) {
+            PanelInfo info;
+            if (const Attribute *r = p->Find(L"resize"))
+                info.resize = r->literal == L"none" ? Resize::None : r->literal == L"free" ? Resize::Free : Resize::Scale;
+            if (const Attribute *l = p->Find(L"label"); l && l->kind == Attribute::Kind::Literal) info.label = l->literal;
+            out_->panels.push_back(std::move(info));
+        }
         return true;
     }
 
@@ -1045,6 +1084,16 @@ private:
             if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
             if (node.name == L"image" && !node.Find(L"src")) return Fail(at, L"an <image> needs a src in assets/");
             if (node.name == L"animate" && !CheckAnimate(node, parent, at)) return false;
+            // The theme page reads how a panel may be resized without evaluating anything, and
+            // only a free panel has a width and height of its own to change.
+            if (const Attribute *l = node.name == L"panel" ? node.Find(L"label") : nullptr; l && l->kind != Attribute::Kind::Literal)
+                return Fail(at, L"a panel's label is written as words");
+            if (const Attribute *r = node.name == L"panel" ? node.Find(L"resize") : nullptr) {
+                if (r->kind != Attribute::Kind::Literal) return Fail(at, L"resize is scale, none or free, written as a word");
+                const Attribute *layout = node.Find(L"layout");
+                if (r->literal == L"free" && !(layout && layout->kind == Attribute::Kind::Literal && layout->literal == L"free"))
+                    return Fail(at, L"resize=\"free\" is for a panel with layout=\"free\"");
+            }
         }
         if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate") && !closed)
             return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
@@ -1128,7 +1177,10 @@ private:
                         if (!CheckAttribute(a, *locals)) return false;
                     for (const Directive &d : node.directives)
                         if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
+                    // What a panel holds reads its box as panel.width and panel.height.
+                    if (node.name == L"panel") locals->push_back(L"panel");
                     if (!Check(node.children, locals)) return false;
+                    if (node.name == L"panel") locals->pop_back();
                     break;
                 case Node::Kind::Text:
                     for (int e : node.expressions)

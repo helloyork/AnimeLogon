@@ -200,7 +200,11 @@ std::map<const Node *, int> NumberElements(const std::vector<Node> &markup) {
 
 class Renderer {
 public:
-    Renderer(const Component &c, const std::map<const Node *, int> &ids) : c_(c), ids_(ids) { budget_.steps = kRenderSteps; }
+    Renderer(const Component &c, const std::map<const Node *, int> &ids, const Instance::Placements &placements,
+             std::map<std::wstring, std::wstring> *authored = nullptr)
+        : c_(c), ids_(ids), placements_(placements), authored_(authored) {
+        budget_.steps = kRenderSteps;
+    }
 
     skin::Resolved Run(const expr::Scope &roots) {
         Walk(c_.markup, roots, [&](const Node &n, const expr::Scope &scope) {
@@ -361,11 +365,34 @@ private:
         if (out_.panels.size() >= kMaxPanels) return;
         skin::Panel panel;
         std::vector<skin::Motion> motions;
-        skin::ReadPanel(Attributes(n, scope, nullptr, &motions), &panel);
+        skin::Evaluated attributes = Attributes(n, scope, nullptr, &motions);
+        // Where the user put it and how large they made it win over what the markup says.
+        if (const auto at = placements_.index.find(&n); at != placements_.index.end()) {
+            const size_t place = at->second;
+            panel.part = (int)place + 1;
+            const std::wstring pk = L"p" + std::to_wstring(place + 1) + L".";
+            if (authored_)
+                for (const auto &[name, value] : attributes)
+                    if (IsPlacement(c_, pk + name)) authored_->emplace(pk + name, value);
+            if (place < placements_.values.size())
+                for (const auto &[name, value] : placements_.values[place]) {
+                    const auto same = std::find_if(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; });
+                    if (same != attributes.end()) same->second = value;
+                    else attributes.emplace_back(name, value);
+                }
+        }
+        skin::ReadPanel(attributes, &panel);
+        // What it holds reads its box, in em, as panel.width and panel.height (0 where its lines
+        // say how large it is).
+        Frame inside(&scope);
+        expr::Table box;
+        Put(box, L"width", Value::Number(panel.width));
+        Put(box, L"height", Value::Number(panel.height));
+        inside.Set(L"panel", TableOf(std::move(box)));
         // Inline elements written straight in the panel, one after another, share a line; in a
         // free panel each is a line of its own, placed by its x and y.
         skin::Line *open = nullptr;
-        Walk(n.children, scope, [&](const Node &child, const expr::Scope &s) {
+        Walk(n.children, inside, [&](const Node &child, const expr::Scope &s) {
             if (child.kind != Node::Kind::Element) return;
             if (child.name == L"line") {
                 open = nullptr;
@@ -503,6 +530,8 @@ private:
 
     const Component &c_;
     const std::map<const Node *, int> &ids_;
+    const Instance::Placements &placements_;
+    std::map<std::wstring, std::wstring> *authored_;
     std::vector<size_t> rounds_;  // for each {#each} the walk is in, which time round (from 1)
     expr::Budget budget_;
     skin::Resolved out_;
@@ -607,11 +636,28 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
     settings_ = TableOf(std::move(settings));
     reads_ = ReadsOf(*component_);
     ids_ = NumberElements(component_->markup);
+    const std::vector<const Node *> panels = PanelNodes(component_->markup);
+    for (size_t i = 0; i < panels.size(); ++i) placements_.index.emplace(panels[i], i);
+    placements_.values.resize(panels.size());
+    for (const auto &[key, value] : values) {
+        size_t place = 0;
+        std::wstring attribute;
+        if (IsPlacement(*component_, key, &place, &attribute) && place < panels.size() &&
+            skin::IsAttributeValue(L"panel", attribute, value))
+            placements_.values[place].emplace_back(attribute, value);
+    }
 }
 
 skin::Resolved Instance::Render(const Moment &moment) const {
     const Roots roots(moment, settings_);
-    return Renderer(*component_, ids_).Run(roots);
+    return Renderer(*component_, ids_, placements_).Run(roots);
+}
+
+std::map<std::wstring, std::wstring> Instance::Authored(const Moment &moment) const {
+    const Roots roots(moment, settings_);
+    std::map<std::wstring, std::wstring> out;
+    Renderer(*component_, ids_, placements_, &out).Run(roots);
+    return out;
 }
 
 }  // namespace animelogon::alc

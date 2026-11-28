@@ -366,6 +366,9 @@ struct Panel {
     float glass = 0.0f;
     Blend blend = Blend::Normal;
     Live live;
+    // Format 2: which <panel> of the markup it came from, from 1 (alc::Component::panels), so its
+    // bounds carry the key the theme page sets it by. 0: the panel's place among those drawn.
+    int part = 0;
 };
 
 struct Resolved {

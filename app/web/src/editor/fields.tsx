@@ -79,6 +79,8 @@ export function viewFor(key: string, step: number): View {
     case 'offset-y': return plain(t('unit.screen_height'), 1);
     case 'size': return panel ? plain(t('unit.screen_height'), 1) : plain(t('unit.times'), 2);
     case 'margin': return plain(t('unit.short_side'), 1);
+    // A format 2 free panel's box, in em of the panel's size.
+    case 'width': case 'height': if (panel) return plain('em', 1); break;
     case 'tracking': case 'x': case 'y': case 'blur': case 'rise': return plain('em', 3);
     case 'space': case 'gap': case 'padding-x': case 'padding-y': return plain('em', 2);
     // A plate's corners are in em; a bar's are a share of its thickness.

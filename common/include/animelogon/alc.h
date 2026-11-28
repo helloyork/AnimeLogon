@@ -116,10 +116,25 @@ struct Script {
     int line = 0;
 };
 
+// How a user may resize a <panel> on the theme page, as its `resize` says: scale it with its shape
+// kept (the default), not at all, or also change its width and height apart (a free panel only;
+// the markup reads them as panel.width and panel.height).
+enum class Resize { Scale, None, Free };
+
+// A <panel> as the theme page knows it: where it is and how large are the user's to set, whatever
+// the component offers (Placement).
+struct PanelInfo {
+    Resize resize = Resize::Scale;
+    std::wstring label;  // its `label`, when written as words
+};
+
 struct Component {
     int format = 2;
     std::wstring name, author;
     std::vector<Setting> settings;
+    // Each <panel> of the markup in the order it is written, those in blocks too (PanelNodes):
+    // the theme page's p1, p2 and so on. A panel an {#each} repeats is one of these.
+    std::vector<PanelInfo> panels;
     // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
     // <channel> declarations, <sources> and <keys>.
     std::vector<xml::Element> feed, network, channels, sources, keys;
@@ -129,6 +144,16 @@ struct Component {
 
     const Setting *FindSetting(std::wstring_view id) const;
 };
+
+// The <panel> elements of a markup in the order they are written, also those inside blocks.
+std::vector<const Node *> PanelNodes(const std::vector<Node> &markup);
+
+// The values a user may give a component's panels on the theme page: p<n>.anchor, .offset-x,
+// .offset-y and .margin, .size unless the panel says resize="none", and .width and .height where
+// it says resize="free"; n counts the panels from 1 as Component::panels does. True when `key` is
+// one, with the panel's place in `panels` (from 0) and the attribute.
+bool IsPlacement(const Component &component, const std::wstring &key, size_t *panel = nullptr,
+                 std::wstring *attribute = nullptr);
 
 // --- assets ---------------------------------------------------------------------------------
 

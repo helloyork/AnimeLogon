@@ -1916,7 +1916,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     built.at.y += PanelShift(built.at.y + originY + top, built.at.y + originY + bottom, h);
     built.px = px;
 
-    const std::wstring pk = L"p" + std::to_wstring(index + 1);
+    const std::wstring pk = L"p" + std::to_wstring(panel.part > 0 ? panel.part : (int)index + 1);
     Bound whole{pk, D2D1::RectF(built.at.x + refX - before, built.at.y + originY + top, built.at.x + refX + after,
                                 built.at.y + originY + bottom)};
     whole.holds = true;
@@ -2053,7 +2053,7 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
     built.at.y += PanelShift(built.at.y + oy + upper, built.at.y + oy + lower, h);
     built.px = px;
 
-    const std::wstring pk = L"p" + std::to_wstring(index + 1);
+    const std::wstring pk = L"p" + std::to_wstring(panel.part > 0 ? panel.part : (int)index + 1);
     Bound whole{pk, D2D1::RectF(built.at.x + ox + left, built.at.y + oy + upper, built.at.x + ox + right, built.at.y + oy + lower)};
     whole.holds = true;
     for (int c = 0; c < 3; ++c) {

@@ -114,12 +114,13 @@ public:
         return SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &staging_));
     }
 
-    // Shows `markup` with the battery at `percent`.
-    bool Show(const std::wstring &markup, int percent = 50, std::shared_ptr<const alc::Images> images = nullptr) {
+    // Shows `markup` with the battery at `percent`, and the placement's `values`.
+    bool Show(const std::wstring &markup, int percent = 50, std::shared_ptr<const alc::Images> images = nullptr,
+              const std::map<std::wstring, std::wstring> &values = {}) {
         const auto c = Compile(markup);
         if (!c || !Ready()) return false;
         view.SetData(Battery(percent));
-        view.Set(std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}, images), ClockStyle{}, kUs);
+        view.Set(std::make_shared<alc::Instance>(c, values, images), ClockStyle{}, kUs);
         view.Tick(Friday(), 1);
         return true;
     }
@@ -662,4 +663,99 @@ TEST(alcmotion_gif_frames_decode_store_and_play) {
     c.clock = 0.35;  // a tenth and a fifth: round again
     CHECK(c.view.Animating() && colour(c.Draw()) == L'r');
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+TEST(alcmotion_panels_take_the_users_place_and_size) {
+    // How a panel may be resized is a word, and only a free panel has a box to change.
+    CHECK(Fails(L"<panel resize={\"none\"}><text>a</text></panel>", L"resize is scale, none or free"));
+    CHECK(Fails(L"<panel resize=\"stretch\"><text>a</text></panel>", L"is not a value for resize"));
+    CHECK(Fails(L"<panel resize=\"free\"><text>a</text></panel>", L"resize=\"free\" is for a panel with layout=\"free\""));
+    CHECK(Fails(L"<panel label={\"Clock\"}><text>a</text></panel>", L"a panel's label is written as words"));
+    // What a panel holds reads its box; nothing outside a panel does.
+    CHECK(Fails(L"{#if panel.width}<panel><text>a</text></panel>{/if}", L"unknown name panel"));
+
+    // The panels in the order written, those in blocks counted.
+    const auto c = Compile(L"<panel label=\"Clock\"><text>a</text></panel>"
+                           L"{#if false}<panel resize=\"none\"><text>b</text></panel>{/if}"
+                           L"<panel layout=\"free\" width=\"3\" height=\"2\" resize=\"free\" anchor=\"bottom-right\" size={4 + 2}>"
+                           L"<shape kind=\"rect\" x={panel.width / 2} y={panel.height / 2} width=\"1\" height=\"1\" color=\"#FF0000\"/>"
+                           L"</panel>");
+    CHECK(c && c->panels.size() == 3);
+    if (!c || c->panels.size() != 3) return;
+    CHECK(c->panels[0].label == L"Clock" && c->panels[0].resize == alc::Resize::Scale);
+    CHECK(c->panels[1].resize == alc::Resize::None && c->panels[2].resize == alc::Resize::Free);
+    CHECK(alc::IsPlacement(*c, L"p1.anchor") && alc::IsPlacement(*c, L"p1.size") && !alc::IsPlacement(*c, L"p1.width"));
+    CHECK(alc::IsPlacement(*c, L"p2.offset-x") && alc::IsPlacement(*c, L"p2.margin") && !alc::IsPlacement(*c, L"p2.size"));
+    CHECK(alc::IsPlacement(*c, L"p3.width") && alc::IsPlacement(*c, L"p3.height") && alc::IsPlacement(*c, L"p3.size"));
+    for (const wchar_t *key : {L"p4.anchor", L"p0.anchor", L"p01.anchor", L"p1.opacity", L"p1.l1.t1.color", L"p1", L"p1."})
+        CHECK(!alc::IsPlacement(*c, key));
+
+    // What the settings app lists, takes and shows: the user's value, else what the markup gives
+    // the panel now, else the default.
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    const std::vector<skin::Part> parts = skin::Parts(s);
+    CHECK(parts.size() == 3);
+    if (parts.size() != 3) return;
+    auto keys = [](const skin::Part &p) {
+        std::wstring out;
+        for (const skin::Adjustment &a : p.adjustments) out += a.key.substr(a.key.find(L'.') + 1) + L" ";
+        return out;
+    };
+    CHECK(parts[0].key == L"p1" && parts[0].label == L"Clock" && parts[1].label == L"面板 2");
+    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size ");
+    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin ");
+    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height ");
+    CHECK(skin::Accepts(s, L"p3.width", L"5") && !skin::Accepts(s, L"p3.width", L"500"));
+    CHECK(skin::Accepts(s, L"p1.anchor", L"bottom-left") && !skin::Accepts(s, L"p1.anchor", L"middle"));
+    CHECK(!skin::Accepts(s, L"p2.size", L"10") && !skin::Accepts(s, L"p1.l1.t1.color", L"#FF0000"));
+    auto adjustment = [&](const std::wstring &key) {
+        for (const skin::Part &p : parts)
+            for (const skin::Adjustment &a : p.adjustments)
+                if (a.key == key) return a;
+        return skin::Adjustment{};
+    };
+    CHECK(skin::Effective(s, {}, adjustment(L"p3.size")) == L"6");
+    CHECK(skin::Effective(s, {}, adjustment(L"p3.anchor")) == L"bottom-right");
+    CHECK(skin::Effective(s, {}, adjustment(L"p3.width")) == L"3");
+    CHECK(skin::Effective(s, {}, adjustment(L"p1.margin")) == L"7");
+    CHECK(skin::Effective(s, {}, adjustment(L"p2.anchor")) == L"top");  // not drawn now
+    CHECK(skin::Effective(s, {{L"p3.size", L"8"}}, adjustment(L"p3.size")) == L"8");
+
+    // Rendered: the user's values win over the markup's, a size the panel does not let change
+    // stays, and each panel says which of the markup's it is.
+    const auto d = Compile(L"<panel resize=\"none\" size=\"5\"><text>a</text></panel>"
+                           L"{#if false}<panel><text>b</text></panel>{/if}"
+                           L"<panel anchor=\"top\"><text>c</text></panel>");
+    CHECK(d != nullptr);
+    if (!d) return;
+    const skin::Resolved r = alc::Instance(d, {{L"p1.size", L"30"}, {L"p1.anchor", L"left"}, {L"p3.offset-x", L"12.5"}}).Render(At());
+    CHECK(r.panels.size() == 2);
+    if (r.panels.size() == 2) {
+        CHECK(r.panels[0].part == 1 && r.panels[0].size == 5.0f && r.panels[0].anchor == 3);
+        CHECK(r.panels[1].part == 3 && r.panels[1].offsetX == 12.5f);
+    }
+
+    // Drawn: moved, made larger and its box widened, what it holds placed by the new box.
+    const std::wstring box = L"<panel layout=\"free\" width=\"2\" height=\"2\" resize=\"free\" anchor=\"top-left\" margin=\"0\" size=\"10\">"
+                             L"<shape kind=\"rect\" x={panel.width - 0.5} y=\"1\" width=\"1\" height=\"1\" color=\"#FF0000\"/></panel>";
+    Canvas plain;
+    CHECK(plain.Show(box));
+    plain.Draw();
+    const D2D1_RECT_F was = plain.BoundOf(L"p1");
+    CHECK(Near(was.left, 0, 1.5f) && Near(was.right - was.left, 72, 1.5f));
+    Canvas placed;
+    CHECK(placed.Show(box, 50, nullptr, {{L"p1.anchor", L"center"}, {L"p1.size", L"20"}, {L"p1.width", L"4"}}));
+    placed.Draw();
+    const float em = Canvas::kHeight * 0.2f;
+    const D2D1_RECT_F now = placed.BoundOf(L"p1"), red = placed.BoundOf(L"p1.l1.s1");
+    CHECK(Near(now.right - now.left, 4 * em, 1.5f) && Near(now.bottom - now.top, 2 * em, 1.5f));
+    CHECK(Near(now.left, Canvas::kWidth / 2.0f - 2 * em, 1.5f) && Near(now.top, Canvas::kHeight / 2.0f - em, 1.5f));
+    CHECK(Near((red.left + red.right) / 2, now.left + 3.5f * em, 1.5f));
+
+    // A panel's bounds carry its key: the first written is hidden, so the one drawn is p2.
+    Canvas second;
+    CHECK(second.Show(L"{#if false}<panel><text>a</text></panel>{/if}<panel><text>b</text></panel>"));
+    second.Draw();
+    const D2D1_RECT_F p1 = second.BoundOf(L"p1"), p2 = second.BoundOf(L"p2");
+    CHECK(p1.right <= p1.left && p2.right > p2.left);
 }

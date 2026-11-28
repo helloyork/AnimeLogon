@@ -52,6 +52,7 @@ import {
   rectOf,
   roundTo,
   scaleRange,
+  shownOffset,
   unionOf,
   valueOf,
   type Geometry,
@@ -64,6 +65,14 @@ const HANDLES: [string, CSSProperties][] = [
   ['ne', { right: -5, top: -5, cursor: 'nesw-resize' }],
   ['sw', { left: -5, bottom: -5, cursor: 'nesw-resize' }],
   ['se', { right: -5, bottom: -5, cursor: 'nwse-resize' }],
+];
+// On the middle of each side of a panel whose width and height change apart (a format 2 panel
+// that says resize="free"): they change the one the side runs across.
+const SIDES: [string, CSSProperties][] = [
+  ['n', { left: 'calc(50% - 4px)', top: -5, cursor: 'ns-resize' }],
+  ['s', { left: 'calc(50% - 4px)', bottom: -5, cursor: 'ns-resize' }],
+  ['w', { left: -5, top: 'calc(50% - 4px)', cursor: 'ew-resize' }],
+  ['e', { right: -5, top: 'calc(50% - 4px)', cursor: 'ew-resize' }],
 ];
 
 // A drag or resize under way, or one that has ended and waits for its exact picture.
@@ -86,6 +95,8 @@ interface Drag {
   // A resize: how much larger the panel is drawn than it was, about which point.
   scale?: number;
   origin?: { x: number; y: number };
+  // A side moved: the box it makes.
+  box?: Rect;
   readout: string;
   settling?: number;  // the request whose picture ends it
 }
@@ -188,7 +199,8 @@ export function Canvas() {
     const handle = (e.target as HTMLElement).dataset.handle;
     if (handle) {
       e.preventDefault();
-      startResize(e, handle);
+      if (handle.length === 1) startSide(e, handle);
+      else startResize(e, handle);
       return;
     }
     const p = local(e), hit = hitTest(p.x, p.y, k);
@@ -201,7 +213,8 @@ export function Canvas() {
     const was = sel.inst === hit.instance && (!multi || (!!sel.part && panelKey(sel) === pk));
     setState({ screen: hit.screen });
     if (!was) select(hit.instance, multi || hit.instance === 'wallpaper' ? pk : null);
-    startDrag(e, hit.instance, pk, was && hit.key.includes('.') ? hit.key : null);
+    const part = was && hit.key.includes('.') && !!instOf(hit.instance)?.parts?.some(p => p.key === hit.key);
+    startDrag(e, hit.instance, pk, part ? hit.key : null);
   };
 
   function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean) => void, x0: number, y0: number) {
@@ -319,6 +332,47 @@ export function Canvas() {
     }, e.clientX, e.clientY);
   }
 
+  // A side of a box moved: the panel's width or height changes, the side across from it stays
+  // where it is, and what the panel holds is laid out again in the new box. Not lifted, as the
+  // picture changes rather than moves: the logon screen's drawing follows the pointer.
+  function startSide(e: ReactPointerEvent, handle: string) {
+    const sel = getState().sel, inst = sel.inst;
+    if (!inst || !instOf(inst)) return;
+    const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen);
+    if (!g) return;
+    const across = handle === 'e' || handle === 'w', attr = across ? 'width' : 'height';
+    const a = adjustment(inst, pk + '.' + attr);
+    if (!a) return;
+    // 1 em on the stage: the panel's size is in percent of its display's height.
+    const em = ((+valueOf(inst, pk + '.size') || 10) / 100) * g.H;
+    const length = across ? g.r.width : g.r.height;
+    // A box as large as what it holds (0) starts from how large that is drawn.
+    const v0 = +a.value > 0 ? +a.value : em > 0 ? roundTo(length / em, 0.1) : 1;
+    // Where the point the panel is held by sits along the box: its start, middle or end.
+    const share = (across ? g.col : g.row) / 2;
+    const near = handle === 'e' || handle === 's';  // the left or top edge stays
+    const shown = shownOffset(g);
+    const gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((dx, dy) => {
+      const d = handle === 'e' ? dx : handle === 'w' ? -dx : handle === 's' ? dy : -dy;
+      const v = clamp(roundTo(v0 + d / (em || 1), 0.1), Math.max(a.min, 0.1), a.max);
+      const grown = (v - v0) * em, shift = near ? share * grown : -(1 - share) * grown;
+      last = { [pk + '.' + attr]: String(v) };
+      if (across) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (shift / g.W) * 100, 0.1), -50, 50));
+      else last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (shift / g.H) * 100, 0.1), -50, 50));
+      const r = g.r, box = across
+        ? { left: near ? r.left : r.left - grown, top: r.top, width: Math.max(1, r.width + grown), height: r.height }
+        : { left: r.left, top: near ? r.top : r.top - grown, width: r.width, height: Math.max(1, r.height + grown) };
+      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(1) }) });
+      setDraft({ inst, values: last });
+      liveSet(inst, last, gesture);
+    }, moved => {
+      if (!moved) return settle();
+      finish(inst, last, null, gesture);
+    }, e.clientX, e.clientY);
+  }
+
   /* --- the marks --- */
   const sel = s.sel;
   const whole = !!sel.inst && multiPanel(sel.inst) && !sel.part;
@@ -339,12 +393,17 @@ export function Canvas() {
   }
   // While dragging, the box is where the panel is going.
   if (drag && selRect && drag.inst === sel.inst) {
-    if (drag.scale != null) {
+    if (drag.box) selRect = drag.box;
+    else if (drag.scale != null) {
       const sc = drag.scale, o = drag.origin ?? { x: drag.g.rx, y: drag.g.ry }, r = drag.g.r;
       selRect = { left: o.x + (r.left - o.x) * sc, top: o.y + (r.top - o.y) * sc, width: r.width * sc, height: r.height * sc };
     } else selRect = { ...selRect, left: drag.left, top: drag.top };
     partRect = null;
   }
+  // Corners scale a panel unless it says it cannot be resized (a format 2 panel without a size
+  // to set); sides change the width or height of one whose box changes apart.
+  const scales = !!sel.inst && (sel.inst === 'wallpaper' || !!adjustment(sel.inst, pk + '.size'));
+  const sides = !!sel.inst && !!adjustment(sel.inst, pk + '.width');
   const hover = s.hover;
   const hoverRects: Rect[] = [];
   if (hover && !drag && instOf(hover.inst) && k) {
@@ -440,7 +499,8 @@ export function Canvas() {
             {partRect && <div className="box part" style={pad(partRect, 2)} />}
             {selRect && (
               <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6)}>
-                {!whole && !drag?.settling && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
+                {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
+                {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
               </div>
             )}
             {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(selRect)}>{drag.readout}</div>}

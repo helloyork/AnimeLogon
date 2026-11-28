@@ -38,8 +38,10 @@
   "button.update": "更新",
 
   "canvas.components_off": "组件已在设置中关闭，锁屏仅显示壁纸。",
+  "canvas.height": "高度 {value} em",
   "canvas.position": "水平 {x}% · 垂直 {y}%",
   "canvas.size": "大小 {size}% 屏高",
+  "canvas.width": "宽度 {value} em",
 
   "check.folder.detail": "必须是 {root} 中的文件夹，或其他本地磁盘根目录下的 AnimeLogon 文件夹。",
   "check.folder.title": "安装位置不可用",
@@ -599,6 +601,8 @@
   "label.铺满画面": "铺满画面",
   "label.锁屏显示时组件的入场效果。": "锁屏显示时组件的入场效果。",
   "label.锚点": "锚点",
+  "label.面板的宽度，以组件大小为单位；为 0 时按内容。": "面板的宽度，以组件大小为单位；为 0 时按内容。",
+  "label.面板的高度，以组件大小为单位；为 0 时按内容。": "面板的高度，以组件大小为单位；为 0 时按内容。",
   "label.长度": "长度",
   "label.间隔": "间隔",
   "label.阴影": "阴影",

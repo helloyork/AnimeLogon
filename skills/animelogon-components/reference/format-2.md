@@ -47,7 +47,7 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 
 | Section | What it is |
 |---|---|
-| `<settings>` | What each placement of the component can adjust in the theme editor. |
+| `<settings>` | What each placement of the component can adjust in the theme editor, besides where its panels are and how large ([Where the person puts it](#where-the-person-puts-it)). |
 | `<feed>` | Data the person keeps for the component on the Feed page (read and checked; not used yet). |
 | `<network>` | Addresses its backend may reach (read and checked; not used yet). |
 | `<channel .../>`, `<sources>`, `<keys .../>` | Push channels, declared sources, keys (read; not used yet). |
@@ -77,7 +77,7 @@ elements. Words go only inside `<text>`.
 
 | Element | Holds | Attributes |
 |---|---|---|
-| `<panel>` | lines, inline elements, `<shadow>`, `<backdrop>`, `<animate>` | as format 1's panel: `anchor`, `size`, `margin`, `offset-x`, `offset-y`, `align`, `opacity`, `enter`, `enter-delay`, `enter-duration`; and `layout`, `width`, `height`, `blend` |
+| `<panel>` | lines, inline elements, `<shadow>`, `<backdrop>`, `<animate>` | as format 1's panel: `anchor`, `size`, `margin`, `offset-x`, `offset-y`, `align`, `opacity`, `enter`, `enter-delay`, `enter-duration`; and `layout`, `width`, `height`, `blend`, `resize`, `label` |
 | `<line>` | inline elements, `<animate>` | `gap`, `opacity`, and the [placing](#turning-and-placing) attributes |
 | `<text>` | words and `{expressions}`, `<animate>` | as format 1's text; and `strike`, `lines`, `overflow`, `scroll-speed`, `outline`, `outline-color`, `outline-opacity`, `glow`, `glow-color`, `glow-opacity` |
 | `<bar>` | `<animate>` | `value`, a number from 0 to 1 (required); as format 1's bar otherwise |
@@ -158,6 +158,35 @@ that box. Parts outside the box are drawn all the same.
   {/each}
   <shape x="2" y="2" origin="bottom" width="0.12" height="1.1" rotate={time.hour % 12 * 30 + time.minute / 2}/>
   <shape x="2" y="2" origin="bottom" width="0.07" height="1.6" rotate={time.minute * 6}/>
+</panel>
+```
+
+## Where the person puts it
+
+Whatever the settings offer, the person can move each panel on the theme page and set its
+`anchor`, `offset-x`, `offset-y`, `margin` and `size` there, as for a format 1 panel; what they set
+wins over what the markup writes, an expression included. The page names the panels in the order
+they are written, those in blocks too (a panel an `{#each}` repeats is moved as one), by their
+`label` where there is more than one: words, not an expression. What they set is kept by that order,
+so when revising a component people already use, add new panels after the existing ones.
+
+`resize` says how the person may resize a panel, as a word:
+
+| `resize` | On the theme page |
+|---|---|
+| `scale` (the default) | the corners scale the whole panel, its shape kept |
+| `none` | it moves but keeps the size the markup gives it |
+| `free` | as `scale`, and the sides change its `width` and `height` apart; only with `layout="free"` |
+
+A free panel that lets its box change places what it holds by the box rather than stretching it:
+anything inside a panel reads the panel's box, in em, as `panel.width` and `panel.height` (0 where
+the panel is as large as what it holds), so `x={panel.width - 0.5}` keeps a part half an em from the
+right edge however wide the person makes it.
+
+```svelte
+<panel anchor="bottom" size="4" layout="free" width="8" height="1" resize="free">
+  <backdrop shape="plate" opacity="0.3" padding-x="0" padding-y="0"/>
+  <shape x={panel.width / 2} y={panel.height / 2} width={panel.width - 0.4} height="0.12" radius="0.06"/>
 </panel>
 ```
 
@@ -262,6 +291,7 @@ evaluation may do.
 | `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words |
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
 | `settings` | this placement's settings |
+| `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store`, `system`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
