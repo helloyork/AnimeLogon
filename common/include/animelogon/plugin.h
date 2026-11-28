@@ -11,10 +11,12 @@
 //   ...          its own files, which only the program reads
 //
 // plugin.xml:
-//   <plugin id="<16 lowercase hex digits>" version="1.2.3" contract="1" key="1" arch="x64|arm64">
+//   <plugin id="<16 lowercase hex digits>" version="1.2.3" contract="1" key="1">
 //     <name lang="zh-Hans">...</name> ...          its name, by language; at least one
 //     <scene width height still thumb/>            its size, and a still picture and a thumbnail (PNG files)
-//     <engine exe="engine/....exe"/>
+//     <engine arch="x64|arm64" exe="engine/....exe"/> ...  the program, once for each architecture it runs
+//                                                    on; this build starts its own and refuses a plugin
+//                                                    without one
 //     <timing prepare_after_desktop_ms/>           how long after reaching the desktop it picks the next screen
 //     <settings> ... </settings>                   the settings a theme gives it, below
 //     <migrate> <key from to/> ... </migrate>      setting ids renamed since an earlier version
@@ -56,7 +58,7 @@ constexpr size_t kMaxSettings = 32;
 constexpr size_t kMaxLabel = 48, kMaxDetail = 120;  // characters
 constexpr size_t kMaxName = 64;                     // characters of a name
 
-// The architecture this build runs as, as plugin.xml's arch writes it: "x64" or "arm64".
+// The architecture this build runs as, as an <engine>'s arch writes it: "x64" or "arm64".
 const wchar_t *Architecture();
 
 // A label and detail in one language.
@@ -82,11 +84,13 @@ struct File {
 };
 
 struct Manifest {
-    std::wstring id, version, arch;
+    std::wstring id, version;
     int contract = 0, key = 0;
     std::map<std::wstring, std::wstring> names;  // by language
     int width = 0, height = 0;
-    std::string still, thumb, engine;            // archive paths
+    std::string still, thumb;                    // archive paths
+    std::map<std::wstring, std::string> engines;  // the program's archive path, by architecture
+    std::string engine;                          // the one for this build's Architecture(); empty when none
     unsigned prepareAfterDesktopMs = 0;
     std::vector<Setting> settings;
     std::vector<std::pair<std::wstring, std::wstring>> migrate;  // old id, new id
