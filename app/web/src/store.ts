@@ -6,6 +6,7 @@ import { onCalmChange } from './motion';
 import { list, setLang, t, type Key } from './i18n';
 import { listen, send } from './native';
 import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
+import { onSnapshot } from './editor/eyedropper';
 import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
 export type Tab = 'mine' | 'discover' | 'settings';
@@ -440,6 +441,7 @@ function receive(m: FromNative) {
       break;
     }
     case 'preview': onPreview(m); break;
+    case 'snapshot': void onSnapshot(m); break;
     case 'toast': toast(m.text); break;
     case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;

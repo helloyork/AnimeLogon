@@ -54,6 +54,8 @@
   "color.gold": "ゴールド",
   "color.hex": "{label} (16 進数)",
   "color.ink": "墨色",
+  "color.pick": "プレビューから色を取得",
+  "color.pick_hint": "クリックして色を取得します。Esc でキャンセル",
   "color.pink": "桜色",
   "color.sky": "空色",
   "color.warm": "ウォーム ホワイト",

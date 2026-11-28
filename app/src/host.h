@@ -58,6 +58,10 @@ private:
     void SendState();
     void SendEnvironment();
     void SendPreview(int seq);
+    // What the window shows now, as a PNG the page fetches once from "snapshot", for picking a
+    // colour off the theme page's preview: it has the video, the scene and the pictures in it as
+    // they are on screen, which the page cannot read back itself (videos come from another host).
+    void Snapshot(int seq);
     void Toast(const std::wstring &text);
     void Problem(const std::wstring &text);
     void Busy(const std::wstring &label, int percent);
@@ -229,6 +233,7 @@ private:
     UINT drawnW_ = 0, drawnH_ = 0;
     bool previewMotion_ = false, previewLayer_ = false;
     std::vector<uint8_t> previewBytes_;
+    std::vector<uint8_t> snapshot_;  // Snapshot's PNG until the page has fetched it
     std::vector<Bound> bounds_;
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;

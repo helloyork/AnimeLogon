@@ -8,8 +8,9 @@ import { endGesture, liveSet, newGesture, setValue } from '../preview';
 import { t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
-import { Delete16Regular } from '@fluentui/react-icons';
+import { Delete16Regular, Eyedropper16Regular } from '@fluentui/react-icons';
 import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { cancelPick, startPick, useEyedropper } from './eyedropper';
 import { clamp, decimals, roundTo } from './geometry';
 
 interface Common {
@@ -220,7 +221,29 @@ function hsvToHex({ h, s, v, a = 1 }: HsvColor) {
   return '#' + hex(f(5)) + hex(f(3)) + hex(f(1)) + (a < 1 ? hex(Math.round(a * 255)) : '');
 }
 
-// The colour as typed, its chip opening a picker, and a row of colours that suit a lock screen.
+// Picks a colour off the theme page's preview (eyedropper.ts) and hands it to `onPick`; pressed
+// again while picking, puts the pick away. Only there while a preview is.
+function PickButton({ onPick }: { onPick: (hex: string) => void }) {
+  const { available, picking } = useEyedropper();
+  const own = useRef<((hex: string) => void) | null>(null);
+  const latest = useRef(onPick);
+  latest.current = onPick;
+  if (!available) return null;
+  const mine = !!picking && picking.done === own.current;
+  return (
+    <IconButton size="sm" label={t('color.pick')} icon={<Eyedropper16Regular />} aria-pressed={mine} data-eyedropper
+      onClick={() => {
+        if (mine) return cancelPick();
+        own.current = hex => latest.current(hex);
+        startPick(own.current);
+      }} />
+  );
+}
+// A colour picked off the preview is opaque; the alpha the colour had stays.
+const withAlpha = (picked: string, was: string) => picked + (was.length === 9 ? was.slice(7) : '');
+
+// The colour as typed, its chip opening a picker, a button picking it off the preview, and a row
+// of colours that suit a lock screen.
 export function ColorField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string, gesture?: number) => void }) {
   const v0 = String(value).toUpperCase();
   const [hex, setHex] = useState(v0);
@@ -237,28 +260,31 @@ export function ColorField({ id, label, detail, value, modified, write, onReset 
   return (
     <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top>
       <div className="pcolor">
-        <div className="field sm mono">
-          <Popover positioning={{ position: 'below', align: 'start', offset: 6 }} trapFocus
-            onOpenChange={(_, d) => { if (!d.open && gesture.current) { gesture.current = 0; endGesture(); } }}>
-            <PopoverTrigger disableButtonEnhancement>
-              <button type="button" className="chip" style={{ background: v0 }} aria-label={t('color.custom')} />
-            </PopoverTrigger>
-            <PopoverSurface className="pop picker" aria-label={t('color.custom')}>
-              <ColorPicker color={hsv} onColorChange={(_, d) => {
-                setHsv(d.color);
-                const next = hsvToHex(d.color);
-                setHex(next);
-                if (!gesture.current) gesture.current = newGesture();
-                write(next, gesture.current);
-              }}>
-                <ColorArea />
-                <ColorSlider />
-                <AlphaSlider />
-              </ColorPicker>
-            </PopoverSurface>
-          </Popover>
-          <input id={id} value={hex} maxLength={9} spellCheck={false} aria-label={t('color.hex', { label })} onChange={e => setHex(e.currentTarget.value)}
-            onBlur={commitHex} onKeyDown={e => e.key === 'Enter' && commitHex()} />
+        <div className="pcolor-row">
+          <div className="field sm mono">
+            <Popover positioning={{ position: 'below', align: 'start', offset: 6 }} trapFocus
+              onOpenChange={(_, d) => { if (!d.open && gesture.current) { gesture.current = 0; endGesture(); } }}>
+              <PopoverTrigger disableButtonEnhancement>
+                <button type="button" className="chip" style={{ background: v0 }} aria-label={t('color.custom')} />
+              </PopoverTrigger>
+              <PopoverSurface className="pop picker" aria-label={t('color.custom')}>
+                <ColorPicker color={hsv} onColorChange={(_, d) => {
+                  setHsv(d.color);
+                  const next = hsvToHex(d.color);
+                  setHex(next);
+                  if (!gesture.current) gesture.current = newGesture();
+                  write(next, gesture.current);
+                }}>
+                  <ColorArea />
+                  <ColorSlider />
+                  <AlphaSlider />
+                </ColorPicker>
+              </PopoverSurface>
+            </Popover>
+            <input id={id} value={hex} maxLength={9} spellCheck={false} aria-label={t('color.hex', { label })} onChange={e => setHex(e.currentTarget.value)}
+              onBlur={commitHex} onKeyDown={e => e.key === 'Enter' && commitHex()} />
+          </div>
+          <PickButton onPick={hex => { const v = withAlpha(hex, v0); if (v !== v0) write(v); }} />
         </div>
         <div className="swatches" role="radiogroup" aria-label={label}>
           {SWATCHES.map(([name, c]) => (
@@ -441,6 +467,7 @@ export function GradientField({ id, label, detail, value, modified, write, onRes
             <input value={hex} maxLength={9} spellCheck={false} aria-label={t('color.hex', { label: t('gradient.stop', { n: stops.indexOf(chosen) + 1 }) })}
               onChange={e => setHex(e.currentTarget.value)} onBlur={commitHex} onKeyDown={e => e.key === 'Enter' && commitHex()} />
           </div>
+          <PickButton onPick={hex => { const v = withAlpha(hex, chosen.color); if (v !== chosen.color) change(chosen.key, { color: v }); }} />
           <NumberInput label={t('gradient.position')} value={chosen.at} min={0} max={100} step={1} digits={0} unit="%"
             onCommit={at => change(chosen.key, { at })} />
           <IconButton size="sm" label={t('gradient.remove')} icon={<Delete16Regular />} disabled={stops.length < 2} onClick={() => remove(chosen.key)} />

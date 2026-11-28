@@ -40,6 +40,25 @@
 /* Panels with a spectrum, drawn moving over the picture that leaves them out (media.tsx SpectrumFrames). */
 .stage .live-spectra { position: absolute; inset: 0; pointer-events: none; }
 .stage .view > video { pointer-events: none; }
+/* Picking a colour (editor/eyedropper.ts): the stage frozen as it was captured, a crosshair over
+   it, and the magnified pixels around the pointer with the colour under it. */
+.pick-veil { position: absolute; inset: 0; z-index: 6; border-radius: inherit; overflow: visible; cursor: crosshair; touch-action: none; }
+.pick-veil > canvas.layer { border-radius: inherit; }
+.loupe { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.loupe > canvas { display: block; border-radius: var(--r-sm); box-shadow: 0 0 0 1px rgba(0, 0, 0, .5), 0 0 0 3px #fff, var(--shadow-frame); image-rendering: pixelated; }
+.loupe-color {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: var(--r-xs);
+  background: rgba(16, 16, 18, .86);
+  color: #fff;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.loupe-color > i { width: 12px; height: 12px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .5); }
 
 .box { position: absolute; border-radius: 2px; pointer-events: none; }
 .box.sel {
@@ -157,6 +176,8 @@
 
 /* A colour: the chip opens the picker. */
 .pcolor { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.pcolor-row { display: flex; align-items: center; gap: var(--s1); }
+.pcolor-row > .field { flex: 1; min-width: 0; }
 .chip { flex: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .45); cursor: pointer; }
 .swatches { display: flex; gap: 6px; }
 .swatches button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .35); cursor: pointer; }

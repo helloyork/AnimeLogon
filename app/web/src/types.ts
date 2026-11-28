@@ -334,7 +334,8 @@ export type FromNative =
   | { type: 'navigate'; theme: string }
   | { type: 'show'; what: 'switch' | 'lock' | 'library' }
   | ({ type: 'workshop' } & Workshop)
-  | ({ type: 'frame' } & WindowFrame);
+  | ({ type: 'frame' } & WindowFrame)
+  | { type: 'snapshot'; seq: number; ok: boolean };  // the window captured for the eyedropper (editor/eyedropper.ts)
 
 // A video wallpaper in Wallpaper Engine. Its files are under `base`, a host name the native side
 // maps to the folder it is in, in the directory `dir`.

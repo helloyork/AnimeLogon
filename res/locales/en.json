@@ -54,6 +54,8 @@
   "color.gold": "Gold",
   "color.hex": "{label} (hex)",
   "color.ink": "Ink",
+  "color.pick": "Pick a color from the preview",
+  "color.pick_hint": "Click to pick a color. Esc to cancel",
   "color.pink": "Sakura pink",
   "color.sky": "Sky blue",
   "color.warm": "Warm white",
