@@ -306,8 +306,10 @@ bool Library::Apply(const std::wstring &id, const std::wstring &monitor) {
         set_.theme = id;
         if (monitor == L"all") set_.screens.clear();
         // Chosen by hand: the rotation shows it until its next move and goes on from there, or stops
-        // when none of its lists holds it.
-        if (set_.rotation && !rotation::Holds(set_, id)) set_.rotation = false;
+        // when none of its lists holds it. Stopped, a theme a list holds starts it again from that
+        // theme, when there is anything to move through.
+        if (!rotation::Holds(set_, id)) set_.rotation = false;
+        else if (!set_.rotation && rotation::Moves(set_)) set_.rotation = true;
     } else {
         set_.screens[monitor] = id;
     }
@@ -1016,9 +1018,19 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
     } else if (key == L"audio.greetingVolume") {
         ok = percent(&set_.audio.greeting.volume);
     } else if (key == L"rotation.on") {
-        // Off: what the list had got to stays on the logon screen.
+        // Off: what the list had got to stays on the logon screen. On again while a theme no list
+        // holds is in use: the list in force takes over at once, from the theme it had got to.
         const std::wstring shown = rotation::Shown(set_, rotation_);
         if ((ok = flag(&set_.rotation)) && !set_.rotation && Entry(shown)) set_.theme = shown;
+        if (ok && set_.rotation && !rotation::Holds(set_, set_.theme)) {
+            const rotation::Lists lists = rotation::Playable(set_, [&](const std::wstring &id) { return Entry(id) != nullptr; });
+            const size_t n = rotation::InForce(set_, rotation::ClockNow().local);
+            const std::vector<std::wstring> &list = n < lists.size() && !lists[n].empty() ? lists[n] : lists[0];
+            if (!list.empty())
+                set_.theme = std::find(list.begin(), list.end(), rotation_.current) != list.end() ? rotation_.current : list.front();
+        }
+    } else if (key == L"rotation.periods") {
+        ok = flag(&set_.rotationPeriodsOn);
     } else if (key == L"rotation.themes") {
         ok = themeList(value, &set_.rotationThemes);
     } else if (key == L"rotation.trigger") {
@@ -1149,6 +1161,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Key(L"rotation").BeginObject();
     w.Member(L"on", set_.rotation).Member(L"trigger", ToString(set_.rotationTrigger));
     w.Member(L"minutes", set_.rotationMinutes).Member(L"order", ToString(set_.rotationOrder));
+    w.Member(L"periodsOn", set_.rotationPeriodsOn);
     const rotation::Lists lists = rotation::Playable(set_, [&](const std::wstring &id) { return Entry(id) != nullptr; });
     w.Key(L"themes").BeginArray();
     for (const std::wstring &id : lists[0]) w.String(id);

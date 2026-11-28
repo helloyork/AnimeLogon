@@ -547,6 +547,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             if (ok) s.rotationMinutes = (int)n;
         } else if (key == L"rotation_order") {
             ok = Parse(value, &s.rotationOrder);
+        } else if (key == L"rotation_periods") {
+            ok = ParseBool(value, &s.rotationPeriodsOn);
         } else if (key.substr(0, wcslen(kRotationPeriodPrefix)) == kRotationPeriodPrefix) {
             ok = ParseRotationPeriodKey(key.substr(wcslen(kRotationPeriodPrefix)), value, &periods);
         } else if (key == L"render_quality") {
@@ -669,6 +671,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"rotation_trigger = " + std::wstring(ToString(s.rotationTrigger)) + L"\r\n";
     out += L"rotation_minutes = " + std::to_wstring(s.rotationMinutes) + L"\r\n";
     out += L"rotation_order = " + std::wstring(ToString(s.rotationOrder)) + L"\r\n";
+    out += L"rotation_periods = " + std::wstring(s.rotationPeriodsOn ? L"true" : L"false") + L"\r\n";
     for (size_t i = 0; i < s.rotationPeriods.size() && i < kRotationPeriodMax; ++i) {
         const RotationPeriod &p = s.rotationPeriods[i];
         const std::wstring prefix = kRotationPeriodPrefix + std::to_wstring(i + 1) + L".";

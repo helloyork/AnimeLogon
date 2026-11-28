@@ -99,7 +99,7 @@ uint64_t Now();
 Clock ClockNow();
 
 // Which list is in force at `local`: 0 the main list, n rotation_periods[n - 1], the first period
-// that holds that time.
+// that holds that time. Always 0 while the periods are switched off (rotation_periods).
 size_t InForce(const Settings &settings, uint64_t local);
 // When the list in force at `local` came into force, in local ticks: the start of the period's round
 // under way, or for the main list the end of the latest round of any period that has ended (0 when
@@ -119,8 +119,11 @@ Settings WithShown(Settings settings);
 // LoadSettings(false), and rotation.ini when the rotation is on.
 Settings LoadShown(std::wstring *why = nullptr);
 
-// Whether any list of the rotation names the theme.
+// Whether any list of the rotation names the theme (a period's only while the periods are in force).
 bool Holds(const Settings &settings, const std::wstring &id);
+// Whether there is anything to move through: two themes in the main list, or, while the periods are
+// in force, a period with a theme on some day.
+bool Moves(const Settings &settings);
 // The themes of each list that can be shown, in their order; `installed` says whether one is.
 Lists Playable(const Settings &settings, const std::function<bool(const std::wstring &)> &installed);
 

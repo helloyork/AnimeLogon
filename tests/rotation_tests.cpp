@@ -399,6 +399,39 @@ TEST(RotationSwitchesWithThePeriods) {
     CHECK(rotation::Shown(s, st) == kC);
 }
 
+TEST(RotationPeriodsSwitchedOffAreKeptAndHoldNoTime) {
+    Settings s = Rotating({kA, kB});
+    s.rotationPeriods = {Period(L"08:00-20:00", {kC})};
+    CHECK(s.rotationPeriodsOn && ParseSettings(L"theme = default\r\n").rotationPeriodsOn);
+    s.rotationPeriodsOn = false;
+    const std::wstring text = SerializeSettings(s);
+    CHECK(text.find(L"rotation_periods = false\r\n") != std::wstring::npos);
+    std::vector<std::wstring> problems;
+    const Settings t = ParseSettings(text, &problems);
+    CHECK(problems.empty() && !t.rotationPeriodsOn && t.rotationPeriods == s.rotationPeriods);
+    // Off, the main list holds all day and nothing changes.
+    size_t list = 99;
+    CHECK(rotation::InForce(s, Local(kFri, 12)) == 0 && rotation::OpenedAt(s, Local(kFri, 21)) == 0 &&
+          rotation::NextChange(s, Local(kFri, 7), &list) == 0);
+    // A theme only a period names is not in the rotation while they are off.
+    CHECK(rotation::Holds(s, kA) && !rotation::Holds(s, kC));
+    // The periods leave the rotation with nothing to move through when the main list has one theme.
+    CHECK(rotation::Moves(s));
+    s.rotationThemes = {kA};
+    CHECK(!rotation::Moves(s));
+    s.rotationPeriodsOn = true;
+    CHECK(rotation::Moves(s) && rotation::Holds(s, kC));
+    // Switched off while a period holds: its theme is no longer shown, and the main list takes over at
+    // the next look.
+    s.rotationThemes = {kA, kB};
+    rotation::State st;
+    bool moved = false;
+    CHECK(rotation::Advance(s, All(s), At(Local(kFri, 12)), &st, &moved, First) && st.period == 1 && rotation::Shown(s, st) == kC);
+    s.rotationPeriodsOn = false;
+    CHECK(rotation::Shown(s, st) == kA);
+    CHECK(rotation::Advance(s, All(s), At(Local(kFri, 12, 1)), &st, &moved, First) && st.period == 0 && st.current == kA);
+}
+
 TEST(RotationPeriodShowsItsNextThemeEachTimeItComesRound) {
     Settings s = Rotating({});
     s.theme = kA;

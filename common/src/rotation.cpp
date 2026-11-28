@@ -288,6 +288,7 @@ Clock ClockNow() {
 }
 
 size_t InForce(const Settings &settings, uint64_t local) {
+    if (!settings.rotationPeriodsOn) return 0;
     const uint64_t at = local / kTicksPerMinute;
     uint64_t begin = 0;
     for (size_t i = 0; i < settings.rotationPeriods.size(); ++i)
@@ -296,6 +297,7 @@ size_t InForce(const Settings &settings, uint64_t local) {
 }
 
 uint64_t OpenedAt(const Settings &settings, uint64_t local) {
+    if (!settings.rotationPeriodsOn) return 0;
     const uint64_t at = local / kTicksPerMinute;
     const size_t n = InForce(settings, local);
     uint64_t begin = 0;
@@ -315,6 +317,7 @@ uint64_t OpenedAt(const Settings &settings, uint64_t local) {
 }
 
 uint64_t NextChange(const Settings &settings, uint64_t local, size_t *list) {
+    if (!settings.rotationPeriodsOn) return 0;
     const uint64_t at = local / kTicksPerMinute;
     const uint64_t day = at / kMinutesPerDay;
     // Only where a round begins or ends can anything change.
@@ -345,8 +348,13 @@ uint64_t NextChange(const Settings &settings, uint64_t local, size_t *list) {
 
 bool Holds(const Settings &settings, const std::wstring &id) {
     if (Contains(settings.rotationThemes, id)) return true;
-    return std::any_of(settings.rotationPeriods.begin(), settings.rotationPeriods.end(),
+    return settings.rotationPeriodsOn && std::any_of(settings.rotationPeriods.begin(), settings.rotationPeriods.end(),
                        [&](const RotationPeriod &p) { return Contains(p.themes, id); });
+}
+
+bool Moves(const Settings &settings) {
+    return settings.rotationThemes.size() >= 2 ||
+           (settings.rotationPeriodsOn && std::any_of(settings.rotationPeriods.begin(), settings.rotationPeriods.end(), Counts));
 }
 
 std::wstring Shown(const Settings &settings, const State &state) {
@@ -520,8 +528,8 @@ std::wstring NextIn(const Settings &settings, const Lists &lists, const State &s
 void NoteScreen(const Settings &settings) {
     if (!settings.rotation) return;
     const bool counts = settings.rotationTrigger == RotationTrigger::Lock ||
-                        std::any_of(settings.rotationPeriods.begin(), settings.rotationPeriods.end(),
-                                    [](const RotationPeriod &p) { return p.trigger == RotationTrigger::Lock; });
+                        (settings.rotationPeriodsOn && std::any_of(settings.rotationPeriods.begin(), settings.rotationPeriods.end(),
+                                    [](const RotationPeriod &p) { return p.trigger == RotationTrigger::Lock; }));
     if (!counts) return;
     State state;
     Load(&state);
