@@ -161,7 +161,7 @@ evaluation may do.
 | `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words |
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
 | `settings` | this placement's settings |
-| `store`, `public`, `system`, `service` | empty for now; `service.ready` is `false` |
+| `store`, `system`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music

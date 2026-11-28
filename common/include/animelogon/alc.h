@@ -5,7 +5,6 @@
 //   <settings> ... </settings>                 what each placement can adjust (the theme editor)
 //   <feed> ... </feed>                         data the person keeps for the component (the Feed page)
 //   <network> ... </network>                   the addresses its backend may reach
-//   <public label="..."/>                      it shows data on the start-up screen
 //   <channel listen="todo" into="tasks"/>      push channels
 //   <sources> ... </sources>                   declared sources a built-in backend fetches
 //   <keys take="space" action="..."/>          keys it takes without a script
@@ -124,7 +123,6 @@ struct Component {
     // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
     // <channel> declarations, <sources> and <keys>.
     std::vector<xml::Element> feed, network, channels, sources, keys;
-    std::optional<std::wstring> publicLabel;
     std::optional<Script> backend, frontend;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;

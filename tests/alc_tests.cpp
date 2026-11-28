@@ -79,7 +79,6 @@ const wchar_t *const kTodo = LR"(<meta format="2" name="今日待办"/>
     <toggle id="done" label="已完成"/>
   </list>
 </feed>
-<public label="开机屏上显示还剩几件"/>
 <script lang="lua" context="service">
   function service.finish(i) return true end
 </script>
@@ -94,8 +93,8 @@ const wchar_t *const kTodo = LR"(<meta format="2" name="今日待办"/>
     {:else}
       <text opacity="0.6">在 Feed 里写下今天的待办</text>
     {/each}
-  {:else if public.left and public.left > 0}
-    <line><text>今天还有 {public.left} 件事</text></line>
+  {:else if store.left and store.left > 0}
+    <line><text>今天还有 {store.left} 件事</text></line>
   {/if}
 </panel>
 )";
@@ -143,7 +142,6 @@ TEST(alc_reads_a_todo_component) {
     CHECK(Read(kTodo, &c, &error));
     if (!error.empty()) std::printf("  %ls\n", error.c_str());
     CHECK(c.feed.size() == 1 && c.feed[0].name == L"list" && c.feed[0].children.size() == 2);
-    CHECK(c.publicLabel && *c.publicLabel == L"开机屏上显示还剩几件");
     const Node &panel = c.markup[0];
     const Node &guard = panel.children[0];
     CHECK(guard.branches.size() == 2);  // {#if} and {:else if}
@@ -240,6 +238,9 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<panel size=\"1\" size=\"2\"/>", L"written twice"));
     CHECK(Fails(kMeta + L"<panel foo:bar=\"1\"/>", L"unknown directive foo:"));
     CHECK(Fails(kMeta + L"<panel><settings/></panel>", L"belongs at the top"));
+    // Every component's store is shared by the whole machine, so there is no separate public part.
+    CHECK(Fails(kMeta + L"<public label=\"x\"/>", L"unknown element <public>"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{public.left}</text></line></panel>", L"unknown name public"));
     CHECK(Fails(kMeta + L"<panel><line><text>&nbsp;</text></line></panel>", L"unknown entity"));
     CHECK(Fails(kMeta + L"<script lang=\"lua\"></script><script lang=\"lua\"></script>", L"one frontend script"));
     CHECK(Fails(kMeta + L"<script lang=\"js\"></script>", L"lang=\"lua\""));

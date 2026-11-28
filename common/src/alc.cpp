@@ -29,7 +29,7 @@ const Setting *Component::FindSetting(std::wstring_view id) const {
 
 const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"time",     L"battery", L"power", L"media",  L"session",
-                                                    L"system",   L"settings", L"store", L"public", L"service"};
+                                                    L"system",   L"settings", L"store",  L"service"};
     return roots;
 }
 
@@ -556,12 +556,6 @@ private:
         if (name == L"settings") return Settings(e, at);
         if (name == L"feed") return Feed(e, at);
         if (name == L"network") return Network(e, at);
-        if (name == L"public") {
-            if (!OnlyAttributes(e, {L"label"}) || Get(e, L"label").empty() || !e.children.empty())
-                return Fail(at, L"<public label=\"...\"/> says what the start-up screen shows");
-            out_->publicLabel = Get(e, L"label");
-            return true;
-        }
         if (name == L"channel") {
             if (!OnlyAttributes(e, {L"listen", L"emit", L"into", L"label"})) return false;
             if (!e.Find(L"listen") == !e.Find(L"emit") || Get(e, L"label").empty() || (e.Find(L"into") && !e.Find(L"listen")))
@@ -680,8 +674,8 @@ private:
                 std::wstring name;
                 if (!ReadName(&name, false)) return false;
                 pos_ = at;
-                static const wchar_t *const kSections[] = {L"meta", L"settings", L"feed", L"network", L"public",
-                                                           L"channel", L"sources", L"keys", L"script"};
+                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed", L"network",
+                                                           L"channel", L"sources",  L"keys", L"script"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;

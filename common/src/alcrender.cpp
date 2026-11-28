@@ -135,7 +135,6 @@ public:
         roots_[L"session"] = SessionTable(m);
         roots_[L"settings"] = settings;
         roots_[L"store"] = TableOf({});
-        roots_[L"public"] = TableOf({});
         roots_[L"system"] = TableOf({});
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
