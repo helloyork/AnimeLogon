@@ -89,6 +89,9 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
                 Report(problems,L"theme."+id+L".wallpaper."+key+L": invalid scene value -- dropped");
         }
     }
+    // A plugin's values go as they are: whatever starts it checks them against its plugin.xml, which
+    // it reads then anyway, and gives each setting the theme leaves out its default.
+    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Plugin) r.wallpaperValues = overrides.wallpaperValues;
 
     if (!s.components) return r;
     for (const theme::Instance &instance : edited.components) {

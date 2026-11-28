@@ -118,6 +118,9 @@ public:
         ID3D11ShaderResourceView *scene = nullptr;
         int sceneW = 0, sceneH = 0;
         float sceneMix = 0;
+        // A plugin's front layer: its characters alone, premultiplied, the size of `scene`. Drawn
+        // over the components.
+        ID3D11ShaderResourceView *front = nullptr;
     };
     // One picture per target. `dim` fades the picture to black, over the darkening of the
     // target's own brightness; `opacity` fades the window.
@@ -165,6 +168,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11VertexShader> vs_;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> ps_;
     Microsoft::WRL::ComPtr<ID3D11Buffer> constants_;
+    Microsoft::WRL::ComPtr<ID3D11BlendState> over_;  // premultiplied alpha, for a plugin's front layer
     Microsoft::WRL::ComPtr<ID3D11SamplerState> sampler_;
     Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> stillView_;
     UINT stillW_ = 0, stillH_ = 0;

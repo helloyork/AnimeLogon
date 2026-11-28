@@ -34,6 +34,9 @@ enum class Source {
     Image,     // image.bmp, read once
     Scene,     // its still (still.bmp, or the theme's own), then isolated scene frames
     Gradient,  // the built-in wallpaper, drawn by AnimeLogon itself
+    // A signed plugin (animelogon/plugin.h): its still (still.bmp), then its engine's frames
+    // (plugins.h). Woken, the engine takes the primary display over itself.
+    Plugin,
 };
 
 struct Wallpaper {
@@ -46,7 +49,8 @@ struct Wallpaper {
     std::wstring sceneDir, videoPath;
     animelogon::skin::Values values;
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
-    int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's
+    int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
+    std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
     // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes.
     std::wstring ownStill;
@@ -92,7 +96,8 @@ struct Display {
     bool showComponents = false;
 };
 
-// The background music (animelogon/music.h): only one plays, the primary display's theme's.
+// The background music (animelogon/music.h): only one plays, the primary display's theme's. None
+// when that theme's wallpaper is a plugin, which plays its own.
 struct Music {
     std::wstring path;     // the WAV; empty for none
     float volume = 1.0f;   // the theme's own volume for it, 0..1

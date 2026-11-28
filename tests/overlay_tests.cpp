@@ -491,6 +491,35 @@ TEST(PlanPlaysThePrimaryDisplaysMusic) {
     CHECK(plan::Build(s, Monitors(), store).music.soundTrack);
 }
 
+// A plugin is shown by its still until its engine draws (plugins.h), with the theme's values as they
+// are: the overlay checks them against plugin.xml when it starts the engine.
+TEST(PlanShowsAPluginByItsStill) {
+    FakeStore store = Store();
+    const std::wstring id = L"5555555555555555", dir = L"C:\\ProgramData\\AnimeLogon\\wallpapers\\" + id;
+    WallpaperInfo w;
+    w.id = id;
+    w.kind = WallpaperKind::Plugin;
+    w.width = 3840;
+    w.height = 2160;
+    w.pluginVersion = L"1.8.0";
+    w.pluginContract = 1;
+    w.pluginPath = dir + L"\\plugin.xml";
+    w.imagePath = dir + L"\\still.bmp";
+    store.wallpapers[id] = w;
+    store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"5555555555555555\" fit=\"fill\"/></theme>";
+    const plan::Plan p =
+        plan::Build(ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.room-a = off\n"), Monitors(1), store);
+    const plan::Wallpaper &shown = p.displays[0].wallpaper;
+    CHECK(shown.source == plan::Source::Plugin && shown.id == id && shown.path == w.imagePath);
+    CHECK(shown.pluginDir == dir && shown.pluginVersion == L"1.8.0" && shown.sceneWidth == 3840 && shown.sceneHeight == 2160);
+    CHECK(shown.values.size() == 1 && shown.values.at(L"room-a") == L"off");
+    CHECK(plan::Describe(p.displays[0]).find(L"plugin " + id) != std::wstring::npos);
+    // It never gives way to the built-in wallpaper as a video or an image that cannot be shown does:
+    // its still is what stays.
+    std::vector<plan::Wallpaper> wallpapers{shown};
+    CHECK(plan::ShowBuiltInInstead(&wallpapers, id).empty() && wallpapers[0].source == plan::Source::Plugin);
+}
+
 // A theme's brightness reaches the display it is on, from theme.xml or from settings.ini.
 TEST(PlanCarriesTheThemesBrightness) {
     FakeStore store = Store();

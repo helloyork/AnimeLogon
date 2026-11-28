@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/bitmap.h"
+#include "animelogon/image.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
@@ -86,13 +88,24 @@ const char *kSettings =
     "  </settings>\n"
     "  <migrate><key from=\"old-volume\" to=\"volume\"/></migrate>\n";
 
+// The plugin's still: a real picture, which installing turns into still.bmp. 8 x 4, one colour.
+constexpr uint8_t kStillBgra[4] = {10, 20, 30, 255};
+std::string StillPng() {
+    std::vector<uint8_t> bgra;
+    for (int i = 0; i < 8 * 4; ++i) bgra.insert(bgra.end(), kStillBgra, kStillBgra + 4);
+    std::vector<uint8_t> png;
+    std::wstring why;
+    image::EncodePng(8, 4, bgra.data(), bgra.size(), &png, &why);
+    return std::string(png.begin(), png.end());
+}
+
 struct FakePlugin {
     std::string id = "0123456789abcdef", version = "1.0.0", arch = ToUtf8(plugin::Architecture());
     int contract = plugin::kContract, key = 7;
     std::map<std::string, std::string> files = {
         {"engine/engine.exe", "MZ not really a program"},
         {"assets/room.bin", "the room"},
-        {"still.png", "a still"},
+        {"still.png", StillPng()},
         {"thumb.png", "a thumbnail"},
     };
 
@@ -364,6 +377,24 @@ TEST(PluginWallpaperInfoRoundTrips) {
     CHECK(back.kind == WallpaperKind::Video && back.pluginVersion.empty() && back.pluginContract == 0);
 }
 
+TEST(PluginEngineValues) {
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(FakePlugin().Manifest(), &m, &why));
+    std::vector<std::wstring> dropped;
+    // Every setting, at its default where the theme says nothing; files are left out.
+    CHECK(plugin::EngineValues(m, {}, &dropped) == "room-a=on\nroom-b=on\nvoice=off\nvolume=50\nlang=zh\n");
+    CHECK(dropped.empty());
+    // The theme's values where the setting takes them, one under a renamed id for the new one; the
+    // rest are dropped, and said.
+    const std::string got = plugin::EngineValues(
+        m, {{L"room-b", L"off"}, {L"old-volume", L"80"}, {L"lang", L"fr"}, {L"music", L"x"}, {L"nobody", L"1"}}, &dropped);
+    CHECK(got == "room-a=on\nroom-b=off\nvoice=off\nvolume=80\nlang=zh\n");
+    CHECK((dropped == std::vector<std::wstring>{L"lang", L"nobody"}));
+    // The new id wins over the old.
+    CHECK(plugin::EngineValues(m, {{L"old-volume", L"80"}, {L"volume", L"20"}}).find("volume=20\n") != std::string::npos);
+}
+
 TEST(PluginCommandLine) {
     std::vector<commit::Command> commands;
     const std::wstring dir = L"C:\\Users\\someone\\AppData\\Local\\AnimeLogon\\import\\0123456789ab";
@@ -399,6 +430,26 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(dir + L"\\wallpaper.ini", 1 << 16)), &info, &why));
     CHECK(info.kind == WallpaperKind::Plugin && info.pluginVersion == L"1.0.0" && info.pluginContract == plugin::kContract);
     CHECK(info.name == L"Test" && info.width == 3840 && info.sha256 == Sha256Of(xml.data(), xml.size()));
+    // Its still as the logon screen reads pictures: a canonical bitmap of the PNG's pixels.
+    {
+        std::vector<uint8_t> bmp;
+        int w = 0, h = 0;
+        CHECK(secure::ReadFileBytes(dir + L"\\still.bmp", &bmp, 1 << 20));
+        CHECK(bmp.size() > bitmap::kHeaderBytes && bitmap::ReadSize(bmp.data(), bmp.size(), bmp.size(), &w, &h) && w == 8 && h == 4);
+        const std::string png = StillPng();
+        image::Picture expected;
+        CHECK(image::NormalizeBytes((const uint8_t *)png.data(), png.size(), &expected, &why) == image::Status::Ok);
+        CHECK(bmp == bitmap::Build(expected.width, expected.height, expected.bgra.data(), expected.bgra.size()));
+    }
+    // A plugin that lists a file of a name kept beside its own is refused.
+    FakePlugin clash = p;
+    clash.files["still.bmp"] = "mine";
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(clash, key)), &r, &trust) == commit::kFailed);
+    // So is one whose still is no picture; what is installed stays.
+    FakePlugin blank = p;
+    blank.files["still.png"] = "not a picture";
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(blank, key)), &r, &trust) == commit::kFailed);
+    CHECK(Exists(dir + L"\\still.bmp") && !Exists(dir + L".new"));
 
     // The same version again repairs it in place.
     CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);

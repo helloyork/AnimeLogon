@@ -107,6 +107,13 @@ bool IsVersion(std::wstring_view version);
 int CompareVersions(std::wstring_view a, std::wstring_view b);
 // Whether `value` is one the setting takes.
 bool Accepts(const Setting &setting, const std::wstring &value);
+// The `key=value` lines the engine reads its settings from (pluginipc.h Command::values), in the
+// manifest's order: every setting it offers, with the theme's value where the setting takes it and
+// its default otherwise. A theme's value under an id <migrate> renamed counts for the new id. File
+// settings are left out for now, so the plugin uses its own files. `dropped` gets the ids of the
+// theme's values that were not used.
+std::string EngineValues(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme,
+                         std::vector<std::wstring> *dropped = nullptr);
 
 // --- signatures --------------------------------------------------------------------------------
 
@@ -146,9 +153,14 @@ struct Checked {
 bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why, const Trust &trust = Release());
 bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why, const Trust &trust = Release());
 
-// The files an installed plugin keeps beside its own: plugin.xml and plugin.sig as they came.
+// The files an installed plugin keeps beside its own: plugin.xml and plugin.sig as they came, and
+// its still picture as a canonical bitmap (bitmap.h), made from the manifest's still when it is
+// installed. That bitmap is what the logon screen covers the screen with before the engine draws,
+// and what the sign-in background and the other displays are made from: the logon screen reads no
+// other picture format. A plugin may not list a file of either name at the top of its archive.
 constexpr const wchar_t *kManifestName = L"plugin.xml";
 constexpr const wchar_t *kSignatureName = L"plugin.sig";
+constexpr const wchar_t *kStillName = L"still.bmp";
 // An archive path as a path under an installed plugin's directory.
 std::wstring LocalPath(const std::wstring &dir, std::string_view path);
 

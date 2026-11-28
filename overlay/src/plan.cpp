@@ -41,6 +41,16 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
     } else if (info.kind == animelogon::WallpaperKind::Image) {
         w.source = Source::Image;
         w.path = info.imagePath;
+    } else if (info.kind == animelogon::WallpaperKind::Plugin) {
+        // The still is what shows until the engine draws, and wherever it does not: the sign-in
+        // background, the other displays after a wake, a lock whose engine failed.
+        w.source = Source::Plugin;
+        w.path = info.imagePath;
+        w.values = theme.wallpaperValues;
+        w.pluginDir = info.pluginPath.substr(0, info.pluginPath.find_last_of(L'\\'));
+        w.pluginVersion = info.pluginVersion;
+        w.sceneWidth = info.width;
+        w.sceneHeight = info.height;
     } else {
         w.source = Source::Video;
         w.path = info.videoPath;
@@ -94,7 +104,10 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
     plan.wake = first.theme.wake;
     plan.wakeSeconds = first.theme.wakeSeconds;
     const animelogon::music::Music &music = first.theme.music;
-    if (music.Plays()) {
+    const bool plugin = first.theme.wallpaper && first.theme.wallpaper->kind == animelogon::WallpaperKind::Plugin &&
+                        !first.theme.wallpaper->builtIn;
+    if (plugin && music.Plays()) plan.problems.push_back(L"theme " + first.theme.themeId + L": its wallpaper is a plugin, which plays its own sound -- no background music");
+    if (music.Plays() && !plugin) {
         plan.music.path = music.path;
         plan.music.volume = music.volume;
         plan.music.soundTrack = music.source == animelogon::music::Source::Video;
@@ -139,6 +152,7 @@ std::wstring Describe(const Display &d) {
     case Source::Video: wallpaper = L"video " + d.wallpaper.id; break;
     case Source::Image: wallpaper = L"image " + d.wallpaper.id; break;
     case Source::Scene: wallpaper = L"scene " + d.wallpaper.id; break;
+    case Source::Plugin: wallpaper = L"plugin " + d.wallpaper.id; break;
     case Source::Gradient: wallpaper = L"the built-in wallpaper"; break;
     }
     std::wstring brightness = d.wallpaper.brightness < animelogon::kBrightness
