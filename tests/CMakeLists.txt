@@ -92,6 +92,13 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
 target_sources(animelogon_tests PRIVATE plugin_tests.cpp)
+# A plugin's engine as a child process, against a stand-in that speaks the same wire.
+add_executable(animelogon_fake_engine fake_engine.cpp)
+target_include_directories(animelogon_fake_engine PRIVATE ${PROJECT_SOURCE_DIR}/common/include)
+target_link_libraries(animelogon_fake_engine PRIVATE d3d11 dxgi)
+target_sources(animelogon_tests PRIVATE pluginhost_tests.cpp)
+add_dependencies(animelogon_tests animelogon_fake_engine)
+target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_FAKE_ENGINE=L\"$<TARGET_FILE:animelogon_fake_engine>\"")
 # A theme's background music: the format, settings.ini, which plays, and the library keeping it.
 target_sources(animelogon_tests PRIVATE music_tests.cpp)
 # Where the library is: the drives an install may go on, and the stores following the library.

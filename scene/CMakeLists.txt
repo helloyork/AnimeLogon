@@ -1,4 +1,4 @@
-add_library(animelogon_scene_host STATIC src/host.cpp)
+add_library(animelogon_scene_host STATIC src/host.cpp src/pluginhost.cpp)
 target_include_directories(animelogon_scene_host PUBLIC include PRIVATE src)
 target_link_libraries(animelogon_scene_host PUBLIC animelogon_common d3d11 dxgi dxguid userenv)
 add_library(animelogon_scene_preview STATIC src/preview.cpp ${PROJECT_SOURCE_DIR}/overlay/src/player.cpp)

@@ -1,0 +1,86 @@
+// A signed plugin's engine (plugin.h) as a child process: started with the wire of pluginipc.h,
+// its frames taken from the two shared textures into textures it cannot reach, and stopped.
+//
+// Unlike the scene renderer (scenehost.h) the engine is the owner's signed program, not a stranger's
+// file: it runs with the starting process's own token on its own desktop, because in host mode it
+// takes the logon screen over and draws the password screen itself. What still holds:
+// - it is in a job that ends it when this side goes, so it never outlives the process watching it;
+// - it inherits exactly the handles it is given, and opens nothing of AnimeLogon's by name;
+// - everything it writes into the shared memory is read as untrusted numbers and copied text.
+#pragma once
+
+#include <d3d11.h>
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include "animelogon/pluginipc.h"
+
+namespace animelogon::plugin {
+
+struct Launch {
+    std::wstring exe;      // the engine, inside the installed plugin
+    std::wstring package;  // the installed plugin's directory, which the engine only reads
+    std::wstring state;    // where it keeps what it remembers between screens; empty in preview
+    std::wstring log;      // its log file
+    pluginipc::Mode mode = pluginipc::Mode::Host;
+    int width = 0, height = 0;  // the textures: the primary display's pixels in host mode
+    unsigned dpi = 96;
+    float fps = 60;              // the frame rate cap; 0 for the display's own
+    uint32_t quality = 0;        // RenderQuality
+    uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
+    std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
+    std::wstring extra;          // further arguments, for a test engine
+};
+
+class Engine {
+public:
+    Engine();
+    ~Engine();
+    Engine(const Engine &) = delete;
+    Engine &operator=(const Engine &) = delete;
+
+    // Makes the wire on `device`'s adapter and starts the engine. False, with `why`, if it could not
+    // be started; it is then not running.
+    bool Start(ID3D11Device *device, const Launch &launch, std::wstring *why);
+    // Asks it to leave and waits up to `waitMs`; ends it if it is still there.
+    void Stop(DWORD waitMs = 1000);
+    // Ends it at once.
+    void Kill();
+    bool Started() const;
+    // Whether it has exited, and how.
+    bool Exited(DWORD *code = nullptr) const;
+    DWORD pid() const;
+
+    // Nonblocking: takes a frame the engine released, back and (when the engine says the frame has
+    // one) front, into textures of this side's own. True when there was a new frame.
+    bool Poll();
+    ID3D11ShaderResourceView *Back() const;   // null until the first frame
+    ID3D11ShaderResourceView *Front() const;  // null while the newest frame has no front layer
+    int width() const;
+    int height() const;
+    unsigned taken() const;  // frames taken so far
+
+    // What the engine says of itself.
+    LONG state() const;
+    LONG frames() const;
+    LONG heartbeat() const;
+    std::wstring error() const;  // Status::error, copied out; empty if none
+    std::string room() const;
+
+    // Host mode: tells it the screen was woken, so it takes over.
+    void Wake();
+    bool TookOver() const { return state() == pluginipc::kTookOver; }
+    // Replaces the values it draws with.
+    void SetValues(const std::string &values);
+
+private:
+    struct State;
+    std::unique_ptr<State> s_;
+};
+
+// One line for a log: what an engine's exit code means.
+std::wstring DescribeExit(DWORD code);
+
+}  // namespace animelogon::plugin

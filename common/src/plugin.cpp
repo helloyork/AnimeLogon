@@ -510,6 +510,30 @@ bool Accepts(const Setting &s, const std::wstring &value) {
     }
 }
 
+std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, std::vector<std::wstring> *dropped) {
+    std::map<std::wstring, std::wstring> values = theme;
+    for (const auto &[from, to] : m.migrate) {
+        const auto old = values.find(from);
+        if (old == values.end()) continue;
+        if (!values.count(to)) values[to] = old->second;
+        values.erase(old);
+    }
+    std::string text;
+    for (const Setting &s : m.settings) {
+        std::wstring value = s.base.fallback;
+        const auto it = values.find(s.base.id);
+        if (it != values.end()) {
+            if (s.file.empty() && Accepts(s, it->second)) value = it->second;
+            else if (s.file.empty() && dropped) dropped->push_back(s.base.id);
+            values.erase(it);
+        }
+        if (s.file.empty()) text += ToUtf8(s.base.id) + "=" + ToUtf8(value) + "\n";
+    }
+    if (dropped)
+        for (const auto &[id, value] : values) dropped->push_back(id);
+    return text;
+}
+
 const Trust &Release() {
     // The public halves of the keys AnimeLogon's owner signs plugins with, by number, and what has
     // been withdrawn. The private halves never leave the owner's machine. A key that is lost or
