@@ -235,6 +235,15 @@ export function goBack() {
   leaveTheme();
 }
 
+/* --- favourites --- */
+export const isFavorite = (id: string) => !!state.lib?.settings.favorites.includes(id);
+export const setFavorite = (id: string, on: boolean) => global('favorite.' + id, on);
+// Themes as they are offered to choose from: the favourites first, each group in the order given.
+// `favorites` defaults to the favourites as they are now.
+export function favoritesFirst<T extends { id: string }>(themes: T[], favorites = state.lib?.settings.favorites ?? []): T[] {
+  return [...themes.filter(t => favorites.includes(t.id)), ...themes.filter(t => !favorites.includes(t.id))];
+}
+
 /* --- library actions --- */
 export const apply = (id: string, monitor = '') => send('apply', { theme: id, monitor });
 // The rotation's lists, each in the order it moves through: 0 the main list, n the n-th time period.

@@ -92,9 +92,25 @@
 .hov .btn { background: rgba(20, 20, 22, .78); border-color: rgba(255, 255, 255, .12); color: #fff; backdrop-filter: blur(6px); }
 .hov .btn:hover { background: rgba(40, 40, 44, .9); }
 
+/* A favourite's heart, white over the picture's lower right corner, centred where the menu's button
+   comes: that button and 自定义 cover it while the card is pointed at or its menu is open. */
+.tcard .fav {
+  position: absolute;
+  right: calc(var(--s2) + (var(--h-sm) - 16px) / 2);
+  bottom: calc(var(--s2) + (var(--h-sm) - 16px) / 2);
+  display: flex;
+  color: #fff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .6));
+  transition: opacity .12s;
+}
+.tcard .fav > svg { width: 16px; height: 16px; }
+.tcard:hover .fav,
+.tcard:focus-within .fav,
+.tcard.menu .fav { opacity: 0; }
+
 @media (max-width: 900px) {
   .hero { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tcard .hov, .tcard .thumb::after { transition: none; }
+  .tcard .hov, .tcard .fav, .tcard .thumb::after { transition: none; }
 }
