@@ -139,6 +139,14 @@ private:
             float speed = 0.0f;  // pixels a second
         };
         std::vector<Ticker> tickers;
+        // Animated images, drawn into `live` when their frame changes.
+        struct Movie {
+            D2D1_RECT_F box{};  // in `text`'s pixels
+            std::wstring asset;
+            skin::Text text;
+            size_t shown = (size_t)-1;  // the frame last drawn
+        };
+        std::vector<Movie> movies;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> live;
         // What it was built from, so that a panel whose motion changed nothing is not built again.
         skin::Panel source;
@@ -172,6 +180,7 @@ private:
             Microsoft::WRL::ComPtr<IDWriteTextLayout> ticker;
             Microsoft::WRL::ComPtr<ID2D1Brush> brush;
             float height = 0.0f, words = 0.0f;
+            bool movie = false;  // an animated image's
         };
         std::vector<Room> rooms;
         // How far what the line draws may reach past its ink: texts and shapes turned, glows and
@@ -198,7 +207,17 @@ private:
     // what is drawn changed.
     bool Evaluate(const SYSTEMTIME &now, uint64_t utc);
     // A format 2 component's image, made once from what its Images give; null when there is none.
+    // An animated image's first frame.
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> Image(const std::wstring &asset);
+    // An image's frames, one for a still image, with how long each of an animated one's shows.
+    struct Frameset {
+        std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap1>> frames;
+        std::vector<int> delays;  // milliseconds; empty for a still image
+    };
+    const Frameset *Frames(const std::wstring &asset);
+    // Which of an animated image's frames shows `now` seconds into the clock: it plays round and
+    // round from the clock's start.
+    static size_t FrameAt(const Frameset &frames, double now);
     // Laid out in a line as a box rather than as words: a bar, a spectrum, an image or a shape.
     static bool Boxlike(const skin::Text &t) { return t.bar || t.spectrum || t.image || t.shape; }
     bool Build(Built &built, size_t panel, UINT width, UINT height);
@@ -260,7 +279,7 @@ private:
     std::map<std::wstring, double> arrived_;  // when each element coming in began to
     std::function<double()> clock_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
-    std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap1>> images_;  // by asset, as Image made them
+    std::map<std::wstring, Frameset> images_;  // by asset, as Frames made them
     bool locked_ = false;
     std::wstring user_;
     unsigned sessionVersion_ = 0;

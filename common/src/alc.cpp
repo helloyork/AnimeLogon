@@ -105,6 +105,70 @@ std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &ass
     return componentDir + L"\\images\\" + rest + L".bmp";
 }
 
+std::wstring FrameFile(const std::wstring &componentDir, const std::wstring &asset, size_t index) {
+    std::wstring file = ImageFile(componentDir, asset);
+    if (file.empty() || !index) return file;
+    if (index >= kMaxFrames) return {};
+    return file.substr(0, file.size() - 4) + L"." + std::to_wstring(index) + L".bmp";
+}
+
+std::wstring DelaysFile(const std::wstring &componentDir, const std::wstring &asset) {
+    const std::wstring file = ImageFile(componentDir, asset);
+    return file.empty() ? file : file.substr(0, file.size() - 4) + L".frames";
+}
+
+bool ParseDelays(std::string_view text, std::vector<int> *out) {
+    std::vector<int> delays;
+    if (text.empty() || text.size() > kMaxDelaysBytes || text.back() != '\n') return false;
+    size_t i = 0;
+    while (i < text.size()) {
+        const size_t end = text.find('\n', i);
+        const std::string_view line = text.substr(i, end - i);
+        if (line.empty() || line.size() > 5 || line[0] == '0') return false;
+        int v = 0;
+        for (char c : line) {
+            if (c < '0' || c > '9') return false;
+            v = v * 10 + (c - '0');
+        }
+        if (v < 10 || v > 60000) return false;
+        delays.push_back(v);
+        if (delays.size() > kMaxFrames) return false;
+        i = end + 1;
+    }
+    if (delays.size() < 2) return false;
+    *out = std::move(delays);
+    return true;
+}
+
+std::string WriteDelays(const std::vector<int> &delays) {
+    std::string out;
+    for (int d : delays) out += std::to_string(std::clamp(d, 10, 60000)) + "\n";
+    return out;
+}
+
+ImagePart ImagePartOf(const std::wstring &name) {
+    // images/<a path after assets/>.bmp, .<n>.bmp or .frames
+    if (name.compare(0, 7, L"images/") != 0) return ImagePart::None;
+    const std::wstring rest = name.substr(7);
+    auto ends = [&](const wchar_t *suffix) {
+        const size_t n = wcslen(suffix);
+        return rest.size() > n && rest.compare(rest.size() - n, n, suffix) == 0;
+    };
+    if (ends(L".frames")) return IsAssetPath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
+    if (!ends(L".bmp")) return ImagePart::None;
+    const std::wstring stem = rest.substr(0, rest.size() - 4);
+    if (IsAssetPath(L"assets/" + stem)) return ImagePart::Image;
+    // <path>.<n>, n from 1 to kMaxFrames - 1 without a leading zero
+    const size_t dot = stem.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot + 1 >= stem.size() || stem.size() - dot - 1 > 3 || stem[dot + 1] == L'0') return ImagePart::None;
+    size_t n = 0;
+    for (size_t k = dot + 1; k < stem.size(); ++k) {
+        if (stem[k] < L'0' || stem[k] > L'9') return ImagePart::None;
+        n = n * 10 + (stem[k] - L'0');
+    }
+    return n < kMaxFrames && IsAssetPath(L"assets/" + stem.substr(0, dot)) ? ImagePart::Frame : ImagePart::None;
+}
+
 bool IsValue(const Setting &setting, const std::wstring &value) {
     switch (setting.kind) {
         case SettingKind::Number: {

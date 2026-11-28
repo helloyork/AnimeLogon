@@ -3,13 +3,16 @@
 #include <windows.h>
 #include <d2d1_3.h>
 #include <d3d11.h>
+#include <propidl.h>
 #include <shlwapi.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <cwctype>
+#include <optional>
 
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -112,29 +115,192 @@ bool DrawSvg(const std::vector<uint8_t> &bytes, int side, image::Picture *out, s
     return true;
 }
 
+// A number in a GIF's metadata, or `fallback`.
+UINT MetadataNumber(IWICMetadataQueryReader *reader, const wchar_t *name, UINT fallback) {
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    UINT out = fallback;
+    if (reader && SUCCEEDED(reader->GetMetadataByName(name, &v))) {
+        if (v.vt == VT_UI1) out = v.bVal;
+        else if (v.vt == VT_UI2) out = v.uiVal;
+        else if (v.vt == VT_UI4) out = v.ulVal;
+    }
+    PropVariantClear(&v);
+    return out;
+}
+
+// An animated GIF's frames, composited on its logical screen; false when it is not a GIF of more
+// than one frame (or does not read), so that it is taken as a still image.
+bool DecodeGif(const std::vector<uint8_t> &bytes, std::vector<image::Picture> *frames, std::vector<int> *delays) {
+    // COM for the length of the call, unless the thread already has an apartment of either kind.
+    struct Com {
+        bool owned = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+        ~Com() {
+            if (owned) CoUninitialize();
+        }
+    } com;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICMetadataQueryReader> global;
+    GUID container{};
+    UINT count = 0;
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) ||
+        FAILED(wic->CreateStream(&stream)) ||
+        FAILED(stream->InitializeFromMemory(const_cast<BYTE *>(bytes.data()), (DWORD)bytes.size())) ||
+        FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoder)) ||
+        FAILED(decoder->GetContainerFormat(&container)) || container != GUID_ContainerFormatGif ||
+        FAILED(decoder->GetFrameCount(&count)) || count < 2)
+        return false;
+    count = std::min<UINT>(count, (UINT)alc::kMaxFrames);
+    decoder->GetMetadataQueryReader(&global);
+    UINT width = MetadataNumber(global.Get(), L"/logscrdesc/Width", 0), height = MetadataNumber(global.Get(), L"/logscrdesc/Height", 0);
+    if (!width || !height) {
+        ComPtr<IWICBitmapFrameDecode> first;
+        if (FAILED(decoder->GetFrame(0, &first)) || FAILED(first->GetSize(&width, &height)) || !width || !height) return false;
+    }
+    if (width > 8192 || height > 8192) return false;
+    std::vector<uint8_t> canvas((size_t)width * height * 4, 0), saved;
+    UINT before = 0;  // the frame before's disposal
+    RECT beforeRect{};
+    std::vector<image::Picture> out;
+    std::vector<int> times;
+    for (UINT i = 0; i < count; ++i) {
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICMetadataQueryReader> meta;
+        ComPtr<IWICFormatConverter> converter;
+        UINT fw = 0, fh = 0;
+        if (FAILED(decoder->GetFrame(i, &frame)) || FAILED(frame->GetSize(&fw, &fh)) || FAILED(wic->CreateFormatConverter(&converter)) ||
+            FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0,
+                                         WICBitmapPaletteTypeCustom)))
+            return false;
+        frame->GetMetadataQueryReader(&meta);
+        const UINT left = MetadataNumber(meta.Get(), L"/imgdesc/Left", 0), top = MetadataNumber(meta.Get(), L"/imgdesc/Top", 0);
+        const UINT delay = MetadataNumber(meta.Get(), L"/grctlext/Delay", 10);  // hundredths of a second
+        const UINT disposal = MetadataNumber(meta.Get(), L"/grctlext/Disposal", 0);
+        // What the frame before asked to be done once it had shown: cleared to nothing, or put back.
+        if (before == 2)
+            for (LONG y = beforeRect.top; y < beforeRect.bottom; ++y)
+                std::memset(&canvas[((size_t)y * width + beforeRect.left) * 4], 0, (size_t)(beforeRect.right - beforeRect.left) * 4);
+        else if (before == 3 && !saved.empty())
+            canvas = saved;
+        if (disposal == 3) saved = canvas;
+        std::vector<uint8_t> pixels((size_t)fw * fh * 4);
+        if (FAILED(converter->CopyPixels(nullptr, fw * 4, (UINT)pixels.size(), pixels.data()))) return false;
+        const RECT r{(LONG)std::min(left, width), (LONG)std::min(top, height), (LONG)std::min(left + fw, width),
+                     (LONG)std::min(top + fh, height)};
+        for (LONG y = r.top; y < r.bottom; ++y)
+            for (LONG x = r.left; x < r.right; ++x) {
+                const uint8_t *s = &pixels[((size_t)(y - (LONG)top) * fw + (size_t)(x - (LONG)left)) * 4];
+                uint8_t *d = &canvas[((size_t)y * width + (size_t)x) * 4];
+                const int a = s[3];
+                if (a == 255) std::memcpy(d, s, 4);
+                else if (a)
+                    for (int c = 0; c < 4; ++c) d[c] = (uint8_t)(s[c] + d[c] * (255 - a) / 255);
+            }
+        image::Picture picture;
+        picture.width = (int)width;
+        picture.height = (int)height;
+        picture.bgra = canvas;
+        out.push_back(std::move(picture));
+        // As browsers do, a frame that asks for no time at all shows for a tenth of a second.
+        times.push_back(delay <= 1 ? 100 : (int)std::clamp<UINT>(delay * 10, 20, 60000));
+        before = disposal;
+        beforeRect = r;
+    }
+    // Made smaller, all alike, to fit the limits.
+    const double each = (double)kMaxAnimatedPixels / (double)out.size();
+    double scale = std::min(1.0, std::sqrt(each / ((double)width * height)));
+    scale = std::min(scale, (double)alc::kMaxImageSide / std::max(width, height));
+    if (scale < 1.0) {
+        const UINT sw = std::max<UINT>(1, (UINT)std::floor(width * scale)), sh = std::max<UINT>(1, (UINT)std::floor(height * scale));
+        for (image::Picture &p : out) {
+            ComPtr<IWICBitmap> bitmap;
+            ComPtr<IWICBitmapScaler> scaler;
+            std::vector<uint8_t> smaller((size_t)sw * sh * 4);
+            if (FAILED(wic->CreateBitmapFromMemory(width, height, GUID_WICPixelFormat32bppPBGRA, width * 4, (UINT)p.bgra.size(),
+                                                   p.bgra.data(), &bitmap)) ||
+                FAILED(wic->CreateBitmapScaler(&scaler)) ||
+                FAILED(scaler->Initialize(bitmap.Get(), sw, sh, WICBitmapInterpolationModeHighQualityCubic)) ||
+                FAILED(scaler->CopyPixels(nullptr, sw * 4, (UINT)smaller.size(), smaller.data())))
+                return false;
+            p.width = (int)sw;
+            p.height = (int)sh;
+            p.bgra = std::move(smaller);
+        }
+    }
+    *frames = std::move(out);
+    *delays = std::move(times);
+    return true;
+}
+
 class Source : public alc::Images {
 public:
     explicit Source(std::wstring dir) : dir_(std::move(dir)) {}
 
     bool Load(const std::wstring &asset, int *width, int *height, std::vector<uint8_t> *bgra) const override {
-        if (!alc::IsAssetPath(asset)) return false;
-        std::wstring path = dir_ + L"\\" + asset;
-        std::replace(path.begin(), path.end(), L'/', L'\\');
-        std::vector<uint8_t> bytes;
-        image::Picture picture;
-        std::wstring why;
-        if (!secure::ReadFileBytes(path, &bytes, kMaxAssetBytes) || !DecodeAsset(asset, bytes, &picture, &why)) return false;
-        *width = picture.width;
-        *height = picture.height;
-        *bgra = std::move(picture.bgra);
+        return LoadFrame(asset, 0, width, height, bgra);
+    }
+
+    std::vector<int> Delays(const std::wstring &asset) const override {
+        const Decoded *d = Decode(asset);
+        return d ? d->delays : std::vector<int>{};
+    }
+
+    bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const override {
+        const Decoded *d = Decode(asset);
+        if (!d || index >= d->frames.size()) return false;
+        *width = d->frames[index].width;
+        *height = d->frames[index].height;
+        *bgra = d->frames[index].bgra;
         return true;
     }
 
 private:
+    struct Decoded {
+        std::vector<image::Picture> frames;
+        std::vector<int> delays;
+    };
+
+    // The asset decoded, kept while its frames are asked for one after another.
+    const Decoded *Decode(const std::wstring &asset) const {
+        if (asset == last_) return decoded_ ? &*decoded_ : nullptr;
+        last_ = asset;
+        decoded_.reset();
+        if (!alc::IsAssetPath(asset)) return nullptr;
+        std::wstring path = dir_ + L"\\" + asset;
+        std::replace(path.begin(), path.end(), L'/', L'\\');
+        std::vector<uint8_t> bytes;
+        std::wstring why;
+        Decoded d;
+        if (!secure::ReadFileBytes(path, &bytes, kMaxAssetBytes) || !DecodeFrames(asset, bytes, &d.frames, &d.delays, &why)) return nullptr;
+        decoded_ = std::move(d);
+        return &*decoded_;
+    }
+
     std::wstring dir_;
+    mutable std::wstring last_;
+    mutable std::optional<Decoded> decoded_;
 };
 
 }  // namespace
+
+bool DecodeFrames(const std::wstring &asset, const std::vector<uint8_t> &bytes, std::vector<image::Picture> *frames,
+                  std::vector<int> *delays, std::wstring *why) {
+    frames->clear();
+    delays->clear();
+    if (bytes.empty() || bytes.size() > kMaxAssetBytes) {
+        *why = L"is empty or too large";
+        return false;
+    }
+    if (!IsSvg(asset) && DecodeGif(bytes, frames, delays)) return true;
+    frames->clear();
+    delays->clear();
+    image::Picture still;
+    if (!DecodeAsset(asset, bytes, &still, why)) return false;
+    frames->push_back(std::move(still));
+    return true;
+}
 
 bool DecodeAsset(const std::wstring &asset, const std::vector<uint8_t> &bytes, image::Picture *out, std::wstring *why) {
     *out = image::Picture();

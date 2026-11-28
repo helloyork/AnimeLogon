@@ -13,6 +13,8 @@
 #include <string>
 
 #include "animelogon/alcrender.h"
+#include "animelogon/componentimages.h"
+#include "animelogon/image.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/skinview.h"
 #include "animelogon/text.h"
@@ -113,11 +115,11 @@ public:
     }
 
     // Shows `markup` with the battery at `percent`.
-    bool Show(const std::wstring &markup, int percent = 50) {
+    bool Show(const std::wstring &markup, int percent = 50, std::shared_ptr<const alc::Images> images = nullptr) {
         const auto c = Compile(markup);
         if (!c || !Ready()) return false;
         view.SetData(Battery(percent));
-        view.Set(std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), ClockStyle{}, kUs);
+        view.Set(std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}, images), ClockStyle{}, kUs);
         view.Tick(Friday(), 1);
         return true;
     }
@@ -569,4 +571,95 @@ TEST(alcmotion_images_fit_and_mask) {
     CHECK(Near((float)contain, 2 * em * 0.5f * em, 300.0f));      // a 4:1 strip across the square
     CHECK(Near((float)cover, 4 * em * em, 400.0f));               // the whole square
     CHECK(Near((float)circle, 3.14159f * em * em, 400.0f));       // the circle inside it
+}
+
+namespace {
+
+// Four by four pixels: red for a tenth of a second, then blue for a fifth, round and round.
+const std::vector<uint8_t> kTwoFrameGif = {
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x04, 0x00, 0x04, 0x00, 0x91, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00,
+    0xFF, 0x00, 0x00, 0x00, 0x00, 0x21, 0xFF, 0x0B, 0x4E, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2E, 0x30, 0x03,
+    0x01, 0x00, 0x00, 0x00, 0x21, 0xF9, 0x04, 0x04, 0x0A, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04,
+    0x00, 0x00, 0x02, 0x0A, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00, 0x01, 0x02, 0x05, 0x00, 0x21, 0xF9, 0x04, 0x04, 0x14,
+    0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00, 0x02, 0x0A, 0x4C, 0x98, 0x30, 0x61, 0xC2,
+    0x84, 0x09, 0x13, 0x26, 0x05, 0x00, 0x3B};
+
+// A component's images as the GIF above decodes, frame by frame.
+struct Animated : alc::Images {
+    std::vector<image::Picture> frames;
+    std::vector<int> delays;
+    Animated() {
+        std::wstring why;
+        DecodeFrames(L"assets/a.gif", kTwoFrameGif, &frames, &delays, &why);
+    }
+    bool Load(const std::wstring &asset, int *w, int *h, std::vector<uint8_t> *bgra) const override { return LoadFrame(asset, 0, w, h, bgra); }
+    std::vector<int> Delays(const std::wstring &) const override { return delays; }
+    bool LoadFrame(const std::wstring &, size_t index, int *w, int *h, std::vector<uint8_t> *bgra) const override {
+        if (index >= frames.size()) return false;
+        *w = frames[index].width, *h = frames[index].height, *bgra = frames[index].bgra;
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST(alcmotion_gif_frames_decode_store_and_play) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::vector<image::Picture> frames;
+    std::vector<int> delays;
+    std::wstring why;
+    CHECK(DecodeFrames(L"assets/a.gif", kTwoFrameGif, &frames, &delays, &why) && frames.size() == 2);
+    CHECK(delays == std::vector<int>({100, 200}));
+    if (frames.size() == 2) {
+        CHECK(frames[0].width == 4 && frames[0].height == 4 && frames[1].width == 4);
+        CHECK(frames[0].bgra[2] == 255 && frames[0].bgra[0] == 0 && frames[0].bgra[3] == 255);  // red
+        CHECK(frames[1].bgra[0] == 255 && frames[1].bgra[2] == 0);                             // blue
+    }
+    // A still picture is one frame.
+    std::vector<uint8_t> png, white((size_t)4 * 4 * 4, 255);
+    CHECK(image::EncodePng(4, 4, white.data(), white.size(), &png, &why));
+    CHECK(DecodeFrames(L"assets/w.png", png, &frames, &delays, &why) && frames.size() == 1 && delays.empty());
+
+    // Where an import keeps the frames, and what the elevated helper lets be there.
+    CHECK(alc::FrameFile(L"D:\\c", L"assets/a.gif", 0) == L"D:\\c\\images\\a.gif.bmp");
+    CHECK(alc::FrameFile(L"D:\\c", L"assets/x/a.gif", 2) == L"D:\\c\\images\\x\\a.gif.2.bmp");
+    CHECK(alc::DelaysFile(L"D:\\c", L"assets/a.gif") == L"D:\\c\\images\\a.gif.frames");
+    CHECK(alc::ImagePartOf(L"images/a.gif.bmp") == alc::ImagePart::Image);
+    CHECK(alc::ImagePartOf(L"images/x/a.gif.17.bmp") == alc::ImagePart::Frame);
+    CHECK(alc::ImagePartOf(L"images/a.gif.frames") == alc::ImagePart::Delays);
+    CHECK(alc::ImagePartOf(L"images/a.gif.256.bmp") == alc::ImagePart::None);  // more frames than may be
+    CHECK(alc::ImagePartOf(L"images/a.gif.01.bmp") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"images/a.gif.0.bmp") == alc::ImagePart::None);  // the first frame has no number
+    CHECK(alc::ImagePartOf(L"images/a.txt.frames") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"images/a.gif.x.bmp") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"images/../a.gif.bmp") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"assets/a.gif") == alc::ImagePart::None);
+    std::vector<int> d;
+    CHECK(alc::ParseDelays("100\n200\n", &d) && d == std::vector<int>({100, 200}));
+    CHECK(alc::WriteDelays({100, 200}) == "100\n200\n");
+    CHECK(!alc::ParseDelays("100\n", &d));          // one frame is no animation
+    CHECK(!alc::ParseDelays("100\n200", &d));       // every line ends
+    CHECK(!alc::ParseDelays("5\n100\n", &d));       // too short a time
+    CHECK(!alc::ParseDelays("0100\n100\n", &d));
+    CHECK(!alc::ParseDelays("100\r\n200\n", &d));
+    CHECK(!alc::ParseDelays("100\n\n200\n", &d));
+    CHECK(!alc::ParseDelays("70000\n100\n", &d));
+
+    // It plays round and round on the clock, drawn again only when its frame changes.
+    Canvas c;
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/a.gif\" size=\"2\"/></panel>", 50,
+                 std::make_shared<Animated>()));
+    auto colour = [&](const std::vector<uint8_t> &px) {
+        const size_t i = ((size_t)(Canvas::kHeight / 2) * Canvas::kWidth + Canvas::kWidth / 2) * 4;
+        return px.size() > i + 2 ? (px[i + 2] > 200 ? L'r' : px[i] > 200 ? L'b' : L'?') : L'-';
+    };
+    c.clock = 0.0;
+    CHECK(colour(c.Draw()) == L'r' && !c.view.Animating());
+    c.clock = 0.05;
+    CHECK(!c.view.Animating());
+    c.clock = 0.15;
+    CHECK(c.view.Animating() && colour(c.Draw()) == L'b' && !c.view.Animating());
+    c.clock = 0.35;  // a tenth and a fifth: round again
+    CHECK(c.view.Animating() && colour(c.Draw()) == L'r');
+    if (SUCCEEDED(co)) CoUninitialize();
 }

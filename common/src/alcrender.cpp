@@ -548,7 +548,28 @@ public:
     explicit Folder(std::wstring dir) : dir_(std::move(dir)) {}
 
     bool Load(const std::wstring &asset, int *width, int *height, std::vector<uint8_t> *bgra) const override {
-        const std::wstring path = ImageFile(dir_, asset);
+        return Read(ImageFile(dir_, asset), width, height, bgra);
+    }
+
+    std::vector<int> Delays(const std::wstring &asset) const override {
+        const std::wstring path = DelaysFile(dir_, asset);
+        std::vector<uint8_t> bytes;
+        std::vector<int> delays;
+        std::wstring why;
+        if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES || !secure::IsTrusted(path, &why) ||
+            !secure::ReadFileBytes(path, &bytes, kMaxDelaysBytes) ||
+            !ParseDelays(std::string_view((const char *)bytes.data(), bytes.size()), &delays))
+            return {};
+        return delays;
+    }
+
+    bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const override {
+        return Read(FrameFile(dir_, asset, index), width, height, bgra);
+    }
+
+private:
+    // A canonical bitmap of a component's image in its folder, administrators' alone.
+    static bool Read(const std::wstring &path, int *width, int *height, std::vector<uint8_t> *bgra) {
         std::vector<uint8_t> bytes;
         std::wstring why;
         int w = 0, h = 0;

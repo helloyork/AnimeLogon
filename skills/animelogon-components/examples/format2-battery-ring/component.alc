@@ -1,7 +1,7 @@
 <meta format="2" name="Battery ring" author="AnimeLogon"/>
 
-<!-- A ring that fills with the charge, red when low, and the percentage beside it. Nothing is drawn
-     on a machine without a battery. -->
+<!-- A ring that fills with the charge, easing to each new level, red when low, and the percentage
+     beside it. Nothing is drawn on a machine without a battery. -->
 <settings>
   <number id="low" label="Low below" default="20" min="5" max="50" step="5"/>
 </settings>
@@ -11,7 +11,7 @@
     <backdrop opacity="0.3" shape="plate"/>
     {@const low = battery.percent < settings.low}
     <line>
-      <shape kind="ring" width="1" height="1" thickness="0.14" sweep={battery.level * 360}
+      <shape kind="ring" width="1" height="1" thickness="0.14" sweep={tween(battery.level * 360, 0.8)}
              color={low and "#FF6060" or "#7CE38B"} stroke="#FFFFFF" stroke-opacity="0.25"/>
       <text space="0.35" figures="tabular">{battery.percent}%</text>
       {#if battery.state == "charging"}

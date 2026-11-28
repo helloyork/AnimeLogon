@@ -200,6 +200,41 @@ private:
 // An image in its box: whole inside it (as large as fits, its proportions kept, centred), covering
 // it (cut at the sides), or stretched to it; its corners rounded `radius` pixels, or cut to the
 // ellipse inside the box.
+void PaintImage(ID2D1DeviceContext *dc, ID2D1Bitmap1 *bitmap, const D2D1_RECT_F &box, float radius, float opacity, skin::Fit fit,
+                bool ellipse) {
+    const D2D1_SIZE_F size = bitmap->GetSize();
+    const float bw = box.right - box.left, bh = box.bottom - box.top;
+    if (size.width <= 0 || size.height <= 0 || bw <= 0 || bh <= 0 || opacity <= 0.0f) return;
+    float sx = bw / size.width, sy = bh / size.height;
+    if (fit == skin::Fit::Contain) sx = sy = std::min(sx, sy);
+    else if (fit == skin::Fit::Cover) sx = sy = std::max(sx, sy);
+    const float w = size.width * sx, h = size.height * sy;
+    const D2D1_RECT_F at = D2D1::RectF(box.left + (bw - w) / 2, box.top + (bh - h) / 2, box.left + (bw + w) / 2,
+                                       box.top + (bh + h) / 2);
+    // What shows of it: all of it inside the box, cut to the box when it covers it.
+    const D2D1_RECT_F shown = D2D1::RectF(std::max(at.left, box.left), std::max(at.top, box.top),
+                                          std::min(at.right, box.right), std::min(at.bottom, box.bottom));
+    if (radius <= 0.0f && !ellipse && fit != skin::Fit::Cover) {
+        dc->DrawBitmap(bitmap, at, opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        return;
+    }
+    // Cut to a shape: the image as a brush, laid over the shape it fills.
+    ComPtr<ID2D1BitmapBrush1> brush;
+    const D2D1_BITMAP_BRUSH_PROPERTIES1 props = D2D1::BitmapBrushProperties1(
+        D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+    if (FAILED(dc->CreateBitmapBrush(bitmap, &props, nullptr, &brush))) return;
+    brush->SetOpacity(opacity);
+    brush->SetTransform(D2D1::Matrix3x2F::Scale(sx, sy) * D2D1::Matrix3x2F::Translation(at.left, at.top));
+    if (ellipse) {
+        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F((shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2),
+                                      (shown.right - shown.left) / 2, (shown.bottom - shown.top) / 2),
+                        brush.Get());
+        return;
+    }
+    const float r = std::min(radius, std::min(shown.right - shown.left, shown.bottom - shown.top) / 2.0f);
+    dc->FillRoundedRectangle(D2D1::RoundedRect(shown, r, r), brush.Get());
+}
+
 class Sprite : public Boxed {
 public:
     Sprite(ID2D1DeviceContext *dc, ID2D1Factory *factory, ComPtr<ID2D1Bitmap1> bitmap, const skin::Text &t, float px,
@@ -208,39 +243,7 @@ public:
           radius_(t.radius * px), opacity_(t.opacity * t.live.fade), fit_(t.fit), ellipse_(t.ellipse) {}
 
 protected:
-    void Paint(const D2D1_RECT_F &box) override {
-        const D2D1_SIZE_F size = bitmap_->GetSize();
-        const float bw = box.right - box.left, bh = box.bottom - box.top;
-        if (size.width <= 0 || size.height <= 0 || bw <= 0 || bh <= 0 || opacity_ <= 0.0f) return;
-        float sx = bw / size.width, sy = bh / size.height;
-        if (fit_ == skin::Fit::Contain) sx = sy = std::min(sx, sy);
-        else if (fit_ == skin::Fit::Cover) sx = sy = std::max(sx, sy);
-        const float w = size.width * sx, h = size.height * sy;
-        const D2D1_RECT_F at = D2D1::RectF(box.left + (bw - w) / 2, box.top + (bh - h) / 2, box.left + (bw + w) / 2,
-                                           box.top + (bh + h) / 2);
-        // What shows of it: all of it inside the box, cut to the box when it covers it.
-        const D2D1_RECT_F shown = D2D1::RectF(std::max(at.left, box.left), std::max(at.top, box.top),
-                                              std::min(at.right, box.right), std::min(at.bottom, box.bottom));
-        if (radius_ <= 0.0f && !ellipse_ && fit_ != skin::Fit::Cover) {
-            dc_->DrawBitmap(bitmap_.Get(), at, opacity_, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-            return;
-        }
-        // Cut to a shape: the image as a brush, laid over the shape it fills.
-        ComPtr<ID2D1BitmapBrush1> brush;
-        const D2D1_BITMAP_BRUSH_PROPERTIES1 props = D2D1::BitmapBrushProperties1(
-            D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
-        if (FAILED(dc_->CreateBitmapBrush(bitmap_.Get(), &props, nullptr, &brush))) return;
-        brush->SetOpacity(opacity_);
-        brush->SetTransform(D2D1::Matrix3x2F::Scale(sx, sy) * D2D1::Matrix3x2F::Translation(at.left, at.top));
-        if (ellipse_) {
-            dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F((shown.left + shown.right) / 2, (shown.top + shown.bottom) / 2),
-                                           (shown.right - shown.left) / 2, (shown.bottom - shown.top) / 2),
-                             brush.Get());
-            return;
-        }
-        const float r = std::min(radius_, std::min(shown.right - shown.left, shown.bottom - shown.top) / 2.0f);
-        dc_->FillRoundedRectangle(D2D1::RoundedRect(shown, r, r), brush.Get());
-    }
+    void Paint(const D2D1_RECT_F &box) override { PaintImage(dc_, bitmap_.Get(), box, radius_, opacity_, fit_, ellipse_); }
 
 private:
     ID2D1Factory *factory_;
@@ -907,23 +910,55 @@ void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const Re
     Tick();
 }
 
-ComPtr<ID2D1Bitmap1> SkinView::Image(const std::wstring &asset) {
+const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
     const auto found = images_.find(asset);
-    if (found != images_.end()) return found->second;
-    ComPtr<ID2D1Bitmap1> bitmap;
-    int w = 0, h = 0;
-    std::vector<uint8_t> bgra;
+    if (found != images_.end()) return &found->second;
+    Frameset set;
     const alc::Images *source = instance_ ? instance_->images() : skin_.images.get();
-    if (source && dc_ && source->Load(asset, &w, &h, &bgra) && w > 0 && h > 0 &&
-        bgra.size() == (size_t)w * h * 4) {
-        const D2D1_BITMAP_PROPERTIES1 props =
-            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-        if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra.data(), (UINT32)w * 4, &props, &bitmap)))
-            bitmap.Reset();
+    auto make = [&](size_t index) {
+        ComPtr<ID2D1Bitmap1> bitmap;
+        int w = 0, h = 0;
+        std::vector<uint8_t> bgra;
+        if (source && dc_ && source->LoadFrame(asset, index, &w, &h, &bgra) && w > 0 && h > 0 && bgra.size() == (size_t)w * h * 4) {
+            const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra.data(), (UINT32)w * 4, &props, &bitmap)))
+                bitmap.Reset();
+        }
+        return bitmap;
+    };
+    if (ComPtr<ID2D1Bitmap1> first = make(0)) {
+        set.frames.push_back(first);
+        // An animated image plays as many of its frames as there are, all of the first's size.
+        const std::vector<int> delays = source ? source->Delays(asset) : std::vector<int>{};
+        const D2D1_SIZE_U size = first->GetPixelSize();
+        for (size_t i = 1; i < delays.size() && i < alc::kMaxFrames; ++i) {
+            ComPtr<ID2D1Bitmap1> frame = make(i);
+            if (!frame || frame->GetPixelSize().width != size.width || frame->GetPixelSize().height != size.height) break;
+            set.frames.push_back(frame);
+        }
+        if (set.frames.size() > 1) set.delays.assign(delays.begin(), delays.begin() + (ptrdiff_t)set.frames.size());
+        else set.frames.resize(1);
     }
     // Remembered either way: a missing image is not looked for again every minute.
-    images_[asset] = bitmap;
-    return bitmap;
+    return &(images_[asset] = std::move(set));
+}
+
+ComPtr<ID2D1Bitmap1> SkinView::Image(const std::wstring &asset) {
+    const Frameset *set = Frames(asset);
+    return set && !set->frames.empty() ? set->frames.front() : nullptr;
+}
+
+size_t SkinView::FrameAt(const Frameset &set, double now) {
+    if (set.delays.size() < 2) return 0;
+    double total = 0.0;
+    for (int d : set.delays) total += d;
+    double into = std::fmod(std::max(0.0, now) * 1000.0, std::max(1.0, total));
+    for (size_t i = 0; i < set.delays.size(); ++i) {
+        if (into < set.delays[i]) return i;
+        into -= set.delays[i];
+    }
+    return set.delays.size() - 1;
 }
 
 void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format) {
@@ -1237,8 +1272,13 @@ bool SkinView::Moving() const {
 
 bool SkinView::Animating() const {
     for (const Slot &s : slots_)
-        for (const Built &b : s.panels)
+        for (const Built &b : s.panels) {
             if (!b.tickers.empty()) return true;
+            for (const Built::Movie &m : b.movies) {
+                const auto set = images_.find(m.asset);
+                if (set != images_.end() && FrameAt(set->second, Now()) != m.shown) return true;
+            }
+        }
     if (!animated_) return false;
     if (!arrived_.empty()) return true;
     for (const auto &[id, e] : eased_)
@@ -1472,11 +1512,25 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
             ComPtr<IDWriteInlineObject> box;
             float width = 0.0f;
             if (t.image) {
-                const ComPtr<ID2D1Bitmap1> bitmap = Image(t.value);
-                if (!bitmap) continue;
+                const Frameset *set = Frames(t.value);
+                if (!set || set->frames.empty()) continue;
+                const ComPtr<ID2D1Bitmap1> &bitmap = set->frames.front();
                 const D2D1_SIZE_F size = bitmap->GetSize();
                 // As wide as its proportions make it at this height, unless a width is given.
                 width = std::max(1.0f, t.length > 0.0f ? t.length * px : height * size.width / std::max(1.0f, size.height));
+                if (set->frames.size() > 1) {
+                    // Its frames change as it plays: a room it is drawn into each frame, apart from the line.
+                    auto at = std::make_shared<D2D1_POINT_2F>(D2D1::Point2F(-kUnbounded, -kUnbounded));
+                    ComPtr<IDWriteInlineObject> room;
+                    room.Attach(new Room(r.lead, width, height, 0.0f, at, axis + height / 2.0f));
+                    line.layout->SetInlineObject(room.Get(), range);
+                    Line::Room place{index, std::move(at), width};
+                    place.height = height;
+                    place.movie = true;
+                    line.rooms.push_back(std::move(place));
+                    line.spill = std::max(line.spill, SpillOf(TurnOf(t.live, D2D1::RectF(0, 0, width, height), px), D2D1::RectF(0, 0, width, height)));
+                    continue;
+                }
                 box.Attach(new Sprite(dc_.Get(), factory_.Get(), bitmap, t, px, r.lead, width, height, axis));
             } else {
                 width = std::max(1.0f, t.length * px);
@@ -1670,6 +1724,14 @@ bool SkinView::Rooms(Built &built, size_t index, std::vector<Line> &lines, D2D1_
         for (const Line::Room &room : lines[i].rooms) {
             if (room.at->x <= -kUnbounded) continue;  // not drawn
             const skin::Text &t = panel.lines[i].texts[room.text];
+            if (room.movie) {
+                Built::Movie movie;
+                movie.box = D2D1::RectF(room.at->x, room.at->y, room.at->x + room.width, room.at->y + room.height);
+                movie.asset = t.value;
+                movie.text = t;
+                built.movies.push_back(std::move(movie));
+                continue;
+            }
             if (room.ticker) {
                 Built::Ticker ticker;
                 ticker.box = D2D1::RectF(room.at->x, room.at->y, room.at->x + room.width, room.at->y + room.height);
@@ -1691,9 +1753,11 @@ bool SkinView::Rooms(Built &built, size_t index, std::vector<Line> &lines, D2D1_
         }
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if ((!built.spectra.empty() || !built.tickers.empty()) && FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.live))) {
+    if ((!built.spectra.empty() || !built.tickers.empty() || !built.movies.empty()) &&
+        FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.live))) {
         built.spectra.clear();
         built.tickers.clear();
+        built.movies.clear();
         built.live.Reset();
     }
     return true;
@@ -1764,7 +1828,8 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
             if (!line.layout) continue;
             any = true;
             float wide = line.inkRight - line.inkLeft;
-            if (line.rooms.empty() || std::all_of(line.rooms.begin(), line.rooms.end(), [](const Line::Room &r) { return r.ticker; })) {
+            if (line.rooms.empty() ||
+                std::all_of(line.rooms.begin(), line.rooms.end(), [](const Line::Room &r) { return r.ticker || r.movie; })) {
                 if (wide > between && between > 0.0f) shrink = std::min(shrink, between / wide);
                 continue;
             }
@@ -1772,7 +1837,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
             if (over <= 0.0f) continue;
             float lengths = 0.0f;
             for (const Line::Room &r : line.rooms)
-                if (!r.ticker) lengths += r.width;
+                if (!r.ticker && !r.movie) lengths += r.width;
             if (over < lengths) {  // the spectra can give up that much
                 if (!Lay(line, panel, panel.lines[i], words[i], px, (lengths - over) / lengths)) return false;
                 wide = line.inkRight - line.inkLeft;
@@ -2443,6 +2508,15 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
             dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset, t.box.top), t.layout.Get(), t.brush.Get());
             dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset + t.width + gap, t.box.top), t.layout.Get(), t.brush.Get());
             dc_->PopAxisAlignedClip();
+        }
+        for (Built::Movie &m : s.panels[i].movies) {
+            const Frameset *set = Frames(m.asset);
+            if (!set || set->frames.empty()) continue;
+            m.shown = FrameAt(*set, now);
+            const skin::Text &t = m.text;
+            const Turned turned(dc_.Get(), TurnOf(t.live, m.box, b.px));
+            PaintImage(dc_.Get(), set->frames[std::min(m.shown, set->frames.size() - 1)].Get(), m.box, t.radius * b.px,
+                       t.opacity * t.live.fade, t.fit, t.ellipse);
         }
         if (FAILED(dc_->EndDraw())) ALOG(L"skin: could not draw the moving parts of panel %zu", i);
     }

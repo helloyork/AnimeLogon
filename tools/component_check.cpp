@@ -594,9 +594,19 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     for (const auto &[name, bytes] : files) {
         const std::wstring wide = FromUtf8(name);
         if (!alc::IsAssetPath(wide)) continue;
-        image::Picture picture;
-        if (!DecodeAsset(wide, bytes, &picture, &why)) problems->push_back(wide + L" " + why);
-        else ++images;
+        std::vector<image::Picture> frames;
+        std::vector<int> delays;
+        if (!DecodeFrames(wide, bytes, &frames, &delays, &why)) {
+            problems->push_back(wide + L" " + why);
+            continue;
+        }
+        ++images;
+        if (frames.size() > 1) {
+            int total = 0;
+            for (int d : delays) total += d;
+            notes->push_back(Format(L"%s plays %zu frames at %dx%d, %.2f seconds round", wide.c_str(), frames.size(),
+                                    frames[0].width, frames[0].height, total / 1000.0));
+        }
     }
     // Images the markup names outright must be there; a name built from data is checked when drawn.
     std::function<void(const std::vector<alc::Node> &)> scan = [&](const std::vector<alc::Node> &nodes) {
