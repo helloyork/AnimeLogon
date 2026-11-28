@@ -51,7 +51,7 @@ written. The values the user chooses are kept in AnimeLogon's settings, never in
 | `<toggle>` | `on` or `off` | `on`, `off`: the values the bound attributes get |
 | `<number>` | a number from `min` to `max` | `min`, `max` (`min` < `max`), `step` (positive, default 1) |
 | `<color>` | `#RRGGBB` or `#RRGGBBAA` | none |
-| `<font>` | a font family, or empty for the default | none |
+| `<font>` | a font family, or empty for the default; a font file imported in the app is named by its SHA-256 | none |
 | `<date>` | `YYYY-MM-DD` | none |
 | `<colors>` | colour stops | none |
 

@@ -28,6 +28,39 @@ const Setting *Component::FindSetting(std::wstring_view id) const {
     return nullptr;
 }
 
+namespace {
+
+// N in an action's ":N", a whole number from 1 to `most` without a sign or leading zeros; 0 when
+// it is not one.
+int PageNumber(const std::wstring &text, int most) {
+    if (text.empty() || text.size() > 3 || text[0] < L'1' || text[0] > L'9') return 0;
+    int n = 0;
+    for (wchar_t c : text) {
+        if (c < L'0' || c > L'9') return 0;
+        n = n * 10 + (c - L'0');
+    }
+    return n <= most ? n : 0;
+}
+
+}  // namespace
+
+bool IsAction(const std::wstring &action, int pages) {
+    if (action == L"wake" || action == L"component.page.next" || action == L"component.page.previous") return true;
+    const std::wstring set = L"component.page.set:";
+    return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
+}
+
+int PageAfter(const std::wstring &action, int page, int pages) {
+    pages = std::max(1, pages);
+    page = std::clamp(page, 1, pages);
+    if (action == L"component.page.next") return page % pages + 1;
+    if (action == L"component.page.previous") return (page + pages - 2) % pages + 1;
+    const std::wstring set = L"component.page.set:";
+    if (action.compare(0, set.size(), set) == 0)
+        if (const int n = PageNumber(action.substr(set.size()), pages)) return n;
+    return page;
+}
+
 std::vector<const Node *> PanelNodes(const std::vector<Node> &markup) {
     std::vector<const Node *> out;
     std::function<void(const std::vector<Node> &)> walk = [&](const std::vector<Node> &nodes) {
@@ -60,8 +93,8 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 }
 
 const std::vector<std::wstring> &DataRoots() {
-    static const std::vector<std::wstring> roots = {L"time",     L"battery", L"power", L"media",  L"session",
-                                                    L"system",   L"settings", L"store",  L"service"};
+    static const std::vector<std::wstring> roots = {L"time",     L"battery",  L"power", L"media",   L"session",
+                                                    L"system",   L"settings", L"store", L"service", L"component"};
     return roots;
 }
 
@@ -308,7 +341,7 @@ public:
             return Failed(error);
         }
         std::vector<std::wstring> locals;
-        if (!Check(out_->markup, &locals)) return Failed(error);
+        if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         for (const Node *p : PanelNodes(out_->markup)) {
             PanelInfo info;
             if (const Attribute *r = p->Find(L"resize"))
@@ -538,7 +571,7 @@ private:
     bool Meta(const xml::Element &e, size_t at) {
         if (metaSeen_ || seenOther_) return Fail(at, L"<meta> must come first, once");
         metaSeen_ = true;
-        if (!OnlyAttributes(e, {L"format", L"name", L"author"})) return false;
+        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages"})) return false;
         const std::wstring format = Get(e, L"format");
         if (format == L"1") return Fail(at, L"format 1 components are written as component.xml");
         if (format != L"2") return Fail(at, format.empty() ? L"<meta> needs format=\"2\"" : L"format " + format + L" needs a newer AnimeLogon");
@@ -546,6 +579,10 @@ private:
         out_->author = Get(e, L"author");
         if (out_->name.empty() || out_->name.size() > kMaxLabel || HasControl(out_->name)) return Fail(at, L"<meta> needs a name of at most 80 characters");
         if (out_->author.size() > kMaxLabel || HasControl(out_->author)) return Fail(at, L"the author is too long");
+        if (e.Find(L"pages")) {
+            out_->pages = PageNumber(Get(e, L"pages"), 20);
+            if (!out_->pages) return Fail(at, L"pages is a whole number from 1 to 20");
+        }
         return true;
     }
 
@@ -1095,6 +1132,7 @@ private:
                     return Fail(at, L"resize=\"free\" is for a panel with layout=\"free\"");
             }
         }
+        if (node.name == L"button" && !CheckButton(node, at)) return false;
         if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate") && !closed)
             return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
@@ -1104,6 +1142,64 @@ private:
             if (node.name == L"text") TrimEnds(&node.children);
         }
         out->push_back(std::move(node));
+        return true;
+    }
+
+    // A <button>'s own attributes: what pressing it, holding it and the wheel over it do, as words
+    // AnimeLogon carries out (IsAction); and in a free panel where it goes, as a line would.
+    bool CheckButton(const Node &node, size_t at) {
+        static const wchar_t *const kActions[] = {L"action", L"longpress", L"wheel-up", L"wheel-down"};
+        static const wchar_t *const kPlaces[] = {L"x", L"y", L"origin", L"rotate", L"scale", L"dx", L"dy"};
+        bool acts = false;
+        for (const Attribute &a : node.attributes) {
+            if (OneOf(a.name, kActions)) {
+                if (a.kind != Attribute::Kind::Literal) return Fail(at, L"a button's " + a.name + L" is an action, written as words");
+                if (!IsAction(a.literal, out_->pages)) return Fail(at, L"\"" + a.literal + L"\" is not an action AnimeLogon carries out");
+                acts = true;
+            } else if (OneOf(a.name, kPlaces)) {
+                if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(L"line", a.name, a.literal))
+                    return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <button>");
+            } else {
+                return Fail(at, L"<button> has no attribute " + a.name);
+            }
+        }
+        // A handler of a script or the backend (on:press and the like) is something to do too.
+        acts = acts || std::any_of(node.directives.begin(), node.directives.end(),
+                                   [](const Directive &d) { return d.kind == Directive::Kind::On; });
+        if (!acts) return Fail(at, L"a <button> needs an action, longpress, wheel-up or wheel-down");
+        return true;
+    }
+
+    // hover: and pressed: change attributes of a <button> and of what it holds while it is
+    // hovered or pressed: on the button, its elements' opacity and how they are turned and moved;
+    // on an element in it, anything of that element that can ease (skin::Animatable).
+    bool CheckStates(const std::vector<Node> &nodes, bool inButton) {
+        static const wchar_t *const kButtonStates[] = {L"opacity", L"scale", L"rotate", L"dx", L"dy"};
+        for (const Node &node : nodes) {
+            if (node.kind == Node::Kind::Element) {
+                const bool button = node.name == L"button";
+                for (const Directive &d : node.directives) {
+                    if (d.kind != Directive::Kind::Hover && d.kind != Directive::Kind::Pressed) continue;
+                    const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
+                    const std::wstring prefix = d.kind == Directive::Kind::Hover ? L"hover:" : L"pressed:";
+                    if (!button && !inButton) return Fail(at, prefix + L" works on a <button> and what it holds");
+                    const std::wstring &name = d.value.name;
+                    if (button ? !OneOf(name, kButtonStates) : !skin::Animatable(node.name, name))
+                        return Fail(at, prefix + name + L" is not an attribute that can change on <" + node.name + L">");
+                    if (!d.hasValue || d.value.kind == Attribute::Kind::Template)
+                        return Fail(at, prefix + name + L" needs a value or {an expression}");
+                    if (d.value.kind == Attribute::Kind::Literal &&
+                        !skin::IsAttributeValue(button ? L"line" : node.name, name, d.value.literal))
+                        return Fail(at, L"\"" + d.value.literal + L"\" is not a value for " + name + L" on <" + node.name + L">");
+                }
+                if (!CheckStates(node.children, inButton || button)) return false;
+            } else if (!CheckStates(node.children, inButton)) {
+                return false;
+            }
+            for (const auto &b : node.branches)
+                if (!CheckStates(b, inButton)) return false;
+            if (!CheckStates(node.otherwise, inButton)) return false;
+        }
         return true;
     }
 

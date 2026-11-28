@@ -10,6 +10,7 @@ add_executable(import_cli import_cli.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/remux.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/store.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
@@ -64,6 +65,7 @@ add_test(NAME scene_reference COMMAND scene_check --check-reference ${scene_skil
 add_executable(theme_fixture theme_fixture.cpp)
 add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp

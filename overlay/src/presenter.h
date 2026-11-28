@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -19,6 +20,7 @@
 #include "gpublur.h"
 #include "plan.h"
 #include "player.h"
+#include "press.h"
 
 class ComponentLayer;
 
@@ -67,6 +69,9 @@ public:
     void SetComponentOpacity(float opacity) { componentOpacity_ = opacity; }
     // Draws the components on the target covering `monitor` alone. False if none covers it.
     bool MoveComponentsTo(const RECT &monitor);
+    // The component button under `at`, in desktop pixels, on a target that shows its components
+    // while they are not faded out; `display` is that target's display. None elsewhere.
+    std::optional<press::Hit> PressableAt(POINT at, RECT *display) const;
 
     // How far the windows' content has gone on its way out when woken: grown by `scale` about the
     // middle of each target's canvas, and moved up by `rise` of the canvas's height (-1 is the

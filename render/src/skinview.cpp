@@ -2,7 +2,7 @@
 
 #include <d2d1_1helper.h>
 #include <d2d1effects.h>
-#include <dwrite_1.h>
+#include <dwrite_3.h>
 
 #include <algorithm>
 #include <atomic>
@@ -11,6 +11,7 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/files.h"
 #include "animelogon/log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -734,6 +735,7 @@ bool SkinView::Init(ID2D1Device *device) {
     if (SUCCEEDED(hr))
         hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                  reinterpret_cast<IUnknown **>(write_.GetAddressOf()));
+    if (SUCCEEDED(hr)) hr = write_->GetSystemFontCollection(&system_);
     for (size_t i = 0; i < 2 * kShadows && SUCCEEDED(hr); ++i) {  // for the text, then for the spectra
         ComPtr<ID2D1Effect> shadow;
         hr = dc_->CreateEffect(CLSID_D2D1Shadow, &shadow);
@@ -760,6 +762,8 @@ void SkinView::Release() {
     shadows_.clear();
     round_.Reset();
     factory_.Reset();
+    files_.clear();
+    system_.Reset();
     write_.Reset();
     dc_.Reset();
     words_.clear();
@@ -981,6 +985,14 @@ void SkinView::SetSession(bool locked, const std::wstring &user) {
     ++sessionVersion_;
 }
 
+void SkinView::SetPointer(int page, const std::wstring &hovered, const std::wstring &pressed) {
+    if (page == page_ && hovered == hovered_ && pressed == pressed_) return;
+    page_ = page;
+    hovered_ = hovered;
+    pressed_ = pressed;
+    ++sessionVersion_;
+}
+
 void SkinView::Carry(skin::Resolved *next, double now) {
     std::set<std::wstring> before, leaving, after;
     EachLive(skin_, [&](const skin::Live &l) {
@@ -1056,6 +1068,9 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.format = format_;
     moment.locked = locked_;
     moment.user = user_;
+    moment.page = page_;
+    moment.hovered = hovered_;
+    moment.pressed = pressed_;
     skin::Resolved drawn = instance_->Render(moment);
     if (!first) Carry(&drawn, Now());
     if (drawn == skin_) return false;
@@ -1361,12 +1376,55 @@ std::vector<std::vector<std::vector<std::wstring>>> SkinView::WordsOf(const skin
     return words;
 }
 
-std::wstring SkinView::Family(const std::wstring &wanted) const {
-    if (!wanted.empty() && HasFamily(write_.Get(), wanted)) return wanted;
+SkinView::Font SkinView::FileFont(const std::wstring &id) const {
+    files::File file;
+    std::wstring why;
+    Font font;
+    ComPtr<IDWriteFactory5> write;
+    ComPtr<IDWriteFontFile> reference;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    ComPtr<IDWriteFontSet> set;
+    ComPtr<IDWriteFontCollection1> collection;
+    ComPtr<IDWriteFontFamily1> first;
+    ComPtr<IDWriteLocalizedStrings> names;
+    UINT32 index = 0, length = 0;
+    BOOL exists = FALSE;
+    if (!files::LoadFont(id, &file, &why)) {
+        ALOG(L"skin: %s -- the default font instead", why.c_str());
+        return font;
+    }
+    // Grouped into families by weight, width and slope, as a text format looks them up.
+    if (FAILED(write_.As(&write)) || FAILED(write->CreateFontFileReference(file.path.c_str(), nullptr, &reference)) ||
+        FAILED(write->CreateFontSetBuilder(&builder)) || FAILED(builder->AddFontFile(reference.Get())) ||
+        FAILED(builder->CreateFontSet(&set)) || FAILED(write->CreateFontCollectionFromFontSet(set.Get(), &collection)) ||
+        collection->GetFontFamilyCount() == 0 || FAILED(collection->GetFontFamily(0, &first)) ||
+        FAILED(first->GetFamilyNames(&names))) {
+        ALOG(L"skin: font file %s (%s) cannot be read -- the default font instead", id.c_str(), file.name.c_str());
+        return font;
+    }
+    if (FAILED(names->FindLocaleName(L"en-us", &index, &exists)) || !exists) index = 0;
+    if (FAILED(names->GetStringLength(index, &length))) return font;
+    std::wstring family(length + 1, L'\0');
+    if (FAILED(names->GetString(index, family.data(), length + 1))) return font;
+    family.resize(length);
+    font.family = family;
+    font.collection = collection;
+    return font;
+}
+
+SkinView::Font SkinView::FontOf(const std::wstring &wanted) const {
+    if (files::IsFileId(wanted)) {
+        auto found = files_.find(wanted);
+        if (found == files_.end()) found = files_.emplace(wanted, FileFont(wanted)).first;
+        if (!found->second.family.empty()) return found->second;
+    }
+    std::wstring family;
+    if (!wanted.empty() && HasFamily(write_.Get(), wanted)) family = wanted;
     // The icon fonts of Windows 11 and Windows 10 put the same icons at the same code points.
-    if (wanted == L"Segoe Fluent Icons" && HasFamily(write_.Get(), L"Segoe MDL2 Assets")) return L"Segoe MDL2 Assets";
-    if (wanted == L"Segoe MDL2 Assets" && HasFamily(write_.Get(), L"Segoe Fluent Icons")) return L"Segoe Fluent Icons";
-    return HasFamily(write_.Get(), L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
+    else if (wanted == L"Segoe Fluent Icons" && HasFamily(write_.Get(), L"Segoe MDL2 Assets")) family = L"Segoe MDL2 Assets";
+    else if (wanted == L"Segoe MDL2 Assets" && HasFamily(write_.Get(), L"Segoe Fluent Icons")) family = L"Segoe Fluent Icons";
+    else family = HasFamily(write_.Get(), L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
+    return {family, system_};
 }
 
 void SkinView::Figures(IDWriteTextLayout *layout, const skin::Text &text, DWRITE_TEXT_RANGE range) const {
@@ -1380,7 +1438,8 @@ void SkinView::Figures(IDWriteTextLayout *layout, const skin::Text &text, DWRITE
 ComPtr<IDWriteTextLayout> SkinView::Alone(const skin::Text &t, const std::wstring &words, float px) const {
     ComPtr<IDWriteTextFormat> format;
     ComPtr<IDWriteTextLayout> layout;
-    if (FAILED(write_->CreateTextFormat(Family(t.font).c_str(), nullptr, (DWRITE_FONT_WEIGHT)t.weight,
+    const Font font = FontOf(t.font);
+    if (FAILED(write_->CreateTextFormat(font.family.c_str(), font.collection.Get(), (DWRITE_FONT_WEIGHT)t.weight,
                                         t.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
                                         DWRITE_FONT_STRETCH_NORMAL, px * t.size, format_.locale.c_str(), &format)) ||
         FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) ||
@@ -1476,7 +1535,8 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
     const skin::Text &first = firstText != runs.end() ? *firstText->text : *runs.front().text;
     const std::wstring &locale = format_.locale;
     ComPtr<IDWriteTextFormat> format;
-    if (FAILED(write_->CreateTextFormat(Family(first.font).c_str(), nullptr, (DWRITE_FONT_WEIGHT)first.weight,
+    const Font firstFont = FontOf(first.font);
+    if (FAILED(write_->CreateTextFormat(firstFont.family.c_str(), firstFont.collection.Get(), (DWRITE_FONT_WEIGHT)first.weight,
                                         first.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
                                         DWRITE_FONT_STRETCH_NORMAL, px * first.size, locale.c_str(), &format)) ||
         FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) ||
@@ -1648,7 +1708,10 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
             line.spill = std::max(line.spill, SpillOf(TurnOf(t.live, box, px), box) + t.glow * px * 1.5f + t.outline * px);
             continue;
         }
-        line.layout->SetFontFamilyName(Family(t.font).c_str(), range);
+        // Each text's own collection with its family: a file's family is found in no other.
+        const Font font = FontOf(t.font);
+        line.layout->SetFontCollection(font.collection.Get(), range);
+        line.layout->SetFontFamilyName(font.family.c_str(), range);
         line.layout->SetFontWeight((DWRITE_FONT_WEIGHT)t.weight, range);
         line.layout->SetFontStyle(t.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, range);
         line.layout->SetFontSize(px * t.size, range);
@@ -1940,29 +2003,33 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     whole.holdY[1] = built.at.y + originY + (top + lastBaseline) / 2.0f;
     whole.holdY[2] = built.at.y + originY + lastBaseline;
     built.bounds.push_back(whole);
+    std::map<int, D2D1_RECT_F> pressable;
     for (size_t i = 0; i < lines.size(); ++i) {
         const Line &l = lines[i];
         if (!l.layout) continue;
         for (const Line::Run &r : l.runs) {
+            const skin::Text &item = panel.lines[i].texts[r.text];
             const auto place = std::find_if(built.spectra.begin(), built.spectra.end(), [&](const Built::Spectrum &s) {
                 return s.line == i && s.text == r.text;
             });
+            D2D1_RECT_F box{};
             if (place != built.spectra.end()) {  // its room, rather than the line's height
-                built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + panel.lines[i].texts[r.text].name,
-                                        D2D1::RectF(built.at.x + place->box.left, built.at.y + place->box.top,
-                                                    built.at.x + place->box.right, built.at.y + place->box.bottom)});
-                continue;
+                box = D2D1::RectF(built.at.x + place->box.left, built.at.y + place->box.top, built.at.x + place->box.right,
+                                  built.at.y + place->box.bottom);
+            } else {
+                DWRITE_HIT_TEST_METRICS hit{};
+                UINT32 count = 0;
+                if (FAILED(l.layout->HitTestTextRange(r.range.startPosition, r.range.length, 0.0f, 0.0f, &hit, 1, &count)) ||
+                    !count)
+                    continue;
+                const float x = built.at.x + origins[i].x + hit.left, y = built.at.y + origins[i].y + hit.top;
+                box = D2D1::RectF(x, y, x + hit.width, y + hit.height);
             }
-            DWRITE_HIT_TEST_METRICS hit{};
-            UINT32 count = 0;
-            if (FAILED(l.layout->HitTestTextRange(r.range.startPosition, r.range.length, 0.0f, 0.0f, &hit, 1, &count)) ||
-                !count)
-                continue;
-            const float x = built.at.x + origins[i].x + hit.left, y = built.at.y + origins[i].y + hit.top;
-            built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + panel.lines[i].texts[r.text].name,
-                                    D2D1::RectF(x, y, x + hit.width, y + hit.height)});
+            built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + item.name, box});
+            if (item.button >= 0 && item.live.leaving < 0.0) Press(&pressable, item.button, box);
         }
     }
+    Pressable(built, pressable);
     Backdrop(built, panel, built.at.x + refX - before, built.at.y + originY + top, built.at.x + refX + after,
              built.at.y + originY + bottom, px);
     return true;
@@ -2061,16 +2128,40 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
         whole.holdY[c] = c == 0 ? whole.rect.top : c == 1 ? (whole.rect.top + whole.rect.bottom) / 2.0f : whole.rect.bottom;
     }
     built.bounds.push_back(whole);
+    std::map<int, D2D1_RECT_F> pressable;
     for (size_t i = 0; i < lines.size(); ++i) {
         if (!placed[i]) continue;
         const skin::Line &source = panel.lines[i];
         const std::wstring name = source.wraps && !source.texts.empty() ? source.texts.front().name : L"";
-        built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + (name.empty() ? L"" : L"." + name),
-                                D2D1::RectF(built.at.x + ox + boxes[i].left, built.at.y + oy + boxes[i].top,
-                                            built.at.x + ox + boxes[i].right, built.at.y + oy + boxes[i].bottom)});
+        const D2D1_RECT_F box = D2D1::RectF(built.at.x + ox + boxes[i].left, built.at.y + oy + boxes[i].top,
+                                            built.at.x + ox + boxes[i].right, built.at.y + oy + boxes[i].bottom);
+        built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + (name.empty() ? L"" : L"." + name), box});
+        // A button written straight in the panel is the line; one written in a line of the panel
+        // is taken as the whole line, whose own parts are not measured apart here.
+        int button = source.live.leaving < 0.0 ? source.button : -1;
+        if (button < 0 && source.live.leaving < 0.0 && !source.texts.empty() && source.texts.front().button >= 0 &&
+            std::all_of(source.texts.begin(), source.texts.end(), [&](const skin::Text &t) { return t.button == source.texts.front().button; }))
+            button = source.texts.front().button;
+        if (button >= 0) Press(&pressable, button, box);
     }
+    Pressable(built, pressable);
     Backdrop(built, panel, built.at.x + ox + left, built.at.y + oy + upper, built.at.x + ox + right, built.at.y + oy + lower, px);
     return true;
+}
+
+void SkinView::Press(std::map<int, D2D1_RECT_F> *pressable, int button, const D2D1_RECT_F &box) {
+    const auto it = pressable->find(button);
+    if (it == pressable->end()) {
+        pressable->emplace(button, box);
+        return;
+    }
+    D2D1_RECT_F &r = it->second;
+    r = D2D1::RectF(std::min(r.left, box.left), std::min(r.top, box.top), std::max(r.right, box.right), std::max(r.bottom, box.bottom));
+}
+
+void SkinView::Pressable(Built &built, const std::map<int, D2D1_RECT_F> &pressable) const {
+    for (const auto &[button, rect] : pressable)
+        if (button >= 0 && (size_t)button < drawn_.buttons.size()) built.regions.push_back({drawn_.buttons[button], rect});
 }
 
 bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
@@ -2253,6 +2344,13 @@ std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
         for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.bounds.begin(), b.bounds.end());
+    return out;
+}
+
+std::vector<SkinView::Region> SkinView::Regions(size_t slot) const {
+    std::vector<Region> out;
+    if (slot < slots_.size())
+        for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.regions.begin(), b.regions.end());
     return out;
 }
 

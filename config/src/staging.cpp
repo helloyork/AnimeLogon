@@ -23,6 +23,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "fonts.h"
 #include "transcode.h"
 #include "sceneimport.h"
 
@@ -592,6 +593,36 @@ Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeco
         return Error(animelogon::i18n::Tr("error.temp_file"));
     if (id) *id = Sha256Of(wav.data(), wav.size());
     if (seconds) *seconds = f.seconds;
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
+Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *id, std::wstring *family) {
+    std::wstring name = FileName(source);
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"font";
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &data) &&
+        (((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow) > files::kMaxFontBytes)
+        return Error(animelogon::i18n::Tr("font.error.large", {{L"name", name}, {L"mb", Format(L"%llu", files::kMaxFontBytes >> 20)}}));
+    std::vector<uint8_t> bytes;
+    files::File f;
+    f.kind = files::Kind::Font;
+    f.name = name;
+    if (secure::ReadFileBytes(source, &bytes, (size_t)files::kMaxFontBytes)) {
+        f.format = files::FontFormat(bytes.data(), bytes.size());
+        if (!f.format.empty()) f.family = fonts::FamilyOf(bytes.data(), bytes.size());
+    }
+    if (f.family.empty()) return Error(animelogon::i18n::Tr("font.error.read", {{L"name", name}}));
+    const std::string info = files::Serialize(f);
+    if (!WriteNew(dir + L"\\font.bin", bytes.data(), bytes.size()) || !WriteNew(dir + L"\\file.ini", info))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = Sha256Of(bytes.data(), bytes.size());
+    if (family) *family = f.family;
     Result r;
     r.ok = true;
     r.name = name;

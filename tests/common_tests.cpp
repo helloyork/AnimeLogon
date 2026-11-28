@@ -54,10 +54,12 @@ TEST(SettingsRoundTrip) {
     s.audio.music.enabled = false;
     s.audio.music.volume = 30;
     s.audio.musicYields = false;
+    s.componentInput = false;
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
     CHECK(t.monitorMode == MonitorMode::PerMonitor);
+    CHECK(!t.componentInput && Settings{}.componentInput);
     CHECK(t.theme == s.theme);
     CHECK(t.screens.size() == 1 && t.screens.at(L"00000000000000aa") == L"fedcba9876543210");
     CHECK(t.audio.enabled && t.audio.device == s.audio.device && t.audio.volume == 55);

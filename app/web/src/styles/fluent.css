@@ -57,6 +57,13 @@
   line-height: 20px;
   overflow-wrap: anywhere;  /* a long name without spaces wraps inside the list rather than past it */
 }
+/* A list's action (importing a font file) comes first, its icon always shown where the chosen entry's
+   check is, with a line under it (::before, as Fluent draws the keyboard focus with ::after); an
+   entry's hint follows its name, dimmed. */
+.listbox .fui-Option.action { color: var(--accent); margin-bottom: 5px; }
+.listbox .fui-Option.action::before { content: ''; position: absolute; left: -4px; right: -4px; bottom: -3px; border-bottom: 1px solid var(--border); }
+.listbox .fui-Option.action .fui-Option__checkIcon { visibility: visible; color: var(--accent); }
+.listbox .fui-Option .hint { margin-left: 8px; color: var(--text-3); font-family: var(--font); font-size: 12px; }
 
 /* --- menus --- */
 .menu.fui-MenuPopover {

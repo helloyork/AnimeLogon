@@ -1,7 +1,7 @@
 // The page's own controls, drawn by styles/controls.css on the scale in styles/tokens.css. What
 // needs a layer over the page (menus, lists of options, tooltips, dialogs) is Fluent's, restyled
 // in styles/fluent.css; everything else is here.
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { t } from '../i18n';
 import { Combobox as FluentCombobox, Dropdown, Option, Tooltip } from '@fluentui/react-components';
 import { ArrowCounterclockwise16Regular, ChevronDown12Regular } from '@fluentui/react-icons';
@@ -239,6 +239,7 @@ export function Segmented({ label, options, value, onChange, id }: { label: stri
 export interface Choice {
   value: string;
   label: string;
+  hint?: string;  // a dimmed word after the label, in a SearchSelect's list (a font from a file)
 }
 
 export function Select({ id, label, options, value, onChange, size = 'md', disabled, className }: {
@@ -267,8 +268,10 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
 
 // A list one can also type into to find an entry (the fonts). What is typed only searches: emptying
 // the field, or typing what no entry starts with, leaves the choice as it was, and closing the list
-// without picking shows the chosen entry again.
-export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder }: {
+// without picking shows the chosen entry again. An action, when given, is the list's first entry
+// whatever is typed (importing a font file): picking it runs it and leaves the choice as it was.
+const ACTION = ' action';  // no entry's value starts with a space: font names are trimmed
+export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder, action }: {
   id?: string;
   label?: string;
   options: Choice[];
@@ -277,6 +280,7 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
   size?: 'md' | 'sm';
   render?: (o: Choice) => CSSProperties;
   placeholder?: string;
+  action?: { label: string; icon?: ReactElement; run: () => void };
 }) {
   const current = options.find(o => o.value === value)?.label ?? value;
   const [query, setQuery] = useState<string | null>(null);
@@ -288,7 +292,8 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
   const pick = (optionValue: string | undefined) => {
     if (optionValue == null) return;
     setQuery(null);
-    if (optionValue !== value) onChange(optionValue);
+    if (optionValue === ACTION) action?.run();
+    else if (optionValue !== value) onChange(optionValue);
   };
   return (
     <FluentCombobox id={id} aria-label={label} className={cx('select', size === 'sm' && 'sm')} size={size === 'sm' ? 'small' : 'medium'}
@@ -296,7 +301,17 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
       value={query ?? current} selectedOptions={[value]} placeholder={placeholder}
       onChange={e => setQuery(e.target.value)} onOpenChange={(_, d) => !d.open && setQuery(null)}
       onOptionSelect={(_, d) => pick(d.optionValue)}>
-      {shown.map(o => <Option key={o.value || '-'} value={o.value} text={o.label} style={render?.(o)}>{o.label}</Option>)}
+      {action && (
+        <Option key={ACTION} value={ACTION} text={action.label} className="action" checkIcon={action.icon}>
+          {action.label}
+        </Option>
+      )}
+      {shown.map(o => (
+        <Option key={o.value || '-'} value={o.value} text={o.label} style={render?.(o)}>
+          {o.label}
+          {o.hint && <span className="hint">{o.hint}</span>}
+        </Option>
+      ))}
     </FluentCombobox>
   );
 }

@@ -42,7 +42,8 @@ shape, freely placed or turned parts, or anything that moves.
 </panel>
 ```
 
-`<meta format="2" name="..."/>` comes first. Then, in any order, the sections below, then the
+`<meta format="2" name="..."/>` comes first; it may also say `author` and `pages`
+([Buttons](#buttons)). Then, in any order, the sections below, then the
 markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 
 | Section | What it is |
@@ -62,7 +63,7 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | `<choice>` | the chosen `<option value>` | `<option value="..." label="..."/>` children |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
 | `<text>` | a string, at most `max` characters (1 to 128) | `max` |
-| `<font>` | a font family name, `""` for the default | |
+| `<font>` | a font family name, `""` for the default; a font file imported in the app is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id}` | `default` is required: `"31.23,121.47"` |
 
 Every setting has `id` (a lowercase letter, then lowercase letters, digits and `_`, at most 32),
@@ -87,7 +88,7 @@ elements. Words go only inside `<text>`.
 | `<shadow/>` | | as format 1's |
 | `<backdrop/>` | | as format 1's, and `blur` |
 | `<animate/>` | | `attribute`, `values` or `from` and `to`, `duration`, `delay`, `repeat`, `direction`, `easing`: see [Motion](#motion) |
-| `<button>` | inline elements | drawn as its contents for now; pressing comes later |
+| `<button>` | inline elements | `action`, `longpress`, `wheel-up`, `wheel-down`; in a free panel the [placing](#turning-and-placing) attributes: see [Buttons](#buttons) |
 
 Inline elements (`<text>`, `<bar>`, `<spectrum>`, `<image>`, `<shape>`) and lines also take the
 placing attributes `rotate`, `scale`, `dx`, `dy`, `origin`, `x` and `y`.
@@ -187,6 +188,54 @@ right edge however wide the person makes it.
 <panel anchor="bottom" size="4" layout="free" width="8" height="1" resize="free">
   <backdrop shape="plate" opacity="0.3" padding-x="0" padding-y="0"/>
   <shape x={panel.width / 2} y={panel.height / 2} width={panel.width - 0.4} height="0.12" radius="0.06"/>
+</panel>
+```
+
+## Buttons
+
+A `<button>` makes what it holds something to press on the lock screen. It sits where inline
+elements do, in a line or straight in a panel, and holds inline elements; in a free panel it is a
+line of its own, placed by its own `x` and `y`. Where what it holds is drawn is where it can be
+pressed.
+
+| Attribute | Done when |
+|---|---|
+| `action` | the button is pressed: pressed with the left mouse button, a pen or a finger, and let go over it |
+| `longpress` | it is held down for 0.6 seconds; letting go then does nothing more |
+| `wheel-up`, `wheel-down` | the mouse wheel turns over it |
+
+A button needs at least one of them. Each names an action, as words:
+
+| Action | What it does |
+|---|---|
+| `wake` | wakes the lock screen, as a key would |
+| `component.page.next`, `component.page.previous` | turns this placement's page on, or back, going round |
+| `component.page.set:N` | turns to page N |
+
+The pages are this placement's own and start at 1 each time the screen comes up: `<meta pages="3">`
+says how many there are (1 to 20, 1 when not written), and the markup reads `component.page` and
+`component.pages` to show each.
+
+A press anywhere else wakes the lock screen, as it always has; the right and middle buttons always
+do. A pen or finger that swipes up from near the bottom edge wakes it even when it starts on a
+button, and with the screen dark the first press only lights it. A component that fills the
+screen with buttons should have one that wakes it. The AnimeLogon app can switch pressing off
+altogether, and then every press wakes the screen.
+
+`hover:` and `pressed:` change attributes while the button is hovered by the mouse or held down,
+easing there and back. Written on the button they change `opacity`, `scale`, `rotate`, `dx` or `dy`
+of everything it holds; written on an element in it, anything of that element that can ease.
+
+```svelte
+<meta format="2" name="Two pages" pages="2"/>
+
+<panel anchor="top-right" size="4">
+  <line>
+    <button action="component.page.next" hover:opacity="1" pressed:scale="0.92">
+      <text opacity="0.8">{component.page == 1 and time.text or time.dayname}</text>
+      <text font="Segoe Fluent Icons" size="0.5" space="0.3" opacity="0.6" hover:opacity="1">&#xE76C;</text>
+    </button>
+  </line>
 </panel>
 ```
 
@@ -291,6 +340,7 @@ evaluation may do.
 | `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words |
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
 | `settings` | this placement's settings |
+| `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store`, `system`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 

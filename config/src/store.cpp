@@ -24,6 +24,7 @@
 #include "animelogon/package.h"
 
 #include "commit.h"
+#include "fonts.h"
 #include "mp4copy.h"
 
 using namespace animelogon;
@@ -478,17 +479,19 @@ bool ReadStagedSound(const std::wstring &dir, StagedSound *s, std::wstring *why)
     if (!secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
         !files::Parse(std::string_view((const char *)info.data(), info.size()), &s->info, &reason))
         return Fail(why, L"file.ini: " + reason);
+    if (s->info.kind != files::Kind::Audio) return Fail(why, L"file.ini does not describe a sound");
     s->info.id = id;
     s->info.seconds = (double)(size - kWavHeaderBytes) / (48000.0 * 4);
     return true;
 }
 
-// Whether the library has file `id`: its sound and its .ini, administrators-only.
-bool HasFile(const Target &t, const std::wstring &id) {
+// Whether the library has file `id` at `payload` (files::SoundPath or FontPath) with its .ini,
+// administrators-only.
+bool HasFile(const Target &t, const std::wstring &id, const std::wstring &payload) {
     std::wstring reason;
-    return files::IsFileId(id) && t.Trusted(In(t, files::SoundPath(id)), &reason) &&
-           t.Trusted(In(t, files::InfoPath(id)), &reason);
+    return files::IsFileId(id) && t.Trusted(In(t, payload), &reason) && t.Trusted(In(t, files::InfoPath(id)), &reason);
 }
+bool HasFile(const Target &t, const std::wstring &id) { return HasFile(t, id, files::SoundPath(id)); }
 
 // Keeps a staged sound in files\ unless the library has it already; `wrote` says whether it was
 // written here, so that a command that fails later can take it out again.
@@ -520,6 +523,64 @@ bool KeepSound(const Target &t, StagedSound &s, bool *wrote, std::wstring *why) 
 void RemoveFile(const Target &t, const std::wstring &id) {
     t.RemoveTree(In(t, files::SoundPath(id)));
     t.RemoveTree(In(t, files::InfoPath(id)));
+}
+
+// A staged font file: font.bin, a TrueType, OpenType or collection file of at most
+// files::kMaxFontBytes that DirectWrite reads a family from, and file.ini, of which only the name is
+// taken. Its id, format and family are worked out here from the bytes read once into memory, which
+// are the bytes kept.
+struct StagedFont {
+    std::vector<uint8_t> bytes;
+    files::File info;
+};
+
+bool ReadStagedFont(const std::wstring &dir, StagedFont *s, std::wstring *why) {
+    if (!HoldsExactly(dir, {L"font.bin", L"file.ini"}, {}, why)) return false;
+    Handle font = OpenSource(dir + L"\\font.bin", why);
+    if (!font) return false;
+    if (SizeOf(font.get()) > files::kMaxFontBytes || !secure::ReadHandleBytes(font.get(), &s->bytes, (size_t)files::kMaxFontBytes))
+        return Fail(why, L"font.bin is larger than the library keeps, or cannot be read");
+    const std::wstring format = files::FontFormat(s->bytes.data(), s->bytes.size());
+    if (format.empty()) return Fail(why, L"font.bin is not a TrueType, OpenType or collection file");
+    const std::wstring family = fonts::FamilyOf(s->bytes.data(), s->bytes.size());
+    if (family.empty()) return Fail(why, L"font.bin holds no font family DirectWrite reads");
+    Handle infoFile = OpenSource(dir + L"\\file.ini", why);
+    if (!infoFile) return false;
+    std::vector<uint8_t> info;
+    std::wstring reason;
+    if (!secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
+        !files::Parse(std::string_view((const char *)info.data(), info.size()), &s->info, &reason))
+        return Fail(why, L"file.ini: " + reason);
+    if (s->info.kind != files::Kind::Font) return Fail(why, L"file.ini does not describe a font");
+    s->info.id = Sha256Of(s->bytes.data(), s->bytes.size());
+    s->info.format = format;
+    s->info.family = family;
+    return true;
+}
+
+// Keeps a staged font in files\ unless the library has it already.
+bool KeepFont(const Target &t, const StagedFont &s, std::wstring *why) {
+    const std::wstring &id = s.info.id;
+    const std::wstring font = In(t, files::FontPath(id, s.info.format)), ini = In(t, files::InfoPath(id));
+    if (HasFile(t, id, files::FontPath(id, s.info.format))) {
+        ALOG(L"file: %s is in the library already", id.c_str());
+        return true;
+    }
+    DWORD e = t.MakeDirectory(In(t, files::Dir()));
+    t.RemoveTree(font);
+    t.RemoveTree(ini);
+    // The font first, then what is shown of it: until both are there nothing names it.
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(font, s.bytes.data(), s.bytes.size());
+    const std::string text = files::Serialize(s.info);
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(ini, text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(font);
+        t.RemoveTree(ini);
+        return Fail(why, Format(L"writing %s failed (%lu)", id.c_str(), e));
+    }
+    ALOG(L"file: %s (font family %s, %zu bytes) is in the library as %s", s.info.name.c_str(), s.info.family.c_str(),
+         s.bytes.size(), id.c_str());
+    return true;
 }
 
 // --- what is installed ------------------------------------------------------------------------
@@ -756,9 +817,17 @@ DWORD Target::Move(const std::wstring &from, const std::wstring &to) const {
     return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) ? ERROR_SUCCESS : GetLastError();
 }
 
+// A component's value names a library file by its id: a font file, for a font (files.h). Any value
+// shaped like an id counts, so that a file is never taken away from under a setting.
+void FilesNamedBy(const skin::Values &values, std::set<std::wstring> *named) {
+    for (const auto &[key, value] : values)
+        if (files::IsFileId(value)) named->insert(value);
+}
+
 std::set<std::wstring> FilesNamedBy(const Settings &settings) {
     std::set<std::wstring> named;
     for (const auto &[theme, o] : settings.themeOverrides) {
+        for (const auto &[instance, i] : o.instances) FilesNamedBy(i.values, &named);
         if (o.greetingSounds)
             for (const std::wstring &ref : *o.greetingSounds)
                 if (files::IsFileId(ref)) named.insert(ref);
@@ -778,6 +847,7 @@ bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named) {
             return false;
         }
         if (files::IsFileId(th.music)) named->insert(th.music);
+        for (const theme::Instance &i : th.components) FilesNamedBy(i.sets, named);
     }
     return true;
 }
@@ -819,9 +889,17 @@ void RemoveUnnamedFiles(const Target &t, const std::wstring &keep) {
 }
 
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *idOut) {
-    if (!IsImportDir(dir) || kind != L"audio") return commit::kBadArgs;
+    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font")) return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"file: data directory", why);
+    if (kind == L"font") {
+        StagedFont f;
+        if (!ReadStagedFont(dir, &f, &why)) return Refused(L"file: refused", why);
+        if (!KeepFont(t, f, &why)) return Refused(L"file", why);
+        RemoveUnnamedFiles(t, f.info.id);
+        if (idOut) *idOut = f.info.id;
+        return commit::kOk;
+    }
     StagedSound s;
     if (!ReadStagedSound(dir, &s, &why)) return Refused(L"file: refused", why);
     bool wrote = false;

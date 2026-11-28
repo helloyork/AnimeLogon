@@ -19,8 +19,11 @@
 //   --commit-component  component.xml
 //   --commit-theme      theme.xml in installed form; each ref names a built-in or an entry
 //                       already in the stores.
-//   --commit-file       sound.wav (canonical WAV, files.h) and file.ini (its name); the file is kept
-//                       as files\<sha256 of sound.wav>.wav, computed here, once however often it comes.
+//   --commit-file       audio: sound.wav (canonical WAV, files.h) and file.ini (its name); the file is
+//                       kept as files\<sha256 of sound.wav>.wav, computed here, once however often it
+//                       comes. font: font.bin (a TTF, OTF or TTC file of at most 32 MB that DirectWrite
+//                       reads a family from, checked here) and file.ini (its name); kept byte for byte
+//                       as files\<sha256>.<ttf|otf|ttc>, its format and family worked out here.
 //   --commit-package    theme.xml in package form (theme.h);
 //                       wallpaper\, staged as for --commit-wallpaper, exactly when theme.xml
 //                       names a wallpaper file, and of the kind its name says (wallpaper.mp4 a
@@ -97,8 +100,8 @@ int RemoveComponent(const Target &t, const std::wstring &id);
 int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir);
 // Also removes the library files no theme names any more (RemoveUnnamedFiles).
 int RemoveTheme(const Target &t, const std::wstring &id);
-// A staged sound file into the library's files\ (`kind` is "audio"). Its id is the SHA-256 of
-// sound.wav, which the settings app works out as well; `id` receives it.
+// A staged sound or font file into the library's files\ (`kind` is "audio" or "font"). Its id is
+// the SHA-256 of sound.wav or font.bin, which the settings app works out as well; `id` receives it.
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
 
 // What --commit-plugin did.

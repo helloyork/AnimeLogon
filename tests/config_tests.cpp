@@ -1042,8 +1042,8 @@ TEST(CommitFileKeepsASoundOnceAndTidiesUnnamedOnes) {
           std::abs(back.seconds - 1.0) < 1e-6);
     // The same sound again is the same file.
     CHECK(store::CommitFile(target, dir, L"audio", &id) == commit::kOk && id == Sha256Of(wav.data(), wav.size()));
-    // Only canonical WAV, only "audio", only exactly the two files.
-    CHECK(store::CommitFile(target, dir, L"font") == commit::kBadArgs);
+    // Only canonical WAV, a sound only as "audio", only exactly the two files.
+    CHECK(store::CommitFile(target, dir, L"font") == commit::kFailed && store::CommitFile(target, dir, L"image") == commit::kBadArgs);
     CHECK(WriteAll(dir + L"\\extra.txt", std::string("x")));
     CHECK(store::CommitFile(target, dir, L"audio") == commit::kFailed);
     DeleteFileW((dir + L"\\extra.txt").c_str());
@@ -1071,6 +1071,68 @@ TEST(CommitFileKeepsASoundOnceAndTidiesUnnamedOnes) {
     CHECK(WriteAll(root + L"\\store\\settings.ini", std::string("theme = default\r\n")));
     store::RemoveUnnamedFiles(target);
     CHECK(!Exists(kept) && !Exists(store::In(target, files::InfoPath(id))));
+    secure::RemoveTree(root);
+}
+
+// A font file the user picks goes into the library's files\ byte for byte under the SHA-256 of its
+// bytes, once however often it comes, with its format and family worked out by the elevated side
+// whatever file.ini says; a file that is no font DirectWrite reads is refused; and a font a
+// component's value names is kept when files nothing names are removed.
+TEST(CommitFileKeepsAFontOnceAndTidiesUnnamedOnes) {
+    wchar_t windows[MAX_PATH]{};
+    GetWindowsDirectoryW(windows, MAX_PATH);
+    const std::vector<uint8_t> arial = ReadAll(std::wstring(windows) + L"\\Fonts\\arial.ttf");
+    CHECK(!arial.empty());
+    if (arial.empty()) return;
+    const auto root = ScratchDir(), dir = ImportDir(root);
+    scratch::PlainTarget target(root + L"\\store");
+    files::File f;
+    f.kind = files::Kind::Font;
+    f.name = L"arial.ttf";
+    f.family = L"Something else";  // worked out again from the bytes
+    f.format = L"otf";
+    CHECK(WriteAll(dir + L"\\font.bin", arial) && WriteAll(dir + L"\\file.ini", files::Serialize(f)));
+    std::wstring id;
+    CHECK(store::CommitFile(target, dir, L"font", &id) == commit::kOk);
+    CHECK(id == Sha256Of(arial.data(), arial.size()));
+    const std::wstring kept = store::In(target, files::FontPath(id, L"ttf")), info = store::In(target, files::InfoPath(id));
+    CHECK(ReadAll(kept) == arial);
+    files::File back;
+    CHECK(files::Parse(Text(ReadAll(info)), &back) && back.kind == files::Kind::Font && back.name == L"arial.ttf" &&
+          back.family == L"Arial" && back.format == L"ttf");
+    // The same font again is the same file.
+    CHECK(store::CommitFile(target, dir, L"font", &id) == commit::kOk && id == Sha256Of(arial.data(), arial.size()));
+    // Text, a collection's signature over nothing a font is, a sound's file.ini, a font staged as a
+    // sound, and anything beside the two files are refused.
+    CHECK(WriteAll(dir + L"\\font.bin", std::string("hello, world")) && store::CommitFile(target, dir, L"font") == commit::kFailed);
+    std::vector<uint8_t> broken(4096, 0);
+    std::memcpy(broken.data(), "ttcf", 4);
+    CHECK(WriteAll(dir + L"\\font.bin", broken) && store::CommitFile(target, dir, L"font") == commit::kFailed);
+    files::File sound;
+    sound.name = L"hello.wav";
+    sound.seconds = 1;
+    CHECK(WriteAll(dir + L"\\font.bin", arial) && WriteAll(dir + L"\\file.ini", files::Serialize(sound)) &&
+          store::CommitFile(target, dir, L"font") == commit::kFailed);
+    CHECK(WriteAll(dir + L"\\file.ini", files::Serialize(f)) && store::CommitFile(target, dir, L"audio") == commit::kFailed);
+    CHECK(WriteAll(dir + L"\\extra.txt", std::string("x")) && store::CommitFile(target, dir, L"font") == commit::kFailed);
+    DeleteFileW((dir + L"\\extra.txt").c_str());
+    // An old font a theme's clock names stays; once nothing names it, it goes.
+    auto age = [&](const std::wstring &path) {
+        HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        FILETIME old{};
+        old.dwHighDateTime = 0x01D00000;  // years ago
+        SetFileTime(h, nullptr, nullptr, &old);
+        CloseHandle(h);
+    };
+    age(kept);
+    age(info);
+    CHECK(WriteAll(root + L"\\store\\settings.ini",
+                   std::string("theme = default\r\ntheme.0123456789abcdef.clock.font = ") + ToUtf8(id) + "\r\n"));
+    store::RemoveUnnamedFiles(target);
+    CHECK(Exists(kept) && Exists(info));
+    CHECK(WriteAll(root + L"\\store\\settings.ini", std::string("theme = default\r\n")));
+    store::RemoveUnnamedFiles(target);
+    CHECK(!Exists(kept) && !Exists(info));
     secure::RemoveTree(root);
 }
 
