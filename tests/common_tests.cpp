@@ -1,8 +1,11 @@
 #include "check.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
@@ -12,6 +15,7 @@
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
+#include "transcode.h"
 
 using namespace animelogon;
 
@@ -272,6 +276,15 @@ TEST(StringsFallBackToSimplifiedChineseAndFillTheirPlaces) {
 }
 
 int main(int argc, char **argv) {
+    // The transcoder's child process, which the tests start from this program (transcode.h).
+    if (argc >= 2 && !std::strcmp(argv[1], "--transcode")) {
+        int n = 0;
+        wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &n);
+        std::vector<std::wstring> args;
+        for (int i = 2; wide && i < n; ++i) args.push_back(wide[i]);
+        if (wide) LocalFree(wide);
+        return transcode::RunChild(args);
+    }
     // --dump-background <file>: writes the PNG, for looking at it.
     if (argc == 3 && !std::strcmp(argv[1], "--dump-background")) {
         const std::vector<uint8_t> png = background::Render();
