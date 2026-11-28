@@ -523,8 +523,15 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         // wake left playing goes on until then (or until Windows shuts down), and fades out there.
         const bool used = !secure || (s.signedIn && !s.locked && !g_overlay.lockNotified);
         TendMusic(used || goingDown);
-        // A plugin's engine that took the screen over at the wake has the password screen now.
+        // A plugin's engine that took the screen over at the wake has the password screen now. Back
+        // at its idle picture with nobody there, it has the screen covered again as a new logon
+        // screen is (plugins.h).
         plugins.Tend(used);
+        if (*dismissed && !used && plugins.Idle()) {
+            ALOG(L"overlay: the plugin's engine went back to its idle picture -- the logon screen is covered again");
+            *dismissed = false;
+            PublishDismissed(false);
+        }
 
         // A dismissed appearance stays dismissed until the screen is used again.
         if (*dismissed) {
@@ -1359,12 +1366,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (handing == Handing::Waiting) {
             const Plugins::Handover h = plugins.Handing();
             if (h == Plugins::Handover::TookOver) {
-                // Its window is beneath ours, showing the frame ours show: ours go at once.
-                if (!opt.windowed) g_otherDisplays.Live(true, 1.0f);
-                end = LiveEnd::Dismissed;
-                wokeAway = true;
-                done = true;
-                break;
+                // Its window is beneath ours, playing its own wake: ours give way over it as the theme
+                // says, components and all, from the frame it drew last.
+                handing = Handing::Over;
+                g_overlay.holdFade = false;
+                g_overlay.fadeStart = PreciseSeconds();
+                ALOG(L"wake: the plugin took the screen over -- ours give way over its window as the theme says");
             }
             if (h == Plugins::Handover::Failed) {
                 handing = Handing::Over;

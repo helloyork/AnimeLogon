@@ -38,6 +38,10 @@ enum : LONG {
     kTookOver = 2,  // host mode: the engine's own window is on screen; AnimeLogon's may go
     kFailed = 3,    // see Status::result and Status::error; the engine is leaving
     kPrepared = 4,  // prepare mode: the still is written and Status::room is final
+    // Host mode, after kTookOver: nobody came to the password screen and the engine is back at its
+    // idle picture, which it keeps showing, watching no input of its own, until it is stopped (it
+    // then exits with 0). AnimeLogon covers the screen again, as it covers a new logon screen.
+    kIdle = 5,
 };
 
 // Where the preview's stand-in sign-in controls are, in texture pixels. Slots, not a list, so that

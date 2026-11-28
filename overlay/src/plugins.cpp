@@ -99,10 +99,10 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     frames_ = 0;
     // An engine still watched from the screen before -- locked again before it left -- goes first.
     if (engine_.Started()) {
-        ALOG(L"plugin: the engine from the screen before is still there -- stopping it");
+        ALOG(L"plugin: the engine from the screen before is still there%s -- stopping it", idle_ ? L", at its idle picture" : L"");
         engine_.Stop(1000);
     }
-    watching_ = false;
+    watching_ = idle_ = false;
     if (!chosen_) return;
     const Chosen &c = *chosen_;
     if (failures_ >= 3) {
@@ -277,6 +277,7 @@ void Plugins::End() {
     if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
     if (tookOver_ && !failed_ && engine_.Started()) {
         watching_ = true;
+        idle_ = false;
         beat_ = engine_.heartbeat();
         beatAt_ = tendAt_ = GetTickCount64();
         usedAt_ = 0;
@@ -315,6 +316,10 @@ void Plugins::Tend(bool used) {
         Count();
         watching_ = false;
         return;
+    }
+    if (!idle_ && !used && engine_.state() == pluginipc::kIdle) {
+        idle_ = true;
+        ALOG(L"plugin: nobody came to the password screen and the engine is back at its idle picture -- covering the screen again");
     }
     if (!used) {
         usedAt_ = 0;

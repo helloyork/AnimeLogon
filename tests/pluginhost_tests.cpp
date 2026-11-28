@@ -163,6 +163,24 @@ TEST(PluginEngineFailuresAreSeen) {
         if (h) CloseHandle(h);
     }
     {
+        // Taken over, and back at its idle picture with nobody there: it says so, beats on, and leaves
+        // with 0 once stopped.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"idle"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 1; }));
+        e.Wake();
+        CHECK(Within(e, 2000, [&] { return e.TookOver(); }));
+        CHECK(Within(e, 3000, [&] { return e.state() == pluginipc::kIdle; }));
+        const LONG beat = e.heartbeat();
+        CHECK(Within(e, 2000, [&] { return e.heartbeat() > beat + 3; }) && !e.Exited());
+        const DWORD pid = e.pid();
+        HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        e.Stop(2000);
+        DWORD code = 99;
+        CHECK(h && WaitForSingleObject(h, 2000) == WAIT_OBJECT_0 && GetExitCodeProcess(h, &code) && code == pluginipc::kExitNotWoken);
+        if (h) CloseHandle(h);
+    }
+    {
         // A program that is not there is not started.
         plugin::Engine e;
         plugin::Launch l = FakeLaunch(L"frames");

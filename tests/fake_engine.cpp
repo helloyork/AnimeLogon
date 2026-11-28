@@ -7,6 +7,8 @@
 //   nodevice    leaves with 2 at once
 //   notakeover  draws, and never answers a wake
 //   hang        draws; woken, takes over and its frame thread stops (no heartbeat), alive
+//   idle        draws; woken, takes over, and a moment later is back at its idle picture (kIdle),
+//               beating until it is stopped, then leaves with 0
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
 // The first line of Command::values is copied into Status::room.
 //
@@ -150,7 +152,10 @@ int wmain(int argc, wchar_t **argv) {
             InterlockedExchange(&st->state, ipc::kTookOver);
             if (behave == L"hang") Sleep(INFINITE);
         }
-        if (woken && GetTickCount64() - tookOverAt > 300) return (int)ipc::kExitDismissed;
+        if (woken && GetTickCount64() - tookOverAt > 300) {
+            if (behave != L"idle") return (int)ipc::kExitDismissed;
+            InterlockedExchange(&st->state, ipc::kIdle);
+        }
         if (!woken && behave != L"silent" && backMutex->AcquireSync(0, 0) == S_OK) {
             const float b[4] = {0x80 / 255.f, 0x40 / 255.f, (frame & 255) / 255.f, 1.f};  // red, green, blue, alpha
             context->ClearRenderTargetView(backRtv.Get(), b);
@@ -170,5 +175,6 @@ int wmain(int argc, wchar_t **argv) {
         }
         Sleep(16);
     }
+    if (behave == L"idle") return (int)ipc::kExitNotWoken;
     return (int)(woken ? ipc::kExitDismissed : ipc::kExitNotWoken);
 }
