@@ -3,7 +3,7 @@
 // of it (Components / Clock / Time). The breadcrumbs at its top go back up. Each level is a few
 // sections that fold, their values in a grid of labels and controls.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import {
   Add16Regular,
   Dismiss16Regular,
@@ -28,9 +28,9 @@ import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview }
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, select, setState, showSoundSettings, useStore } from '../store';
 import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '../types';
-import { Button, Crumbs, cx, IconButton, ResetButton, Switch } from '../ui/controls';
+import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
-import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, type View } from './fields';
+import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, type View } from './fields';
 import { adjustment, centreOf, clamp, geometry, placeCentre } from './geometry';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
@@ -172,6 +172,17 @@ function SoundOff({ text, what }: { text: string; what: 'sound' | 'video-sound' 
 
 const seconds = (n: number) => (n > 0 ? tr('inspector.greeting.seconds', { n: n.toFixed(1) }) : '');
 
+// Listening to a sound, in the box where a component row has its icon.
+function ListenBox({ label, playing, onClick }: { label: string; playing: boolean; onClick: () => void }) {
+  return (
+    <Tooltip content={label} relationship="label" withArrow={false}>
+      <button type="button" className={cx('ic', 'listen', playing && 'on')} aria-label={label} onClick={onClick}>
+        {playing ? <Stop16Regular /> : <Play16Regular />}
+      </button>
+    </Tooltip>
+  );
+}
+
 // The sound played once the desktop is up after every sign-in and unlock: on or off, how loud, and the
 // sounds one is drawn from each time, never the same twice in a row.
 function GreetingView({ g }: { g: Greeting }) {
@@ -219,8 +230,8 @@ function GreetingView({ g }: { g: Greeting }) {
         <div className="list">
           {g.sounds.map(x => (
             <div key={x.ref} className="item sound">
-              <IconButton size="sm" label={tr(playing === x.ref ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
-                icon={playing === x.ref ? <Stop16Regular /> : <Play16Regular />} onClick={() => listen(x.ref)} />
+              <ListenBox label={tr(playing === x.ref ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
+                playing={playing === x.ref} onClick={() => listen(x.ref)} />
               <span className="tx">
                 <span className="ellipsis">{x.label}</span>
                 <small className="ellipsis">{[seconds(x.seconds), x.scene ? tr('inspector.greeting.from_scene') : ''].filter(Boolean).join(' · ')}</small>
@@ -301,8 +312,15 @@ function MusicView({ m }: { m: Music }) {
     <>
       {off && <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.music' : 'notice.sound_off.music_source')} />}
       <div className="props">
-        <ChoiceField id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} value={value}
-          modified={m.modified} options={options} write={v => edit('music', { ref: v })} onReset={() => edit('music', { ref: m.own })} />
+        <Prop id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} modified={m.modified}
+          onReset={() => edit('music', { ref: m.own })}>
+          <Select id="music-source" label={tr('inspector.music.source')} size="sm" options={options} value={value} onChange={v => edit('music', { ref: v })} />
+          {m.source !== 'none' && (
+            <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
+              icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
+          )}
+        </Prop>
+        {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { n: m.seconds.toFixed(1) })}</div>}
         {m.source !== 'none' && (
           <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
             modified={m.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
@@ -310,20 +328,7 @@ function MusicView({ m }: { m: Music }) {
             onReset={() => edit('musicVolume', { value: m.ownVolume })} />
         )}
       </div>
-      {m.source !== 'none' ? (
-        <div className="list">
-          <div className="item sound">
-            <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
-              icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
-            <span className="tx">
-              <span className="ellipsis">{name}</span>
-              {m.source === 'file' && <small className="ellipsis">{seconds(m.seconds)}</small>}
-            </span>
-          </div>
-        </div>
-      ) : (
-        <p className="inote">{tr('inspector.music.empty')}</p>
-      )}
+      {m.source === 'none' && <p className="inote">{tr('inspector.music.empty')}</p>}
       <div className="adds">
         <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} onClick={() => send('musicImport')}>{tr('inspector.music.choose')}</Button>
         {(m.modified || m.volumeModified) && <ResetButton label={tr('inspector.music.reset')} onClick={() => edit('musicReset')} />}
