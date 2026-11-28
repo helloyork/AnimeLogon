@@ -454,15 +454,18 @@ TEST(PackageRefusesBadCrcAndSizeLies) {
 
 TEST(PackageRefusesTooManyEntries) {
     std::vector<Raw> e = Minimal();
-    for (int i = 0; i < 15; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
-    CHECK(e.size() == 17);
-    CHECK(RefusedWith(e, L"17 entries"));
+    for (int i = 0; i < 67; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    CHECK(e.size() == 69);
+    CHECK(RefusedWith(e, L"69 entries"));
     e = Minimal();
-    for (int i = 0; i < 9; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
-    CHECK(RefusedWith(e, L"9 components"));
+    for (int i = 0; i < 65; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    CHECK(RefusedWith(e, L"65 components"));
+    // The most a theme package holds: theme.xml, a wallpaper, music, a preview and 64 components.
     e = Minimal();
-    for (int i = 0; i < 8; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    for (int i = 0; i < 64; ++i) e.push_back(Entry("components/c" + std::to_string(i) + ".xml", "x"));
+    e.push_back(Entry("music.mp3", "m"));
     e.push_back(Entry("preview.png", "p"));
+    CHECK(e.size() == package::kMaxEntries);
     std::wstring why;
     CHECK(Opens(Zip(e), &why));
 }

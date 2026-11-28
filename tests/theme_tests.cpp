@@ -139,11 +139,20 @@ TEST(ThemeRefusesBadInstances) {
     CHECK(with("<component id=\"c\" ref=\"clock\" visible=\"true\"/>"));
     CHECK(!with("<component id=\"c\" ref=\"clock\" x=\"1\"/>"));
     CHECK(!with("<component id=\"c\" ref=\"clock\"><panel/></component>"));
-    // At most 8 instances.
-    std::string eight;
-    for (int i = 0; i < 8; ++i) eight += "<component id=\"c" + std::to_string(i) + "\" ref=\"clock\"/>";
-    CHECK(with(eight));
-    CHECK(!with(eight + "<component id=\"c8\" ref=\"clock\"/>"));
+    // At most 8 instances in format 1, 64 in format 2.
+    auto instances = [](int from, int to) {
+        std::string s;
+        for (int i = from; i < to; ++i) s += "<component id=\"c" + std::to_string(i) + "\" ref=\"clock\"/>";
+        return s;
+    };
+    CHECK(with(instances(0, 8)));
+    CHECK(!with(instances(0, 9)));
+    auto second = [](const std::string &components) {
+        return Parses(Theme(kWallpaper + components, "format=\"2\" name=\"t\""));
+    };
+    CHECK(second(instances(0, 9)));
+    CHECK(second(instances(0, 64)));
+    CHECK(!second(instances(0, 65)));
 }
 
 TEST(ThemeRefusesBadSets) {
@@ -301,12 +310,18 @@ TEST(ThemeEditedByOverrides) {
     CHECK(problems.size() == 1);
     // No overrides: the theme itself.
     CHECK(theme::Normalize(theme::Edited(t, ThemeOverrides{})) == theme::Normalize(t));
-    // Never more than 8 instances.
+    // Never more than 64 instances.
     ThemeOverrides many;
-    for (int i = 0; i < 9; ++i) many.instances[L"n" + std::to_wstring(i)].ref = L"clock";
+    for (int i = 0; i < 65; ++i) many.instances[L"n" + std::to_wstring(i)].ref = L"clock";
     problems.clear();
     const theme::Theme crowded = theme::Edited(t, many, &problems);
-    CHECK(crowded.components.size() == 8 && problems.size() == 3);
+    CHECK(crowded.components.size() == 64 && problems.size() == 3);
+    // Up to 8 are written as format 1, more as format 2, and read back.
+    CHECK(theme::Normalize(t).find("format=\"1\"") != std::string::npos);
+    const std::string text = theme::Normalize(crowded);
+    theme::Theme back;
+    CHECK(text.find("format=\"2\"") != std::string::npos);
+    CHECK(theme::Parse(text, theme::Form::Installed, &back, nullptr) && back.components.size() == 64);
 }
 
 TEST(ThemeDefaultIsBuiltIn) {

@@ -290,7 +290,7 @@
   "inspector.fit.fill": "Fill",
   "inspector.fit.fit": "Fit",
   "inspector.fit.stretch": "Stretch",
-  "inspector.full": "A theme holds up to 8 components, hidden ones included.",
+  "inspector.full": "A theme holds up to 64 components, hidden ones included.",
   "inspector.greeting": "Greeting",
   "inspector.greeting.on": "Play greeting",
   "inspector.greeting.detail": "Plays one of the sounds below at random after each sign-in or unlock, once the desktop appears. The same sound is never played twice in a row.",
