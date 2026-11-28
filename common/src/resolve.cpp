@@ -25,6 +25,9 @@ public:
     bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const override {
         return files::LoadSound(id, file, why);
     }
+    bool LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const override {
+        return files::LoadFont(id, file, why);
+    }
 };
 
 void Report(std::vector<std::wstring> *problems, const std::wstring &what) {

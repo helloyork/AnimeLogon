@@ -15,6 +15,11 @@
 //                                   importer's check, not the reader's.
 //   music.wav, music.mp3,           at most one of the four, the one theme.xml's <music> names;
 //   music.m4a, music.flac           at most kMaxMusicBytes
+//   fonts/<sha256>.ttf, .otf, .ttc  0 to kMaxFonts: font files (files.h), each named by the SHA-256
+//                                   of its bytes in lowercase hex, which is how theme.xml's component
+//                                   values name it, and of the format its extension says; each at
+//                                   most files::kMaxFontBytes. That theme.xml names each and that
+//                                   its bytes are what its name says is the importer's check.
 //   components/<name>.xml           0 to kMaxComponents in all, <name> matching
 //   components/<name>.alcomponent   [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
 //                                   each .alcomponent (a format 2 component's own archive,
@@ -75,8 +80,9 @@ constexpr uint64_t kMaxArchiveBytes = 1ull << 30;  // 1 GiB, the whole file
 // A scene archive: scene.xml, a preview and its own files, frame sequences among them.
 constexpr size_t kMaxSceneEntries = 4096;
 constexpr size_t kMaxComponents = 64;
-// A theme package: theme.xml, a wallpaper, music and a preview besides its component files.
-constexpr size_t kMaxEntries = 4 + kMaxComponents;
+constexpr size_t kMaxFonts = 16;
+// A theme package: theme.xml, a wallpaper, music and a preview besides its component and font files.
+constexpr size_t kMaxEntries = 4 + kMaxComponents + kMaxFonts;
 constexpr uint32_t kMaxXmlBytes = 64 * 1024;
 constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
@@ -88,7 +94,8 @@ constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 // Alc and Part: a component archive's component.alc, and its assets and modules.
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
-enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile };
+// Font: a theme package's font file.
+enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;
@@ -99,6 +106,9 @@ constexpr uint32_t kMaxPluginFileBytes = 256 * 1024 * 1024;
 
 // Is `name` one the format allows? `kind` (optional) receives what it is.
 bool Classify(std::string_view name, Kind *kind);
+// Is `name` a font file's entry, fonts/<sha256>.<ttf|otf|ttc>? `id` and `format` (optional) receive
+// its two parts.
+bool IsFontEntry(std::string_view name, std::wstring *id = nullptr, std::wstring *format = nullptr);
 
 // CRC-32 as ZIP (and PNG) use it: polynomial 0xEDB88320, reflected, inverted. Pass the
 // previous result as `crc` to continue over more bytes.
@@ -144,6 +154,7 @@ public:
     const Entry &Theme() const;
     const Entry *Wallpaper() const;
     const Entry *Music() const;  // the music file, or nullptr when the archive carries none
+    std::vector<const Entry *> Fonts() const;  // the font files, in central directory order
 
     // Reads an entry into memory, refusing one larger than `limit`, and checks its CRC
     // again.

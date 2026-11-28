@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "animelogon/alc.h"
+#include "animelogon/files.h"
 #include "animelogon/image.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -149,6 +150,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Preview: return kMaxPreviewBytes;
     case Kind::Wallpaper: return extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
+    case Kind::Font: return files::kMaxFontBytes;
     case Kind::Alc: return alc::kMaxBytes;
     case Kind::Part: return extension == "lua" ? kMaxLuaBytes : kMaxPartBytes;
     case Kind::Asset:
@@ -171,6 +173,7 @@ int Rank(Kind kind) {
     case Kind::Component: return 2;
     case Kind::Preview: return 3;
     case Kind::Music: return 4;
+    case Kind::Font: return 5;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
     case Kind::Alc: return 0;
@@ -223,7 +226,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         else return true;
         return false;
     }
-    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0;
+    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0;
     for (Kind k : kinds) {
         alcs += k == Kind::Alc;
         parts += k == Kind::Part;
@@ -233,6 +236,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         scenes += k == Kind::Scene;
         assets += k == Kind::Asset;
         music += k == Kind::Music;
+        fonts += k == Kind::Font;
     }
     if (alcs || parts) {
         const size_t previews = (size_t)std::count(kinds.begin(), kinds.end(), Kind::Preview);
@@ -243,13 +247,14 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
                                                      : L"a component archive holds only component.alc, assets/, lib/ and preview.png";
         return false;
     }
-    if (scenes == 1 && themes == 0 && components == 0) return true;
+    if (scenes == 1 && themes == 0 && components == 0 && fonts == 0) return true;
     if (kinds.size() > kMaxEntries) { *why = Format(L"has %zu entries, more than %zu",kinds.size(),kMaxEntries); return false; }
     if (scenes || assets) *why = L"scene assets require a standalone scene.xml archive";
     else if (themes != 1) *why = L"has no theme.xml";
     else if (wallpapers > 1) *why = L"has more than one wallpaper";
     else if (music > 1) *why = L"has more than one music file";
     else if (components > kMaxComponents) *why = Format(L"has %zu components, more than %zu", components, kMaxComponents);
+    else if (fonts > kMaxFonts) *why = Format(L"has %zu font files, more than %zu", fonts, kMaxFonts);
     else return true;
     return false;
 }
@@ -522,7 +527,8 @@ bool Classify(std::string_view name, Kind *kind) {
         if ((unsigned char)c < 32 || (unsigned char)c > 126) return false;
     const std::wstring wide(name.begin(), name.end());
     Kind k = Kind::Theme;
-    if (alc::IsAssetPath(wide)) k = Kind::Part;  // a component archive's, the only names past 64
+    if (alc::IsAssetPath(wide)) k = Kind::Part;  // a component archive's, the only names past 64 but fonts'
+    else if (IsFontEntry(name)) k = Kind::Font;
     else if (name.size() > 64) return false;
     else if (wide == L"component.alc") k = Kind::Alc;
     else if (IsModuleName(wide)) k = Kind::Part;
@@ -535,6 +541,17 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (scenegraph::IsPackagePath(wide) && IsSceneFile(ExtensionOf(name))) k = Kind::Asset;
     else return false;
     if (kind) *kind = k;
+    return true;
+}
+
+bool IsFontEntry(std::string_view name, std::wstring *id, std::wstring *format) {
+    constexpr std::string_view kDir = "fonts/";
+    if (name.size() != kDir.size() + 64 + 4 || name.substr(0, kDir.size()) != kDir) return false;
+    const std::wstring hex(name.begin() + kDir.size(), name.begin() + kDir.size() + 64);
+    const std::string_view extension = name.substr(kDir.size() + 64);
+    if (!files::IsFileId(hex) || (extension != ".ttf" && extension != ".otf" && extension != ".ttc")) return false;
+    if (id) *id = hex;
+    if (format) *format = std::wstring(extension.begin() + 1, extension.end());
     return true;
 }
 
@@ -898,6 +915,13 @@ const Entry *Reader::Wallpaper() const {
     for (const Entry &e : entries_)
         if (e.kind == Kind::Wallpaper) return &e;
     return nullptr;
+}
+
+std::vector<const Entry *> Reader::Fonts() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Font) out.push_back(&e);
+    return out;
 }
 
 const Entry *Reader::Music() const {

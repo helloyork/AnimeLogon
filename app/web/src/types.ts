@@ -35,8 +35,6 @@ export interface Environment {
   langChoice: string;  // the person's own choice of it, or empty when it follows Windows
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
-  // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
-  fontFiles: { id: string; family: string; name: string }[];
   devices: { id: string; name: string }[];
 }
 
@@ -136,6 +134,8 @@ export interface ComponentEntry {
 
 export interface Library {
   current: string;
+  // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
+  fontFiles: { id: string; family: string; name: string }[];
   settings: Settings;
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];

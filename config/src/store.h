@@ -30,7 +30,11 @@
 //                       video; .png, .jpg or .webp an image);
 //                       components\<name>.xml for each components/<name>.xml theme.xml names;
 //                       music\, staged as for --commit-file, exactly when theme.xml names a
-//                       music file (music.wav, .mp3, .m4a or .flac).
+//                       music file (music.wav, .mp3, .m4a or .flac);
+//                       fonts\<sha256>\, each staged as for --commit-file font, one for each font
+//                       file the package carried, which a value of theme.xml's components names and
+//                       whose bytes are what the folder's name says; kept in files\ as --commit-file
+//                       keeps one.
 //   --commit-plugin     plugin.alplugin, a signed plugin (plugin.h), checked in full here: the
 //                       signature against the keys built into this program, and every file against
 //                       the manifest. It is installed as the wallpaper of the plugin's own id; a newer

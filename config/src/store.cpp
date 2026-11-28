@@ -43,6 +43,7 @@ constexpr const wchar_t *kThemeName = L"theme.xml";
 constexpr const wchar_t *kWallpaperDirName = L"wallpaper";
 constexpr const wchar_t *kComponentsDirName = L"components";
 constexpr const wchar_t *kMusicDirName = L"music";
+constexpr const wchar_t *kFontsDirName = L"fonts";
 
 class Disk_ : public Target {
 public:
@@ -550,8 +551,10 @@ bool ReadStagedFont(const std::wstring &dir, StagedFont *s, std::wstring *why) {
     return true;
 }
 
-// Keeps a staged font in files\ unless the library has it already.
-bool KeepFont(const Target &t, const StagedFont &s, std::wstring *why) {
+// Keeps a staged font in files\ unless the library has it already; `wrote` says whether it was
+// written here, so that a command that fails later can take it out again.
+bool KeepFont(const Target &t, const StagedFont &s, bool *wrote, std::wstring *why) {
+    *wrote = false;
     const std::wstring &id = s.info.id;
     const std::wstring font = In(t, files::FontPath(id, s.info.format)), ini = In(t, files::InfoPath(id));
     if (HasFile(t, id, files::FontPath(id, s.info.format))) {
@@ -572,7 +575,29 @@ bool KeepFont(const Target &t, const StagedFont &s, std::wstring *why) {
     }
     ALOG(L"file: %s (font family %s, %zu bytes) is in the library as %s", s.info.name.c_str(), s.info.family.c_str(),
          s.bytes.size(), id.c_str());
+    *wrote = true;
     return true;
+}
+
+void RemoveFont(const Target &t, const files::File &info) {
+    t.RemoveTree(In(t, files::FontPath(info.id, info.format)));
+    t.RemoveTree(In(t, files::InfoPath(info.id)));
+}
+
+// The folders a directory holds that are named like a library file (files.h), staged fonts.
+std::vector<std::wstring> FileIdDirs(const std::wstring &dir) {
+    std::vector<std::wstring> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return out;
+    do {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+            files::IsFileId(fd.cFileName))
+            out.push_back(fd.cFileName);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 // --- what is installed ------------------------------------------------------------------------
@@ -886,8 +911,9 @@ int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kin
     if (!t.Ready(&why)) return Refused(L"file: data directory", why);
     if (kind == L"font") {
         StagedFont f;
+        bool wrote = false;
         if (!ReadStagedFont(dir, &f, &why)) return Refused(L"file: refused", why);
-        if (!KeepFont(t, f, &why)) return Refused(L"file", why);
+        if (!KeepFont(t, f, &wrote, &why)) return Refused(L"file", why);
         RemoveUnnamedFiles(t, f.info.id);
         if (idOut) *idOut = f.info.id;
         return commit::kOk;
@@ -1124,16 +1150,34 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     }
     const bool hasComponents = !componentFiles.empty() || !format2Dirs.empty();
     const bool hasMusic = theme::IsPackageMusicRef(th.music);
+    // Font files, each staged as for --commit-file in fonts\<its id>\, when the package carried any.
+    const std::wstring fontsDir = dir + L"\\" + kFontsDirName;
+    const bool hasFonts = GetFileAttributesW(fontsDir.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const std::vector<std::wstring> fontIds = hasFonts ? FileIdDirs(fontsDir) : std::vector<std::wstring>();
     std::vector<std::wstring> dirs;
     if (hasWallpaper) dirs.push_back(kWallpaperDirName);
     if (hasComponents) dirs.push_back(kComponentsDirName);
     if (hasMusic) dirs.push_back(kMusicDirName);
+    if (hasFonts) dirs.push_back(kFontsDirName);
     if (!HoldsExactly(dir, {kThemeName}, dirs, &why) ||
-        (hasComponents && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, format2Dirs, &why)))
+        (hasComponents && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, format2Dirs, &why)) ||
+        (hasFonts && !HoldsExactly(fontsDir, {}, fontIds, &why)))
         return Refused(L"package: refused", why);
     // The music, staged as for --commit-file: kept in the library's files\, once however often it comes.
     StagedSound music;
     if (hasMusic && !ReadStagedSound(dir + L"\\" + kMusicDirName, &music, &why)) return Refused(L"package: refused", L"music: " + why);
+    // The fonts likewise, each one a value of the theme's components names and its bytes what its
+    // folder's name says.
+    if (hasFonts && (fontIds.empty() || fontIds.size() > package::kMaxFonts))
+        return Refused(L"package: refused", L"fonts\\ holds no font, or more than a package may");
+    std::set<std::wstring> namedFonts;
+    for (const theme::Instance &i : th.components) FilesNamedBy(i.sets, &namedFonts);
+    std::vector<StagedFont> fonts(fontIds.size());
+    for (size_t n = 0; n < fontIds.size(); ++n) {
+        if (!namedFonts.count(fontIds[n])) return Refused(L"package: refused", L"font " + fontIds[n] + L" is not one the theme names");
+        if (!ReadStagedFont(fontsDir + L"\\" + fontIds[n], &fonts[n], &why)) return Refused(L"package: refused", L"font " + fontIds[n] + L": " + why);
+        if (fonts[n].info.id != fontIds[n]) return Refused(L"package: refused", L"font " + fontIds[n] + L" holds another font's bytes");
+    }
 
     StagedWallpaper w;
     if (hasWallpaper) {
@@ -1208,12 +1252,19 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     // Components, the wallpaper and the music, then the theme that names them; all or nothing.
     std::vector<std::wstring> written;
     bool musicWritten = false;
+    std::vector<const files::File *> fontsWritten;
     auto undo = [&](const std::wstring &what) {
         for (auto it = written.rbegin(); it != written.rend(); ++it) t.RemoveTree(*it);
         if (musicWritten) RemoveFile(t, r.musicId);
+        for (const files::File *f : fontsWritten) RemoveFont(t, *f);
         return Refused(L"package", what);
     };
     if (hasMusic && !KeepSound(t, music, &musicWritten, &why)) return undo(why);
+    for (const StagedFont &f : fonts) {
+        bool wrote = false;
+        if (!KeepFont(t, f, &wrote, &why)) return undo(why);
+        if (wrote) fontsWritten.push_back(&f.info);
+    }
     for (const auto &[id, component] : toWrite) {
         const bool ok = component->format2 ? WriteFormat2(t, id, component->files, &why) : WriteComponent(t, id, component->key, &why);
         if (!ok) return undo(why);
@@ -1224,9 +1275,9 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         written.push_back(In(t, WallpaperDir(r.wallpaperId)));
     }
     if (!WriteTheme(t, r.themeId, th, &why)) return undo(why);
-    ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s", r.themeId.c_str(),
+    ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s, %zu font file(s)", r.themeId.c_str(),
          r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",
-         toWrite.size(), r.componentsReused.size(), th.music.c_str());
+         toWrite.size(), r.componentsReused.size(), th.music.c_str(), fonts.size());
     if (result) *result = std::move(r);
     return commit::kOk;
 }

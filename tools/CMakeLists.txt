@@ -24,7 +24,9 @@ target_link_libraries(skin_preview PRIVATE animelogon_render ole32)
 
 # Components and theme packages checked by AnimeLogon's own readers, packages packed, and the
 # component attribute reference written (skills/animelogon-components).
-add_executable(component_check component_check.cpp)
+# Reads a font file's family as the settings app does (config/src/fonts.cpp).
+add_executable(component_check component_check.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp)
+target_include_directories(component_check PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 target_link_libraries(component_check PRIVATE animelogon_common animelogon_render)
 # The component skill's examples are what AnimeLogon accepts, and its attribute reference is the one
 # the reader gives.

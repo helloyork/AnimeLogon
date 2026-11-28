@@ -1160,6 +1160,12 @@ std::wstring Library::InstanceLabel(const theme::Theme &edited, const theme::Ins
 
 void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"current", Current());
+    // The font files the library keeps, which a font setting names by their id (files.h). They come
+    // with a theme package and go when no theme names them, so they are listed afresh each time.
+    w.Key(L"fontFiles").BeginArray();
+    for (const files::File &f : stores_.Fonts())
+        w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name).EndObject();
+    w.EndArray();
 
     w.Key(L"settings").BeginObject();
     w.Member(L"theme", set_.theme).Member(L"monitorMode", ToString(set_.monitorMode));

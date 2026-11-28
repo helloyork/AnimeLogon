@@ -223,6 +223,7 @@
   "export.error.audio": "The video wallpaper's sound couldn't be written into the theme package.",
   "export.error.component": "A component this theme uses is gone or can't be read, so the theme can't be exported.",
   "export.error.failed": "This theme couldn't be exported.",
+  "export.error.fonts": "The theme can't be exported: it uses more than {n} font files.",
   "export.error.picture": "This theme's wallpaper picture couldn't be read.",
   "export.error.scene": "The scene couldn't be read.",
   "export.error.scene_limit": "The scene's adjustments are beyond what the file format holds, so it can't be exported.",
@@ -796,6 +797,7 @@
 
   "package.error.component": "The package's component {name} is invalid: {why}",
   "package.error.compressed": "This theme package is compressed and can't be imported. An .altheme file must be an uncompressed (stored) zip file. Repack it in 7-Zip as a zip with the compression level “Store”, or run tar -c --format zip --options zip:compression=store -f theme.altheme followed by the package's files in Command Prompt.",
+  "package.error.font": "The package's font file {name} can't be used: it isn't a font file that can be used, or its contents don't match the hash in its name.",
   "package.error.invalid": "This file isn't a valid theme package (.altheme).",
   "package.error.newer": "This theme needs a newer version of AnimeLogon.",
   "package.error.no_component": "The package lacks the component file {name} that theme.xml names.",
@@ -808,6 +810,7 @@
   "package.error.scene_wallpaper": "This theme's wallpaper is a scene, and this version of AnimeLogon can't import scene wallpapers yet.",
   "package.error.theme_xml": "The package's theme.xml is invalid: {why}",
   "package.error.unused_component": "The package has the component file {name}, but theme.xml doesn't use it.",
+  "package.error.unused_font": "The package has the font file {name}, but theme.xml doesn't use it.",
   "package.error.unused_wallpaper": "The package has the wallpaper file {name}, but theme.xml doesn't use it.",
   "package.error.video": "The video couldn't be taken out of the theme package.",
   "package.error.wallpaper_mismatch": "The package's wallpaper file is {name}, but theme.xml names {named}.",
