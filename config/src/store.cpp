@@ -25,6 +25,7 @@
 
 #include "commit.h"
 #include "fonts.h"
+#include "mp4copy.h"
 
 using namespace animelogon;
 
@@ -290,9 +291,16 @@ bool ReadStagedWallpaper(const std::wstring &dir, StagedWallpaper *w, std::wstri
         if (!HoldsExactly(dir, files, {}, why)) return false;
         w->video = OpenSource(dir + L"\\" + kVideoName, why);
         if (!w->video) return false;
+        // The logon screen decodes this as SYSTEM: it must be an MP4 exactly as the settings app writes
+        // one, every parameter set and slice header in it within what the logon screen takes (mp4copy.h).
+        int videoW = 0, videoH = 0;
+        std::wstring problem;
+        if (!mp4copy::Check(w->video.get(), &videoW, &videoH, &problem) || !Rewind(w->video.get()))
+            return Fail(why, problem.empty() ? L"video.mp4 cannot be read" : problem);
+        if (videoW != info.width || videoH != info.height)
+            return Fail(why, Format(L"video.mp4 is %dx%d but wallpaper.ini says %dx%d", videoW, videoH, info.width,
+                                    info.height));
         uint8_t head[kWavHeaderBytes];
-        if (!ReadHead(w->video.get(), head, 12) || !LooksLikeMp4(head, 12))
-            return Fail(why, L"video.mp4 is not an MP4 file");
         if (info.hasAudio) {
             w->audio = OpenSource(dir + L"\\" + kAudioName, why);
             if (!w->audio) return false;

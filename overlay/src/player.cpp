@@ -87,6 +87,7 @@ bool VideoPlayer::CreateReader(bool hardware) {
     }
     ComPtr<IMFMediaType> got;
     if (FAILED(reader_->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &got))) return false;
+    fullRange_ = FullRange(reader_.Get());
     return Adopt(got.Get());
 }
 
@@ -484,6 +485,7 @@ bool VideoPlayer::Latest(double t, Frame *frame, bool *changed) {
     }
     if (shown_ < 0) return false;
     const Slot &s = slots_[(size_t)shown_];
+    frame->fullRange = fullRange_;
     frame->luma = s.lumaView.Get();
     frame->chroma = s.chromaView.Get();
     frame->uMax = (float)displayW_ / (float)allocW_;

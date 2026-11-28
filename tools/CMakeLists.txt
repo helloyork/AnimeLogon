@@ -1,5 +1,6 @@
 # Developer tools; not installed.
-add_executable(transcode_cli transcode_cli.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
+add_executable(transcode_cli transcode_cli.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp)
 animelogon_locales_rc(tool_locales)
 target_sources(transcode_cli PRIVATE ${tool_locales})
 target_link_libraries(transcode_cli PRIVATE animelogon_common mfplat mfreadwrite mfuuid ole32)
@@ -13,6 +14,8 @@ add_executable(import_cli import_cli.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/store.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host mfplat mfreadwrite mfuuid ole32)
 # The importer's messages come from res/locales.
@@ -40,7 +43,8 @@ add_test(NAME component_reference COMMAND component_check --check-reference ${co
 # Scenes checked by AnimeLogon's own reader and shader contract, and the scene attribute reference
 # written (skills/animelogon-scenes).
 # Sounds are decoded by the importer's own transcoder.
-add_executable(scene_check scene_check.cpp ${PROJECT_SOURCE_DIR}/scene/src/contract.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
+add_executable(scene_check scene_check.cpp ${PROJECT_SOURCE_DIR}/scene/src/contract.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp)
 target_include_directories(scene_check PRIVATE ${PROJECT_SOURCE_DIR}/scene/src ${PROJECT_SOURCE_DIR}/config/src)
 target_link_libraries(scene_check PRIVATE animelogon_common d3dcompiler mfplat mfreadwrite mfuuid ole32 delayimp)
 target_sources(scene_check PRIVATE ${tool_locales})
@@ -66,6 +70,8 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render mfplat mfreadwrite mfuuid ole32)
 target_sources(scene_preview PRIVATE ${tool_locales})

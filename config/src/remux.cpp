@@ -12,6 +12,8 @@
 #include <cstring>
 #include <vector>
 
+#include "mp4box.h"
+
 // mfplat.dll is delay-loaded by the settings app; see app/CMakeLists.txt.
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
@@ -113,23 +115,7 @@ Status Refuse(std::wstring *why, const wchar_t *text, Status status = Status::Fa
 
 // --- MP4 boxes ----------------------------------------------------------------------------------
 
-constexpr uint32_t Tag(const char (&s)[5]) {
-    return (uint32_t)(uint8_t)s[0] << 24 | (uint32_t)(uint8_t)s[1] << 16 | (uint32_t)(uint8_t)s[2] << 8 |
-           (uint32_t)(uint8_t)s[3];
-}
-
-uint32_t Be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-uint64_t Be64(const uint8_t *p) { return (uint64_t)Be32(p) << 32 | Be32(p + 4); }
-void PutBe32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)(v >> 24);
-    p[1] = (uint8_t)(v >> 16);
-    p[2] = (uint8_t)(v >> 8);
-    p[3] = (uint8_t)v;
-}
-void PutBe64(uint8_t *p, uint64_t v) {
-    PutBe32(p, (uint32_t)(v >> 32));
-    PutBe32(p + 4, (uint32_t)v);
-}
+using namespace mp4box;
 
 struct Box {
     uint32_t type = 0;
@@ -197,31 +183,6 @@ bool ZeroTimes(uint8_t *data, const Box &b, uint64_t v0Bytes, uint64_t v1Bytes) 
 constexpr uint64_t kMvhdBytes[2] = {100, 112};
 constexpr uint64_t kTkhdBytes[2] = {84, 96};
 constexpr uint64_t kMdhdBytes[2] = {24, 36};
-
-// Builds boxes front to back; Open/Close bracket a box, and Close fills in its size.
-class Builder {
-public:
-    std::vector<uint8_t> out;
-    void U8(uint32_t v) { out.push_back((uint8_t)v); }
-    void U16(uint32_t v) { U8(v >> 8), U8(v); }
-    void U24(uint32_t v) { U8(v >> 16), U16(v & 0xFFFF); }
-    void U32(uint32_t v) { U16(v >> 16), U16(v & 0xFFFF); }
-    void Zeros(size_t n) { out.insert(out.end(), n, 0); }
-    void Bytes(const void *p, size_t n) { out.insert(out.end(), (const uint8_t *)p, (const uint8_t *)p + n); }
-    size_t Open(const char (&type)[5]) {
-        const size_t at = out.size();
-        U32(0);
-        Bytes(type, 4);
-        return at;
-    }
-    // A full box: version 0 and these flags.
-    size_t OpenFull(const char (&type)[5], uint32_t flags) {
-        const size_t at = Open(type);
-        U32(flags & 0xFFFFFF);
-        return at;
-    }
-    void Close(size_t at) { PutBe32(out.data() + at, (uint32_t)(out.size() - at)); }
-};
 
 // --- video.mp4 ----------------------------------------------------------------------------------
 
@@ -578,7 +539,7 @@ std::vector<uint8_t> SoundTrak(const Aac &aac, uint32_t trackId, uint64_t movieD
     b.U16(0), b.U16(0);  // layer, alternate group
     b.U16(0x0100);       // full volume
     b.U16(0);
-    for (uint32_t m : {0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u}) b.U32(m);  // identity
+    for (uint32_t m : kIdentity) b.U32(m);
     b.U32(0), b.U32(0);  // no picture
     b.Close(tkhd);
 
@@ -724,7 +685,7 @@ Status WriteSoundOnly(const Aac &aac, const std::wstring &path, std::wstring *wh
     mvhd.U32(0x00010000);  // rate 1.0
     mvhd.U16(0x0100);      // volume 1.0
     mvhd.Zeros(10);
-    for (uint32_t v : {0x00010000u, 0u, 0u, 0u, 0x00010000u, 0u, 0u, 0u, 0x40000000u}) mvhd.U32(v);  // identity
+    for (uint32_t v : kIdentity) mvhd.U32(v);
     mvhd.Zeros(24);  // pre-defined
     mvhd.U32(2);     // next_track_ID
     mvhd.Close(m);

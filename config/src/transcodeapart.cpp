@@ -6,6 +6,7 @@
 // UTF-8 line each:
 //   p <0..1000>   how far it has come
 //   hw            the picture was encoded on the graphics card
+//   copied        the picture was copied as it is
 //   ok            done; outputDir holds what Run writes
 //   e <message>   failed, with what the person is to read
 // A child that ends without "ok" or "e" (it crashed, or was ended) has failed. The child is in a
@@ -168,6 +169,8 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
         TerminateProcess(process.h, 1);
         return Failed(L"");
     }
+    // Cancelled already: the child stops before it starts.
+    if (cancel.load()) SetEvent(stop.h);
     ResumeThread(thread.h);
     thread.Close();
     // This process keeps no copy of what the child writes to, so the pipe ends when the child does.
@@ -202,6 +205,8 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
             const std::string line = pending.substr(0, end);
             if (line.rfind("p ", 0) == 0) {
                 if (progress) progress(std::clamp(std::atoi(line.c_str() + 2), 0, 1000) / 1000.0);
+            } else if (line == "copied") {
+                r.copied = true;
             } else if (line == "hw") {
                 r.hardware = true;
             } else if (line == "ok") {
@@ -254,7 +259,7 @@ int RunChild(const std::vector<std::wstring> &args) {
         source.size = (uint64_t)size;
     }
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    std::atomic<bool> cancel{false}, done{false};
+    std::atomic<bool> cancel{WaitForSingleObject(stop, 0) == WAIT_OBJECT_0}, done{false};
     std::thread watcher([&] {
         while (!done.load())
             if (WaitForSingleObject(stop, 100) == WAIT_OBJECT_0) {
@@ -272,6 +277,7 @@ int RunChild(const std::vector<std::wstring> &args) {
     done = true;
     watcher.join();
     if (r.hardware) Say(out, "hw");
+    if (r.copied) Say(out, "copied");
     std::string why = ToUtf8(r.error);
     for (char &c : why)
         if (c == 10 || c == 13) c = 32;  // one line per message

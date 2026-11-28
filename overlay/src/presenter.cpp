@@ -34,7 +34,8 @@ struct Params {
     // under it, where its loop crossfades, with that frame's visible part.
     float mix;
     float fromUvMax[2];
-    float padding;
+    float fullRange;  // the video's samples span 0-255
+
     float liveScale[2], liveOffset[2];
 };
 static_assert(sizeof(Params) % 16 == 0, "constant buffer size");
@@ -576,6 +577,7 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
                 p.source = 1.0f;
                 p.uvMax[0] = pic.frame->uMax;
                 p.uvMax[1] = pic.frame->vMax;
+                p.fullRange = pic.frame->fullRange ? 1.0f : 0.0f;
                 views[0] = pic.frame->luma;
                 views[1] = pic.frame->chroma;
                 if (pic.frame->from > 0.0f && pic.frame->fromLuma && pic.frame->fromChroma) {
