@@ -54,6 +54,8 @@
   "color.gold": "金色",
   "color.hex": "{label}（十六進位）",
   "color.ink": "墨色",
+  "color.pick": "從預覽中取色",
+  "color.pick_hint": "按一下以取色，按 Esc 取消",
   "color.pink": "櫻花粉",
   "color.sky": "天藍",
   "color.warm": "暖白",
