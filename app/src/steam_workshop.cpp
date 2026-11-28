@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cwchar>
 
+#include "animelogon/components.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
@@ -299,6 +300,11 @@ std::string NormalizedComponent(const std::wstring &file) {
     return skin::Normalize(parsed);
 }
 
+std::string InstalledComponentKey(const std::wstring &id) {
+    if (GetFileAttributesW(ComponentAlcPath(id).c_str()) != INVALID_FILE_ATTRIBUTES) return Format2KeyOf(ComponentDir(id));
+    return NormalizedComponent(ComponentFilePath(id));
+}
+
 Reuse StagedReuse(const std::vector<std::wstring> &dirs) {
     Reuse r;
     for (const std::wstring &dir : dirs) {
@@ -308,6 +314,18 @@ Reuse StagedReuse(const std::vector<std::wstring> &dirs) {
             else r.wallpapers.insert(hash);
         }
         WIN32_FIND_DATAW fd;
+        // Format 2 components, each staged as a folder components\<name>\.
+        HANDLE folders = FindFirstFileW((dir + L"\\components\\*").c_str(), &fd);
+        if (folders != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring name = fd.cFileName;
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || name == L"." || name == L"..") continue;
+                const std::string key = Format2KeyOf(dir + L"\\components\\" + name);
+                if (key.empty()) r.componentsKnown = false;
+                else r.components.insert(key);
+            } while (FindNextFileW(folders, &fd));
+            FindClose(folders);
+        }
         HANDLE find = FindFirstFileW((dir + L"\\components\\*.xml").c_str(), &fd);
         if (find == INVALID_HANDLE_VALUE) continue;
         do {

@@ -410,6 +410,19 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
     return true;
 }
 
+// A staged format 2 component's key (Format2Key): component.alc with its assets and modules; the
+// bitmaps decoded from the assets follow from them and are left out.
+std::string KeyOf(const StagedFormat2 &c) {
+    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
+    for (const auto &[rel, bytes] : c.files) {
+        if (rel.compare(0, 7, L"images\\") == 0) continue;
+        std::wstring name = rel;
+        std::replace(name.begin(), name.end(), L'\\', L'/');
+        files.emplace_back(name, bytes);
+    }
+    return Format2Key(c.alc, std::move(files));
+}
+
 bool ReadStagedTheme(const std::wstring &file, theme::Form form, theme::Theme *out, std::wstring *why) {
     Handle h = OpenSource(file, why);
     if (!h) return false;
@@ -619,6 +632,25 @@ bool WriteWallpaper(const Target &t, const std::wstring &id, StagedWallpaper &w,
         return Fail(why, Format(L"writing wallpaper %s failed (%lu)", id.c_str(), e));
     }
     return true;
+}
+
+// An installed format 2 component's key, its files read as installed ones are (trusted); empty
+// when any of them cannot be.
+std::string InstalledFormat2Key(const Target &t, const std::wstring &id) {
+    const std::wstring dir = In(t, ComponentDir(id));
+    std::vector<uint8_t> source;
+    std::vector<std::wstring> names;
+    std::wstring why;
+    if (!ReadInstalled(t, In(t, ComponentAlcPath(id)), alc::kMaxBytes, &source, &why) || !Format2Files(dir, &names)) return "";
+    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
+    for (const std::wstring &name : names) {
+        std::wstring native = name;
+        std::replace(native.begin(), native.end(), L'/', L'\\');
+        std::vector<uint8_t> bytes;
+        if (!ReadInstalled(t, dir + L"\\" + native, package::kMaxPartBytes, &bytes, &why)) return "";
+        files.emplace_back(name, std::move(bytes));
+    }
+    return Format2Key(source, std::move(files));
 }
 
 bool WriteComponent(const Target &t, const std::wstring &id, const std::string &text, std::wstring *why) {
@@ -981,15 +1013,21 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         return Refused(L"package: refused", why);
     const bool hasWallpaper = theme::IsPackageWallpaperRef(th.wallpaper);
     std::vector<std::wstring> componentFiles;  // "<name>.xml", for each components/<name>.xml
-    for (const std::wstring &file : theme::PackageFiles(th))
-        if (theme::IsPackageComponentRef(file)) componentFiles.push_back(file.substr(file.find(L'/') + 1));
+    std::vector<std::wstring> format2Dirs;     // "<name>", a folder for each components/<name>.alcomponent
+    for (const std::wstring &file : theme::PackageFiles(th)) {
+        if (!theme::IsPackageComponentRef(file)) continue;
+        const std::wstring leaf = file.substr(file.find(L'/') + 1);
+        if (theme::IsPackageFormat2Ref(file)) format2Dirs.push_back(leaf.substr(0, leaf.rfind(L'.')));
+        else componentFiles.push_back(leaf);
+    }
+    const bool hasComponents = !componentFiles.empty() || !format2Dirs.empty();
     const bool hasMusic = theme::IsPackageMusicRef(th.music);
     std::vector<std::wstring> dirs;
     if (hasWallpaper) dirs.push_back(kWallpaperDirName);
-    if (!componentFiles.empty()) dirs.push_back(kComponentsDirName);
+    if (hasComponents) dirs.push_back(kComponentsDirName);
     if (hasMusic) dirs.push_back(kMusicDirName);
     if (!HoldsExactly(dir, {kThemeName}, dirs, &why) ||
-        (!componentFiles.empty() && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, {}, &why)))
+        (hasComponents && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, format2Dirs, &why)))
         return Refused(L"package: refused", why);
     // The music, staged as for --commit-file: kept in the library's files\, once however often it comes.
     StagedSound music;
@@ -1002,10 +1040,24 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (video != (w.info.kind == WallpaperKind::Video) || (th.wallpaper == L"wallpaper.alscene") != (w.info.kind == WallpaperKind::Scene))
             return Refused(L"package: refused", L"theme.xml names " + th.wallpaper + L" but a different kind is staged");
     }
-    std::map<std::wstring, std::string> staged;  // package file -> normalised component
+    // Each component with what the installed ones are compared by: format 1's normalised text, which
+    // is also what is written, or a format 2 component's key and its files.
+    struct Staged {
+        std::string key;
+        bool format2 = false;
+        StagedFormat2 files;
+    };
+    std::map<std::wstring, Staged> staged;  // package file -> component
     for (const std::wstring &name : componentFiles)
-        if (!ReadStagedComponent(dir + L"\\" + kComponentsDirName + L"\\" + name, &staged[L"components/" + name], &why))
+        if (!ReadStagedComponent(dir + L"\\" + kComponentsDirName + L"\\" + name, &staged[L"components/" + name].key, &why))
             return Refused(L"package: refused", why);
+    for (const std::wstring &name : format2Dirs) {
+        Staged &s = staged[L"components/" + name + L".alcomponent"];
+        s.format2 = true;
+        if (!ReadStagedFormat2(dir + L"\\" + kComponentsDirName + L"\\" + name, &s.files, &why))
+            return Refused(L"package: refused", L"components\\" + name + L": " + why);
+        if ((s.key = KeyOf(s.files)).empty()) return Refused(L"package: refused", L"components\\" + name + L" could not be hashed");
+    }
 
     // Ids: what is installed already is used again, everything else is new.
     PackageResult r;
@@ -1028,20 +1080,22 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         for (const std::wstring &id : Entries(In(t, ComponentsDir()))) {
             std::string text;
             std::wstring reason;
-            if (InstalledComponent(t, id, &text, &reason)) byText.emplace(text, id);
+            if (!InstalledComponent(t, id, &text, &reason)) continue;
+            if (text.empty()) text = InstalledFormat2Key(t, id);  // a format 2 component
+            if (!text.empty()) byText.emplace(text, id);
         }
     }
-    std::vector<std::pair<std::wstring, const std::string *>> toWrite;  // new component id -> text
-    for (const auto &[file, text] : staged) {
-        auto it = byText.find(text);
+    std::vector<std::pair<std::wstring, const Staged *>> toWrite;  // new component id -> component
+    for (const auto &[file, component] : staged) {
+        auto it = byText.find(component.key);
         if (it != byText.end()) {
             if (std::find(r.componentsReused.begin(), r.componentsReused.end(), it->second) == r.componentsReused.end() &&
                 std::none_of(toWrite.begin(), toWrite.end(), [&](const auto &n) { return n.first == it->second; }))
                 r.componentsReused.push_back(it->second);
         } else {
             const std::wstring id = FreshId(In(t, ComponentsDir()), &taken);
-            it = byText.emplace(text, id).first;
-            toWrite.emplace_back(id, &text);
+            it = byText.emplace(component.key, id).first;
+            toWrite.emplace_back(id, &component);
         }
         r.components[file] = it->second;
     }
@@ -1058,8 +1112,9 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         return Refused(L"package", what);
     };
     if (hasMusic && !KeepSound(t, music, &musicWritten, &why)) return undo(why);
-    for (const auto &[id, text] : toWrite) {
-        if (!WriteComponent(t, id, *text, &why)) return undo(why);
+    for (const auto &[id, component] : toWrite) {
+        const bool ok = component->format2 ? WriteFormat2(t, id, component->files, &why) : WriteComponent(t, id, component->key, &why);
+        if (!ok) return undo(why);
         written.push_back(In(t, ComponentDir(id)));
     }
     if (hasWallpaper && !r.wallpaperReused) {

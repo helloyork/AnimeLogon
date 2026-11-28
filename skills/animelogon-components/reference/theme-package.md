@@ -54,8 +54,10 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
     under different ids.
   - `ref`: a built-in component (`clock`, `battery`, `media`, `countdown`, `spectrum`) or a file in
-    the package, `components/<name>.xml`, where `<name>` is 1–32 characters of lowercase letters,
-    digits, `_` and `-`, starting with a letter or digit.
+    the package: `components/<name>.xml` for a format 1 component, or `components/<name>.alcomponent`
+    for a format 2 one ([format-2.md](format-2.md)), where `<name>` is 1–32 characters of lowercase
+    letters, digits, `_` and `-`, starting with a letter or digit. A theme that places a format 2
+    component says `format="2"`.
   - `visible`: `true` (default) or `false`.
 - `<set key value>`, up to 128 per component: a setting id of the component with one of its values,
   or an adjustment such as `p1.l1.t1.weight` with a value of that attribute
@@ -71,7 +73,8 @@ these entries, with these lowercase names, and nothing else:
 |---|---|
 | `theme.xml` | required, at most 64 KB |
 | `wallpaper.mp4`, `.png`, `.jpg` or `.webp` | the one `theme.xml` names; none when it names `default` or `none` |
-| `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 8, each at most 64 KB |
+| `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 8 in all, each at most 64 KB |
+| `components/<name>.alcomponent` | likewise, a format 2 component as its own `.alcomponent` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
 | `preview.png` | optional, at most 16 MB |
 
@@ -89,6 +92,7 @@ evening\
   music.m4a                optional
   components\
     weekday.xml
+    greeting.alcomponent   a format 2 component: component_check --pack-component greeting greeting.alcomponent
 ```
 
 Then pack it, by one of:
@@ -111,7 +115,8 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
 
 - Select **Import…** in the AnimeLogon app and choose **Theme package**. Windows asks for
   administrator approval once. The theme and its components get new ids; component files are
-  stored as AnimeLogon read them, without comments.
+  stored as AnimeLogon read them, without comments. A component already installed with the same
+  content is used again rather than installed twice.
 - To share a theme as it is now, open its menu in the theme library and select **Export theme
   package…**. The
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the

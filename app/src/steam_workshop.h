@@ -121,9 +121,13 @@ std::wstring StagedWallpaperHash(const std::wstring &dir);
 // The component as the elevated helper compares it with installed ones: parsed and written again
 // (skin::Normalize). Empty when the file cannot be read or parsed.
 std::string NormalizedComponent(const std::wstring &file);
+// An installed component as the elevated helper compares it: format 1's normalised text, or a
+// format 2 component's key (components.h Format2Key). Empty when it cannot be read.
+std::string InstalledComponentKey(const std::wstring &id);
 
 // What packages staged for --commit-package would use again of what is installed: wallpapers by
-// SHA-256 and components by their normalised text, as store.cpp's CommitPackage finds them.
+// SHA-256 and components by their normalised text or format 2 key, as store.cpp's CommitPackage
+// finds them.
 // `...Known` is false when a staged one could not be looked at: then any installed one might be.
 struct Reuse {
     std::set<std::wstring> wallpapers;

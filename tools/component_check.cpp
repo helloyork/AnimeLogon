@@ -4,7 +4,8 @@
 //
 //   component_check <path>...
 //       Checks each path: a component file (an .xml whose root element is <component>), a theme
-//       package (.altheme), or a folder laid out as one (theme.xml, components\<name>.xml, and
+//       package (.altheme), or a folder laid out as one (theme.xml, components\<name>.xml or
+//       components\<name>.alcomponent for a format 2 component, and
 //       optionally one wallpaper.mp4, .png, .jpg or .webp and a preview.png). A package is checked
 //       as the settings app's importer checks it, except that the wallpaper is not decoded; on top
 //       of that, every value theme.xml sets must be one its component takes, since any other is
@@ -349,6 +350,7 @@ int CheckReference(const fs::path &file) {
 // A theme package's entries, from an .altheme or a folder laid out as one.
 struct Contents {
     std::map<std::string, std::string> xml;     // theme.xml and components/<name>.xml, by entry name
+    std::map<std::string, std::vector<uint8_t>> packed;  // components/<name>.alcomponent, by entry name
     std::map<std::string, fs::path> files;      // every entry, and where it is when it is a file on disk
     std::string wallpaper;                      // its entry name, if there is one
     std::string music;                          // likewise
@@ -379,7 +381,7 @@ bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *
         package::Kind kind = package::Kind::Theme;
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             problems->push_back(FromUtf8(name) + L" is not part of a theme package (names are lowercase: theme.xml, "
-                                                 L"components/<name>.xml, wallpaper.<ext>, music.<ext>, preview.png)");
+                                                 L"components/<name>.xml or .alcomponent, wallpaper.<ext>, music.<ext>, preview.png)");
             continue;
         }
         if (kind == package::Kind::Wallpaper) {
@@ -390,7 +392,11 @@ bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *
             if (!c->music.empty()) problems->push_back(L"more than one music file");
             c->music = name;
         }
-        if (kind == package::Kind::Theme || kind == package::Kind::Component) {
+        if (kind == package::Kind::Component && theme::IsPackageFormat2Ref(FromUtf8(name))) {
+            std::string bytes;
+            if (!ReadFile(path, package::kMaxPackedComponentBytes, &bytes)) problems->push_back(FromUtf8(name) + L": cannot be read, or too large");
+            else c->packed[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+        } else if (kind == package::Kind::Theme || kind == package::Kind::Component) {
             std::string bytes;
             if (!ReadFile(path, package::kMaxXmlBytes, &bytes)) problems->push_back(FromUtf8(name) + L": cannot be read, or larger than 64 KB");
             else c->xml[name] = std::move(bytes);
@@ -416,7 +422,11 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
         c->files[e.name] = fs::path();
         if (e.kind == package::Kind::Wallpaper) c->wallpaper = e.name;
         if (e.kind == package::Kind::Music) c->music = e.name;
-        if (e.kind == package::Kind::Theme || e.kind == package::Kind::Component) {
+        if (e.kind == package::Kind::Component && theme::IsPackageFormat2Ref(FromUtf8(e.name))) {
+            std::vector<uint8_t> bytes;
+            if (!reader.Read(e, package::kMaxPackedComponentBytes, &bytes, &why)) problems->push_back(FromUtf8(e.name) + L": " + why);
+            else c->packed[e.name] = std::move(bytes);
+        } else if (e.kind == package::Kind::Theme || e.kind == package::Kind::Component) {
             std::vector<uint8_t> bytes;
             if (!reader.Read(e, package::kMaxXmlBytes, &bytes, &why)) problems->push_back(FromUtf8(e.name) + L": " + why);
             else c->xml[e.name] = std::string(bytes.begin(), bytes.end());
@@ -424,6 +434,9 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
     }
     return problems->empty();
 }
+
+void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files, std::vector<std::wstring> *problems,
+                       std::vector<std::wstring> *notes, std::wstring *summary, std::shared_ptr<alc::Component> *out = nullptr);
 
 // What staging::Package (config/src/staging.cpp) checks before it stages a package, the wallpaper
 // itself aside, and then the values theme.xml sets against the components it places.
@@ -462,8 +475,44 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
     for (const auto &[name, bytes] : c.xml)
         if (name != "theme.xml" && std::find(named.begin(), named.end(), FromUtf8(name)) == named.end())
             problems->push_back(FromUtf8(name) + L" is not used by theme.xml");
+    for (const auto &[name, bytes] : c.packed)
+        if (std::find(named.begin(), named.end(), FromUtf8(name)) == named.end())
+            problems->push_back(FromUtf8(name) + L" is not used by theme.xml");
     std::map<std::wstring, skin::Skin> components;
     for (const std::wstring &file : named) {
+        if (theme::IsPackageFormat2Ref(file)) {
+            // Its own archive, checked as an .alcomponent imported on its own would be.
+            const auto packed = c.packed.find(ToUtf8(file));
+            if (packed == c.packed.end()) {
+                problems->push_back(L"theme.xml names " + file + L", which is missing");
+                continue;
+            }
+            package::Reader inner;
+            if (!inner.OpenBytes(packed->second, &why)) {
+                problems->push_back(file + L": " + why);
+                continue;
+            }
+            std::map<std::string, std::vector<uint8_t>> files;
+            bool read = true;
+            for (const package::Entry &e : inner.Entries()) {
+                std::vector<uint8_t> bytes;
+                if (!inner.Read(e, package::kMaxPartBytes, &bytes, &why)) {
+                    problems->push_back(file + L": " + why);
+                    read = false;
+                    break;
+                }
+                files[e.name] = std::move(bytes);
+            }
+            if (!read) continue;
+            std::vector<std::wstring> own, ownNotes;
+            std::wstring ownSummary;
+            std::shared_ptr<alc::Component> parsed;
+            CheckFormat2Files(files, &own, &ownNotes, &ownSummary, &parsed);
+            for (const std::wstring &p : own) problems->push_back(file + L": " + p);
+            for (const std::wstring &n : ownNotes) notes->push_back(file + L": " + n);
+            if (parsed && own.empty()) components[file] = skin::FromFormat2(parsed, L"");
+            continue;
+        }
         const auto found = c.xml.find(ToUtf8(file));
         if (found == c.xml.end()) {
             problems->push_back(L"theme.xml names " + file + L", which is missing");
@@ -531,10 +580,10 @@ bool Format2Files(const fs::path &path, std::map<std::string, std::vector<uint8_
     return true;
 }
 
-// Checks a format 2 component as the importer would, and says what it is.
-void CheckFormat2(const fs::path &path, std::vector<std::wstring> *problems, std::vector<std::wstring> *notes, std::wstring *summary) {
-    std::map<std::string, std::vector<uint8_t>> files;
-    if (!Format2Files(path, &files, problems)) return;
+// Checks a format 2 component's files (by their names in an .alcomponent) as the importer would,
+// and says what it is; `out` (optional) receives it when it reads.
+void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files, std::vector<std::wstring> *problems,
+                       std::vector<std::wstring> *notes, std::wstring *summary, std::shared_ptr<alc::Component> *out) {
     const auto alcFile = files.find("component.alc");
     if (alcFile == files.end()) return problems->push_back(L"there is no component.alc");
     auto c = std::make_shared<alc::Component>();
@@ -578,6 +627,14 @@ void CheckFormat2(const fs::path &path, std::vector<std::wstring> *problems, std
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) notes->push_back(Format(L"it declares %zu Feed module(s)", c->feed.size()));
     if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
+    if (out) *out = c;
+}
+
+// The same for a component.alc (standing for its folder) or an .alcomponent.
+void CheckFormat2(const fs::path &path, std::vector<std::wstring> *problems, std::vector<std::wstring> *notes, std::wstring *summary) {
+    std::map<std::string, std::vector<uint8_t>> files;
+    if (!Format2Files(path, &files, problems)) return;
+    CheckFormat2Files(files, problems, notes, summary);
 }
 
 int PackComponent(const fs::path &folder, const fs::path &out) {

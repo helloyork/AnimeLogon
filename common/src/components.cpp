@@ -5,7 +5,11 @@
 #include <map>
 #include <mutex>
 
+#include <algorithm>
+
 #include "animelogon/alc.h"
+#include "animelogon/package.h"
+#include "animelogon/sha256.h"
 #include "animelogon/library.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -312,6 +316,80 @@ std::vector<ComponentEntry> ListComponents() {
     } while (FindNextFileW(find, &fd));
     FindClose(find);
     return out;
+}
+
+bool Format2Files(const std::wstring &dir, std::vector<std::wstring> *names, size_t maxFiles) {
+    names->clear();
+    std::vector<std::wstring> pending{L"assets", L"lib"};
+    while (!pending.empty()) {
+        const std::wstring rel = pending.back();
+        pending.pop_back();
+        std::wstring native = rel;
+        std::replace(native.begin(), native.end(), L'/', L'\\');
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((dir + L"\\" + native + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch,
+                                       nullptr, 0);
+        if (find == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = fd.cFileName;
+            if (name == L"." || name == L".." || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring child = rel + L"/" + name;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                if (child.size() < 200 && rel.compare(0, 6, L"assets") == 0) pending.push_back(child);
+                continue;
+            }
+            bool fits = alc::IsAssetPath(child);
+            if (!fits && rel == L"lib") {
+                std::string narrow;
+                for (wchar_t c : child) narrow.push_back(c >= 0x20 && c <= 0x7E ? (char)c : '?');
+                package::Kind kind;
+                fits = package::Classify(narrow, &kind) && kind == package::Kind::Part;
+            }
+            if (!fits) continue;
+            if (names->size() >= maxFiles) {
+                FindClose(find);
+                return false;
+            }
+            names->push_back(child);
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    std::sort(names->begin(), names->end());
+    return true;
+}
+
+std::string Format2Key(const std::vector<uint8_t> &source, std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files) {
+    std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+    Sha256 hash;
+    // Each part with its length first, so no two different sets of files run together the same.
+    auto part = [&hash](const void *bytes, size_t size) {
+        const uint64_t n = size;
+        hash.Update(&n, sizeof n);
+        hash.Update(bytes, size);
+    };
+    part(source.data(), source.size());
+    for (const auto &[name, bytes] : files) {
+        const std::string utf8 = ToUtf8(name);
+        part(utf8.data(), utf8.size());
+        part(bytes.data(), bytes.size());
+    }
+    const std::wstring hex = hash.Finish();
+    return hex.empty() ? std::string() : "format 2 " + ToUtf8(hex);
+}
+
+std::string Format2KeyOf(const std::wstring &dir) {
+    std::vector<uint8_t> source;
+    std::vector<std::wstring> names;
+    if (!secure::ReadFileBytes(dir + L"\\component.alc", &source, alc::kMaxBytes) || !Format2Files(dir, &names)) return "";
+    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
+    for (const std::wstring &name : names) {
+        std::wstring native = name;
+        std::replace(native.begin(), native.end(), L'/', L'\\');
+        std::vector<uint8_t> bytes;
+        if (!secure::ReadFileBytes(dir + L"\\" + native, &bytes, package::kMaxPartBytes)) return "";
+        files.emplace_back(name, std::move(bytes));
+    }
+    return Format2Key(source, std::move(files));
 }
 
 }  // namespace animelogon

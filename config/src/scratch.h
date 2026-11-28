@@ -6,9 +6,11 @@
 #include <windows.h>
 
 #include <cwchar>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/resolve.h"
 #include "animelogon/secure.h"
@@ -115,6 +117,14 @@ public:
     bool LoadComponent(const std::wstring &id, animelogon::skin::Skin *out, std::wstring *why) const override {
         using namespace animelogon;
         if (BuiltInComponent(id, out)) return true;
+        const std::wstring alcPath = store::In(t_, ComponentAlcPath(id));
+        if (GetFileAttributesW(alcPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            auto parsed = std::make_shared<alc::Component>();
+            std::wstring reason;
+            if (!alc::Parse(ReadText(alcPath, alc::kMaxBytes), parsed.get(), &reason)) return why && (*why = reason, false);
+            *out = skin::FromFormat2(std::move(parsed), store::In(t_, ComponentDir(id)));
+            return true;
+        }
         return skin::Parse(ReadText(store::In(t_, ComponentFilePath(id)), 64 * 1024), out, why);
     }
     bool LoadSound(const std::wstring &id, animelogon::files::File *out, std::wstring *why) const override {

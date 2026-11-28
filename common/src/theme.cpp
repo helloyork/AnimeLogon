@@ -23,6 +23,13 @@ const wchar_t *const kPackageWallpapers[] = {L"wallpaper.mp4", L"wallpaper.png",
 const wchar_t *const kPackageMusic[] = {L"music.wav", L"music.mp3", L"music.m4a", L"music.flac"};
 constexpr wchar_t kComponentsPrefix[] = L"components/";
 constexpr wchar_t kXmlSuffix[] = L".xml";
+// A format 2 component travels in a theme package as its own component archive.
+constexpr wchar_t kAlcomponentSuffix[] = L".alcomponent";
+
+bool EndsWith(const std::wstring &s, const wchar_t *suffix) {
+    const size_t n = wcslen(suffix);
+    return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
+}
 
 // Room for the root, the wallpaper, and every instance with all of its sets.
 xml::Limits ThemeLimits() {
@@ -259,9 +266,10 @@ bool IsPackageMusicRef(const std::wstring &ref) {
 }
 
 bool IsPackageComponentRef(const std::wstring &ref) {
-    const size_t prefix = wcslen(kComponentsPrefix), suffix = wcslen(kXmlSuffix);
+    const size_t prefix = wcslen(kComponentsPrefix);
+    const size_t suffix = wcslen(EndsWith(ref, kAlcomponentSuffix) ? kAlcomponentSuffix : kXmlSuffix);
     if (ref.size() <= prefix + suffix || ref.compare(0, prefix, kComponentsPrefix) != 0 ||
-        ref.compare(ref.size() - suffix, suffix, kXmlSuffix) != 0)
+        !(EndsWith(ref, kXmlSuffix) || EndsWith(ref, kAlcomponentSuffix)))
         return false;
     const std::wstring name = ref.substr(prefix, ref.size() - prefix - suffix);
     if (name.size() > kMaxPackageName) return false;
@@ -272,6 +280,8 @@ bool IsPackageComponentRef(const std::wstring &ref) {
     }
     return true;
 }
+
+bool IsPackageFormat2Ref(const std::wstring &ref) { return IsPackageComponentRef(ref) && EndsWith(ref, kAlcomponentSuffix); }
 
 std::vector<std::wstring> PackageFiles(const Theme &theme) {
     std::vector<std::wstring> files;
@@ -379,7 +389,10 @@ std::string Normalize(const Theme &theme) {
     // A theme with music or a crossfade says format 2, one without 1, which AnimeLogon before them
     // reads too.
     const bool music = theme.music != kMusicVideo || theme.musicVolume != 1.0f || theme.musicCrossfade > 0.0f;
-    const bool second = music || theme.crossfade > 0.0f;
+    // So does one carrying a format 2 component, which AnimeLogon before them cannot show.
+    const bool format2 = std::any_of(theme.components.begin(), theme.components.end(),
+                                     [](const Instance &i) { return IsPackageFormat2Ref(i.ref); });
+    const bool second = music || theme.crossfade > 0.0f || format2;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     xml::Element wallpaper;

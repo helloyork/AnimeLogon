@@ -15,8 +15,10 @@
 //                                   importer's check, not the reader's.
 //   music.wav, music.mp3,           at most one of the four, the one theme.xml's <music> names;
 //   music.m4a, music.flac           at most kMaxMusicBytes
-//   components/<name>.xml           0 to kMaxComponents, <name> matching
-//                                   [a-z0-9][a-z0-9_-]{0,31}; each at most kMaxXmlBytes
+//   components/<name>.xml           0 to kMaxComponents in all, <name> matching
+//   components/<name>.alcomponent   [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
+//                                   each .alcomponent (a format 2 component's own archive,
+//                                   below) at most kMaxPackedComponentBytes
 //   (The wallpaper and component names are checked by theme::IsPackageWallpaperRef and
 //   theme::IsPackageComponentRef, so an entry is allowed exactly when theme.xml could name it.)
 //   preview.png                     optional; at most kMaxPreviewBytes
@@ -79,6 +81,8 @@ constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
 // A theme's music: room for the longest the library keeps (files.h), 20 minutes, as a WAV at 48 kHz.
 constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
+// A format 2 component inside a theme package: what importing one on its own stages at most.
+constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 
 // Alc and Part: a component archive's component.alc, and its assets and modules.
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
@@ -103,7 +107,7 @@ struct Entry {
     std::string name;       // as in the archive, for example "components/clock.xml"
     Kind kind = Kind::Theme;
     std::string extension;  // "xml", "mp4", "png", "jpg" or "webp"
-    std::string component;  // Kind::Component: <name> in components/<name>.xml; otherwise empty
+    std::string component;  // Kind::Component: <name> in components/<name>.xml or .alcomponent; otherwise empty
     uint32_t size = 0;      // bytes
     uint32_t crc = 0;
     uint64_t offset = 0;    // where the entry's bytes start in the archive

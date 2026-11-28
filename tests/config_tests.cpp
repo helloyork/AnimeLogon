@@ -1168,3 +1168,99 @@ TEST(ImportFormat2Component) {
     CHECK(!package::WriteToMemory(items, &zip, &why));
     secure::RemoveTree(scratch);
 }
+
+TEST(ThemePackageCarriesFormat2Component) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::string alcText =
+        "<meta format=\"2\" name=\"Sky\" author=\"someone\"/>\n"
+        "<settings><text id=\"words\" label=\"Words\" default=\"hi\" max=\"20\"/></settings>\n"
+        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{settings.words}</text></line></panel>\n";
+    const std::string svg =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#FFD54A\"/></svg>";
+    std::vector<uint8_t> dot((size_t)8 * 8 * 4, 200);
+    std::vector<uint8_t> png;
+    std::wstring why;
+    CHECK(image::EncodePng(8, 8, dot.data(), dot.size(), &png, &why));
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src + L"\\assets\\sub");
+    paths::CreateDirectories(src + L"\\lib");
+    WriteAll(src + L"\\component.alc", alcText);
+    WriteAll(src + L"\\assets\\sun.svg", svg);
+    WriteAll(src + L"\\assets\\sub\\dot.png", png.data(), png.size());
+    WriteAll(src + L"\\lib\\util.lua", std::string("return {}"));
+    const std::wstring staged = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", staged).ok);
+    CHECK(store::CommitComponent(t, kIdA, staged) == commit::kOk);
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+
+    // The built-in theme with the component placed and one of its settings given.
+    const ScratchStore disk(t);
+    Settings s;
+    ThemeOverrides &o = s.themeOverrides[L"default"];
+    o.wallpaper = L"default";
+    o.instances[L"sky"].ref = std::wstring(kIdA);
+    o.instances[L"sky"].values[L"words"] = L"hello";
+    std::vector<package::Item> items;
+    std::wstring error;
+    CHECK(exporter::Build(L"default", s, disk, scratch, &items, &error));
+    const std::string packedName = "components/" + ToUtf8(kIdA) + ".alcomponent";
+    CHECK(items.size() == 2 && items[0].name == "theme.xml" && items[1].name == packedName);
+    std::vector<uint8_t> zip;
+    CHECK(package::WriteToMemory(items, &zip, &why));
+
+    // Inside: the theme names the component by its archive, which holds component.alc, the assets and
+    // the module, and not the bitmaps decoded from the assets.
+    package::Reader reader;
+    CHECK(reader.OpenBytes(zip, &why));
+    std::vector<uint8_t> bytes;
+    theme::Theme th;
+    CHECK(reader.Read(reader.Theme(), package::kMaxXmlBytes, &bytes, &why) && theme::Parse(Text(bytes), theme::Form::Package, &th, &why));
+    CHECK(Text(bytes).find("format=\"2\"") != std::string::npos);
+    const theme::Instance *sky = th.Find(L"sky");
+    CHECK(sky && sky->ref == FromUtf8(packedName) && sky->sets.at(L"words") == L"hello");
+    package::Reader inner;
+    CHECK(reader.Read(*reader.Find(packedName), package::kMaxPackedComponentBytes, &bytes, &why) && inner.OpenBytes(bytes, &why));
+    std::vector<std::string> names;
+    for (const package::Entry &e : inner.Entries()) names.push_back(e.name);
+    std::sort(names.begin(), names.end());
+    CHECK((names == std::vector<std::string>{"assets/sub/dot.png", "assets/sun.svg", "component.alc", "lib/util.lua"}));
+
+    // Imported here again, the component installed already is used again.
+    const std::wstring file = scratch + L"\\sky.altheme";
+    CHECK(WriteAll(file, zip));
+    std::atomic<bool> cancel{false};
+    const std::wstring dir = ImportDir(scratch);
+    CHECK(staging::Package(file, dir, cancel, nullptr).ok);
+    const std::wstring stagedSky = dir + L"\\components\\" + kIdA;
+    CHECK(Exists(stagedSky + L"\\component.alc") && Exists(stagedSky + L"\\images\\sun.svg.bmp"));
+    CHECK(!Format2KeyOf(stagedSky).empty() && Format2KeyOf(stagedSky) == Format2KeyOf(installed));
+    store::PackageResult r;
+    CHECK(store::CommitPackage(t, dir, &r) == commit::kOk);
+    CHECK(r.componentsReused == std::vector<std::wstring>{kIdA} && r.components[FromUtf8(packedName)] == kIdA);
+    CHECK(CountEntries(store::In(t, ComponentsDir())) == 1);
+
+    // On another machine it is installed afresh, the same files and bitmaps as here.
+    PlainTarget other(scratch + L"\\other");
+    const std::wstring dir2 = ImportDir(scratch);
+    CHECK(staging::Package(file, dir2, cancel, nullptr).ok);
+    store::PackageResult r2;
+    CHECK(store::CommitPackage(other, dir2, &r2) == commit::kOk && r2.componentsReused.empty());
+    const std::wstring id2 = r2.components[FromUtf8(packedName)];
+    const std::wstring there = store::In(other, ComponentDir(id2));
+    CHECK(IsComponentId(id2) && Text(ReadAll(there + L"\\component.alc")) == alcText);
+    CHECK(ReadAll(there + L"\\images\\sun.svg.bmp") == ReadAll(installed + L"\\images\\sun.svg.bmp"));
+    CHECK(Exists(there + L"\\lib\\util.lua") && Exists(there + L"\\images\\sub\\dot.png.bmp"));
+    theme::Theme placed;
+    CHECK(theme::Parse(Text(ReadAll(store::In(other, ThemeFilePath(r2.themeId)))), theme::Form::Installed, &placed, &why));
+    CHECK(placed.Find(L"sky") && placed.Find(L"sky")->ref == id2);
+
+    // A staged component folder with anything more in it is refused, and nothing is written.
+    const std::wstring dir3 = ImportDir(scratch);
+    CHECK(staging::Package(file, dir3, cancel, nullptr).ok);
+    WriteAll(dir3 + L"\\components\\" + kIdA + L"\\assets\\run.exe", std::string("MZ"));
+    PlainTarget third(scratch + L"\\third");
+    CHECK(store::CommitPackage(third, dir3, nullptr) == commit::kFailed);
+    CHECK(CountEntries(store::In(third, ComponentsDir())) == 0);
+    secure::RemoveTree(scratch);
+}

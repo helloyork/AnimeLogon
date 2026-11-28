@@ -198,6 +198,10 @@ std::wstring RealPath(const std::wstring &dir) {
     return real;
 }
 
+// A format 2 component a theme package carries as its own archive, staged into `dir` the way
+// Component stages an .alcomponent; defined with that below.
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir);
+
 }  // namespace
 
 std::wstring NewImportDir() {
@@ -304,6 +308,24 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
     // Components, normalised.
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
     for (const std::wstring &file : named) {
+        if (theme::IsPackageFormat2Ref(file)) {
+            // components\<name>\ for components/<name>.alcomponent, holding what --commit-component takes.
+            const std::wstring leaf = file.substr(file.find(L'/') + 1);
+            const std::wstring sub = dir + L"\\components\\" + leaf.substr(0, leaf.rfind(L'.'));
+            package::Reader packed;
+            if (!reader.Read(*reader.Find(ToUtf8(file)), package::kMaxPackedComponentBytes, &bytes, &why) ||
+                !packed.OpenBytes(std::move(bytes), &why)) {
+                ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), why.c_str());
+                return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", why}}));
+            }
+            if (!CreateDirectoryW(sub.c_str(), nullptr)) return Error(animelogon::i18n::Tr("error.temp_file"));
+            const Result r = PackedFormatTwo(packed, sub);
+            if (!r.ok) {
+                ALOG(L"import: %s %s %s", source.c_str(), file.c_str(), r.error.c_str());
+                return Error(animelogon::i18n::Tr("package.error.component", {{L"name", file}, {L"why", r.error}}));
+            }
+            continue;
+        }
         skin::Skin parsed;
         if (!reader.Read(*reader.Find(ToUtf8(file)), package::kMaxXmlBytes, &bytes, &why) ||
             !skin::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &why)) {
@@ -445,30 +467,53 @@ bool IsModule(const std::wstring &name) {
 
 bool IsAsset(const std::wstring &name) { return alc::IsAssetPath(name); }
 
+using Files = std::vector<std::pair<std::wstring, std::vector<uint8_t>>>;
+
+// component.alc and the assets and modules of a component archive (package.h).
+bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes, Files *files, std::wstring *why) {
+    for (const package::Entry &e : archive.Entries()) {
+        if (e.kind == package::Kind::Preview) continue;
+        if (e.kind != package::Kind::Alc && e.kind != package::Kind::Part) return *why = L"it is not a component archive", false;
+        std::vector<uint8_t> bytes;
+        if (!archive.Read(e, e.kind == package::Kind::Alc ? alc::kMaxBytes : package::kMaxPartBytes, &bytes, why)) return false;
+        if (e.kind == package::Kind::Alc) *alcBytes = std::move(bytes);
+        else files->emplace_back(std::wstring(e.name.begin(), e.name.end()), std::move(bytes));
+    }
+    return true;
+}
+
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir);
+
+Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir) {
+    std::vector<uint8_t> alcBytes;
+    Files files;
+    std::wstring why;
+    if (!FromArchive(archive, &alcBytes, &files, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    return WriteFormatTwo(alcBytes, files, dir);
+}
+
 Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
     std::vector<uint8_t> alcBytes;
-    std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
+    Files files;
     std::wstring why;
     if (Extension(source) == L"alcomponent") {
         package::Reader archive;
         if (!archive.Open(source, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
-        for (const package::Entry &e : archive.Entries()) {
-            std::vector<uint8_t> bytes;
-            if (e.kind == package::Kind::Preview) continue;
-            if (!archive.Read(e, e.kind == package::Kind::Alc ? alc::kMaxBytes : package::kMaxPartBytes, &bytes, &why))
-                return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
-            if (e.kind == package::Kind::Alc) alcBytes = std::move(bytes);
-            else if (e.kind == package::Kind::Part) files.emplace_back(std::wstring(e.name.begin(), e.name.end()), std::move(bytes));
-            else return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", L"it is not a component archive"}}));
-        }
-    } else {
-        // A component.alc stands for its folder.
-        const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
-        uint64_t total = 0;
-        if (!secure::ReadFileBytes(source, &alcBytes, alc::kMaxBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
-        if (!Gather(folder, L"assets", IsAsset, &files, &total, &why) || !Gather(folder, L"lib", IsModule, &files, &total, &why))
-            return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+        return PackedFormatTwo(archive, dir);
     }
+    // A component.alc stands for its folder.
+    const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
+    uint64_t total = 0;
+    if (!secure::ReadFileBytes(source, &alcBytes, alc::kMaxBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
+    if (!Gather(folder, L"assets", IsAsset, &files, &total, &why) || !Gather(folder, L"lib", IsModule, &files, &total, &why))
+        return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    return WriteFormatTwo(alcBytes, files, dir);
+}
+
+// The component as --commit-component takes it: component.alc, its assets and modules, and each
+// asset decoded into the canonical bitmap the logon screen reads.
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir) {
+    std::wstring why;
     alc::Component parsed;
     if (!alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why))
         return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
