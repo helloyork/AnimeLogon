@@ -74,6 +74,7 @@ constexpr size_t kRecentMax = kTrayRecentMax;
 enum class RotationTrigger {
     Interval,  // every `rotation_minutes`, counted while somebody is signed in
     Lock,      // after each logon screen: the next lock or boot shows the next theme
+    Start,     // only as its time period begins: each time the period comes round, the next theme
 };
 // In which order it moves through them.
 enum class RotationOrder {
@@ -115,6 +116,39 @@ std::wstring RenderFpsText(int fps);
 constexpr int kRotationMinutes = 30, kRotationMinutesMin = 5, kRotationMinutesMax = 1440;
 // The most themes `rotation_themes` may list.
 constexpr size_t kRotationMax = 64;
+
+// A time period of the rotation, `rotation_period.<n>.*` with n from 1: while it holds the local
+// time, the logon screen moves through the period's own themes, in its own way, instead of
+// `rotation_themes`. Where periods overlap, the one listed first holds.
+//   time    = HH:MM-HH:MM  local wall-clock time. An end before the start runs past midnight into
+//                          the next day; an end equal to the start is a whole day.
+//   days    = mon,tue,...  the days it begins on (a period running past midnight goes on into the
+//                          next day whatever that day is)
+//   themes  = <id>,<id>    one theme to show it all the time, more to move through
+//   trigger = start | interval | lock     (start: the next theme each time the period begins)
+//   minutes = 5..1440      for trigger = interval
+//   order   = sequential | shuffle
+constexpr uint8_t kEveryDay = 0x7F;  // `days`: bit 0 Monday to bit 6 Sunday
+constexpr size_t kRotationPeriodMax = 24;
+struct RotationPeriod {
+    int start = 0, end = 0;  // minutes after midnight, 0 to 1439
+    uint8_t days = kEveryDay;
+    std::vector<std::wstring> themes;
+    RotationTrigger trigger = RotationTrigger::Start;
+    int minutes = kRotationMinutes;
+    RotationOrder order = RotationOrder::Sequential;
+    bool operator==(const RotationPeriod &o) const {
+        return start == o.start && end == o.end && days == o.days && themes == o.themes && trigger == o.trigger &&
+               minutes == o.minutes && order == o.order;
+    }
+    bool operator!=(const RotationPeriod &o) const { return !(*this == o); }
+};
+// A period's `time` (HH:MM-HH:MM) and `days`, as settings.ini writes them, and back. Times are
+// 00:00 to 23:59 with two digits each; days are the three-letter English names, each once.
+bool ParsePeriodTime(std::wstring_view text, int *start, int *end);
+std::wstring PeriodTimeText(int start, int end);
+bool ParsePeriodDays(std::wstring_view text, uint8_t *days);
+std::wstring PeriodDaysText(uint8_t days);
 
 struct AudioSource {
     bool enabled = true;
@@ -201,11 +235,14 @@ struct Settings {
     // ids, at most kRotationMax) instead of always showing `theme`; `rotation_trigger` (interval or
     // lock), `rotation_minutes` and `rotation_order` (sequential or shuffle) say how. `theme` is then
     // the theme last chosen by hand: choosing one that is in the list moves the rotation to it.
+    // `rotation_period.<n>.*`: time periods with lists of their own (RotationPeriod), in order; the
+    // list above holds the rest of the time.
     bool rotation = false;
     std::vector<std::wstring> rotationThemes;
     RotationTrigger rotationTrigger = RotationTrigger::Interval;
     int rotationMinutes = kRotationMinutes;
     RotationOrder rotationOrder = RotationOrder::Sequential;
+    std::vector<RotationPeriod> rotationPeriods;
     // `render_quality`, `render_fps`, `render_fps_battery`, `render_fps_saver`, `render_video_memory`,
     // `render_particles`: how every scene is drawn.
     RenderSettings render;
@@ -258,7 +295,7 @@ bool Parse(std::wstring_view text, ComponentDisplays *out);  // auto, primary or
 const wchar_t *ToString(OtherDisplays displays);
 bool Parse(std::wstring_view text, OtherDisplays *out);  // blur, picture or black
 const wchar_t *ToString(RotationTrigger trigger);
-bool Parse(std::wstring_view text, RotationTrigger *out);  // interval or lock
+bool Parse(std::wstring_view text, RotationTrigger *out);  // interval, lock or start
 const wchar_t *ToString(RotationOrder order);
 bool Parse(std::wstring_view text, RotationOrder *out);  // sequential or shuffle
 const wchar_t *ToString(RenderQuality quality);

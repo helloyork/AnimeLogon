@@ -907,6 +907,49 @@ TEST(AppLibraryKeepsTheThemeList) {
     CHECK(text.find(L"\"rotation\":{\"on\":true,\"trigger\":\"lock\",\"minutes\":15,\"order\":\"shuffle\"") != std::wstring::npos);
 }
 
+TEST(AppLibraryKeepsTheRotationsPeriods) {
+    FakeStores s = Stores();
+    using List = std::vector<std::wstring>;
+    s.settings = L"theme = " + kThemeT + L"\r\nrotation = true\r\nrotation_themes = " + kThemeT + L"\r\n";
+    app::Library l(s);
+    // Added with a time and no themes; the page counts periods from 1, as settings.ini does.
+    CHECK(l.SetGlobal(L"rotation.period.add", L"18:00-06:00") && l.settings().rotationPeriods.size() == 1);
+    CHECK(!l.SetGlobal(L"rotation.period.add", L"25:00-06:00") && l.settings().rotationPeriods.size() == 1);
+    CHECK(l.settings().rotationPeriods[0].themes.empty() && l.settings().rotationPeriods[0].trigger == RotationTrigger::Start);
+    CHECK(l.SetGlobal(L"rotation.period.1.themes", kThemeU + L",default") &&
+          l.settings().rotationPeriods[0].themes == (List{kThemeU, L"default"}));
+    CHECK(!l.SetGlobal(L"rotation.period.1.themes", L"cccccccccccccccc") && !l.SetGlobal(L"rotation.period.1.themes", kThemeU + L"," + kThemeU));
+    CHECK(l.SetGlobal(L"rotation.period.1.days", L"fri,sat") && l.settings().rotationPeriods[0].days == (1 << 4 | 1 << 5));
+    CHECK(!l.SetGlobal(L"rotation.period.1.days", L""));
+    CHECK(l.SetGlobal(L"rotation.period.1.trigger", L"interval") && l.SetGlobal(L"rotation.period.1.minutes", L"60") &&
+          l.SetGlobal(L"rotation.period.1.order", L"shuffle") && !l.SetGlobal(L"rotation.period.1.minutes", L"4"));
+    CHECK(l.SetGlobal(L"rotation.period.1.time", L"19:30-07:00") && l.settings().rotationPeriods[0].start == 19 * 60 + 30);
+    CHECK(!l.SetGlobal(L"rotation.period.2.time", L"08:00-09:00") && !l.SetGlobal(L"rotation.period.0.time", L"08:00-09:00"));
+    // Moved to the front: listed first, it holds where periods overlap.
+    CHECK(l.SetGlobal(L"rotation.period.add", L"08:00-12:00") && l.SetGlobal(L"rotation.period.2.move", L"1"));
+    CHECK(l.settings().rotationPeriods[0].start == 8 * 60 && l.settings().rotationPeriods[1].start == 19 * 60 + 30);
+    CHECK(!l.SetGlobal(L"rotation.period.1.move", L"3"));
+    // A period's theme chosen by hand keeps the rotation on.
+    CHECK(l.Apply(kThemeU, L"") && l.settings().rotation);
+    // Written as settings.ini keeps it, and told to the page.
+    const Settings back = ParseSettings(SerializeSettings(l.settings()));
+    CHECK(back.rotationPeriods == l.settings().rotationPeriods);
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    CHECK(w.text().find(L"\"periods\":[{\"start\":\"08:00\",\"end\":\"12:00\",\"days\":127,\"themes\":[],\"trigger\":\"start\"") !=
+          std::wstring::npos);
+    CHECK(w.text().find(L"\"active\":") != std::wstring::npos && w.text().find(L"\"change\":{\"at\":") != std::wstring::npos);
+    // Renamed and removed themes follow; a removed period takes its place with it.
+    l.Move(kThemeU, L"dddddddddddddddd");
+    CHECK(l.settings().rotationPeriods[1].themes == (List{L"dddddddddddddddd", L"default"}));
+    l.Forget(L"dddddddddddddddd");
+    CHECK(l.settings().rotationPeriods[1].themes == (List{L"default"}));
+    CHECK(l.SetGlobal(L"rotation.period.1.remove", L"") && l.settings().rotationPeriods.size() == 1 &&
+          l.settings().rotationPeriods[0].start == 19 * 60 + 30);
+}
+
 TEST(AppTrayMenuMarksWhatTheLogonScreenShows) {
     FakeStores s = Stores();
     s.settings = L"theme = " + kThemeT + L"\r\ntray_recent = 2\r\nrecent = " + kThemeU + L",default," + kThemeT + L"\r\n";

@@ -133,6 +133,56 @@ export function NumberInput({ id, label, value, min, max, step, digits, unit, on
   );
 }
 
+// A time of day as HH:MM (24-hour), typed or stepped a quarter of an hour with the arrow keys (an hour
+// with Shift); Enter or leaving the field writes it, Esc puts back what it was. 9, 930 and 9:30 are
+// read as 09:00, 09:30 and 09:30.
+const dayTime = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+function readDayTime(text: string): number | null {
+  const m = /^(\d{1,2})(?:[:：.]?(\d{2}))?$/.exec(text.trim());
+  if (!m) return null;
+  const h = Number(m[1]), min = m[2] ? Number(m[2]) : 0;
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+export function TimeInput({ id, label, value, onCommit, size = 'sm' }: {
+  id?: string;
+  label?: string;
+  value: string;
+  onCommit: (v: string) => void;
+  size?: 'md' | 'sm';
+}) {
+  // What is typed, or a time written and not yet come back as `value`: the next step goes on from it.
+  const [text, setText] = useState<string | null>(null);
+  useEffect(() => setText(null), [value]);
+  const write = (m: number) => {
+    const next = dayTime(((m % 1440) + 1440) % 1440);
+    setText(next === value ? null : next);
+    if (next !== value) onCommit(next);
+  };
+  const commit = () => {
+    if (text == null) return;
+    const typed = readDayTime(text);
+    if (typed != null) write(typed);
+    else setText(null);
+  };
+  const key = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') commit();
+    else if (e.key === 'Escape') { setText(null); e.currentTarget.blur(); }
+    else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const now = readDayTime(text ?? value) ?? 0;
+      const step = e.shiftKey ? 60 : 15;
+      // To the next quarter (or hour) in that direction, then on by whole steps.
+      write(e.key === 'ArrowUp' ? Math.floor(now / step) * step + step : Math.ceil(now / step) * step - step);
+    }
+  };
+  return (
+    <label className={cx('field', 'num', 'time', size === 'sm' && 'sm')}>
+      <input id={id} aria-label={label} inputMode="numeric" value={text ?? value} style={{ width: '5.5ch' }}
+        onFocus={e => e.currentTarget.select()} onChange={e => setText(e.currentTarget.value)} onBlur={commit} onKeyDown={key} />
+    </label>
+  );
+}
+
 // A line of text, written when Enter is pressed or the field is left.
 export function TextInput({ id, label, value, onCommit, size = 'md', maxLength, mono, autoFocus, onEnter, live }: {
   id?: string;

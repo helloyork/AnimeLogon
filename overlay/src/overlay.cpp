@@ -332,10 +332,21 @@ bool LoadStill(Presenter &presenter) {
 // the bake that follows it gives the agent the new sign-in picture to set while the desktop is up.
 void TurnRotation() {
     const animelogon::Settings settings = animelogon::LoadSettings(false);
-    if (!settings.rotation) return;
+    // Turned on again, it starts from the theme in use (rotation.h): noted once when it is off.
+    static bool paused = false;
+    if (!settings.rotation) {
+        animelogon::rotation::State state;
+        if (!paused && animelogon::rotation::Load(&state) && animelogon::rotation::Pause(&state)) {
+            const DWORD e = animelogon::rotation::Save(state);
+            if (e != ERROR_SUCCESS) ALOG(L"rotation: rotation.ini could not be written (%lu)", e);
+        }
+        paused = true;
+        return;
+    }
+    paused = false;
     // Which listed themes are installed, looked at again once a minute or when settings.ini changes:
     // reading every theme.xml at each look would be most of the work.
-    static std::vector<std::wstring> playable;
+    static animelogon::rotation::Lists playable;
     static parkedplan::Stamp playableFor;
     static ULONGLONG playableAt = 0;
     const parkedplan::Stamp stamp = parkedplan::StampOf(animelogon::paths::SettingsPath());
@@ -353,7 +364,7 @@ void TurnRotation() {
     animelogon::rotation::Load(&state);
     static std::mt19937 random{std::random_device{}()};
     bool moved = false;
-    if (!animelogon::rotation::Advance(settings, playable, animelogon::rotation::Now(), &state, &moved,
+    if (!animelogon::rotation::Advance(settings, playable, animelogon::rotation::ClockNow(), &state, &moved,
                                        [](size_t n) { return (size_t)(random() % n); }))
         return;
     const DWORD e = animelogon::rotation::Save(state);

@@ -10,6 +10,7 @@
 #include "animelogon/rotation.h"
 #include "animelogon/settings.h"
 #include "animelogon/signin.h"
+#include "animelogon/text.h"
 
 using namespace animelogon;
 
@@ -31,6 +32,11 @@ Settings Rotating(std::vector<std::wstring> themes, RotationOrder order = Rotati
 }
 
 size_t First(size_t) { return 0; }
+
+// The main list alone; a clock in UTC.
+rotation::Lists Main(std::vector<std::wstring> ids) { return {std::move(ids)}; }
+rotation::Lists Main(rotation::Lists lists) { return lists; }
+rotation::Clock At(uint64_t t) { return {t, t}; }
 
 }  // namespace
 
@@ -112,17 +118,17 @@ TEST(RotationMovesOnEveryInterval) {
     rotation::State st;
     bool moved = true;
     // The first look starts at the theme chosen and counts from then.
-    CHECK(rotation::Advance(s, playable, kT0, &st, &moved, First));
+    CHECK(rotation::Advance(s, Main(playable), At(kT0), &st, &moved, First));
     CHECK(!moved && st.current == kA && st.chosen == kA && st.since == kT0 && st.themes == playable);
-    CHECK(!rotation::Advance(s, playable, kT0 + 9 * kMinute, &st, &moved, First) && !moved);
+    CHECK(!rotation::Advance(s, Main(playable), At(kT0 + 9 * kMinute), &st, &moved, First) && !moved);
     CHECK(rotation::NextAt(s, st) == kT0 + 10 * kMinute);
-    CHECK(rotation::Advance(s, playable, kT0 + 10 * kMinute, &st, &moved, First) && moved && st.current == kB);
+    CHECK(rotation::Advance(s, Main(playable), At(kT0 + 10 * kMinute), &st, &moved, First) && moved && st.current == kB);
     CHECK(rotation::Shown(s, st) == kB && st.since == kT0 + 10 * kMinute);
     // Long away: one step, not several.
-    CHECK(rotation::Advance(s, playable, kT0 + 500 * kMinute, &st, &moved, First) && st.current == kC);
-    CHECK(rotation::Advance(s, playable, kT0 + 510 * kMinute, &st, &moved, First) && st.current == kA);
+    CHECK(rotation::Advance(s, Main(playable), At(kT0 + 500 * kMinute), &st, &moved, First) && st.current == kC);
+    CHECK(rotation::Advance(s, Main(playable), At(kT0 + 510 * kMinute), &st, &moved, First) && st.current == kA);
     // A clock set back counts from now.
-    CHECK(rotation::Advance(s, playable, kT0, &st, &moved, First) && !moved && st.since == kT0);
+    CHECK(rotation::Advance(s, Main(playable), At(kT0), &st, &moved, First) && !moved && st.since == kT0);
 }
 
 TEST(RotationMovesAfterEachLogonScreen) {
@@ -131,11 +137,11 @@ TEST(RotationMovesAfterEachLogonScreen) {
     rotation::State st;
     bool moved = false;
     st.screen = kT0 - 100;  // the boot's logon screen, before anyone signed in
-    rotation::Advance(s, s.rotationThemes, kT0, &st, &moved, First);
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0), &st, &moved, First);
     CHECK(st.current == kA && rotation::NextAt(s, st) == 0);
-    CHECK(!rotation::Advance(s, s.rotationThemes, kT0 + 1000 * kMinute, &st, &moved, First));
+    CHECK(!rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 1000 * kMinute), &st, &moved, First));
     st.screen = kT0 + 1000 * kMinute + 1;
-    CHECK(rotation::Advance(s, s.rotationThemes, kT0 + 1000 * kMinute + 2, &st, &moved, First) && moved);
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 1000 * kMinute + 2), &st, &moved, First) && moved);
     CHECK(st.current == kB);
 }
 
@@ -146,13 +152,13 @@ TEST(RotationShuffleShowsEachThemeOnceARound) {
     bool moved = false;
     unsigned seed = 7;
     auto pick = [&](size_t n) { seed = seed * 1103515245u + 12345u; return (size_t)(seed >> 8) % n; };
-    rotation::Advance(s, playable, kT0, &st, &moved, pick);
+    rotation::Advance(s, Main(playable), At(kT0), &st, &moved, pick);
     uint64_t now = kT0;
     // The first round is the other three themes, each once.
     std::set<std::wstring> seen;
     for (int i = 0; i < 3; ++i) {
         now += 10 * kMinute;
-        rotation::Advance(s, playable, now, &st, &moved, pick);
+        rotation::Advance(s, Main(playable), At(now), &st, &moved, pick);
         CHECK(moved && st.current != kA);
         seen.insert(st.current);
     }
@@ -162,7 +168,7 @@ TEST(RotationShuffleShowsEachThemeOnceARound) {
     std::wstring last = st.current;
     for (int i = 0; i < 400; ++i) {
         now += 10 * kMinute;
-        rotation::Advance(s, playable, now, &st, &moved, pick);
+        rotation::Advance(s, Main(playable), At(now), &st, &moved, pick);
         CHECK(moved && st.current != last);
         last = st.current;
         ++count[st.current];
@@ -175,29 +181,29 @@ TEST(RotationFollowsTheListAndTheHand) {
     Settings s = Rotating({kA, kB, kC});
     rotation::State st;
     bool moved = false;
-    rotation::Advance(s, s.rotationThemes, kT0, &st, &moved, First);
-    rotation::Advance(s, s.rotationThemes, kT0 + 10 * kMinute, &st, &moved, First);
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0), &st, &moved, First);
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 10 * kMinute), &st, &moved, First);
     CHECK(st.current == kB);
     // A theme added: the one shown stays, the time counted goes on.
     s.rotationThemes = {kA, kB, kC, kD};
-    CHECK(rotation::Advance(s, s.rotationThemes, kT0 + 11 * kMinute, &st, &moved, First) && !moved);
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 11 * kMinute), &st, &moved, First) && !moved);
     CHECK(st.current == kB && st.since == kT0 + 10 * kMinute && st.themes.size() == 4);
     // The one shown taken out: the theme chosen when it is in the list, else the first.
     s.rotationThemes = {kC, kD};
-    CHECK(rotation::Advance(s, s.rotationThemes, kT0 + 12 * kMinute, &st, &moved, First) && moved && st.current == kC);
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 12 * kMinute), &st, &moved, First) && moved && st.current == kC);
     // A listed theme chosen by hand: shown at once, and the rotation goes on from it.
     s.theme = kD;
     CHECK(rotation::Shown(s, st) == kD);
-    CHECK(rotation::Advance(s, s.rotationThemes, kT0 + 13 * kMinute, &st, &moved, First) && !moved);
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 13 * kMinute), &st, &moved, First) && !moved);
     CHECK(st.current == kD && st.chosen == kD && st.since == kT0 + 13 * kMinute);
     // Uninstalled themes are not played; one theme left never moves.
     const auto playable = rotation::Playable(s, [&](const std::wstring &id) { return id == kC; });
-    CHECK(playable == (std::vector<std::wstring>{kC}));
-    CHECK(rotation::Advance(s, playable, kT0 + 900 * kMinute, &st, &moved, First) && st.current == kC);
-    CHECK(!rotation::Advance(s, playable, kT0 + 2000 * kMinute, &st, &moved, First));
+    CHECK(playable == (rotation::Lists{{kC}}));
+    CHECK(rotation::Advance(s, Main(playable), At(kT0 + 900 * kMinute), &st, &moved, First) && st.current == kC);
+    CHECK(!rotation::Advance(s, Main(playable), At(kT0 + 2000 * kMinute), &st, &moved, First));
     // Off: nothing changes.
     s.rotation = false;
-    CHECK(!rotation::Advance(s, s.rotationThemes, kT0 + 3000 * kMinute, &st, &moved, First));
+    CHECK(!rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 3000 * kMinute), &st, &moved, First));
 }
 
 TEST(RotationTellsWhatComesNext) {
@@ -205,42 +211,333 @@ TEST(RotationTellsWhatComesNext) {
     Settings s = Rotating({kA, kB, kC, kD});
     rotation::State st;
     bool moved = false;
-    rotation::Advance(s, s.rotationThemes, kT0, &st, &moved, First);
-    CHECK(rotation::Upcoming(s, s.rotationThemes, st) == (Ids{kB, kC, kD}));
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0), &st, &moved, First);
+    CHECK(rotation::Upcoming(s, Main(s.rotationThemes), st) == (Ids{kB, kC, kD}));
     // Round the end of the list.
-    rotation::Advance(s, s.rotationThemes, kT0 + 20 * kMinute, &st, &moved, First);
-    rotation::Advance(s, s.rotationThemes, kT0 + 40 * kMinute, &st, &moved, First);
-    CHECK(st.current == kC && rotation::Upcoming(s, s.rotationThemes, st) == (Ids{kD, kA, kB}));
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 20 * kMinute), &st, &moved, First);
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 40 * kMinute), &st, &moved, First);
+    CHECK(st.current == kC && rotation::Upcoming(s, Main(s.rotationThemes), st) == (Ids{kD, kA, kB}));
     // A theme chosen by hand counts at once, before the logon screen has looked.
     s.theme = kB;
-    CHECK(rotation::Upcoming(s, s.rotationThemes, st) == (Ids{kC, kD, kA}));
+    CHECK(rotation::Upcoming(s, Main(s.rotationThemes), st) == (Ids{kC, kD, kA}));
     // Uninstalled themes are passed over; with one theme, or off, nothing comes next.
-    CHECK(rotation::Upcoming(s, {kA, kB, kD}, st) == (Ids{kD, kA}));
-    CHECK(rotation::Upcoming(s, {kB}, st).empty());
+    CHECK(rotation::Upcoming(s, Main({kA, kB, kD}), st) == (Ids{kD, kA}));
+    CHECK(rotation::Upcoming(s, Main({kB}), st).empty());
     s.rotation = false;
-    CHECK(rotation::Upcoming(s, s.rotationThemes, st).empty());
+    CHECK(rotation::Upcoming(s, Main(s.rotationThemes), st).empty());
 
     // Shuffled: the rest of the round, which is exactly what Advance will show.
     Settings r = Rotating({kA, kB, kC, kD}, RotationOrder::Shuffle);
     rotation::State sh;
     unsigned seed = 3;
     auto pick = [&](size_t n) { seed = seed * 1103515245u + 12345u; return (size_t)(seed >> 8) % n; };
-    rotation::Advance(r, r.rotationThemes, kT0, &sh, &moved, pick);
-    CHECK(rotation::Upcoming(r, r.rotationThemes, sh).empty());  // no round drawn yet
-    rotation::Advance(r, r.rotationThemes, kT0 + 10 * kMinute, &sh, &moved, pick);
-    const Ids next = rotation::Upcoming(r, r.rotationThemes, sh);
+    rotation::Advance(r, Main(r.rotationThemes), At(kT0), &sh, &moved, pick);
+    CHECK(rotation::Upcoming(r, Main(r.rotationThemes), sh).empty());  // no round drawn yet
+    rotation::Advance(r, Main(r.rotationThemes), At(kT0 + 10 * kMinute), &sh, &moved, pick);
+    const Ids next = rotation::Upcoming(r, Main(r.rotationThemes), sh);
     CHECK(next.size() == 2);
     uint64_t now = kT0 + 10 * kMinute;
     for (const std::wstring &id : next) {
         now += 10 * kMinute;
-        rotation::Advance(r, r.rotationThemes, now, &sh, &moved, pick);
+        rotation::Advance(r, Main(r.rotationThemes), At(now), &sh, &moved, pick);
         CHECK(sh.current == id);
     }
     // A theme taken out of the list drops out of the round.
-    rotation::Advance(r, r.rotationThemes, now + 10 * kMinute, &sh, &moved, pick);
-    const Ids round = rotation::Upcoming(r, r.rotationThemes, sh);
+    rotation::Advance(r, Main(r.rotationThemes), At(now + 10 * kMinute), &sh, &moved, pick);
+    const Ids round = rotation::Upcoming(r, Main(r.rotationThemes), sh);
     CHECK(round.size() == 2);
-    CHECK(rotation::Upcoming(r, {sh.current, round[1]}, sh) == (Ids{round[1]}));
+    CHECK(rotation::Upcoming(r, Main({sh.current, round[1]}), sh) == (Ids{round[1]}));
+}
+
+namespace {
+
+// A moment on the local wall clock, in FILETIME ticks.
+uint64_t Local(int day, int hour, int minute = 0, int month = 11, int year = 2026) {
+    SYSTEMTIME st{};
+    st.wYear = (WORD)year;
+    st.wMonth = (WORD)month;
+    st.wDay = (WORD)day;
+    st.wHour = (WORD)hour;
+    st.wMinute = (WORD)minute;
+    FILETIME ft{};
+    SystemTimeToFileTime(&st, &ft);
+    return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+}
+// November 2026: the 23rd is a Monday, the 27th a Friday.
+constexpr int kMon = 23, kFri = 27, kSat = 28, kSun = 29;
+
+RotationPeriod Period(const wchar_t *time, std::vector<std::wstring> themes, uint8_t days = kEveryDay,
+                      RotationTrigger trigger = RotationTrigger::Start) {
+    RotationPeriod p;
+    CHECK(ParsePeriodTime(time, &p.start, &p.end));
+    p.themes = std::move(themes);
+    p.days = days;
+    p.trigger = trigger;
+    return p;
+}
+
+// The rotation's lists as the overlay hands them over: every theme installed.
+rotation::Lists All(const Settings &s) {
+    return rotation::Playable(s, [](const std::wstring &) { return true; });
+}
+
+}  // namespace
+
+TEST(RotationPeriodKeysRoundTrip) {
+    Settings s;
+    s.rotationPeriods = {Period(L"22:00-06:00", {kB, kC}, 1 << 4, RotationTrigger::Interval),
+                         Period(L"00:00-00:00", {kD}, 1 << 5 | 1 << 6)};
+    s.rotationPeriods[0].minutes = 90;
+    s.rotationPeriods[0].order = RotationOrder::Shuffle;
+    const std::wstring text = SerializeSettings(s);
+    CHECK(text.find(L"rotation_period.1.time = 22:00-06:00\r\nrotation_period.1.days = fri\r\n") != std::wstring::npos);
+    CHECK(text.find(L"rotation_period.2.days = sat,sun\r\n") != std::wstring::npos);
+    std::vector<std::wstring> problems;
+    const Settings t = ParseSettings(text, &problems);
+    CHECK(problems.empty());
+    CHECK(t.rotationPeriods == s.rotationPeriods);
+    // The trigger that waits for a period to begin is a value of the main list's key too.
+    CHECK(ParseSettings(L"theme = default\r\nrotation_trigger = start\r\n").rotationTrigger == RotationTrigger::Start);
+}
+
+TEST(RotationPeriodKeysAreChecked) {
+    int a = 0, b = 0;
+    uint8_t days = 0;
+    CHECK(ParsePeriodTime(L"06:30 - 23:59", &a, &b) && a == 390 && b == 1439);
+    CHECK(!ParsePeriodTime(L"24:00-06:00", &a, &b) && !ParsePeriodTime(L"6:00-07:00", &a, &b) &&
+          !ParsePeriodTime(L"06:00", &a, &b) && !ParsePeriodTime(L"06:60-07:00", &a, &b));
+    CHECK(ParsePeriodDays(L"Sun, mon", &days) && days == (1 | 1 << 6) && PeriodDaysText(days) == L"mon,sun");
+    CHECK(!ParsePeriodDays(L"mon,mon", &days) && !ParsePeriodDays(L"monday", &days) && !ParsePeriodDays(L"", &days));
+    std::vector<std::wstring> problems;
+    const Settings s = ParseSettings(L"theme = default\r\n"
+                                     L"rotation_period.1.time = 18:00-06:00\r\n"
+                                     L"rotation_period.1.minutes = 4\r\n"         // too short: kept at its default
+                                     L"rotation_period.1.colour = red\r\n"        // no such field
+                                     L"rotation_period.0.time = 08:00-09:00\r\n"  // numbers start at 1
+                                     L"rotation_period.25.time = 08:00-09:00\r\n" // too many
+                                     L"rotation_period.3.themes = " + kA + L"\r\n", // no time: left out
+                                     &problems);
+    CHECK(s.rotationPeriods.size() == 1 && s.rotationPeriods[0].start == 1080 && s.rotationPeriods[0].minutes == kRotationMinutes &&
+          s.rotationPeriods[0].trigger == RotationTrigger::Start && s.rotationPeriods[0].days == kEveryDay);
+    CHECK(problems.size() == 5);
+}
+
+TEST(RotationPeriodsFollowTheLocalWeekday) {
+    for (int i = 0; i < 7; ++i) {
+        // Windows agrees on the day: Sunday is its 0.
+        SYSTEMTIME st{};
+        const uint64_t noon = Local(kMon + i, 12);
+        const FILETIME ft{(DWORD)noon, (DWORD)(noon >> 32)};
+        CHECK(FileTimeToSystemTime(&ft, &st) && st.wDayOfWeek == (i + 1) % 7);
+        Settings s = Rotating({kA});
+        s.rotationPeriods = {Period(L"10:00-14:00", {kB}, (uint8_t)(1 << i))};
+        for (int j = 0; j < 7; ++j) CHECK((rotation::InForce(s, Local(kMon + j, 12)) == 1) == (i == j));
+    }
+}
+
+TEST(RotationPeriodsHoldTheirTimes) {
+    Settings s = Rotating({kA});
+    // Begun on a Friday evening, it runs into Saturday morning.
+    s.rotationPeriods = {Period(L"22:00-06:00", {kB}, 1 << 4)};
+    CHECK(rotation::InForce(s, Local(kFri, 21, 59)) == 0 && rotation::InForce(s, Local(kFri, 22)) == 1);
+    CHECK(rotation::InForce(s, Local(kSat, 5, 59)) == 1 && rotation::InForce(s, Local(kSat, 6)) == 0);
+    CHECK(rotation::InForce(s, Local(kSat, 23)) == 0);
+    // A start and end alike: a whole day.
+    s.rotationPeriods = {Period(L"06:00-06:00", {kB}, 1)};
+    CHECK(rotation::InForce(s, Local(kMon, 6)) == 1 && rotation::InForce(s, Local(kMon + 1, 5, 59)) == 1 &&
+          rotation::InForce(s, Local(kMon + 1, 6)) == 0 && rotation::InForce(s, Local(kMon, 5, 59)) == 0);
+    // Overlapping, the first listed holds.
+    s.rotationPeriods = {Period(L"12:00-13:00", {kB}), Period(L"08:00-20:00", {kC})};
+    CHECK(rotation::InForce(s, Local(kFri, 12, 30)) == 1 && rotation::InForce(s, Local(kFri, 13, 30)) == 2);
+    std::swap(s.rotationPeriods[0], s.rotationPeriods[1]);
+    CHECK(rotation::InForce(s, Local(kFri, 12, 30)) == 1);
+    // A period with no themes yet holds no time.
+    s.rotationPeriods[0].themes.clear();
+    CHECK(rotation::InForce(s, Local(kFri, 9)) == 0 && rotation::InForce(s, Local(kFri, 12, 30)) == 2);
+}
+
+TEST(RotationKnowsWhenListsComeIntoForce) {
+    Settings s = Rotating({kA});
+    s.rotationPeriods = {Period(L"08:00-20:00", {kB})};
+    CHECK(rotation::OpenedAt(s, Local(kFri, 12, 30)) == Local(kFri, 8));
+    CHECK(rotation::OpenedAt(s, Local(kFri, 21)) == Local(kFri, 20));
+    CHECK(rotation::OpenedAt(s, Local(kSat, 7)) == Local(kFri, 20));
+    size_t list = 99;
+    CHECK(rotation::NextChange(s, Local(kFri, 7), &list) == Local(kFri, 8) && list == 1);
+    CHECK(rotation::NextChange(s, Local(kFri, 9), &list) == Local(kFri, 20) && list == 0);
+    // Day and night with nothing between: the night's end is the next change.
+    s.rotationPeriods = {Period(L"06:00-18:00", {kA}), Period(L"18:00-06:00", {kB})};
+    CHECK(rotation::NextChange(s, Local(kFri, 19), &list) == Local(kSat, 6) && list == 1);
+    // A whole day every day: each new round is a change.
+    s.rotationPeriods = {Period(L"06:00-06:00", {kB})};
+    CHECK(rotation::NextChange(s, Local(kFri, 10), &list) == Local(kSat, 6) && list == 1);
+    // Without periods nothing changes.
+    s.rotationPeriods.clear();
+    CHECK(rotation::NextChange(s, Local(kFri, 10), &list) == 0 && rotation::OpenedAt(s, Local(kFri, 10)) == 0);
+}
+
+TEST(RotationSwitchesWithThePeriods) {
+    // Day and night, a theme each; nothing else in the rotation.
+    Settings s = Rotating({});
+    s.theme = kA;
+    s.rotationPeriods = {Period(L"06:00-18:00", {kA}), Period(L"18:00-06:00", {kB})};
+    const rotation::Lists lists = All(s);
+    rotation::State st;
+    bool moved = false;
+    CHECK(rotation::Advance(s, lists, At(Local(kFri, 10)), &st, &moved, First) && !moved);
+    CHECK(st.period == 1 && rotation::Shown(s, st) == kA);
+    CHECK(!rotation::Advance(s, lists, At(Local(kFri, 17, 59)), &st, &moved, First));
+    CHECK(rotation::Advance(s, lists, At(Local(kFri, 18)), &st, &moved, First) && moved);
+    CHECK(st.period == 2 && rotation::Shown(s, st) == kB);
+    CHECK(!rotation::Advance(s, lists, At(Local(kSat, 5)), &st, &moved, First));
+    CHECK(rotation::Advance(s, lists, At(Local(kSat, 6, 1)), &st, &moved, First) && moved && rotation::Shown(s, st) == kA);
+    // The rest of the time, with an empty main list, shows the theme chosen by hand.
+    s.rotationPeriods[1] = Period(L"18:00-22:00", {kB});
+    s.theme = kC;
+    st.chosen = kC;
+    CHECK(rotation::Advance(s, All(s), At(Local(kSat, 23)), &st, &moved, First) && st.period == 0 && st.current.empty());
+    CHECK(rotation::Shown(s, st) == kC);
+}
+
+TEST(RotationPeriodShowsItsNextThemeEachTimeItComesRound) {
+    Settings s = Rotating({});
+    s.theme = kA;
+    s.rotationPeriods = {Period(L"06:00-18:00", {kA}), Period(L"18:00-06:00", {kB, kC, kD})};
+    const rotation::Lists lists = All(s);
+    rotation::State st;
+    bool moved = false;
+    rotation::Advance(s, lists, At(Local(kFri, 19)), &st, &moved, First);
+    CHECK(st.current == kB);
+    // It moves on only as the period begins.
+    CHECK(!rotation::Advance(s, lists, At(Local(kFri, 23)), &st, &moved, First));
+    CHECK(rotation::Upcoming(s, lists, st).empty() && rotation::NextAt(s, st) == 0);
+    rotation::Advance(s, lists, At(Local(kSat, 7)), &st, &moved, First);
+    CHECK(st.current == kA && st.marks[2].last == kB);
+    CHECK(rotation::NextIn(s, lists, st, 2) == kC);
+    rotation::Advance(s, lists, At(Local(kSat, 19)), &st, &moved, First);
+    CHECK(st.current == kC);
+    // Not looked at all day: the night's new round is still the next theme.
+    rotation::Advance(s, lists, At(Local(kSun, 19)), &st, &moved, First);
+    CHECK(st.current == kD);
+    rotation::Advance(s, lists, At(Local(kSun + 1, 19)), &st, &moved, First);
+    CHECK(st.current == kB);
+    // What is remembered survives the file.
+    rotation::State back;
+    CHECK(rotation::Parse(rotation::Serialize(st), &back) && back.period == st.period && back.marks == st.marks);
+}
+
+TEST(RotationPeriodShuffleShowsEachThemeOnceARound) {
+    Settings s = Rotating({});
+    s.theme = kA;
+    s.rotationPeriods = {Period(L"06:00-18:00", {kA}), Period(L"18:00-06:00", {kB, kC, kD})};
+    s.rotationPeriods[1].order = RotationOrder::Shuffle;
+    const rotation::Lists lists = All(s);
+    rotation::State st;
+    bool moved = false;
+    std::set<std::wstring> nights;
+    for (int d = 0; d < 3; ++d) {
+        rotation::Advance(s, lists, At(Local(kMon + d, 10)), &st, &moved, First);
+        CHECK(st.current == kA);
+        rotation::Advance(s, lists, At(Local(kMon + d, 19)), &st, &moved, First);
+        nights.insert(st.current);
+    }
+    CHECK(nights == (std::set<std::wstring>{kB, kC, kD}));
+}
+
+TEST(RotationPeriodMovesWithinItself) {
+    Settings s = Rotating({kA});
+    s.rotationPeriods = {Period(L"18:00-06:00", {kB, kC}, kEveryDay, RotationTrigger::Interval)};
+    s.rotationPeriods[0].minutes = 30;
+    const rotation::Lists lists = All(s);
+    rotation::State st;
+    bool moved = false;
+    rotation::Advance(s, lists, At(Local(kFri, 17)), &st, &moved, First);
+    CHECK(st.current == kA);
+    // The main list's own interval does not hold the period back, nor does the period use it.
+    rotation::Advance(s, lists, At(Local(kFri, 18)), &st, &moved, First);
+    CHECK(st.current == kB && rotation::NextAt(s, st) == Local(kFri, 18, 30));
+    CHECK(!rotation::Advance(s, lists, At(Local(kFri, 18, 29)), &st, &moved, First));
+    rotation::Advance(s, lists, At(Local(kFri, 18, 30)), &st, &moved, First);
+    CHECK(st.current == kC && rotation::Upcoming(s, lists, st) == (std::vector<std::wstring>{kB}));
+}
+
+TEST(RotationHandChosenThemeHoldsUntilTheNextMove) {
+    Settings s = Rotating({});
+    s.theme = kA;
+    s.rotationPeriods = {Period(L"06:00-18:00", {kA}), Period(L"18:00-06:00", {kC, kB})};
+    const rotation::Lists lists = All(s);
+    rotation::State st;
+    bool moved = false;
+    rotation::Advance(s, lists, At(Local(kFri, 10)), &st, &moved, First);
+    // Another period's theme, chosen by hand in the day: shown at once and kept until the night.
+    s.theme = kB;
+    CHECK(rotation::Shown(s, st) == kB);
+    CHECK(rotation::Advance(s, lists, At(Local(kFri, 10, 1)), &st, &moved, First) && !moved && st.current == kB);
+    CHECK(!rotation::Advance(s, lists, At(Local(kFri, 17)), &st, &moved, First));
+    CHECK(rotation::Advance(s, lists, At(Local(kFri, 18)), &st, &moved, First) && moved && st.current == kC);
+    CHECK(rotation::Advance(s, lists, At(Local(kSat, 6)), &st, &moved, First) && st.current == kA);
+    // A theme in no list is taken back at the next look: whoever chooses one turns the rotation off.
+    s.theme = kD;
+    CHECK(rotation::Advance(s, lists, At(Local(kSat, 7)), &st, &moved, First) && moved && rotation::Shown(s, st) == kA);
+    CHECK(rotation::Holds(s, kB) && !rotation::Holds(s, kD));
+}
+
+TEST(RotationStartsFromTheThemeInUseWhenTurnedOnAgain) {
+    Settings s = Rotating({kA, kB, kC});
+    const rotation::Lists lists = All(s);
+    rotation::State st;
+    bool moved = false;
+    rotation::Advance(s, lists, At(kT0), &st, &moved, First);
+    CHECK(st.current == kA);
+    // Off; a theme of the list chosen meanwhile; on again.
+    s.rotation = false;
+    CHECK(rotation::Pause(&st) && !rotation::Pause(&st) && st.period == -1);
+    s.theme = kC;
+    s.rotation = true;
+    CHECK(rotation::Advance(s, lists, At(kT0 + kMinute), &st, &moved, First) && st.current == kC && st.period == 0);
+    // Off at night, on again in the day: the day's list takes over at once.
+    s.rotationPeriods = {Period(L"18:00-06:00", {kD})};
+    rotation::Advance(s, All(s), At(Local(kFri, 19)), &st, &moved, First);
+    CHECK(st.current == kD);
+    rotation::Pause(&st);
+    s.theme = kD;  // what the settings app keeps when the rotation is turned off
+    rotation::Advance(s, All(s), At(Local(kSat, 10)), &st, &moved, First);
+    CHECK(st.period == 0 && st.current == kA);
+}
+
+TEST(RotationFromBeforePeriodsGoesOnWithoutMoving) {
+    Settings s = Rotating({kA, kB});
+    rotation::State st;
+    CHECK(rotation::Parse("format=1\nthemes=" + ToUtf8(kA) + "," + ToUtf8(kB) + "\ncurrent=" + ToUtf8(kB) + "\nchosen=" +
+                              ToUtf8(kA) + "\nsince=" + std::to_string(kT0) + "\n",
+                          &st));
+    CHECK(st.period == -1);
+    bool moved = false;
+    CHECK(rotation::Advance(s, All(s), At(kT0 + kMinute), &st, &moved, First) && !moved);
+    CHECK(st.current == kB && st.since == kT0 && st.period == 0);
+}
+
+TEST(RotationPeriodsGoByTheLocalClock) {
+    Settings s = Rotating({kA});
+    s.rotationPeriods = {Period(L"18:00-06:00", {kB})};
+    // Eight hours ahead of UTC: 19:00 here is 11:00 in UTC.
+    constexpr uint64_t kEight = 8 * 60 * kMinute;
+    const rotation::Clock evening{Local(kFri, 19) - kEight, Local(kFri, 19)};
+    rotation::State st;
+    bool moved = false;
+    rotation::Advance(s, All(s), {Local(kFri, 17) - kEight, Local(kFri, 17)}, &st, &moved, First);
+    CHECK(st.current == kA);
+    CHECK(rotation::Advance(s, All(s), evening, &st, &moved, First) && moved && st.current == kB && st.since == evening.utc);
+    CHECK(!rotation::Advance(s, All(s), {evening.utc + kMinute, evening.local + kMinute}, &st, &moved, First));
+}
+
+TEST(RotationStateWithPeriodsIsChecked) {
+    rotation::State st;
+    CHECK(!rotation::Parse("format=1\nperiod=25\n", &st));
+    CHECK(!rotation::Parse("format=1\nlast.x=" + ToUtf8(kA) + "\n", &st));
+    CHECK(!rotation::Parse("format=1\nbag.1=" + ToUtf8(kA) + "," + ToUtf8(kA) + "\n", &st));
+    CHECK(rotation::Parse("format=1\nperiod=3\nlast.0=" + ToUtf8(kA) + "\nbag.2=" + ToUtf8(kB) + "\n", &st));
+    CHECK(st.period == 3 && st.marks[0].last == kA && st.marks[2].bag == (std::vector<std::wstring>{kB}));
 }
 
 TEST(SignInHandOffIsCheckedAndNamedByKey) {
