@@ -755,6 +755,38 @@ void Host::Send(const json::Writer &message) {
     if (view_) view_->PostWebMessageAsJson(message.text().c_str());
 }
 
+void Host::Snapshot(int seq) {
+    const auto reply = [this, seq](bool ok) {
+        json::Writer w;
+        w.BeginObject().Member(L"type", L"snapshot").Member(L"seq", seq).Member(L"ok", ok).EndObject();
+        Send(w);
+    };
+    snapshot_.clear();
+    ComPtr<IStream> stream;
+    if (!view_ || FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream))) return reply(false);
+    const HRESULT hr = view_->CapturePreview(
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, stream.Get(),
+        Callback<ICoreWebView2CapturePreviewCompletedHandler>([this, stream, reply](HRESULT result) -> HRESULT {
+            STATSTG stat{};
+            HGLOBAL global = nullptr;
+            if (SUCCEEDED(result) && SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME)) &&
+                SUCCEEDED(GetHGlobalFromStream(stream.Get(), &global)) && stat.cbSize.QuadPart > 0 &&
+                stat.cbSize.QuadPart <= GlobalSize(global)) {
+                if (const auto *data = static_cast<const uint8_t *>(GlobalLock(global))) {
+                    snapshot_.assign(data, data + (size_t)stat.cbSize.QuadPart);
+                    GlobalUnlock(global);
+                }
+            }
+            if (snapshot_.empty()) ALOG(L"WebView2: the window could not be captured for the eyedropper: 0x%08X", (unsigned)result);
+            reply(!snapshot_.empty());
+            return S_OK;
+        }).Get());
+    if (FAILED(hr)) {
+        ALOG(L"WebView2: CapturePreview failed: 0x%08X", (unsigned)hr);
+        reply(false);
+    }
+}
+
 void Host::SendState() {
     json::Writer w;
     w.BeginObject().Member(L"type", L"state").Member(L"clock", ClockNow(library_.settings().clock));
@@ -1112,6 +1144,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path == L"preview") {
         body = previewBytes_;
         type = previewLayer_ ? L"image/png" : L"image/bmp";
+    } else if (path == L"snapshot") {
+        // Handed over once: the page keeps what it fetched, and the memory goes with it.
+        body.swap(snapshot_);
+        snapshot_.clear();
+        type = L"image/png";
     } else if (path.rfind(L"lift/without/", 0) == 0 || path.rfind(L"lift/only/", 0) == 0) {
         // A component lifted out of the open theme's picture, so that a drag on the page can move
         // its pixels at once (app/web/src/preview.ts): the picture as the stage shows it but
@@ -1376,6 +1413,8 @@ void Host::OnMessage(const json::Value &m) {
         previewMotion_ = m[L"motion"].Bool();
         RenderPreview();
         SendPreview(seq);
+    } else if (op == L"snapshot") {
+        Snapshot(seq);
     } else if (op == L"set") {
         Edited(library_.SetValue(instance, m[L"key"].Str(), m[L"value"].Str(), gesture), live, seq);
     } else if (op == L"setMany") {

@@ -467,7 +467,7 @@ TEST(AppLibraryAddsHidesAndRemovesInstances) {
     CHECK(!l.RemoveInstance(L"clock"));  // the theme's own can only be hidden
     CHECK(l.RemoveInstance(second));
     CHECK(l.Edited(kThemeT).components.size() == 2);
-    for (int i = 0; i < 10; ++i) l.AddInstance(kClockComponent);
+    for (size_t i = 0; i < theme::kMaxInstances; ++i) l.AddInstance(kClockComponent);
     CHECK(l.Edited(kThemeT).components.size() == theme::kMaxInstances);
     CHECK(l.AddInstance(kClockComponent).empty());
 }
@@ -670,7 +670,7 @@ TEST(AppLibraryDescribesTheOpenTheme) {
     json::Value v;
     CHECK(json::Parse(w.text(), &v));
     CHECK(v[L"id"].Str() == kThemeT && v[L"name"].Str() == L"T" && v[L"canUndo"].Bool());
-    CHECK(v[L"wallpaper"][L"kind"].Str() == L"image" && v[L"room"].Num() == 7);
+    CHECK(v[L"wallpaper"][L"kind"].Str() == L"image" && v[L"room"].Num() == (double)theme::kMaxInstances - 1);
     const json::Value &clock = v[L"instances"][0];
     CHECK(clock[L"label"].Str() == L"时钟" && clock[L"base"].Bool() && clock[L"panels"].Num() == 1);
     bool positionFolded = false, colorFolded = true;

@@ -1,6 +1,6 @@
 # Themes and theme packages
 
-A theme is one wallpaper and up to 8 components placed over it, and the background music the lock
+A theme is one wallpaper and up to 64 components placed over it, and the background music the lock
 screen plays with it. A theme package (`.altheme`) carries a theme with its wallpaper, component and
 music files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
@@ -21,8 +21,8 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `2` for a theme with `<music>` or a wallpaper
-  `crossfade`, otherwise `1`; AnimeLogon versions from before them read only format 1 and say that a
+- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, a wallpaper
+  `crossfade` or more than 8 components, otherwise `1`; AnimeLogon versions from before them read only format 1 and say that a
   format 2 theme needs a newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<wallpaper ref fit brightness? blur? crossfade?>`, exactly once.
@@ -49,7 +49,7 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
     loops with its video instead.
   - Without `<music>`, the wallpaper's own audio plays, if it has any. The person can always choose
     other music, or none, for the theme in AnimeLogon.
-- `<component id ref visible?>`, up to 8.
+- `<component id ref visible?>`, up to 64.
   - `id` names this placement: a lowercase letter, then up to 15 lowercase letters, digits or `-`.
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
     under different ids.
@@ -73,7 +73,7 @@ these entries, with these lowercase names, and nothing else:
 |---|---|
 | `theme.xml` | required, at most 64 KB |
 | `wallpaper.mp4`, `.png`, `.jpg` or `.webp` | the one `theme.xml` names; none when it names `default` or `none` |
-| `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 8 in all, each at most 64 KB |
+| `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomponent` | likewise, a format 2 component as its own `.alcomponent` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
 | `preview.png` | optional, at most 16 MB |

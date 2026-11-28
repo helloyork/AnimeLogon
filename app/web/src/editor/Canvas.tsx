@@ -36,6 +36,7 @@ import { displayName, getState, instOf, multiPanel, panelKey, ratioLabel, screen
 import type { Bound } from '../types';
 import { cx } from '../ui/controls';
 import { setDraft } from './draft';
+import { cancelPick, colorAt, pickAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import {
   adjustment,
   boundOf,
@@ -117,6 +118,10 @@ export function Canvas() {
   const [over, setOver] = useState(false);
   const dragRef = useRef<Drag | null>(null);
   dragRef.current = drag;
+  // A colour being picked off the stage (eyedropper.ts): the marks are off it meanwhile.
+  const { picking } = useEyedropper();
+  useEffect(() => setPickStage(stageRef.current));
+  useEffect(() => () => setPickStage(null), []);
 
   /* --- the stage's size: the display's shape, as large as the well allows --- */
   const shape = shapeOf(t.id);
@@ -142,6 +147,8 @@ export function Canvas() {
     fit();
     return () => ro.disconnect();
   }, [shape.width, shape.height, s.noVideo]);
+  // A picture frozen for picking a colour no longer fits a stage that has moved or changed size.
+  useEffect(() => cancelPick(), [stage.left, stage.top, stage.width, stage.height]);
   // A video that would not play: the picture is asked for again, with the wallpaper in it.
   useEffect(() => {
     if (s.noVideo) pv.asked = '';
@@ -482,7 +489,7 @@ export function Canvas() {
               {pv.previous && <Leaving url={pv.previous} />}
             </div>
 
-            <svg className="marks">
+            {!picking && <svg className="marks">
               {pv.screens.length > 1 && pv.screens.map((sc, i) => {
                 const a = { x: sc.left * k + 0.5, y: sc.top * k + 0.5, width: Math.max(0, (sc.right - sc.left) * k - 1), height: Math.max(0, (sc.bottom - sc.top) * k - 1), fill: 'none' };
                 return (
@@ -493,17 +500,18 @@ export function Canvas() {
                 );
               })}
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
-            </svg>
+            </svg>}
 
-            {hoverRects.map((r, i) => <div key={i} className="box hov" style={pad(r, 4)} />)}
-            {partRect && <div className="box part" style={pad(partRect, 2)} />}
-            {selRect && (
+            {!picking && hoverRects.map((r, i) => <div key={i} className="box hov" style={pad(r, 4)} />)}
+            {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
+            {!picking && selRect && (
               <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6)}>
                 {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
                 {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
               </div>
             )}
             {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(selRect)}>{drag.readout}</div>}
+            {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>
         )}
       </div>
@@ -513,6 +521,82 @@ export function Canvas() {
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
         {!s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
       </div>
+    </div>
+  );
+}
+
+// Over the stage while a colour is picked: the stage as it was captured, frozen, and beside the
+// pointer a magnified view of the pixels around it with the colour under it. A press picks that
+// colour; a right press puts the pick away. Until the capture has arrived the stage shows through
+// and a press does nothing.
+const LOUPE_CELLS = 11, LOUPE_CELL = 10;
+function PickVeil({ picking, width, height }: { picking: Picking; width: number; height: number }) {
+  const frozen = useRef<HTMLCanvasElement>(null);
+  const loupe = useRef<HTMLCanvasElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const pixels = picking.pixels;
+  useEffect(() => {
+    if (pixels) frozen.current?.getContext('2d')?.putImageData(pixels, 0, 0);
+  }, [pixels]);
+  // The pixels around the pointer, a cell each, the one under it outlined.
+  useEffect(() => {
+    const c = loupe.current;
+    if (!c || !pixels || !at) return;
+    const ctx = c.getContext('2d')!, n = LOUPE_CELLS, half = (n - 1) / 2;
+    const cx0 = Math.floor((at.x / width) * pixels.width) - half, cy0 = Math.floor((at.y / height) * pixels.height) - half;
+    const cell = c.width / n;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const px = cx0 + i, py = cy0 + j;
+        if (px < 0 || py < 0 || px >= pixels.width || py >= pixels.height) continue;
+        const k = (py * pixels.width + px) * 4, d = pixels.data;
+        ctx.fillStyle = `rgb(${d[k]},${d[k + 1]},${d[k + 2]})`;
+        ctx.fillRect(Math.floor(i * cell), Math.floor(j * cell), Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+    const o = Math.round(half * cell), w = Math.round(cell);
+    ctx.lineWidth = Math.max(1, Math.round(c.width / 110));
+    ctx.strokeStyle = 'rgba(0,0,0,.7)';
+    ctx.strokeRect(o - ctx.lineWidth * 1.5, o - ctx.lineWidth * 1.5, w + ctx.lineWidth * 3, w + ctx.lineWidth * 3);
+    ctx.strokeStyle = '#fff';
+    ctx.strokeRect(o - ctx.lineWidth * 0.5, o - ctx.lineWidth * 0.5, w + ctx.lineWidth, w + ctx.lineWidth);
+  }, [pixels, at, width, height]);
+
+  const where = (e: ReactPointerEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: clamp(e.clientX - r.left, 0, width - 0.01), y: clamp(e.clientY - r.top, 0, height - 0.01) };
+  };
+  const size = LOUPE_CELLS * LOUPE_CELL, gap = 18, dpr = window.devicePixelRatio || 1;
+  const hex = pixels && at ? colorAt(pixels, at.x, at.y, width, height) : '';
+  // Below and to the right of the pointer, or on the other side where the stage ends.
+  const place: CSSProperties | undefined = at
+    ? {
+        left: at.x + gap + size > width ? at.x - gap - size : at.x + gap,
+        top: at.y + gap + size + 30 > height ? Math.max(0, at.y - gap - size - 30) : at.y + gap,
+      }
+    : undefined;
+  return (
+    <div className="pick-veil" data-pick-veil aria-label={tr('color.pick_hint')} title={pixels ? undefined : tr('color.pick_hint')}
+      onPointerDown={e => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (e.button === 2) return cancelPick();
+        if (e.button !== 0) return;
+        const p = where(e);
+        pickAt(p.x, p.y, width, height);
+      }}
+      onPointerMove={e => { e.stopPropagation(); setAt(where(e)); }}
+      onPointerLeave={() => setAt(null)}
+      onContextMenu={e => e.preventDefault()}>
+      {pixels && <canvas ref={frozen} className="layer" width={pixels.width} height={pixels.height} />}
+      {pixels && at && (
+        <div className="loupe" style={place}>
+          <canvas ref={loupe} width={Math.round(size * dpr)} height={Math.round(size * dpr)} style={{ width: size, height: size }} />
+          <div className="loupe-color num"><i style={{ background: hex }} />{hex}</div>
+        </div>
+      )}
     </div>
   );
 }
