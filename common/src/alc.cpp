@@ -157,7 +157,9 @@ const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", 
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
 // which take its attributes, and images and shapes.
 const wchar_t *const kChecked[] = {L"panel", L"line",  L"text",     L"bar",    L"spectrum",
-                                   L"shadow", L"backdrop", L"image", L"shape"};
+                                   L"shadow", L"backdrop", L"image", L"shape", L"animate"};
+// The transitions transition:, in: and out: may name.
+const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
 const wchar_t *const kFeedModules[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time",
                                        L"place", L"secret", L"host", L"status", L"note"};
@@ -683,7 +685,7 @@ private:
                 }
                 if (!metaSeen_) return Fail(at, L"the file must start with <meta format=\"2\" name=\"...\"/>");
                 seenOther_ = true;
-                if (inText) return Fail(at, L"<text> holds words, not elements");
+                if (inText && name != L"animate") return Fail(at, L"<text> holds words, and <animate>, not elements");
                 if (!ReadElement(out, parent, depth)) return false;
                 continue;
             }
@@ -868,6 +870,27 @@ private:
         return true;
     }
 
+    // An <animate> names, in so many words, an attribute of its parent that can be animated, and
+    // gives two or more values for it, which are checked here when they too are written out.
+    bool CheckAnimate(const Node &node, const std::wstring &parent, size_t at) {
+        const Attribute *attribute = node.Find(L"attribute");
+        if (!attribute || attribute->kind != Attribute::Kind::Literal)
+            return Fail(at, L"an <animate> names the attribute it animates in so many words: attribute=\"opacity\"");
+        if (!skin::Animatable(parent, attribute->literal))
+            return Fail(at, L"<" + parent + L"> has no attribute " + attribute->literal + L" that can be animated");
+        if (!node.Find(L"values") && !(node.Find(L"from") && node.Find(L"to")))
+            return Fail(at, L"an <animate> needs values=\"a; b; ...\", or from and to");
+        skin::Evaluated literal;
+        for (const Attribute &a : node.attributes) {
+            if (a.kind != Attribute::Kind::Literal) return true;  // checked when it is evaluated
+            literal.emplace_back(a.name, a.literal);
+        }
+        skin::Animation animation;
+        if (!skin::ReadAnimation(parent, literal, &animation))
+            return Fail(at, L"<animate>: these are not two to 64 values " + attribute->literal + L" on <" + parent + L"> can take");
+        return true;
+    }
+
     bool ReadElement(std::vector<Node> *out, const std::wstring &parent, int depth) {
         const size_t at = pos_;
         if (++nodes_ > kMaxNodes) return Fail(at, L"the markup is too large");
@@ -932,6 +955,14 @@ private:
                 if (directive.kind == Directive::Kind::On && !directive.hasValue) return Fail(attributeAt, L"on:" + attribute.name + L" needs a handler");
                 if (directive.kind == Directive::Kind::Bind && attribute.kind != Attribute::Kind::Expression)
                     return Fail(attributeAt, L"bind:" + attribute.name + L" binds to {a value}");
+                const bool transition = directive.kind == Directive::Kind::Transition || directive.kind == Directive::Kind::In ||
+                                        directive.kind == Directive::Kind::Out;
+                if (transition && !OneOf(attribute.name, kTransitions))
+                    return Fail(attributeAt, name + L": a transition is fade, rise or zoom");
+                if (transition && directive.hasValue && attribute.kind != Attribute::Kind::Expression)
+                    return Fail(attributeAt, name + L" takes {{ duration = seconds, delay = seconds }}");
+                if (transition && (node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate"))
+                    return Fail(attributeAt, L"<" + node.name + L"> has no transition");
                 directive.value = std::move(attribute);
                 node.directives.push_back(std::move(directive));
             } else {
@@ -949,8 +980,10 @@ private:
             }
             if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
             if (node.name == L"image" && !node.Find(L"src")) return Fail(at, L"an <image> needs a src in assets/");
+            if (node.name == L"animate" && !CheckAnimate(node, parent, at)) return false;
         }
-        if ((node.name == L"shadow" || node.name == L"backdrop") && !closed) return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
+        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate") && !closed)
+            return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
             Stop stop;
             if (!Children(&node.children, node.name, node.name == L"text", depth + 1, &stop)) return false;
@@ -963,13 +996,17 @@ private:
 
     // The words at the very start and end of a <text> lose their spaces.
     static void TrimEnds(std::vector<Node> *children) {
-        if (children->empty()) return;
-        Node &first = children->front();
+        // An <animate> among the words is not one of them.
+        auto words = [](const Node &n) { return !(n.kind == Node::Kind::Element && n.name == L"animate"); };
+        const auto firstWords = std::find_if(children->begin(), children->end(), words);
+        const auto lastWords = std::find_if(children->rbegin(), children->rend(), words);
+        if (firstWords == children->end()) return;
+        Node &first = *firstWords;
         if (first.kind == Node::Kind::Text && !first.texts.empty()) {
             std::wstring &t = first.texts.front();
             t.erase(0, t.find_first_not_of(L' ') == std::wstring::npos ? t.size() : t.find_first_not_of(L' '));
         }
-        Node &last = children->back();
+        Node &last = *lastWords;
         if (last.kind == Node::Kind::Text && !last.texts.empty()) {
             std::wstring &t = last.texts.back();
             const size_t end = t.find_last_not_of(L' ');

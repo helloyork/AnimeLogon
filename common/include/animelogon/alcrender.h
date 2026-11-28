@@ -97,6 +97,9 @@ private:
     std::shared_ptr<const Images> images_;
     expr::Value settings_;  // a table, by setting id
     Reads reads_;
+    // Each element of the markup by its place in it, from 1, for the keys that know an element
+    // again from one evaluation to the next (skin::Live::key).
+    std::map<const Node *, int> ids_;
 };
 
 }  // namespace animelogon::alc

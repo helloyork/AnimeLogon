@@ -10,6 +10,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -59,6 +60,12 @@ public:
     // Whether a panel holds a spectrum; whether one is still moving, so must be drawn again.
     bool Listens() const { return !spectra_.empty(); }
     bool Moving() const;
+    // Whether a format 2 component is moving on its own -- easing toward new values, playing an
+    // <animate>, coming in or going out, scrolling words -- so must be drawn again.
+    bool Animating() const;
+    // Where its motion's time comes from, in seconds: the performance counter unless set (tests,
+    // previews of one moment).
+    void SetClock(std::function<double()> clock) { clock_ = std::move(clock); }
 
     // Reads the time; returns true when the words changed. `utc` is the same moment as UTC
     // FILETIME ticks, for playback positions; 0 reads the clock.
@@ -77,6 +84,9 @@ public:
     bool Entering() const;
 
     ID2D1DeviceContext *context() const { return dc_.Get(); }
+    // What it draws as of the last Draw or Tick: the skin with its motion applied, elements going
+    // out included (tests, tools).
+    const skin::Resolved &Drawn() const { return drawn_; }
 
     // Where each panel and text was last drawn in `slot`, in the target's pixels, named as
     // adjustments name them (p1, p1.l1.t1).
@@ -120,7 +130,21 @@ private:
             D2D1_POINT_2F start{}, end{};
         };
         std::vector<Spectrum> spectra;
+        // Words wider than their room scrolling round in it, drawn into `live` each frame too.
+        struct Ticker {
+            D2D1_RECT_F box{};  // the room, in `text`'s pixels
+            Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
+            Microsoft::WRL::ComPtr<ID2D1Brush> brush;
+            float width = 0.0f;  // the words'
+            float speed = 0.0f;  // pixels a second
+        };
+        std::vector<Ticker> tickers;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> live;
+        // What it was built from, so that a panel whose motion changed nothing is not built again.
+        skin::Panel source;
+        std::vector<std::vector<std::wstring>> words;
+        // A blurred plate (glass), in the target's pixels before the panel is moved.
+        bool glass = false;
     };
     struct Slot {
         UINT width = 0, height = 0;
@@ -139,13 +163,27 @@ private:
         };
         std::vector<Run> runs;
         // Where each spectrum's room was drawn, once the line has been: its top left, in the
-        // target's pixels, and how wide it was laid out.
+        // target's pixels, and how wide it was laid out. A scrolling text's room also has the
+        // words, laid out on one line, with their brush and height.
         struct Room {
             size_t text;
             std::shared_ptr<D2D1_POINT_2F> at;
             float width = 0.0f;
+            Microsoft::WRL::ComPtr<IDWriteTextLayout> ticker;
+            Microsoft::WRL::ComPtr<ID2D1Brush> brush;
+            float height = 0.0f, words = 0.0f;
         };
         std::vector<Room> rooms;
+        // How far what the line draws may reach past its ink: texts and shapes turned, glows and
+        // outlines. The panel's bitmap is made that much larger.
+        float spill = 0.0f;
+        // Its layout box, from its top left (free panels place lines by it): as wide as its
+        // words and as tall as the line; a line of shapes and images alone is their ink.
+        float boxWidth = 0.0f, boxHeight = 0.0f;
+        bool words = false;  // it holds words
+        // How far below its baseline the last baseline of words wrapped onto more lines is: the
+        // next line is set from there.
+        float below = 0.0f;
     };
     // A spectrum in the skin, and its bands as they move.
     struct Audio {
@@ -164,6 +202,29 @@ private:
     // Laid out in a line as a box rather than as words: a bar, a spectrum, an image or a shape.
     static bool Boxlike(const skin::Text &t) { return t.bar || t.spectrum || t.image || t.shape; }
     bool Build(Built &built, size_t panel, UINT width, UINT height);
+    // A free panel: each line where its x and y say.
+    bool BuildFree(Built &built, size_t panel, UINT width, UINT height);
+    // The bitmap a panel's lines are drawn into, `size` pixels; the spectra and scrolling words of
+    // its lines (drawn at `origins`) found and a bitmap made for them.
+    bool Rooms(Built &built, size_t panel, std::vector<Line> &lines, D2D1_SIZE_U size, float px);
+    // Its plate or glow behind the box `left..right`, `top..bottom` (the target's pixels).
+    void Backdrop(Built &built, const skin::Panel &panel, float left, float top, float right, float bottom, float px);
+    // Draws a line's layout at `at` in the bitmap being drawn, turned and faded as the line is.
+    void DrawLine(const Line &line, const skin::Line &source, D2D1_POINT_2F at, float px, ID2D1Brush *brush);
+    // The seconds of its motion's clock.
+    double Now() const;
+    // drawn_: skin_ as its motion has it at `now`; what has gone out is dropped.
+    void Animate(double now);
+    // Keeps going out what went out of `next` since skin_, and notes what came in.
+    void Carry(skin::Resolved *next, double now);
+    // The words each text of `skin` shows at `now`, for a bar its fraction (Tick).
+    std::vector<std::vector<std::vector<std::wstring>>> WordsOf(const skin::Resolved &skin, const SYSTEMTIME &now, uint64_t utc);
+    // words_ again, if the minute, the data or (`force`) anything else has changed.
+    bool Refresh(const SYSTEMTIME &now, uint64_t utc, bool force);
+    // Whether a slot's built panel must be built again for what is drawn now.
+    bool Stale(const Built &built, size_t panel) const;
+    // Draws one built panel onto the target being drawn, as far in and as faded as it is.
+    void Composite(ID2D1Bitmap1 *target, const Built &b, size_t panel, float opacity);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
     // Lays out a line at `px` to the em. Its spectra are laid out at `spectra` times their own
@@ -184,6 +245,20 @@ private:
     void DrawSpectrum(const Built::Spectrum &place, const skin::Text &text, float px);
 
     skin::Resolved skin_;
+    // skin_ as its motion draws it at the moment: what panels are built from and drawn by. The same
+    // as skin_ for a component that has no motion (animated_ false).
+    skin::Resolved drawn_;
+    bool animated_ = false;
+    // An attribute easing toward its newest value, by element key and attribute.
+    struct Eased {
+        bool started = false, settled = true;
+        double value[4]{}, velocity[4]{}, from[4]{}, to[4]{};
+        double start = 0.0, last = 0.0;
+    };
+    std::map<std::wstring, Eased> eased_;
+    std::map<std::wstring, double> born_;     // when each element with <animate>s was first drawn
+    std::map<std::wstring, double> arrived_;  // when each element coming in began to
+    std::function<double()> clock_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
     std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap1>> images_;  // by asset, as Image made them
     bool locked_ = false;
@@ -201,6 +276,7 @@ private:
     unsigned version_ = 0;
     float entrance_ = -1.0f;
     SYSTEMTIME shown_{};
+    uint64_t utcShown_ = 0;
     data::Snapshot data_;
     unsigned dataVersion_ = 0, dataShown_ = 0;
     bool everySecond_ = false;  // a text or bar follows a playback position
