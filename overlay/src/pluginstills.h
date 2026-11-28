@@ -1,0 +1,77 @@
+// A signed plugin's still for a theme's next screen (animelogon/plugin.h, prepare mode of contract 1).
+// The engine picks the room that screen will show and draws it, so that what comes before its first
+// frame -- the still that covers the screen, the sign-in background baked from it (bake.h), the other
+// displays -- is the room the engine then draws.
+//
+// - After a screen that showed a plugin, once somebody has used their desktop for as long as the
+//   plugin's <timing> says without a break, its engine moves that theme on to another room
+//   ("advance"): once a screen at most, however many screens came before it was done.
+// - A theme whose still for its plugin's version, its values and the room queued is not there has it
+//   drawn for the room already queued ("keep"): a plugin just installed or updated, values changed,
+//   or no still yet.
+// - Like the scene stills (scenestills.h) it is drawn only while somebody uses the desktop, and the
+//   bake waits for it. A lock stops it; an advance it stopped is made at the next desktop. Nothing
+//   starts while an engine still has the password screen (plugins.h Tend): both use the theme's
+//   state directory.
+// - The engine writes the still into the theme's state directory. It is checked, made canonical
+//   (bitmap.h) and written into the library (wallpaper.h PluginStillPath), then the room's revision
+//   beside the state directory (plugin.h ReadRoom), from which the plan names the still. A theme
+//   keeps one still.
+// - What the engine remembers of themes and plugins no longer installed is deleted.
+#pragma once
+
+#include <windows.h>
+
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+
+#include "animelogon/pluginhost.h"
+#include "plan.h"
+
+class PluginStills {
+public:
+    // Longer than any still takes: an engine's first run on a cold machine can be slow.
+    static constexpr ULONGLONG kGiveUpMs = 60000;
+
+    PluginStills() = default;
+    ~PluginStills();
+    PluginStills(const PluginStills &) = delete;
+    PluginStills &operator=(const PluginStills &) = delete;
+
+    // An appearance showed `plan`: each theme there whose wallpaper is a plugin is moved on to
+    // another room once the desktop has been used long enough.
+    void Shown(const plan::Plan &plan);
+    // Starts the first still that is due, unless one is being drawn: an advance whose wait is over,
+    // else a still `plan` names that is not there. True while one is being drawn, so that the bake
+    // waits for it. `busy`: an engine has the password screen, and nothing starts.
+    bool Want(const plan::Plan &plan, bool busy);
+    // Once a turn of the parked wait. Without `atDesktop` a still being drawn stops. True when a still
+    // has just been written, so that the background can be baked from it at once.
+    bool Tick(bool atDesktop);
+
+private:
+    struct Job {
+        std::wstring theme;
+        plan::Wallpaper wallpaper;
+        bool advance = false;
+    };
+    bool Start(const Job &job);
+    bool Finish(DWORD code);
+    void Fail(const std::wstring &why);
+    unsigned WaitFor(const plan::Wallpaper &w);
+    void Prune();
+
+    // Themes shown since they last moved on, with the wallpaper they showed.
+    std::map<std::wstring, plan::Wallpaper> due_;
+    std::optional<Job> job_;
+    animelogon::plugin::Engine engine_;
+    std::wstring out_;  // where the engine writes the still
+    ULONGLONG startedAt_ = 0, deskSince_ = 0;
+    // Stills that could not be drawn, by path: not tried again until the overlay starts afresh.
+    std::set<std::wstring> failed_;
+    // <timing prepare_after_desktop_ms>, by plugin directory and version.
+    std::map<std::wstring, unsigned> waits_;
+    bool pruned_ = false;
+};

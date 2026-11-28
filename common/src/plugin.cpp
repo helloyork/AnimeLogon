@@ -9,9 +9,11 @@
 #include <set>
 
 #include "animelogon/files.h"
+#include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "animelogon/theme.h"
 #include "animelogon/xml.h"
 
 namespace animelogon::plugin {
@@ -676,6 +678,65 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
         CloseHandle(h);
     }
     return ok;
+}
+
+std::wstring StatesDir() { return paths::DataDir() + L"\\plugins"; }
+
+std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId) {
+    return StatesDir() + L"\\" + pluginId + L"\\" + themeId;
+}
+
+std::wstring RoomPath(const std::wstring &pluginId, const std::wstring &themeId) {
+    return StateDir(pluginId, themeId) + L".room";
+}
+
+std::string SerializeRoom(const Room &room) {
+    return "revision=" + std::to_string(room.revision) + "\r\nroom=" + room.name + "\r\n";
+}
+
+bool ParseRoom(std::string_view text, Room *out) {
+    Room r;
+    bool haveRevision = false;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view line = text.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) return false;
+        const std::string_view key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == "revision") {
+            if (haveRevision || value.empty() || value.size() > 10) return false;
+            long long n = 0;
+            for (char c : value) {
+                if (c < '0' || c > '9') return false;
+                n = n * 10 + (c - '0');
+            }
+            if (n > 0x7FFFFFFF) return false;
+            r.revision = (long)n;
+            haveRevision = true;
+        } else if (key == "room") {
+            if (value.size() > 63) return false;
+            for (char c : value)
+                if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7E) return false;
+            r.name = std::string(value);
+        }
+    }
+    if (!haveRevision) return false;
+    *out = std::move(r);
+    return true;
+}
+
+bool ReadRoom(const std::wstring &pluginId, const std::wstring &themeId, Room *out) {
+    if (!IsLowerHex(pluginId, 16) || !::animelogon::IsThemeId(themeId)) return false;
+    const std::wstring path = RoomPath(pluginId, themeId);
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, 1024)) return false;
+    return ParseRoom(std::string_view((const char *)bytes.data(), bytes.size()), out);
 }
 
 }  // namespace animelogon::plugin

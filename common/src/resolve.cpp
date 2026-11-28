@@ -1,6 +1,7 @@
 #include "animelogon/resolve.h"
 
 #include "animelogon/components.h"
+#include "animelogon/plugin.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/secure.h"
 
@@ -24,6 +25,12 @@ public:
     }
     bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const override {
         return files::LoadSound(id, file, why);
+    }
+    bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override {
+        plugin::Room room;
+        if (!plugin::ReadRoom(pluginId, themeId, &room)) return false;
+        *revision = room.revision;
+        return true;
     }
 };
 

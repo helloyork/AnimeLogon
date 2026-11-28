@@ -27,6 +27,9 @@ class Host;
 // still could not be drawn (`failed`, by ownStill); null if there is none.
 const plan::Wallpaper *StillToDraw(const plan::Plan &plan, const std::set<std::wstring> &failed);
 
+// A theme keeps one still in the library: deletes its others, given the one just written.
+void KeepOnlyStill(const std::wstring &path);
+
 class SceneStills {
 public:
     SceneStills();

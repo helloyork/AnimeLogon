@@ -25,11 +25,15 @@ struct Launch {
     std::wstring state;    // where it keeps what it remembers between screens; empty in preview
     std::wstring log;      // its log file
     pluginipc::Mode mode = pluginipc::Mode::Host;
-    int width = 0, height = 0;  // the textures: the primary display's pixels in host mode
+    // The textures: the primary display's pixels in host mode. In prepare mode, which has none, the
+    // still's size.
+    int width = 0, height = 0;
     unsigned dpi = 96;
     float fps = 60;              // the frame rate cap; 0 for the display's own
     uint32_t quality = 0;        // RenderQuality
     uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
+    bool advance = false;        // prepare: queue another room for the next screen, not keep the one queued
+    std::wstring stillOut;       // prepare: where it writes the still of the room queued
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
     std::wstring extra;          // further arguments, for a test engine
 };
@@ -42,7 +46,7 @@ public:
     Engine &operator=(const Engine &) = delete;
 
     // Makes the wire on `device`'s adapter and starts the engine. False, with `why`, if it could not
-    // be started; it is then not running.
+    // be started; it is then not running. Prepare mode draws nothing on the device and needs none.
     bool Start(ID3D11Device *device, const Launch &launch, std::wstring *why);
     // Asks it to leave and waits up to `waitMs`; ends it if it is still there.
     void Stop(DWORD waitMs = 1000);
@@ -68,6 +72,7 @@ public:
     LONG heartbeat() const;
     std::wstring error() const;  // Status::error, copied out; empty if none
     std::string room() const;
+    LONG roomRevision() const;  // prepare: the revision of the room queued
 
     // Host mode: tells it the screen was woken, so it takes over.
     void Wake();

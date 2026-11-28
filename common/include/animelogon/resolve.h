@@ -70,6 +70,12 @@ public:
         (void)path;
         return false;
     }
+    // The revision of the room a plugin's engine has queued for a theme's next screen (plugin.h
+    // ReadRoom), which names the still drawn for it. False when it has not said yet.
+    virtual bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const {
+        (void)pluginId, (void)themeId, (void)revision;
+        return false;
+    }
     // A sound file of the library (files.h LoadSound).
     virtual bool LoadSound(const std::wstring &id, files::File *file, std::wstring *why) const {
         (void)id, (void)file, (void)why;

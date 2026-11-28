@@ -174,4 +174,28 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why, c
 // plugin's engine, before its directory is replaced or removed. False when one could not be ended.
 bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000);
 
+// --- what the logon screen keeps for a plugin, per theme ---------------------------------------
+
+// What an engine remembers between screens of one theme (its --state): %ProgramData%\AnimeLogon\
+// plugins\<plugin id>\<theme id>, kept out of the plugin's own directory, which a newer version
+// replaces whole. The engine writes there as it likes; nothing of AnimeLogon's is inside.
+std::wstring StatesDir();  // plugins\, which holds a directory for each plugin
+std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId);
+
+// The room the engine has queued for a theme's next screen, as it last said in prepare mode
+// (pluginipc.h Status::roomRevision and room): the revision moves on whenever the room does, and
+// names the still drawn for it (wallpaper.h PluginStillPath). Kept beside the state directory as
+// <theme id>.room, written by the overlay only:
+//   revision=<0..2^31-1>
+//   room=<what the engine called it, printable ASCII, at most 63 characters>
+struct Room {
+    long revision = 0;
+    std::string name;
+};
+std::wstring RoomPath(const std::wstring &pluginId, const std::wstring &themeId);
+std::string SerializeRoom(const Room &room);
+bool ParseRoom(std::string_view text, Room *out);
+// False, leaving `out` alone, when there is none yet or it is not administrators-only.
+bool ReadRoom(const std::wstring &pluginId, const std::wstring &themeId, Room *out);
+
 }  // namespace animelogon::plugin

@@ -52,6 +52,7 @@
 #include "plan.h"
 #include "player.h"
 #include "plugins.h"
+#include "pluginstills.h"
 #include "presenter.h"
 #include "scenes.h"
 #include "scenestills.h"
@@ -135,6 +136,7 @@ Overlay g_overlay;
 OtherDisplays g_otherDisplays;
 // Scenes' stills with their themes' settings, drawn while parked at the desktop.
 SceneStills g_sceneStills;
+PluginStills g_pluginStills;
 const GUID kConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 // The background music (audio.h). It outlives an appearance: after a wake it plays on through the
@@ -500,18 +502,22 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
 
         // The theme list moves, and the sign-in background is baked, only while somebody is using
         // the session at the console. A scene whose theme gives its settings values has its still
-        // drawn with them first (scenestills.h), and the background waits for it.
+        // drawn with them first (scenestills.h), and a plugin's engine draws the room its theme's next
+        // screen shows (pluginstills.h); the background waits for them.
         if (atDesktop && GetTickCount64() - bakedAt > kBakeCheckMs) {
             TurnRotation();
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
-            if (!g_sceneStills.Want(shown, presenter.device())) {
+            const bool scene = g_sceneStills.Want(shown, presenter.device());
+            const bool plugin = g_pluginStills.Want(shown, plugins.Watching());
+            if (!scene && !plugin) {
                 bake::Refresh();
                 LoadStill(presenter);
             }
             bakedAt = GetTickCount64();
         }
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
+        if (g_pluginStills.Tick(atDesktop)) bakedAt = 0;
 
         // The screen is used: somebody is at their desktop, or the logon desktop is gone. The music a
         // wake left playing goes on until then (or until Windows shuts down), and fades out there.
@@ -652,6 +658,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     if (opt.windowed) plan = WindowedPlan(std::move(plan));
     scenes.Prepare(presenter,plan);
     plugins.Prepare(plan);
+    g_pluginStills.Shown(plan);  // its next screen shows another room
     // However this returns, an engine that did not take the screen over does not stay.
     struct EndPlugins {
         Plugins &plugins;

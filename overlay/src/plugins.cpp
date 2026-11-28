@@ -18,10 +18,6 @@ namespace {
 // plugin-health.ini: the chosen plugin's failed locks in a row, as `<id>=<version>,<count>`.
 std::wstring HealthPath() { return paths::DataDir() + L"\\plugin-health.ini"; }
 
-// What an engine remembers between screens, kept out of the plugin's own directory, which a newer
-// version replaces whole.
-std::wstring StateDir(const std::wstring &id) { return paths::DataDir() + L"\\plugins\\" + id; }
-
 unsigned PrimaryDpi() {
     UINT x = 96, y = 96;
     const HMONITOR primary = MonitorFromPoint({0, 0}, MONITOR_DEFAULTTOPRIMARY);
@@ -78,6 +74,7 @@ void Plugins::Prepare(const plan::Plan &plan) {
     }
     Chosen c;
     c.id = at->wallpaper.id;
+    c.theme = at->themeId;
     c.version = at->wallpaper.pluginVersion;
     c.dir = at->wallpaper.pluginDir;
     c.values = at->wallpaper.values;
@@ -137,7 +134,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     for (const std::wstring &key : dropped) ALOG(L"plugin: %s: the theme's value for %s is not one it takes -- dropped", c.id.c_str(), key.c_str());
     l.exe = plugin::LocalPath(c.dir, m.engine);
     l.package = c.dir;
-    l.state = StateDir(c.id);
+    l.state = plugin::StateDir(c.id, c.theme);  // with the room prepare mode queued (pluginstills.h)
     l.log = paths::LogPath((L"plugin-" + c.id + L".log").c_str());
     l.mode = pluginipc::Mode::Host;
     l.width = c.width;
@@ -156,8 +153,15 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
         Fail(why, true);
         return;
     }
-    ALOG(L"plugin: %s %s started (engine %lu, %dx%d at %u dpi, frame rate cap %s)", c.id.c_str(), c.version.c_str(), engine_.pid(),
-         c.width, c.height, l.dpi, l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's");
+    // The room prepare mode queued for this theme, which the still shows (pluginstills.h): the first
+    // frame's room should be it.
+    plugin::Room queued;
+    const std::wstring room = plugin::ReadRoom(c.id, c.theme, &queued)
+                                  ? Format(L"room %S queued, revision %ld", queued.name.c_str(), queued.revision)
+                                  : std::wstring(L"no room prepared yet");
+    ALOG(L"plugin: %s %s started for theme %s (engine %lu, %dx%d at %u dpi, frame rate cap %s; %s)", c.id.c_str(),
+         c.version.c_str(), c.theme.c_str(), engine_.pid(), c.width, c.height, l.dpi,
+         l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str());
 }
 
 void Plugins::Count() {

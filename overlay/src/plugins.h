@@ -79,7 +79,7 @@ public:
 
 private:
     struct Chosen {
-        std::wstring id, version, dir;
+        std::wstring id, version, dir, theme;
         animelogon::skin::Values values;
         bool primary = false;
         int width = 0, height = 0;
