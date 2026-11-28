@@ -53,6 +53,7 @@ export interface Settings {
   media: boolean;
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
+  favorites: string[];  // the installed themes marked as favourites, in the order they were marked
   // How scenes are drawn (settings.ini render_*): frame rates as a number, `display` or `still`;
   // video memory in MB, 0 for automatic; particles in percent.
   render: { quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string; videoMemory: number; particles: number };
@@ -334,7 +335,8 @@ export type FromNative =
   | { type: 'navigate'; theme: string }
   | { type: 'show'; what: 'switch' | 'lock' | 'library' }
   | ({ type: 'workshop' } & Workshop)
-  | ({ type: 'frame' } & WindowFrame);
+  | ({ type: 'frame' } & WindowFrame)
+  | { type: 'snapshot'; seq: number; ok: boolean };  // the window captured for the eyedropper (editor/eyedropper.ts)
 
 // A video wallpaper in Wallpaper Engine. Its files are under `base`, a host name the native side
 // maps to the folder it is in, in the directory `dir`.

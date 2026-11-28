@@ -36,6 +36,7 @@ import { displayName, getState, instOf, multiPanel, panelKey, ratioLabel, screen
 import type { Bound } from '../types';
 import { cx } from '../ui/controls';
 import { setDraft } from './draft';
+import { cancelPick, colorAt, pickAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import {
   adjustment,
   boundOf,
@@ -52,6 +53,7 @@ import {
   rectOf,
   roundTo,
   scaleRange,
+  shownOffset,
   unionOf,
   valueOf,
   type Geometry,
@@ -64,6 +66,14 @@ const HANDLES: [string, CSSProperties][] = [
   ['ne', { right: -5, top: -5, cursor: 'nesw-resize' }],
   ['sw', { left: -5, bottom: -5, cursor: 'nesw-resize' }],
   ['se', { right: -5, bottom: -5, cursor: 'nwse-resize' }],
+];
+// On the middle of each side of a panel whose width and height change apart (a format 2 panel
+// that says resize="free"): they change the one the side runs across.
+const SIDES: [string, CSSProperties][] = [
+  ['n', { left: 'calc(50% - 4px)', top: -5, cursor: 'ns-resize' }],
+  ['s', { left: 'calc(50% - 4px)', bottom: -5, cursor: 'ns-resize' }],
+  ['w', { left: -5, top: 'calc(50% - 4px)', cursor: 'ew-resize' }],
+  ['e', { right: -5, top: 'calc(50% - 4px)', cursor: 'ew-resize' }],
 ];
 
 // A drag or resize under way, or one that has ended and waits for its exact picture.
@@ -86,6 +96,8 @@ interface Drag {
   // A resize: how much larger the panel is drawn than it was, about which point.
   scale?: number;
   origin?: { x: number; y: number };
+  // A side moved: the box it makes.
+  box?: Rect;
   readout: string;
   settling?: number;  // the request whose picture ends it
 }
@@ -106,6 +118,10 @@ export function Canvas() {
   const [over, setOver] = useState(false);
   const dragRef = useRef<Drag | null>(null);
   dragRef.current = drag;
+  // A colour being picked off the stage (eyedropper.ts): the marks are off it meanwhile.
+  const { picking } = useEyedropper();
+  useEffect(() => setPickStage(stageRef.current));
+  useEffect(() => () => setPickStage(null), []);
 
   /* --- the stage's size: the display's shape, as large as the well allows --- */
   const shape = shapeOf(t.id);
@@ -131,6 +147,8 @@ export function Canvas() {
     fit();
     return () => ro.disconnect();
   }, [shape.width, shape.height, s.noVideo]);
+  // A picture frozen for picking a colour no longer fits a stage that has moved or changed size.
+  useEffect(() => cancelPick(), [stage.left, stage.top, stage.width, stage.height]);
   // A video that would not play: the picture is asked for again, with the wallpaper in it.
   useEffect(() => {
     if (s.noVideo) pv.asked = '';
@@ -188,7 +206,8 @@ export function Canvas() {
     const handle = (e.target as HTMLElement).dataset.handle;
     if (handle) {
       e.preventDefault();
-      startResize(e, handle);
+      if (handle.length === 1) startSide(e, handle);
+      else startResize(e, handle);
       return;
     }
     const p = local(e), hit = hitTest(p.x, p.y, k);
@@ -201,7 +220,8 @@ export function Canvas() {
     const was = sel.inst === hit.instance && (!multi || (!!sel.part && panelKey(sel) === pk));
     setState({ screen: hit.screen });
     if (!was) select(hit.instance, multi || hit.instance === 'wallpaper' ? pk : null);
-    startDrag(e, hit.instance, pk, was && hit.key.includes('.') ? hit.key : null);
+    const part = was && hit.key.includes('.') && !!instOf(hit.instance)?.parts?.some(p => p.key === hit.key);
+    startDrag(e, hit.instance, pk, part ? hit.key : null);
   };
 
   function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean) => void, x0: number, y0: number) {
@@ -319,6 +339,47 @@ export function Canvas() {
     }, e.clientX, e.clientY);
   }
 
+  // A side of a box moved: the panel's width or height changes, the side across from it stays
+  // where it is, and what the panel holds is laid out again in the new box. Not lifted, as the
+  // picture changes rather than moves: the logon screen's drawing follows the pointer.
+  function startSide(e: ReactPointerEvent, handle: string) {
+    const sel = getState().sel, inst = sel.inst;
+    if (!inst || !instOf(inst)) return;
+    const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen);
+    if (!g) return;
+    const across = handle === 'e' || handle === 'w', attr = across ? 'width' : 'height';
+    const a = adjustment(inst, pk + '.' + attr);
+    if (!a) return;
+    // 1 em on the stage: the panel's size is in percent of its display's height.
+    const em = ((+valueOf(inst, pk + '.size') || 10) / 100) * g.H;
+    const length = across ? g.r.width : g.r.height;
+    // A box as large as what it holds (0) starts from how large that is drawn.
+    const v0 = +a.value > 0 ? +a.value : em > 0 ? roundTo(length / em, 0.1) : 1;
+    // Where the point the panel is held by sits along the box: its start, middle or end.
+    const share = (across ? g.col : g.row) / 2;
+    const near = handle === 'e' || handle === 's';  // the left or top edge stays
+    const shown = shownOffset(g);
+    const gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((dx, dy) => {
+      const d = handle === 'e' ? dx : handle === 'w' ? -dx : handle === 's' ? dy : -dy;
+      const v = clamp(roundTo(v0 + d / (em || 1), 0.1), Math.max(a.min, 0.1), a.max);
+      const grown = (v - v0) * em, shift = near ? share * grown : -(1 - share) * grown;
+      last = { [pk + '.' + attr]: String(v) };
+      if (across) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (shift / g.W) * 100, 0.1), -50, 50));
+      else last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (shift / g.H) * 100, 0.1), -50, 50));
+      const r = g.r, box = across
+        ? { left: near ? r.left : r.left - grown, top: r.top, width: Math.max(1, r.width + grown), height: r.height }
+        : { left: r.left, top: near ? r.top : r.top - grown, width: r.width, height: Math.max(1, r.height + grown) };
+      setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(1) }) });
+      setDraft({ inst, values: last });
+      liveSet(inst, last, gesture);
+    }, moved => {
+      if (!moved) return settle();
+      finish(inst, last, null, gesture);
+    }, e.clientX, e.clientY);
+  }
+
   /* --- the marks --- */
   const sel = s.sel;
   const whole = !!sel.inst && multiPanel(sel.inst) && !sel.part;
@@ -339,12 +400,17 @@ export function Canvas() {
   }
   // While dragging, the box is where the panel is going.
   if (drag && selRect && drag.inst === sel.inst) {
-    if (drag.scale != null) {
+    if (drag.box) selRect = drag.box;
+    else if (drag.scale != null) {
       const sc = drag.scale, o = drag.origin ?? { x: drag.g.rx, y: drag.g.ry }, r = drag.g.r;
       selRect = { left: o.x + (r.left - o.x) * sc, top: o.y + (r.top - o.y) * sc, width: r.width * sc, height: r.height * sc };
     } else selRect = { ...selRect, left: drag.left, top: drag.top };
     partRect = null;
   }
+  // Corners scale a panel unless it says it cannot be resized (a format 2 panel without a size
+  // to set); sides change the width or height of one whose box changes apart.
+  const scales = !!sel.inst && (sel.inst === 'wallpaper' || !!adjustment(sel.inst, pk + '.size'));
+  const sides = !!sel.inst && !!adjustment(sel.inst, pk + '.width');
   const hover = s.hover;
   const hoverRects: Rect[] = [];
   if (hover && !drag && instOf(hover.inst) && k) {
@@ -423,7 +489,7 @@ export function Canvas() {
               {pv.previous && <Leaving url={pv.previous} />}
             </div>
 
-            <svg className="marks">
+            {!picking && <svg className="marks">
               {pv.screens.length > 1 && pv.screens.map((sc, i) => {
                 const a = { x: sc.left * k + 0.5, y: sc.top * k + 0.5, width: Math.max(0, (sc.right - sc.left) * k - 1), height: Math.max(0, (sc.bottom - sc.top) * k - 1), fill: 'none' };
                 return (
@@ -434,16 +500,18 @@ export function Canvas() {
                 );
               })}
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
-            </svg>
+            </svg>}
 
-            {hoverRects.map((r, i) => <div key={i} className="box hov" style={pad(r, 4)} />)}
-            {partRect && <div className="box part" style={pad(partRect, 2)} />}
-            {selRect && (
+            {!picking && hoverRects.map((r, i) => <div key={i} className="box hov" style={pad(r, 4)} />)}
+            {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
+            {!picking && selRect && (
               <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6)}>
-                {!whole && !drag?.settling && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
+                {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
+                {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
               </div>
             )}
             {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(selRect)}>{drag.readout}</div>}
+            {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>
         )}
       </div>
@@ -453,6 +521,82 @@ export function Canvas() {
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
         {!s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
       </div>
+    </div>
+  );
+}
+
+// Over the stage while a colour is picked: the stage as it was captured, frozen, and beside the
+// pointer a magnified view of the pixels around it with the colour under it. A press picks that
+// colour; a right press puts the pick away. Until the capture has arrived the stage shows through
+// and a press does nothing.
+const LOUPE_CELLS = 11, LOUPE_CELL = 10;
+function PickVeil({ picking, width, height }: { picking: Picking; width: number; height: number }) {
+  const frozen = useRef<HTMLCanvasElement>(null);
+  const loupe = useRef<HTMLCanvasElement>(null);
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const pixels = picking.pixels;
+  useEffect(() => {
+    if (pixels) frozen.current?.getContext('2d')?.putImageData(pixels, 0, 0);
+  }, [pixels]);
+  // The pixels around the pointer, a cell each, the one under it outlined.
+  useEffect(() => {
+    const c = loupe.current;
+    if (!c || !pixels || !at) return;
+    const ctx = c.getContext('2d')!, n = LOUPE_CELLS, half = (n - 1) / 2;
+    const cx0 = Math.floor((at.x / width) * pixels.width) - half, cy0 = Math.floor((at.y / height) * pixels.height) - half;
+    const cell = c.width / n;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, c.width, c.height);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const px = cx0 + i, py = cy0 + j;
+        if (px < 0 || py < 0 || px >= pixels.width || py >= pixels.height) continue;
+        const k = (py * pixels.width + px) * 4, d = pixels.data;
+        ctx.fillStyle = `rgb(${d[k]},${d[k + 1]},${d[k + 2]})`;
+        ctx.fillRect(Math.floor(i * cell), Math.floor(j * cell), Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+    const o = Math.round(half * cell), w = Math.round(cell);
+    ctx.lineWidth = Math.max(1, Math.round(c.width / 110));
+    ctx.strokeStyle = 'rgba(0,0,0,.7)';
+    ctx.strokeRect(o - ctx.lineWidth * 1.5, o - ctx.lineWidth * 1.5, w + ctx.lineWidth * 3, w + ctx.lineWidth * 3);
+    ctx.strokeStyle = '#fff';
+    ctx.strokeRect(o - ctx.lineWidth * 0.5, o - ctx.lineWidth * 0.5, w + ctx.lineWidth, w + ctx.lineWidth);
+  }, [pixels, at, width, height]);
+
+  const where = (e: ReactPointerEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: clamp(e.clientX - r.left, 0, width - 0.01), y: clamp(e.clientY - r.top, 0, height - 0.01) };
+  };
+  const size = LOUPE_CELLS * LOUPE_CELL, gap = 18, dpr = window.devicePixelRatio || 1;
+  const hex = pixels && at ? colorAt(pixels, at.x, at.y, width, height) : '';
+  // Below and to the right of the pointer, or on the other side where the stage ends.
+  const place: CSSProperties | undefined = at
+    ? {
+        left: at.x + gap + size > width ? at.x - gap - size : at.x + gap,
+        top: at.y + gap + size + 30 > height ? Math.max(0, at.y - gap - size - 30) : at.y + gap,
+      }
+    : undefined;
+  return (
+    <div className="pick-veil" data-pick-veil aria-label={tr('color.pick_hint')} title={pixels ? undefined : tr('color.pick_hint')}
+      onPointerDown={e => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (e.button === 2) return cancelPick();
+        if (e.button !== 0) return;
+        const p = where(e);
+        pickAt(p.x, p.y, width, height);
+      }}
+      onPointerMove={e => { e.stopPropagation(); setAt(where(e)); }}
+      onPointerLeave={() => setAt(null)}
+      onContextMenu={e => e.preventDefault()}>
+      {pixels && <canvas ref={frozen} className="layer" width={pixels.width} height={pixels.height} />}
+      {pixels && at && (
+        <div className="loupe" style={place}>
+          <canvas ref={loupe} width={Math.round(size * dpr)} height={Math.round(size * dpr)} style={{ width: size, height: size }} />
+          <div className="loupe-color num"><i style={{ background: hex }} />{hex}</div>
+        </div>
+      )}
     </div>
   );
 }

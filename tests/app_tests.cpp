@@ -467,7 +467,7 @@ TEST(AppLibraryAddsHidesAndRemovesInstances) {
     CHECK(!l.RemoveInstance(L"clock"));  // the theme's own can only be hidden
     CHECK(l.RemoveInstance(second));
     CHECK(l.Edited(kThemeT).components.size() == 2);
-    for (int i = 0; i < 10; ++i) l.AddInstance(kClockComponent);
+    for (size_t i = 0; i < theme::kMaxInstances; ++i) l.AddInstance(kClockComponent);
     CHECK(l.Edited(kThemeT).components.size() == theme::kMaxInstances);
     CHECK(l.AddInstance(kClockComponent).empty());
 }
@@ -670,7 +670,7 @@ TEST(AppLibraryDescribesTheOpenTheme) {
     json::Value v;
     CHECK(json::Parse(w.text(), &v));
     CHECK(v[L"id"].Str() == kThemeT && v[L"name"].Str() == L"T" && v[L"canUndo"].Bool());
-    CHECK(v[L"wallpaper"][L"kind"].Str() == L"image" && v[L"room"].Num() == 7);
+    CHECK(v[L"wallpaper"][L"kind"].Str() == L"image" && v[L"room"].Num() == (double)theme::kMaxInstances - 1);
     const json::Value &clock = v[L"instances"][0];
     CHECK(clock[L"label"].Str() == L"时钟" && clock[L"base"].Bool() && clock[L"panels"].Num() == 1);
     bool positionFolded = false, colorFolded = true;
@@ -929,6 +929,34 @@ TEST(AppLibraryRemembersTheRecentThemes) {
     CHECK(l.SetGlobal(L"trayRecent", L"3") && l.settings().trayRecent == 3);
     CHECK(!l.SetGlobal(L"trayRecent", L"0") && !l.SetGlobal(L"trayRecent", L"11") && !l.SetGlobal(L"trayRecent", L"2.5"));
     CHECK(l.SetGlobal(L"tray", L"false") && !l.settings().tray);
+}
+
+TEST(AppLibraryRemembersTheFavourites) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    using List = std::vector<std::wstring>;
+    CHECK(l.settings().favorites.empty());
+    // Marked in turn, each once; only installed themes, and only true or false.
+    CHECK(l.SetGlobal(L"favorite." + kThemeU, L"true") && l.SetGlobal(L"favorite." + kThemeT, L"true"));
+    CHECK(l.SetGlobal(L"favorite." + kThemeU, L"true") && l.settings().favorites == (List{kThemeU, kThemeT}));
+    CHECK(!l.SetGlobal(L"favorite.eeeeeeeeeeeeeeee", L"true") && !l.SetGlobal(L"favorite." + kThemeT, L"yes"));
+    CHECK(l.SetGlobal(L"favorite." + kThemeU, L"false") && l.settings().favorites == List{kThemeT});
+    // A theme no longer installed can still be unmarked.
+    CHECK(l.SetGlobal(L"favorite.eeeeeeeeeeeeeeee", L"false"));
+    CHECK(l.Save() && s.written.find(L"\r\nfavorites = " + kThemeT + L"\r\n") != std::wstring::npos);
+    // The page is told the installed ones.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    CHECK(v[L"settings"][L"favorites"].size() == 1 && v[L"settings"][L"favorites"][0].Str() == kThemeT);
+    // Renamed, a theme stays a favourite; removed, it is one no longer.
+    l.Move(kThemeT, L"dddddddddddddddd");
+    CHECK(l.settings().favorites == List{L"dddddddddddddddd"});
+    l.Forget(L"dddddddddddddddd");
+    CHECK(l.settings().favorites.empty());
 }
 
 TEST(AppLibraryKeepsTheThemeList) {

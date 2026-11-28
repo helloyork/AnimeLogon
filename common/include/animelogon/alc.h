@@ -116,10 +116,25 @@ struct Script {
     int line = 0;
 };
 
+// How a user may resize a <panel> on the theme page, as its `resize` says: scale it with its shape
+// kept (the default), not at all, or also change its width and height apart (a free panel only;
+// the markup reads them as panel.width and panel.height).
+enum class Resize { Scale, None, Free };
+
+// A <panel> as the theme page knows it: where it is and how large are the user's to set, whatever
+// the component offers (Placement).
+struct PanelInfo {
+    Resize resize = Resize::Scale;
+    std::wstring label;  // its `label`, when written as words
+};
+
 struct Component {
     int format = 2;
     std::wstring name, author;
     std::vector<Setting> settings;
+    // Each <panel> of the markup in the order it is written, those in blocks too (PanelNodes):
+    // the theme page's p1, p2 and so on. A panel an {#each} repeats is one of these.
+    std::vector<PanelInfo> panels;
     // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
     // <channel> declarations, <sources> and <keys>.
     std::vector<xml::Element> feed, network, channels, sources, keys;
@@ -129,6 +144,16 @@ struct Component {
 
     const Setting *FindSetting(std::wstring_view id) const;
 };
+
+// The <panel> elements of a markup in the order they are written, also those inside blocks.
+std::vector<const Node *> PanelNodes(const std::vector<Node> &markup);
+
+// The values a user may give a component's panels on the theme page: p<n>.anchor, .offset-x,
+// .offset-y and .margin, .size unless the panel says resize="none", and .width and .height where
+// it says resize="free"; n counts the panels from 1 as Component::panels does. True when `key` is
+// one, with the panel's place in `panels` (from 0) and the attribute.
+bool IsPlacement(const Component &component, const std::wstring &key, size_t *panel = nullptr,
+                 std::wstring *attribute = nullptr);
 
 // --- assets ---------------------------------------------------------------------------------
 
@@ -141,6 +166,21 @@ constexpr int kMaxImageSide = 2048;  // pixels, the longer side of a component's
 // Where the import keeps an asset's pixels in the component's folder, as a canonical bitmap with
 // its transparency (bitmap.h): images\<the path after assets/>.bmp.
 std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset);
+// An animated image (a GIF of more than one frame) keeps its first frame there and the others
+// beside it, images\<path>.<n>.bmp for frame n from 1, with how long each frame shows in
+// images\<path>.frames: one whole number of milliseconds per line, the first frame's first.
+constexpr size_t kMaxFrames = 256;
+std::wstring FrameFile(const std::wstring &componentDir, const std::wstring &asset, size_t index);
+std::wstring DelaysFile(const std::wstring &componentDir, const std::wstring &asset);
+constexpr size_t kMaxDelaysBytes = 4096;
+// The delays as a DelaysFile holds them: 2 to kMaxFrames lines, each 10 to 60000 written in digits
+// alone, every line ending in '\n'; false for anything else.
+bool ParseDelays(std::string_view text, std::vector<int> *out);
+std::string WriteDelays(const std::vector<int> &delays);
+// Whether `name`, under a component's images\ folder with '/' between names, is one of the files
+// an import writes there: an image, a further frame, or the delays of an animated one.
+enum class ImagePart { None, Image, Frame, Delays };
+ImagePart ImagePartOf(const std::wstring &name);
 
 // The root names markup may read besides its own locals: data, settings, the store, and the
 // backend (service.ready; service.name(...) in handlers).

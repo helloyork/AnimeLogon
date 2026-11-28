@@ -1,8 +1,10 @@
 // The theme library: the theme in use, large, then every theme. A click on a theme puts it in use.
 // The rotation's bar stays at the foot of the window, under the page that scrolls.
+// The favourites come first, as they were when the page was entered: marking a theme there does not
+// move its card from under the pointer.
 import { useState, type CSSProperties, type ReactNode } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuItemCheckbox, MenuList, MenuPopover, MenuTrigger, useRestoreFocusTarget } from '@fluentui/react-components';
-import { Add16Regular, Edit16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { Add16Regular, Edit16Regular, Heart16Filled, Heart16Regular, MoreHorizontal16Regular, Play16Regular, Warning16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { SceneFrames, WallpaperVideo } from '../media';
 import { layerUrl, send, thumbUrl } from '../native';
@@ -15,8 +17,11 @@ import {
   copyFlow,
   deleteFlow,
   displayName,
+  favoritesFirst,
+  getState,
   importFlow,
   inRotation,
+  isFavorite,
   kindName,
   listName,
   openDialog,
@@ -28,6 +33,7 @@ import {
   renameFlow,
   resetFlow,
   screenTheme,
+  setFavorite,
   setState,
   shapeOf,
   switchOn,
@@ -49,11 +55,19 @@ const shapeVars = (id: string) => {
 
 const moving = (t: ThemeEntry) => t.wallpaperKind === 'video' || (t.wallpaperKind === 'scene' && !t.sceneStatic);
 
+// Every theme, the favourites as they were when the library was entered first. The page is mounted
+// anew each time it is entered (App.tsx), so the favourites are read once, as it mounts.
+function useThemeOrder(): ThemeEntry[] {
+  const s = useStore();
+  const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
+  return favoritesFirst(s.lib!.themes, favorites);
+}
+
 export function LibraryPage() {
   const s = useStore();
   const restoreFocus = useRestoreFocusTarget();
-  const lib = s.lib!;
   const others = list(s.env.others.filter(o => o.on).map(o => o.name));
+  const themes = useThemeOrder();
   return (
     <>
       <main className="scroll">
@@ -95,13 +109,13 @@ export function LibraryPage() {
             </div>
           )}
           {perMonitor() ? <Screens /> : <Current />}
-          {s.env.steam ? <WithWorkshop /> : (
+          {s.env.steam ? <WithWorkshop themes={themes} /> : (
             <>
               <div className="sechead">
                 <h2 className="t-h">{tr('library.mine')}</h2>
               </div>
               <div className="grid">
-                {lib.themes.map(t => <ThemeCard key={t.id} theme={t} />)}
+                {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
               </div>
             </>
           )}
@@ -114,8 +128,7 @@ export function LibraryPage() {
 
 // In the Steam edition the themes share the section with the Workshop's items subscribed to:
 // two tabs, the themes first.
-function WithWorkshop() {
-  const s = useStore();
+function WithWorkshop({ themes }: { themes: ThemeEntry[] }) {
   const steam = useSteam();
   const tabs: ['themes' | 'workshop', string][] = [['themes', tr('library.mine')], ['workshop', tr('library.tab.workshop')]];
   return (
@@ -140,7 +153,7 @@ function WithWorkshop() {
       <div role="tabpanel" id={'lib-panel-' + steam.libraryTab} aria-labelledby={'lib-tab-' + steam.libraryTab}>
         {steam.libraryTab === 'workshop' ? <WorkshopShelf /> : (
           <div className="grid">
-            {s.lib!.themes.map(t => <ThemeCard key={t.id} theme={t} />)}
+            {themes.map(t => <ThemeCard key={t.id} theme={t} />)}
           </div>
         )}
       </div>
@@ -196,10 +209,19 @@ function Current() {
         <div className="acts">
           <Button variant="primary" icon={<Edit16Regular />} onClick={() => openTheme(t.id)}>{tr('theme.customize')}</Button>
           <Button icon={<Play16Regular />} onClick={() => setState({ lock: { theme: t.id } })}>{tr('theme.lock_preview')}</Button>
+          <FavoriteButton theme={t} />
         </div>
       </div>
     </section>
   );
+}
+
+// Marks the theme as a favourite or unmarks it; filled while it is one.
+function FavoriteButton({ theme: t }: { theme: ThemeEntry }) {
+  useStore();
+  const on = isFavorite(t.id);
+  const label = tr(on ? 'theme.unfavorite' : 'theme.favorite');
+  return <IconButton variant="secondary" className={cx('favbtn', on && 'on')} label={label} icon={on ? <Heart16Filled /> : <Heart16Regular />} onClick={() => setFavorite(t.id, !on)} />;
 }
 
 // A theme for each display: each display's picture, with the theme it shows.
@@ -242,6 +264,7 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
     <MenuList hasIcons>
       {!onPage && <MenuItem onClick={() => openTheme(theme.id)}>{tr('theme.customize')}</MenuItem>}
       {!onPage && <MenuItem onClick={() => setState({ lock: { theme: theme.id } })}>{tr('theme.lock_preview')}</MenuItem>}
+      {!onPage && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
       {!onPage && <RotationItems theme={theme} />}
       {!onPage && <MenuDivider />}
       <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>
@@ -295,10 +318,11 @@ function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
   const [hover, setHover] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const used = usedOn(t.id);
+  const favorite = isFavorite(t.id);
   // What it is, in a few words; that it is in use shows in its outline.
   const facts = [kindName(t.wallpaperKind), t.summary, t.author && !t.builtIn ? t.author : null].filter(Boolean).join(' · ');
   return (
-    <article className={cx('tcard', used.length > 0 && 'use')} data-theme={t.id} style={shapeVars(t.id)}
+    <article className={cx('tcard', used.length > 0 && 'use', menuOpen && 'menu')} data-theme={t.id} style={shapeVars(t.id)}
       onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
       <button type="button" className="hit" aria-pressed={used.length > 0}
         onClick={() => {
@@ -309,6 +333,9 @@ function ThemeCard({ theme: t }: { theme: ThemeEntry }) {
         }}>
         <div className="thumb">
           <ThemePicture t={t} width={480} playing={hover} />
+          {/* A favourite: a heart in the corner, where Customize and the menu cover it while the
+              card is pointed at. */}
+          {favorite && <span className="fav" role="img" aria-label={tr('theme.favorited')}><Heart16Filled /></span>}
         </div>
         <div className="meta">
           <div className="nm ellipsis">{t.name}</div>

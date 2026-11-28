@@ -100,6 +100,12 @@ bool ComponentLayer::Moving() const {
     return false;
 }
 
+bool ComponentLayer::Animating() const {
+    for (const auto &view : views_)
+        if (view->Animating()) return true;
+    return false;
+}
+
 bool ComponentLayer::Tick() {
     bool changed = false;
     for (auto &view : views_) changed = view->Tick() || changed;

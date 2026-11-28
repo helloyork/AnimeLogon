@@ -25,8 +25,8 @@ constexpr size_t kLocalBytes = 30;
 constexpr size_t kCentralBytes = 46;
 constexpr size_t kEndBytes = 22;
 constexpr size_t kZip64LocatorBytes = 20;
-// Sixteen entries with whitelisted names need a few kilobytes; this leaves room for the
-// extra fields zip tools add, and no more.
+// A theme package's entries, with whitelisted names, need a few kilobytes; this leaves room for
+// the extra fields zip tools add, and no more.
 constexpr uint32_t kMaxCentralDirectory = 64 * 1024;
 
 constexpr uint16_t kFlagEncrypted = 0x0001;

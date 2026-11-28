@@ -160,6 +160,69 @@ struct Stop {
 // order. The value of a Colors setting and of a spectrum's `colors`.
 bool ParseStops(const std::wstring &text, std::vector<Stop> *out);
 
+// --- format 2's motion ------------------------------------------------------------------------
+//
+// A format 2 element may be turned, scaled and moved where the layout puts it, without moving
+// anything else; may come in and go out with a transition when a block shows or hides it; and may
+// change over time, easing toward each new value of an attribute (tween, spring) or playing
+// keyframes (<animate>). Format 1's elements have none of this: their `key` is empty.
+
+// How an attribute eases toward each new value: over `seconds`, easing out, or as a spring.
+struct Motion {
+    std::wstring attribute;  // as written, e.g. sweep
+    bool spring = false;
+    float seconds = 0.3f;                  // a tween's
+    float stiffness = 0.15f, damping = 0.8f;  // a spring's
+};
+
+enum class Easing { Linear, Ease, In, Out, InOut };
+
+// <animate>: an attribute played through `values` (two or more, as the attribute is written:
+// numbers or colours), evenly spaced in time, over `duration` seconds after `delay`, `repeat`
+// times (0: for ever), each time forwards, or with `alternate` forwards then backwards. After the
+// last time the last value holds.
+struct Animation {
+    std::wstring attribute;
+    std::vector<std::wstring> values;
+    float duration = 1.0f, delay = 0.0f;
+    int repeat = 1;
+    bool alternate = false;
+    Easing easing = Easing::Ease;
+};
+
+// How an element comes in or goes out when a block shows or hides it, after the screen first shows
+// it: faded, rising a little, or growing a little, over `duration` seconds after `delay`. `None`:
+// at once.
+struct Transition {
+    Enter kind = Enter::None;
+    float duration = 0.3f, delay = 0.0f;
+};
+
+// What a format 2 panel, line or element carries besides its look.
+struct Live {
+    std::wstring key;  // the same element from one evaluation to the next; empty in format 1
+    float rotate = 0.0f;         // degrees, clockwise, about `origin`
+    float scale = 1.0f;          // about `origin`
+    float dx = 0.0f, dy = 0.0f;  // em
+    // The point of its box it turns and scales about, 0..8 row by row from the top left as anchors
+    // are (4: the middle); in a free panel also the point `x` and `y` put where they say.
+    int origin = 4;
+    float x = 0.0f, y = 0.0f;  // em from a free panel's top left; elsewhere unused
+    float fade = 1.0f;         // times its opacity, while it comes in or goes out
+    std::vector<Motion> motions;
+    std::vector<Animation> animations;
+    Transition in, out;
+    // Going out: the moment (SkinView's clock, seconds) it began to, kept drawn until it is gone.
+    double leaving = -1.0;
+
+    bool Transformed() const { return rotate != 0.0f || scale != 1.0f || dx != 0.0f || dy != 0.0f; }
+};
+
+// What a format 2 panel's ink is laid over what is under it with.
+enum class Blend { Normal, Multiply, Screen, Overlay };
+// How an image fills its box: whole inside it, covering it (cut at the sides), or stretched to it.
+enum class Fit { Contain, Cover, Fill };
+
 // A <spectrum>'s own attributes. Its length, corner radius, opacity and the space before it are a
 // Text's, as a bar's are.
 struct Spectrum {
@@ -226,6 +289,35 @@ struct Text {
     uint32_t stroke = 0xFFFFFFFF;
     float strokeWidth = 0.0f, strokeOpacity = 1.0f;  // em; 0: no outline
     float start = 0.0f, sweep = 360.0f;
+
+    // An image: how it fills its box, and whether it is cut to the ellipse inside the box.
+    Fit fit = Fit::Contain;
+    bool ellipse = false;
+    // A path shape (figure "path"): SVG path data, drawn from `viewbox` (x, y, width, height; all
+    // zero: the path's own bounds) fitted inside the box, its proportions kept.
+    std::wstring path;
+    float viewbox[4]{};
+    std::vector<float> dash;  // em: dash, gap, dash ... along an outline; empty: solid
+    std::vector<Stop> fill;   // a gradient filling a shape in place of `color`, along `angle`
+    float angle = 90.0f;      // degrees: 0 points up, 90 to the right
+
+    // Format 2 words: wrapped to `max` em on at most `lines` lines (the last cut short with an
+    // ellipsis), or with `scroll` a single line wider than `max` scrolling round at `speed` em a
+    // second. An outline `outline` em wide outside the letters, and a glow `glow` em around them.
+    int lines = 1;
+    bool scroll = false;
+    float speed = 2.0f;
+    float outline = 0.0f, outlineOpacity = 1.0f;
+    uint32_t outlineColor = 0xFF000000;
+    float glow = 0.0f, glowOpacity = 0.8f;
+    uint32_t glowColor = 0xFFFFFFFF;
+    // Words that are one number easing toward each new value (tween or spring around the whole of
+    // them): the number, and how many decimals it is written with.
+    bool counts = false;
+    double number = 0.0;
+    int decimals = 0;
+
+    Live live;
 };
 
 struct Line {
@@ -233,6 +325,11 @@ struct Line {
     std::optional<data::Condition> when;
     bool shown = true;
     std::vector<Text> texts;
+    float opacity = 1.0f;  // format 2: of everything on the line
+    // In a free panel: the line only carries one element written straight in the panel, whose own
+    // x, y and origin place it.
+    bool wraps = false;
+    Live live;
 };
 
 struct Shadow {
@@ -259,6 +356,19 @@ struct Panel {
     Enter enter = Enter::Fade;
     float enterDelay = 0.0f;     // seconds after the wallpaper is up
     float enterDuration = 0.4f;  // seconds
+
+    // Format 2. A free panel puts each of its lines where its `x` and `y` say (Live), rather than
+    // one under another; its box is `width` by `height` em from its top left, or with either 0
+    // what its lines cover. `glass` blurs what is under a plate backdrop, em; `blend` lays the
+    // panel over what is under it.
+    bool free = false;
+    float width = 0.0f, height = 0.0f;
+    float glass = 0.0f;
+    Blend blend = Blend::Normal;
+    Live live;
+    // Format 2: which <panel> of the markup it came from, from 1 (alc::Component::panels), so its
+    // bounds carry the key the theme page sets it by. 0: the panel's place among those drawn.
+    int part = 0;
 };
 
 struct Resolved {
@@ -269,6 +379,7 @@ struct Resolved {
 
 Resolved Resolve(const Skin &skin, const Values &values);
 bool operator==(const Resolved &a, const Resolved &b);
+bool SamePanel(const Panel &a, const Panel &b);
 inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }
 // Whether a panel holds a spectrum, so the logon screen has to listen to its output device.
 bool Listens(const Resolved &skin);
@@ -300,6 +411,34 @@ void ReadLine(const Evaluated &attributes, Line *line);     // the line's own at
 void ReadText(const std::wstring &element, const Evaluated &attributes, Text *text);
 void ReadShadow(const Evaluated &attributes, Shadow *shadow);
 void ReadBackdrop(const Evaluated &attributes, Panel *panel);
+// <animate>'s own attributes (`attribute`, `values` or `from` and `to`, `duration`, `delay`,
+// `repeat`, `direction`, `easing`), evaluated, for an element of `element`. False when it has no
+// attribute that element can animate, or fewer than two values that attribute can be.
+bool ReadAnimation(const std::wstring &element, const Evaluated &attributes, Animation *out);
+// Whether `attribute` of a format 2 `element` is drawn from a number or a colour that can ease
+// (tween, spring) or be animated: 1 a number, 2 a colour, 0 neither.
+int Animatable(const std::wstring &element, const std::wstring &attribute);
+// The element a Text is (text, bar, spectrum, image or shape).
+const wchar_t *ElementOf(const Text &text);
+
+// The number or colour `attribute` of an element is drawn from, to ease or animate it: null when it
+// is not one (Animatable). A <backdrop>'s attributes are its panel's.
+float *NumberOf(Panel &panel, const std::wstring &element, const std::wstring &attribute);
+float *NumberOf(Line &line, const std::wstring &attribute);
+float *NumberOf(Text &text, const std::wstring &attribute);
+uint32_t *ColorOf(Panel &panel, const std::wstring &element, const std::wstring &attribute);
+uint32_t *ColorOf(Text &text, const std::wstring &attribute);
+// One of `values` as Animatable says the attribute takes it.
+bool NumberValue(const std::wstring &value, float *out);
+bool ColorValue(const std::wstring &value, uint32_t *out);
+// SVG path data (M L H V C S Q T A Z, absolute and relative) as the drawing commands it says, in
+// absolute coordinates: move, line, cubic (three points), close. False when it does not read or
+// holds more than 2048 commands.
+struct PathStep {
+    enum class Kind { Move, Line, Cubic, Close } kind = Kind::Move;
+    float x[3]{}, y[3]{};
+};
+bool ParsePath(const std::wstring &data, std::vector<PathStep> *out);
 
 // --- the format, described ---------------------------------------------------------------
 //

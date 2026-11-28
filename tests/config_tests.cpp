@@ -1169,6 +1169,43 @@ TEST(ImportFormat2Component) {
     secure::RemoveTree(scratch);
 }
 
+TEST(ImportFormat2AnimatedImage) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    // Four by four pixels: red for a tenth of a second, then blue for a fifth.
+    const std::vector<uint8_t> gif = {
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x04, 0x00, 0x04, 0x00, 0x91, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00,
+        0xFF, 0x00, 0x00, 0x00, 0x00, 0x21, 0xFF, 0x0B, 0x4E, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2E, 0x30, 0x03,
+        0x01, 0x00, 0x00, 0x00, 0x21, 0xF9, 0x04, 0x04, 0x0A, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04,
+        0x00, 0x00, 0x02, 0x0A, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00, 0x01, 0x02, 0x05, 0x00, 0x21, 0xF9, 0x04, 0x04, 0x14,
+        0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00, 0x02, 0x0A, 0x4C, 0x98, 0x30, 0x61, 0xC2,
+        0x84, 0x09, 0x13, 0x26, 0x05, 0x00, 0x3B};
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src + L"\\assets");
+    WriteAll(src + L"\\component.alc", std::string("<meta format=\"2\" name=\"Blink\"/>\n<panel><image src=\"assets/blink.gif\"/></panel>\n"));
+    WriteAll(src + L"\\assets\\blink.gif", gif.data(), gif.size());
+    // The import writes its first frame where a still image's goes, the second beside it, and how
+    // long each shows.
+    const std::wstring staged = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", staged).ok);
+    CHECK(Exists(staged + L"\\images\\blink.gif.bmp") && Exists(staged + L"\\images\\blink.gif.1.bmp"));
+    CHECK(Text(ReadAll(staged + L"\\images\\blink.gif.frames")) == "100\n200\n");
+    CHECK(store::CommitComponent(t, kIdA, staged) == commit::kOk);
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+    CHECK(Exists(installed + L"\\images\\blink.gif.1.bmp") && Text(ReadAll(installed + L"\\images\\blink.gif.frames")) == "100\n200\n");
+    // Delays that do not read, or a frame that is not a canonical bitmap, are refused.
+    const std::wstring bad = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", bad).ok);
+    DeleteFileW((bad + L"\\images\\blink.gif.frames").c_str());
+    WriteAll(bad + L"\\images\\blink.gif.frames", std::string("100\nsoon\n"));
+    CHECK(store::CommitComponent(t, kIdB, bad) == commit::kFailed);
+    const std::wstring fake = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", fake).ok);
+    WriteAll(fake + L"\\images\\blink.gif.2.bmp", gif.data(), gif.size());
+    CHECK(store::CommitComponent(t, kIdB, fake) == commit::kFailed && !Exists(store::In(t, ComponentDir(kIdB))));
+    secure::RemoveTree(scratch);
+}
+
 TEST(ThemePackageCarriesFormat2Component) {
     const std::wstring scratch = ScratchDir();
     PlainTarget t(scratch + L"\\data");

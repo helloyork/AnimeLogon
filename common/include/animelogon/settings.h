@@ -77,6 +77,10 @@ enum class OtherDisplays {
 constexpr int kTrayRecent = 5, kTrayRecentMin = 1, kTrayRecentMax = 10;
 constexpr size_t kRecentMax = kTrayRecentMax;
 
+// The themes marked as favourites come first wherever themes are chosen from; settings.ini
+// remembers up to kFavoritesMax of them.
+constexpr size_t kFavoritesMax = 1024;
+
 // The logon screen can move through a list of themes (rotation.h). When it moves on:
 enum class RotationTrigger {
     Interval,  // every `rotation_minutes`, counted while somebody is signed in
@@ -258,6 +262,9 @@ struct Settings {
     // `recent`: the themes most recently put on the logon screen, newest first and comma-separated,
     // at most kRecentMax. Nothing on the logon screen reads it.
     std::vector<std::wstring> recent;
+    // `favorites`: the themes marked as favourites, comma-separated, in the order they were marked,
+    // at most kFavoritesMax. Only the settings app reads it.
+    std::vector<std::wstring> favorites;
     // `rotation`: whether the logon screen moves through `rotation_themes` (comma-separated theme
     // ids, at most kRotationMax) instead of always showing `theme`; `rotation_trigger` (interval or
     // lock), `rotation_minutes` and `rotation_order` (sequential or shuffle) say how. `theme` is then

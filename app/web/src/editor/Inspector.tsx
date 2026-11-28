@@ -515,6 +515,8 @@ function InstanceView({ inst }: { inst: Instance }) {
             <Section value="look" title={tr('inspector.look')} sections={sections}>
               <div className="props">
                 {single && <PanelField instId={inst.id} pk="p1" attr="size" />}
+                {single && <PanelField instId={inst.id} pk="p1" attr="width" />}
+                {single && <PanelField instId={inst.id} pk="p1" attr="height" />}
                 {own.map(st => <SettingField key={st.id} instId={inst.id} setting={st} onReset={k => clearValues(inst.id, k)} />)}
                 {single && <PanelField instId={inst.id} pk="p1" attr="opacity" label={tr('inspector.component_opacity')} />}
               </div>
@@ -548,7 +550,7 @@ function InstanceView({ inst }: { inst: Instance }) {
               <PlaceFields instId={inst.id} pk="p1" />
             </Section>
           )}
-          {single && (
+          {single && adjustment(inst.id, 'p1.enter') && (
             <Section value="enter" title={tr('inspector.enter')} sections={sections}>
               <EnterFields instId={inst.id} pk="p1" />
             </Section>
@@ -588,6 +590,8 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
         <Section value="look" title={tr('inspector.look')} sections={sections}>
           <div className="props">
             <PanelField instId={inst.id} pk={pt.key} attr="size" />
+            <PanelField instId={inst.id} pk={pt.key} attr="width" />
+            <PanelField instId={inst.id} pk={pt.key} attr="height" />
             {inst.id !== 'wallpaper' && <PanelField instId={inst.id} pk={pt.key} attr="opacity" />}
             {look.map(field)}
             {inst.id === 'wallpaper' && <PanelField instId={inst.id} pk={pt.key} attr="align" />}
@@ -599,7 +603,7 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
           </Section>
         )}
         <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId={inst.id} pk={pt.key} /></Section>
-        {inst.id !== 'wallpaper' && (
+        {inst.id !== 'wallpaper' && adjustment(inst.id, pt.key + '.enter') && (
           <Section value="enter" title={tr('inspector.enter')} sections={sections}><EnterFields instId={inst.id} pk={pt.key} /></Section>
         )}
       </>

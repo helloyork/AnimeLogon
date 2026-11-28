@@ -357,6 +357,7 @@ std::vector<std::wstring> Library::Recent(size_t count) const {
 
 void Library::Forget(const std::wstring &id) {
     set_.recent.erase(std::remove(set_.recent.begin(), set_.recent.end(), id), set_.recent.end());
+    set_.favorites.erase(std::remove(set_.favorites.begin(), set_.favorites.end(), id), set_.favorites.end());
     set_.rotationThemes.erase(std::remove(set_.rotationThemes.begin(), set_.rotationThemes.end(), id), set_.rotationThemes.end());
     for (RotationPeriod &p : set_.rotationPeriods) p.themes.erase(std::remove(p.themes.begin(), p.themes.end(), id), p.themes.end());
     set_.themeOverrides.erase(id);
@@ -375,6 +376,8 @@ void Library::Move(const std::wstring &from, const std::wstring &to) {
     for (auto &[monitor, theme] : set_.screens)
         if (theme == from) theme = to;
     for (std::wstring &id : set_.recent)
+        if (id == from) id = to;
+    for (std::wstring &id : set_.favorites)
         if (id == from) id = to;
     for (std::wstring &id : set_.rotationThemes)
         if (id == from) id = to;
@@ -978,6 +981,16 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = !monitor.empty() && IsTypedValueText(monitor) && (value.empty() || Entry(value));
         if (ok && value.empty()) set_.screens.erase(monitor);
         else if (ok) Used(value), set_.screens[monitor] = value;
+    } else if (key.rfind(L"favorite.", 0) == 0) {
+        // favorite.<theme>: true marks an installed theme as a favourite, false unmarks it.
+        const std::wstring id = key.substr(9);
+        auto &f = set_.favorites;
+        const auto at = std::find(f.begin(), f.end(), id);
+        bool on = false;
+        if ((ok = flag(&on) && (!on || Entry(id)) && (!on || at != f.end() || f.size() < kFavoritesMax))) {
+            if (!on && at != f.end()) f.erase(at);
+            else if (on && at == f.end()) f.push_back(id);
+        }
     } else if (key == L"tray") {
         ok = flag(&set_.tray);
     } else if (key == L"trayRecent") {
@@ -1155,6 +1168,11 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
     w.Member(L"media", set_.media);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
+    // The favourites that are installed, in the order they were marked.
+    w.Key(L"favorites").BeginArray();
+    for (const std::wstring &id : set_.favorites)
+        if (Entry(id)) w.String(id);
+    w.EndArray();
     // How scenes are drawn: frame rates as settings.ini writes them, video memory in MB (0 for auto).
     w.Key(L"render").BeginObject();
     w.Member(L"quality", ToString(set_.render.quality)).Member(L"fps", RenderFpsText(set_.render.fps));

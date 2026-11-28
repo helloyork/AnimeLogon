@@ -22,6 +22,15 @@ constexpr size_t kMaxAssetBytes = 32u * 1024 * 1024;
 // an SVG) into premultiplied pixels, the longer side at most alc::kMaxImageSide. Needs COM.
 bool DecodeAsset(const std::wstring &asset, const std::vector<uint8_t> &bytes, image::Picture *out, std::wstring *why);
 
+// The most pixels an animated image's frames may have together once decoded; its frames are made
+// smaller to fit, and it keeps at most alc::kMaxFrames of them.
+constexpr size_t kMaxAnimatedPixels = 24u * 1024 * 1024;
+// The same for an animated GIF: each of its frames as a browser shows it (drawn over the frames
+// before as each says), all of one size, with how long each shows in milliseconds. A still image,
+// or anything but a GIF, gives one frame and no delays.
+bool DecodeFrames(const std::wstring &asset, const std::vector<uint8_t> &bytes, std::vector<image::Picture> *frames,
+                  std::vector<int> *delays, std::wstring *why);
+
 // The images of the component whose folder is `dir`, read from its assets\ folder and decoded.
 std::shared_ptr<const alc::Images> SourceImages(const std::wstring &dir);
 

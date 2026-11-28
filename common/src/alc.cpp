@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cwchar>
 #include <cwctype>
+#include <functional>
 #include <memory>
 #include <set>
 
@@ -25,6 +26,37 @@ const Setting *Component::FindSetting(std::wstring_view id) const {
     for (const Setting &s : settings)
         if (s.id == id) return &s;
     return nullptr;
+}
+
+std::vector<const Node *> PanelNodes(const std::vector<Node> &markup) {
+    std::vector<const Node *> out;
+    std::function<void(const std::vector<Node> &)> walk = [&](const std::vector<Node> &nodes) {
+        for (const Node &n : nodes) {
+            if (n.kind == Node::Kind::Element && n.name == L"panel") out.push_back(&n);
+            walk(n.children);
+            for (const auto &b : n.branches) walk(b);
+            walk(n.otherwise);
+        }
+    };
+    walk(markup);
+    return out;
+}
+
+bool IsPlacement(const Component &component, const std::wstring &key, size_t *panel, std::wstring *attribute) {
+    // p, a number from 1 without leading zeros, a dot, the attribute.
+    if (key.size() < 4 || key[0] != L'p' || key[1] < L'1' || key[1] > L'9') return false;
+    size_t i = 1, n = 0;
+    while (i < key.size() && key[i] >= L'0' && key[i] <= L'9' && n <= component.panels.size()) n = n * 10 + (key[i++] - L'0');
+    if (i >= key.size() || key[i] != L'.' || n == 0 || n > component.panels.size()) return false;
+    const std::wstring name = key.substr(i + 1);
+    const Resize resize = component.panels[n - 1].resize;
+    const bool known = name == L"anchor" || name == L"offset-x" || name == L"offset-y" || name == L"margin" ||
+                       (name == L"size" && resize != Resize::None) ||
+                       ((name == L"width" || name == L"height") && resize == Resize::Free);
+    if (!known) return false;
+    if (panel) *panel = n - 1;
+    if (attribute) *attribute = name;
+    return true;
 }
 
 const std::vector<std::wstring> &DataRoots() {
@@ -105,6 +137,70 @@ std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &ass
     return componentDir + L"\\images\\" + rest + L".bmp";
 }
 
+std::wstring FrameFile(const std::wstring &componentDir, const std::wstring &asset, size_t index) {
+    std::wstring file = ImageFile(componentDir, asset);
+    if (file.empty() || !index) return file;
+    if (index >= kMaxFrames) return {};
+    return file.substr(0, file.size() - 4) + L"." + std::to_wstring(index) + L".bmp";
+}
+
+std::wstring DelaysFile(const std::wstring &componentDir, const std::wstring &asset) {
+    const std::wstring file = ImageFile(componentDir, asset);
+    return file.empty() ? file : file.substr(0, file.size() - 4) + L".frames";
+}
+
+bool ParseDelays(std::string_view text, std::vector<int> *out) {
+    std::vector<int> delays;
+    if (text.empty() || text.size() > kMaxDelaysBytes || text.back() != '\n') return false;
+    size_t i = 0;
+    while (i < text.size()) {
+        const size_t end = text.find('\n', i);
+        const std::string_view line = text.substr(i, end - i);
+        if (line.empty() || line.size() > 5 || line[0] == '0') return false;
+        int v = 0;
+        for (char c : line) {
+            if (c < '0' || c > '9') return false;
+            v = v * 10 + (c - '0');
+        }
+        if (v < 10 || v > 60000) return false;
+        delays.push_back(v);
+        if (delays.size() > kMaxFrames) return false;
+        i = end + 1;
+    }
+    if (delays.size() < 2) return false;
+    *out = std::move(delays);
+    return true;
+}
+
+std::string WriteDelays(const std::vector<int> &delays) {
+    std::string out;
+    for (int d : delays) out += std::to_string(std::clamp(d, 10, 60000)) + "\n";
+    return out;
+}
+
+ImagePart ImagePartOf(const std::wstring &name) {
+    // images/<a path after assets/>.bmp, .<n>.bmp or .frames
+    if (name.compare(0, 7, L"images/") != 0) return ImagePart::None;
+    const std::wstring rest = name.substr(7);
+    auto ends = [&](const wchar_t *suffix) {
+        const size_t n = wcslen(suffix);
+        return rest.size() > n && rest.compare(rest.size() - n, n, suffix) == 0;
+    };
+    if (ends(L".frames")) return IsAssetPath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
+    if (!ends(L".bmp")) return ImagePart::None;
+    const std::wstring stem = rest.substr(0, rest.size() - 4);
+    if (IsAssetPath(L"assets/" + stem)) return ImagePart::Image;
+    // <path>.<n>, n from 1 to kMaxFrames - 1 without a leading zero
+    const size_t dot = stem.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot + 1 >= stem.size() || stem.size() - dot - 1 > 3 || stem[dot + 1] == L'0') return ImagePart::None;
+    size_t n = 0;
+    for (size_t k = dot + 1; k < stem.size(); ++k) {
+        if (stem[k] < L'0' || stem[k] > L'9') return ImagePart::None;
+        n = n * 10 + (stem[k] - L'0');
+    }
+    return n < kMaxFrames && IsAssetPath(L"assets/" + stem.substr(0, dot)) ? ImagePart::Frame : ImagePart::None;
+}
+
 bool IsValue(const Setting &setting, const std::wstring &value) {
     switch (setting.kind) {
         case SettingKind::Number: {
@@ -157,7 +253,9 @@ const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", 
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
 // which take its attributes, and images and shapes.
 const wchar_t *const kChecked[] = {L"panel", L"line",  L"text",     L"bar",    L"spectrum",
-                                   L"shadow", L"backdrop", L"image", L"shape"};
+                                   L"shadow", L"backdrop", L"image", L"shape", L"animate"};
+// The transitions transition:, in: and out: may name.
+const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
 const wchar_t *const kFeedModules[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time",
                                        L"place", L"secret", L"host", L"status", L"note"};
@@ -211,6 +309,13 @@ public:
         }
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals)) return Failed(error);
+        for (const Node *p : PanelNodes(out_->markup)) {
+            PanelInfo info;
+            if (const Attribute *r = p->Find(L"resize"))
+                info.resize = r->literal == L"none" ? Resize::None : r->literal == L"free" ? Resize::Free : Resize::Scale;
+            if (const Attribute *l = p->Find(L"label"); l && l->kind == Attribute::Kind::Literal) info.label = l->literal;
+            out_->panels.push_back(std::move(info));
+        }
         return true;
     }
 
@@ -683,7 +788,7 @@ private:
                 }
                 if (!metaSeen_) return Fail(at, L"the file must start with <meta format=\"2\" name=\"...\"/>");
                 seenOther_ = true;
-                if (inText) return Fail(at, L"<text> holds words, not elements");
+                if (inText && name != L"animate") return Fail(at, L"<text> holds words, and <animate>, not elements");
                 if (!ReadElement(out, parent, depth)) return false;
                 continue;
             }
@@ -868,6 +973,27 @@ private:
         return true;
     }
 
+    // An <animate> names, in so many words, an attribute of its parent that can be animated, and
+    // gives two or more values for it, which are checked here when they too are written out.
+    bool CheckAnimate(const Node &node, const std::wstring &parent, size_t at) {
+        const Attribute *attribute = node.Find(L"attribute");
+        if (!attribute || attribute->kind != Attribute::Kind::Literal)
+            return Fail(at, L"an <animate> names the attribute it animates in so many words: attribute=\"opacity\"");
+        if (!skin::Animatable(parent, attribute->literal))
+            return Fail(at, L"<" + parent + L"> has no attribute " + attribute->literal + L" that can be animated");
+        if (!node.Find(L"values") && !(node.Find(L"from") && node.Find(L"to")))
+            return Fail(at, L"an <animate> needs values=\"a; b; ...\", or from and to");
+        skin::Evaluated literal;
+        for (const Attribute &a : node.attributes) {
+            if (a.kind != Attribute::Kind::Literal) return true;  // checked when it is evaluated
+            literal.emplace_back(a.name, a.literal);
+        }
+        skin::Animation animation;
+        if (!skin::ReadAnimation(parent, literal, &animation))
+            return Fail(at, L"<animate>: these are not two to 64 values " + attribute->literal + L" on <" + parent + L"> can take");
+        return true;
+    }
+
     bool ReadElement(std::vector<Node> *out, const std::wstring &parent, int depth) {
         const size_t at = pos_;
         if (++nodes_ > kMaxNodes) return Fail(at, L"the markup is too large");
@@ -932,6 +1058,14 @@ private:
                 if (directive.kind == Directive::Kind::On && !directive.hasValue) return Fail(attributeAt, L"on:" + attribute.name + L" needs a handler");
                 if (directive.kind == Directive::Kind::Bind && attribute.kind != Attribute::Kind::Expression)
                     return Fail(attributeAt, L"bind:" + attribute.name + L" binds to {a value}");
+                const bool transition = directive.kind == Directive::Kind::Transition || directive.kind == Directive::Kind::In ||
+                                        directive.kind == Directive::Kind::Out;
+                if (transition && !OneOf(attribute.name, kTransitions))
+                    return Fail(attributeAt, name + L": a transition is fade, rise or zoom");
+                if (transition && directive.hasValue && attribute.kind != Attribute::Kind::Expression)
+                    return Fail(attributeAt, name + L" takes {{ duration = seconds, delay = seconds }}");
+                if (transition && (node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate"))
+                    return Fail(attributeAt, L"<" + node.name + L"> has no transition");
                 directive.value = std::move(attribute);
                 node.directives.push_back(std::move(directive));
             } else {
@@ -949,8 +1083,20 @@ private:
             }
             if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
             if (node.name == L"image" && !node.Find(L"src")) return Fail(at, L"an <image> needs a src in assets/");
+            if (node.name == L"animate" && !CheckAnimate(node, parent, at)) return false;
+            // The theme page reads how a panel may be resized without evaluating anything, and
+            // only a free panel has a width and height of its own to change.
+            if (const Attribute *l = node.name == L"panel" ? node.Find(L"label") : nullptr; l && l->kind != Attribute::Kind::Literal)
+                return Fail(at, L"a panel's label is written as words");
+            if (const Attribute *r = node.name == L"panel" ? node.Find(L"resize") : nullptr) {
+                if (r->kind != Attribute::Kind::Literal) return Fail(at, L"resize is scale, none or free, written as a word");
+                const Attribute *layout = node.Find(L"layout");
+                if (r->literal == L"free" && !(layout && layout->kind == Attribute::Kind::Literal && layout->literal == L"free"))
+                    return Fail(at, L"resize=\"free\" is for a panel with layout=\"free\"");
+            }
         }
-        if ((node.name == L"shadow" || node.name == L"backdrop") && !closed) return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
+        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate") && !closed)
+            return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
             Stop stop;
             if (!Children(&node.children, node.name, node.name == L"text", depth + 1, &stop)) return false;
@@ -963,13 +1109,17 @@ private:
 
     // The words at the very start and end of a <text> lose their spaces.
     static void TrimEnds(std::vector<Node> *children) {
-        if (children->empty()) return;
-        Node &first = children->front();
+        // An <animate> among the words is not one of them.
+        auto words = [](const Node &n) { return !(n.kind == Node::Kind::Element && n.name == L"animate"); };
+        const auto firstWords = std::find_if(children->begin(), children->end(), words);
+        const auto lastWords = std::find_if(children->rbegin(), children->rend(), words);
+        if (firstWords == children->end()) return;
+        Node &first = *firstWords;
         if (first.kind == Node::Kind::Text && !first.texts.empty()) {
             std::wstring &t = first.texts.front();
             t.erase(0, t.find_first_not_of(L' ') == std::wstring::npos ? t.size() : t.find_first_not_of(L' '));
         }
-        Node &last = children->back();
+        Node &last = *lastWords;
         if (last.kind == Node::Kind::Text && !last.texts.empty()) {
             std::wstring &t = last.texts.back();
             const size_t end = t.find_last_not_of(L' ');
@@ -1027,7 +1177,10 @@ private:
                         if (!CheckAttribute(a, *locals)) return false;
                     for (const Directive &d : node.directives)
                         if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
+                    // What a panel holds reads its box as panel.width and panel.height.
+                    if (node.name == L"panel") locals->push_back(L"panel");
                     if (!Check(node.children, locals)) return false;
+                    if (node.name == L"panel") locals->pop_back();
                     break;
                 case Node::Kind::Text:
                     for (int e : node.expressions)

@@ -1,4 +1,4 @@
-// Themes: what one display looks like -- one wallpaper and up to 8 components placed over it.
+// Themes: what one display looks like -- one wallpaper and up to 64 components placed over it.
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
 //   <theme format="2" name="Seaside" author="Nomen">
@@ -26,14 +26,15 @@
 //   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. `crossfade`, from 0 to 5 seconds,
 //   how a sound file goes back to its start, 0 without it; the wallpaper's sound track loops as its
 //   picture does instead. Without <music>, the wallpaper's sound track at full volume.
-// - <component id ref visible?>, at most 8. `id` names the instance, [a-z][a-z0-9-]{0,15},
-//   unique and neither "wallpaper" nor "fit"; one component may be placed twice.
+// - <component id ref visible?>, at most 64, or 8 in format 1. `id` names the instance,
+//   [a-z][a-z0-9-]{0,15}, unique and neither "wallpaper" nor "fit"; one component may be placed
+//   twice.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <music> or a wallpaper crossfade: a theme written with
-//   either says 2, so that an AnimeLogon from before them calls it a theme for a newer AnimeLogon
-//   rather than a damaged one; one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
+// - `format` is 1, or 2 for a theme with <music>, a wallpaper crossfade or more than 8
+//   components: a theme written with any of them says 2, so that an AnimeLogon from before them
+//   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
 //   40) are shown only in the settings app, never on the logon screen.
 // - The file is at most 64 KB, and so is its normalised form; unknown elements and attributes
 //   are refused.
@@ -61,7 +62,9 @@
 namespace animelogon::theme {
 
 constexpr size_t kMaxBytes = 64 * 1024;
-constexpr size_t kMaxInstances = 8;
+constexpr size_t kMaxInstances = 64;
+// AnimeLogon before format 2 took at most 8, so a theme with more says format 2.
+constexpr size_t kMaxFormat1Instances = 8;
 constexpr size_t kMaxSets = 128;  // per instance
 
 enum class Form { Installed, Package };

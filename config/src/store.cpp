@@ -350,12 +350,14 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
         if (package::Classify(narrow, &kind) && kind == package::Kind::Part) return *limit = package::kMaxLuaBytes, true;
         return false;
     }
-    // images\<a path after assets\>.bmp
-    if (slashed.compare(0, 7, L"images/") != 0 || slashed.size() < 12 || slashed.compare(slashed.size() - 4, 4, L".bmp") != 0)
-        return false;
-    if (!alc::IsAssetPath(L"assets/" + slashed.substr(7, slashed.size() - 11))) return false;
-    *limit = bitmap::kHeaderBytes + (size_t)alc::kMaxImageSide * alc::kMaxImageSide * 4;
-    return true;
+    // images\<a path after assets\>.bmp, an animated image's further frames .<n>.bmp, and how long
+    // each of its frames shows, .frames
+    switch (alc::ImagePartOf(slashed)) {
+    case alc::ImagePart::Image:
+    case alc::ImagePart::Frame: *limit = bitmap::kHeaderBytes + (size_t)alc::kMaxImageSide * alc::kMaxImageSide * 4; return true;
+    case alc::ImagePart::Delays: *limit = alc::kMaxDelaysBytes; return true;
+    default: return false;
+    }
 }
 
 bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring *why) {
@@ -398,9 +400,14 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
                 int w = 0, ht = 0;
                 if (!h || !secure::ReadHandleBytes(h.get(), &bytes, limit)) ok = Fail(why, child + L" is unreadable or too large");
                 else if ((total += bytes.size()) > kMaxFormat2Bytes) ok = Fail(why, L"the component is too large");
-                else if (child.compare(0, 7, L"images\\") == 0 &&
-                         !(bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &ht) && w <= alc::kMaxImageSide &&
-                           ht <= alc::kMaxImageSide))
+                else if (child.size() > 7 && child.compare(child.size() - 7, 7, L".frames") == 0) {
+                    std::vector<int> delays;
+                    if (!alc::ParseDelays(std::string_view((const char *)bytes.data(), bytes.size()), &delays))
+                        ok = Fail(why, child + L" does not say how long an animated image's frames show");
+                    else out->files.emplace_back(child, std::move(bytes));
+                } else if (child.compare(0, 7, L"images\\") == 0 &&
+                           !(bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &ht) && w <= alc::kMaxImageSide &&
+                             ht <= alc::kMaxImageSide))
                     ok = Fail(why, child + L" is not a canonical bitmap of a component's image");
                 else out->files.emplace_back(child, std::move(bytes));
             }

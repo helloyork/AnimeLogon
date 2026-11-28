@@ -539,6 +539,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             if (ok) s.trayRecent = (int)n;
         } else if (key == L"recent") {
             ok = ParseThemeList(value, kRecentMax, &s.recent);
+        } else if (key == L"favorites") {
+            ok = ParseThemeList(value, kFavoritesMax, &s.favorites);
         } else if (key == L"rotation") {
             ok = ParseBool(value, &s.rotation);
         } else if (key == L"rotation_themes") {
@@ -671,6 +673,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"tray = " + std::wstring(s.tray ? L"true" : L"false") + L"\r\n";
     out += L"tray_recent = " + std::to_wstring(s.trayRecent) + L"\r\n";
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";
+    out += L"favorites = " + JoinThemeList(s.favorites, kFavoritesMax) + L"\r\n";
     out += L"rotation = " + std::wstring(s.rotation ? L"true" : L"false") + L"\r\n";
     out += L"rotation_themes = " + JoinThemeList(s.rotationThemes, kRotationMax) + L"\r\n";
     out += L"rotation_trigger = " + std::wstring(ToString(s.rotationTrigger)) + L"\r\n";

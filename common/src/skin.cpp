@@ -27,10 +27,21 @@ const wchar_t *const kModes[] = {L"bars", L"line", L"area"};
 const wchar_t *const kDirections[] = {L"up", L"down", L"both"};
 const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
-const wchar_t *const kFigureNames[] = {L"rect", L"ellipse", L"ring", L"arc", L"line"};
+const wchar_t *const kFigureNames[] = {L"rect", L"ellipse", L"ring", L"arc", L"line", L"path"};
+// Format 2's own.
+const wchar_t *const kOverflows[] = {L"ellipsis", L"scroll"};
+const wchar_t *const kFits[] = {L"contain", L"cover", L"fill"};
+const wchar_t *const kMasks[] = {L"rect", L"ellipse"};
+const wchar_t *const kLayouts[] = {L"flow", L"free"};
+const wchar_t *const kBlends[] = {L"normal", L"multiply", L"screen", L"overlay"};
+const wchar_t *const kResizes[] = {L"scale", L"none", L"free"};
+const wchar_t *const kPlaybacks[] = {L"normal", L"alternate"};
+const wchar_t *const kEasings[] = {L"linear", L"ease", L"ease-in", L"ease-out", L"ease-in-out"};
 enum class Type {
     Label, Anchor, Number, Align, Template, Font, Weight, Style, Color, Case, Bool, Condition, Date, Fraction, Enter,
-    Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure
+    Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
+    // format 2's own
+    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -146,6 +157,14 @@ WordList WordsOf(Type type) {
     case Type::Bass: return Words(kBasses);
     case Type::Gradient: return Words(kGradients);
     case Type::Figure: return Words(kFigureNames);
+    case Type::Overflow: return Words(kOverflows);
+    case Type::Fit: return Words(kFits);
+    case Type::Mask: return Words(kMasks);
+    case Type::Layout: return Words(kLayouts);
+    case Type::Blend: return Words(kBlends);
+    case Type::Resize: return Words(kResizes);
+    case Type::Playback: return Words(kPlaybacks);
+    case Type::Easing: return Words(kEasings);
     default: return {nullptr, 0};
     }
 }
@@ -216,9 +235,53 @@ bool IsLabel(const std::wstring &text, size_t limit = kMaxLabel) {
     return true;
 }
 
+// Numbers apart by spaces or commas: `count` of them exactly, or with `count` 0 one to eight, none
+// negative when `positive`.
+bool ParseNumbers(const std::wstring &text, size_t count, bool positive, std::vector<float> *out) {
+    std::vector<float> numbers;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == L' ' || text[i] == L',')) ++i;
+        if (i >= text.size()) break;
+        size_t end = i;
+        while (end < text.size() && text[end] != L' ' && text[end] != L',') ++end;
+        double v = 0;
+        if (!ParseNumber(text.substr(i, end - i), &v) || std::fabs(v) > 100000.0 || (positive && v < 0)) return false;
+        numbers.push_back((float)v);
+        if (numbers.size() > 8) return false;
+        i = end;
+    }
+    if (count ? numbers.size() != count : numbers.empty()) return false;
+    if (out) *out = std::move(numbers);
+    return true;
+}
+
 bool Check(const AttributeSpec &spec, const std::wstring &value) {
     double v = 0;
     switch (spec.type) {
+    case Type::Overflow:
+    case Type::Fit:
+    case Type::Mask:
+    case Type::Layout:
+    case Type::Blend:
+    case Type::Resize:
+    case Type::Playback:
+    case Type::Easing: return IsWordOf(spec.type, value);
+    case Type::Path: {
+        std::vector<PathStep> steps;
+        return value.size() <= 8192 && ParsePath(value, &steps);
+    }
+    case Type::ViewBox: {
+        std::vector<float> box;
+        return ParseNumbers(value, 4, false, &box) && box[2] > 0 && box[3] > 0;
+    }
+    case Type::Dash: {
+        std::vector<float> dash;
+        return ParseNumbers(value, 0, true, &dash) && std::any_of(dash.begin(), dash.end(), [](float d) { return d > 0; });
+    }
+    case Type::Repeat: return value == L"forever" || (ParseNumber(value, &v) && v == std::floor(v) && v >= 1 && v <= 1000000);
+    case Type::Name: return !value.empty() && value.size() <= 32;
+    case Type::Values: return value.size() <= 1024;  // checked against the attribute they animate
     case Type::Label: return IsLabel(value);
     case Type::Anchor:
     case Type::Align:
@@ -598,6 +661,37 @@ const Offer *OfferFor(const std::wstring &element, const std::wstring &attribute
     return nullptr;
 }
 
+// A format 2 free panel that lets its width and height change apart (resize="free") offers its
+// box besides its place and size. 0 leaves it as large as what it holds.
+const Offer kBoxOffers[] = {
+    {L"panel", L"width", L"宽度", L"面板的宽度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
+    {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
+};
+
+// A moment as on a lock screen, now, with the battery and music the previews show.
+struct Sampled {
+    data::Snapshot sample;
+    alc::Moment moment;
+
+    Sampled() {
+        SYSTEMTIME local{};
+        GetLocalTime(&local);
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        sample = data::Sample(utc);
+        wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
+        GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+        moment.local = local;
+        moment.utc = utc;
+        moment.data = &sample;
+        moment.format = StandardFormat(locale);
+        moment.locked = true;
+    }
+    Sampled(const Sampled &) = delete;
+    Sampled &operator=(const Sampled &) = delete;
+};
+
 // p1, p1.l2, p1.l2.t1, p1.s1, p1.b: the element's name, and the element itself.
 const xml::Element *ElementAt(const Skin &skin, const std::wstring &key) {
     const xml::Element *at = &skin.document;
@@ -737,11 +831,31 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->enterDelay = a.Number(L"enter-delay", panel->enterDelay);
     panel->enterDuration = a.Number(L"enter-duration", panel->enterDuration);
     panel->opacity = a.Number(L"opacity", panel->opacity);
+    // Format 2's own; format 1 has none of these.
+    panel->free = a.String(L"layout") == L"free";
+    panel->width = a.Number(L"width", 0.0f);
+    panel->height = a.Number(L"height", 0.0f);
+    const int blend = IndexOf(kBlends, a.String(L"blend", L"normal"));
+    panel->blend = blend < 0 ? Blend::Normal : (Blend)blend;
+}
+
+// Format 2: how an element is turned, scaled and moved, and where a free panel puts it.
+void ReadLive(Applied &a, Live *live) {
+    live->rotate = a.Number(L"rotate", 0.0f);
+    live->scale = a.Number(L"scale", 1.0f);
+    live->dx = a.Number(L"dx", 0.0f);
+    live->dy = a.Number(L"dy", 0.0f);
+    const int origin = IndexOf(kAnchors, a.String(L"origin", L"center"));
+    live->origin = origin < 0 ? 4 : origin;
+    live->x = a.Number(L"x", 0.0f);
+    live->y = a.Number(L"y", 0.0f);
 }
 
 void ReadLineOwn(Applied &a, Line *line) {
     line->gap = a.Number(L"gap", line->gap);
     line->shown = a.String(L"show", L"true") != L"false";
+    line->opacity = a.Number(L"opacity", 1.0f);
+    ReadLive(a, &line->live);
 }
 
 // A text, bar or spectrum's attributes but its name, condition and value: format 1 names data
@@ -752,6 +866,7 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
     text->image = element == L"image";
     text->shape = element == L"shape";
     text->shown = a.String(L"show", L"true") != L"false";
+    ReadLive(a, &text->live);
     if (text->image) {
         text->value = a.String(L"src");
         text->size = a.Number(L"size", 1.0f);
@@ -759,6 +874,9 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
         text->opacity = a.Number(L"opacity", 1.0f);
         text->radius = a.Number(L"radius", 0.0f);
         text->space = a.Number(L"space", 0.0f);
+        const std::wstring fit = a.String(L"fit", L"contain");
+        text->fit = fit == L"cover" ? Fit::Cover : fit == L"fill" ? Fit::Fill : Fit::Contain;
+        text->ellipse = a.String(L"mask") == L"ellipse";
         return;
     }
     if (text->shape) {
@@ -775,6 +893,15 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
         text->sweep = a.Number(L"sweep", 360.0f);
         text->thickness = a.Number(L"thickness", 0.15f);
         text->space = a.Number(L"space", 0.0f);
+        text->path = text->figure == L"path" ? a.String(L"d") : L"";
+        std::vector<float> numbers;
+        if (ParseNumbers(a.String(L"viewbox"), 4, false, &numbers) && numbers[2] > 0 && numbers[3] > 0)
+            std::copy(numbers.begin(), numbers.end(), text->viewbox);
+        text->dash.clear();
+        if (ParseNumbers(a.String(L"dash"), 0, true, &numbers)) text->dash = numbers;
+        text->fill.clear();
+        if (const std::wstring colors = a.String(L"colors"); !colors.empty() && !ParseStops(colors, &text->fill)) text->fill.clear();
+        text->angle = a.Number(L"angle", 90.0f);
         return;
     }
     if (text->spectrum) {
@@ -808,6 +935,15 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
     text->max = a.Number(L"max", 0.0f);
     text->tabular = a.String(L"figures") == L"tabular";
     text->strike = a.String(L"strike") == L"true";
+    text->lines = (int)std::lround(a.Number(L"lines", 1.0f));
+    text->scroll = a.String(L"overflow") == L"scroll";
+    text->speed = a.Number(L"scroll-speed", text->speed);
+    text->outline = a.Number(L"outline", 0.0f);
+    text->outlineColor = a.Color(L"outline-color", text->outlineColor);
+    text->outlineOpacity = a.Number(L"outline-opacity", 1.0f);
+    text->glow = a.Number(L"glow", 0.0f);
+    text->glowColor = a.Color(L"glow-color", text->glowColor);
+    text->glowOpacity = a.Number(L"glow-opacity", text->glowOpacity);
 }
 
 void ReadShadowOwn(Applied &a, Shadow *s) {
@@ -825,6 +961,7 @@ void ReadBackdropOwn(Applied &a, Panel *panel) {
     panel->backdropRadius = a.Number(L"radius", panel->backdropRadius);
     panel->backdropPaddingX = a.Number(L"padding-x", panel->backdropPaddingX);
     panel->backdropPaddingY = a.Number(L"padding-y", panel->backdropPaddingY);
+    panel->glass = a.Number(L"blur", 0.0f);  // format 2's own
 }
 
 // --- format 2 -------------------------------------------------------------------------------
@@ -835,19 +972,46 @@ bool LeftToFormat1(const std::wstring &element, const std::wstring &attribute) {
            (attribute == L"value" && element == L"text");
 }
 
-const AttributeSpec kStrike{L"strike", Type::Bool, 0, 0, false};
+// Format 2's own attributes of format 1's elements.
+const AttributeSpec kText2[] = {{L"strike", Type::Bool, 0, 0, false},  {L"lines", Type::Count, 1, 20},
+                                {L"overflow", Type::Overflow},          {L"scroll-speed", Type::Number, 0.1, 40},
+                                {L"outline", Type::Number, 0, 0.5},     {L"outline-color", Type::Color},
+                                {L"outline-opacity", Type::Number, 0, 1}, {L"glow", Type::Number, 0, 1},
+                                {L"glow-color", Type::Color},           {L"glow-opacity", Type::Number, 0, 1}};
+const AttributeSpec kLine2[] = {{L"opacity", Type::Number, 0, 1}};
+const AttributeSpec kPanel2[] = {{L"layout", Type::Layout},
+                                 {L"width", Type::Number, 0, 80},
+                                 {L"height", Type::Number, 0, 80},
+                                 {L"blend", Type::Blend},
+                                 {L"resize", Type::Resize, 0, 0, false},
+                                 // What the theme page calls the panel among a component's others.
+                                 {L"label", Type::Label, 0, 0, false}};
+const AttributeSpec kBackdrop2[] = {{L"blur", Type::Number, 0, 2}};
+// How a line or an inline element is turned, scaled and moved, and where a free panel puts it.
+const AttributeSpec kTransform[] = {{L"rotate", Type::Number, -3600, 3600}, {L"scale", Type::Number, 0, 20},
+                                    {L"dx", Type::Number, -40, 40},         {L"dy", Type::Number, -40, 40},
+                                    {L"origin", Type::Anchor},              {L"x", Type::Number, -100, 100},
+                                    {L"y", Type::Number, -100, 100}};
 // Format 2's own elements.
 const AttributeSpec kImage[] = {{L"src", Type::Asset},           {L"size", Type::Number, 0.05, 8},
                                 {L"width", Type::Number, 0, 40},  {L"opacity", Type::Number, 0, 1},
-                                {L"radius", Type::Number, 0, 4},  {L"space", Type::Number, 0, 4}};
+                                {L"radius", Type::Number, 0, 4},  {L"space", Type::Number, 0, 4},
+                                {L"fit", Type::Fit},              {L"mask", Type::Mask}};
 const AttributeSpec kShapeElement[] = {
     {L"kind", Type::Figure},                  {L"width", Type::Number, 0.02, 40},
-    {L"height", Type::Number, 0.02, 8},       {L"color", Type::Color},
+    {L"height", Type::Number, 0.02, 40},      {L"color", Type::Color},
     {L"opacity", Type::Number, 0, 1},         {L"stroke", Type::Color},
     {L"stroke-width", Type::Number, 0, 1},    {L"stroke-opacity", Type::Number, 0, 1},
-    {L"radius", Type::Number, 0, 4},          {L"start", Type::Number, -360, 360},
+    {L"radius", Type::Number, 0, 4},          {L"start", Type::Number, -3600, 3600},
     {L"sweep", Type::Number, -360, 360},      {L"thickness", Type::Number, 0.01, 4},
-    {L"space", Type::Number, 0, 4}};
+    {L"space", Type::Number, 0, 4},           {L"d", Type::Path},
+    {L"viewbox", Type::ViewBox},              {L"dash", Type::Dash},
+    {L"colors", Type::Stops},                 {L"angle", Type::Number, -360, 360}};
+const AttributeSpec kAnimate[] = {{L"attribute", Type::Name},      {L"from", Type::Values},
+                                  {L"to", Type::Values},           {L"values", Type::Values},
+                                  {L"duration", Type::Number, 0.01, 3600}, {L"delay", Type::Number, 0, 3600},
+                                  {L"repeat", Type::Repeat},       {L"direction", Type::Playback},
+                                  {L"easing", Type::Easing}};
 
 template <size_t N>
 const AttributeSpec *Among(const AttributeSpec (&specs)[N], const std::wstring &attribute) {
@@ -856,10 +1020,24 @@ const AttributeSpec *Among(const AttributeSpec (&specs)[N], const std::wstring &
     return nullptr;
 }
 
+bool IsInlineElement(const std::wstring &element) {
+    return element == L"text" || element == L"bar" || element == L"spectrum" || element == L"image" || element == L"shape";
+}
+
 const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring &attribute) {
+    if (element == L"animate") return Among(kAnimate, attribute);
+    if (IsInlineElement(element) || element == L"line")
+        if (const AttributeSpec *s = Among(kTransform, attribute)) return s;
     if (element == L"image") return Among(kImage, attribute);
     if (element == L"shape") return Among(kShapeElement, attribute);
-    if (element == L"text" && attribute == L"strike") return &kStrike;
+    if (element == L"text")
+        if (const AttributeSpec *s = Among(kText2, attribute)) return s;
+    if (element == L"line")
+        if (const AttributeSpec *s = Among(kLine2, attribute)) return s;
+    if (element == L"panel")
+        if (const AttributeSpec *s = Among(kPanel2, attribute)) return s;
+    if (element == L"backdrop")
+        if (const AttributeSpec *s = Among(kBackdrop2, attribute)) return s;
     if (LeftToFormat1(element, attribute)) return nullptr;
     return SpecFor(element, attribute);
 }
@@ -932,6 +1110,406 @@ void ReadBackdrop(const Evaluated &attributes, Panel *panel) {
     const xml::Element e = Format2Element(L"backdrop", attributes);
     Applied a(NoSkin(), NoValues(), e, L"");
     ReadBackdropOwn(a, panel);
+}
+
+const wchar_t *ElementOf(const Text &text) {
+    return text.bar ? L"bar" : text.spectrum ? L"spectrum" : text.image ? L"image" : text.shape ? L"shape" : L"text";
+}
+
+float *NumberOf(Text &t, const std::wstring &a) {
+    if (a == L"rotate") return &t.live.rotate;
+    if (a == L"scale") return &t.live.scale;
+    if (a == L"dx") return &t.live.dx;
+    if (a == L"dy") return &t.live.dy;
+    if (a == L"x") return &t.live.x;
+    if (a == L"y") return &t.live.y;
+    if (a == L"opacity") return &t.opacity;
+    if (a == L"space") return &t.space;
+    if (t.bar) {
+        if (a == L"length") return &t.length;
+        if (a == L"thickness") return &t.thickness;
+        if (a == L"radius") return &t.radius;
+        if (a == L"track-opacity") return &t.trackOpacity;
+        if (a == L"value") return &t.fraction;
+        return nullptr;
+    }
+    if (t.spectrum) {
+        if (a == L"length") return &t.length;
+        if (a == L"height") return &t.audio.height;
+        if (a == L"idle-opacity") return &t.audio.idleOpacity;
+        if (a == L"peak") return &t.audio.peak;
+        return nullptr;
+    }
+    if (t.image) {
+        if (a == L"size") return &t.size;
+        if (a == L"width") return &t.length;
+        if (a == L"radius") return &t.radius;
+        return nullptr;
+    }
+    if (t.shape) {
+        if (a == L"width") return &t.length;
+        if (a == L"height") return &t.size;
+        if (a == L"stroke-width") return &t.strokeWidth;
+        if (a == L"stroke-opacity") return &t.strokeOpacity;
+        if (a == L"radius") return &t.radius;
+        if (a == L"start") return &t.start;
+        if (a == L"sweep") return &t.sweep;
+        if (a == L"thickness") return &t.thickness;
+        if (a == L"angle") return &t.angle;
+        return nullptr;
+    }
+    if (a == L"size") return &t.size;
+    if (a == L"tracking") return &t.tracking;
+    if (a == L"rise") return &t.rise;
+    if (a == L"max") return &t.max;
+    if (a == L"scroll-speed") return &t.speed;
+    if (a == L"outline") return &t.outline;
+    if (a == L"outline-opacity") return &t.outlineOpacity;
+    if (a == L"glow") return &t.glow;
+    if (a == L"glow-opacity") return &t.glowOpacity;
+    return nullptr;
+}
+
+uint32_t *ColorOf(Text &t, const std::wstring &a) {
+    if (t.spectrum || t.image) return nullptr;
+    if (a == L"color") return &t.color;
+    if (t.bar) return a == L"track" ? &t.track : nullptr;
+    if (t.shape) return a == L"stroke" ? &t.stroke : nullptr;
+    if (a == L"outline-color") return &t.outlineColor;
+    if (a == L"glow-color") return &t.glowColor;
+    return nullptr;
+}
+
+float *NumberOf(Line &l, const std::wstring &a) {
+    if (a == L"gap") return &l.gap;
+    if (a == L"opacity") return &l.opacity;
+    if (a == L"rotate") return &l.live.rotate;
+    if (a == L"scale") return &l.live.scale;
+    if (a == L"dx") return &l.live.dx;
+    if (a == L"dy") return &l.live.dy;
+    if (a == L"x") return &l.live.x;
+    if (a == L"y") return &l.live.y;
+    return nullptr;
+}
+
+float *NumberOf(Panel &p, const std::wstring &element, const std::wstring &a) {
+    if (element == L"backdrop") {
+        if (a == L"opacity") return &p.backdrop;
+        if (a == L"radius") return &p.backdropRadius;
+        if (a == L"padding-x") return &p.backdropPaddingX;
+        if (a == L"padding-y") return &p.backdropPaddingY;
+        if (a == L"blur") return &p.glass;
+        return nullptr;
+    }
+    if (a == L"size") return &p.size;
+    if (a == L"margin") return &p.margin;
+    if (a == L"offset-x") return &p.offsetX;
+    if (a == L"offset-y") return &p.offsetY;
+    if (a == L"opacity") return &p.opacity;
+    if (a == L"width") return &p.width;
+    if (a == L"height") return &p.height;
+    return nullptr;
+}
+
+uint32_t *ColorOf(Panel &p, const std::wstring &element, const std::wstring &a) {
+    return element == L"backdrop" && a == L"color" ? &p.backdropColor : nullptr;
+}
+
+int Animatable(const std::wstring &element, const std::wstring &attribute) {
+    if (!TakesAttribute(element, attribute)) return 0;
+    if (element == L"panel" || element == L"backdrop") {
+        Panel p;
+        return NumberOf(p, element, attribute) ? 1 : ColorOf(p, element, attribute) ? 2 : 0;
+    }
+    if (element == L"line") {
+        Line l;
+        return NumberOf(l, attribute) ? 1 : 0;
+    }
+    if (!IsInlineElement(element)) return 0;
+    Text t;
+    t.bar = element == L"bar";
+    t.spectrum = element == L"spectrum";
+    t.image = element == L"image";
+    t.shape = element == L"shape";
+    return NumberOf(t, attribute) ? 1 : ColorOf(t, attribute) ? 2 : 0;
+}
+
+bool NumberValue(const std::wstring &value, float *out) {
+    double v = 0;
+    if (!ParseNumber(value, &v) || std::fabs(v) > 1e6) return false;
+    *out = (float)v;
+    return true;
+}
+
+bool ColorValue(const std::wstring &value, uint32_t *out) { return ParseRgba(value, out); }
+
+bool ReadAnimation(const std::wstring &element, const Evaluated &attributes, Animation *out) {
+    std::map<std::wstring, std::wstring> a;
+    for (const auto &[name, value] : attributes)
+        if (IsAttributeValue(L"animate", name, value)) a[name] = value;
+    Animation anim;
+    anim.attribute = a[L"attribute"];
+    const int kind = Animatable(element, anim.attribute);
+    if (!kind) return false;
+    auto usable = [&](const std::wstring &v) {
+        float n = 0;
+        uint32_t c = 0;
+        return kind == 1 ? NumberValue(v, &n) : ColorValue(v, &c);
+    };
+    if (a.count(L"values")) {
+        // "v1; v2; ...", spaces around each allowed
+        const std::wstring &list = a[L"values"];
+        for (size_t i = 0; i <= list.size() && anim.values.size() <= 64;) {
+            size_t end = list.find(L';', i);
+            if (end == std::wstring::npos) end = list.size();
+            std::wstring item = list.substr(i, end - i);
+            const size_t first = item.find_first_not_of(L' '), last = item.find_last_not_of(L' ');
+            item = first == std::wstring::npos ? L"" : item.substr(first, last - first + 1);
+            if (!usable(item)) return false;
+            anim.values.push_back(item);
+            i = end + 1;
+        }
+    } else {
+        if (!a.count(L"from") || !a.count(L"to") || !usable(a[L"from"]) || !usable(a[L"to"])) return false;
+        anim.values = {a[L"from"], a[L"to"]};
+    }
+    if (anim.values.size() < 2 || anim.values.size() > 64) return false;
+    double v = 0;
+    if (a.count(L"duration") && ParseNumber(a[L"duration"], &v)) anim.duration = (float)v;
+    if (a.count(L"delay") && ParseNumber(a[L"delay"], &v)) anim.delay = (float)v;
+    if (a.count(L"repeat")) anim.repeat = a[L"repeat"] == L"forever" ? 0 : (int)std::lround(std::wcstod(a[L"repeat"].c_str(), nullptr));
+    anim.alternate = a[L"direction"] == L"alternate";
+    const int easing = a.count(L"easing") ? IndexOf(kEasings, a[L"easing"]) : 1;
+    anim.easing = easing < 0 ? Easing::Ease : (Easing)easing;
+    *out = std::move(anim);
+    return true;
+}
+
+namespace {
+
+// Reads SVG path data: commands, each followed by its numbers (a command letter may be left out
+// before more numbers of the same kind, a move's then being lines), spaces and commas between.
+class PathReader {
+public:
+    explicit PathReader(const std::wstring &s) : s_(s) {}
+
+    bool Read(std::vector<PathStep> *out) {
+        wchar_t command = 0;
+        Skip();
+        while (i_ < s_.size()) {
+            if (IsCommand(s_[i_])) command = s_[i_++];
+            else if (!command || command == L'Z' || command == L'z') return false;
+            else if (command == L'M') command = L'L';  // numbers after a move are lines
+            else if (command == L'm') command = L'l';
+            if (!Step(command, out)) return false;
+            if (out->size() > 2048) return false;
+            Skip();
+        }
+        return !out->empty() && out->front().kind == PathStep::Kind::Move;
+    }
+
+private:
+    static bool IsCommand(wchar_t c) { return c < 128 && std::wcschr(L"MmLlHhVvCcSsQqTtAaZz", c) && c; }
+
+    void Skip() {
+        while (i_ < s_.size() && (s_[i_] == L' ' || s_[i_] == L',' || s_[i_] == L'\t' || s_[i_] == L'\n' || s_[i_] == L'\r')) ++i_;
+    }
+
+    bool Number(float *out) {
+        Skip();
+        const size_t start = i_;
+        if (i_ < s_.size() && (s_[i_] == L'-' || s_[i_] == L'+')) ++i_;
+        bool digits = false, dot = false;
+        while (i_ < s_.size() && ((s_[i_] >= L'0' && s_[i_] <= L'9') || (s_[i_] == L'.' && !dot))) {
+            dot = dot || s_[i_] == L'.';
+            digits = digits || s_[i_] != L'.';
+            ++i_;
+        }
+        if (digits && i_ < s_.size() && (s_[i_] == L'e' || s_[i_] == L'E')) {
+            size_t j = i_ + 1;
+            if (j < s_.size() && (s_[j] == L'-' || s_[j] == L'+')) ++j;
+            if (j < s_.size() && s_[j] >= L'0' && s_[j] <= L'9') {
+                i_ = j;
+                while (i_ < s_.size() && s_[i_] >= L'0' && s_[i_] <= L'9') ++i_;
+            }
+        }
+        if (!digits) return false;
+        const double v = std::wcstod(s_.substr(start, i_ - start).c_str(), nullptr);
+        if (!std::isfinite(v) || std::fabs(v) > 1e6) return false;
+        *out = (float)v;
+        return true;
+    }
+
+    bool Flag(bool *out) {
+        Skip();
+        if (i_ >= s_.size() || (s_[i_] != L'0' && s_[i_] != L'1')) return false;
+        *out = s_[i_++] == L'1';
+        return true;
+    }
+
+    void Cubic(std::vector<PathStep> *out, float x1, float y1, float x2, float y2, float x, float y) {
+        PathStep p;
+        p.kind = PathStep::Kind::Cubic;
+        p.x[0] = x1, p.y[0] = y1, p.x[1] = x2, p.y[1] = y2, p.x[2] = x, p.y[2] = y;
+        out->push_back(p);
+        cx_ = x2, cy_ = y2, qx_ = x, qy_ = y, x_ = x, y_ = y;
+    }
+
+    void LineTo(std::vector<PathStep> *out, float x, float y) {
+        PathStep p;
+        p.kind = PathStep::Kind::Line;
+        p.x[0] = x, p.y[0] = y;
+        out->push_back(p);
+        x_ = cx_ = qx_ = x, y_ = cy_ = qy_ = y;
+    }
+
+    // An elliptical arc from where the path is to (x, y), as cubic curves (SVG's endpoint form).
+    void Arc(std::vector<PathStep> *out, float rx, float ry, float degrees, bool large, bool sweep, float x, float y) {
+        const double pi = 3.14159265358979323846;
+        const double x1 = x_, y1 = y_;
+        rx = std::fabs(rx), ry = std::fabs(ry);
+        if ((x1 == x && y1 == y)) return;
+        if (rx == 0 || ry == 0) return LineTo(out, x, y);
+        const double phi = degrees * pi / 180.0, c = std::cos(phi), s = std::sin(phi);
+        const double dx = (x1 - x) / 2, dy = (y1 - y) / 2;
+        const double xp = c * dx + s * dy, yp = -s * dx + c * dy;
+        double lambda = (xp * xp) / ((double)rx * rx) + (yp * yp) / ((double)ry * ry);
+        double rxd = rx, ryd = ry;
+        if (lambda > 1) rxd *= std::sqrt(lambda), ryd *= std::sqrt(lambda);
+        const double num = rxd * rxd * ryd * ryd - rxd * rxd * yp * yp - ryd * ryd * xp * xp;
+        const double den = rxd * rxd * yp * yp + ryd * ryd * xp * xp;
+        double k = den > 0 ? std::sqrt(std::max(0.0, num / den)) : 0.0;
+        if (large == sweep) k = -k;
+        const double cxp = k * rxd * yp / ryd, cyp = -k * ryd * xp / rxd;
+        const double cx = c * cxp - s * cyp + (x1 + x) / 2, cy = s * cxp + c * cyp + (y1 + y) / 2;
+        auto angle = [](double ux, double uy, double vx, double vy) {
+            return std::atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+        };
+        const double t1 = angle(1, 0, (xp - cxp) / rxd, (yp - cyp) / ryd);
+        double dt = angle((xp - cxp) / rxd, (yp - cyp) / ryd, (-xp - cxp) / rxd, (-yp - cyp) / ryd);
+        if (!sweep && dt > 0) dt -= 2 * pi;
+        else if (sweep && dt < 0) dt += 2 * pi;
+        const int parts = (int)std::ceil(std::fabs(dt) / (pi / 2) - 1e-9);
+        const double step = dt / std::max(1, parts), alpha = 4.0 / 3.0 * std::tan(step / 4);
+        double t = t1;
+        auto at = [&](double a, double *px, double *py, double *tx, double *ty) {
+            const double ex = rxd * std::cos(a), ey = ryd * std::sin(a);
+            *px = c * ex - s * ey + cx, *py = s * ex + c * ey + cy;
+            const double dxa = -rxd * std::sin(a), dya = ryd * std::cos(a);
+            *tx = c * dxa - s * dya, *ty = s * dxa + c * dya;
+        };
+        for (int n = 0; n < std::max(1, parts); ++n) {
+            double ax, ay, atx, aty, bx, by, btx, bty;
+            at(t, &ax, &ay, &atx, &aty);
+            at(t + step, &bx, &by, &btx, &bty);
+            const bool last = n + 1 == std::max(1, parts);
+            Cubic(out, (float)(ax + alpha * atx), (float)(ay + alpha * aty), (float)(bx - alpha * btx), (float)(by - alpha * bty),
+                  last ? x : (float)bx, last ? y : (float)by);
+            t += step;
+        }
+    }
+
+    bool Step(wchar_t command, std::vector<PathStep> *out) {
+        const bool rel = command >= L'a';
+        const float ox = rel ? x_ : 0.0f, oy = rel ? y_ : 0.0f;
+        float a[7]{};
+        auto numbers = [&](int n) {
+            for (int k = 0; k < n; ++k)
+                if (!Number(&a[k])) return false;
+            return true;
+        };
+        switch (command) {
+        case L'M':
+        case L'm': {
+            if (!numbers(2)) return false;
+            PathStep p;
+            p.kind = PathStep::Kind::Move;
+            p.x[0] = a[0] + ox, p.y[0] = a[1] + oy;
+            out->push_back(p);
+            x_ = cx_ = qx_ = sx_ = p.x[0], y_ = cy_ = qy_ = sy_ = p.y[0];
+            return true;
+        }
+        case L'L':
+        case L'l':
+            if (!numbers(2)) return false;
+            LineTo(out, a[0] + ox, a[1] + oy);
+            return true;
+        case L'H':
+        case L'h':
+            if (!numbers(1)) return false;
+            LineTo(out, a[0] + ox, y_);
+            return true;
+        case L'V':
+        case L'v':
+            if (!numbers(1)) return false;
+            LineTo(out, x_, a[0] + oy);
+            return true;
+        case L'C':
+        case L'c':
+            if (!numbers(6)) return false;
+            Cubic(out, a[0] + ox, a[1] + oy, a[2] + ox, a[3] + oy, a[4] + ox, a[5] + oy);
+            return true;
+        case L'S':
+        case L's': {
+            if (!numbers(4)) return false;
+            // The first control point mirrors the last curve's second.
+            const float x1 = 2 * x_ - cx_, y1 = 2 * y_ - cy_;
+            Cubic(out, x1, y1, a[0] + ox, a[1] + oy, a[2] + ox, a[3] + oy);
+            return true;
+        }
+        case L'Q':
+        case L'q':
+        case L'T':
+        case L't': {
+            float qx, qy, x, y;
+            if (command == L'Q' || command == L'q') {
+                if (!numbers(4)) return false;
+                qx = a[0] + ox, qy = a[1] + oy, x = a[2] + ox, y = a[3] + oy;
+            } else {
+                if (!numbers(2)) return false;
+                qx = 2 * x_ - qx_, qy = 2 * y_ - qy_, x = a[0] + ox, y = a[1] + oy;
+            }
+            // A quadratic curve as the cubic that draws it.
+            const float x0 = x_, y0 = y_;
+            Cubic(out, x0 + 2.0f / 3 * (qx - x0), y0 + 2.0f / 3 * (qy - y0), x + 2.0f / 3 * (qx - x), y + 2.0f / 3 * (qy - y), x, y);
+            qx_ = qx, qy_ = qy;
+            return true;
+        }
+        case L'A':
+        case L'a': {
+            bool large = false, sweep = false;
+            if (!Number(&a[0]) || !Number(&a[1]) || !Number(&a[2]) || !Flag(&large) || !Flag(&sweep) || !Number(&a[3]) ||
+                !Number(&a[4]))
+                return false;
+            Arc(out, a[0], a[1], a[2], large, sweep, a[3] + ox, a[4] + oy);
+            return true;
+        }
+        case L'Z':
+        case L'z': {
+            PathStep p;
+            p.kind = PathStep::Kind::Close;
+            out->push_back(p);
+            x_ = cx_ = qx_ = sx_, y_ = cy_ = qy_ = sy_;
+            return true;
+        }
+        }
+        return false;
+    }
+
+    const std::wstring &s_;
+    size_t i_ = 0;
+    float x_ = 0, y_ = 0;    // where the path is
+    float sx_ = 0, sy_ = 0;  // where its figure started
+    float cx_ = 0, cy_ = 0;  // the last cubic's second control point
+    float qx_ = 0, qy_ = 0;  // the last quadratic's control point
+};
+
+}  // namespace
+
+bool ParsePath(const std::wstring &data, std::vector<PathStep> *out) {
+    out->clear();
+    if (data.size() > 8192) return false;
+    return PathReader(data).Read(out);
 }
 
 
@@ -1046,6 +1624,32 @@ std::wstring ValueOf(const Setting &setting, const Values &values) {
 
 std::vector<Part> Parts(const Skin &skin) {
     std::vector<Part> parts;
+    if (skin.format2) {
+        // Where each panel is and how large, which a user can always set (alc::IsPlacement);
+        // everything else is the component's to offer as settings.
+        const std::vector<alc::PanelInfo> &panels = skin.format2->panels;
+        for (size_t i = 0; i < panels.size(); ++i) {
+            const std::wstring pk = L"p" + std::to_wstring(i + 1);
+            Part part{pk, !panels[i].label.empty() ? panels[i].label : panels.size() == 1 ? L"整体" : Format(L"面板 %zu", i + 1), {}};
+            auto offer = [&](const Offer &o) {
+                if (std::wstring(o.element) != L"panel" || !alc::IsPlacement(*skin.format2, pk + L"." + o.attribute)) return;
+                Adjustment a;
+                a.key = pk + L"." + o.attribute;
+                a.label = o.label;
+                a.detail = o.detail;
+                a.control = o.control;
+                a.min = o.min;
+                a.max = o.max;
+                a.step = o.step;
+                a.options = OptionsOf(o.attribute);
+                part.adjustments.push_back(std::move(a));
+            };
+            for (const Offer &o : kOffers) offer(o);
+            for (const Offer &o : kBoxOffers) offer(o);
+            parts.push_back(std::move(part));
+        }
+        return parts;
+    }
     size_t panelCount = 0;
     for (const xml::Element &p : skin.document.children) panelCount += p.name == L"panel";
     auto offer = [](Part &part, const std::wstring &element, const std::wstring &key) {
@@ -1136,6 +1740,20 @@ std::vector<Part> Parts(const Skin &skin) {
 }
 
 std::wstring Effective(const Skin &skin, const Values &values, const Adjustment &adjustment) {
+    if (skin.format2) {
+        std::wstring attribute;
+        if (!alc::IsPlacement(*skin.format2, adjustment.key, nullptr, &attribute)) return L"";
+        if (const auto set = values.find(adjustment.key); set != values.end() && IsAttributeValue(L"panel", attribute, set->second))
+            return set->second;
+        const Sampled now;
+        const std::map<std::wstring, std::wstring> authored = alc::Instance(skin.format2, values).Authored(now.moment);
+        if (const auto it = authored.find(adjustment.key); it != authored.end()) return it->second;
+        const Offer *offer = OfferFor(L"panel", attribute);
+        if (!offer)
+            for (const Offer &o : kBoxOffers)
+                if (attribute == o.attribute) offer = &o;
+        return offer ? offer->fallback : L"";
+    }
     const size_t dot = adjustment.key.rfind(L'.');
     const xml::Element *e = dot == std::wstring::npos ? nullptr : ElementAt(skin, adjustment.key.substr(0, dot));
     if (!e) return L"";
@@ -1163,10 +1781,11 @@ bool IsAdjustmentValue(const std::wstring &key, const std::wstring &value) {
 }
 
 bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &value) {
-    // A format 2 component takes values for its settings only.
+    // A format 2 component takes values for its settings, and where its panels are and how large.
     if (skin.format2) {
-        const alc::Setting *setting = skin.format2->FindSetting(key);
-        return setting && alc::IsValue(*setting, value);
+        if (const alc::Setting *setting = skin.format2->FindSetting(key)) return alc::IsValue(*setting, value);
+        std::wstring attribute;
+        return alc::IsPlacement(*skin.format2, key, nullptr, &attribute) && IsAttributeValue(L"panel", attribute, value);
     }
     // Setting ids never contain a dot and adjustment keys always do.
     if (const Setting *setting = skin.Find(key)) return IsValue(*setting, value);
@@ -1245,22 +1864,9 @@ std::string Normalize(const Skin &skin) {
 Resolved Resolve(const Skin &skin, const Values &values) {
     if (skin.format2) {
         // Evaluated once, now, as on a lock screen with the battery and music previews show.
-        SYSTEMTIME local{};
-        GetLocalTime(&local);
-        FILETIME ft{};
-        GetSystemTimeAsFileTime(&ft);
-        const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
-        const data::Snapshot sample = data::Sample(utc);
-        wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
-        GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
-        alc::Moment moment;
-        moment.local = local;
-        moment.utc = utc;
-        moment.data = &sample;
-        moment.format = StandardFormat(locale);
-        moment.locked = true;
+        const Sampled now;
         const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
-        Resolved out = alc::Instance(skin.format2, values, images).Render(moment);
+        Resolved out = alc::Instance(skin.format2, values, images).Render(now.moment);
         out.images = images;
         return out;
     }
@@ -1327,8 +1933,44 @@ bool Same(const Spectrum &a, const Spectrum &b) {
            a.gradient == b.gradient && a.flow == b.flow && a.idleOpacity == b.idleOpacity && a.peak == b.peak;
 }
 
+bool Same(const std::vector<Stop> &a, const std::vector<Stop> &b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i < a.size(); ++i)
+        if (a[i].at != b[i].at || a[i].color != b[i].color) return false;
+    return true;
+}
+
+bool Same(const Live &a, const Live &b) {
+    if (a.motions.size() != b.motions.size() || a.animations.size() != b.animations.size()) return false;
+    for (size_t i = 0; i < a.motions.size(); ++i) {
+        const Motion &x = a.motions[i], &y = b.motions[i];
+        if (x.attribute != y.attribute || x.spring != y.spring || x.seconds != y.seconds || x.stiffness != y.stiffness ||
+            x.damping != y.damping)
+            return false;
+    }
+    for (size_t i = 0; i < a.animations.size(); ++i) {
+        const Animation &x = a.animations[i], &y = b.animations[i];
+        if (x.attribute != y.attribute || x.values != y.values || x.duration != y.duration || x.delay != y.delay ||
+            x.repeat != y.repeat || x.alternate != y.alternate || x.easing != y.easing)
+            return false;
+    }
+    return a.key == b.key && a.rotate == b.rotate && a.scale == b.scale && a.dx == b.dx && a.dy == b.dy &&
+           a.origin == b.origin && a.x == b.x && a.y == b.y && a.fade == b.fade && a.in.kind == b.in.kind &&
+           a.in.duration == b.in.duration && a.in.delay == b.in.delay && a.out.kind == b.out.kind &&
+           a.out.duration == b.out.duration && a.out.delay == b.out.delay && a.leaving == b.leaving;
+}
+
+bool SameFormat2(const Text &a, const Text &b) {
+    return a.fit == b.fit && a.ellipse == b.ellipse && a.path == b.path && std::equal(a.viewbox, a.viewbox + 4, b.viewbox) &&
+           a.dash == b.dash && Same(a.fill, b.fill) && a.angle == b.angle && a.lines == b.lines && a.scroll == b.scroll &&
+           a.speed == b.speed && a.outline == b.outline && a.outlineOpacity == b.outlineOpacity &&
+           a.outlineColor == b.outlineColor && a.glow == b.glow && a.glowOpacity == b.glowOpacity &&
+           a.glowColor == b.glowColor && a.counts == b.counts && a.number == b.number && a.decimals == b.decimals &&
+           a.thickness == b.thickness && Same(a.live, b.live);
+}
+
 bool Same(const Text &a, const Text &b) {
-    return a.name == b.name && Same(a.when, b.when) && a.shown == b.shown && a.value == b.value && a.font == b.font &&
+    return SameFormat2(a, b) && a.name == b.name && Same(a.when, b.when) && a.shown == b.shown && a.value == b.value && a.font == b.font &&
            a.size == b.size && a.weight == b.weight && a.italic == b.italic && a.color == b.color &&
            a.opacity == b.opacity && a.tracking == b.tracking && a.space == b.space && a.textCase == b.textCase &&
            a.hang == b.hang && a.rise == b.rise && a.max == b.max && a.tabular == b.tabular && a.bar == b.bar &&
@@ -1343,7 +1985,9 @@ bool Same(const Panel &a, const Panel &b) {
     if (a.lines.size() != b.lines.size() || a.shadows.size() != b.shadows.size()) return false;
     for (size_t l = 0; l < a.lines.size(); ++l) {
         const Line &x = a.lines[l], &y = b.lines[l];
-        if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size()) return false;
+        if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size() ||
+            x.opacity != y.opacity || x.wraps != y.wraps || !Same(x.live, y.live))
+            return false;
         for (size_t t = 0; t < x.texts.size(); ++t)
             if (!Same(x.texts[t], y.texts[t])) return false;
     }
@@ -1357,10 +2001,13 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropRadius == b.backdropRadius && a.backdropPaddingX == b.backdropPaddingX &&
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
-           a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration;
+           a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
+           a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live);
 }
 
 }  // namespace
+
+bool SamePanel(const Panel &a, const Panel &b) { return Same(a, b); }
 
 bool operator==(const Resolved &a, const Resolved &b) {
     if (a.panels.size() != b.panels.size()) return false;
