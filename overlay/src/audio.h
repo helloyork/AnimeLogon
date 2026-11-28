@@ -29,6 +29,10 @@ public:
     void Open(const animelogon::AudioSettings &settings);
     void Close();
     bool ready() const { return engine_ != nullptr; }
+    // Whether a track is playing or fading out, or waiting for the output to open.
+    bool Sounding() const { return track_ != nullptr || wantPlay_; }
+    // The same, short of fading out.
+    bool Playing() const { return wantPlay_ || (track_ && !TrackStopping()); }
 
     // Loops the video's sound track, a 48 kHz, 16-bit stereo WAV file, from `position` seconds,
     // fading in, every `loopSeconds` -- the video's own length, so the two stay together
@@ -72,6 +76,7 @@ private:
     struct Track;
     struct Watch;
     void Opened(double pictureClock);
+    bool TrackStopping() const;
 
     animelogon::AudioSettings settings_;
     struct Pending;

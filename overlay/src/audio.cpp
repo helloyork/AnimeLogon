@@ -304,6 +304,8 @@ struct AudioSystem::Track {
 AudioSystem::AudioSystem() = default;
 AudioSystem::~AudioSystem() { Close(); }
 
+bool AudioSystem::TrackStopping() const { return track_ && track_->stopping; }
+
 void AudioSystem::Open(const animelogon::AudioSettings &settings) {
     Close();
     settings_ = settings;

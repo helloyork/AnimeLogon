@@ -197,6 +197,8 @@
   line-height: 20px;
 }
 .notice > svg { width: 16px; height: 16px; color: var(--warn); }
+/* Chinese wraps at its punctuation rather than inside a word, where a line still has room. */
+:root:lang(zh) .notice > span { word-break: keep-all; overflow-wrap: anywhere; }
 .notice > .btn { margin-left: auto; }
 
 /* --- progress --- */

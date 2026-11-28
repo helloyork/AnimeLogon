@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
@@ -112,9 +113,31 @@ int Execute(const Command &c, const store::Target &t) {
     return kBadArgs;
 }
 
+// The process that started this one. For a process started through the UAC prompt, Windows
+// records the program that asked for it, not the service that created it.
+static DWORD ParentProcessId() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    const DWORD self = GetCurrentProcessId();
+    DWORD parent = 0;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof(e);
+    for (BOOL more = Process32FirstW(snap, &e); more; more = Process32NextW(snap, &e))
+        if (e.th32ProcessID == self) {
+            parent = e.th32ParentProcessID;
+            break;
+        }
+    CloseHandle(snap);
+    return parent;
+}
+
 int Run(const std::vector<std::wstring> &args) {
     // The elevated helper has no window; what goes wrong is in config.log.
     log::Open(paths::LogPath(L"config.log"));
+    // Once the prompt is answered, Windows hands the foreground to this process, which has no
+    // window to show. Passing that right on lets the window that asked come back to the front when
+    // this exits; without it the window it covered is left behind whatever is next in line.
+    if (const DWORD parent = ParentProcessId()) AllowSetForegroundWindow(parent);
     std::vector<Command> commands;
     if (Parse(args, &commands) != kOk) {
         ALOG(L"commit: bad arguments");
@@ -174,6 +197,12 @@ static int RunInSandbox(const std::wstring &args) {
 
 int RunElevated(HWND owner, const std::wstring &args) {
     if (!paths::Sandbox().empty()) return RunInSandbox(args);
+    // The prompt takes the foreground, and gives it to the helper; the window that asked takes it
+    // back afterwards, if it had it to begin with.
+    const bool front = owner && GetForegroundWindow() == owner;
+    const auto comeBack = [&] {
+        if (front && GetForegroundWindow() != owner) SetForegroundWindow(owner);
+    };
     wchar_t self[MAX_PATH * 2];
     GetModuleFileNameW(nullptr, self, ARRAYSIZE(self));
     SHELLEXECUTEINFOW ei{};
@@ -184,13 +213,18 @@ int RunElevated(HWND owner, const std::wstring &args) {
     ei.lpFile = self;
     ei.lpParameters = args.c_str();
     ei.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&ei)) return GetLastError() == ERROR_CANCELLED ? kDeclined : kFailed;
+    if (!ShellExecuteExW(&ei)) {
+        const int code = GetLastError() == ERROR_CANCELLED ? kDeclined : kFailed;
+        comeBack();
+        return code;
+    }
     // Deliberately does not pump messages: the click that started this must not start it
     // again before it finishes.
     WaitForSingleObject(ei.hProcess, INFINITE);
     DWORD code = kFailed;
     GetExitCodeProcess(ei.hProcess, &code);
     CloseHandle(ei.hProcess);
+    comeBack();
     return (int)code;
 }
 

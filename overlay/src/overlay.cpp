@@ -134,6 +134,14 @@ OtherDisplays g_otherDisplays;
 SceneStills g_sceneStills;
 const GUID kConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
+// The background music (audio.h). It outlives an appearance: after a wake it plays on through the
+// sign-in screen, and fades out once the session is used -- the desktop reached -- over
+// kDesktopFadeSeconds. `g_musicTrack` is the wallpaper whose sound track it is, if it is one.
+AudioSystem g_music;
+std::wstring g_musicTrack;
+bool g_musicToDesktop = false;  // playing on after a wake, until the desktop is reached
+constexpr float kDesktopFadeSeconds = 1.5f;
+
 // The watchdog's view of the main thread (watchdog.h): whether it is timing it -- from the moment
 // an appearance starts being prepared, while its screen is up, and while its videos are being
 // closed -- when it last moved on, how long it may go without moving, and what it is doing.
@@ -396,6 +404,35 @@ parkedplan::Stamp ShownStamp() {
     return both;
 }
 
+// The music a wake left playing (g_music), from the parked wait: fed, paused while the panel is dark
+// as on the logon screen itself, faded out once `over` (the desktop reached), and its output closed
+// once it is silent.
+void TendMusic(bool over) {
+    if (!g_music.Sounding()) {
+        if (g_music.ready() || g_musicToDesktop) {
+            g_music.Close();
+            g_musicTrack.clear();
+            g_musicToDesktop = false;
+        }
+        return;
+    }
+    // Music nothing waits for any more -- left by an appearance that ended other than by a wake --
+    // goes at once, as it would have with the screen.
+    if (g_music.Playing() && (over || !g_musicToDesktop)) {
+        const float seconds = g_musicToDesktop ? kDesktopFadeSeconds : 0.2f;
+        if (g_musicToDesktop) ALOG(L"audio: the desktop is reached -- the music fades out over %.1f s", seconds);
+        g_musicToDesktop = false;
+        g_music.FadeOut(seconds);
+    }
+    if (!g_overlay.displayOn) {
+        LASTINPUTINFO li{sizeof(li), 0};
+        if (GetLastInputInfo(&li) && (LONG)(li.dwTime - g_overlay.displayOffInput) > 0) g_overlay.displayOn = true;
+    }
+    if (g_overlay.displayOn) g_music.Resume();
+    else g_music.Pause();
+    g_music.Tick(0.0);
+}
+
 // The parked wait: return when a logon screen is the desktop on the glass, or the service is
 // stopping. `dismissed` is true after somebody has waved the video away; while it is, the wait
 // holds -- without re-covering the screen -- until the session is actually used (signed in and
@@ -473,16 +510,22 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, bool *dismissed) {
         }
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
 
+        // The screen is used: somebody is at their desktop, or the logon desktop is gone. The music a
+        // wake left playing goes on until then (or until Windows shuts down), and fades out there.
+        const bool used = !secure || (s.signedIn && !s.locked && !g_overlay.lockNotified);
+        TendMusic(used || goingDown);
+
         // A dismissed appearance stays dismissed until the screen is used again.
         if (*dismissed) {
             PublishDismissed(true);
-            if (!secure || (s.signedIn && !s.locked && !g_overlay.lockNotified)) {
+            if (used) {
                 *dismissed = false;
                 PublishDismissed(false);
             } else {
                 // Woken by any message too, so that a still whose display goes is dealt with at
-                // once (otherdisplays.h), not after the rest of the wait.
-                MsgWaitForMultipleObjectsEx(0, nullptr, g_otherDisplays.Parked() ? 16 : 200, QS_ALLINPUT,
+                // once (otherdisplays.h), not after the rest of the wait. Music playing is fed
+                // more often than that: it holds three quarters of a second.
+                MsgWaitForMultipleObjectsEx(0, nullptr, g_music.Sounding() ? 50 : g_otherDisplays.Parked() ? 16 : 200, QS_ALLINPUT,
                                             MWMO_INPUTAVAILABLE);
                 continue;
             }
@@ -914,10 +957,17 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
 
     // The audio configuration is global (the audio system's own); what plays is the primary
     // display's theme's background music (plan.h Music): its wallpaper's sound track, in step with
-    // the video, or a music file in its own time.
-    AudioSystem audio;
-    audio.Open(settings.audio);
-    std::wstring track;  // the wallpaper whose sound track plays as the music, if any
+    // the video, or a music file in its own time. Music still playing from before -- the displays
+    // changed and the screen is laid out again -- goes on as it is.
+    AudioSystem &audio = g_music;
+    std::wstring &track = g_musicTrack;  // the wallpaper whose sound track plays as the music, if any
+    const bool musicOn = audio.Playing();
+    if (!musicOn) {
+        audio.Open(settings.audio);
+        track.clear();
+    }
+    g_musicToDesktop = false;
+    bool wokeAway = false;  // ended because a wake took the screen away
 
     // A spectrum listens to the output device while the screen is up, and is drawn every frame
     // while its bands move (animelogon/audiocapture.h). It listens to the signed-in person's output.
@@ -934,8 +984,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     if (listening) capture.Start(AudioSystem::ListeningDevice);
     const double refresh = RefreshSeconds();
     Beat();
-    if (!opt.windowed && !done) {
-        AudioSystem::RememberConsoleDefault();
+    if (!opt.windowed && !done) AudioSystem::RememberConsoleDefault();
+    if (!opt.windowed && !done && !musicOn) {
         const plan::Wallpaper &first = targets.front().wallpaper;
         if (plan.music.soundTrack) {
             if ((first.source == plan::Source::Video || (first.source == plan::Source::Scene && !scenes.Static(first.id))) &&
@@ -1264,6 +1314,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
                 opacity = 0.0f;
                 done = true;
                 end = LiveEnd::Dismissed;
+                wokeAway = true;
             }
             presenter.SetLeave(leaveScale, leaveRise);
         }
@@ -1451,10 +1502,21 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     UnregisterHotKey(g_overlay.inputWindow, kRescueHotkeyId);
     inputsink::Unregister();
     capture.Stop();
-    audio.FadeOut(0.2f);
-    for (int i = 0; i < 12; ++i) {
-        audio.Tick(0.0);  // fading out: nothing is waiting to start
-        Sleep(16);
+    // The music plays on after a wake, through the sign-in screen, until the desktop is reached
+    // (TendMusic), and while the screen is laid out again; otherwise it fades out with the screen.
+    if (!opt.windowed && audio.Sounding() && (wokeAway || end == LiveEnd::Rebuild)) {
+        if (wokeAway) {
+            g_musicToDesktop = true;
+            ALOG(L"audio: the music plays on until the desktop is reached");
+        }
+    } else {
+        audio.FadeOut(0.2f);
+        for (int i = 0; i < 12; ++i) {
+            audio.Tick(0.0);  // fading out: nothing is waiting to start
+            Sleep(16);
+        }
+        audio.Close();
+        track.clear();
     }
     // Closing a video waits for its decoding thread, and a decoder that stopped handing out frames
     // without failing may never let that thread go. The process would then sit here, alive, and
@@ -1577,6 +1639,10 @@ int wmain(int argc, wchar_t **argv) {
     HWND notify = CreateWindowExW(0, kWindowClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
     if (!opt.windowed && (!notify || !WTSRegisterSessionNotification(notify, NOTIFY_FOR_THIS_SESSION)))
         ALOG(L"overlay: no session notifications (%lu) -- relying on the session state", GetLastError());
+    // So do the display's power changes, between appearances too: music a wake left playing pauses
+    // while the sign-in screen's panel is dark (TendMusic).
+    if (!opt.windowed && notify && !RegisterPowerSettingNotification(notify, &kConsoleDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE))
+        ALOG(L"overlay: no display power notifications between appearances (%lu)", GetLastError());
 
     Presenter presenter;
     Scenes scenes;
