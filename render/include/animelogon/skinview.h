@@ -10,6 +10,7 @@
 #include <dwrite.h>
 #include <wrl/client.h>
 
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -158,6 +159,10 @@ private:
     // Evaluates the format 2 placement again if something it reads has changed since; true when
     // what is drawn changed.
     bool Evaluate(const SYSTEMTIME &now, uint64_t utc);
+    // A format 2 component's image, made once from what its Images give; null when there is none.
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> Image(const std::wstring &asset);
+    // Laid out in a line as a box rather than as words: a bar, a spectrum, an image or a shape.
+    static bool Boxlike(const skin::Text &t) { return t.bar || t.spectrum || t.image || t.shape; }
     bool Build(Built &built, size_t panel, UINT width, UINT height);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
@@ -180,6 +185,7 @@ private:
 
     skin::Resolved skin_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
+    std::map<std::wstring, Microsoft::WRL::ComPtr<ID2D1Bitmap1>> images_;  // by asset, as Image made them
     bool locked_ = false;
     std::wstring user_;
     unsigned sessionVersion_ = 0;

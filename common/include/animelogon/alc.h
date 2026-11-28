@@ -132,6 +132,18 @@ struct Component {
     const Setting *FindSetting(std::wstring_view id) const;
 };
 
+// --- assets ---------------------------------------------------------------------------------
+
+// The images a component may show: files in its assets\ folder, named in markup by a path such
+// as assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by
+// '/', never "." or "..", ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg; 200 characters at
+// most.
+bool IsAssetPath(const std::wstring &path);
+constexpr int kMaxImageSide = 2048;  // pixels, the longer side of a component's image once imported
+// Where the import keeps an asset's pixels in the component's folder, as a canonical bitmap with
+// its transparency (bitmap.h): images\<the path after assets/>.bmp.
+std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset);
+
 // The root names markup may read besides its own locals: data, settings, the store, and the
 // backend (service.ready; service.name(...) in handlers).
 const std::vector<std::wstring> &DataRoots();

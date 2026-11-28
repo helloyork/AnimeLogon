@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "animelogon/alc.h"
 #include "animelogon/clock.h"
@@ -65,19 +66,35 @@ constexpr size_t kMaxRepeats = 1000; // times one {#each} repeats its body
 constexpr size_t kMaxWords = 4096;   // characters of one text
 constexpr int kRenderSteps = 200000; // expression steps for one evaluation (expr::Budget)
 
+// Where a component's images come from, by the asset path its markup names (assets/...): the
+// canonical bitmaps its import wrote, as the logon screen reads them (FolderImages), or the files
+// themselves, decoded, in tools.
+class Images {
+public:
+    virtual ~Images() = default;
+    // The image, premultiplied BGRA rows top to bottom, its longer side at most kMaxImageSide;
+    // false when there is none.
+    virtual bool Load(const std::wstring &asset, int *width, int *height, std::vector<uint8_t> *bgra) const = 0;
+};
+// The canonical bitmaps in an imported component's folder (ImageFile), administrators-only files.
+std::shared_ptr<const Images> FolderImages(const std::wstring &componentDir);
+
 // One placement of a component: the component and the values its settings have there.
 class Instance {
 public:
     // `values` by setting id, as settings.ini and the theme keep them; values a setting cannot
-    // take fall back to its default.
-    Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values);
+    // take fall back to its default. `images` are the component's; without them none is drawn.
+    Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values,
+             std::shared_ptr<const Images> images = nullptr);
 
     skin::Resolved Render(const Moment &moment) const;
     const Reads &reads() const { return reads_; }
     const Component &component() const { return *component_; }
+    const Images *images() const { return images_.get(); }
 
 private:
     std::shared_ptr<const Component> component_;
+    std::shared_ptr<const Images> images_;
     expr::Value settings_;  // a table, by setting id
     Reads reads_;
 };

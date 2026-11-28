@@ -75,6 +75,36 @@ bool IsSettingId(const std::wstring &id) {
     return true;
 }
 
+bool IsAssetPath(const std::wstring &path) {
+    if (path.size() > 200 || path.compare(0, 7, L"assets/") != 0) return false;
+    size_t start = 7;
+    while (true) {
+        const size_t slash = path.find(L'/', start);
+        const std::wstring name = path.substr(start, slash == std::wstring::npos ? std::wstring::npos : slash - start);
+        if (name.empty() || name.size() > 64 || name[0] == L'.') return false;
+        for (wchar_t c : name)
+            if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'.' ||
+                  c == L'_' || c == L'-'))
+                return false;
+        if (slash == std::wstring::npos) break;
+        start = slash + 1;
+    }
+    const size_t dot = path.rfind(L'.');
+    if (dot == std::wstring::npos || dot < path.rfind(L'/')) return false;
+    std::wstring ext = path.substr(dot + 1);
+    for (wchar_t &c : ext) c = (wchar_t)towlower(c);
+    for (const wchar_t *e : {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif", L"svg"})
+        if (ext == e) return true;
+    return false;
+}
+
+std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset) {
+    if (!IsAssetPath(asset)) return {};
+    std::wstring rest = asset.substr(7);
+    std::replace(rest.begin(), rest.end(), L'/', L'\\');
+    return componentDir + L"\\images\\" + rest + L".bmp";
+}
+
 bool IsValue(const Setting &setting, const std::wstring &value) {
     switch (setting.kind) {
         case SettingKind::Number: {
@@ -123,8 +153,10 @@ namespace {
 
 const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", L"shape", L"bar",    L"spectrum",
                                     L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop"};
-// The elements format 1 has too: they take its attributes (skin::TakesAttribute).
-const wchar_t *const kFormat1[] = {L"panel", L"line", L"text", L"bar", L"spectrum", L"shadow", L"backdrop"};
+// The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
+// which take its attributes, and images and shapes.
+const wchar_t *const kChecked[] = {L"panel", L"line",  L"text",     L"bar",    L"spectrum",
+                                   L"shadow", L"backdrop", L"image", L"shape"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
 const wchar_t *const kFeedModules[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time",
                                        L"place", L"secret", L"host", L"status", L"note"};
@@ -911,7 +943,7 @@ private:
                 node.attributes.push_back(std::move(attribute));
             }
         }
-        if (OneOf(node.name, kFormat1)) {
+        if (OneOf(node.name, kChecked)) {
             for (const Attribute &a : node.attributes) {
                 if (!skin::TakesAttribute(node.name, a.name)) {
                     if (node.name == L"text" && a.name == L"value") return Fail(at, L"a <text> holds its words inside it, not in value");
@@ -921,6 +953,7 @@ private:
                     return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <" + node.name + L">");
             }
             if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
+            if (node.name == L"image" && !node.Find(L"src")) return Fail(at, L"an <image> needs a src in assets/");
         }
         if ((node.name == L"shadow" || node.name == L"backdrop") && !closed) return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {

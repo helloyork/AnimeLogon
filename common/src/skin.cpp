@@ -26,9 +26,10 @@ const wchar_t *const kModes[] = {L"bars", L"line", L"area"};
 const wchar_t *const kDirections[] = {L"up", L"down", L"both"};
 const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
+const wchar_t *const kFigureNames[] = {L"rect", L"ellipse", L"ring", L"arc", L"line"};
 enum class Type {
     Label, Anchor, Number, Align, Template, Font, Weight, Style, Color, Case, Bool, Condition, Date, Fraction, Enter,
-    Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops
+    Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -143,6 +144,7 @@ WordList WordsOf(Type type) {
     case Type::Direction: return Words(kDirections);
     case Type::Bass: return Words(kBasses);
     case Type::Gradient: return Words(kGradients);
+    case Type::Figure: return Words(kFigureNames);
     default: return {nullptr, 0};
     }
 }
@@ -228,7 +230,9 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Mode:
     case Type::Direction:
     case Type::Bass:
+    case Type::Figure:
     case Type::Gradient: return IsWordOf(spec.type, value);
+    case Type::Asset: return alc::IsAssetPath(value);
     case Type::Number: return ParseNumber(value, &v) && v >= spec.min && v <= spec.max;
     case Type::Template: return IsTemplate(value);
     case Type::Font: return value.empty() || IsFontFamilyName(value);
@@ -743,7 +747,34 @@ void ReadLineOwn(Applied &a, Line *line) {
 void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
     text->bar = element == L"bar";
     text->spectrum = element == L"spectrum";
+    text->image = element == L"image";
+    text->shape = element == L"shape";
     text->shown = a.String(L"show", L"true") != L"false";
+    if (text->image) {
+        text->value = a.String(L"src");
+        text->size = a.Number(L"size", 1.0f);
+        text->length = a.Number(L"width", 0.0f);
+        text->opacity = a.Number(L"opacity", 1.0f);
+        text->radius = a.Number(L"radius", 0.0f);
+        text->space = a.Number(L"space", 0.0f);
+        return;
+    }
+    if (text->shape) {
+        text->figure = a.String(L"kind", L"rect");
+        text->length = a.Number(L"width", 1.0f);
+        text->size = a.Number(L"height", text->figure == L"line" ? 0.06f : 1.0f);
+        text->color = a.Color(L"color", text->color);
+        text->opacity = a.Number(L"opacity", 1.0f);
+        text->stroke = a.Color(L"stroke", text->stroke);
+        text->strokeWidth = a.Number(L"stroke-width", 0.0f);
+        text->strokeOpacity = a.Number(L"stroke-opacity", 1.0f);
+        text->radius = a.Number(L"radius", 0.0f);
+        text->start = a.Number(L"start", 0.0f);
+        text->sweep = a.Number(L"sweep", 360.0f);
+        text->thickness = a.Number(L"thickness", 0.15f);
+        text->space = a.Number(L"space", 0.0f);
+        return;
+    }
     if (text->spectrum) {
         ReadSpectrum(a, text);
         return;
@@ -803,8 +834,29 @@ bool LeftToFormat1(const std::wstring &element, const std::wstring &attribute) {
 }
 
 const AttributeSpec kStrike{L"strike", Type::Bool, 0, 0, false};
+// Format 2's own elements.
+const AttributeSpec kImage[] = {{L"src", Type::Asset},           {L"size", Type::Number, 0.05, 8},
+                                {L"width", Type::Number, 0, 40},  {L"opacity", Type::Number, 0, 1},
+                                {L"radius", Type::Number, 0, 4},  {L"space", Type::Number, 0, 4}};
+const AttributeSpec kShapeElement[] = {
+    {L"kind", Type::Figure},                  {L"width", Type::Number, 0.02, 40},
+    {L"height", Type::Number, 0.02, 8},       {L"color", Type::Color},
+    {L"opacity", Type::Number, 0, 1},         {L"stroke", Type::Color},
+    {L"stroke-width", Type::Number, 0, 1},    {L"stroke-opacity", Type::Number, 0, 1},
+    {L"radius", Type::Number, 0, 4},          {L"start", Type::Number, -360, 360},
+    {L"sweep", Type::Number, -360, 360},      {L"thickness", Type::Number, 0.01, 4},
+    {L"space", Type::Number, 0, 4}};
+
+template <size_t N>
+const AttributeSpec *Among(const AttributeSpec (&specs)[N], const std::wstring &attribute) {
+    for (const AttributeSpec &s : specs)
+        if (attribute == s.name) return &s;
+    return nullptr;
+}
 
 const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring &attribute) {
+    if (element == L"image") return Among(kImage, attribute);
+    if (element == L"shape") return Among(kShapeElement, attribute);
     if (element == L"text" && attribute == L"strike") return &kStrike;
     if (LeftToFormat1(element, attribute)) return nullptr;
     return SpecFor(element, attribute);
@@ -1214,7 +1266,9 @@ bool Same(const Text &a, const Text &b) {
            a.hang == b.hang && a.rise == b.rise && a.max == b.max && a.tabular == b.tabular && a.bar == b.bar &&
            a.length == b.length && a.thickness == b.thickness && a.radius == b.radius && a.track == b.track &&
            a.trackOpacity == b.trackOpacity && a.spectrum == b.spectrum && (!a.spectrum || Same(a.audio, b.audio)) &&
-           a.literal == b.literal && a.fraction == b.fraction && a.strike == b.strike;
+           a.literal == b.literal && a.fraction == b.fraction && a.strike == b.strike && a.image == b.image &&
+           a.shape == b.shape && a.figure == b.figure && a.stroke == b.stroke && a.strokeWidth == b.strokeWidth &&
+           a.strokeOpacity == b.strokeOpacity && a.start == b.start && a.sweep == b.sweep;
 }
 
 bool Same(const Panel &a, const Panel &b) {

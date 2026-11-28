@@ -1,5 +1,7 @@
 #include "plan.h"
 
+#include "animelogon/components.h"
+
 #include <map>
 
 #include "animelogon/text.h"
@@ -77,7 +79,10 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
         r.theme = animelogon::ResolveTheme(settings, m.key, store, &plan.problems);
         for (const animelogon::ResolvedComponent &c : r.theme.components) {
             plan::Component placed{L"theme " + r.theme.themeId + L"/" + c.instance, c.instance, c.component, {}, nullptr};
-            if (c.skin.format2) placed.format2 = std::make_shared<animelogon::alc::Instance>(c.skin.format2, c.values);
+            // A format 2 component's images are the canonical bitmaps its import wrote beside it.
+            if (c.skin.format2)
+                placed.format2 = std::make_shared<animelogon::alc::Instance>(
+                    c.skin.format2, c.values, animelogon::alc::FolderImages(animelogon::ComponentDir(c.component)));
             else placed.drawing = animelogon::skin::Resolve(c.skin, c.values);
             r.components.push_back(std::move(placed));
         }

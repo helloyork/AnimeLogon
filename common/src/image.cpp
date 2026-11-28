@@ -155,7 +155,14 @@ Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBi
     return Status::Ok;
 }
 
-Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why) {
+// How Decode leaves the pixels: opaque within bitmap.h's limits (a wallpaper), or keeping their
+// transparency within a side of `maxSide` (a component's image).
+struct Keep {
+    bool alpha = false;
+    int maxSide = 0;
+};
+
+Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why, Keep keep = {}) {
     ComPtr<IWICBitmapFrameDecode> frame;
     UINT w = 0, h = 0;
     if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !w || !h) {
@@ -183,6 +190,11 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
 
     int ow = 0, oh = 0;
     FitSize(w, h, &ow, &oh);
+    if (keep.maxSide > 0 && (ow > keep.maxSide || oh > keep.maxSide)) {
+        const double s = (double)keep.maxSide / std::max(ow, oh);
+        ow = std::clamp((int)std::lround(ow * s), 1, keep.maxSide);
+        oh = std::clamp((int)std::lround(oh * s), 1, keep.maxSide);
+    }
     if ((UINT)ow != w || (UINT)oh != h) {
         ComPtr<IWICBitmapScaler> scaler;
         if (FAILED(wic->CreateBitmapScaler(&scaler)) ||
@@ -200,7 +212,8 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
         *why = L"could not be decoded";
         return Status::Failed;
     }
-    for (size_t at = 3; at < p.bgra.size(); at += 4) p.bgra[at] = 255;  // flatten over black
+    if (!keep.alpha)
+        for (size_t at = 3; at < p.bgra.size(); at += 4) p.bgra[at] = 255;  // flatten over black
     // Scaling first and turning after is the same picture, and turns fewer pixels; the
     // limits do not change when width and height swap.
     Orient(&p, Orientation(frame.Get()));
@@ -280,7 +293,9 @@ Status Normalize(const std::wstring &path, Picture *out, std::wstring *why) {
     return status;
 }
 
-Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why) {
+namespace {
+
+Status FromBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why, Keep keep) {
     *out = Picture();
     std::wstring local;
     if (!why) why = &local;
@@ -307,7 +322,17 @@ Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstr
         *why = Format(L"is not a picture any installed codec reads (0x%08lx)", (unsigned long)hr);
         return Status::NotAnImage;
     }
-    return Decode(wic.Get(), decoder.Get(), out, why);
+    return Decode(wic.Get(), decoder.Get(), out, why, keep);
+}
+
+}  // namespace
+
+Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstring *why) {
+    return FromBytes(bytes, size, out, why, Keep{});
+}
+
+Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why) {
+    return FromBytes(bytes, size, out, why, Keep{true, maxSide});
 }
 
 bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,

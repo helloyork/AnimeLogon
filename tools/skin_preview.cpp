@@ -32,6 +32,7 @@
 
 #include "animelogon/alcrender.h"
 #include "animelogon/clock.h"
+#include "animelogon/componentimages.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
 #include "animelogon/skin.h"
@@ -107,6 +108,7 @@ int wmain(int argc, wchar_t **argv) {
     skin::Skin s = skin::Default();
     skin::Values values;
     bool locked = true;
+    std::wstring folder;  // a component.alc's, where its assets\ are
     wchar_t user[LOCALE_NAME_MAX_LENGTH] = L"en-US";
     GetUserDefaultLocaleName(user, ARRAYSIZE(user));
     std::wstring locale = user;
@@ -154,6 +156,8 @@ int wmain(int argc, wchar_t **argv) {
                 s = skin::Skin{};
                 s.name = c->name;
                 s.format2 = std::move(c);
+                const size_t slash = path.find_last_of(L"\\/");
+                folder = slash == std::wstring::npos ? L"." : path.substr(0, slash);
             } else if (!skin::Parse(text, &s, &error)) {
                 std::fwprintf(stderr, L"%s: %s\n", argv[i], error.c_str());
                 return 1;
@@ -233,7 +237,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     SkinPreview preview;
     const bool drawn =
-        s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values), locked, style,
+        s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values, SourceImages(folder)), locked, style,
                                    StandardFormat(locale), now, &out, nullptr, false, withData ? &snapshot : nullptr,
                                    sound.empty() ? nullptr : &audio)
                   : preview.Render(background, skin::Resolve(s, values), style, StandardFormat(locale), now, &out,

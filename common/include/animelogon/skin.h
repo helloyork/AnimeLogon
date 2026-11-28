@@ -205,6 +205,19 @@ struct Text {
     bool literal = false;
     float fraction = -1.0f;
     bool strike = false;  // a line through the words
+
+    // Format 2's images and shapes, laid out in the line like a bar. An image's `value` is the
+    // asset it shows (assets/...), `size` its height and `length` its width in em (0: as wide as
+    // its proportions make it), `radius` its corners in em; it is fitted inside that box. A
+    // shape's `figure` is rect, ellipse, ring, arc or line, in a box `length` wide and `size`
+    // tall; `color` and `opacity` fill it, `stroke` outlines it; a ring or an arc runs from
+    // `start` degrees (0 at the top, clockwise) through `sweep`, `thickness` em wide.
+    bool image = false;
+    bool shape = false;
+    std::wstring figure;
+    uint32_t stroke = 0xFFFFFFFF;
+    float strokeWidth = 0.0f, strokeOpacity = 1.0f;  // em; 0: no outline
+    float start = 0.0f, sweep = 360.0f;
 };
 
 struct Line {

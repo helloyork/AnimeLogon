@@ -4,7 +4,13 @@
 #include <memory>
 #include <string>
 
+#include <fstream>
+
 #include "animelogon/alcrender.h"
+#include "animelogon/bitmap.h"
+#include "animelogon/componentimages.h"
+#include "animelogon/image.h"
+#include "animelogon/secure.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
 #include "check.h"
@@ -193,4 +199,100 @@ TEST(alcrender_draws_on_a_picture) {
     CHECK(red > 50);    // "21" in red
     CHECK(green > 20);  // half a bar in green
     CHECK(!bounds.empty() && bounds[0].key == L"p1");
+}
+
+TEST(alcrender_asset_paths) {
+    CHECK(alc::IsAssetPath(L"assets/sun.png"));
+    CHECK(alc::IsAssetPath(L"assets/icons/Weather-01.SVG"));
+    CHECK(!alc::IsAssetPath(L"assets/../secret.png"));
+    CHECK(!alc::IsAssetPath(L"assets/.hidden.png"));
+    CHECK(!alc::IsAssetPath(L"assets//sun.png"));
+    CHECK(!alc::IsAssetPath(L"lib/sun.png"));
+    CHECK(!alc::IsAssetPath(L"assets/sun.exe"));
+    CHECK(!alc::IsAssetPath(L"assets/sun"));
+    CHECK(!alc::IsAssetPath(L"assets\\sun.png"));
+    CHECK(!alc::IsAssetPath(L"C:/assets/sun.png"));
+    CHECK(alc::ImageFile(L"D:\\c", L"assets/icons/sun.png") == L"D:\\c\\images\\icons\\sun.png.bmp");
+    CHECK(alc::ImageFile(L"D:\\c", L"assets/../x.png").empty());
+}
+
+TEST(alcrender_images_and_shapes) {
+    data::Snapshot s;
+    s.battery.state = data::BatteryState::Discharging;
+    s.battery.percent = 75;
+    const skin::Resolved r =
+        Render(L"<panel><line><image src=\"assets/sun.png\" size=\"1.5\" radius=\"0.2\"/>"
+               L"<shape kind=\"ring\" width=\"1\" height=\"1\" sweep={battery.level * 360} thickness=\"0.2\" stroke=\"#808080\"/>"
+               L"<image src={'assets/../x.png'}/><shape/></line></panel>",
+               At(&s));
+    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == 4);
+    const auto &t = r.panels[0].lines[0].texts;
+    CHECK(t[0].image && t[0].value == L"assets/sun.png" && t[0].size == 1.5f && t[0].radius == 0.2f && t[0].name == L"i1");
+    CHECK(t[1].shape && t[1].figure == L"ring" && t[1].sweep == 270.0f && t[1].thickness == 0.2f && t[1].stroke == 0xFF808080u);
+    CHECK(t[2].image && t[2].value.empty());  // not an asset: nothing to draw
+    CHECK(t[3].shape && t[3].figure == L"rect" && t[3].length == 1.0f && t[3].name == L"s2");
+    alc::Component c;
+    std::wstring error;
+    CHECK(!alc::Parse(ToUtf8(kMeta + L"<panel><image/></panel>"), &c, &error) && error.find(L"needs a src") != std::wstring::npos);
+    CHECK(!alc::Parse(ToUtf8(kMeta + L"<panel><image src=\"x.png\"/></panel>"), &c, &error));
+    CHECK(!alc::Parse(ToUtf8(kMeta + L"<panel><shape kind=\"star\"/></panel>"), &c, &error));
+}
+
+TEST(alcrender_premultiplied_bitmaps_keep_alpha) {
+    const uint8_t pixels[] = {200, 100, 50, 128, 10, 20, 30, 255};
+    const std::vector<uint8_t> file = bitmap::BuildPremultiplied(2, 1, pixels, sizeof pixels);
+    CHECK(file.size() == bitmap::kHeaderBytes + 8);
+    CHECK(file[bitmap::kHeaderBytes + 0] == 128 && file[bitmap::kHeaderBytes + 1] == 100 && file[bitmap::kHeaderBytes + 3] == 128);
+    CHECK(file[bitmap::kHeaderBytes + 4] == 10 && file[bitmap::kHeaderBytes + 7] == 255);
+    int w = 0, h = 0;
+    CHECK(bitmap::ReadSize(file.data(), file.size(), file.size(), &w, &h) && w == 2 && h == 1);
+}
+
+TEST(alcrender_draws_images_from_its_folder) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring dir = std::wstring(temp) + L"alc-images-" + RandomHex(6);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    CreateDirectoryW((dir + L"\\assets").c_str(), nullptr);
+    // A red square as a PNG, and a green circle as an SVG.
+    std::vector<uint8_t> red((size_t)16 * 16 * 4);
+    for (size_t i = 0; i < red.size(); i += 4) red[i] = 0, red[i + 1] = 0, red[i + 2] = 255, red[i + 3] = 255;
+    std::vector<uint8_t> png;
+    std::wstring why;
+    CHECK(image::EncodePng(16, 16, red.data(), red.size(), &png, &why));
+    std::ofstream(dir + L"\\assets\\red.png", std::ios::binary).write((const char *)png.data(), (std::streamsize)png.size());
+    std::ofstream(dir + L"\\assets\\dot.svg", std::ios::binary)
+        << "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"#00FF00\"/></svg>";
+
+    const auto images = SourceImages(dir);
+    int w = 0, h = 0;
+    std::vector<uint8_t> px;
+    CHECK(images->Load(L"assets/dot.svg", &w, &h, &px) && w == kSvgSide && h == kSvgSide);
+    if (px.size() == (size_t)w * h * 4) {
+        const size_t middle = ((size_t)(h / 2) * w + w / 2) * 4, corner = 0;
+        CHECK(px[middle + 1] > 240 && px[middle + 3] > 240);  // green inside
+        CHECK(px[corner + 3] == 0);                           // clear outside the circle
+    }
+    CHECK(!images->Load(L"assets/missing.png", &w, &h, &px));
+
+    const auto c = Compile(kMeta + L"<panel anchor=\"center\" size=\"20\"><line><image src=\"assets/red.png\"/>"
+                                   L"<image src=\"assets/dot.svg\" space=\"0.5\"/><shape kind=\"ellipse\" color=\"#0000FF\" space=\"0.5\"/></line></panel>");
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    Picture out;
+    SkinPreview preview;
+    CHECK(c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}, images), true,
+                              ClockStyle{}, kUs, Friday(), &out));
+    int reds = 0, greens = 0, blues = 0;
+    for (size_t i = 0; i + 3 < out.bgra.size(); i += 4) {
+        reds += out.bgra[i + 2] > 200 && out.bgra[i + 1] < 40 && out.bgra[i] < 40;
+        greens += out.bgra[i + 1] > 200 && out.bgra[i + 2] < 40 && out.bgra[i] < 40;
+        blues += out.bgra[i] > 200 && out.bgra[i + 1] < 40 && out.bgra[i + 2] < 40;
+    }
+    CHECK(reds > 1000 && greens > 1000 && blues > 1000);
+    secure::RemoveTree(dir);
+    if (SUCCEEDED(co)) CoUninitialize();
 }

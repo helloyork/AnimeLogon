@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cwchar>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/secure.h"
 #include <functional>
 #include <utility>
 #include <vector>
@@ -331,13 +335,15 @@ private:
             return;
         }
         const bool text = n.name == L"text", bar = n.name == L"bar", spectrum = n.name == L"spectrum";
-        if ((!text && !bar && !spectrum) || line->texts.size() >= kMaxItems) return;
+        const bool image = n.name == L"image", shape = n.name == L"shape";
+        if ((!text && !bar && !spectrum && !image && !shape) || line->texts.size() >= kMaxItems) return;
         skin::Text t;
         skin::ReadText(n.name, Attributes(n, scope, bar ? L"value" : nullptr), &t);
         t.literal = true;
         size_t count = 1;
-        for (const skin::Text &other : line->texts) count += other.bar == bar && other.spectrum == spectrum;
-        t.name = (spectrum ? L"a" : bar ? L"r" : L"t") + std::to_wstring(count);
+        for (const skin::Text &other : line->texts)
+            count += other.bar == bar && other.spectrum == spectrum && other.image == image && other.shape == shape;
+        t.name = (spectrum ? L"a" : bar ? L"r" : image ? L"i" : shape ? L"s" : L"t") + std::to_wstring(count);
         if (text) Content(n.children, scope, &t.value);
         if (bar) {
             t.fraction = -1.0f;
@@ -392,8 +398,43 @@ Reads ReadsOf(const Component &c) {
 
 }  // namespace
 
-Instance::Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values)
-    : component_(std::move(component)) {
+namespace {
+
+class Folder : public Images {
+public:
+    explicit Folder(std::wstring dir) : dir_(std::move(dir)) {}
+
+    bool Load(const std::wstring &asset, int *width, int *height, std::vector<uint8_t> *bgra) const override {
+        const std::wstring path = ImageFile(dir_, asset);
+        std::vector<uint8_t> bytes;
+        std::wstring why;
+        int w = 0, h = 0;
+        const size_t most = bitmap::kHeaderBytes + (size_t)kMaxImageSide * kMaxImageSide * 4;
+        if (path.empty() || !secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, most) ||
+            !bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &h) || w > kMaxImageSide || h > kMaxImageSide)
+            return false;
+        bgra->assign(bytes.begin() + bitmap::kHeaderBytes, bytes.end());
+        // Held to premultiplied whatever the file says, so no colour outshines its alpha.
+        for (size_t at = 0; at + 3 < bgra->size(); at += 4)
+            for (int c = 0; c < 3; ++c) (*bgra)[at + c] = std::min((*bgra)[at + c], (*bgra)[at + 3]);
+        *width = w;
+        *height = h;
+        return true;
+    }
+
+private:
+    std::wstring dir_;
+};
+
+}  // namespace
+
+std::shared_ptr<const Images> FolderImages(const std::wstring &componentDir) {
+    return std::make_shared<Folder>(componentDir);
+}
+
+Instance::Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values,
+                   std::shared_ptr<const Images> images)
+    : component_(std::move(component)), images_(std::move(images)) {
     expr::Table settings;
     for (const Setting &s : component_->settings) {
         const auto it = values.find(s.id);

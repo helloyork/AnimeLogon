@@ -94,6 +94,169 @@ private:
     float lead_, length_, height_, axis_, fraction_;
 };
 
+// What an image or a shape shares with a bar: DirectWrite lays it out like a character, centred on
+// `axis` above the line's baseline (about the middle of the figures beside it), and Direct2D
+// draws it into the panel's bitmap while the line is drawn. `lead` is the space before it.
+class Boxed : public IDWriteInlineObject {
+public:
+    Boxed(float lead, float width, float height, float axis) : lead_(lead), width_(width), height_(height), axis_(axis) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
+        if (id == __uuidof(IUnknown) || id == __uuidof(IDWriteInlineObject)) {
+            *out = static_cast<IDWriteInlineObject *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG left = --refs_;
+        if (!left) delete this;
+        return left;
+    }
+    HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, FLOAT x, FLOAT y, BOOL, BOOL, IUnknown *) override {
+        Paint(D2D1::RectF(x + lead_, y, x + lead_ + width_, y + height_));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS *m) override {
+        *m = {lead_ + width_, height_, axis_ + height_ / 2.0f, FALSE};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS *o) override {
+        *o = {};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetBreakConditions(DWRITE_BREAK_CONDITION *before, DWRITE_BREAK_CONDITION *after) override {
+        *before = *after = DWRITE_BREAK_CONDITION_NEUTRAL;
+        return S_OK;
+    }
+
+protected:
+    virtual ~Boxed() = default;
+    // Draws into `box`, where the line put it.
+    virtual void Paint(const D2D1_RECT_F &box) = 0;
+
+private:
+    std::atomic<ULONG> refs_{1};
+    float lead_, width_, height_, axis_;
+};
+
+// An image, fitted inside its box (as large as fits, its proportions kept, centred), its corners
+// rounded `radius` pixels.
+class Sprite : public Boxed {
+public:
+    Sprite(ID2D1DeviceContext *dc, ComPtr<ID2D1Bitmap1> bitmap, float lead, float width, float height, float axis,
+           float radius, float opacity)
+        : Boxed(lead, width, height, axis), dc_(dc), bitmap_(std::move(bitmap)), radius_(radius), opacity_(opacity) {}
+
+protected:
+    void Paint(const D2D1_RECT_F &box) override {
+        const D2D1_SIZE_F size = bitmap_->GetSize();
+        const float bw = box.right - box.left, bh = box.bottom - box.top;
+        if (size.width <= 0 || size.height <= 0 || bw <= 0 || bh <= 0) return;
+        const float scale = std::min(bw / size.width, bh / size.height);
+        const float w = size.width * scale, h = size.height * scale;
+        const D2D1_RECT_F at = D2D1::RectF(box.left + (bw - w) / 2, box.top + (bh - h) / 2, box.left + (bw + w) / 2,
+                                           box.top + (bh + h) / 2);
+        if (radius_ <= 0.0f) {
+            dc_->DrawBitmap(bitmap_.Get(), at, opacity_, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            return;
+        }
+        // Rounded corners: the image as a brush, laid over the rectangle it fills.
+        ComPtr<ID2D1BitmapBrush1> brush;
+        const D2D1_BITMAP_BRUSH_PROPERTIES1 props = D2D1::BitmapBrushProperties1(
+            D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+        if (FAILED(dc_->CreateBitmapBrush(bitmap_.Get(), &props, nullptr, &brush))) return;
+        brush->SetOpacity(opacity_);
+        brush->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale) * D2D1::Matrix3x2F::Translation(at.left, at.top));
+        const float r = std::min(radius_, std::min(w, h) / 2.0f);
+        dc_->FillRoundedRectangle(D2D1::RoundedRect(at, r, r), brush.Get());
+    }
+
+private:
+    ID2D1DeviceContext *dc_;
+    ComPtr<ID2D1Bitmap1> bitmap_;
+    float radius_, opacity_;
+};
+
+// A shape (skin::Text's figure) drawn in its box.
+class Figure : public Boxed {
+public:
+    Figure(ID2D1DeviceContext *dc, ID2D1Factory *factory, const skin::Text &t, float px, float lead, float width,
+           float height, float axis)
+        : Boxed(lead, width, height, axis), dc_(dc), factory_(factory), t_(t), px_(px) {}
+
+protected:
+    void Paint(const D2D1_RECT_F &box) override {
+        auto brush = [&](uint32_t color, float opacity) {
+            ComPtr<ID2D1SolidColorBrush> b;
+            if (opacity > 0.0f) dc_->CreateSolidColorBrush(ColorOf(color, opacity), &b);
+            return b;
+        };
+        const float w = box.right - box.left, h = box.bottom - box.top;
+        const ComPtr<ID2D1SolidColorBrush> fill = brush(t_.color, t_.opacity);
+        const float strokeWidth = t_.strokeWidth * px_;
+        const ComPtr<ID2D1SolidColorBrush> outline = strokeWidth > 0.0f ? brush(t_.stroke, t_.strokeOpacity) : nullptr;
+        if (t_.figure == L"line") {
+            if (fill) dc_->FillRectangle(box, fill.Get());
+            return;
+        }
+        if (t_.figure == L"ring" || t_.figure == L"arc") {
+            const float thickness = std::max(1.0f, t_.thickness * px_);
+            const float r = std::max(0.5f, std::min(w, h) / 2.0f - thickness / 2.0f);
+            const D2D1_POINT_2F c = D2D1::Point2F(box.left + w / 2.0f, box.top + h / 2.0f);
+            // A ring has a track all the way round, in the stroke's colour.
+            if (t_.figure == L"ring")
+                if (const auto track = brush(t_.stroke, t_.strokeOpacity))
+                    dc_->DrawEllipse(D2D1::Ellipse(c, r, r), track.Get(), thickness);
+            const float sweep = std::clamp(t_.sweep, -360.0f, 360.0f);
+            if (!fill || sweep == 0.0f) return;
+            if (std::fabs(sweep) >= 360.0f) {
+                dc_->DrawEllipse(D2D1::Ellipse(c, r, r), fill.Get(), thickness);
+                return;
+            }
+            auto at = [&](float degrees) {
+                const float a = degrees * 3.14159265f / 180.0f;  // 0 at the top, clockwise
+                return D2D1::Point2F(c.x + r * std::sin(a), c.y - r * std::cos(a));
+            };
+            ComPtr<ID2D1PathGeometry> arc;
+            ComPtr<ID2D1GeometrySink> sink;
+            if (FAILED(factory_->CreatePathGeometry(&arc)) || FAILED(arc->Open(&sink))) return;
+            sink->BeginFigure(at(t_.start), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddArc(D2D1::ArcSegment(at(t_.start + sweep), D2D1::SizeF(r, r), 0.0f,
+                                          sweep > 0 ? D2D1_SWEEP_DIRECTION_CLOCKWISE : D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE,
+                                          std::fabs(sweep) > 180.0f ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if (FAILED(sink->Close())) return;
+            dc_->DrawGeometry(arc.Get(), fill.Get(), thickness);
+            return;
+        }
+        // An outline is drawn inside the box, so the shape keeps its size.
+        const float inset = outline ? strokeWidth / 2.0f : 0.0f;
+        const D2D1_RECT_F inner = D2D1::RectF(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset);
+        if (inner.right <= inner.left || inner.bottom <= inner.top) return;
+        if (t_.figure == L"ellipse") {
+            const D2D1_ELLIPSE e = D2D1::Ellipse(D2D1::Point2F((inner.left + inner.right) / 2, (inner.top + inner.bottom) / 2),
+                                                 (inner.right - inner.left) / 2, (inner.bottom - inner.top) / 2);
+            if (fill) dc_->FillEllipse(e, fill.Get());
+            if (outline) dc_->DrawEllipse(e, outline.Get(), strokeWidth);
+            return;
+        }
+        const float r = std::min(t_.radius * px_, std::min(inner.right - inner.left, inner.bottom - inner.top) / 2.0f);
+        const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(inner, r, r);
+        if (fill) dc_->FillRoundedRectangle(rr, fill.Get());
+        if (outline) dc_->DrawRoundedRectangle(rr, outline.Get(), strokeWidth);
+    }
+
+private:
+    ID2D1DeviceContext *dc_;
+    ID2D1Factory *factory_;
+    skin::Text t_;
+    float px_;
+};
+
 // A spectrum's room in a line. DirectWrite lays it out like a character -- as wide as the spectrum
 // and as tall, standing on the line's baseline -- and the panel's bitmap keeps it empty: the bands
 // move with the sound, so they are drawn every frame apart from the text (SkinView::Draw). Drawing
@@ -302,6 +465,7 @@ bool SkinView::Init(ID2D1Device *device) {
 
 void SkinView::Release() {
     slots_.clear();
+    images_.clear();
     shadows_.clear();
     round_.Reset();
     factory_.Reset();
@@ -344,7 +508,26 @@ void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const Re
     Tick();
 }
 
+ComPtr<ID2D1Bitmap1> SkinView::Image(const std::wstring &asset) {
+    const auto found = images_.find(asset);
+    if (found != images_.end()) return found->second;
+    ComPtr<ID2D1Bitmap1> bitmap;
+    int w = 0, h = 0;
+    std::vector<uint8_t> bgra;
+    if (instance_ && instance_->images() && dc_ && instance_->images()->Load(asset, &w, &h, &bgra) && w > 0 && h > 0 &&
+        bgra.size() == (size_t)w * h * 4) {
+        const D2D1_BITMAP_PROPERTIES1 props =
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra.data(), (UINT32)w * 4, &props, &bitmap)))
+            bitmap.Reset();
+    }
+    // Remembered either way: a missing image is not looked for again every minute.
+    images_[asset] = bitmap;
+    return bitmap;
+}
+
 void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format) {
+    if (instance != instance_) images_.clear();
     instance_ = std::move(instance);
     style_ = style;
     format_ = FormatFor(format, style.locale);
@@ -447,8 +630,10 @@ bool SkinView::Tick(const SYSTEMTIME &now, uint64_t utc) {
                 std::wstring w;
                 if (lineShown && t.shown && holds(t.when)) {
                     double f = 0.0;
-                    if (t.spectrum) w = L"~";  // shown; what it shows is drawn every frame
-                    else if (t.literal && t.bar) {
+                    if (t.spectrum || t.shape) w = L"~";  // shown; a spectrum is drawn every frame
+                    else if (t.image) {
+                        if (Image(t.value)) w = t.value;  // drawn only once it is there
+                    } else if (t.literal && t.bar) {
                         if (t.fraction >= 0.0f) w = std::to_wstring((int)std::lround(t.fraction * 10000.0f));
                     } else if (t.literal) w = Cased(t.value, t.textCase, format_.locale);
                     else if (!t.bar) w = Cased(FillText(t.value, format_, style_, now, &context), t.textCase, format_.locale);
@@ -536,8 +721,8 @@ bool SkinView::Lay(Line &line, const skin::Panel &, const skin::Line &source,
     // line, like a bar, by one character.
     std::vector<std::wstring> words(given.size());
     for (size_t i = 0; i < source.texts.size() && i < given.size(); ++i)
-        words[i] = source.texts[i].bar || source.texts[i].spectrum ? given[i] : Fit(source.texts[i], given[i], px);
-    auto apart = [](const skin::Text &t) { return t.bar || t.spectrum || t.rise != 0.0f; };
+        words[i] = Boxlike(source.texts[i]) ? given[i] : Fit(source.texts[i], given[i], px);
+    auto apart = [](const skin::Text &t) { return Boxlike(t) || t.rise != 0.0f; };
     std::wstring s;
     std::vector<Run> runs;
     float largest = 0.0f;  // the largest text beside a bar, which it is centred on
@@ -546,7 +731,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &, const skin::Line &source,
         const skin::Text &t = source.texts[i];
         runs.push_back({&t, (UINT32)s.size(), apart(t) ? 1u : (UINT32)words[i].size(), runs.empty() ? 0.0f : t.space * px});
         s += apart(t) ? std::wstring(1, (wchar_t)0xFFFC) : words[i];
-        if (!t.bar && !t.spectrum) largest = std::max(largest, t.size);
+        if (!Boxlike(t)) largest = std::max(largest, t.size);
     }
     line.layout.Reset();
     line.runs.clear();
@@ -556,7 +741,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &, const skin::Line &source,
 
     // The layout's own font is the first text's; a bar or a spectrum has none.
     const auto firstText =
-        std::find_if(runs.begin(), runs.end(), [](const Run &r) { return !r.text->bar && !r.text->spectrum; });
+        std::find_if(runs.begin(), runs.end(), [](const Run &r) { return !Boxlike(*r.text); });
     const skin::Text &first = firstText != runs.end() ? *firstText->text : *runs.front().text;
     const std::wstring &locale = format_.locale;
     ComPtr<IDWriteTextFormat> format;
@@ -580,6 +765,23 @@ bool SkinView::Lay(Line &line, const skin::Panel &, const skin::Line &source,
             room.Attach(new Room(r.lead, width, std::max(1.0f, t.audio.height * px), overhang, at));
             line.layout->SetInlineObject(room.Get(), range);
             line.rooms.push_back({(size_t)(r.text - source.texts.data()), std::move(at), width});
+            continue;
+        }
+        if (t.image || t.shape) {
+            const float axis = 0.35f * px * (largest > 0.0f ? largest : 1.0f);
+            const float height = std::max(1.0f, t.size * px);
+            ComPtr<IDWriteInlineObject> box;
+            if (t.image) {
+                const ComPtr<ID2D1Bitmap1> bitmap = Image(t.value);
+                if (!bitmap) continue;
+                const D2D1_SIZE_F size = bitmap->GetSize();
+                // As wide as its proportions make it at this height, unless a width is given.
+                const float width = t.length > 0.0f ? t.length * px : height * size.width / std::max(1.0f, size.height);
+                box.Attach(new Sprite(dc_.Get(), bitmap, r.lead, std::max(1.0f, width), height, axis, t.radius * px, t.opacity));
+            } else {
+                box.Attach(new Figure(dc_.Get(), factory_.Get(), t, px, r.lead, std::max(1.0f, t.length * px), height, axis));
+            }
+            line.layout->SetInlineObject(box.Get(), range);
             continue;
         }
         if (t.bar) {
