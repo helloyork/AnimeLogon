@@ -1436,7 +1436,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             if (fresh) {
                 if (presenter.Render(pictures, 0.0f, opacity)) {
                     rendered(pictures);
-                    if (g_overlay.woke) {
+                    // Frames drawn while the screen is being handed to a plugin's engine are no part
+                    // of a transition.
+                    if (g_overlay.woke && !g_overlay.holdFade) {
                         const double at = PreciseSeconds();
                         ++wakeFrames;
                         if (wakeK != wakeDrawnK) ++wakeSteps;
