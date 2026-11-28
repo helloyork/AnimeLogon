@@ -1,4 +1,4 @@
-// The wallpaper, with the window's placement on it: a video frame, NV12 (BT.709, limited
+// The wallpaper, with the window's placement on it: a video frame, NV12 (BT.709, limited or full
 // range) converted to RGB, or a picture -- an image wallpaper, the built-in gradient, or before
 // the wallpaper is ready the baked still, the picture Windows already shows.
 
@@ -12,7 +12,7 @@ cbuffer Params : register(b0) {
     // shows under it, where a loop crossfades back to its start (overlay/src/looping.h).
     float liveMix;
     float2 fromUvMax;  // the visible part of the outgoing frame's texture
-    float reserved;
+    float fullRange;   // 1 when the video's samples span 0-255 rather than 16-235
     float2 liveScale;
     float2 liveOffset;
 };
@@ -31,8 +31,12 @@ float4 VS(uint id : SV_VertexID) : SV_Position {
 }
 
 float3 Rgb(float y, float2 c) {
-    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
-    c = (c - 128.0 / 255.0) * (255.0 / 224.0);
+    if (fullRange > 0.5) {
+        c = c - 128.0 / 255.0;
+    } else {
+        y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+        c = (c - 128.0 / 255.0) * (255.0 / 224.0);
+    }
     return saturate(float3(y + 1.5748 * c.y, y - 0.1873 * c.x - 0.4681 * c.y, y + 1.8556 * c.x));
 }
 

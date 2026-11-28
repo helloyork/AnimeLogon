@@ -56,6 +56,8 @@ target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
 target_sources(animelogon_tests PRIVATE loop_tests.cpp)
 # Font files the library keeps: what is shown of one, and the component renderer drawing with one.
 target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
+# Font files in theme packages: their entries, importing them into the library, exporting them when asked.
+target_sources(animelogon_tests PRIVATE package_font_tests.cpp)
 # What the logon screen sets for components: the volume, mute and brightness, read back without
 # changing anything (overlay/src/systemcontrol.cpp, with the output device the sound would use).
 target_sources(animelogon_tests PRIVATE systemcontrol_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/systemcontrol.cpp
@@ -97,7 +99,9 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
-        ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
 target_sources(animelogon_tests PRIVATE plugin_tests.cpp)
@@ -110,6 +114,8 @@ add_dependencies(animelogon_tests animelogon_fake_engine)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_FAKE_ENGINE=L\"$<TARGET_FILE:animelogon_fake_engine>\"")
 # A theme's background music: the format, settings.ini, which plays, and the library keeping it.
 target_sources(animelogon_tests PRIVATE music_tests.cpp)
+# The check an H.264 picture passes before it is copied rather than encoded again.
+target_sources(animelogon_tests PRIVATE h264_tests.cpp)
 # Where the library is: the drives an install may go on, and the stores following the library.
 target_sources(animelogon_tests PRIVATE library_tests.cpp)
 # Only export_sound_tests.cpp and player_tests.cpp call into Media Foundation, and they check

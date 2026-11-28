@@ -51,9 +51,11 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // An .altheme, staged for --commit-package. The archive must pass package::Reader; its
 // theme.xml must parse; the wallpaper file it carries must be the one theme.xml names (or none
 // when theme.xml names a built-in wallpaper or none), its component files exactly those theme.xml
-// names, and its music file the one theme.xml names, if any. Components are written normalised,
-// the wallpaper goes through the same normalisation as Media, the music is decoded into
-// dir\music\ as Sound does it (at most files::kMaxSoundSeconds), and theme.xml is written afresh,
+// names, its music file the one theme.xml names, if any, and each font file one a value of
+// theme.xml's components names. Components are written normalised, the wallpaper goes through the
+// same normalisation as Media, the music is decoded into dir\music\ as Sound does it (at most
+// files::kMaxSoundSeconds), each font file whose bytes are what its name says and that reads as a
+// font is staged in dir\fonts\<its id>\ as Font stages one, and theme.xml is written afresh,
 // named `name` (cut as Media cuts it)
 // when one is given (a Steam Workshop item's title), otherwise as the package names it.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,

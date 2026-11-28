@@ -198,7 +198,10 @@ const fontStack = (stored: string) =>
   !stored ? 'var(--font-display)' : `"${isFileId(stored) ? fileFace(stored) : stored}", var(--font)`;
 
 // The library's font files as faces the page can draw with, one rule each, kept up to date.
+// Every state the settings app sends lists them again, so the rules are written only when the list
+// itself changes, and faces already loaded are not loaded again.
 function useFileFaces(files: { id: string }[]) {
+  const ids = files.map(f => f.id).join(' ');
   useEffect(() => {
     let sheet = document.getElementById('font-files');
     if (!sheet) {
@@ -206,26 +209,28 @@ function useFileFaces(files: { id: string }[]) {
       sheet.id = 'font-files';
       document.head.append(sheet);
     }
-    sheet.textContent = files.map(f => `@font-face { font-family: "${fileFace(f.id)}"; src: url("${fontUrl(f.id)}"); font-display: swap; }`).join('\n');
-  }, [files]);
+    const rules = ids ? ids.split(' ').map(id => `@font-face { font-family: "${fileFace(id)}"; src: url("${fontUrl(id)}"); font-display: swap; }`) : [];
+    sheet.textContent = rules.join('\n');
+  }, [ids]);
 }
 
 // Fonts installed for every user, as the logon screen runs as the system and sees no others, and the
 // font files imported into the library, which it reads from there. The list's first entry imports one.
 export function FontField({ id, label, detail, value, modified, write, onReset, onImport }: Common & { value: string; write: (v: string) => void; onImport?: () => void }) {
-  const { env } = useStore();
-  useFileFaces(env.fontFiles);
+  const { env, lib } = useStore();
+  const fontFiles = useMemo(() => lib?.fontFiles ?? [], [lib]);
+  useFileFaces(fontFiles);
   // A font file the library does not have (named by a theme from another PC) is drawn in the default
   // font, and said to be missing rather than shown as its id.
-  const missing = isFileId(value) && !env.fontFiles.some(f => f.id === value);
+  const missing = isFileId(value) && !fontFiles.some(f => f.id === value);
   const options = useMemo<Choice[]>(
     () => [
       { value: '', label: t('font.default') },
       ...(missing ? [{ value, label: t('font.missing') }] : []),
-      ...env.fontFiles.map(f => ({ value: f.id, label: f.family, hint: t('font.imported') })),
+      ...fontFiles.map(f => ({ value: f.id, label: f.family, hint: t('font.imported') })),
       ...env.fonts.map(f => ({ value: f.stored, label: f.name })),
     ],
-    [env.fonts, env.fontFiles, env.lang, missing, value],
+    [env.fonts, fontFiles, env.lang, missing, value],
   );
   const action = onImport && { label: t('font.import'), icon: <Add16Regular />, run: onImport };
   return (

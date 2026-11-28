@@ -32,6 +32,7 @@
 
 #include "commit.h"
 #include "exporter.h"
+#include "h264_fixture.h"
 #include "sceneimport.h"
 #include "scratch.h"
 #include "staging.h"
@@ -158,11 +159,14 @@ std::string VideoIni(bool audio) {
     return ToUtf8(SerializeWallpaperInfo(info));
 }
 
+// A 1920 x 1080 video.mp4 as the settings app writes one, which the elevated side checks in full.
 std::vector<uint8_t> Mp4() {
-    std::vector<uint8_t> v = {0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 2, 0,
-                              'i', 's', 'o', 'm', 'a', 'v', 'c', '1'};
-    for (int i = 0; i < 4000; ++i) v.push_back((uint8_t)(i * 31));
-    return v;
+    static const std::vector<uint8_t> bytes = [] {
+        wchar_t temp[MAX_PATH] = {};
+        GetTempPathW(MAX_PATH, temp);
+        return h264fixture::VideoMp4(std::wstring(temp) + L"animelogon-video-" + RandomHex(6) + L".mp4");
+    }();
+    return bytes;
 }
 
 std::vector<uint8_t> Wav(uint32_t dataBytes) {
@@ -411,6 +415,33 @@ TEST(CommitWallpaperRefusesHostileStaging) {
         mp4[4] = 'x';
         WriteAll(dir + L"\\wallpaper.ini", VideoIni(false));
         WriteAll(dir + L"\\video.mp4", mp4);
+        CHECK(refused(dir));
+    }
+    {  // a video.mp4 whose decoder configuration disagrees with its parameter sets
+        const std::wstring dir = ImportDir(scratch);
+        std::vector<uint8_t> mp4 = Mp4();
+        const std::string tag = "avcC";
+        const auto at = std::search(mp4.begin(), mp4.end(), tag.begin(), tag.end());
+        CHECK(at != mp4.end());
+        if (at != mp4.end()) at[5] ^= 0x01;  // the profile
+        WriteAll(dir + L"\\wallpaper.ini", VideoIni(false));
+        WriteAll(dir + L"\\video.mp4", mp4);
+        CHECK(refused(dir));
+    }
+    {  // a byte more at the end than the moov
+        const std::wstring dir = ImportDir(scratch);
+        std::vector<uint8_t> mp4 = Mp4();
+        mp4.push_back(0);
+        WriteAll(dir + L"\\wallpaper.ini", VideoIni(false));
+        WriteAll(dir + L"\\video.mp4", mp4);
+        CHECK(refused(dir));
+    }
+    {  // a picture of a size wallpaper.ini does not say
+        const std::wstring dir = ImportDir(scratch);
+        std::string ini = VideoIni(false);
+        ini.replace(ini.find("width = 1920"), 12, "width = 1280");
+        WriteAll(dir + L"\\wallpaper.ini", ini);
+        WriteAll(dir + L"\\video.mp4", Mp4());
         CHECK(refused(dir));
     }
     {  // sound that wallpaper.ini does not mention, and sound it mentions that is missing

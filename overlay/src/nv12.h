@@ -5,7 +5,23 @@
 #include <windows.h>
 #include <mfapi.h>
 #include <mfobjects.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
 #include <wrl/client.h>
+
+// Whether the video's samples use the full 0-255 range rather than the 16-235 of broadcast video:
+// as the file's own type says (H.264's video_full_range_flag), or the decoder's output type does.
+inline bool FullRange(IMFSourceReader *reader) {
+    for (const bool native : {true, false}) {
+        Microsoft::WRL::ComPtr<IMFMediaType> type;
+        const HRESULT hr = native ? reader->GetNativeMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, &type)
+                                  : reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type);
+        if (SUCCEEDED(hr) && MFGetAttributeUINT32(type.Get(), MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_Unknown) ==
+                                 MFNominalRange_0_255)
+            return true;
+    }
+    return false;
+}
 
 class Nv12Lock {
 public:

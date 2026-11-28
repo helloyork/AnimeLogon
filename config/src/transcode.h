@@ -1,6 +1,9 @@
 // Turns a user's video into a video wallpaper as the logon screen plays it: H.264 MP4, 48 kHz
 // stereo PCM WAV and wallpaper.ini (wallpaper.h). Runs unelevated, so no decoder of user files
-// ever runs as SYSTEM.
+// ever runs as SYSTEM, and the logon screen only ever reads an MP4 written here.
+//
+// A picture that is already H.264 the logon screen can play is copied, after checking, rather than
+// encoded again (Options::copy): seconds instead of minutes, and none of the picture lost.
 //
 // The video is converted on the graphics card where it has an H.264 encoder (NVENC, Quick Sync,
 // AMF, Qualcomm's) through Media Foundation, decoding there too where the card can; frames stay in
@@ -26,6 +29,7 @@ struct Result {
     std::wstring error;  // one line, for the settings app
     animelogon::WallpaperInfo info;  // kind video; no id and no sha256, which the elevated side fills in
     bool hardware = false;  // the video was encoded by the graphics card's encoder
+    bool copied = false;    // the picture was copied as it is, not encoded again
 };
 
 // Where the video's bytes are: a file of its own (`path`), or a stretch of a file that is already
@@ -47,6 +51,12 @@ enum class Path {
 
 struct Options {
     Path path = Path::Auto;
+    // With Path::Auto, a picture that is already H.264 the logon screen plays -- the Baseline, Main
+    // or High profile, 8-bit 4:2:0, progressive, no larger than 3840 on a side, no more than 60
+    // frames a second and 100 Mbit/s -- is copied into video.mp4 as it is instead of being encoded
+    // again, once every parameter set and slice header in it has been checked (h264.h). Anything
+    // else, or anything the check refuses, is encoded as before.
+    bool copy = true;
 };
 
 // `outputDir` receives video.mp4, audio.wav (when the source has sound) and wallpaper.ini, and

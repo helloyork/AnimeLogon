@@ -6,7 +6,8 @@
 //       Checks each path: a component file (an .xml whose root element is <component>), a theme
 //       package (.altheme), or a folder laid out as one (theme.xml, components\<name>.xml or
 //       components\<name>.alcomponent for a format 2 component, and
-//       optionally one wallpaper.mp4, .png, .jpg or .webp and a preview.png). A package is checked
+//       optionally one wallpaper.mp4, .png, .jpg or .webp, one music file, font files as
+//       fonts\<sha256 of the file>.ttf, .otf or .ttc, and a preview.png). A package is checked
 //       as the settings app's importer checks it, except that the wallpaper is not decoded; on top
 //       of that, every value theme.xml sets must be one its component takes, since any other is
 //       ignored when the theme is shown.
@@ -42,16 +43,21 @@
 #include "animelogon/componentimages.h"
 #include <iterator>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "animelogon/components.h"
 #include "animelogon/data.h"
+#include "animelogon/files.h"
 #include "animelogon/package.h"
+#include "animelogon/sha256.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/xml.h"
+
+#include "fonts.h"
 
 using namespace animelogon;
 namespace fs = std::filesystem;
@@ -355,6 +361,7 @@ struct Contents {
     std::map<std::string, fs::path> files;      // every entry, and where it is when it is a file on disk
     std::string wallpaper;                      // its entry name, if there is one
     std::string music;                          // likewise
+    std::map<std::string, std::vector<uint8_t>> fonts;  // fonts/<sha256>.<format>, by entry name
 };
 
 bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *problems) {
@@ -362,13 +369,13 @@ bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *
     for (const fs::directory_entry &e : fs::directory_iterator(folder, ec)) {
         const std::wstring name = e.path().filename().wstring();
         if (e.is_directory()) {
-            if (name != L"components") {
+            if (name != L"components" && name != L"fonts") {
                 problems->push_back(name + L"\\ is not part of a theme package");
                 continue;
             }
             for (const fs::directory_entry &f : fs::directory_iterator(e.path(), ec)) {
-                if (f.is_directory()) problems->push_back(L"components\\" + f.path().filename().wstring() + L"\\ is not part of a theme package");
-                else c->files[ToUtf8(L"components/" + f.path().filename().wstring())] = f.path();
+                if (f.is_directory()) problems->push_back(name + L"\\" + f.path().filename().wstring() + L"\\ is not part of a theme package");
+                else c->files[ToUtf8(name + L"/" + f.path().filename().wstring())] = f.path();
             }
         } else {
             c->files[ToUtf8(name)] = e.path();
@@ -382,8 +389,14 @@ bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *
         package::Kind kind = package::Kind::Theme;
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             problems->push_back(FromUtf8(name) + L" is not part of a theme package (names are lowercase: theme.xml, "
-                                                 L"components/<name>.xml or .alcomponent, wallpaper.<ext>, music.<ext>, preview.png)");
+                                                 L"components/<name>.xml or .alcomponent, wallpaper.<ext>, music.<ext>, "
+                                                 L"fonts/<sha256>.<ttf|otf|ttc>, preview.png)");
             continue;
+        }
+        if (kind == package::Kind::Font) {
+            std::string bytes;
+            if (!ReadFile(path, (size_t)files::kMaxFontBytes, &bytes)) problems->push_back(FromUtf8(name) + L": cannot be read, or larger than 32 MB");
+            else c->fonts[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
         }
         if (kind == package::Kind::Wallpaper) {
             if (!c->wallpaper.empty()) problems->push_back(L"more than one wallpaper file");
@@ -423,6 +436,11 @@ bool FromArchive(const fs::path &file, Contents *c, std::vector<std::wstring> *p
         c->files[e.name] = fs::path();
         if (e.kind == package::Kind::Wallpaper) c->wallpaper = e.name;
         if (e.kind == package::Kind::Music) c->music = e.name;
+        if (e.kind == package::Kind::Font) {
+            std::vector<uint8_t> bytes;
+            if (!reader.Read(e, (size_t)files::kMaxFontBytes, &bytes, &why)) problems->push_back(FromUtf8(e.name) + L": " + why);
+            else c->fonts[e.name] = std::move(bytes);
+        }
         if (e.kind == package::Kind::Component && theme::IsPackageFormat2Ref(FromUtf8(e.name))) {
             std::vector<uint8_t> bytes;
             if (!reader.Read(e, package::kMaxPackedComponentBytes, &bytes, &why)) problems->push_back(FromUtf8(e.name) + L": " + why);
@@ -469,6 +487,33 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
     if (!namesMusic && !c.music.empty())
         problems->push_back(FromUtf8(c.music) + L" is not used: theme.xml names the music \"" + t.music + L"\"");
     if (namesMusic) notes->push_back(t.music + L" is decoded only when AnimeLogon imports the package (at most 20 minutes)");
+
+    // Font files: each one a value of theme.xml's components names, holding the bytes its name says,
+    // of the format its extension says, and read by DirectWrite. A font a value names that the
+    // package leaves out is drawn in the default font on a PC whose library lacks it.
+    std::set<std::wstring> namedFonts;
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (files::IsFileId(value)) namedFonts.insert(value);
+    std::set<std::wstring> carried;
+    for (const auto &[name, bytes] : c.fonts) {
+        std::wstring id, format;
+        package::IsFontEntry(name, &id, &format);
+        carried.insert(id);
+        if (!namedFonts.count(id)) problems->push_back(FromUtf8(name) + L" is not used: no value in theme.xml names " + id);
+        if (Sha256Of(bytes.data(), bytes.size()) != id)
+            problems->push_back(FromUtf8(name) + L": its name must be the SHA-256 of its bytes, " + Sha256Of(bytes.data(), bytes.size()));
+        else if (files::FontFormat(bytes.data(), bytes.size()) != format)
+            problems->push_back(FromUtf8(name) + L": it is not a ." + format + L" file");
+        else if (const std::wstring family = fonts::FamilyOf(bytes.data(), bytes.size()); family.empty())
+            problems->push_back(FromUtf8(name) + L": DirectWrite reads no font family from it");
+        else
+            notes->push_back(FromUtf8(name) + L" holds the font family " + family);
+    }
+    for (const std::wstring &id : namedFonts)
+        if (!carried.count(id))
+            notes->push_back(L"theme.xml names the font file " + id + L", which the package does not carry: a PC whose "
+                             L"library lacks it draws that text in the default font");
 
     std::vector<std::wstring> named;
     for (const std::wstring &file : theme::PackageFiles(t))

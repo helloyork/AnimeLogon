@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <set>
 #include <vector>
 
 #include "animelogon/alc.h"
@@ -310,6 +311,17 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
     if (namesMusic && FromUtf8(music->name) != t.music)
         return Error(animelogon::i18n::Tr("package.error.music_mismatch", {{L"name", FromUtf8(music->name)}, {L"named", t.music}}));
     if (!namesMusic && music) return Error(animelogon::i18n::Tr("package.error.unused_music", {{L"name", FromUtf8(music->name)}}));
+    // Each font file must be one that a value of theme.xml's components names (files.h); a font a
+    // value names may be left out, for the library to have or the default font to stand in for.
+    std::set<std::wstring> namedFonts;
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (files::IsFileId(value)) namedFonts.insert(value);
+    for (const package::Entry *font : reader.Fonts()) {
+        std::wstring id;
+        if (!package::IsFontEntry(font->name, &id) || !namedFonts.count(id))
+            return Error(animelogon::i18n::Tr("package.error.unused_font", {{L"name", FromUtf8(font->name)}}));
+    }
 
     // Components, normalised.
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
@@ -391,6 +403,30 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
         const Result r = Sound(packed, musicDir, files::kMaxSoundSeconds, nullptr, nullptr, t.name);
         DeleteFileW(packed.c_str());
         if (!r.ok) return r;
+    }
+
+    // The font files, each staged in dir\fonts\<id>\ as a font file chosen for the library is, once
+    // it reads as a font of the format its name says and its bytes are what its name says.
+    for (const package::Entry *font : reader.Fonts()) {
+        std::wstring id, format;
+        package::IsFontEntry(font->name, &id, &format);
+        const std::wstring shown = FromUtf8(font->name);
+        files::File f;
+        f.kind = files::Kind::Font;
+        if (reader.Read(*font, (size_t)files::kMaxFontBytes, &bytes, &why) && Sha256Of(bytes.data(), bytes.size()) == id &&
+            files::FontFormat(bytes.data(), bytes.size()) == format)
+            f.family = fonts::FamilyOf(bytes.data(), bytes.size());
+        if (f.family.empty()) {
+            ALOG(L"import: %s %s is not a font file of its name", source.c_str(), shown.c_str());
+            return Error(animelogon::i18n::Tr("package.error.font", {{L"name", shown}}));
+        }
+        f.format = format;
+        f.name = f.family.substr(0, 120) + L"." + format;
+        const std::wstring sub = dir + L"\\fonts\\" + id;
+        if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\font.bin", bytes.data(), bytes.size()) ||
+            !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+        std::vector<uint8_t>().swap(bytes);
     }
 
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
