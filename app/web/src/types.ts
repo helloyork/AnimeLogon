@@ -61,15 +61,36 @@ export interface Settings {
   audio: { enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean };
 }
 
-// The themes the lock screen moves through (common/include/animelogon/rotation.h).
+// When a list of the rotation moves on: as its period begins, every `minutes`, or after each lock.
+export type RotationTrigger = 'start' | 'interval' | 'lock';
+export type RotationOrder = 'sequential' | 'shuffle';
+
+// A time period with a list of its own (settings.ini rotation_period.<n>): HH:MM on the local clock,
+// an end before the start running into the next day and equal to it a whole day; `days` the days it
+// begins on, bit 0 Monday to bit 6 Sunday.
+export interface RotationPeriod {
+  start: string;
+  end: string;
+  days: number;
+  themes: string[];  // installed themes, in their order
+  trigger: RotationTrigger;
+  minutes: number;
+  order: RotationOrder;
+}
+
+// The themes the lock screen moves through (common/include/animelogon/rotation.h): the main list,
+// which holds whenever no period does, and the periods, the first listed holding where they overlap.
 export interface Rotation {
   on: boolean;
-  themes: string[];                 // installed themes, in their order
-  upcoming: string[];               // the themes after the one in use, in the order they come, as far as known
-  trigger: 'interval' | 'lock';     // every `minutes`, or after each lock
+  themes: string[];                 // the main list: installed themes, in their order
+  upcoming: string[];               // the themes after the one in use within the list in force, as far as known
+  trigger: RotationTrigger;         // the main list's
   minutes: number;                  // 5 to 1440
-  order: 'sequential' | 'shuffle';
-  next: number;                     // when it moves on, in ms since 1970; 0 when it is not counting time
+  order: RotationOrder;
+  next: number;                     // when the list in force moves on by its interval, in ms since 1970; 0 when it is not counting time
+  periods: RotationPeriod[];
+  active: number;                   // the list that holds the time now: 0 the main list, n periods[n - 1]
+  change: { at: number; list: number; theme: string };  // the next change of list (0 when none), and the theme it brings when known
 }
 
 export type WallpaperKind = 'scene' | 'video' | 'image' | 'builtin' | 'none' | 'missing';

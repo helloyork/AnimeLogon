@@ -8,7 +8,7 @@ import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
 import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
-import { addToRotation, apply, closeDialog, importFlow, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
+import { addToList, apply, closeDialog, importFlow, periodLabel, placeOf, rotationList, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
 import { Button, cx, TextInput } from '../ui/controls';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
@@ -256,12 +256,13 @@ function AddComponentDialog({ d }: { d: Extract<DialogState, { kind: 'addCompone
   );
 }
 
-// Themes added to the end of the rotation, chosen by their pictures, any number at once.
+// Themes added to the end of one of the rotation's lists, chosen by their pictures, any number at once.
 function RotationDialog({ d }: { d: Extract<DialogState, { kind: 'rotation' }> }) {
   const s = useStore();
   const [chosen, setChosen] = useState<string[]>([]);
-  const r = s.lib!.settings.rotation;
-  const others = s.lib!.themes.filter(t => !r.themes.includes(t.id));
+  const period = d.list > 0 ? s.lib!.settings.rotation.periods[d.list - 1] : undefined;
+  const inList = rotationList(d.list);
+  const others = s.lib!.themes.filter(t => !inList.includes(t.id));
   const picked = chosen.filter(id => others.some(t => t.id === id));
   const all = others.length > 0 && picked.length === others.length;
   const toggle = (id: string) => setChosen(c => (c.includes(id) ? c.filter(x => x !== id) : [...c, id]));
@@ -269,19 +270,22 @@ function RotationDialog({ d }: { d: Extract<DialogState, { kind: 'rotation' }> }
     if (!picked.length) return;
     closeDialog(d.id);
     // In the order they were chosen.
-    addToRotation(picked);
+    addToList(d.list, picked);
   };
+  const title = tr(period ? 'dialog.rotation.title_period' : 'dialog.rotation.title');
   return (
-    <Frame d={d} title={tr('dialog.rotation.title')} wide actions={<>
+    <Frame d={d} title={title} wide actions={<>
       <Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>
       <Button variant="primary" disabled={!picked.length} onClick={run}>{tr('dialog.rotation.action')}</Button>
     </>}>
       <div className="dlg-stack">
         <div className="dlg-text">
-          <p>{tr(others.length ? 'dialog.rotation.body' : 'dialog.rotation.all_in')}</p>
+          <p>{period
+            ? (others.length ? tr('dialog.rotation.body_period', { period: periodLabel(period) }) : tr('dialog.rotation.all_in_period'))
+            : tr(others.length ? 'dialog.rotation.body' : 'dialog.rotation.all_in')}</p>
         </div>
         {others.length > 0 && (
-          <div className="pictures" role="listbox" aria-multiselectable="true" aria-label={tr('dialog.rotation.title')}>
+          <div className="pictures" role="listbox" aria-multiselectable="true" aria-label={title}>
             {others.map(t => {
               const on = picked.includes(t.id);
               return (

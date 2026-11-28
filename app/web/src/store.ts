@@ -6,7 +6,7 @@ import { onCalmChange } from './motion';
 import { list, setLang, t, type Key } from './i18n';
 import { listen, send } from './native';
 import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
-import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, SceneControls, Workshop } from './types';
+import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
 export type Tab = 'mine' | 'discover' | 'settings';
 
@@ -24,7 +24,7 @@ export type Dialog = { id: number } & (
   | { kind: 'wallpaper' }
   | { kind: 'addComponent' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes
-  | { kind: 'rotation' }  // themes to add to the rotation
+  | { kind: 'rotation'; list: number }  // themes to add to one of the rotation's lists (0 the main list, n the n-th period)
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
 );
@@ -218,25 +218,49 @@ export function goBack() {
 
 /* --- library actions --- */
 export const apply = (id: string, monitor = '') => send('apply', { theme: id, monitor });
-// The rotation, in the order it moves through: themes added go last.
-export const inRotation = (id: string) => !!state.lib?.settings.rotation.themes.includes(id);
-export const setRotation = (ids: string[]) => global('rotation.themes', ids.join(','));
-export function addToRotation(ids: string[]) {
-  const now = state.lib?.settings.rotation.themes ?? [];
-  setRotation([...now, ...ids.filter(id => !now.includes(id))]);
+// The rotation's lists, each in the order it moves through: 0 the main list, n the n-th time period.
+// Themes added go last.
+export const rotationKey = (list: number, field: string) => (list === 0 ? `rotation.${field}` : `rotation.period.${list}.${field}`);
+export function rotationList(list: number): string[] {
+  const r = state.lib?.settings.rotation;
+  return !r ? [] : list === 0 ? r.themes : r.periods[list - 1]?.themes ?? [];
 }
-export function removeFromRotation(id: string) {
+// Whether there is anything to move through: two themes, or a period with a theme.
+export const canRotate = (r: Rotation) => r.themes.length >= 2 || r.periods.some(p => p.themes.length > 0);
+// A period as the page names it: 08:00–18:00, 22:00–次日 06:00, 18:00–24:00; a whole day as 全天 when
+// it begins at midnight, else as 24 hours from its start.
+export function periodLabel(p: RotationPeriod) {
+  if (p.start === p.end) return p.start === '00:00' ? t('library.rotation.all_day') : t('library.rotation.day_from', { time: p.start });
+  if (p.end === '00:00') return `${p.start}–24:00`;
+  return p.end < p.start ? `${p.start}–${t('library.rotation.next_day', { time: p.end })}` : `${p.start}–${p.end}`;
+}
+// Whether any list holds the theme: chosen by hand, it is shown until the rotation's next move.
+export function inAnyList(id: string) {
+  const r = state.lib?.settings.rotation;
+  return !!r && (r.themes.includes(id) || r.periods.some(p => p.themes.includes(id)));
+}
+export const setList = (list: number, ids: string[]) => global(rotationKey(list, 'themes'), ids.join(','));
+export function addToList(list: number, ids: string[]) {
+  const now = rotationList(list);
+  setList(list, [...now, ...ids.filter(id => !now.includes(id))]);
+}
+export function removeFromList(list: number, id: string) {
   const r = state.lib?.settings.rotation;
   if (!r) return;
-  const left = r.themes.filter(t => t !== id);
-  // Fewer than two themes leave nothing to move through.
-  if (r.on && left.length < 2) global('rotation.on', false);
-  setRotation(left);
+  const left = rotationList(list).filter(t => t !== id);
+  // Nothing left to move through turns it off.
+  const after = list === 0 ? { ...r, themes: left } : { ...r, periods: r.periods.map((p, i) => (i === list - 1 ? { ...p, themes: left } : p)) };
+  if (r.on && !canRotate(after)) global('rotation.on', false);
+  setList(list, left);
 }
+export const inRotation = (id: string) => rotationList(0).includes(id);
+export const setRotation = (ids: string[]) => setList(0, ids);
+export const addToRotation = (ids: string[]) => addToList(0, ids);
+export const removeFromRotation = (id: string) => removeFromList(0, id);
 export function applyFlow(id: string) {
-  // Chosen by hand, a theme the rotation does not hold stops it (app/src/library.h).
+  // Chosen by hand, a theme no list of the rotation holds stops it (app/src/library.h).
   const r = state.lib?.settings.rotation;
-  if (r?.on && !r.themes.includes(id) && !perMonitor()) toast(t('msg.rotation_stopped'));
+  if (r?.on && !inAnyList(id) && !perMonitor()) toast(t('msg.rotation_stopped'));
   if (!perMonitor()) apply(id);
   else openDialog({ kind: 'monitor', theme: id });
 }

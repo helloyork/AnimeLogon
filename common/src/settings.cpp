@@ -25,7 +25,9 @@ constexpr const wchar_t *kScreenPrefix = L"screen.";
 constexpr const wchar_t *kThemePrefix = L"theme.";
 const wchar_t *const kComponentDisplays[] = {L"auto", L"primary", L"all"};
 const wchar_t *const kOtherDisplays[] = {L"blur", L"picture", L"black"};
-const wchar_t *const kRotationTriggers[] = {L"interval", L"lock"};
+const wchar_t *const kRotationTriggers[] = {L"interval", L"lock", L"start"};
+constexpr const wchar_t *kRotationPeriodPrefix = L"rotation_period.";
+const wchar_t *const kDayNames[] = {L"mon", L"tue", L"wed", L"thu", L"fri", L"sat", L"sun"};
 const wchar_t *const kRotationOrders[] = {L"sequential", L"shuffle"};
 const wchar_t *const kRenderQualities[] = {L"auto", L"highest", L"high", L"medium", L"low"};
 
@@ -48,6 +50,17 @@ bool ParseBool(std::wstring_view v, bool *out) {
     if (EqualsNoCase(v, L"true") || v == L"1") return *out = true, true;
     if (EqualsNoCase(v, L"false") || v == L"0") return *out = false, true;
     return false;
+}
+
+// HH:MM, 00:00 to 23:59, as minutes after midnight.
+bool ParseDayTime(std::wstring_view v, int *out) {
+    if (v.size() != 5 || v[2] != L':') return false;
+    for (size_t i : {0, 1, 3, 4})
+        if (v[i] < L'0' || v[i] > L'9') return false;
+    const int h = (v[0] - L'0') * 10 + (v[1] - L'0'), m = (v[3] - L'0') * 10 + (v[4] - L'0');
+    if (h > 23 || m > 59) return false;
+    *out = h * 60 + m;
+    return true;
 }
 
 bool ParseVolume(std::wstring_view v, int *out) {
@@ -259,6 +272,43 @@ std::wstring RenderFpsText(int fps) { return FrameRateText(fps); }
 
 const wchar_t *ToString(RotationOrder order) { return kRotationOrders[(int)order]; }
 
+bool ParsePeriodTime(std::wstring_view text, int *start, int *end) {
+    const size_t dash = text.find(L'-');
+    if (dash == std::wstring_view::npos) return false;
+    int a = 0, b = 0;
+    if (!ParseDayTime(Trim(text.substr(0, dash)), &a) || !ParseDayTime(Trim(text.substr(dash + 1)), &b)) return false;
+    *start = a;
+    *end = b;
+    return true;
+}
+
+std::wstring PeriodTimeText(int start, int end) {
+    return Format(L"%02d:%02d-%02d:%02d", start / 60, start % 60, end / 60, end % 60);
+}
+
+bool ParsePeriodDays(std::wstring_view text, uint8_t *days) {
+    uint8_t mask = 0;
+    for (size_t at = 0; at <= text.size();) {
+        size_t comma = text.find(L',', at);
+        if (comma == std::wstring_view::npos) comma = text.size();
+        const std::wstring_view name = Trim(text.substr(at, comma - at));
+        at = comma + 1;
+        size_t d = 0;
+        while (d < 7 && !EqualsNoCase(name, kDayNames[d])) ++d;
+        if (d == 7 || (mask & (1u << d))) return false;
+        mask |= (uint8_t)(1u << d);
+    }
+    *days = mask;
+    return true;
+}
+
+std::wstring PeriodDaysText(uint8_t days) {
+    std::wstring out;
+    for (size_t d = 0; d < 7; ++d)
+        if (days & (1u << d)) out += (out.empty() ? L"" : L",") + std::wstring(kDayNames[d]);
+    return out;
+}
+
 bool Parse(std::wstring_view text, RotationOrder *out) {
     for (size_t i = 0; i < ARRAYSIZE(kRotationOrders); ++i)
         if (EqualsNoCase(text, kRotationOrders[i])) return *out = (RotationOrder)i, true;
@@ -305,10 +355,43 @@ std::wstring JoinThemeList(const std::vector<std::wstring> &ids, size_t max) {
     return joined;
 }
 
+// The periods as read so far, by their number in settings.ini, and which of them had a `time`.
+struct PeriodsRead {
+    std::map<int, RotationPeriod> periods;
+    std::map<int, bool> timed;
+};
+
+// rotation_period.<n>.time, .days, .themes, .trigger, .minutes, .order, with n from 1.
+bool ParseRotationPeriodKey(std::wstring_view rest, std::wstring_view value, PeriodsRead *read) {
+    const size_t dot = rest.find(L'.');
+    if (dot == std::wstring_view::npos) return false;
+    long long n = 0;
+    if (!ParseInt(rest.substr(0, dot), &n) || n < 1 || n > (long long)kRotationPeriodMax) return false;
+    const std::wstring_view field = rest.substr(dot + 1);
+    RotationPeriod &p = read->periods[(int)n];
+    if (field == L"time") {
+        if (!ParsePeriodTime(value, &p.start, &p.end)) return false;
+        read->timed[(int)n] = true;
+        return true;
+    }
+    if (field == L"days") return ParsePeriodDays(value, &p.days);
+    if (field == L"themes") return ParseThemeList(value, kRotationMax, &p.themes);
+    if (field == L"trigger") return Parse(value, &p.trigger);
+    if (field == L"order") return Parse(value, &p.order);
+    if (field == L"minutes") {
+        long long m = 0;
+        if (!ParseInt(value, &m) || m < kRotationMinutesMin || m > kRotationMinutesMax) return false;
+        p.minutes = (int)m;
+        return true;
+    }
+    return false;
+}
+
 // Reads the text into `out`, reporting malformed lines; a key missing or malformed keeps its
 // default. `namesTheme` is set when a well-formed `theme` line was read.
 void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector<std::wstring> *problems) {
     Settings &s = *out;
+    PeriodsRead periods;
     size_t lineNo = 0;
     size_t start = 0;
     while (start <= text.size()) {
@@ -382,6 +465,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             if (ok) s.rotationMinutes = (int)n;
         } else if (key == L"rotation_order") {
             ok = Parse(value, &s.rotationOrder);
+        } else if (key.substr(0, wcslen(kRotationPeriodPrefix)) == kRotationPeriodPrefix) {
+            ok = ParseRotationPeriodKey(key.substr(wcslen(kRotationPeriodPrefix)), value, &periods);
         } else if (key == L"render_quality") {
             ok = Parse(value, &s.render.quality);
         } else if (key == L"render_fps") {
@@ -416,6 +501,11 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
         }
         if (!ok && problems)
             problems->push_back(Format(L"line %zu: bad value for '%.*s'", lineNo, (int)key.size(), key.data()));
+    }
+    // The periods in their numbers' order; one without a time is left out.
+    for (const auto &[n, p] : periods.periods) {
+        if (periods.timed.count(n)) s.rotationPeriods.push_back(p);
+        else if (problems) problems->push_back(Format(L"rotation_period.%d has no time", n));
     }
 }
 
@@ -484,6 +574,16 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"rotation_trigger = " + std::wstring(ToString(s.rotationTrigger)) + L"\r\n";
     out += L"rotation_minutes = " + std::to_wstring(s.rotationMinutes) + L"\r\n";
     out += L"rotation_order = " + std::wstring(ToString(s.rotationOrder)) + L"\r\n";
+    for (size_t i = 0; i < s.rotationPeriods.size() && i < kRotationPeriodMax; ++i) {
+        const RotationPeriod &p = s.rotationPeriods[i];
+        const std::wstring prefix = kRotationPeriodPrefix + std::to_wstring(i + 1) + L".";
+        out += prefix + L"time = " + PeriodTimeText(p.start, p.end) + L"\r\n";
+        out += prefix + L"days = " + PeriodDaysText(p.days) + L"\r\n";
+        out += prefix + L"themes = " + JoinThemeList(p.themes, kRotationMax) + L"\r\n";
+        out += prefix + L"trigger = " + std::wstring(ToString(p.trigger)) + L"\r\n";
+        out += prefix + L"minutes = " + std::to_wstring(p.minutes) + L"\r\n";
+        out += prefix + L"order = " + std::wstring(ToString(p.order)) + L"\r\n";
+    }
     const RenderSettings &r = s.render;
     out += L"render_quality = " + std::wstring(ToString(r.quality)) + L"\r\n";
     out += L"render_fps = " + FrameRateText(r.fps) + L"\r\n";

@@ -163,6 +163,58 @@
 .rotadd:hover:not(:disabled) { background: var(--surface-3); color: var(--text-1); }
 .rotadd:disabled { opacity: .5; cursor: default; }
 
+/* Open: the lists as tabs -- the main list, then the time periods -- with today drawn at the end. */
+.rothead { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+.rottabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; margin-left: -10px; }
+.rottab {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rottab .nm { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rottab .sub { color: var(--text-3); white-space: nowrap; }
+.rottab:hover { color: var(--text-1); }
+.rottab.on { background: var(--surface-3); color: var(--text-1); }
+.rottab.idle .nm { color: var(--text-3); }
+/* The list that holds the time now. */
+.rottab .live { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.rotdock .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rothead .btn { flex: none; }
+
+/* Today, midnight to midnight: the list picked in the accent, the other periods in grey, and now. */
+.rotruler { flex: 0 1 240px; min-width: 120px; margin-left: auto; }
+.rotruler .track { position: relative; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.rotruler .run { position: absolute; top: 0; bottom: 0; background: var(--border-strong); }
+.rotruler .run.sel { background: var(--accent); }
+.rotruler .now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-1); }
+.rotruler .ticks { display: flex; justify-content: space-between; padding-top: 2px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* A period's time and days, above its themes. */
+.rotpanel { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.rotperiod { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3) var(--s6); }
+.rotperiod .t-cap { color: var(--text-2); }
+.rothint { color: var(--text-3); }
+.rotdays { flex: none; }
+.rotdays button { flex: none; min-width: 40px; }
+.rotdays button[aria-pressed=true] { background: var(--accent); color: #fff; }
+.rotdays button[aria-pressed=true]:hover { background: var(--accent-hover); color: #fff; }
+.rotacts { display: flex; align-items: center; gap: var(--s2); margin-left: auto; }
+
+/* Closed: after the themes to come, when the next period begins and what it brings. */
+.rotnext li.change { gap: var(--s2); padding-left: var(--s4); border-left: 1px solid var(--border); }
+.rotnext li.change .when { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.rotnext li.change .more { color: var(--text-3); }
+
 @media (max-width: 900px) {
   .hero { grid-template-columns: minmax(0, 1fr); }
   .rotdock .dockin { padding-left: var(--s5); padding-right: var(--s5); }
