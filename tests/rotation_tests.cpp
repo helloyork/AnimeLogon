@@ -43,8 +43,9 @@ rotation::Clock At(uint64_t t) { return {t, t}; }
 TEST(RotationKeysRoundTrip) {
     const Settings d;
     CHECK(!d.rotation && d.rotationThemes.empty() && d.rotationTrigger == RotationTrigger::Interval &&
-          d.rotationMinutes == kRotationMinutes && d.rotationOrder == RotationOrder::Sequential);
+          d.rotationMinutes == kRotationMinutes && d.rotationOrder == RotationOrder::Sequential && d.themeChosen == 0);
     Settings s;
+    s.themeChosen = 12;
     s.rotation = true;
     s.rotationThemes = {kA, L"default", kB};
     s.rotationTrigger = RotationTrigger::Lock;
@@ -54,7 +55,9 @@ TEST(RotationKeysRoundTrip) {
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
     CHECK(t.rotation && t.rotationThemes == s.rotationThemes && t.rotationTrigger == RotationTrigger::Lock &&
-          t.rotationMinutes == 45 && t.rotationOrder == RotationOrder::Shuffle);
+          t.rotationMinutes == 45 && t.rotationOrder == RotationOrder::Shuffle && t.themeChosen == 12);
+    CHECK(ParseSettings(L"theme = default\r\ntheme_chosen = -1\r\n").themeChosen == 0);
+    CHECK(ParseSettings(L"theme = default\r\ntheme_chosen = x\r\n").themeChosen == 0);
 }
 
 TEST(RotationKeysAreChecked) {
@@ -76,13 +79,15 @@ TEST(RotationStateRoundTrips) {
     s.themes = {kA, kB, L"default"};
     s.current = kB;
     s.chosen = kA;
+    s.choice = 7;
     s.since = kT0;
     s.screen = kT0 + 5;
     s.bag = {L"default"};
     rotation::State t;
     CHECK(rotation::Parse(rotation::Serialize(s), &t));
-    CHECK(t.themes == s.themes && t.current == kB && t.chosen == kA && t.since == kT0 && t.screen == kT0 + 5 &&
-          t.bag == s.bag);
+    CHECK(t.themes == s.themes && t.current == kB && t.chosen == kA && t.choice == 7 && t.since == kT0 &&
+          t.screen == kT0 + 5 && t.bag == s.bag);
+    CHECK(!rotation::Parse("format=1\nchoice=-1\n", &t));
     // Refused: no format, a key twice, an id out of shape, a repeated id, an unknown key.
     CHECK(!rotation::Parse("themes=\nsince=1\n", &t));
     CHECK(!rotation::Parse("format=1\nsince=1\nsince=2\n", &t));
@@ -204,6 +209,37 @@ TEST(RotationFollowsTheListAndTheHand) {
     // Off: nothing changes.
     s.rotation = false;
     CHECK(!rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 3000 * kMinute), &st, &moved, First));
+}
+
+TEST(RotationShowsTheThemeChosenAgainAfterItMovedOn) {
+    Settings s = Rotating({kA, kB, kC});
+    rotation::State st;
+    bool moved = false;
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0), &st, &moved, First);
+    rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 10 * kMinute), &st, &moved, First);
+    CHECK(st.current == kB && rotation::Shown(s, st) == kB);
+    // The theme chosen last, chosen again: `theme` stays the same, the count of choices does not.
+    // Shown at once, and the list goes on from it.
+    s.themeChosen++;
+    CHECK(rotation::Shown(s, st) == kA);
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 11 * kMinute), &st, &moved, First) && !moved);
+    CHECK(st.current == kA && st.chosen == kA && st.choice == s.themeChosen && st.since == kT0 + 11 * kMinute);
+    CHECK(!rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 12 * kMinute), &st, &moved, First));
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 21 * kMinute), &st, &moved, First) && moved && st.current == kB);
+    // Paused and then started again by choosing that theme once more: it starts from that theme.
+    s.rotation = false;
+    CHECK(rotation::Pause(&st));
+    s.rotation = true;
+    s.themeChosen++;
+    CHECK(rotation::Shown(s, st) == kA);
+    CHECK(rotation::Advance(s, Main(s.rotationThemes), At(kT0 + 22 * kMinute), &st, &moved, First) && st.current == kA);
+    // A rotation.ini from before the count, with a settings.ini from before it too: nothing new chosen.
+    rotation::State old;
+    old.themes = {kA, kB, kC};
+    old.current = kC;
+    old.chosen = kA;
+    Settings before = Rotating({kA, kB, kC});
+    CHECK(rotation::Shown(before, old) == kC);
 }
 
 TEST(RotationTellsWhatComesNext) {

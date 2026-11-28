@@ -500,6 +500,10 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
         } else if (key == L"theme") {
             ok = IsThemeId(std::wstring(value));
             if (ok) s.theme = value, *namesTheme = true;
+        } else if (key == L"theme_chosen") {
+            long long n = 0;
+            ok = ParseInt(value, &n) && n >= 0;
+            if (ok) s.themeChosen = (uint64_t)n;
         } else if (key == L"components") {
             ok = ParseBool(value, &s.components);
         } else if (key == L"component_displays") {
@@ -645,6 +649,7 @@ std::wstring SerializeSettings(const Settings &s) {
     std::wstring out = L"# AnimeLogon settings. Edit through the AnimeLogon settings app.\r\n";
     out += L"monitor_mode = " + std::wstring(ToString(s.monitorMode)) + L"\r\n";
     out += L"theme = " + s.theme + L"\r\n";
+    out += L"theme_chosen = " + std::to_wstring(s.themeChosen) + L"\r\n";
     for (const auto &[monitor, id] : s.screens) out += kScreenPrefix + monitor + L" = " + id + L"\r\n";
     out += L"components = " + std::wstring(s.components ? L"true" : L"false") + L"\r\n";
     out += L"component_displays = " + std::wstring(ToString(s.componentDisplays)) + L"\r\n";

@@ -187,6 +187,7 @@ std::string Serialize(const State &state) {
     out += "themes=" + Join(state.themes) + "\n";
     if (!state.current.empty()) out += "current=" + ToUtf8(state.current) + "\n";
     if (!state.chosen.empty()) out += "chosen=" + ToUtf8(state.chosen) + "\n";
+    if (state.choice) out += "choice=" + std::to_string(state.choice) + "\n";
     out += "since=" + std::to_string(state.since) + "\n";
     if (state.screen) out += "screen=" + std::to_string(state.screen) + "\n";
     if (!state.bag.empty()) out += "bag=" + Join(state.bag) + "\n";
@@ -227,6 +228,7 @@ bool Parse(std::string_view text, State *out, std::wstring *why) {
         else if (key == "themes") ok = Ids(value, &state.themes);
         else if (key == "current") ok = Id(value, &state.current);
         else if (key == "chosen") ok = Id(value, &state.chosen);
+        else if (key == "choice") ok = Ticks(value, &state.choice);
         else if (key == "since") ok = Ticks(value, &state.since);
         else if (key == "screen") ok = Ticks(value, &state.screen);
         else if (key == "bag") ok = Ids(value, &state.bag);
@@ -357,10 +359,25 @@ bool Moves(const Settings &settings) {
            (settings.rotationPeriodsOn && std::any_of(settings.rotationPeriods.begin(), settings.rotationPeriods.end(), Counts));
 }
 
+namespace {
+
+// Whether a theme has been chosen by hand since the rotation last noted one: another theme, or the
+// same theme chosen again, which only the count of choices tells apart.
+bool ChosenSince(const Settings &settings, const State &state) {
+    return state.chosen != settings.theme || state.choice != settings.themeChosen;
+}
+
+void NoteChoice(const Settings &settings, State *state) {
+    state->chosen = settings.theme;
+    state->choice = settings.themeChosen;
+}
+
+}  // namespace
+
 std::wstring Shown(const Settings &settings, const State &state) {
     if (!settings.rotation || state.current.empty() || !Holds(settings, state.current)) return settings.theme;
     // A theme chosen by hand since the rotation last looked is shown at once.
-    if (state.chosen != settings.theme) return settings.theme;
+    if (ChosenSince(settings, state)) return settings.theme;
     return state.current;
 }
 
@@ -422,8 +439,8 @@ bool Advance(const Settings &settings, const Lists &lists, const Clock &clock, S
         Mark m = Resume(state, n, list);
         state->period = (int)n;
         state->bag = std::move(m.bag);
-        if (state->chosen != settings.theme) {
-            state->chosen = settings.theme;
+        if (ChosenSince(settings, *state)) {
+            NoteChoice(settings, state);
             if (Contains(list, settings.theme) && state->current != settings.theme) {
                 state->current = settings.theme;
                 state->since = now;
@@ -446,8 +463,8 @@ bool Advance(const Settings &settings, const Lists &lists, const Clock &clock, S
             Enter(state, n, list, rule, now, pick);
         }
         // A theme chosen by hand since: shown until the next move, from which the list goes on.
-        if (state->chosen != settings.theme) {
-            state->chosen = settings.theme;
+        if (ChosenSince(settings, *state)) {
+            NoteChoice(settings, state);
             if (InAny(lists, settings.theme) && state->current != settings.theme) {
                 state->current = settings.theme;
                 state->since = now;
@@ -478,7 +495,7 @@ bool Advance(const Settings &settings, const Lists &lists, const Clock &clock, S
         }
     }
     *moved = Shown(settings, *state) != before;
-    return state->themes != old.themes || state->current != old.current || state->chosen != old.chosen ||
+    return state->themes != old.themes || state->current != old.current || state->chosen != old.chosen || state->choice != old.choice ||
            state->since != old.since || state->screen != old.screen || state->bag != old.bag ||
            state->period != old.period || state->marks != old.marks;
 }

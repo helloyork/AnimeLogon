@@ -947,6 +947,10 @@ TEST(AppLibraryKeepsTheThemeList) {
     CHECK(l.SetGlobal(L"rotation.themes", kThemeU + L",default," + kThemeT) && l.settings().rotationThemes == (List{kThemeU, L"default", kThemeT}));
     CHECK(l.SetGlobal(L"rotation.minutes", L"15") && !l.SetGlobal(L"rotation.minutes", L"4") && !l.SetGlobal(L"rotation.minutes", L"7.5"));
     CHECK(l.SetGlobal(L"rotation.trigger", L"lock") && l.SetGlobal(L"rotation.order", L"shuffle") && !l.SetGlobal(L"rotation.order", L"random"));
+    // The theme chosen last, chosen again after the list moved on from it: shown at once, and
+    // settings.ini counts the choice for the logon screen.
+    app::Library k(s);
+    CHECK(k.Apply(kThemeT, L"") && k.settings().rotation && k.Current() == kThemeT && k.settings().themeChosen == 1);
     // A listed theme chosen by hand: the list goes on from it.
     CHECK(l.Apply(kDefaultTheme, L"") && l.settings().rotation && l.Current() == kDefaultTheme);
     // Switched off: the theme it had got to stays.

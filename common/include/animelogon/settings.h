@@ -237,6 +237,7 @@ struct ThemeOverrides {
 struct Settings {
     // --- Global --------------------------------------------------------------------------
     std::wstring theme = L"default";  // `theme`: a theme id, or the built-in "default"
+    uint64_t themeChosen = 0;         // `theme_chosen`: how many times a theme has been chosen by hand
     MonitorMode monitorMode = MonitorMode::Duplicate;
     // `screen.<monitor>`: monitor key -> the theme that display shows in PerMonitor mode. A
     // display without one shows `theme`.
@@ -261,6 +262,8 @@ struct Settings {
     // ids, at most kRotationMax) instead of always showing `theme`; `rotation_trigger` (interval or
     // lock), `rotation_minutes` and `rotation_order` (sequential or shuffle) say how. `theme` is then
     // the theme last chosen by hand: choosing one that is in the list moves the rotation to it.
+    // `theme_chosen` counts those choices, so that choosing again the theme the rotation has since
+    // moved on from is a choice too, though `theme` stays the same.
     // `rotation_period.<n>.*`: time periods with lists of their own (RotationPeriod), in order; the
     // list above holds the rest of the time. `rotation_periods`: whether the periods are in force;
     // false keeps them as they are and lets the list above hold all day.
