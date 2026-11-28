@@ -1966,7 +1966,7 @@ bool SameFormat2(const Text &a, const Text &b) {
            a.speed == b.speed && a.outline == b.outline && a.outlineOpacity == b.outlineOpacity &&
            a.outlineColor == b.outlineColor && a.glow == b.glow && a.glowOpacity == b.glowOpacity &&
            a.glowColor == b.glowColor && a.counts == b.counts && a.number == b.number && a.decimals == b.decimals &&
-           a.thickness == b.thickness && Same(a.live, b.live);
+           a.thickness == b.thickness && Same(a.live, b.live) && a.button == b.button;
 }
 
 bool Same(const Text &a, const Text &b) {
@@ -1986,7 +1986,7 @@ bool Same(const Panel &a, const Panel &b) {
     for (size_t l = 0; l < a.lines.size(); ++l) {
         const Line &x = a.lines[l], &y = b.lines[l];
         if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size() ||
-            x.opacity != y.opacity || x.wraps != y.wraps || !Same(x.live, y.live))
+            x.opacity != y.opacity || x.wraps != y.wraps || !Same(x.live, y.live) || x.button != y.button)
             return false;
         for (size_t t = 0; t < x.texts.size(); ++t)
             if (!Same(x.texts[t], y.texts[t])) return false;
@@ -2002,7 +2002,8 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
-           a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live);
+           a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
+           a.part == b.part;
 }
 
 }  // namespace
@@ -2013,7 +2014,10 @@ bool operator==(const Resolved &a, const Resolved &b) {
     if (a.panels.size() != b.panels.size()) return false;
     for (size_t p = 0; p < a.panels.size(); ++p)
         if (!Same(a.panels[p], b.panels[p])) return false;
-    return true;
+    return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
+        return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
+               x.wheelDown == y.wheelDown;
+    });
 }
 
 bool Listens(const Resolved &skin) {

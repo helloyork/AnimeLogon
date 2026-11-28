@@ -28,6 +28,11 @@ inline constexpr bool kTakesScenes = false;
 // path (junctions on the way followed); empty if it cannot be made.
 std::wstring NewImportDir();
 
+// From now on, videos are converted in a child process of this program at below-normal priority
+// (transcode::RunApart), so that an import does not take the machine from the person: the settings
+// app's way. Otherwise, as tools and tests do, they are converted on the calling thread.
+void ConvertVideosApart();
+
 // Whether `path` is taken for a picture rather than a video, by its extension.
 bool LooksLikePicture(const std::wstring &path);
 

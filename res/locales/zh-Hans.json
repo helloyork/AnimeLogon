@@ -880,6 +880,8 @@
   "settings.component_displays.detail": "组件显示在显示登录界面的屏幕上。选择「克隆」时，其他屏幕也显示组件，位置和大小按各屏幕的分辨率换算。",
   "settings.components": "组件",
   "settings.components.show": "显示组件",
+  "settings.component_input": "锁屏组件可交互",
+  "settings.component_input.detail": "在锁屏上单击或点按组件的按钮时执行按钮的操作，不唤醒锁屏。关闭后，单击任何位置都会唤醒。",
   "settings.components.show.detail": "关闭后所有主题仅显示壁纸。",
   "settings.displays": "屏幕",
   "settings.enable": "启用 AnimeLogon",

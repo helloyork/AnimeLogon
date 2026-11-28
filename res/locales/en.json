@@ -880,6 +880,8 @@
   "settings.component_displays.detail": "Components show on the display with the sign-in screen. With Clone, the other displays show them too, placed and sized for each display's resolution.",
   "settings.components": "Components",
   "settings.components.show": "Show components",
+  "settings.component_input": "Interactive components",
+  "settings.component_input.detail": "Clicking or tapping a component's button on the lock screen does what the button says instead of waking it. When off, any click wakes the lock screen.",
   "settings.components.show.detail": "When off, every theme shows only its wallpaper.",
   "settings.displays": "Displays",
   "settings.enable": "Enable AnimeLogon",

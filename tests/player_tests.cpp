@@ -9,6 +9,7 @@
 #include "check.h"
 
 #include <windows.h>
+#include <tlhelp32.h>
 #include <codecapi.h>
 #include <d3d11.h>
 #include <mfapi.h>
@@ -957,6 +958,78 @@ TEST(TranscodedVideoPlaysInThePlayer) {
         if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1920, 1080))
             return Stalled(media, gpu.Get(), true);
     }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// The settings app converts in a child process at below-normal priority: started from this program
+// here, with the video named by its path and then read where it lies through an inherited handle,
+// as a theme package's is. Its result comes back as the conversion's own would, and a cancel stops it.
+TEST(ConversionRunsApartAtBelowNormalPriority) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    if (!media.mf) return Skipped("no Media Foundation");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\source.mp4";
+    if (!MakeClip(clip, 640, 360, 60)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    // The priority class of this process's child, while it runs.
+    auto childPriority = [] {
+        DWORD found = 0;
+        const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        PROCESSENTRY32W e{sizeof(e)};
+        for (BOOL more = Process32FirstW(snap, &e); more && !found; more = Process32NextW(snap, &e)) {
+            if (e.th32ParentProcessID != GetCurrentProcessId()) continue;
+            if (HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID)) {
+                found = GetPriorityClass(p);
+                CloseHandle(p);
+            }
+        }
+        CloseHandle(snap);
+        return found;
+    };
+    for (const bool inPlace : {false, true}) {
+        const std::wstring out = scratch + (inPlace ? L"\\in-place" : L"\\by-path");
+        transcode::Source source;
+        source.path = clip;
+        HANDLE file = INVALID_HANDLE_VALUE;
+        if (inPlace) {
+            file = CreateFileW(clip.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+            LARGE_INTEGER size{};
+            GetFileSizeEx(file, &size);
+            source.file = file;
+            source.size = (uint64_t)size.QuadPart;
+            source.name = L"packed.mp4";
+        }
+        std::atomic<bool> cancel{false};
+        double last = -1;
+        bool forwards = true;
+        DWORD priority = 0;
+        const transcode::Result r = transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) {
+            forwards = forwards && f >= last;
+            last = f;
+            if (!priority) priority = childPriority();
+        }, self);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+        CHECK(r.ok);
+        if (!r.ok) std::printf("  %s: %ls\n", inPlace ? "in place" : "by path", r.error.c_str());
+        CHECK(forwards && last == 1.0);
+        CHECK(priority == BELOW_NORMAL_PRIORITY_CLASS);
+        CHECK(r.info.width == 640 && r.info.height == 360 && r.info.name == L"Quadrants");
+        CHECK(r.info.sourceName == (inPlace ? L"packed.mp4" : L"source.mp4"));
+        CHECK(GetFileAttributesW((out + L"\\video.mp4").c_str()) != INVALID_FILE_ATTRIBUTES);
+    }
+    const std::wstring out = scratch + L"\\cancelled";
+    transcode::Source source;
+    source.path = clip;
+    std::atomic<bool> cancel{false};
+    const transcode::Result r =
+        transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) { if (f > 0.2) cancel = true; }, self);
+    CHECK(!r.ok && !r.error.empty());
+    CHECK(GetFileAttributesW((out + L"\\wallpaper.ini").c_str()) == INVALID_FILE_ATTRIBUTES);
     animelogon::secure::RemoveTree(scratch);
 }
 

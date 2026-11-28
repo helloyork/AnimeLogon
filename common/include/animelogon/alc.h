@@ -135,6 +135,8 @@ struct Component {
     // Each <panel> of the markup in the order it is written, those in blocks too (PanelNodes):
     // the theme page's p1, p2 and so on. A panel an {#each} repeats is one of these.
     std::vector<PanelInfo> panels;
+    // How many pages component.page steps through (<meta pages>), from 1.
+    int pages = 1;
     // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
     // <channel> declarations, <sources> and <keys>.
     std::vector<xml::Element> feed, network, channels, sources, keys;
@@ -144,6 +146,13 @@ struct Component {
 
     const Setting *FindSetting(std::wstring_view id) const;
 };
+
+// An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
+// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`).
+bool IsAction(const std::wstring &action, int pages);
+// The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
+// and previous go round.
+int PageAfter(const std::wstring &action, int page, int pages);
 
 // The <panel> elements of a markup in the order they are written, also those inside blocks.
 std::vector<const Node *> PanelNodes(const std::vector<Node> &markup);

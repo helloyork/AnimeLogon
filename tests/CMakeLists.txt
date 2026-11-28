@@ -1,4 +1,4 @@
-add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp data_tests.cpp
+add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp press_tests.cpp data_tests.cpp
                                theme_tests.cpp resolve_tests.cpp motion_tests.cpp)
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.
@@ -91,7 +91,8 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+        ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
 # Signed plugins: the manifest, signatures, the plugin archive, and the elevated helper installing one.
 target_sources(animelogon_tests PRIVATE plugin_tests.cpp)

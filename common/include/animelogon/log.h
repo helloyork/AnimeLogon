@@ -9,6 +9,10 @@ namespace animelogon::log {
 // so do a privileged process's lines while the file's directory is not trusted.
 void Open(const std::wstring &path);
 
+// The file Open selected, or empty. Several processes may append to one file, so a child process
+// can be told to log where its parent does.
+std::wstring Path();
+
 void Write(const wchar_t *format, ...);
 
 // Like Write, but never waits for another thread's write. For watchdogs.

@@ -12,7 +12,8 @@ add_executable(import_cli import_cli.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/store.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host mfplat mfreadwrite mfuuid ole32)
 # The importer's messages come from res/locales.
 animelogon_locales_rc(tool_locales)
@@ -62,7 +63,8 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
+    ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
 target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render mfplat mfreadwrite mfuuid ole32)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)

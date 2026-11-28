@@ -155,6 +155,13 @@ void Open(const std::wstring &path) {
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+std::wstring Path() {
+    AcquireSRWLockShared(&g_lock);
+    std::wstring path = g_path ? *g_path : std::wstring();
+    ReleaseSRWLockShared(&g_lock);
+    return path;
+}
+
 void Write(const wchar_t *format, ...) {
     va_list args;
     va_start(args, format);

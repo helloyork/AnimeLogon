@@ -129,7 +129,7 @@ Value SessionTable(const Moment &m) {
 // The root names, as one moment gives them.
 class Roots : public expr::Scope {
 public:
-    Roots(const Moment &m, const Value &settings) {
+    Roots(const Moment &m, const Value &settings, int pages) {
         roots_[L"time"] = TimeTable(m);
         roots_[L"battery"] = BatteryTable(m);
         roots_[L"power"] = PowerTable(m);
@@ -141,6 +141,10 @@ public:
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
         roots_[L"service"] = TableOf(std::move(service));
+        expr::Table component;
+        Put(component, L"page", Value::Number(std::clamp(m.page, 1, std::max(1, pages))));
+        Put(component, L"pages", Value::Number(std::max(1, pages)));
+        roots_[L"component"] = TableOf(std::move(component));
     }
 
     bool Lookup(std::wstring_view name, Value *out) const override {
@@ -201,8 +205,8 @@ std::map<const Node *, int> NumberElements(const std::vector<Node> &markup) {
 class Renderer {
 public:
     Renderer(const Component &c, const std::map<const Node *, int> &ids, const Instance::Placements &placements,
-             std::map<std::wstring, std::wstring> *authored = nullptr)
-        : c_(c), ids_(ids), placements_(placements), authored_(authored) {
+             const Moment &moment, std::map<std::wstring, std::wstring> *authored = nullptr)
+        : c_(c), ids_(ids), placements_(placements), moment_(moment), authored_(authored) {
         budget_.steps = kRenderSteps;
     }
 
@@ -421,6 +425,17 @@ private:
                 if (panel.lines.size() >= kMaxLines) return;
                 skin::Line line;
                 line.gap = 0.0f;
+                if (child.name == L"button") {
+                    // A line of its own, placed by the button's x and y, holding what it holds.
+                    std::vector<skin::Motion> own;
+                    skin::ReadLine(Attributes(child, s, nullptr, &own), &line);
+                    Live(child, s, own, L"line", &line.live, false);
+                    line.button = (int)out_.buttons.size();
+                    Inline(child, s, &line);
+                    if (line.button >= (int)out_.buttons.size()) line.button = -1;  // too many buttons
+                    if (!line.texts.empty()) panel.lines.push_back(std::move(line));
+                    return;
+                }
                 Inline(child, s, &line);
                 if (line.texts.empty()) return;
                 // The line only carries the element, which says where it goes; the element's way
@@ -488,11 +503,55 @@ private:
         motions->push_back(*m);
     }
 
+    // The attributes `n`'s hover: or pressed: give (`kind`), evaluated; `names` gets every
+    // attribute they change, whatever its value.
+    skin::Evaluated States(const Node &n, Directive::Kind kind, const expr::Scope &scope, std::vector<std::wstring> *names) {
+        skin::Evaluated out;
+        for (const Directive &d : n.directives) {
+            if (d.kind != kind || !d.hasValue) continue;
+            names->push_back(d.value.name);
+            std::wstring v;
+            if (Text(d.value, scope, &v)) out.emplace_back(d.value.name, std::move(v));
+        }
+        return out;
+    }
+
+    static void Override(skin::Evaluated &attributes, const skin::Evaluated &with) {
+        for (const auto &[name, value] : with) {
+            const auto same = std::find_if(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; });
+            if (same != attributes.end()) same->second = value;
+            else attributes.emplace_back(name, value);
+        }
+    }
+
     void Inline(const Node &n, const expr::Scope &scope, skin::Line *line) {
         if (n.kind != Node::Kind::Element) return;
         if (n.name == L"button") {
-            // Pressing comes later; what a button shows is drawn in the line meanwhile.
+            // What it holds is drawn in the line, each element marked as part of it; buttons do
+            // not hold buttons.
+            if (!buttons_.empty()) return;
+            const bool counted = out_.buttons.size() < kMaxButtons;
+            ButtonScope b;
+            if (counted) {
+                skin::Button button;
+                button.key = Key(n);
+                for (const Attribute &a : n.attributes) {
+                    if (a.kind != Attribute::Kind::Literal) continue;
+                    if (a.name == L"action") button.action = a.literal;
+                    else if (a.name == L"longpress") button.longpress = a.literal;
+                    else if (a.name == L"wheel-up") button.wheelUp = a.literal;
+                    else if (a.name == L"wheel-down") button.wheelDown = a.literal;
+                }
+                b.index = (int)out_.buttons.size();
+                b.hovered = !moment_.hovered.empty() && moment_.hovered == button.key;
+                b.pressed = !moment_.pressed.empty() && moment_.pressed == button.key;
+                b.hover = States(n, Directive::Kind::Hover, scope, &b.changes);
+                b.press = States(n, Directive::Kind::Pressed, scope, &b.changes);
+                out_.buttons.push_back(std::move(button));
+            }
+            buttons_.push_back(std::move(b));
             Walk(n.children, scope, [&](const Node &item, const expr::Scope &s) { Inline(item, s, line); });
+            buttons_.pop_back();
             return;
         }
         const bool text = n.name == L"text", bar = n.name == L"bar", spectrum = n.name == L"spectrum";
@@ -500,7 +559,26 @@ private:
         if ((!text && !bar && !spectrum && !image && !shape) || line->texts.size() >= kMaxItems) return;
         skin::Text t;
         std::vector<skin::Motion> motions;
-        skin::ReadText(n.name, Attributes(n, scope, bar ? L"value" : nullptr, &motions), &t);
+        skin::Evaluated attributes = Attributes(n, scope, bar ? L"value" : nullptr, &motions);
+        if (!buttons_.empty() && buttons_.back().index >= 0) {
+            // In a button: while it is hovered or held down, what its hover: and pressed: say, then
+            // the element's own; each such attribute eases there and back.
+            const ButtonScope &b = buttons_.back();
+            std::vector<std::wstring> changes = b.changes;
+            const skin::Evaluated hover = States(n, Directive::Kind::Hover, scope, &changes);
+            const skin::Evaluated press = States(n, Directive::Kind::Pressed, scope, &changes);
+            if (b.hovered) Override(attributes, b.hover), Override(attributes, hover);
+            if (b.pressed) Override(attributes, b.press), Override(attributes, press);
+            for (const std::wstring &name : changes)
+                if (std::none_of(motions.begin(), motions.end(), [&](const skin::Motion &m) { return m.attribute == name; })) {
+                    skin::Motion m;
+                    m.attribute = name;
+                    m.seconds = kStateSeconds;
+                    motions.push_back(std::move(m));
+                }
+            t.button = b.index;
+        }
+        skin::ReadText(n.name, attributes, &t);
         t.literal = true;
         size_t count = 1;
         for (const skin::Text &other : line->texts)
@@ -528,10 +606,24 @@ private:
         line->texts.push_back(std::move(t));
     }
 
+    // A <button> the walk is in: its place in out_.buttons (-1 past kMaxButtons), whether it is
+    // hovered or held down, what its hover: and pressed: give the elements it holds, and every
+    // attribute they change.
+    struct ButtonScope {
+        int index = -1;
+        bool hovered = false, pressed = false;
+        skin::Evaluated hover, press;
+        std::vector<std::wstring> changes;
+    };
+    // How long an attribute a state changes takes to ease there and back.
+    static constexpr float kStateSeconds = 0.15f;
+
     const Component &c_;
     const std::map<const Node *, int> &ids_;
     const Instance::Placements &placements_;
+    const Moment &moment_;
     std::map<std::wstring, std::wstring> *authored_;
+    std::vector<ButtonScope> buttons_;
     std::vector<size_t> rounds_;  // for each {#each} the walk is in, which time round (from 1)
     expr::Budget budget_;
     skin::Resolved out_;
@@ -649,14 +741,14 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
 }
 
 skin::Resolved Instance::Render(const Moment &moment) const {
-    const Roots roots(moment, settings_);
-    return Renderer(*component_, ids_, placements_).Run(roots);
+    const Roots roots(moment, settings_, component_->pages);
+    return Renderer(*component_, ids_, placements_, moment).Run(roots);
 }
 
 std::map<std::wstring, std::wstring> Instance::Authored(const Moment &moment) const {
-    const Roots roots(moment, settings_);
+    const Roots roots(moment, settings_, component_->pages);
     std::map<std::wstring, std::wstring> out;
-    Renderer(*component_, ids_, placements_, &out).Run(roots);
+    Renderer(*component_, ids_, placements_, moment, &out).Run(roots);
     return out;
 }
 

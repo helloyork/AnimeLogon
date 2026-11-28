@@ -880,6 +880,8 @@
   "settings.component_displays.detail": "元件顯示在顯示登入畫面的螢幕上。選擇「複製」時，其他螢幕也會顯示元件，位置和大小依各螢幕的解析度換算。",
   "settings.components": "元件",
   "settings.components.show": "顯示元件",
+  "settings.component_input": "鎖定畫面元件可互動",
+  "settings.component_input.detail": "在鎖定畫面上按一下或點選元件的按鈕時執行按鈕的操作，不喚醒鎖定畫面。關閉後，按一下任何位置都會喚醒。",
   "settings.components.show.detail": "關閉後所有主題僅顯示桌布。",
   "settings.displays": "螢幕",
   "settings.enable": "啟用 AnimeLogon",

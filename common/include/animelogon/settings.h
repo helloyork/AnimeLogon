@@ -252,6 +252,10 @@ struct Settings {
     // `media`: whether components may show what is playing (titles and artists, from the
     // signed-in person's own session, on their own lock screen only).
     bool media = true;
+    // `component_input`: whether components take presses on the logon screen -- a press on one of
+    // their buttons does what the button says rather than waking the screen. False: every press
+    // wakes it.
+    bool componentInput = true;
     // `clock_hours`, `clock_ampm`, `clock_date`, `clock_language`: what the clock says,
     // whichever theme and component show it.
     ClockStyle clock;

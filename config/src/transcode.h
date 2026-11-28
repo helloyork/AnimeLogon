@@ -57,6 +57,18 @@ Result Run(const std::wstring &sourcePath, const std::wstring &outputDir, const 
 Result Run(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
            const std::atomic<bool> &cancel, const std::function<void(double)> &progress, const Options &options = {});
 
+// Run, in a child process at below-normal priority: a conversion on the processor keeps every core
+// busy, and Windows sets priority for a whole process, the codecs' own threads included, so only a
+// process of its own lets the conversion give way to whatever the person is doing meanwhile. The
+// child is `program` started with kChildSwitch (this program when `program` is empty), shares this
+// process's log and language, and ends with it. Its result is Run's, read back from what it wrote.
+constexpr const wchar_t *kChildSwitch = L"--transcode";
+Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
+                const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
+                const std::wstring &program = L"");
+// The child's side, given the arguments after kChildSwitch; returns its exit code.
+int RunChild(const std::vector<std::wstring> &args);
+
 // A short sound -- a scene's <sound> -- decoded whole to 48 kHz 16-bit stereo samples in memory, as
 // the library keeps it (animelogon/wallpaper.h CanonicalWav). Unreadable: the file holds no sound that
 // decodes. TooLong: it lasts longer than `maxSeconds`. Call with COM initialised.

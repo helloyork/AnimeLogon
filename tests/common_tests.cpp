@@ -1,8 +1,11 @@
 #include "check.h"
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
@@ -12,6 +15,7 @@
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
+#include "transcode.h"
 
 using namespace animelogon;
 
@@ -50,10 +54,12 @@ TEST(SettingsRoundTrip) {
     s.audio.music.enabled = false;
     s.audio.music.volume = 30;
     s.audio.musicYields = false;
+    s.componentInput = false;
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
     CHECK(t.monitorMode == MonitorMode::PerMonitor);
+    CHECK(!t.componentInput && Settings{}.componentInput);
     CHECK(t.theme == s.theme);
     CHECK(t.screens.size() == 1 && t.screens.at(L"00000000000000aa") == L"fedcba9876543210");
     CHECK(t.audio.enabled && t.audio.device == s.audio.device && t.audio.volume == 55);
@@ -272,6 +278,15 @@ TEST(StringsFallBackToSimplifiedChineseAndFillTheirPlaces) {
 }
 
 int main(int argc, char **argv) {
+    // The transcoder's child process, which the tests start from this program (transcode.h).
+    if (argc >= 2 && !std::strcmp(argv[1], "--transcode")) {
+        int n = 0;
+        wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &n);
+        std::vector<std::wstring> args;
+        for (int i = 2; wide && i < n; ++i) args.push_back(wide[i]);
+        if (wide) LocalFree(wide);
+        return transcode::RunChild(args);
+    }
     // --dump-background <file>: writes the PNG, for looking at it.
     if (argc == 3 && !std::strcmp(argv[1], "--dump-background")) {
         const std::vector<uint8_t> png = background::Render();
