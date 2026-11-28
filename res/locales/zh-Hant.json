@@ -313,7 +313,7 @@
   "inspector.music.crossfade.detail": "音訊播放到結尾、回到開頭時，在此時長內讓結尾淡出、開頭淡入。為 0 時直接回到開頭，適用於本身可以無縫循環的音樂。",
   "inspector.music.choose": "選擇音訊檔案…",
   "inspector.music.empty": "未設定背景音樂。選擇音訊檔案後，將在鎖定畫面循環播放。",
-  "inspector.music.length": "時長 {n} 秒",
+  "inspector.music.length": "時長 {time}",
   "inspector.music.reset": "還原主題預設背景音樂",
   "inspector.label": "調整",
   "inspector.layout": "版面配置",

@@ -32,6 +32,8 @@
   line-height: 20px;
 }
 .select.sm .fui-Dropdown__button { padding-left: 8px; font-size: 13px; }
+/* The chosen entry stays on one line and is cut with an ellipsis when the field is too narrow. */
+.select .fui-Dropdown__button > .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .select .fui-Combobox__input { height: 100%; padding: 0 0 0 10px; font-size: 14px; }
 .select.sm .fui-Combobox__input { padding-left: 8px; font-size: 13px; }
 .select .fui-Dropdown__expandIcon,
@@ -53,6 +55,7 @@
   border-radius: var(--r-xs);
   font-size: 14px;
   line-height: 20px;
+  overflow-wrap: anywhere;  /* a long name without spaces wraps inside the list rather than past it */
 }
 
 /* --- menus --- */

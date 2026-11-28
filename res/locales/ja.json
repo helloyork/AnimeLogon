@@ -313,7 +313,7 @@
   "inspector.music.crossfade.detail": "音声が最後まで再生されて先頭に戻るとき、この時間をかけて終わりをフェードアウトし、先頭をフェードインします。0 にするとそのまま先頭に戻ります。ループ用に作られた音楽に適しています。",
   "inspector.music.choose": "オーディオ ファイルを選択…",
   "inspector.music.empty": "BGM が設定されていません。選択したオーディオ ファイルは、ロック画面でループ再生されます。",
-  "inspector.music.length": "長さ: {n} 秒",
+  "inspector.music.length": "長さ: {time}",
   "inspector.music.reset": "テーマの既定の BGM に戻す",
   "inspector.label": "調整",
   "inspector.layout": "レイアウト",

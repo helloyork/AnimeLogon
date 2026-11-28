@@ -252,10 +252,14 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
   className?: string;
 }) {
   const selected = options.find(o => o.value === value);
+  const shown = selected?.label ?? value;
+  // The chosen entry in a span of its own, so that one too long for the field (a file's name) is
+  // cut with an ellipsis rather than wrapping out of it; the whole of it shows when pointed at.
   return (
     <Dropdown id={id} aria-label={label} disabled={disabled} className={cx('select', size === 'sm' && 'sm', className)} size={size === 'sm' ? 'small' : 'medium'}
       expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
-      value={selected?.label ?? value} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
+      button={{ children: <span className="value">{shown}</span>, title: shown }}
+      value={shown} selectedOptions={[value]} onOptionSelect={(_, d) => d.optionValue != null && d.optionValue !== value && onChange(d.optionValue)}>
       {options.map(o => <Option key={o.value} value={o.value} text={o.label}>{o.label}</Option>)}
     </Dropdown>
   );

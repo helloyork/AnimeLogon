@@ -313,7 +313,7 @@
   "inspector.music.crossfade.detail": "When the audio gets back to its start, its end fades out over this long while its start fades in. 0 jumps straight back, which suits music made to loop.",
   "inspector.music.choose": "Choose audio file…",
   "inspector.music.empty": "No background music is set. A chosen audio file loops on the lock screen.",
-  "inspector.music.length": "Length: {n} s",
+  "inspector.music.length": "Length: {time}",
   "inspector.music.reset": "Use the theme's own background music",
   "inspector.label": "Adjustments",
   "inspector.layout": "Layout",
