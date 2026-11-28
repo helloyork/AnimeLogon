@@ -66,6 +66,7 @@ struct State {
     std::vector<std::wstring> themes;
     std::wstring current;
     std::wstring chosen;
+    uint64_t choice = 0;  // settings.ini theme_chosen when `chosen` was noted
     uint64_t since = 0;
     uint64_t screen = 0;
     std::vector<std::wstring> bag;

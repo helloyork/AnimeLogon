@@ -304,6 +304,8 @@ bool Library::Apply(const std::wstring &id, const std::wstring &monitor) {
     Used(id);
     if (all) {
         set_.theme = id;
+        // Counted, so that the theme the rotation has moved on from can be chosen again.
+        ++set_.themeChosen;
         if (monitor == L"all") set_.screens.clear();
         // Chosen by hand: the rotation shows it until its next move and goes on from there, or stops
         // when none of its lists holds it. Stopped, a theme a list holds starts it again from that
