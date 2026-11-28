@@ -23,12 +23,15 @@ constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxEffectsPerNode = 8, kMaxEf
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 32;
 constexpr size_t kMaxMotionsPerNode = 16, kMaxKeys = 64, kMaxTextBytes = 256 * 1024;
+constexpr size_t kMaxSounds = 4, kMaxGreetings = 8;
+// A sound is short: a greeting, a chime.
+constexpr double kMaxSoundSeconds = 30;
 
 // How asset files are named: as an author writes them in a package, or by the canonical names a
 // scene has once it is in the library (derived from the asset ids).
 enum class Mode { Package, Stored };
 
-enum class AssetKind { Image, Mask, Frames, Video, Lottie, LayerShader, EffectShader };
+enum class AssetKind { Image, Mask, Frames, Video, Lottie, LayerShader, EffectShader, Sound };
 struct Asset {
     std::wstring id;
     AssetKind kind = AssetKind::Image;
@@ -90,6 +93,17 @@ struct Setting {
     std::wstring when;     // shown in the settings only while this holds ("$id", "$id=value", "!$id")
 };
 
+// <greeting>: a sound played once the person reaches their desktop -- after signing in or unlocking
+// -- from a logon screen that showed the scene. Of several, the first whose `when` holds plays.
+// Nothing on the logon screen itself plays it.
+struct Greeting {
+    std::wstring sound;   // a <sound> asset's id, or $setting
+    std::wstring volume;  // 0..1, or $setting; empty for 1
+    std::wstring delay;   // seconds after the desktop is up, 0..10, or $setting; empty for 0
+    std::wstring when;    // on settings and on what a desktop knows: the clock, the date, the battery
+    int line = 0;
+};
+
 struct Document {
     Mode mode = Mode::Package;
     std::wstring name, author;
@@ -99,6 +113,7 @@ struct Document {
     std::vector<Asset> assets;
     std::vector<Motion> camera;
     std::vector<Node> nodes;
+    std::vector<Greeting> greetings;
     xml::Element xml;
     const Asset *FindAsset(std::wstring_view id) const;
     const Setting *FindSetting(std::wstring_view id) const;
@@ -181,6 +196,16 @@ Frame Evaluate(const Document &document, const Values &values, const Inputs &inp
 // time from gapMin to gapMax (picked from `seed`), worked out directly for any t.
 double Local(double t, double length, Repeat repeat, double delay, double gapMin, double gapMax, uint32_t seed);
 
+// The greeting to play: the first whose `when` holds with these values and inputs (only the clock,
+// the date, the battery and the power source are read), its settings resolved. False when none holds.
+struct ChosenGreeting {
+    std::wstring sound;  // the <sound> asset's id
+    double volume = 1;   // 0..1
+    double delay = 0;    // seconds
+    int line = 0;        // of its <greeting>, for the log
+};
+bool PickGreeting(const Document &document, const Values &values, const Inputs &inputs, ChosenGreeting *out);
+
 // Whether any part of the scene changes with time or inputs; a scene that does not can be drawn once.
 bool Moves(const Document &document);
 // Whether an effect changes from frame to frame by itself: a built-in one that animates (bend, grain
@@ -220,6 +245,10 @@ constexpr size_t kMaxFiles = 4096;
 constexpr size_t kMaxBundleBytes = 640ull * 1024 * 1024;
 constexpr size_t kMaxTextureBytes = 512ull * 1024 * 1024;  // every texture together, in video memory
 constexpr size_t kMaxShaderBytes = 64 * 1024, kMaxCompiledBytes = 1024 * 1024, kMaxLottieBytes = 16 * 1024 * 1024;
+// A sound as a package carries it (WAV, MP3, M4A or FLAC), and as the library keeps it: 48 kHz 16-bit
+// stereo PCM in a WAV file (animelogon/wallpaper.h IsCanonicalWav), at most kMaxSoundSeconds long.
+constexpr size_t kMaxSoundBytes = 32 * 1024 * 1024;
+constexpr size_t kMaxStoredSoundBytes = 44 + (size_t)kMaxSoundSeconds * 48000 * 4;
 struct File {
     std::wstring name;
     std::vector<uint8_t> bytes;
@@ -245,8 +274,12 @@ std::wstring ChosenName(const std::wstring &settingId);
 std::wstring CompiledName(const Asset &asset);
 // Every file a stored scene keeps in the library besides scene.xml and still.bmp, in a stable
 // order: textures (a video's first frame is one), Lottie files, shader sources with their compiled
-// forms, and video.mp4.
+// forms, video.mp4 and sounds. scene.exe is handed none of the sounds.
 std::vector<std::wstring> LibraryFiles(const Document &stored);
+// Where a sound is kept in the library: sounds/<id>.wav. Only the signed-in person's own session plays
+// it; the renderer never reads it.
+std::wstring SoundName(const Asset &sound);
+bool IsSoundFile(std::wstring_view libraryName);
 // A video's first frame, kept as a texture so the renderer knows its shape before frames arrive.
 std::wstring PosterName(const Asset &video);
 

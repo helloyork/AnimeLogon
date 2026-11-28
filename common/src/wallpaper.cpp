@@ -258,6 +258,28 @@ bool IsCanonicalWav(const uint8_t *h, size_t headerBytes, uint64_t fileBytes) {
            u16(34) == 16 && !memcmp(h + 36, "data", 4) && u32(40) == data && data % 4 == 0;
 }
 
+std::vector<uint8_t> CanonicalWav(const uint8_t *pcm, size_t bytes) {
+    if (!pcm || !bytes || bytes % 4 || bytes > 0xFFFFFFFFull - kWavHeaderBytes) return {};
+    std::vector<uint8_t> out(kWavHeaderBytes + bytes);
+    uint8_t *h = out.data();
+    const auto put16 = [&](size_t at, uint32_t v) { h[at] = (uint8_t)v; h[at + 1] = (uint8_t)(v >> 8); };
+    const auto put32 = [&](size_t at, uint32_t v) { put16(at, v & 0xFFFF); put16(at + 2, v >> 16); };
+    memcpy(h, "RIFF", 4);
+    put32(4, (uint32_t)(out.size() - 8));
+    memcpy(h + 8, "WAVEfmt ", 8);
+    put32(16, 16);
+    put16(20, 1);
+    put16(22, 2);
+    put32(24, 48000);
+    put32(28, 48000 * 4);
+    put16(32, 4);
+    put16(34, 16);
+    memcpy(h + 36, "data", 4);
+    put32(40, (uint32_t)bytes);
+    memcpy(h + kWavHeaderBytes, pcm, bytes);
+    return out;
+}
+
 bool LooksLikeMp4(const uint8_t *h, size_t n) {
     if (!h || n < 12) return false;
     const uint32_t size = ((uint32_t)h[0] << 24) | ((uint32_t)h[1] << 16) | ((uint32_t)h[2] << 8) | h[3];

@@ -7,7 +7,8 @@
 //       Every file it names must be there; pictures are measured, shaders compiled to the shader
 //       contract. Then it prints what the scene holds and how much video memory its pictures take
 //       once compressed, warns about what makes a scene slow or blurry, and refuses what the
-//       importer refuses (over 512 MB of textures). A Lottie file is only checked when imported.
+//       importer refuses (over 512 MB of textures). Sounds are decoded as the importer decodes them.
+//       A Lottie file is only checked when imported.
 //   scene_check --pack <folder> <out.alscene>
 //       Checks the folder as above and writes it as an .alscene (a zip of stored entries).
 //   scene_check --write-reference <file>
@@ -17,6 +18,7 @@
 //
 // Exit codes: 0 all good (warnings allowed), 1 something was refused or differs, 2 usage.
 #include <windows.h>
+#include <objbase.h>
 
 #include <fcntl.h>
 #include <io.h>
@@ -37,6 +39,7 @@
 #include "animelogon/texture.h"
 #include "animelogon/xml.h"
 #include "contract.h"
+#include "transcode.h"
 
 using namespace animelogon;
 namespace fs = std::filesystem;
@@ -75,6 +78,11 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"node.depth", L"How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top "
                     L"level take part; a group's children move with the group. A full-screen overlay should say `0`."},
     {L"node.mask", L"A mask over the node's box: it shows where the mask is white and is hidden where it is black."},
+    {L"greeting.sound", L"The sound played: an asset, or a `<choice>` setting whose options are sound asset ids, so the user "
+                        L"picks the line."},
+    {L"greeting.volume", L"How loud it plays, multiplied with the user's volumes (AnimeLogon's own and the greeting's in the "
+                         L"app, then Windows')."},
+    {L"greeting.delay", L"Seconds to wait once the desktop is up, so that it comes after the desktop has settled."},
     {L"layer.source", L"What the layer shows. A frame sequence plays; a video plays stretched to the box; a Lottie animation "
                       L"is drawn at the size it covers; a layer shader draws the box."},
     {L"layer.fps", L"Frames a second of a frame sequence."},
@@ -315,6 +323,28 @@ void Count(const sg::Node &n, Tally *t) {
 
 std::wstring Megabytes(uint64_t bytes) { return Format(L"%.1f MB", bytes / 1048576.0); }
 
+// Decodes a sound as the importer does, from a copy in the temporary folder: its length in seconds,
+// or a problem.
+bool SoundLength(const std::wstring &name, const std::vector<uint8_t> &bytes, double *seconds, std::wstring *problem) {
+    wchar_t dir[MAX_PATH + 1];
+    const DWORD n = GetTempPathW(MAX_PATH + 1, dir);
+    const std::wstring ext = name.substr(name.find_last_of(L'.'));
+    const fs::path copy = fs::path(std::wstring(dir, n)) / (L"scene_check-" + std::to_wstring(GetCurrentProcessId()) + ext);
+    {
+        std::ofstream out(copy, std::ios::binary | std::ios::trunc);
+        out.write((const char *)bytes.data(), (std::streamsize)bytes.size());
+        if (!out) { *problem = name + L" could not be copied to be decoded"; return false; }
+    }
+    std::vector<uint8_t> pcm;
+    const transcode::SoundResult r = transcode::DecodeSound(copy.wstring(), sg::kMaxSoundSeconds, &pcm);
+    std::error_code ec;
+    fs::remove(copy, ec);
+    if (r == transcode::SoundResult::TooLong) *problem = name + Format(L" is longer than %g seconds", sg::kMaxSoundSeconds);
+    else if (r != transcode::SoundResult::Ok) *problem = name + L" holds no sound Windows can decode";
+    *seconds = pcm.size() / (48000.0 * 4);
+    return r == transcode::SoundResult::Ok;
+}
+
 // Checks one scene; `problems` refuse it, `warnings` do not.
 void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vector<std::wstring> *warnings, std::vector<std::wstring> *summary) {
     const auto xmlFile = c.files.find(L"scene.xml");
@@ -330,6 +360,7 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     uint64_t textures = 0;
     std::vector<std::pair<uint64_t, std::wstring>> largest;
     int shaders = 0, lotties = 0;
+    std::vector<std::wstring> sounds;
     for (const sg::Asset &a : d.assets) {
         const std::wstring line = Format(L"line %d: ", a.line);
         for (const std::wstring &f : a.files) {
@@ -370,6 +401,13 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                 if (bytes.size() > sg::kMaxLottieBytes) problems->push_back(line + f + L" is larger than 16 MB");
                 break;
             case sg::AssetKind::Video: break;
+            case sg::AssetKind::Sound: {
+                double seconds = 0;
+                if (bytes.size() > sg::kMaxSoundBytes) problems->push_back(line + f + L" is larger than 32 MB");
+                else if (!SoundLength(f, bytes, &seconds, &why)) problems->push_back(line + why);
+                else sounds.push_back(Format(L"%s (%.1f s)", a.id.c_str(), seconds));
+                break;
+            }
             }
         }
     }
@@ -413,6 +451,24 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                                   largest.size(), Megabytes(textures).c_str()) + big);
     if (shaders) summary->push_back(Format(shaders == 1 ? L"%d shader compiled to the contract" : L"%d shaders compiled to the contract", shaders));
     if (lotties) summary->push_back(Format(lotties == 1 ? L"%d Lottie animation, checked when imported" : L"%d Lottie animations, checked when imported", lotties));
+    if (!sounds.empty()) {
+        std::wstring list;
+        for (const auto &s : sounds) list += (list.empty() ? L"" : L", ") + s;
+        summary->push_back(Format(sounds.size() == 1 ? L"%zu sound: %s" : L"%zu sounds: %s", sounds.size(), list.c_str()));
+    }
+    if (!d.greetings.empty())
+        summary->push_back(Format(d.greetings.size() == 1 ? L"%zu greeting, played at the desktop" : L"%zu greetings, the first that holds played at the desktop",
+                                  d.greetings.size()));
+    for (const sg::Asset &a : d.assets) {
+        if (a.kind != sg::AssetKind::Sound) continue;
+        bool used = false;
+        for (const sg::Greeting &g : d.greetings) {
+            if (g.sound == a.id) used = true;
+            if (const sg::Setting *s = g.sound.size() > 1 && g.sound[0] == L'$' ? d.FindSetting(g.sound.substr(1)) : nullptr)
+                for (const auto &o : s->base.options) used = used || o.value == a.id;
+        }
+        if (!used) warnings->push_back(Format(L"line %d: no greeting plays the sound %s", a.line, a.id.c_str()));
+    }
 }
 
 int Check(const std::vector<fs::path> &paths);
@@ -465,7 +521,7 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
          L"     common/src/scenegraph.cpp, build and run\n"
          L"     scene_check --write-reference skills/animelogon-scenes/reference/attributes.md -->\n\n";
     s += L"# Scene attributes\n\n";
-    s += L"Every attribute of the nodes, particles and built-in effects of a scene, with the values AnimeLogon accepts. "
+    s += L"Every attribute of the nodes, particles, built-in effects and greetings of a scene, with the values AnimeLogon accepts. "
          L"The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the "
          L"value of one of the scene's settings.\n\n";
     s += L"- **Default**: the value when the attribute is not written.\n";
@@ -529,6 +585,8 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Videos | %zu |\n", sg::kMaxVideos);
     s += Format(L"| Lottie animations | %zu, %zu MB each |\n", sg::kMaxLotties, sg::kMaxLottieBytes >> 20);
     s += Format(L"| Shaders | %zu, %zu KB of source each |\n", sg::kMaxShaders, sg::kMaxShaderBytes >> 10);
+    s += Format(L"| Sounds | %zu, %g seconds and %zu MB each |\n", sg::kMaxSounds, sg::kMaxSoundSeconds, sg::kMaxSoundBytes >> 20);
+    s += Format(L"| Greetings | %zu |\n", sg::kMaxGreetings);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
     s += Format(L"| Motions on one node | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);
@@ -578,6 +636,8 @@ int CheckReference(const fs::path &file) {
 
 int wmain(int argc, wchar_t **argv) {
     _setmode(_fileno(stdout), _O_U8TEXT);
+    // Media Foundation, which decodes sounds, wants COM.
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (argc == 3 && std::wstring(argv[1]) == L"--write-reference") return WriteReference(argv[2]);
     if (argc == 3 && std::wstring(argv[1]) == L"--check-reference") return CheckReference(argv[2]);
     if (argc == 4 && std::wstring(argv[1]) == L"--pack") return Pack(argv[2], argv[3]);

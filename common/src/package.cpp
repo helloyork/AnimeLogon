@@ -151,6 +151,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
         if (extension == "hlsl") return scenegraph::kMaxShaderBytes;
         if (extension == "json") return scenegraph::kMaxLottieBytes;
         if (extension == "tex") return scenegraph::kMaxTextureBytes;
+        if (extension == "wav" || extension == "mp3" || extension == "m4a" || extension == "flac") return scenegraph::kMaxSoundBytes;
         return extension == "mp4" || extension == "mov" || extension == "mkv" || extension == "webm" ? kMaxArchiveBytes : kMaxPictureBytes;
     }
     return 0;
@@ -447,11 +448,11 @@ bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why)
 }  // namespace
 
 // What a scene package may carry besides scene.xml: pictures (or textures exported from the
-// library), Lottie files, shader sources and one video.
+// library), Lottie files, shader sources, one video and sounds.
 bool IsSceneFile(std::string_view extension) {
     std::string e(extension);
     for (char &c : e) c = (char)tolower((unsigned char)c);
-    for (const char *ok : {"png", "jpg", "jpeg", "tex", "json", "hlsl", "mp4", "mov", "mkv", "webm"})
+    for (const char *ok : {"png", "jpg", "jpeg", "tex", "json", "hlsl", "mp4", "mov", "mkv", "webm", "wav", "mp3", "m4a", "flac"})
         if (e == ok) return true;
     return false;
 }

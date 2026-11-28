@@ -33,9 +33,14 @@ add_test(NAME component_reference COMMAND component_check --check-reference ${co
 
 # Scenes checked by AnimeLogon's own reader and shader contract, and the scene attribute reference
 # written (skills/animelogon-scenes).
-add_executable(scene_check scene_check.cpp ${PROJECT_SOURCE_DIR}/scene/src/contract.cpp)
-target_include_directories(scene_check PRIVATE ${PROJECT_SOURCE_DIR}/scene/src)
-target_link_libraries(scene_check PRIVATE animelogon_common d3dcompiler)
+# Sounds are decoded by the importer's own transcoder.
+add_executable(scene_check scene_check.cpp ${PROJECT_SOURCE_DIR}/scene/src/contract.cpp ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)
+target_include_directories(scene_check PRIVATE ${PROJECT_SOURCE_DIR}/scene/src ${PROJECT_SOURCE_DIR}/config/src)
+target_link_libraries(scene_check PRIVATE animelogon_common d3dcompiler mfplat mfreadwrite mfuuid ole32 delayimp)
+target_sources(scene_check PRIVATE ${tool_locales})
+# Loaded only when a scene has a sound, so the tool still starts where Media Foundation is missing
+# (Windows N, some CI machines); the decoder checks for it first.
+target_link_options(scene_check PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
 # The scene skill's examples are what AnimeLogon accepts, and its attribute reference is the one the
 # reader gives.
 set(scene_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-scenes)

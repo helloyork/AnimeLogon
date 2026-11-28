@@ -31,6 +31,7 @@
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
+#include "animelogon/shown.h"
 #include "animelogon/secure.h"
 #include "animelogon/audiocapture.h"
 #include "animelogon/settings.h"
@@ -358,6 +359,19 @@ void TurnRotation() {
     const DWORD e = animelogon::rotation::Save(state);
     if (e != ERROR_SUCCESS) ALOG(L"rotation: rotation.ini could not be written (%lu)", e);
     else if (moved) ALOG(L"rotation: the logon screen now shows theme %s", animelogon::rotation::Shown(settings, state).c_str());
+}
+
+// Notes in shown.ini which theme this logon screen shows, for the greeting the signed-in person's
+// agent plays once they reach their desktop: the theme seen here, whatever the rotation does after.
+void NoteShown(const plan::Plan &plan) {
+    animelogon::shown::Shown s;
+    s.session = g_overlay.session;
+    s.at = animelogon::rotation::Now();
+    for (const plan::Display &d : plan.displays)
+        if (d.primary || s.theme.empty()) s.theme = d.themeId;
+    if (s.theme.empty()) return;
+    const DWORD e = animelogon::shown::Save(s);
+    if (e != ERROR_SUCCESS) ALOG(L"overlay: shown.ini could not be written (%lu)", e);
 }
 
 // What settings.ini and rotation.ini look like together: the theme shown changes with either.
@@ -695,6 +709,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
         return LiveEnd::Leave;
     }
     g_overlay.inputWindow = presenter.primary();
+    if (!opt.windowed) NoteShown(plan);
 
     // What each window shows now: its wallpaper when that is ready, else the still if the
     // screen was covered with it, else black. `ready` turns false while a video has no frame yet

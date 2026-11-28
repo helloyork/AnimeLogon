@@ -957,6 +957,36 @@ TEST(CommitSceneRechecksEveryAssetAndWritesXmlAfresh) {
     CHECK(store::CommitPackage(target,dir) == commit::kFailed);
     secure::RemoveTree(root);
 }
+// A scene's sounds go into the library as the importer staged them, as canonical WAV files under
+// sounds\; anything else there, or a WAV of another shape, is refused.
+TEST(CommitSceneTakesItsSounds) {
+    const auto root = ScratchDir(), dir = ImportDir(root);
+    const auto wallpaper = dir + L"\\wallpaper";
+    CHECK(paths::CreateDirectories(wallpaper+L"\\sounds"));
+    CHECK(WriteAll(wallpaper+L"\\scene.xml",std::string("<scene format=\"2\" name=\"hi\"><assets><sound id=\"hello\" file=\"sounds/hello.wav\"/>"
+                                                         "</assets><greeting sound=\"hello\" volume=\"0.5\"/><fill/></scene>")));
+    std::vector<uint8_t> samples(48000 * 4, 0);
+    const std::vector<uint8_t> wav = CanonicalWav(samples.data(), samples.size());
+    CHECK(WriteAll(wallpaper+L"\\sounds\\hello.wav",wav));
+    const std::vector<uint8_t> pixels(2*2*4,255);
+    CHECK(WriteAll(wallpaper+L"\\still.bmp",bitmap::Build(2,2,pixels.data(),pixels.size())));
+    WallpaperInfo info; info.kind = WallpaperKind::Scene; info.name = L"hi"; info.width = info.height = 2;
+    CHECK(WriteAll(wallpaper+L"\\wallpaper.ini",ToUtf8(SerializeWallpaperInfo(info))));
+    theme::Theme t; t.name = L"hi"; t.wallpaper = L"wallpaper.alscene";
+    CHECK(WriteAll(dir+L"\\theme.xml",theme::Normalize(t)));
+    scratch::PlainTarget target(root+L"\\store"); store::PackageResult r;
+    CHECK(store::CommitPackage(target,dir,&r) == commit::kOk);
+    CHECK(ReadAll(store::In(target,WallpaperDir(r.wallpaperId))+L"\\sounds\\hello.wav") == wav);
+    // A sound of another rate, or a file the scene does not name, is not taken.
+    std::vector<uint8_t> other = wav; other[24] = 0x44; other[25] = 0xAC; other[26] = 0; other[27] = 0;  // 44100 Hz
+    CHECK(WriteAll(wallpaper+L"\\sounds\\hello.wav",other));
+    CHECK(store::CommitPackage(target,dir) == commit::kFailed);
+    CHECK(WriteAll(wallpaper+L"\\sounds\\hello.wav",wav));
+    CHECK(WriteAll(wallpaper+L"\\sounds\\extra.wav",wav));
+    CHECK(store::CommitPackage(target,dir) == commit::kFailed);
+    secure::RemoveTree(root);
+}
+
 // A settings window started with --sandbox keeps to a copy of the data: its paths are the
 // sandbox's, its files count as trusted, its store commands run there without elevation, and
 // switching AnimeLogon on or off is refused rather than done to the machine.
