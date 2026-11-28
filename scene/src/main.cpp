@@ -100,7 +100,7 @@ int wmain(int argc, wchar_t **argv) {
         return fail(L"cannot open scene shared textures");
     if (command->importing) {
         Files library;
-        if (!Import(device.Get(), files, &library, &why)) return fail(why);
+        if (!Import(device.Get(), files, &library, &why, (int)command->width, (int)command->height)) return fail(why);
         files = std::move(library);
         const auto packed = scenegraph::Pack(files);
         if (packed.empty() || packed.size() > command->outputBytes-sizeof(ipc::Status)) return fail(L"imported scene is too large");

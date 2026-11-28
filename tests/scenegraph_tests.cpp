@@ -332,3 +332,70 @@ TEST(SceneGraphKnowsTheFirstFormatAndTheLibraryFiles) {
                                           L"shaders/rays.hlsl", L"shaders/rays.dxbc"};
     CHECK(sg::LibraryFiles(d) == files);
 }
+
+// How large each picture can appear on a 4K screen, where a unit of a 1920 x 1080 stage is two
+// pixels: from the boxes above it and the highest each can be scaled, or 0 where that has no bound.
+TEST(SceneGraphReckonsHowLargeEachPictureCanAppear) {
+    const std::map<std::wstring, sg::Size> sizes{{L"a.png", {4000, 2160}}, {L"b.png", {1000, 500}}, {L"c.png", {500, 250}},
+                                                 {L"f0.png", {100, 100}}, {L"f1.png", {200, 200}}};
+    auto most = [&](const std::string &body, const std::wstring &file, std::vector<sg::Size> screens = {{3840, 2160}}) {
+        sg::Document d; std::wstring why;
+        const std::string assets = "<assets><image id=\"a\" file=\"a.png\"/><image id=\"b\" file=\"b.png\"/><image id=\"c\" file=\"c.png\"/>"
+                                   "<frames id=\"f\"><frame file=\"f0.png\"/><frame file=\"f1.png\"/></frames></assets>";
+        const size_t settings = body.find("</settings>");
+        const std::string text = settings == std::string::npos ? assets + body : body.substr(0, settings + 11) + assets + body.substr(settings + 11);
+        if (!sg::Parse(Scene(text), sg::Mode::Package, &d, &why)) { std::fwprintf(stderr, L"    %s\n", why.c_str()); return -1.0; }
+        const auto all = sg::MostScreenPixels(d, [&](const std::wstring &f) {
+            const auto it = sizes.find(f);
+            return it == sizes.end() ? sg::Size{} : it->second;
+        }, screens);
+        const auto it = all.find(file);
+        return it == all.end() ? -1.0 : it->second;
+    };
+    auto about = [](double a, double b) {
+        const bool ok = std::abs(a - b) < 1e-6;
+        if (!ok) std::printf("    got %g want %g\n", a, b);
+        return ok;
+    };
+    // At its own size a picture's pixel is a unit; at 540 points high the 2160-pixel picture is a quarter.
+    CHECK(about(most("<layer source=\"b\"/>", L"b.png"), 2));
+    CHECK(about(most("<layer source=\"a\" height=\"540\"/>", L"a.png"), .5));
+    CHECK(about(most("<layer source=\"a\" height=\"540\"/>", L"b.png"), 0));  // shown by no node
+    // A larger screen, scale, breathing and the camera's zoom reach it as far as they can go.
+    CHECK(about(most("<layer source=\"a\" height=\"540\"/>", L"a.png", {{3840, 2160}, {7680, 2160}}), 1));
+    CHECK(about(most("<layer source=\"a\" height=\"540\" scale=\"1.5\" scale-x=\"2\"/>", L"a.png"), 1.5));
+    CHECK(about(most("<layer source=\"a\" height=\"540\"><wave property=\"scale\" amplitude=\"0.02\" period=\"4\"/></layer>", L"a.png"), .51));
+    CHECK(about(most("<camera><drive property=\"scale\" by=\"wake\" from=\"1\" to=\"1.08\"/></camera>"
+                    "<layer source=\"a\" height=\"540\" depth=\"0.4\"/>", L"a.png"), .5 * 1.032));
+    CHECK(about(most("<camera><drive property=\"scale\" by=\"wake\" from=\"1\" to=\"1.08\"/></camera>"
+                    "<layer source=\"a\" height=\"540\" space=\"screen\"/>", L"a.png"), .5));
+    // A bezier key may overshoot: between 1 and 2 with control points at 1.5 it reaches 2.5.
+    CHECK(about(most("<layer source=\"b\"><keys property=\"scale\" duration=\"2\"><key at=\"0\" value=\"1\" ease=\"bezier\" "
+                    "bezier=\"0.3 1.5 0.7 1.5\"/><key at=\"2\" value=\"2\"/></keys></layer>", L"b.png"), 5));
+    // A scale a setting chooses reaches the setting's highest.
+    CHECK(about(most("<settings><number id=\"k\" label=\"K\" min=\"0.5\" max=\"3\" step=\"0.1\" default=\"1\"/></settings>"
+                    "<layer source=\"b\" scale=\"$k\"/>", L"b.png"), 6));
+    // A group with a size scales its content into it; a frame sequence's box is its first frame's.
+    CHECK(about(most("<group height=\"540\"><layer source=\"a\"/><layer source=\"b\" x=\"100\"/></group>", L"a.png"), .5));
+    CHECK(about(most("<group><layer source=\"f\" width=\"50\"/></group>", L"f0.png"), 1));
+    CHECK(about(most("<group><layer source=\"f\" width=\"50\"/></group>", L"f1.png"), .5));
+    // A picture the user can replace keeps its default's box, so its group still has a fixed size.
+    CHECK(about(most("<settings><image id=\"look\" label=\"L\" default=\"a\"/></settings>"
+                    "<group height=\"540\"><layer source=\"$look\"/><layer source=\"b\"/></group>", L"b.png"), .5));
+    // A choice of pictures: each by its own box.
+    CHECK(about(most("<settings><choice id=\"pick\" label=\"P\" default=\"b\"><option value=\"b\" label=\"B\"/><option value=\"c\" label=\"C\"/>"
+                    "</choice></settings><layer source=\"$pick\" width=\"250\"/>", L"c.png"), 1));
+    CHECK(about(most("<settings><choice id=\"pick\" label=\"P\" default=\"b\"><option value=\"b\" label=\"B\"/><option value=\"c\" label=\"C\"/>"
+                    "</choice></settings><layer source=\"$pick\" width=\"250\"/>", L"b.png"), .5));
+    // What has no bound: particles, a size that moves or follows a setting, a sized group whose
+    // content can change, a condition on the space, and a picture whose size is not known.
+    CHECK(about(most("<particles source=\"b\"/>", L"b.png"), 0));
+    CHECK(about(most("<layer source=\"b\" width=\"300\"><wave property=\"width\" amplitude=\"10\" period=\"3\"/></layer>", L"b.png"), 0));
+    CHECK(about(most("<settings><number id=\"w\" label=\"W\" min=\"10\" max=\"900\" step=\"1\" default=\"300\"/></settings>"
+                    "<layer source=\"b\" width=\"$w\"/>", L"b.png"), 0));
+    CHECK(about(most("<group height=\"540\"><layer source=\"a\"/><layer source=\"b\" when=\"clock.period=night\"/></group>", L"a.png"), 0));
+    CHECK(about(most("<group><layer source=\"a\" height=\"540\"/><layer source=\"b\" when=\"clock.period=night\"/></group>", L"a.png"), .5));
+    sg::Document d; std::wstring why;
+    CHECK(sg::Parse(Scene("<assets><image id=\"x\" file=\"x.png\"/></assets><layer source=\"x\"/>"), sg::Mode::Package, &d, &why));
+    CHECK(sg::MostScreenPixels(d, [](const std::wstring &) { return sg::Size{}; }, {{3840, 2160}}).at(L"x.png") == 0);
+}

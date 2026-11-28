@@ -119,9 +119,11 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   Overlays that cover the screen say `depth="0"`.
 - **Give the user settings** for what they will want to change: weather on or off and how much,
   colours, how strongly things move. Group them, and hide dependent ones with `when`.
-- **Keep it fast:** size pictures to the stage, keep textures under 300 MB, prefer a few effects on
-  the parts that need them to effects over everything. `scene_check` reports the video memory and
-  warns about oversized pictures.
+- **Keep it fast:** keep textures under 300 MB and prefer a few effects on the parts that need them
+  to effects over everything. The importer cuts transparent margins and shrinks pictures larger than
+  any screen shows them, but not what particles wear or what sits under a moving size; size those
+  to the stage yourself. `scene_check` reports the video memory, which pictures get smaller, and
+  warns about oversized pictures it cannot shrink.
 - **Shaders:** a layer shader returns straight colour; an effect shader reads premultiplied
   `source` and returns premultiplied colour. Write `main(float2 uv : TEXCOORD0)` only.
 

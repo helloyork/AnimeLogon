@@ -24,7 +24,10 @@ such as `art/sky.png`. `scene_check --pack <folder> <out.alscene>` writes one.
 | Shaders | HLSL source, compiled when imported (see Shaders below). |
 
 When it is imported, AnimeLogon draws the scene once in its sandboxed renderer at the moment `still`
-for the still picture and thumbnail, and measures how fast this PC draws it.
+for the still picture and thumbnail, and measures how fast this PC draws it. It also keeps each
+picture no larger than it is needed, without changing how the scene looks: fully transparent margins
+are cut away, and a picture with more detail than a 4K screen (or this PC's largest, when larger)
+can show of it is made smaller. A picture is still laid out by its own size.
 
 ## `<scene>`
 
@@ -300,7 +303,13 @@ Scenes often show on laptops' integrated graphics, at the lock screen, on batter
 
 - **Pictures** take video memory once compressed: about a byte a pixel (half for a mask, four for
   `exact`), a third more for their smaller copies. Keep the total at 300 MB or less; over 512 MB is
-  refused. A picture far larger than it is drawn costs memory for nothing: size it to the stage.
+  refused, counted after the importer has cut and shrunk them.
+- **The importer shrinks what it can tell the size of.** It works out how large each picture can
+  appear from the boxes of the node and groups above it, the highest their `scale` can go (motions
+  and settings included) and the camera's zoom by depth. It cannot for a picture particles wear, one
+  under a `width` or `height` that moves or follows a setting, or one in a group with a size whose
+  children come and go with `when`: those are kept as they are, so size them yourself. Masks and
+  pictures marked `exact` are never made smaller; `exact` ones are still cut.
 - **What does not move costs little.** A frame where nothing changes is not drawn again, and a node
   whose effects and properties do not change keeps its result. Motions, moving effects, particles,
   video and Lottie make frames.
@@ -313,8 +322,8 @@ Scenes often show on laptops' integrated graphics, at the lock screen, on batter
 ## Checking and previewing
 
 `scene_check <folder|scene.xml|.alscene>` reads the scene as the importer does, naming the line of
-each problem, compiles its shaders, and prints what it holds and the video memory its pictures take,
-with warnings for what makes a scene slow or blurry.
+each problem, compiles its shaders, and prints what it holds, which pictures the importer makes
+smaller and the video memory its pictures take, with warnings for what makes a scene slow or blurry.
 
 `scene_preview <folder|.alscene> <out.png> [--time seconds] [--width N --height N]
 [--frames N --fps N] [--day 0-1] [--wake 0-1] [--month 1-12] [id=value ...]` imports the scene

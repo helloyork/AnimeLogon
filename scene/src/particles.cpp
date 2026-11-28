@@ -16,7 +16,7 @@ const wchar_t *const kEmits[] = {L"top", L"bottom", L"left", L"right", L"point",
 
 struct Constants {
     float toTarget0[4]{}, toTarget1[4]{}, target[4]{}, timing[4]{}, motion[4]{}, motion2[4]{}, look[4]{};
-    float color[4]{}, colorEnd[4]{}, extra[4]{}, art[4]{}, maskRect[4]{}, frameNow[4]{};
+    float color[4]{}, colorEnd[4]{}, extra[4]{}, art[4]{}, artCrop[4]{0, 0, 1, 1}, maskRect[4]{}, frameNow[4]{};
     uint32_t numbers[4]{};
 };
 
@@ -122,6 +122,7 @@ void ParticleDrawer::Draw(const sg::Placed &p, const std::vector<ParticlePicture
     for (size_t i = 0; i < draws; ++i) {
         const ParticlePicture *art = frames.empty() ? nullptr : &frames[i];
         Put(c.art, {art ? art->u : 1.f, art ? art->v : 1.f, art && art->view ? 1.f : 0.f, art && art->premultiplied ? 1.f : 0.f});
+        if (art) Put(c.artCrop, {art->crop[0], art->crop[1], art->crop[2], art->crop[3]});
         c.frameNow[0] = (float)i;
         s.context->UpdateSubresource(s.constants.Get(), 0, nullptr, &c, 0, 0);
         ID3D11ShaderResourceView *views[2]{art ? art->view : nullptr, t.mask};

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -175,6 +176,40 @@ struct Frame {
     std::vector<Placed> nodes;  // only the visible ones, in drawing order
 };
 Frame Evaluate(const Document &document, const Values &values, const Inputs &inputs);
+
+// --- Layout ----------------------------------------------------------------------------------
+// How big a node's box is, in its parent's units: the rules the renderer draws by.
+struct Size {
+    double w = 0, h = 0;
+};
+// A layer's own content size: its picture's (a frame sequence's first frame), its Lottie's or its
+// video's; {0, 0} when it has none, as a shader layer does.
+using OwnSize = std::function<Size(const Placed &)>;
+// The natural size of a node's content: its own, or for a group the extent of its children as
+// written; a fill, particles and a layer with no content of its own take the box they are in.
+Size Natural(const Placed &node, Size parent, const OwnSize &own);
+// A node's box from its width and height (`w`, `h`, 0 when not given) and its natural size: the
+// width and height when both are given, one of them and the natural shape, or the natural size; a
+// node that is `full` covers or fits its parent instead.
+Size BoxOf(const Placed &node, double w, double h, Size parent, const OwnSize &own);
+// A group's natural size: from its origin to the farthest corner of its children as written,
+// before motions, so that the group does not breathe as its children move.
+Size Extent(const Placed &group, Size parent, const OwnSize &own);
+
+// For each picture file of an image or a frame sequence, as the package names it: the most screen
+// pixels one of its own pixels can cover on any of `screens`, at any moment, with any inputs and
+// any values of the user's settings, under every node that can show it. A picture with more detail
+// than that shows none of it, so the importer keeps no more. It is worked out from the highest each
+// node and group above it can be scaled (motions, settings, the camera's zoom by the node's depth)
+// and their boxes, and is 0 for a picture it cannot bound that way: one particles wear, one under
+// a box that changes size with a motion, a setting or a condition, or one no node shows. `size`
+// gives a file's own size: a picture's, a Lottie's, a video's first frame; {0, 0} when unknown.
+std::map<std::wstring, double> MostScreenPixels(const Document &document, const std::function<Size(const std::wstring &file)> &size,
+                                                const std::vector<Size> &screens);
+// The share of a picture's own pixels, across and down, the importer keeps when one of them covers
+// at most `most` screen pixels: a tenth more than that, so rounding never shows, or 1 (all of
+// them) when `most` is 0 or keeping fewer would save little.
+double KeptShare(double most);
 
 // Where a run of `length` seconds is at time t, for keys and frame sequences: starts after `delay`,
 // repeats as `repeat` says, and with gapMax > 0 rests at its start between runs for a pseudo-random

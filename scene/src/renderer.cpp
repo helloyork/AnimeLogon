@@ -62,25 +62,13 @@ Affine Inverse(const Affine &m) {
     return {a, b, c, d, -(a * m.e + c * m.f), -(b * m.e + d * m.f)};
 }
 
-struct Size {
-    double w = 0, h = 0;
-};
+using Size = sg::Size;
 
 bool Fail(std::wstring *why, const std::wstring &s) { if (why) *why = s; return false; }
 std::array<float, 4> At(const std::map<std::wstring, std::array<float, 4>> &values, const wchar_t *key) {
     const auto it = values.find(key);
     return it == values.end() ? std::array<float, 4>{} : it->second;
 }
-double Number(const std::wstring &text) {
-    const auto v = sg::Components(text);
-    return v.empty() ? 0 : v[0];
-}
-template <size_t N> int Index(const wchar_t *const (&words)[N], const std::wstring &word) {
-    for (size_t i = 0; i < N; ++i) if (word == words[i]) return (int)i;
-    return 0;
-}
-const wchar_t *const kAnchorWords[] = {L"top-left", L"top", L"top-right", L"left", L"center", L"right",
-                                       L"bottom-left", L"bottom", L"bottom-right"};
 }  // namespace
 
 struct Renderer::State {
@@ -91,6 +79,9 @@ struct Renderer::State {
         int width = 0, height = 0;
         float u = 1, v = 1;          // the used part, as a fraction of the texture
         double usedW = 0, usedH = 0;  // the picture's own size in points
+        // The part of the picture's box the used part covers (x, y, width, height as fractions of
+        // it): less than all of it for a picture whose transparent margins were cut away.
+        float crop[4]{0, 0, 1, 1};
         bool premultiplied = true;
         bool cover = false;  // a picture the user chose: cropped to cover the box it is drawn in
     };
@@ -193,7 +184,12 @@ struct Renderer::State {
             return Fail(why, L"cannot create a scene texture");
         t.width = top.width; t.height = top.height;
         t.u = (float)s.info.usedWidth / s.info.width; t.v = (float)s.info.usedHeight / s.info.height;
-        t.usedW = s.info.usedWidth; t.usedH = s.info.usedHeight;
+        // A scene lays a picture out by its own size, however much of it the texture keeps.
+        t.usedW = s.info.PictureWidth(); t.usedH = s.info.PictureHeight();
+        if (!s.info.Whole()) {
+            t.crop[0] = (float)((double)s.info.cropX / t.usedW); t.crop[1] = (float)((double)s.info.cropY / t.usedH);
+            t.crop[2] = (float)((double)s.info.cropWidth / t.usedW); t.crop[3] = (float)((double)s.info.cropHeight / t.usedH);
+        }
         t.premultiplied = s.info.premultiplied || s.info.format == texture::Format::Bc4;
         return true;
     }
@@ -272,45 +268,18 @@ struct Renderer::State {
         return true;
     }
 
-    // The natural size of a node's content: its picture's, a Lottie's, or for a group the extent of
-    // its children as written; a fill or a layer shader takes the box it is in.
-    Size Natural(const sg::Placed &p, Size parent) const {
-        if (p.node->kind == sg::NodeKind::Group) return Extent(p, parent);
-        if (p.node->kind != sg::NodeKind::Layer) return parent;
+    // A layer's own content size: its picture's, its frame sequence's first frame's, its Lottie's.
+    Size Own(const sg::Placed &p) const {
         if (const auto it = pictures.find(p.source); it != pictures.end()) return {it->second.usedW, it->second.usedH};
         if (const auto it = sequences.find(p.source); it != sequences.end() && !it->second.empty())
             return {it->second[0].usedW, it->second[0].usedH};
         if (const auto it = lotties.find(p.source); it != lotties.end()) return {it->second->Width(), it->second->Height()};
-        return parent;
+        return {};
     }
-    // A node's box in its parent's units, from its written width and height and its natural size.
-    Size BoxOf(const sg::Placed &p, double w, double h, Size parent) const {
-        const Size n = Natural(p, parent);
-        if (p.full) {
-            if (n.w <= 0 || n.h <= 0 || p.fit == sg::Fit::Stretch) return parent;
-            const double s = p.fit == sg::Fit::Cover ? std::max(parent.w / n.w, parent.h / n.h) : std::min(parent.w / n.w, parent.h / n.h);
-            return {n.w * s, n.h * s};
-        }
-        if (w > 0 && h > 0) return {w, h};
-        if (w > 0) return {w, n.w > 0 ? w * n.h / n.w : w};
-        if (h > 0) return {n.h > 0 ? h * n.w / n.h : h, h};
-        return n;
-    }
-    // A group's natural size: from its origin to the farthest corner of its children as written,
-    // before motions, so that the group does not breathe as its children move.
-    Size Extent(const sg::Placed &group, Size parent) const {
-        Size e;
-        for (const auto &c : group.children) {
-            if (c.full) continue;
-            auto text = [&](const wchar_t *k) { const auto it = c.text.find(k); return it == c.text.end() ? 0.0 : Number(it->second); };
-            const Size box = BoxOf(c, text(L"width"), text(L"height"), parent);
-            const auto at = c.text.find(L"anchor");
-            const int anchor = at == c.text.end() ? 0 : Index(kAnchorWords, at->second);
-            e.w = std::max(e.w, text(L"x") - (anchor % 3) * .5 * box.w + box.w);
-            e.h = std::max(e.h, text(L"y") - (anchor / 3) * .5 * box.h + box.h);
-        }
-        return e.w > 0 && e.h > 0 ? e : parent;
-    }
+    const sg::OwnSize ownSize = [this](const sg::Placed &p) { return Own(p); };
+    // The layout rules (scenegraph.h), which the importer also reckons how large pictures appear by.
+    Size Natural(const sg::Placed &p, Size parent) const { return sg::Natural(p, parent, ownSize); }
+    Size BoxOf(const sg::Placed &p, double w, double h, Size parent) const { return sg::BoxOf(p, w, h, parent, ownSize); }
     // Where a node's box goes in its parent: placed by its anchor (or centred when it fills the
     // parent), then scaled and turned about its pivot.
     Affine Place(const sg::Placed &p, Size box, Size parent, double unit) const {
@@ -490,10 +459,12 @@ struct Renderer::State {
         if (p.node->kind == sg::NodeKind::Particles) {
             // Particles fly out of their box, so they are not culled by it; each is blended on its own.
             std::vector<ParticlePicture> frames;
-            if (const auto it = pictures.find(p.source); it != pictures.end())
-                frames.push_back({it->second.view.Get(), it->second.u, it->second.v, it->second.premultiplied});
+            auto wear = [&](const Texture &t) {
+                frames.push_back({t.view.Get(), t.u, t.v, t.premultiplied, {t.crop[0], t.crop[1], t.crop[2], t.crop[3]}});
+            };
+            if (const auto it = pictures.find(p.source); it != pictures.end()) wear(it->second);
             else if (const auto seq = sequences.find(p.source); seq != sequences.end())
-                for (const auto &t : seq->second) frames.push_back({t.view.Get(), t.u, t.v, t.premultiplied});
+                for (const auto &t : seq->second) wear(t);
             ParticleTarget pt;
             pt.target = target.target.Get(); pt.width = target.width; pt.height = target.height;
             pt.a = m.a; pt.b = m.b; pt.c = m.c; pt.d = m.d; pt.e = m.e; pt.f = m.f;
@@ -550,6 +521,13 @@ struct Renderer::State {
             }
             c.premultiplied = t->premultiplied ? 1.f : 0.f;
             picture = t->view.Get();
+            if (t->crop[0] > 0 || t->crop[1] > 0 || t->crop[2] < 1 || t->crop[3] < 1) {
+                // A picture whose transparent margins were cut away when it was imported: the quad
+                // covers only the part that is left, and a mask still lies over the whole box.
+                Corners(&c, q * Move(t->crop[0], t->crop[1]) * Scale(t->crop[2], t->crop[3]), target);
+                const float map[4]{t->crop[2], t->crop[3], t->crop[0], t->crop[1]};
+                std::copy(map, map + 4, c.maskMap);
+            }
         }
         Quad(target, c, look.blend, picture, mask);
         return true;

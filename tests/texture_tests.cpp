@@ -100,3 +100,49 @@ TEST(PicturesBecomeBc7AndMasksBc4WithEveryMipmap) {
     CHECK(!scene::EncodeTexture(nullptr, pic.data(), 0, h, w * 4, scene::TextureKind::Color, &file, &why));
     CHECK(!scene::EncodeTexture(nullptr, pic.data(), 9000, 4, 9000 * 4, scene::TextureKind::Color, &file, &why));
 }
+
+// A texture that keeps only part of its picture, or a smaller copy, says where its pixels sit in the
+// picture as its author made it; a whole picture keeps the first, shorter header.
+TEST(TextureFilesSayWhereAPartOfThePictureSits) {
+    texture::Info info;
+    info.width = 52; info.height = 20; info.usedWidth = 50; info.usedHeight = 20;
+    info.levels = texture::FullChain(52, 20);
+    CHECK(info.Whole() && texture::HeaderBytes(info) == texture::kHeaderBytes && info.PictureWidth() == 50);
+    info.pictureWidth = 400; info.pictureHeight = 300;
+    info.cropX = 100; info.cropY = 60; info.cropWidth = 200; info.cropHeight = 80;
+    CHECK(!info.Whole() && texture::HeaderBytes(info) == texture::kMaxHeaderBytes);
+    const auto layout = texture::Layout(info);
+    CHECK(layout[0].offset == texture::kMaxHeaderBytes);
+    std::vector<uint8_t> file = texture::Header(info);
+    CHECK(file.size() == texture::kMaxHeaderBytes);
+    file.resize(layout.back().offset + layout.back().bytes);
+    texture::Info read; std::wstring why;
+    CHECK(texture::Read(file.data(), file.size(), &read, nullptr, &why));
+    CHECK(read.PictureWidth() == 400 && read.PictureHeight() == 300 && read.cropX == 100 && read.cropY == 60 && read.cropWidth == 200 &&
+          read.cropHeight == 80 && read.usedWidth == 50 && !read.Whole());
+    // The header alone is enough to check it against the file's length.
+    CHECK(texture::Read(file.data(), file.size(), nullptr, nullptr, &why));
+    std::vector<uint8_t> head(file.begin(), file.begin() + texture::kMaxHeaderBytes);
+    CHECK(texture::Read(head.data(), file.size(), nullptr, nullptr, &why));
+    auto broken = [&](size_t at, uint32_t value) {
+        auto f = file;
+        for (int i = 0; i < 4; ++i) f[at + i] = (uint8_t)(value >> (8 * i));
+        return !texture::Read(f.data(), f.size(), nullptr, nullptr, &why);
+    };
+    CHECK(broken(4, 3));      // an unknown version
+    CHECK(broken(40, 0));     // no picture width
+    CHECK(broken(48, 201));   // the part reaches past the picture's right edge
+    CHECK(broken(60, 19));    // the part has fewer of the picture's pixels than the texture keeps
+    // A whole picture written in the longer header is refused, so each texture has one form.
+    auto whole = info;
+    whole.pictureWidth = 50; whole.pictureHeight = 20; whole.cropX = whole.cropY = 0; whole.cropWidth = 50; whole.cropHeight = 20;
+    std::vector<uint8_t> longer = texture::Header(info);
+    for (int i = 0; i < 6; ++i) {
+        const uint32_t v[6]{50, 20, 0, 0, 50, 20};
+        for (int b = 0; b < 4; ++b) longer[40 + i * 4 + b] = (uint8_t)(v[i] >> (8 * b));
+    }
+    longer.resize(texture::Layout(whole).back().offset + texture::Layout(whole).back().bytes + (texture::kMaxHeaderBytes - texture::kHeaderBytes));
+    CHECK(!texture::Read(longer.data(), longer.size(), nullptr, nullptr, &why));
+    // A version 2 header in a file too short for it.
+    CHECK(!texture::Read(file.data(), texture::kHeaderBytes + 8, nullptr, nullptr, &why));
+}

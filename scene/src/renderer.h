@@ -33,6 +33,7 @@ private:
 
 // Turns a package's files (scene.xml, pictures, Lottie files, shader sources, and poster.bmp for a
 // video's first frame) into the library's: textures, checked Lottie files, shader sources with their
-// compiled forms, and scene.xml naming them.
-bool Import(ID3D11Device *device, const Files &package, Files *library, std::wstring *why);
+// compiled forms, and scene.xml naming them. Pictures keep no more than a 4K screen, or this PC's
+// largest (screenWidth x screenHeight) when it is larger, can show of them.
+bool Import(ID3D11Device *device, const Files &package, Files *library, std::wstring *why, int screenWidth = 0, int screenHeight = 0);
 }  // namespace animelogon::scene

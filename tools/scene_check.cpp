@@ -5,9 +5,10 @@
 //       Checks each path: a scene package (.alscene) or a folder laid out as one (scene.xml and the
 //       files it names). scene.xml is read as the importer reads it, and errors name the line.
 //       Every file it names must be there; pictures are measured, shaders compiled to the shader
-//       contract. Then it prints what the scene holds and how much video memory its pictures take
-//       once compressed, warns about what makes a scene slow or blurry, and refuses what the
-//       importer refuses (over 512 MB of textures). A Lottie file is only checked when imported.
+//       contract. Then it prints what the scene holds, which pictures the importer makes smaller
+//       because no screen shows all their detail, and how much video memory its pictures take once
+//       compressed, warns about what makes a scene slow or blurry, and refuses what the importer
+//       refuses (over 512 MB of textures). A Lottie file is only checked when imported.
 //   scene_check --pack <folder> <out.alscene>
 //       Checks the folder as above and writes it as an .alscene (a zip of stored entries).
 //   scene_check --write-reference <file>
@@ -22,6 +23,7 @@
 #include <io.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -329,7 +331,22 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     std::set<std::wstring> named{L"scene.xml"};
     uint64_t textures = 0;
     std::vector<std::pair<uint64_t, std::wstring>> largest;
+    std::vector<std::wstring> smaller;
     int shaders = 0, lotties = 0;
+    // How large each picture can appear on a 4K screen, as the importer reckons it to keep no more
+    // detail than that. Transparent margins it also cuts away are not counted here.
+    std::map<std::wstring, sg::Size> sizes;
+    for (const auto &[name, bytes] : c.files) {
+        uint32_t w = 0, h = 0;
+        texture::Info info;
+        if (name.size() > 4 && name.substr(name.size() - 4) == L".tex" && texture::Read(bytes.data(), bytes.size(), &info, nullptr, nullptr))
+            sizes[name] = {(double)info.PictureWidth(), (double)info.PictureHeight()};
+        else if (PictureSize(bytes, &w, &h)) sizes[name] = {(double)w, (double)h};
+    }
+    const auto most = sg::MostScreenPixels(d, [&](const std::wstring &f) {
+        const auto it = sizes.find(f);
+        return it == sizes.end() ? sg::Size{} : it->second;
+    }, {{3840, 2160}});
     for (const sg::Asset &a : d.assets) {
         const std::wstring line = Format(L"line %d: ", a.line);
         for (const std::wstring &f : a.files) {
@@ -344,17 +361,29 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                 texture::Info info;
                 if (f.size() > 4 && f.substr(f.size() - 4) == L".tex") {
                     if (!texture::Read(bytes.data(), bytes.size(), &info, nullptr, &why)) { problems->push_back(line + f + L": " + why); continue; }
-                    size = bytes.size() - texture::kHeaderBytes;
-                    w = info.usedWidth; h = info.usedHeight;
+                    size = bytes.size() - texture::HeaderBytes(info);
+                    w = info.PictureWidth(); h = info.PictureHeight();
                 } else if (!PictureSize(bytes, &w, &h)) {
                     problems->push_back(line + f + L" is not a PNG or JPEG picture");
                     continue;
-                } else size = TextureBytes(w, h, a.kind, a.exact);
+                } else {
+                    // A picture marked exact keeps every pixel; a mask lies over its whole box.
+                    const auto reach = most.find(f);
+                    const double share = a.exact || a.kind == sg::AssetKind::Mask || reach == most.end() ? 1 : sg::KeptShare(reach->second);
+                    const uint32_t kw = std::max(1u, (uint32_t)std::ceil(w * share)), kh = std::max(1u, (uint32_t)std::ceil(h * share));
+                    if (share < 1 && kw < std::min(w, 8192u)) {
+                        smaller.push_back(f + Format(L" %u x %u to %u x %u", w, h, kw, kh));
+                        w = kw; h = kh;
+                    } else if (w > 2u * d.width && h > 2u * d.height)
+                        warnings->push_back(line + f + Format(L" is %u x %u, more than twice the stage both ways%s: unless it is scaled "
+                                                              L"up, a smaller picture looks the same and takes less memory", w, h,
+                                                              a.exact ? L", and marked exact it keeps every pixel" :
+                                                              a.kind == sg::AssetKind::Mask ? L", and a mask is kept whole" :
+                                                              L", and the importer cannot tell how large it appears"));
+                    size = TextureBytes(w, h, a.kind, a.exact);
+                }
                 textures += size;
                 largest.push_back({size, f + Format(L" (%u x %u)", w, h)});
-                if (w > 2u * d.width && h > 2u * d.height)
-                    warnings->push_back(line + f + Format(L" is %u x %u, more than twice the stage both ways: unless it is scaled up, a "
-                                                          L"smaller picture looks the same and takes less memory", w, h));
                 break;
             }
             case sg::AssetKind::LayerShader: case sg::AssetKind::EffectShader: {
@@ -407,6 +436,13 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     std::sort(largest.rbegin(), largest.rend());
     std::wstring big;
     for (size_t i = 0; i < largest.size() && i < 3; ++i) big += (i ? L", " : L"; largest: ") + largest[i].second + L" " + Megabytes(largest[i].first);
+    if (!smaller.empty()) {
+        std::wstring list;
+        for (const auto &s : smaller) list += (list.empty() ? L": " : L", ") + s;
+        summary->push_back(Format(smaller.size() == 1 ? L"%zu picture has more detail than a 4K screen shows of it and is made smaller when imported"
+                                                      : L"%zu pictures have more detail than a 4K screen shows of them and are made smaller when imported",
+                                  smaller.size()) + list);
+    }
     if (!largest.empty())
         summary->push_back(Format(largest.size() == 1 ? L"%zu picture file takes %s of video memory once compressed"
                                                       : L"%zu picture files take %s of video memory once compressed",

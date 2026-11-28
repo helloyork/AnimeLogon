@@ -16,6 +16,7 @@ cbuffer Emitter : register(b0) {
     float4 color, colorEnd;       // straight
     float4 extra;                 // x: twinkle; y: stretch; z: where they are born (0 top .. 6 area); w: frames
     float4 art;                   // xy: the used part of the texture; z: 1 with a texture; w: 1 when it is premultiplied
+    float4 artCrop;               // the part of a particle the used part covers: xy where it starts, zw its size
     float4 maskRect;              // xy: the used part of the mask; z: 1 with a mask; w: the node's opacity
     float4 frameNow;              // x: the frame this draw covers; y: frames a second
     uint4 numbers;                // x: the first candidate's number; y: seed
@@ -96,7 +97,9 @@ V Vertex(uint corner : SV_VertexID, uint id : SV_InstanceID) {
 float4 Pixel(V v) : SV_Target {
     float4 c;
     if (art.z > .5) {
-        c = picture.Sample(linearClamp, v.uv * art.xy);
+        // A picture whose transparent margins were cut away covers only part of the particle.
+        float2 t = (v.uv - artCrop.xy) / artCrop.zw;
+        c = any(t < 0) || any(t > 1) ? 0 : picture.Sample(linearClamp, t * art.xy);
         if (art.w < .5) c.rgb *= c.a;
     } else if (extra.y > 0) {
         // A streak: soft across, tapering at both ends.
