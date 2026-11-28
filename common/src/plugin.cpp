@@ -511,9 +511,22 @@ bool Accepts(const Setting &s, const std::wstring &value) {
 }
 
 const Trust &Release() {
-    // The keys AnimeLogon's owner signs plugins with, by number, and what has been withdrawn. While
-    // there are no keys here, every plugin is refused.
-    static const Trust trust{};
+    // The public halves of the keys AnimeLogon's owner signs plugins with, by number, and what has
+    // been withdrawn. The private halves never leave the owner's machine. A key that is lost or
+    // exposed is withdrawn here and replaced by one with a new number, which only the builds that
+    // list it accept.
+    static const Trust trust{
+        {
+            // Key 1, made 2026-11-28. SHA-256 of x then y: 175408612a25c2ca1f2e6f5ba7a5895f66a5c4a02e55c057ddab7dd80be10235.
+            {1,
+             {0x6e, 0xba, 0xdb, 0x16, 0x96, 0xff, 0x60, 0x5b, 0xa4, 0xda, 0xd2, 0x83, 0x3c, 0x0e, 0x00, 0x2f,
+              0x80, 0xa3, 0xb3, 0x78, 0x0e, 0x79, 0xeb, 0x9a, 0xe7, 0xd4, 0x84, 0x66, 0xd7, 0xed, 0x74, 0xf0},
+             {0x68, 0xc0, 0xdc, 0xa3, 0xc4, 0x82, 0x9c, 0x59, 0x7e, 0x72, 0x3c, 0xab, 0xf6, 0xfd, 0x7d, 0xaa,
+              0x0d, 0xfd, 0x87, 0xba, 0x5f, 0xd5, 0x10, 0x96, 0x4b, 0xdb, 0x6f, 0x4a, 0xd8, 0x82, 0x74, 0x17}},
+        },
+        {},  // withdrawn keys
+        {},  // withdrawn plugin.xml files, by SHA-256
+    };
     return trust;
 }
 
