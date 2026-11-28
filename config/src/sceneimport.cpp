@@ -148,6 +148,9 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
             std::find(names.begin(),names.end(),FromUtf8(entry.name)) == names.end()) return Error(animelogon::i18n::Tr("scene_import.unused"));
     const sg::Asset *video = nullptr;
     for (const auto &a : d.assets) if (a.kind == sg::AssetKind::Video) video = &a;
+    // A file only sounds use never goes to the renderer: each sound is decoded here instead.
+    std::set<std::wstring> soundFiles;
+    for (const auto &a : d.assets) if (a.kind == sg::AssetKind::Sound) soundFiles.insert(a.files.front());
     WallpaperInfo info; info.kind = WallpaperKind::Scene; info.name = name.empty() ? d.name : name;
     info.sourceName = d.name; SYSTEMTIME st{}; GetLocalTime(&st);
     info.importedAt = Format(L"%04u-%02u-%02uT%02u:%02u:%02u", st.wYear,st.wMonth,st.wDay,st.wHour,st.wMinute,st.wSecond);
@@ -157,6 +160,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     for (const auto &file : names) {
         const auto *entry = reader.Find(ToUtf8(file));
         if (!entry) return Error(animelogon::i18n::Tr("scene_import.missing", {{L"name", file}}));
+        if (soundFiles.count(file)) continue;
         if (video && file == video->files.front()) {
             const std::wstring scratch = dir + L"-source", source = scratch + L"\\" + file.substr(file.find_last_of(L'/') + 1);
             if (!paths::CreateDirectories(scratch) || !reader.Extract(*entry, source, &why)) {
@@ -179,6 +183,24 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
                 return Error(animelogon::i18n::Tr("scene_import.too_large"));
             files.push_back(std::move(f));
         }
+    }
+    // Each sound as the library keeps it: 48 kHz stereo PCM, at most kMaxSoundSeconds long.
+    for (const auto &a : d.assets) {
+        if (a.kind != sg::AssetKind::Sound || cancel) continue;
+        const std::wstring &file = a.files.front();
+        const std::wstring scratch = dir + L"-sound", source = scratch + L"\\" + file.substr(file.find_last_of(L'/') + 1);
+        std::vector<uint8_t> pcm;
+        transcode::SoundResult decoded = transcode::SoundResult::Unreadable;
+        if (paths::CreateDirectories(scratch) && reader.Extract(*reader.Find(ToUtf8(file)), source, &why))
+            decoded = transcode::DecodeSound(source, sg::kMaxSoundSeconds, &pcm);
+        secure::RemoveTree(scratch);
+        if (decoded == transcode::SoundResult::TooLong)
+            return Error(animelogon::i18n::Tr("scene_import.sound_long", {{L"name", file}, {L"seconds", Format(L"%g", sg::kMaxSoundSeconds)}}));
+        const std::vector<uint8_t> wav = decoded == transcode::SoundResult::Ok ? CanonicalWav(pcm.data(), pcm.size()) : std::vector<uint8_t>();
+        if (wav.empty()) return Error(animelogon::i18n::Tr("scene_import.sound", {{L"name", file}}));
+        std::wstring out = dir + L"\\" + sg::SoundName(a); std::replace(out.begin(), out.end(), L'/', L'\\');
+        if (!paths::CreateDirectories(out.substr(0, out.find_last_of(L'\\'))) || !Write(out, wav)) return Error(animelogon::i18n::Tr("error.temp_file"));
+        ALOG(L"import: sound %s is %.2f s", a.id.c_str(), pcm.size() / 192000.0);
     }
     if (cancel) return Error(animelogon::i18n::Tr("error.cancelled"));
     ComPtr<ID3D11Device> device; scene::Host renderer;
@@ -225,7 +247,7 @@ Result SceneWallpaper(package::Reader &reader, const std::wstring &dir, const st
     if (!sceneXml || !sg::Parse(std::string_view((const char *)sceneXml->bytes.data(),sceneXml->bytes.size()),sg::Mode::Stored,&checked,&why))
         return Error(animelogon::i18n::Tr("scene_import.invalid"));
     auto expected = sg::LibraryFiles(checked);
-    expected.erase(std::remove(expected.begin(),expected.end(),std::wstring(L"video.mp4")),expected.end());
+    expected.erase(std::remove_if(expected.begin(),expected.end(),[](const std::wstring &n) { return n == L"video.mp4" || sg::IsSoundFile(n); }),expected.end());
     expected.push_back(L"scene.xml");
     if (library.size() != expected.size() || (video != nullptr) != info.sceneVideo) return Error(animelogon::i18n::Tr("scene_import.unexpected"));
     for (const auto &f : library) {

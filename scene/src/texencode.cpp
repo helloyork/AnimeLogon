@@ -48,7 +48,7 @@ DirectX::Image View(const Plane &p) {
 }  // namespace
 
 bool EncodeTexture(ID3D11Device *device, const uint8_t *bgra, uint32_t width, uint32_t height, size_t stride,
-                   TextureKind kind, std::vector<uint8_t> *out, std::wstring *why) {
+                   TextureKind kind, std::vector<uint8_t> *out, std::wstring *why, const PictureRegion *region) {
     if (!bgra || width < 1 || height < 1 || width > texture::kMaxSide || height > texture::kMaxSide || stride < (size_t)width * 4)
         return Fail(why, L"picture size out of range");
     texture::Info info;
@@ -59,6 +59,10 @@ bool EncodeTexture(ID3D11Device *device, const uint8_t *bgra, uint32_t width, ui
     info.height = (height + 3) & ~3u;
     info.levels = texture::FullChain(info.width, info.height);
     info.premultiplied = kind != TextureKind::Mask;
+    if (region) {
+        info.pictureWidth = region->pictureWidth; info.pictureHeight = region->pictureHeight;
+        info.cropX = region->x; info.cropY = region->y; info.cropWidth = region->width; info.cropHeight = region->height;
+    }
 
     Plane top;
     top.width = info.width;

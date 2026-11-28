@@ -193,7 +193,7 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
     if (info.sceneVideo != video) return Fail(why, L"scene video and metadata disagree");
     std::vector<std::wstring> files{L"wallpaper.ini", L"scene.xml", L"still.bmp"};
     std::map<std::wstring, std::vector<std::wstring>> subdirs;
-    // Only names derived from the asset ids: textures\, lottie\ and shaders\ hold one level of files.
+    // Only names derived from the asset ids: textures\, lottie\, shaders\ and sounds\ hold one level of files.
     auto names = sg::LibraryFiles(d); names.push_back(L"still.bmp");
     if (info.hasAudio) names.push_back(L"audio.wav");
     uint64_t total = 0, textures = 0;
@@ -203,7 +203,8 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
         if (slash != std::wstring::npos) {
             const std::wstring sub = name.substr(0, slash);
             if ((ext == L".tex" && sub != L"textures") || ((ext == L".hlsl" || ext == L".dxbc") && sub != L"shaders") ||
-                (ext == L".json" && sub != L"lottie") || name.find(L'/', slash + 1) != std::wstring::npos) return Fail(why, L"noncanonical scene file path");
+                (ext == L".json" && sub != L"lottie") || (ext == L".wav" && sub != L"sounds") || (sub == L"sounds" && ext != L".wav") ||
+                name.find(L'/', slash + 1) != std::wstring::npos) return Fail(why, L"noncanonical scene file path");
             subdirs[sub].push_back(name.substr(slash+1));
         } else if (name != L"still.bmp" && name != L"video.mp4" && name != L"audio.wav") return Fail(why, L"noncanonical scene file path");
         else if (name != L"still.bmp") files.push_back(name);
@@ -212,19 +213,21 @@ bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedW
         if (!h) return false;
         const uint64_t size = SizeOf(h.get());
         const uint64_t limit = ext == L".hlsl" ? sg::kMaxShaderBytes : ext == L".dxbc" ? sg::kMaxCompiledBytes :
-            ext == L".json" ? sg::kMaxLottieBytes : ext == L".mp4" || ext == L".wav" ? package::kMaxArchiveBytes : sg::kMaxBundleBytes;
+            ext == L".json" ? sg::kMaxLottieBytes : sg::IsSoundFile(name) ? sg::kMaxStoredSoundBytes :
+            ext == L".mp4" || ext == L".wav" ? package::kMaxArchiveBytes : sg::kMaxBundleBytes;
         if (!size || size > limit) return Fail(why, name + L" is empty or too large");
         if (ext != L".mp4" && ext != L".wav" && (total += size) > sg::kMaxBundleBytes) return Fail(why, L"scene files are too large");
-        uint8_t head[bitmap::kHeaderBytes > texture::kHeaderBytes ? bitmap::kHeaderBytes : texture::kHeaderBytes]{};
+        uint8_t head[bitmap::kHeaderBytes > texture::kMaxHeaderBytes ? bitmap::kHeaderBytes : texture::kMaxHeaderBytes]{};
         if (ext == L".bmp") {
             int width = 0, height = 0;
             if (!ReadHead(h.get(), head, bitmap::kHeaderBytes) || !bitmap::ReadSize(head, bitmap::kHeaderBytes, size, &width, &height)) return Fail(why, name + L" is not a canonical bitmap");
             if (name == L"still.bmp" && (width != info.width || height != info.height)) return Fail(why, L"scene still and metadata disagree");
         } else if (ext == L".tex") {
             // The header says how long the levels are; nothing is decoded on this side.
-            if (!ReadHead(h.get(), head, texture::kHeaderBytes) || !texture::Read(head, (size_t)size, nullptr, nullptr, why))
+            texture::Info ti;
+            if (!ReadHead(h.get(), head, (DWORD)std::min<uint64_t>(size, texture::kMaxHeaderBytes)) || !texture::Read(head, (size_t)size, &ti, nullptr, why))
                 return Fail(why, name + L" is not a scene texture");
-            if ((textures += size - texture::kHeaderBytes) > sg::kMaxTextureBytes) return Fail(why, L"scene textures are too large");
+            if ((textures += size - texture::HeaderBytes(ti)) > sg::kMaxTextureBytes) return Fail(why, L"scene textures are too large");
         } else if (ext == L".dxbc") {
             if (!ReadHead(h.get(), head, 4) || memcmp(head, "DXBC", 4)) return Fail(why, L"invalid compiled shader envelope");
         } else if (ext == L".mp4") {

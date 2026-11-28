@@ -22,9 +22,13 @@ such as `art/sky.png`. `scene_check --pack <folder> <out.alscene>` writes one.
 | Video | MP4, MOV, MKV or WebM, transcoded as AnimeLogon's video wallpapers are. |
 | Lottie | JSON, drawn with ThorVG. Expressions are not run. |
 | Shaders | HLSL source, compiled when imported (see Shaders below). |
+| Sounds | WAV, MP3, M4A (AAC) or FLAC, at most 30 seconds. Imported as 48 kHz stereo WAV. |
 
 When it is imported, AnimeLogon draws the scene once in its sandboxed renderer at the moment `still`
-for the still picture and thumbnail, and measures how fast this PC draws it.
+for the still picture and thumbnail, and measures how fast this PC draws it. It also keeps each
+picture no larger than it is needed, without changing how the scene looks: fully transparent margins
+are cut away, and a picture with more detail than a 4K screen (or this PC's largest, when larger)
+can show of it is made smaller. A picture is still laid out by its own size.
 
 ## `<scene>`
 
@@ -62,6 +66,7 @@ shape, at the same moment.
   <lottie id="badge" file="badge.json"/>
   <shader id="aurora" kind="layer" file="aurora.hlsl"/>
   <shader id="ripple" kind="effect" file="ripple.hlsl"/>
+  <sound id="hello" file="voice/hello.mp3"/>
 </assets>
 ```
 
@@ -73,6 +78,7 @@ shape, at the same moment.
 - `<video>`: at most one in a scene.
 - `<lottie>`: at most four.
 - `<shader>`: `kind="layer"` draws a layer; `kind="effect"` is an effect on a node. At most eight.
+- `<sound>`: a short sound for a greeting (below). At most four, 30 seconds and 32 MB each.
 
 Ids are letters, digits, `-` and `_`, starting with a letter, and unique across the scene.
 
@@ -258,7 +264,8 @@ the emitter's `blend`, so `add` brightens where they overlap, and an emitter can
 
 ## Data
 
-What a `when` and a `<drive>` can read: the time and clock, the date, the battery and power, what
+What a `when` and a `<drive>` can read (a greeting's `when` reads only some of them, see Greetings):
+the time and clock, the date, the battery and power, what
 is playing and how far through it, the sound playing on the PC, and how far the lock screen has
 faded after the user woke it. The names are in [attributes.md](attributes.md). A scene shows no
 text; put text over it with a component.
@@ -294,13 +301,55 @@ A toggle's value is `true` or `false` unless it gives `on` and `off`. On top of 
 
 A theme keeps the user's values; the same scene can appear in several themes with different values.
 
+## Greetings
+
+```xml
+<settings>
+  <toggle id="greet" label="Greeting" default="on"/>
+  <choice id="line" label="Greeting line" default="hello" when="$greet">
+    <option value="hello" label="Welcome back"/>
+    <option value="cheer" label="Good luck today"/>
+  </choice>
+</settings>
+<assets>...<sound id="hello" file="voice/hello.mp3"/><sound id="cheer" file="voice/cheer.mp3"/>
+  <sound id="night" file="voice/night.mp3"/></assets>
+<greeting sound="night" when="clock.period=night" volume="0.6"/>
+<greeting sound="$line" when="$greet" volume="0.8" delay="0.5"/>
+```
+
+A `<greeting>` plays a sound once the user reaches their desktop from a logon screen that showed
+the scene: after signing in, and after unlocking. Nothing plays on the logon screen itself. Of
+several greetings, the first whose `when` holds plays; when none holds, nothing plays.
+
+| Attribute | Value |
+|---|---|
+| `sound` | A `<sound>` asset's id, or a `<choice>` setting whose options are sound ids. Required. |
+| `volume` | 0 to 1. Default 1. |
+| `delay` | Seconds to wait once the desktop is up, 0 to 10. Default 0. |
+| `when` | A condition on a setting, `clock.period`, `date.season`, `battery.state` or `power.source`. |
+
+Any of them but `when` may be `$id`. A greeting is not a node: it takes no children, and a scene
+still draws at least one node.
+
+How loud it plays is `volume` times the user's own volumes: AnimeLogon's volume and its greeting
+volume in the app's Sound settings, then Windows' volume for AnimeLogon and for the device. It does
+not play while the user has switched sound or greetings off in the app, while Windows has the device
+muted, while another app is playing sound, or while a presentation or a full-screen game is up. It
+plays at most once for each logon screen.
+
 ## Making scenes fast
 
 Scenes often show on laptops' integrated graphics, at the lock screen, on battery.
 
 - **Pictures** take video memory once compressed: about a byte a pixel (half for a mask, four for
   `exact`), a third more for their smaller copies. Keep the total at 300 MB or less; over 512 MB is
-  refused. A picture far larger than it is drawn costs memory for nothing: size it to the stage.
+  refused, counted after the importer has cut and shrunk them.
+- **The importer shrinks what it can tell the size of.** It works out how large each picture can
+  appear from the boxes of the node and groups above it, the highest their `scale` can go (motions
+  and settings included) and the camera's zoom by depth. It cannot for a picture particles wear, one
+  under a `width` or `height` that moves or follows a setting, or one in a group with a size whose
+  children come and go with `when`: those are kept as they are, so size them yourself. Masks and
+  pictures marked `exact` are never made smaller; `exact` ones are still cut.
 - **What does not move costs little.** A frame where nothing changes is not drawn again, and a node
   whose effects and properties do not change keeps its result. Motions, moving effects, particles,
   video and Lottie make frames.
@@ -313,8 +362,8 @@ Scenes often show on laptops' integrated graphics, at the lock screen, on batter
 ## Checking and previewing
 
 `scene_check <folder|scene.xml|.alscene>` reads the scene as the importer does, naming the line of
-each problem, compiles its shaders, and prints what it holds and the video memory its pictures take,
-with warnings for what makes a scene slow or blurry.
+each problem, compiles its shaders, and prints what it holds, which pictures the importer makes
+smaller and the video memory its pictures take, with warnings for what makes a scene slow or blurry.
 
 `scene_preview <folder|.alscene> <out.png> [--time seconds] [--width N --height N]
 [--frames N --fps N] [--day 0-1] [--wake 0-1] [--month 1-12] [id=value ...]` imports the scene

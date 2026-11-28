@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -23,12 +24,15 @@ constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxEffectsPerNode = 8, kMaxEf
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 32;
 constexpr size_t kMaxMotionsPerNode = 16, kMaxKeys = 64, kMaxTextBytes = 256 * 1024;
+constexpr size_t kMaxSounds = 4, kMaxGreetings = 8;
+// A sound is short: a greeting, a chime.
+constexpr double kMaxSoundSeconds = 30;
 
 // How asset files are named: as an author writes them in a package, or by the canonical names a
 // scene has once it is in the library (derived from the asset ids).
 enum class Mode { Package, Stored };
 
-enum class AssetKind { Image, Mask, Frames, Video, Lottie, LayerShader, EffectShader };
+enum class AssetKind { Image, Mask, Frames, Video, Lottie, LayerShader, EffectShader, Sound };
 struct Asset {
     std::wstring id;
     AssetKind kind = AssetKind::Image;
@@ -90,6 +94,17 @@ struct Setting {
     std::wstring when;     // shown in the settings only while this holds ("$id", "$id=value", "!$id")
 };
 
+// <greeting>: a sound played once the person reaches their desktop -- after signing in or unlocking
+// -- from a logon screen that showed the scene. Of several, the first whose `when` holds plays.
+// Nothing on the logon screen itself plays it.
+struct Greeting {
+    std::wstring sound;   // a <sound> asset's id, or $setting
+    std::wstring volume;  // 0..1, or $setting; empty for 1
+    std::wstring delay;   // seconds after the desktop is up, 0..10, or $setting; empty for 0
+    std::wstring when;    // on settings and on what a desktop knows: the clock, the date, the battery
+    int line = 0;
+};
+
 struct Document {
     Mode mode = Mode::Package;
     std::wstring name, author;
@@ -99,6 +114,7 @@ struct Document {
     std::vector<Asset> assets;
     std::vector<Motion> camera;
     std::vector<Node> nodes;
+    std::vector<Greeting> greetings;
     xml::Element xml;
     const Asset *FindAsset(std::wstring_view id) const;
     const Setting *FindSetting(std::wstring_view id) const;
@@ -176,10 +192,54 @@ struct Frame {
 };
 Frame Evaluate(const Document &document, const Values &values, const Inputs &inputs);
 
+// --- Layout ----------------------------------------------------------------------------------
+// How big a node's box is, in its parent's units: the rules the renderer draws by.
+struct Size {
+    double w = 0, h = 0;
+};
+// A layer's own content size: its picture's (a frame sequence's first frame), its Lottie's or its
+// video's; {0, 0} when it has none, as a shader layer does.
+using OwnSize = std::function<Size(const Placed &)>;
+// The natural size of a node's content: its own, or for a group the extent of its children as
+// written; a fill, particles and a layer with no content of its own take the box they are in.
+Size Natural(const Placed &node, Size parent, const OwnSize &own);
+// A node's box from its width and height (`w`, `h`, 0 when not given) and its natural size: the
+// width and height when both are given, one of them and the natural shape, or the natural size; a
+// node that is `full` covers or fits its parent instead.
+Size BoxOf(const Placed &node, double w, double h, Size parent, const OwnSize &own);
+// A group's natural size: from its origin to the farthest corner of its children as written,
+// before motions, so that the group does not breathe as its children move.
+Size Extent(const Placed &group, Size parent, const OwnSize &own);
+
+// For each picture file of an image or a frame sequence, as the package names it: the most screen
+// pixels one of its own pixels can cover on any of `screens`, at any moment, with any inputs and
+// any values of the user's settings, under every node that can show it. A picture with more detail
+// than that shows none of it, so the importer keeps no more. It is worked out from the highest each
+// node and group above it can be scaled (motions, settings, the camera's zoom by the node's depth)
+// and their boxes, and is 0 for a picture it cannot bound that way: one particles wear, one under
+// a box that changes size with a motion, a setting or a condition, or one no node shows. `size`
+// gives a file's own size: a picture's, a Lottie's, a video's first frame; {0, 0} when unknown.
+std::map<std::wstring, double> MostScreenPixels(const Document &document, const std::function<Size(const std::wstring &file)> &size,
+                                                const std::vector<Size> &screens);
+// The share of a picture's own pixels, across and down, the importer keeps when one of them covers
+// at most `most` screen pixels: a tenth more than that, so rounding never shows, or 1 (all of
+// them) when `most` is 0 or keeping fewer would save little.
+double KeptShare(double most);
+
 // Where a run of `length` seconds is at time t, for keys and frame sequences: starts after `delay`,
 // repeats as `repeat` says, and with gapMax > 0 rests at its start between runs for a pseudo-random
 // time from gapMin to gapMax (picked from `seed`), worked out directly for any t.
 double Local(double t, double length, Repeat repeat, double delay, double gapMin, double gapMax, uint32_t seed);
+
+// The greeting to play: the first whose `when` holds with these values and inputs (only the clock,
+// the date, the battery and the power source are read), its settings resolved. False when none holds.
+struct ChosenGreeting {
+    std::wstring sound;  // the <sound> asset's id
+    double volume = 1;   // 0..1
+    double delay = 0;    // seconds
+    int line = 0;        // of its <greeting>, for the log
+};
+bool PickGreeting(const Document &document, const Values &values, const Inputs &inputs, ChosenGreeting *out);
 
 // Whether any part of the scene changes with time or inputs; a scene that does not can be drawn once.
 bool Moves(const Document &document);
@@ -220,6 +280,10 @@ constexpr size_t kMaxFiles = 4096;
 constexpr size_t kMaxBundleBytes = 640ull * 1024 * 1024;
 constexpr size_t kMaxTextureBytes = 512ull * 1024 * 1024;  // every texture together, in video memory
 constexpr size_t kMaxShaderBytes = 64 * 1024, kMaxCompiledBytes = 1024 * 1024, kMaxLottieBytes = 16 * 1024 * 1024;
+// A sound as a package carries it (WAV, MP3, M4A or FLAC), and as the library keeps it: 48 kHz 16-bit
+// stereo PCM in a WAV file (animelogon/wallpaper.h IsCanonicalWav), at most kMaxSoundSeconds long.
+constexpr size_t kMaxSoundBytes = 32 * 1024 * 1024;
+constexpr size_t kMaxStoredSoundBytes = 44 + (size_t)kMaxSoundSeconds * 48000 * 4;
 struct File {
     std::wstring name;
     std::vector<uint8_t> bytes;
@@ -245,8 +309,12 @@ std::wstring ChosenName(const std::wstring &settingId);
 std::wstring CompiledName(const Asset &asset);
 // Every file a stored scene keeps in the library besides scene.xml and still.bmp, in a stable
 // order: textures (a video's first frame is one), Lottie files, shader sources with their compiled
-// forms, and video.mp4.
+// forms, video.mp4 and sounds. scene.exe is handed none of the sounds.
 std::vector<std::wstring> LibraryFiles(const Document &stored);
+// Where a sound is kept in the library: sounds/<id>.wav. Only the signed-in person's own session plays
+// it; the renderer never reads it.
+std::wstring SoundName(const Asset &sound);
+bool IsSoundFile(std::wstring_view libraryName);
 // A video's first frame, kept as a texture so the renderer knows its shape before frames arrive.
 std::wstring PosterName(const Asset &video);
 

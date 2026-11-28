@@ -865,6 +865,10 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = percent(&set_.audio.videoTrack.volume);
     } else if (key == L"audio.videoYield") {
         ok = flag(&set_.audio.videoYields);
+    } else if (key == L"audio.greeting") {
+        ok = flag(&set_.audio.greeting.enabled);
+    } else if (key == L"audio.greetingVolume") {
+        ok = percent(&set_.audio.greeting.volume);
     } else if (key == L"rotation.on") {
         // Off: what the list had got to stays on the logon screen.
         const std::wstring shown = rotation::Shown(set_, rotation_);
@@ -1048,6 +1052,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"enabled", set_.audio.enabled).Member(L"device", set_.audio.device).Member(L"volume", set_.audio.volume);
     w.Member(L"video", set_.audio.videoTrack.enabled).Member(L"videoVolume", set_.audio.videoTrack.volume);
     w.Member(L"videoYield", set_.audio.videoYields);
+    w.Member(L"greeting", set_.audio.greeting.enabled).Member(L"greetingVolume", set_.audio.greeting.volume);
     w.EndObject();
     w.EndObject();
 

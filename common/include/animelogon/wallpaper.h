@@ -93,6 +93,9 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
 // followed by exactly the data it declares, and nothing else.
 constexpr size_t kWavHeaderBytes = 44;
 bool IsCanonicalWav(const uint8_t *header, size_t headerBytes, uint64_t fileBytes);
+// Such a file around `bytes` of 48 kHz 16-bit stereo samples (whole frames). Empty when there are none
+// or too many for a RIFF header.
+std::vector<uint8_t> CanonicalWav(const uint8_t *pcm, size_t bytes);
 // video.mp4 starts with an ftyp box.
 bool LooksLikeMp4(const uint8_t *head, size_t headBytes);
 

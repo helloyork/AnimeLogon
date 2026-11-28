@@ -31,12 +31,14 @@ int wmain(int argc,wchar_t **argv) {
         std::fwprintf(stderr,L"usage: scene_preview <package folder|scene.alscene|imported folder> <out.png|frames directory>\n"
             L"       [--width N] [--height N] [--frames N] [--fps N] [--time seconds]\n"
             L"       [--day fraction] [--battery fraction|-1] [--progress fraction] [--state 0|1|2]\n"
-            L"       [--wake fraction] [--month 1-12] [key=value ...]\n");
+            L"       [--wake fraction] [--month 1-12] [--keep <dir>] [key=value ...]\n"
+            L"--keep copies what the importer made of a package into <dir>, as the settings app would stage it.\n");
         return 2;
     }
-    int width=1920,height=1080,frames=1,fps=30; scene::Inputs input; skin::Values values;
+    int width=1920,height=1080,frames=1,fps=30; scene::Inputs input; skin::Values values; std::wstring keep;
     for (int i=3;i<argc;++i) {
         const std::wstring arg=argv[i];
+        if (arg == L"--keep" && i+1 < argc) { keep=std::filesystem::absolute(argv[++i]).wstring(); continue; }
         if (arg.rfind(L"--",0) == 0 && i+1 < argc) {
             const std::wstring value=argv[++i]; wchar_t *end=nullptr; const double n=wcstod(value.c_str(),&end);
             if (!end || *end || !std::isfinite(n)) return Refused(L"invalid numeric option");
@@ -75,6 +77,12 @@ int wmain(int argc,wchar_t **argv) {
         std::atomic<bool> cancel{false}; const auto staged=staging::SceneForAuthors(source,scratch,cancel,{});
         if (!staged.ok) return Refused(staged.error);
         directory=scratch+L"\\wallpaper";
+        if (!keep.empty()) {
+            std::error_code ec;
+            std::filesystem::copy(scratch,keep,std::filesystem::copy_options::recursive|std::filesystem::copy_options::overwrite_existing,ec);
+            std::filesystem::remove(keep+L"\\package.alscene",ec);
+            std::wprintf(ec ? L"could not keep the import in %s\n" : L"kept the import in %s\n",keep.c_str());
+        }
     }
     std::vector<uint8_t> infoBytes; WallpaperInfo info;
     if (!secure::ReadFileBytes(directory+L"\\wallpaper.ini",&infoBytes,64*1024) ||

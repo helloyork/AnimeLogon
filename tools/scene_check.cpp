@@ -5,9 +5,11 @@
 //       Checks each path: a scene package (.alscene) or a folder laid out as one (scene.xml and the
 //       files it names). scene.xml is read as the importer reads it, and errors name the line.
 //       Every file it names must be there; pictures are measured, shaders compiled to the shader
-//       contract. Then it prints what the scene holds and how much video memory its pictures take
-//       once compressed, warns about what makes a scene slow or blurry, and refuses what the
-//       importer refuses (over 512 MB of textures). A Lottie file is only checked when imported.
+//       contract. Then it prints what the scene holds, which pictures the importer makes smaller
+//       because no screen shows all their detail, and how much video memory its pictures take once
+//       compressed, warns about what makes a scene slow or blurry, and refuses what the importer
+//       refuses (over 512 MB of textures). Sounds are decoded as the importer decodes them. A Lottie
+//       file is only checked when imported.
 //   scene_check --pack <folder> <out.alscene>
 //       Checks the folder as above and writes it as an .alscene (a zip of stored entries).
 //   scene_check --write-reference <file>
@@ -17,11 +19,13 @@
 //
 // Exit codes: 0 all good (warnings allowed), 1 something was refused or differs, 2 usage.
 #include <windows.h>
+#include <objbase.h>
 
 #include <fcntl.h>
 #include <io.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -37,6 +41,7 @@
 #include "animelogon/texture.h"
 #include "animelogon/xml.h"
 #include "contract.h"
+#include "transcode.h"
 
 using namespace animelogon;
 namespace fs = std::filesystem;
@@ -75,6 +80,11 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"node.depth", L"How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top "
                     L"level take part; a group's children move with the group. A full-screen overlay should say `0`."},
     {L"node.mask", L"A mask over the node's box: it shows where the mask is white and is hidden where it is black."},
+    {L"greeting.sound", L"The sound played: an asset, or a `<choice>` setting whose options are sound asset ids, so the user "
+                        L"picks the line."},
+    {L"greeting.volume", L"How loud it plays, multiplied with the user's volumes (AnimeLogon's own and the greeting's in the "
+                         L"app, then Windows')."},
+    {L"greeting.delay", L"Seconds to wait once the desktop is up, so that it comes after the desktop has settled."},
     {L"layer.source", L"What the layer shows. A frame sequence plays; a video plays stretched to the box; a Lottie animation "
                       L"is drawn at the size it covers; a layer shader draws the box."},
     {L"layer.fps", L"Frames a second of a frame sequence."},
@@ -315,6 +325,28 @@ void Count(const sg::Node &n, Tally *t) {
 
 std::wstring Megabytes(uint64_t bytes) { return Format(L"%.1f MB", bytes / 1048576.0); }
 
+// Decodes a sound as the importer does, from a copy in the temporary folder: its length in seconds,
+// or a problem.
+bool SoundLength(const std::wstring &name, const std::vector<uint8_t> &bytes, double *seconds, std::wstring *problem) {
+    wchar_t dir[MAX_PATH + 1];
+    const DWORD n = GetTempPathW(MAX_PATH + 1, dir);
+    const std::wstring ext = name.substr(name.find_last_of(L'.'));
+    const fs::path copy = fs::path(std::wstring(dir, n)) / (L"scene_check-" + std::to_wstring(GetCurrentProcessId()) + ext);
+    {
+        std::ofstream out(copy, std::ios::binary | std::ios::trunc);
+        out.write((const char *)bytes.data(), (std::streamsize)bytes.size());
+        if (!out) { *problem = name + L" could not be copied to be decoded"; return false; }
+    }
+    std::vector<uint8_t> pcm;
+    const transcode::SoundResult r = transcode::DecodeSound(copy.wstring(), sg::kMaxSoundSeconds, &pcm);
+    std::error_code ec;
+    fs::remove(copy, ec);
+    if (r == transcode::SoundResult::TooLong) *problem = name + Format(L" is longer than %g seconds", sg::kMaxSoundSeconds);
+    else if (r != transcode::SoundResult::Ok) *problem = name + L" holds no sound Windows can decode";
+    *seconds = pcm.size() / (48000.0 * 4);
+    return r == transcode::SoundResult::Ok;
+}
+
 // Checks one scene; `problems` refuse it, `warnings` do not.
 void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vector<std::wstring> *warnings, std::vector<std::wstring> *summary) {
     const auto xmlFile = c.files.find(L"scene.xml");
@@ -329,7 +361,23 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     std::set<std::wstring> named{L"scene.xml"};
     uint64_t textures = 0;
     std::vector<std::pair<uint64_t, std::wstring>> largest;
+    std::vector<std::wstring> smaller;
     int shaders = 0, lotties = 0;
+    std::vector<std::wstring> sounds;
+    // How large each picture can appear on a 4K screen, as the importer reckons it to keep no more
+    // detail than that. Transparent margins it also cuts away are not counted here.
+    std::map<std::wstring, sg::Size> sizes;
+    for (const auto &[name, bytes] : c.files) {
+        uint32_t w = 0, h = 0;
+        texture::Info info;
+        if (name.size() > 4 && name.substr(name.size() - 4) == L".tex" && texture::Read(bytes.data(), bytes.size(), &info, nullptr, nullptr))
+            sizes[name] = {(double)info.PictureWidth(), (double)info.PictureHeight()};
+        else if (PictureSize(bytes, &w, &h)) sizes[name] = {(double)w, (double)h};
+    }
+    const auto most = sg::MostScreenPixels(d, [&](const std::wstring &f) {
+        const auto it = sizes.find(f);
+        return it == sizes.end() ? sg::Size{} : it->second;
+    }, {{3840, 2160}});
     for (const sg::Asset &a : d.assets) {
         const std::wstring line = Format(L"line %d: ", a.line);
         for (const std::wstring &f : a.files) {
@@ -344,17 +392,29 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                 texture::Info info;
                 if (f.size() > 4 && f.substr(f.size() - 4) == L".tex") {
                     if (!texture::Read(bytes.data(), bytes.size(), &info, nullptr, &why)) { problems->push_back(line + f + L": " + why); continue; }
-                    size = bytes.size() - texture::kHeaderBytes;
-                    w = info.usedWidth; h = info.usedHeight;
+                    size = bytes.size() - texture::HeaderBytes(info);
+                    w = info.PictureWidth(); h = info.PictureHeight();
                 } else if (!PictureSize(bytes, &w, &h)) {
                     problems->push_back(line + f + L" is not a PNG or JPEG picture");
                     continue;
-                } else size = TextureBytes(w, h, a.kind, a.exact);
+                } else {
+                    // A picture marked exact keeps every pixel; a mask lies over its whole box.
+                    const auto reach = most.find(f);
+                    const double share = a.exact || a.kind == sg::AssetKind::Mask || reach == most.end() ? 1 : sg::KeptShare(reach->second);
+                    const uint32_t kw = std::max(1u, (uint32_t)std::ceil(w * share)), kh = std::max(1u, (uint32_t)std::ceil(h * share));
+                    if (share < 1 && kw < std::min(w, 8192u)) {
+                        smaller.push_back(f + Format(L" %u x %u to %u x %u", w, h, kw, kh));
+                        w = kw; h = kh;
+                    } else if (w > 2u * d.width && h > 2u * d.height)
+                        warnings->push_back(line + f + Format(L" is %u x %u, more than twice the stage both ways%s: unless it is scaled "
+                                                              L"up, a smaller picture looks the same and takes less memory", w, h,
+                                                              a.exact ? L", and marked exact it keeps every pixel" :
+                                                              a.kind == sg::AssetKind::Mask ? L", and a mask is kept whole" :
+                                                              L", and the importer cannot tell how large it appears"));
+                    size = TextureBytes(w, h, a.kind, a.exact);
+                }
                 textures += size;
                 largest.push_back({size, f + Format(L" (%u x %u)", w, h)});
-                if (w > 2u * d.width && h > 2u * d.height)
-                    warnings->push_back(line + f + Format(L" is %u x %u, more than twice the stage both ways: unless it is scaled up, a "
-                                                          L"smaller picture looks the same and takes less memory", w, h));
                 break;
             }
             case sg::AssetKind::LayerShader: case sg::AssetKind::EffectShader: {
@@ -370,6 +430,13 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
                 if (bytes.size() > sg::kMaxLottieBytes) problems->push_back(line + f + L" is larger than 16 MB");
                 break;
             case sg::AssetKind::Video: break;
+            case sg::AssetKind::Sound: {
+                double seconds = 0;
+                if (bytes.size() > sg::kMaxSoundBytes) problems->push_back(line + f + L" is larger than 32 MB");
+                else if (!SoundLength(f, bytes, &seconds, &why)) problems->push_back(line + why);
+                else sounds.push_back(Format(L"%s (%.1f s)", a.id.c_str(), seconds));
+                break;
+            }
             }
         }
     }
@@ -407,12 +474,37 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
     std::sort(largest.rbegin(), largest.rend());
     std::wstring big;
     for (size_t i = 0; i < largest.size() && i < 3; ++i) big += (i ? L", " : L"; largest: ") + largest[i].second + L" " + Megabytes(largest[i].first);
+    if (!smaller.empty()) {
+        std::wstring list;
+        for (const auto &s : smaller) list += (list.empty() ? L": " : L", ") + s;
+        summary->push_back(Format(smaller.size() == 1 ? L"%zu picture has more detail than a 4K screen shows of it and is made smaller when imported"
+                                                      : L"%zu pictures have more detail than a 4K screen shows of them and are made smaller when imported",
+                                  smaller.size()) + list);
+    }
     if (!largest.empty())
         summary->push_back(Format(largest.size() == 1 ? L"%zu picture file takes %s of video memory once compressed"
                                                       : L"%zu picture files take %s of video memory once compressed",
                                   largest.size(), Megabytes(textures).c_str()) + big);
     if (shaders) summary->push_back(Format(shaders == 1 ? L"%d shader compiled to the contract" : L"%d shaders compiled to the contract", shaders));
     if (lotties) summary->push_back(Format(lotties == 1 ? L"%d Lottie animation, checked when imported" : L"%d Lottie animations, checked when imported", lotties));
+    if (!sounds.empty()) {
+        std::wstring list;
+        for (const auto &s : sounds) list += (list.empty() ? L"" : L", ") + s;
+        summary->push_back(Format(sounds.size() == 1 ? L"%zu sound: %s" : L"%zu sounds: %s", sounds.size(), list.c_str()));
+    }
+    if (!d.greetings.empty())
+        summary->push_back(Format(d.greetings.size() == 1 ? L"%zu greeting, played at the desktop" : L"%zu greetings, the first that holds played at the desktop",
+                                  d.greetings.size()));
+    for (const sg::Asset &a : d.assets) {
+        if (a.kind != sg::AssetKind::Sound) continue;
+        bool used = false;
+        for (const sg::Greeting &g : d.greetings) {
+            if (g.sound == a.id) used = true;
+            if (const sg::Setting *s = g.sound.size() > 1 && g.sound[0] == L'$' ? d.FindSetting(g.sound.substr(1)) : nullptr)
+                for (const auto &o : s->base.options) used = used || o.value == a.id;
+        }
+        if (!used) warnings->push_back(Format(L"line %d: no greeting plays the sound %s", a.line, a.id.c_str()));
+    }
 }
 
 int Check(const std::vector<fs::path> &paths);
@@ -465,7 +557,7 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
          L"     common/src/scenegraph.cpp, build and run\n"
          L"     scene_check --write-reference skills/animelogon-scenes/reference/attributes.md -->\n\n";
     s += L"# Scene attributes\n\n";
-    s += L"Every attribute of the nodes, particles and built-in effects of a scene, with the values AnimeLogon accepts. "
+    s += L"Every attribute of the nodes, particles, built-in effects and greetings of a scene, with the values AnimeLogon accepts. "
          L"The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the "
          L"value of one of the scene's settings.\n\n";
     s += L"- **Default**: the value when the attribute is not written.\n";
@@ -529,6 +621,8 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Videos | %zu |\n", sg::kMaxVideos);
     s += Format(L"| Lottie animations | %zu, %zu MB each |\n", sg::kMaxLotties, sg::kMaxLottieBytes >> 20);
     s += Format(L"| Shaders | %zu, %zu KB of source each |\n", sg::kMaxShaders, sg::kMaxShaderBytes >> 10);
+    s += Format(L"| Sounds | %zu, %g seconds and %zu MB each |\n", sg::kMaxSounds, sg::kMaxSoundSeconds, sg::kMaxSoundBytes >> 20);
+    s += Format(L"| Greetings | %zu |\n", sg::kMaxGreetings);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
     s += Format(L"| Motions on one node | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);
@@ -578,6 +672,8 @@ int CheckReference(const fs::path &file) {
 
 int wmain(int argc, wchar_t **argv) {
     _setmode(_fileno(stdout), _O_U8TEXT);
+    // Media Foundation, which decodes sounds, wants COM.
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (argc == 3 && std::wstring(argv[1]) == L"--write-reference") return WriteReference(argv[2]);
     if (argc == 3 && std::wstring(argv[1]) == L"--check-reference") return CheckReference(argv[2]);
     if (argc == 4 && std::wstring(argv[1]) == L"--pack") return Pack(argv[2], argv[3]);

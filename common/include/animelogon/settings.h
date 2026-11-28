@@ -155,15 +155,25 @@ struct AudioSource {
     int volume = 100;  // 0..100
 };
 
+// The audio system: one switch, one device and one volume for every sound AnimeLogon plays, and each
+// source's own switch and volume under them. What reaches the speakers is volume x the source's
+// volume x anything the source itself says (a scene greeting's own volume), and then Windows' own
+// volumes; Windows muting the device silences all of it.
 struct AudioSettings {
     bool enabled = false;
     std::wstring device;  // empty: follow the signed-in user's default device
     int volume = 80;      // 0..100
     AudioSource videoTrack;
+    // `greeting_audio`, `greeting_audio_volume`: a scene's greeting, played once the person reaches
+    // their desktop (scenegraph.h Greeting) by their own session's agent, not by the logon screen.
+    AudioSource greeting;
     // `video_audio_yield`: the video's sound track is silent while another program makes sound on
     // the same device, and comes back once it has been quiet for a while.
     bool videoYields = true;
 };
+// How loud a scene's greeting plays before Windows' own volumes, 0..1: AnimeLogon's volume x the
+// greeting's x the scene's own (0..1). 0 when the audio system or the greeting is switched off.
+float GreetingGain(const AudioSettings &audio, double sceneVolume);
 
 // What settings.ini changes about one component instance of a theme:
 // theme.<theme id>.<instance>.ref / .visible / .<setting id> / .<element>.<attribute>.

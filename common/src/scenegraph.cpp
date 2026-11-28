@@ -61,6 +61,14 @@ const Prop kLayer[] = {
     {L"repeat", Type::Enum, 0, 0, kRepeats, false, L"loop"},
     {L"gap", Type::Range, 0, 3600, nullptr, false, L""},
 };
+// <greeting>, which is not a node: it plays a sound at the desktop.
+const Prop kGreeting[] = {
+    {L"sound", Type::Asset, 0, 0, nullptr, false, L""},
+    {L"volume", Type::Number, 0, 1, nullptr, false, L"1"},
+    {L"delay", Type::Number, 0, 10, nullptr, false, L"0"},
+};
+// What a greeting's `when` can read besides settings: what is known at the desktop, where it plays.
+const wchar_t *const kGreetingData[] = {L"clock.period", L"date.season", L"battery.state", L"power.source", nullptr};
 const Prop kFill[] = {
     {L"color", Type::Color, 0, 0, nullptr, true, L"#000000"},
     {L"colors", Type::Colors, 0, 0, nullptr, false, L""},
@@ -291,6 +299,7 @@ bool PackageExtension(AssetKind kind, std::wstring_view f) {
         return Ends(f, L".png") || Ends(f, L".jpg") || Ends(f, L".jpeg") || Ends(f, L".tex");
     case AssetKind::Video: return Ends(f, L".mp4") || Ends(f, L".mov") || Ends(f, L".mkv") || Ends(f, L".webm");
     case AssetKind::Lottie: return Ends(f, L".json");
+    case AssetKind::Sound: return Ends(f, L".wav") || Ends(f, L".mp3") || Ends(f, L".m4a") || Ends(f, L".flac");
     default: return Ends(f, L".hlsl");
     }
 }
@@ -300,6 +309,7 @@ std::wstring StoredName(const Asset &a, size_t frame) {
     case AssetKind::Frames: return L"textures/" + a.id + L"-" + std::to_wstring(frame) + L".tex";
     case AssetKind::Video: return L"video.mp4";
     case AssetKind::Lottie: return L"lottie/" + a.id + L".json";
+    case AssetKind::Sound: return L"sounds/" + a.id + L".wav";
     default: return L"shaders/" + a.id + L".hlsl";
     }
 }
@@ -496,7 +506,7 @@ public:
     }
 
     bool Assets(const xml::Element &e) {
-        size_t images = 0, videos = 0, lotties = 0, shaders = 0;
+        size_t images = 0, videos = 0, lotties = 0, shaders = 0, sounds = 0;
         for (const auto &a : e.children) {
             Asset asset; asset.line = a.line;
             const auto *id = a.Find(L"id");
@@ -507,6 +517,7 @@ public:
             else if (a.name == L"frames") asset.kind = AssetKind::Frames;
             else if (a.name == L"video") asset.kind = AssetKind::Video;
             else if (a.name == L"lottie") asset.kind = AssetKind::Lottie;
+            else if (a.name == L"sound") asset.kind = AssetKind::Sound;
             else if (a.name == L"shader") {
                 const auto *kind = a.Find(L"kind");
                 if (!kind || (*kind != L"layer" && *kind != L"effect")) return Fail(a, L"a shader's kind is layer or effect");
@@ -537,6 +548,7 @@ public:
             case AssetKind::Video: if (++videos > kMaxVideos) return Fail(a, L"a scene has at most one video"); break;
             case AssetKind::Lottie: if (++lotties > kMaxLotties) return Fail(a, L"too many Lottie animations"); break;
             case AssetKind::LayerShader: case AssetKind::EffectShader: if (++shaders > kMaxShaders) return Fail(a, L"too many shaders"); break;
+            case AssetKind::Sound: if (++sounds > kMaxSounds) return Fail(a, L"too many sounds"); break;
             default: if (++images > kMaxImages) return Fail(a, L"too many images"); break;
             }
             d.assets.push_back(std::move(asset));
@@ -797,6 +809,33 @@ public:
         return true;
     }
 
+    // <greeting sound volume delay when>: no children; its values are checked as attributes are.
+    bool ReadGreeting(const xml::Element &e) {
+        if (d.greetings.size() == kMaxGreetings) return Fail(e, L"too many greetings");
+        if (!e.children.empty()) return Fail(e, L"a greeting has no children");
+        Greeting g;
+        g.line = e.line;
+        for (const auto &[k, v] : e.attributes) {
+            if (k == L"when") {
+                if (!CheckCondition(e.line, v, false)) return false;
+                Condition c;
+                SplitCondition(v, &c);
+                if (!c.setting && !InWords(kGreetingData, c.name))
+                    return Fail(e, L"a greeting's condition reads settings, clock.period, date.season, battery.state or power.source: " + v);
+                g.when = v;
+                continue;
+            }
+            const Prop *p = nullptr;
+            for (const Prop &q : kGreeting) if (k == q.name) p = &q;
+            if (!p) return Fail(e, L"unknown attribute " + k);
+            if (!Value(e.line, *p, v, {AssetKind::Sound})) return false;
+            (k == L"sound" ? g.sound : k == L"volume" ? g.volume : g.delay) = v;
+        }
+        if (g.sound.empty()) return Fail(e, L"a greeting needs a sound");
+        d.greetings.push_back(std::move(g));
+        return true;
+    }
+
     bool Run() {
         const auto &root = d.xml;
         const auto *format = root.Find(L"format");
@@ -833,6 +872,10 @@ public:
         bool any = false;
         for (const auto &e : root.children) {
             if (e.name == L"settings" || e.name == L"assets") continue;
+            if (e.name == L"greeting") {
+                if (!ReadGreeting(e)) return false;
+                continue;
+            }
             if (e.name == L"camera") {
                 if (++cameras > 1 || !e.attributes.empty()) return Fail(e, L"one <camera> without attributes");
                 for (const auto &c : e.children) {
@@ -965,6 +1008,7 @@ struct Evaluator {
     const Values &values;
     const Inputs &in;
     uint32_t order = 0;
+    bool everything = false;  // place nodes whose condition does not hold as well
 
     double Num(const std::wstring &v) { const auto c = Components(Resolve(d, values, v)); return c.empty() ? 0 : c[0]; }
 
@@ -1012,7 +1056,7 @@ struct Evaluator {
 
     bool Place(const scenegraph::Node &n, Placed *out) {
         const uint32_t salt = Hash(0x51A7E000u, ++order);
-        if (const auto *w = n.Find(L"when"); w && !Holds(d, values, in, *w)) {
+        if (const auto *w = n.Find(L"when"); w && !everything && !Holds(d, values, in, *w)) {
             for (const auto &c : n.children) Skip(c);
             return false;
         }
@@ -1216,6 +1260,23 @@ bool Bake(const Document &d, const Values &values, Document *out, std::wstring *
     return Parse(xml::Write(root), d.mode, out, why);
 }
 
+bool PickGreeting(const Document &d, const Values &values, const Inputs &in, ChosenGreeting *out) {
+    for (const Greeting &g : d.greetings) {
+        if (!Holds(d, values, in, g.when)) continue;
+        ChosenGreeting c;
+        c.sound = Resolve(d, values, g.sound);
+        const Asset *a = d.FindAsset(c.sound);
+        if (!a || a->kind != AssetKind::Sound) continue;
+        double n = 0;
+        if (!g.volume.empty() && Number(Resolve(d, values, g.volume), &n)) c.volume = std::clamp(n, 0.0, 1.0);
+        if (!g.delay.empty() && Number(Resolve(d, values, g.delay), &n)) c.delay = std::clamp(n, 0.0, 10.0);
+        c.line = g.line;
+        *out = std::move(c);
+        return true;
+    }
+    return false;
+}
+
 std::wstring Period(const Inputs &in) {
     const double h = in.day * 24;
     if (h >= 5 && h < 7) return L"dawn";
@@ -1246,6 +1307,297 @@ Frame Evaluate(const Document &d, const Values &values, const Inputs &in) {
         if (ev.Place(n, &p)) f.nodes.push_back(std::move(p));
     }
     return f;
+}
+
+Size Natural(const Placed &p, Size parent, const OwnSize &own) {
+    if (p.node->kind == NodeKind::Group) return Extent(p, parent, own);
+    if (p.node->kind != NodeKind::Layer) return parent;
+    const Size s = own ? own(p) : Size{};
+    return s.w > 0 && s.h > 0 ? s : parent;
+}
+
+Size BoxOf(const Placed &p, double w, double h, Size parent, const OwnSize &own) {
+    const Size n = Natural(p, parent, own);
+    if (p.full) {
+        if (n.w <= 0 || n.h <= 0 || p.fit == Fit::Stretch) return parent;
+        const double s = p.fit == Fit::Cover ? std::max(parent.w / n.w, parent.h / n.h) : std::min(parent.w / n.w, parent.h / n.h);
+        return {n.w * s, n.h * s};
+    }
+    if (w > 0 && h > 0) return {w, h};
+    if (w > 0) return {w, n.w > 0 ? w * n.h / n.w : w};
+    if (h > 0) return {n.h > 0 ? h * n.w / n.h : h, h};
+    return n;
+}
+
+Size Extent(const Placed &group, Size parent, const OwnSize &own) {
+    Size e;
+    for (const auto &c : group.children) {
+        if (c.full) continue;
+        auto text = [&](const wchar_t *k) {
+            const auto it = c.text.find(k);
+            if (it == c.text.end()) return 0.0;
+            const auto v = Components(it->second);
+            return v.empty() ? 0.0 : (double)v[0];
+        };
+        const Size box = BoxOf(c, text(L"width"), text(L"height"), parent, own);
+        const auto at = c.text.find(L"anchor");
+        const int anchor = at == c.text.end() ? 0 : std::max(0, IndexOf(kAnchors, at->second));
+        e.w = std::max(e.w, text(L"x") - (anchor % 3) * .5 * box.w + box.w);
+        e.h = std::max(e.h, text(L"y") - (anchor / 3) * .5 * box.h + box.h);
+    }
+    return e.w > 0 && e.h > 0 ? e : parent;
+}
+
+namespace {
+// The lowest and highest a number can be.
+struct Span {
+    double lo = 0, hi = 0;
+    void Take(double v) { lo = std::min(lo, v); hi = std::max(hi, v); }
+    void Take(Span s) { Take(s.lo); Take(s.hi); }
+    double Most() const { return std::max(std::abs(lo), std::abs(hi)); }
+};
+
+// The numbers a literal or a $setting can stand for: a number setting's range, or every value
+// of a choice or toggle, which must all be numbers.
+bool SpanOf(const Document &d, const std::wstring &text, Span *out) {
+    double v = 0;
+    if (text.empty()) return false;
+    if (text[0] != L'$') {
+        if (!Number(text, &v)) return false;
+        *out = {v, v};
+        return true;
+    }
+    const Setting *s = d.FindSetting(text.substr(1));
+    if (!s || s->image) return false;
+    if (s->base.kind == skin::SettingKind::Number) {
+        if (s->base.min > s->base.max) return false;
+        *out = {s->base.min, s->base.max};
+        return true;
+    }
+    if (s->base.options.empty()) return false;
+    for (size_t i = 0; i < s->base.options.size(); ++i) {
+        if (!Number(s->base.options[i].value, &v)) return false;
+        if (i == 0) *out = {v, v};
+        else out->Take(v);
+    }
+    return true;
+}
+
+// The lowest and highest a numeric property can be: as written (or its default), unless keys or a
+// drive set it, widened by what waves and wanders add. False when some part has no bound.
+bool PropertySpan(const Document &d, const std::vector<Motion> &motions, const std::wstring &written, const std::wstring &property,
+                  Span *out) {
+    Span value, a, b;
+    if (!SpanOf(d, written, &value)) return false;
+    double added = 0;
+    for (const Motion &m : motions) {
+        if (m.property != property) continue;
+        switch (m.kind) {
+        case MotionKind::Keys:
+            for (size_t i = 0; i < m.keys.size(); ++i) {
+                if (!SpanOf(d, m.keys[i].value, &a)) return false;
+                if (i == 0) value = a;
+                else value.Take(a);
+                // Between two keys the eased fraction stays within 0..1 and the heights of a
+                // bezier's control points, which may reach past them.
+                if (i + 1 < m.keys.size() && m.keys[i].ease == Ease::Bezier) {
+                    if (!SpanOf(d, m.keys[i + 1].value, &b)) return false;
+                    const double y1 = m.keys[i].bezier[1], y2 = m.keys[i].bezier[3];
+                    for (const double u : {std::min({0.0, y1, y2}), std::max({1.0, y1, y2})})
+                        for (const double va : {a.lo, a.hi})
+                            for (const double vb : {b.lo, b.hi}) value.Take(va + (vb - va) * u);
+                }
+            }
+            break;
+        case MotionKind::Drive:
+            // The input is held to its range, so the value stays between from and to.
+            if (!SpanOf(d, m.from, &a) || !SpanOf(d, m.to, &b)) return false;
+            value = a;
+            value.Take(b);
+            break;
+        case MotionKind::Wave: case MotionKind::Wander:
+            // A wander's noise stays within -1..1, as a wave's sine does.
+            if (!SpanOf(d, m.amplitude, &a)) return false;
+            added += a.Most();
+            break;
+        }
+    }
+    *out = {value.lo - added, value.hi + added};
+    return true;
+}
+
+bool FromSetting(const Node &n, const wchar_t *name) {
+    const auto *v = n.Find(name);
+    return v && !v->empty() && (*v)[0] == L'$';
+}
+bool Moved(const Node &n, const wchar_t *property) {
+    for (const Motion &m : n.motions) if (m.property == property) return true;
+    return false;
+}
+// The most a node's own scale stretches it in any direction.
+bool MostScale(const Document &d, const Node &n, double *out) {
+    Span s, x, y;
+    auto written = [&](const wchar_t *k) { const auto *v = n.Find(k); return v ? *v : std::wstring(L"1"); };
+    if (!PropertySpan(d, n.motions, written(L"scale"), L"scale", &s) || !PropertySpan(d, n.motions, written(L"scale-x"), L"scale-x", &x) ||
+        !PropertySpan(d, n.motions, written(L"scale-y"), L"scale-y", &y))
+        return false;
+    *out = s.Most() * std::max(x.Most(), y.Most());
+    return true;
+}
+// Whether a node's box is as written at every moment: its size and how it fills its parent are not
+// moved by motions or chosen by settings.
+bool KeepsBox(const Node &n) {
+    return !FromSetting(n, L"width") && !FromSetting(n, L"height") && !FromSetting(n, L"full") && !FromSetting(n, L"fit") &&
+           !Moved(n, L"width") && !Moved(n, L"height");
+}
+// Whether a node takes the same room in its group at every moment: always shown, placed and sized
+// as written, with the same content; for a group, all of that for everything in it. A picture the
+// user chose for an <image> setting takes its default's box, so that setting changes no room.
+bool Fixed(const Document &d, const Node &n) {
+    if (n.Find(L"when") || !KeepsBox(n) || FromSetting(n, L"x") || FromSetting(n, L"y") || FromSetting(n, L"anchor")) return false;
+    if (FromSetting(n, L"source")) {
+        const Setting *s = d.FindSetting(n.Find(L"source")->substr(1));
+        if (!s || !s->image) return false;
+    }
+    for (const Node &c : n.children) if (!Fixed(d, c)) return false;
+    return true;
+}
+// The assets a node's source can name: the one written, or each a setting's values can name.
+std::vector<const Asset *> Sources(const Document &d, const Node &n) {
+    std::vector<const Asset *> out;
+    const auto *src = n.Find(L"source");
+    if (!src) return out;
+    auto add = [&](const std::wstring &id) {
+        const Asset *a = d.FindAsset(id);
+        if (a && std::find(out.begin(), out.end(), a) == out.end()) out.push_back(a);
+    };
+    if (src->empty() || (*src)[0] != L'$') add(*src);
+    else if (const Setting *s = d.FindSetting(src->substr(1))) {
+        add(s->base.fallback);
+        if (!s->image)
+            for (const auto &o : s->base.options) add(o.value);
+    }
+    return out;
+}
+
+// Walks the node tree beside the same tree placed at the defaults with every node shown, carrying
+// down the most screen pixels a unit of each parent can cover.
+struct Reckoner {
+    const Document &d;
+    const std::function<Size(const std::wstring &)> &size;
+    std::map<std::wstring, double> most;
+    std::set<std::wstring> unbounded;
+    bool unknown = false;  // a content size the layout needed was not given
+
+    Size OwnOf(const Asset *a) {
+        if (!a || a->kind == AssetKind::LayerShader || a->kind == AssetKind::EffectShader || a->files.empty()) return {};
+        const Size s = size(a->files.front());
+        if (s.w <= 0 || s.h <= 0) unknown = true;
+        return s;
+    }
+    // Every picture the node and those inside it can show is left as it is.
+    void Unbound(const Node &n) {
+        if (n.kind == NodeKind::Layer || n.kind == NodeKind::Particles)
+            for (const Asset *a : Sources(d, n))
+                if (a->kind == AssetKind::Image || a->kind == AssetKind::Frames)
+                    for (const auto &f : a->files) unbounded.insert(f);
+        for (const Node &c : n.children) Unbound(c);
+    }
+    // `factor`: the most screen pixels a unit of the parent can cover, 0 when it has no bound.
+    // `parentFixed`: whether the parent's box, which `full` fills and a group's content can take,
+    // is the same at every moment.
+    void Walk(const Node &n, const Placed &p, Size parent, bool parentFixed, double factor) {
+        double scale = 0;
+        if (factor <= 0 || !MostScale(d, n, &scale) || !KeepsBox(n) || (p.full && !parentFixed)) return Unbound(n);
+        factor *= scale;
+        const OwnSize own = [this](const Placed &q) { return OwnOf(d.FindAsset(q.source)); };
+        if (n.kind == NodeKind::Group) {
+            bool fixed = true;
+            for (const Node &c : n.children) fixed = fixed && Fixed(d, c);
+            unknown = false;
+            const Size box = BoxOf(p, p.width, p.height, parent, own), content = Natural(p, parent, own);
+            double inner = 1;
+            // A group with neither a size nor `full` is as big as its content, whatever it holds;
+            // one with a size scales its content into it, so that content must not change.
+            if (n.Find(L"width") || n.Find(L"height") || p.full) {
+                if (!fixed || !parentFixed || unknown || content.w <= 0 || content.h <= 0) return Unbound(n);
+                inner = std::max(box.w / content.w, box.h / content.h);
+            }
+            const bool contentFixed = fixed && parentFixed && !unknown;
+            for (size_t i = 0; i < n.children.size() && i < p.children.size(); ++i)
+                Walk(n.children[i], p.children[i], content, contentFixed, factor * inner);
+            return;
+        }
+        if (n.kind == NodeKind::Particles) return Unbound(n);
+        if (n.kind != NodeKind::Layer) return;
+        for (const Asset *a : Sources(d, n)) {
+            if (a->kind != AssetKind::Image && a->kind != AssetKind::Frames) continue;
+            unknown = false;
+            const Size natural = OwnOf(a);
+            // A frame sequence's box comes from its first frame; every frame is drawn over it.
+            const Size box = BoxOf(p, p.width, p.height, parent, [&](const Placed &) { return natural; });
+            for (const auto &f : a->files) {
+                const Size s = size(f);
+                if (unknown || s.w <= 0 || s.h <= 0 || box.w <= 0 || box.h <= 0) {
+                    unbounded.insert(f);
+                    continue;
+                }
+                double &m = most[f];
+                m = std::max(m, factor * std::max(box.w / s.w, box.h / s.h));
+            }
+        }
+    }
+};
+}  // namespace
+
+double KeptShare(double most) {
+    const double wanted = most * 1.1;
+    return most > 0 && wanted < 0.8 ? wanted : 1;
+}
+
+std::map<std::wstring, double> MostScreenPixels(const Document &d, const std::function<Size(const std::wstring &)> &size,
+                                                const std::vector<Size> &screens) {
+    // The stage covers a screen, so a unit of it is as many pixels as the screen needs to be covered.
+    double unit = 0;
+    for (const Size &s : screens)
+        if (s.w > 0 && s.h > 0) unit = std::max({unit, s.w / d.width, s.h / d.height});
+    Reckoner r{d, size};
+    const Values defaults;
+    const Inputs in;
+    Evaluator ev{d, defaults, in};
+    ev.everything = true;
+    Span zoom;
+    const bool zooms = PropertySpan(d, d.camera, L"1", L"scale", &zoom);
+    zoom = {std::max(0.1, zoom.lo), std::max(0.1, zoom.hi)};  // as Evaluate holds it
+    for (const Node &n : d.nodes) {
+        Placed p;
+        ev.Place(n, &p);
+        double factor = unit;
+        bool stageBox = true;
+        if (FromSetting(n, L"space")) factor = 0;
+        else if (p.space == Space::Screen) stageBox = false;  // its parent is the screen, whatever its shape
+        else {
+            // The camera's zoom reaches a node by its depth, 1 + (zoom - 1) * depth: most at a corner.
+            Span depth;
+            const auto *written = n.Find(L"depth");
+            if (!zooms || !SpanOf(d, written ? *written : L"1", &depth)) factor = 0;
+            else {
+                double reach = 0;
+                for (const double z : {zoom.lo, zoom.hi})
+                    for (const double k : {depth.lo, depth.hi}) reach = std::max(reach, std::abs(1 + (z - 1) * k));
+                factor *= reach;
+            }
+        }
+        r.Walk(n, p, {(double)d.width, (double)d.height}, stageBox, factor);
+    }
+    std::map<std::wstring, double> out;
+    for (const Asset &a : d.assets)
+        if (a.kind == AssetKind::Image || a.kind == AssetKind::Frames)
+            for (const auto &f : a.files) {
+                const auto it = r.most.find(f);
+                out[f] = r.unbounded.count(f) || it == r.most.end() ? 0 : it->second;
+            }
+    return out;
 }
 
 bool EffectMoves(const Effect &effect) { return !effect.source.empty() || TimeDriven(effect.type); }
@@ -1335,6 +1687,7 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Vector: return L"one to four numbers, or a colour";
     case Type::Asset:
         if (std::wstring(p.name) == L"mask") return L"a `<mask>` asset's id";
+        if (element == L"greeting") return L"a `<sound>` asset's id";
         return element == L"particles" ? L"an `<image>` or `<frames>` asset's id"
                                        : L"an `<image>`, `<frames>`, `<video>`, `<lottie>` or `kind=\"layer\"` `<shader>` asset's id";
     }
@@ -1351,6 +1704,7 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"layer", std::begin(kLayer), std::end(kLayer));
     add(L"fill", std::begin(kFill), std::end(kFill));
     add(L"particles", std::begin(kParticles), std::end(kParticles));
+    add(L"greeting", std::begin(kGreeting), std::end(kGreeting));
     for (const auto &s : Effects()) add(L"effect " + std::wstring(s.type), s.props.data(), s.props.data() + s.props.size());
     return out;
 }
@@ -1455,6 +1809,9 @@ int FormatOf(std::string_view utf8) {
     if (*format == L"2") return 2;
     return 0;
 }
+
+std::wstring SoundName(const Asset &sound) { return StoredName(sound, 0); }
+bool IsSoundFile(std::wstring_view name) { return name.rfind(L"sounds/", 0) == 0; }
 
 std::wstring ChosenName(const std::wstring &settingId) { return L"chosen/" + settingId + L".bmp"; }
 std::wstring CompiledName(const Asset &a) { return L"shaders/" + a.id + L".dxbc"; }

@@ -10,11 +10,14 @@
 
 namespace animelogon::scene {
 
-// A picture particles wear: a texture and the part of it in use.
+// A picture particles wear: a texture and the part of it in use, and the part of the picture's
+// box that part covers (x, y, width, height as fractions), less than all of it for a picture whose
+// transparent margins were cut away.
 struct ParticlePicture {
     ID3D11ShaderResourceView *view = nullptr;
     float u = 1, v = 1;
     bool premultiplied = true;
+    float crop[4]{0, 0, 1, 1};
 };
 
 // Where one emitter's particles land: its box (boxWidth x boxHeight in its units) carried onto a

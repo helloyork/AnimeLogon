@@ -2,6 +2,8 @@
 // node tree looks like, pixel by pixel. The sandbox around them is tested in scene_runtime_tests.
 #include "check.h"
 #include <d3d11.h>
+#include <objbase.h>
+#include <wincodec.h>
 #include <wrl/client.h>
 #include <cmath>
 #include <cstdio>
@@ -503,4 +505,140 @@ TEST(SceneRendererShowsThePictureTheUserChose) {
     CHECK(plain.Open({{L"scene.xml", Bytes(xml)}, {L"red.tex", Solid(plain.device.Get(), 20, 10, 0xFFFF0000)}}, 100, 50));
     const Picture q = plain.Draw(0);
     CHECK(q.width == 100 && Near(q.At(30, 20), 0, 0, 255));
+}
+
+namespace {
+// A PNG with an alpha channel, painted pixel by pixel (0xAARRGGBB), as an author's picture is.
+template <typename Paint> std::vector<uint8_t> AlphaPng(uint32_t w, uint32_t h, Paint paint) {
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (uint32_t y = 0; y < h; ++y)
+        for (uint32_t x = 0; x < w; ++x) {
+            const uint32_t argb = paint(x, y);
+            uint8_t *q = &bgra[((size_t)y * w + x) * 4];
+            q[0] = argb & 255; q[1] = (argb >> 8) & 255; q[2] = (argb >> 16) & 255; q[3] = argb >> 24;
+        }
+    const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+    std::vector<uint8_t> out;
+    {
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IStream> stream;
+        ComPtr<IWICBitmapEncoder> encoder;
+        ComPtr<IWICBitmapFrameEncode> frame;
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        HGLOBAL memory = nullptr;
+        STATSTG stat{};
+        if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+            SUCCEEDED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) && SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+            SUCCEEDED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) && SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) &&
+            SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&format)) &&
+            format == GUID_WICPixelFormat32bppBGRA && SUCCEEDED(frame->WritePixels(h, w * 4, (UINT)bgra.size(), bgra.data())) &&
+            SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit()) && SUCCEEDED(GetHGlobalFromStream(stream.Get(), &memory)) &&
+            SUCCEEDED(stream->Stat(&stat, STATFLAG_NONAME))) {
+            const auto *p = static_cast<const uint8_t *>(GlobalLock(memory));
+            if (p) out.assign(p, p + stat.cbSize.QuadPart);
+            GlobalUnlock(memory);
+        }
+    }
+    if (com) CoUninitialize();
+    return out;
+}
+// Whether two pictures differ by no more than `tolerance` in any channel of any pixel.
+bool Same(const Picture &a, const Picture &b, int tolerance) {
+    if (a.width != b.width || a.height != b.height || a.bgra.size() != b.bgra.size() || a.bgra.empty()) return false;
+    for (size_t i = 0; i < a.bgra.size(); ++i)
+        if (std::abs(a.bgra[i] - b.bgra[i]) > tolerance) {
+            std::printf("    pixel %zu, %zu differs: %d against %d\n", i / 4 % a.width, i / 4 / a.width, a.bgra[i], b.bgra[i]);
+            return false;
+        }
+    return true;
+}
+const scene::File *Texture(const scene::Files &files, const wchar_t *name, texture::Info *info) {
+    const scene::File *f = sg::Find(files, name);
+    std::wstring why;
+    return f && texture::Read(f->bytes.data(), f->bytes.size(), info, nullptr, &why) ? f : nullptr;
+}
+}  // namespace
+
+// A picture's fully transparent margins are cut away when it is imported, keeping four transparent
+// pixels around what shows; it is laid out by its own size and drawn as the whole picture was.
+TEST(SceneImportCutsAwayTransparentMarginsAndDrawsTheSame) {
+    // Transparent but for a red square with a half-transparent rim: 23..40 by 7..24.
+    auto paint = [](uint32_t x, uint32_t y) -> uint32_t {
+        if (x >= 24 && x < 40 && y >= 8 && y < 24) return 0xFFFF0000;
+        if (x >= 23 && x < 41 && y >= 7 && y < 25) return 0x80FF0000;
+        return 0;
+    };
+    const std::string body = "<fill color=\"#000000\"/><layer source=\"a\" x=\"10\" y=\"-5\" rotation=\"10\"/>";
+    const std::string cutXml = Scene("<assets><image id=\"a\" file=\"a.png\" exact=\"true\"/></assets>" + body);
+    const std::string wholeXml = Scene("<assets><image id=\"a\" file=\"a.tex\" exact=\"true\"/></assets>" + body);
+    const scene::Files package{{L"scene.xml", Bytes(cutXml)}, {L"a.png", AlphaPng(64, 64, paint)}};
+    Stage cut, whole;
+    scene::Files library;
+    texture::Info info;
+    CHECK(scene::Import(cut.device.Get(), package, &library, &cut.why) && Texture(library, L"textures/a.tex", &info));
+    CHECK(!info.Whole() && info.PictureWidth() == 64 && info.PictureHeight() == 64 && info.cropX == 19 && info.cropY == 3 &&
+          info.cropWidth == 26 && info.cropHeight == 26 && info.usedWidth == 26 && info.usedHeight == 26);
+    CHECK(cut.Open(package, 200, 100));
+    CHECK(whole.Open({{L"scene.xml", Bytes(wholeXml)}, {L"a.tex", Painted(whole.device.Get(), 64, 64, paint)}}, 200, 100));
+    const Picture a = cut.Draw(0), b = whole.Draw(0);
+    CHECK(Same(a, b, 2));
+    CHECK(a.width == 200 && Near(a.At(2 * 42, 2 * 11), 0, 0, 255, 8));
+
+    // A picture the user chose still covers the whole box the default's own size gives.
+    const std::string chosenXml = Scene("<settings><image id=\"hero\" label=\"Hero\" default=\"a\"/></settings>"
+                                        "<assets><image id=\"a\" file=\"a.png\" exact=\"true\"/></assets>"
+                                        "<fill color=\"#000000\"/><layer source=\"$hero\" x=\"10\" y=\"5\"/>");
+    std::vector<uint8_t> green(32 * 32 * 4);
+    for (size_t i = 0; i < green.size(); i += 4) { green[i] = 0; green[i + 1] = 255; green[i + 2] = 0; green[i + 3] = 255; }
+    Stage chosen;
+    CHECK(chosen.Open({{L"scene.xml", Bytes(chosenXml)}, {L"a.png", AlphaPng(64, 64, paint)}}, 100, 50, 0,
+                      {{sg::ChosenName(L"hero"), bitmap::Build(32, 32, green.data(), green.size())}}));
+    const Picture c = chosen.Draw(0);
+    CHECK(c.width == 100 && Near(c.At(12, 7), 0, 255, 0, 8) && Near(c.At(72, 47), 0, 255, 0, 8) && Near(c.At(8, 7), 0, 0, 0));
+}
+
+// A picture with more detail than any screen shows of it is made smaller when imported: on a
+// 3840 x 2160 stage a unit is a pixel of a 4K screen, so a 1024-pixel picture shown 256 points wide
+// keeps a quarter of its pixels and a tenth more. It still lies where it did, the right way round.
+TEST(SceneImportKeepsNoMoreDetailThanAScreenShows) {
+    auto quarters = [](uint32_t x, uint32_t y) -> uint32_t {
+        return y < 512 ? (x < 512 ? 0xFFFF0000 : 0xFF00FF00) : (x < 512 ? 0xFF0000FF : 0xFFFFFFFF);
+    };
+    const std::vector<uint8_t> png = AlphaPng(1024, 1024, quarters);
+    auto xml = [](const char *exact) {
+        return Scene(std::string("<assets><image id=\"q\" file=\"q.png\"") + exact + "/></assets>"
+                     "<fill color=\"#000000\"/><layer source=\"q\" x=\"400\" y=\"200\" width=\"256\"/>", 3840, 2160);
+    };
+    const scene::Files package{{L"scene.xml", Bytes(xml(""))}, {L"q.png", png}};
+    Stage s;
+    scene::Files library;
+    texture::Info info;
+    CHECK(scene::Import(s.device.Get(), package, &library, &s.why) && Texture(library, L"textures/q.tex", &info));
+    CHECK(info.usedWidth == 282 && info.usedHeight == 282 && info.PictureWidth() == 1024 && info.cropX == 0 && info.cropWidth == 1024);
+    // A larger screen on this PC keeps more; a picture marked exact keeps every pixel.
+    CHECK(scene::Import(s.device.Get(), package, &library, &s.why, 7680, 4320) && Texture(library, L"textures/q.tex", &info) &&
+          info.usedWidth == 564 && info.PictureWidth() == 1024);
+    CHECK(scene::Import(s.device.Get(), {{L"scene.xml", Bytes(xml(" exact=\"true\""))}, {L"q.png", png}}, &library, &s.why) &&
+          Texture(library, L"textures/q.tex", &info) && info.usedWidth == 1024 && info.Whole());
+    // Drawn at a quarter of 4K the box is 64 pixels square at (100, 50).
+    CHECK(s.Open(package, 960, 540));
+    const Picture p = s.Draw(0);
+    if (p.width != 960) { CHECK(false); return; }
+    CHECK(Near(p.At(116, 66), 0, 0, 255, 12) && Near(p.At(148, 66), 0, 255, 0, 12) && Near(p.At(116, 98), 255, 0, 0, 12) &&
+          Near(p.At(148, 98), 255, 255, 255, 12));
+    CHECK(Near(p.At(98, 66), 0, 0, 0) && Near(p.At(166, 98), 0, 0, 0) && Near(p.At(116, 48), 0, 0, 0) && Near(p.At(148, 116), 0, 0, 0));
+}
+
+// Particles wearing a picture whose margins were cut away look as they do wearing the whole one.
+TEST(SceneParticlesWearACutPictureAsTheWholeOne) {
+    auto dot = [](uint32_t x, uint32_t y) -> uint32_t { return x >= 6 && x < 10 && y >= 6 && y < 10 ? 0xFFFF0000 : 0; };
+    auto xml = [](const char *file) {
+        return Scene(std::string("<assets><image id=\"dot\" file=\"") + file + "\" exact=\"true\"/></assets><fill color=\"#000000\"/>"
+                     "<particles source=\"dot\" emit=\"point\" rate=\"5\" lifetime=\"4\" max=\"20\" speed=\"0\" size=\"16\" fade=\"0\"/>", 100, 50);
+    };
+    Stage cut, whole;
+    CHECK(cut.Open({{L"scene.xml", Bytes(xml("dot.png"))}, {L"dot.png", AlphaPng(16, 16, dot)}}, 200, 100));
+    CHECK(whole.Open({{L"scene.xml", Bytes(xml("dot.tex"))}, {L"dot.tex", Painted(whole.device.Get(), 16, 16, dot)}}, 200, 100));
+    const Picture a = cut.Draw(10), b = whole.Draw(10);
+    CHECK(Same(a, b, 2) && Near(a.At(100, 50), 0, 0, 255, 8));
 }
