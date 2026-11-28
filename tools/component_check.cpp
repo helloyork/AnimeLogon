@@ -632,6 +632,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.media, L"what is playing");
     add(reads.session, L"the session");
     add(reads.audio, L"the sound playing");
+    add(reads.system, L"the volume and brightness");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (!what.empty()) *summary += L"; reads " + what;
     if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");

@@ -76,3 +76,34 @@ TEST(Nv12PaddedPlaneRows) {
     CHECK(Nv12Lock::PlaneRows(1080, 1920u * 1080 * 3 / 2 + 4096, 1920) == 1080);
     CHECK(Nv12Lock::PlaneRows(1080, 1000, 1920) == 0);
 }
+
+TEST(WakeKeySoundKeysNeitherWakeNorAreWithheld) {
+    // Volume, mute and media keys are Windows' to act on while the screen stays up.
+    for (DWORD vk : {VK_VOLUME_MUTE, VK_VOLUME_DOWN, VK_VOLUME_UP, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PREV_TRACK, VK_MEDIA_STOP,
+                     VK_MEDIA_PLAY_PAUSE}) {
+        CHECK(wake::IsSoundKey(vk) && !wake::IsWakeKey(vk, false, false, false));
+        KeyLatch latch;
+        KeyState s;
+        s.armed = true;
+        s.displayOff = true;  // not even taken to light a dark panel
+        CHECK(DecideKey(latch, s, vk, true, false, wake::IsWakeKey(vk, false, false, false)) == KeyVerdict::Pass);
+        CHECK(!latch.taken && !latch.litDisplay);
+    }
+    CHECK(!wake::IsSoundKey(VK_BROWSER_HOME) && !wake::IsSoundKey(VK_LAUNCH_MAIL) && wake::IsWakeKey('A', false, false, false));
+
+    // Raw input does not count them as a press either; the next key does.
+    wake::Intent intent;
+    intent.Prime({}, 100);
+    auto key = [](USHORT vk, bool up) {
+        RAWINPUT in{};
+        in.header.dwType = RIM_TYPEKEYBOARD;
+        in.header.dwSize = sizeof(RAWINPUT);
+        in.data.keyboard.VKey = vk;
+        in.data.keyboard.MakeCode = 0x30;
+        in.data.keyboard.Flags = up ? RI_KEY_BREAK : RI_KEY_MAKE;
+        return in;
+    };
+    CHECK(!intent.ObserveRaw(key(VK_VOLUME_UP, false), 200) && !intent.ObserveRaw(key(VK_VOLUME_UP, true), 210));
+    CHECK(!intent.ObserveRaw(key(VK_MEDIA_PLAY_PAUSE, false), 220) && !intent.requested());
+    CHECK(intent.ObserveRaw(key('A', false), 230) && intent.requested());
+}

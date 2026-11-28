@@ -148,8 +148,23 @@ struct Component {
 };
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
-// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`).
+// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); and the
+// system actions (SystemAction).
 bool IsAction(const std::wstring &action, int pages);
+
+// What the lock screen does to the machine for a component: system.volume.step:+N or -N and
+// .set:N, system.mute.toggle, system.brightness.step:+N or -N and .set:N, and display.off. N is in
+// percent: a step from 1 to 100, a level from 0 to 100, written without leading zeros.
+struct SystemAction {
+    enum class What { Volume, Mute, Brightness, Display } what = What::Volume;
+    enum class How { Step, Set, Toggle, Off } how = How::Toggle;
+    int amount = 0;  // Step: -100..100, never 0; Set: 0..100
+};
+bool ParseSystemAction(const std::wstring &action, SystemAction *out);
+
+// A value a <slider> may set with bind:value: system.volume or system.brightness, each a level
+// from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
+bool IsBindable(const std::wstring &path);
 // The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
 // and previous go round.
 int PageAfter(const std::wstring &action, int page, int pages);

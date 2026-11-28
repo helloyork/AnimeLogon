@@ -119,6 +119,21 @@ Value MediaTable(const Moment &m) {
     return TableOf(std::move(media));
 }
 
+Value SystemTable(const Moment &m) {
+    expr::Table system;
+    if (m.data) {
+        const data::System &s = m.data->system;
+        if (s.volume >= 0.0f) {
+            Put(system, L"volume", Value::Number(std::round(std::clamp(s.volume, 0.0f, 1.0f) * 100.0f) / 100.0));
+            Put(system, L"mute", Value::Boolean(s.mute));
+            Put(system, L"device", Words(s.device));
+        }
+        if (s.brightness >= 0.0f)
+            Put(system, L"brightness", Value::Number(std::round(std::clamp(s.brightness, 0.0f, 1.0f) * 100.0f) / 100.0));
+    }
+    return TableOf(std::move(system));
+}
+
 Value SessionTable(const Moment &m) {
     expr::Table session;
     Put(session, L"state", Value::String(m.locked ? L"locked" : L"startup"));
@@ -137,7 +152,7 @@ public:
         roots_[L"session"] = SessionTable(m);
         roots_[L"settings"] = settings;
         roots_[L"store"] = TableOf({});
-        roots_[L"system"] = TableOf({});
+        roots_[L"system"] = SystemTable(m);
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
         roots_[L"service"] = TableOf(std::move(service));
@@ -554,13 +569,15 @@ private:
             buttons_.pop_back();
             return;
         }
-        const bool text = n.name == L"text", bar = n.name == L"bar", spectrum = n.name == L"spectrum";
-        const bool image = n.name == L"image", shape = n.name == L"shape";
+        const bool text = n.name == L"text", slider = n.name == L"slider", bar = n.name == L"bar" || slider;
+        const bool spectrum = n.name == L"spectrum", image = n.name == L"image", shape = n.name == L"shape";
         if ((!text && !bar && !spectrum && !image && !shape) || line->texts.size() >= kMaxItems) return;
         skin::Text t;
         std::vector<skin::Motion> motions;
-        skin::Evaluated attributes = Attributes(n, scope, bar ? L"value" : nullptr, &motions);
-        if (!buttons_.empty() && buttons_.back().index >= 0) {
+        skin::Evaluated attributes = Attributes(n, scope, bar && !slider ? L"value" : nullptr, &motions);
+        if (slider) {
+            Slider(n, scope, &attributes, &motions, &t);
+        } else if (!buttons_.empty() && buttons_.back().index >= 0) {
             // In a button: while it is hovered or held down, what its hover: and pressed: say, then
             // the element's own; each such attribute eases there and back.
             const ButtonScope &b = buttons_.back();
@@ -588,7 +605,7 @@ private:
             Content(n.children, scope, &t.value);
             Counting(n, scope, &t, &motions);
         }
-        if (bar) {
+        if (bar && !slider) {
             t.fraction = -1.0f;
             if (const Attribute *a = n.Find(L"value")) {
                 std::wstring v;
@@ -604,6 +621,42 @@ private:
         }
         Live(n, scope, motions, n.name, &t.live);
         line->texts.push_back(std::move(t));
+    }
+
+    // A <slider>: a button of its own that sets the value it binds (alc::IsBindable), drawn as a bar
+    // filled to that value -- empty while the value is not known. Its hover: and pressed: change its
+    // own attributes, easing there and back.
+    void Slider(const Node &n, const expr::Scope &scope, skin::Evaluated *attributes, std::vector<skin::Motion> *motions,
+                skin::Text *t) {
+        t->fraction = 0.0f;
+        const Directive *bind = nullptr;
+        for (const Directive &d : n.directives)
+            if (d.kind == Directive::Kind::Bind && d.value.name == L"value") bind = &d;
+        if (!bind || bind->value.expression < 0 || (size_t)bind->value.expression >= c_.expressions.size()) return;
+        const Value v = Eval(bind->value.expression, scope);
+        if (v.type() == Value::Type::Number && std::isfinite(v.number())) t->fraction = (float)std::clamp(v.number(), 0.0, 1.0);
+        if (out_.buttons.size() >= kMaxButtons) return;
+        skin::Button button;
+        button.key = Key(n);
+        for (wchar_t c : c_.expressions[bind->value.expression].source())
+            if (c != L' ' && c != L'\t' && c != L'\r' && c != L'\n') button.binds += c;
+        if (!IsBindable(button.binds)) return;
+        for (const auto &[name, value] : *attributes)
+            if (name == L"step" && skin::IsAttributeValue(L"slider", name, value)) button.step = (float)std::wcstod(value.c_str(), nullptr);
+        std::vector<std::wstring> changes;
+        const skin::Evaluated hover = States(n, Directive::Kind::Hover, scope, &changes);
+        const skin::Evaluated press = States(n, Directive::Kind::Pressed, scope, &changes);
+        if (!moment_.hovered.empty() && moment_.hovered == button.key) Override(*attributes, hover);
+        if (!moment_.pressed.empty() && moment_.pressed == button.key) Override(*attributes, press);
+        for (const std::wstring &name : changes)
+            if (std::none_of(motions->begin(), motions->end(), [&](const skin::Motion &m) { return m.attribute == name; })) {
+                skin::Motion m;
+                m.attribute = name;
+                m.seconds = kStateSeconds;
+                motions->push_back(std::move(m));
+            }
+        t->button = (int)out_.buttons.size();
+        out_.buttons.push_back(std::move(button));
     }
 
     // A <button> the walk is in: its place in out_.buttons (-1 past kMaxButtons), whether it is
@@ -647,10 +700,15 @@ Reads ReadsOf(const Component &c) {
                     r.playback = true;
             }
             if (starts(path, L"session")) r.session = true;
+            if (starts(path, L"system")) r.system = true;
         }
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {
             if (n.kind == Node::Kind::Element && n.name == L"spectrum") r.audio = true;
+            if (n.kind == Node::Kind::Element && n.name == L"slider") r.system = true;
+            if (n.kind == Node::Kind::Element && n.name == L"button")
+                for (const Attribute &a : n.attributes)
+                    if (a.kind == Attribute::Kind::Literal && ParseSystemAction(a.literal, nullptr)) r.system = true;
             scan(n.children);
             for (const auto &b : n.branches) scan(b);
             scan(n.otherwise);

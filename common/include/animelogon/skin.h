@@ -267,6 +267,10 @@ struct Text {
     float radius = 0.5f;                     // of the thickness: 0.5 rounds the ends fully
     uint32_t track = 0xFFFFFFFF;             // the part not yet filled
     float trackOpacity = 0.25f;
+    // Format 2's <slider> is a bar that can be dragged (Button::binds): `bar` is set too. `thumb` is
+    // the diameter in em of a round knob, in its colour, at the end of what is filled; 0: none.
+    bool slider = false;
+    float thumb = 0.0f;
 
     bool spectrum = false;  // a spectrum: `audio`, and length, radius, opacity and space
     Spectrum audio;
@@ -382,6 +386,11 @@ struct Button {
     std::wstring key;  // the <button>'s Live key, so the same button is known from one evaluation to the next
     // The actions (alc::IsAction) for a press, a long press and the wheel; empty for none.
     std::wstring action, longpress, wheelUp, wheelDown;
+    // A <slider>: the value it sets (alc::IsBindable), empty for a button. Pressing it or dragging
+    // along it sets that value from where the pointer is along it; the wheel moves it by `step`,
+    // a share of its length.
+    std::wstring binds;
+    float step = 0.02f;
 };
 
 struct Resolved {

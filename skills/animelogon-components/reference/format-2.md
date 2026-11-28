@@ -89,6 +89,7 @@ elements. Words go only inside `<text>`.
 | `<backdrop/>` | | as format 1's, and `blur` |
 | `<animate/>` | | `attribute`, `values` or `from` and `to`, `duration`, `delay`, `repeat`, `direction`, `easing`: see [Motion](#motion) |
 | `<button>` | inline elements | `action`, `longpress`, `wheel-up`, `wheel-down`; in a free panel the [placing](#turning-and-placing) attributes: see [Buttons](#buttons) |
+| `<slider/>` | | `bind:value` (required), `length`, `thickness`, `radius`, `color`, `opacity`, `track`, `track-opacity`, `space`, `thumb`, `step`, and the [placing](#turning-and-placing) attributes: see [Sliders](#sliders) |
 
 Inline elements (`<text>`, `<bar>`, `<spectrum>`, `<image>`, `<shape>`) and lines also take the
 placing attributes `rotate`, `scale`, `dx`, `dy`, `origin`, `x` and `y`.
@@ -211,6 +212,15 @@ A button needs at least one of them. Each names an action, as words:
 | `wake` | wakes the lock screen, as a key would |
 | `component.page.next`, `component.page.previous` | turns this placement's page on, or back, going round |
 | `component.page.set:N` | turns to page N |
+| `system.volume.step:+N`, `system.volume.step:-N` | turns the volume up or down by N percent (1 to 100), unmuting it |
+| `system.volume.set:N` | sets the volume to N percent (0 to 100), unmuting it |
+| `system.mute.toggle` | mutes the sound, or unmutes it |
+| `system.brightness.step:+N`, `system.brightness.step:-N`, `system.brightness.set:N` | the built-in screen's brightness, as the volume |
+| `display.off` | turns the displays off; the next key, click or touch lights them again, without waking the screen |
+
+The volume is that of the output device the signed-in person uses (when nobody is signed in, the
+one they used last). The brightness is the built-in screen's: a computer without one, such as a
+desktop with monitors, does nothing for those actions and `system.brightness` is `nil`.
 
 The pages are this placement's own and start at 1 each time the screen comes up: `<meta pages="3">`
 says how many there are (1 to 20, 1 when not written), and the markup reads `component.page` and
@@ -235,6 +245,42 @@ of everything it holds; written on an element in it, anything of that element th
       <text opacity="0.8">{component.page == 1 and time.text or time.dayname}</text>
       <text font="Segoe Fluent Icons" size="0.5" space="0.3" opacity="0.6" hover:opacity="1">&#xE76C;</text>
     </button>
+  </line>
+</panel>
+```
+
+## Sliders
+
+A `<slider/>` is a bar the person drags: pressed anywhere along it, or dragged, it sets the value
+its `bind:value` names to how far along the pointer is, and the mouse wheel over it moves the
+value by `step`. It is drawn as a `<bar>` filled to that value, with a round knob `thumb` em
+across at the end of what is filled (0, the default, for none), and sits where inline elements do;
+in a free panel it is placed by its own `x` and `y`. Turned with `rotate` it is dragged along
+where it is drawn: `rotate="-90"` stands it up, empty at the bottom.
+
+| `bind:value` | What it sets |
+|---|---|
+| `{system.volume}` | the volume, unmuting it |
+| `{system.brightness}` | the built-in screen's brightness |
+
+Its value is empty while it is not known. `step` is a share of its length, 0.02 when not written.
+`hover:` and `pressed:` change its own attributes that can ease, `thumb` and `thickness` among them.
+It is pressed within a box around its track at least 0.6 em tall, however thin it is drawn.
+
+The volume and media keys never wake the lock screen: Windows does what they say while it stays
+up, and a component reading `system.volume` shows the change.
+
+```svelte
+<meta format="2" name="Volume" author="..."/>
+
+<panel anchor="bottom-right" size="4" margin="6">
+  <backdrop shape="plate" opacity="0.3" blur="0.3"/>
+  <line>
+    <button action="system.mute.toggle" pressed:scale="0.9">
+      <text font="Segoe Fluent Icons" size="0.6" opacity="0.8">{system.mute and "\u{E74F}" or "\u{E767}"}</text>
+    </button>
+    <slider bind:value={system.volume} length="5" thickness="0.1" thumb="0.32" space="0.35"
+            opacity={system.mute and 0.4 or 1} hover:thumb="0.4"/>
   </line>
 </panel>
 ```
@@ -341,12 +387,14 @@ evaluation may do.
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
 | `settings` | this placement's settings |
 | `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
+| `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
-| `store`, `system`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
+| `store`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music
-plays if it reads where playback is, and when the battery or the music changes.
+plays if it reads where playback is, and when the battery, the music, the volume or the brightness
+changes.
 
 ## Checking and looking
 

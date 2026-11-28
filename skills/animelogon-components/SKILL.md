@@ -15,7 +15,7 @@ There are two formats. Format 1 (`component.xml`, below) is static. Format 2 (`c
 folder with its images) adds expressions computed from data, `{#if}` and `{#each}` blocks, images
 and shapes: [reference/format-2.md](reference/format-2.md). Use format 2 when a component needs any
 of those; examples are the `examples/format2-*` folders (`format2-dial` places and turns parts freely,
-`format2-pages` turns pages with a button).
+`format2-pages` turns pages with a button, `format2-volume` sets the volume and brightness).
 
 Read these as you need them:
 

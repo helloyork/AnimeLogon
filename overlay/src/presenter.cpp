@@ -488,7 +488,12 @@ std::optional<press::Hit> Presenter::PressableAt(POINT at, RECT *display) const 
         const Target &t = targets_[i];
         if (!t.showComponents || !PtInRect(&t.rect, at)) continue;
         if (display) *display = t.rect;
-        return components_->HitTest(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
+        std::optional<press::Hit> hit = components_->HitTest(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
+        if (hit) {  // a slider's track where the screen's points are
+            hit->fromX += (float)t.rect.left, hit->toX += (float)t.rect.left;
+            hit->fromY += (float)t.rect.top, hit->toY += (float)t.rect.top;
+        }
+        return hit;
     }
     return std::nullopt;
 }

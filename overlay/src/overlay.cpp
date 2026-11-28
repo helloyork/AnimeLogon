@@ -57,6 +57,7 @@
 #include "scenestills.h"
 #include "staticcover.h"
 #include "screen.h"
+#include "systemcontrol.h"
 #include "wake.h"
 #include "watchdog.h"
 
@@ -224,6 +225,8 @@ ComponentLayer *g_pressLayer = nullptr;
 // The pen or finger holding a button down, and what it is.
 UINT32 g_pressPointer = 0;
 press::Device g_pressDevice = press::Device::Mouse;
+// What sets the volume and brightness for them, while a component reads or sets those.
+SystemControl *g_pressSystem = nullptr;
 
 bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
 
@@ -237,10 +240,20 @@ void Act(const press::Outcome &o, const wchar_t *what) {
         g_press.Cancel();
         Wake(what);
     } else if (!o.action.empty() && g_pressLayer) {
-        ALOG(L"components: a button -- %s", o.action.c_str());
+        animelogon::alc::SystemAction system;
+        const bool isSystem = animelogon::alc::ParseSystemAction(o.action, &system);
+        // A slider sets its value at each whole percent it is dragged through: not logged one by one.
+        if (!isSystem || system.how != animelogon::alc::SystemAction::How::Set)
+            ALOG(L"components: a button -- %s", o.action.c_str());
         if (o.action == L"wake") {
             g_press.Cancel();
             Wake(L"a component's button");
+        } else if (isSystem && system.what == animelogon::alc::SystemAction::What::Display) {
+            // The window's default handling turns the displays off; the next input lights them.
+            g_press.Cancel();
+            PostMessageW(g_overlay.inputWindow, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        } else if (isSystem) {
+            if (g_pressSystem) g_pressSystem->Do(system);
         } else {
             g_pressLayer->Turn(o.instance, o.action);
         }
@@ -983,6 +996,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // are set up after the cover and fade in once the wallpaper is up, so the cover never waits
     // for them. Instances drawn alike on several displays share one view, with a cache per window.
     ComponentLayer layer;
+    // Started once a component reads or sets the volume or brightness; it outlives the feed.
+    std::unique_ptr<SystemControl> system;
     DataFeed feed(g_overlay.session, settings.media);
     animelogon::data::Snapshot snapshot;
     bool withComponents = false;
@@ -1017,10 +1032,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                     it = byKey.emplace(c.key, index).first;
                 }
                 if (it->second != kNone) perTarget[i].push_back(it->second);
+                if (it->second != kNone && c.format2 && c.format2->reads().system && !system) {
+                    system = std::make_unique<SystemControl>();
+                    system->Start();
+                    feed.SetSystem(system.get());
+                }
             }
         }
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
+        g_pressSystem = system.get();
     };
     Beat();
     setUpComponents();
@@ -1031,6 +1052,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             g_pressPresenter = nullptr;
             g_pressLayer = nullptr;
             g_pressPointer = 0;
+            g_pressSystem = nullptr;
             g_press.Cancel();
         }
     } pressScope;
