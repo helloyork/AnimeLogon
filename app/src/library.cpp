@@ -973,6 +973,8 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         if ((ok = Parse(value, &d))) set_.otherDisplays = d;
     } else if (key == L"media") {
         ok = flag(&set_.media);
+    } else if (key == L"componentInput") {
+        ok = flag(&set_.componentInput);
     } else if (key == L"monitorMode") {
         for (MonitorMode m : {MonitorMode::Duplicate, MonitorMode::Span, MonitorMode::PerMonitor})
             if (value == ToString(m)) set_.monitorMode = m, ok = true;
@@ -1166,7 +1168,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
     w.Member(L"components", set_.components).Member(L"componentDisplays", ToString(set_.componentDisplays));
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
-    w.Member(L"media", set_.media);
+    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
     // The favourites that are installed, in the order they were marked.
     w.Key(L"favorites").BeginArray();

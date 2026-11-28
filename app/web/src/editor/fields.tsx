@@ -4,11 +4,12 @@
 // switch saves at once.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlphaSlider, ColorArea, ColorPicker, ColorSlider, Popover, PopoverSurface, PopoverTrigger, Tooltip } from '@fluentui/react-components';
-import { endGesture, liveSet, newGesture, setValue } from '../preview';
+import { endGesture, importFont, liveSet, newGesture, setValue } from '../preview';
 import { t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
-import { Delete16Regular, Eyedropper16Regular } from '@fluentui/react-icons';
+import { Add16Regular, Delete16Regular, Eyedropper16Regular } from '@fluentui/react-icons';
+import { fontUrl } from '../native';
 import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
 import { cancelPick, startPick, useEyedropper } from './eyedropper';
 import { clamp, decimals, roundTo } from './geometry';
@@ -189,15 +190,48 @@ export function TextField({ id, label, detail, value, modified, write, onReset }
 }
 
 /* --- fonts --- */
-const fontStack = (stored: string) => (stored ? `"${stored}", var(--font)` : 'var(--font-display)');
+// A font file the library keeps is named by its id (common/include/animelogon/files.h); the page
+// draws it as a face of its own, loaded from the settings app.
+const isFileId = (v: string) => /^[0-9a-f]{64}$/.test(v);
+const fileFace = (id: string) => `al-file-${id}`;
+const fontStack = (stored: string) =>
+  !stored ? 'var(--font-display)' : `"${isFileId(stored) ? fileFace(stored) : stored}", var(--font)`;
 
-// Only fonts installed for every user: the logon screen runs as the system and sees no others.
-export function FontField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
+// The library's font files as faces the page can draw with, one rule each, kept up to date.
+function useFileFaces(files: { id: string }[]) {
+  useEffect(() => {
+    let sheet = document.getElementById('font-files');
+    if (!sheet) {
+      sheet = document.createElement('style');
+      sheet.id = 'font-files';
+      document.head.append(sheet);
+    }
+    sheet.textContent = files.map(f => `@font-face { font-family: "${fileFace(f.id)}"; src: url("${fontUrl(f.id)}"); font-display: swap; }`).join('\n');
+  }, [files]);
+}
+
+// Fonts installed for every user, as the logon screen runs as the system and sees no others, and the
+// font files imported into the library, which it reads from there. The list's first entry imports one.
+export function FontField({ id, label, detail, value, modified, write, onReset, onImport }: Common & { value: string; write: (v: string) => void; onImport?: () => void }) {
   const { env } = useStore();
-  const options = useMemo(() => [{ value: '', label: t('font.default') }, ...env.fonts.map(f => ({ value: f.stored, label: f.name }))], [env.fonts, env.lang]);
+  useFileFaces(env.fontFiles);
+  // A font file the library does not have (named by a theme from another PC) is drawn in the default
+  // font, and said to be missing rather than shown as its id.
+  const missing = isFileId(value) && !env.fontFiles.some(f => f.id === value);
+  const options = useMemo<Choice[]>(
+    () => [
+      { value: '', label: t('font.default') },
+      ...(missing ? [{ value, label: t('font.missing') }] : []),
+      ...env.fontFiles.map(f => ({ value: f.id, label: f.family, hint: t('font.imported') })),
+      ...env.fonts.map(f => ({ value: f.stored, label: f.name })),
+    ],
+    [env.fonts, env.fontFiles, env.lang, missing, value],
+  );
+  const action = onImport && { label: t('font.import'), icon: <Add16Regular />, run: onImport };
   return (
     <Prop id={id} label={label} detail={detail ?? t('font.detail')} modified={modified} onReset={onReset}>
-      <SearchSelect id={id} label={label} options={options} value={value} onChange={write} placeholder={t('font.search')} render={o => ({ fontFamily: fontStack(o.value) })} />
+      <SearchSelect id={id} label={label} options={options} value={value} onChange={write} placeholder={t('font.search')}
+        render={o => ({ fontFamily: fontStack(o.value) })} action={action} />
     </Prop>
   );
 }
@@ -514,7 +548,7 @@ export function AdjustmentField({ instId, a, onReset, sub }: { instId: string; a
     case 'colors':
       return <GradientField {...common} value={a.value} write={write} />;
     case 'font':
-      return <FontField {...common} value={a.value} write={write} />;
+      return <FontField {...common} value={a.value} write={write} onImport={() => importFont(instId, a.key)} />;
     case 'toggle':
       return <ToggleField {...common} value={a.value === 'true'} write={on => write(on ? 'true' : 'false')} />;
   }
@@ -555,7 +589,7 @@ export function SettingField({ instId, setting: s, onReset }: { instId: string; 
     case 'colors':
       return <GradientField {...common} value={s.value} write={write} />;
     case 'font':
-      return <FontField {...common} value={s.value} write={write} />;
+      return <FontField {...common} value={s.value} write={write} onImport={() => importFont(instId, s.id)} />;
     case 'date':
       return <DateField {...common} value={s.value} write={write} />;
     case 'text':

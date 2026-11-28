@@ -48,6 +48,10 @@ public:
     // Who is at the screen, for a format 2 component's session.*: somebody signed in has locked
     // it (`locked`, with their name), or nobody is signed in.
     void SetSession(bool locked, const std::wstring &user);
+    // A format 2 placement's own state on the screen, for the next Tick: its page
+    // (component.page), and the button the pointer is over and the one held down, by key
+    // (skin::Button::key; empty for none), which its hover: and pressed: follow.
+    void SetPointer(int page, const std::wstring &hovered, const std::wstring &pressed);
     // The battery and what is playing, for the next Tick.
     void SetData(const data::Snapshot &snapshot);
 
@@ -102,6 +106,13 @@ public:
         float holdX[3]{}, holdY[3]{};
     };
     std::vector<Bound> Bounds(size_t slot) const;
+    // Where each button of a format 2 component was last drawn in `slot`, in the target's
+    // pixels: what it holds there, as laid out. A button drawn in two panels has two.
+    struct Region {
+        skin::Button button;
+        D2D1_RECT_F rect{};
+    };
+    std::vector<Region> Regions(size_t slot) const;
     // Everything the panels last drawn in `slot` can touch -- their ink, shadows and backdrops --
     // in the target's pixels. False when nothing was drawn.
     bool Reach(size_t slot, D2D1_RECT_F *area) const;
@@ -153,6 +164,8 @@ private:
         std::vector<std::vector<std::wstring>> words;
         // A blurred plate (glass), in the target's pixels before the panel is moved.
         bool glass = false;
+        // Where its buttons are (Regions).
+        std::vector<Region> regions;
     };
     struct Slot {
         UINT width = 0, height = 0;
@@ -223,6 +236,9 @@ private:
     bool Build(Built &built, size_t panel, UINT width, UINT height);
     // A free panel: each line where its x and y say.
     bool BuildFree(Built &built, size_t panel, UINT width, UINT height);
+    // Adds `box` to where `button` can be pressed; then puts each button found in `built`.
+    static void Press(std::map<int, D2D1_RECT_F> *pressable, int button, const D2D1_RECT_F &box);
+    void Pressable(Built &built, const std::map<int, D2D1_RECT_F> &pressable) const;
     // The bitmap a panel's lines are drawn into, `size` pixels; the spectra and scrolling words of
     // its lines (drawn at `origins`) found and a bitmap made for them.
     bool Rooms(Built &built, size_t panel, std::vector<Line> &lines, D2D1_SIZE_U size, float px);
@@ -250,7 +266,16 @@ private:
     // length: less than 1 where the line would otherwise be wider than its display.
     bool Lay(Line &line, const skin::Panel &panel, const skin::Line &source, const std::vector<std::wstring> &words,
              float px, float spectra = 1.0f);
-    std::wstring Family(const std::wstring &wanted) const;
+    // The font a text names: a family installed for all users, or by its id a font file the library
+    // keeps (files.h), each with the collection it is in; for anything else the default font.
+    struct Font {
+        std::wstring family;
+        Microsoft::WRL::ComPtr<IDWriteFontCollection> collection;
+    };
+    Font FontOf(const std::wstring &wanted) const;
+    // The library's font file `id` as a collection of its own and the first family in it; no family
+    // when it cannot be loaded.
+    Font FileFont(const std::wstring &id) const;
     // `words` laid out alone as `text` says, on one line, for measuring or for drawing apart from
     // its line.
     Microsoft::WRL::ComPtr<IDWriteTextLayout> Alone(const skin::Text &text, const std::wstring &words, float px) const;
@@ -282,6 +307,10 @@ private:
     std::map<std::wstring, Frameset> images_;  // by asset, as Frames made them
     bool locked_ = false;
     std::wstring user_;
+    // SetPointer's; a change counts as a change of session (sessionVersion_), so the next Tick
+    // evaluates the placement again.
+    int page_ = 1;
+    std::wstring hovered_, pressed_;
     unsigned sessionVersion_ = 0;
     // When the placement was last evaluated, with which data and session; `evaluated` false until
     // it has been.
@@ -305,6 +334,8 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Factory> factory_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_;  // round caps and joins, for lines
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
+    Microsoft::WRL::ComPtr<IDWriteFontCollection> system_;  // the fonts installed for all users
+    mutable std::map<std::wstring, Font> files_;             // the library's font files, by id, once loaded
     std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> shadows_;
     std::vector<Slot> slots_;
 };

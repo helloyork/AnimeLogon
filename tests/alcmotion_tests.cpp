@@ -759,3 +759,97 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     const D2D1_RECT_F p1 = second.BoundOf(L"p1"), p2 = second.BoundOf(L"p2");
     CHECK(p1.right <= p1.left && p2.right > p2.left);
 }
+
+TEST(alcmotion_buttons_press_and_follow_the_pointer) {
+    // What a button does is an action AnimeLogon carries out, written as words.
+    CHECK(Fails(L"<panel><button><text>a</text></button></panel>", L"a <button> needs an action"));
+    CHECK(Fails(L"<panel><button action=\"launch\"><text>a</text></button></panel>", L"is not an action AnimeLogon carries out"));
+    CHECK(Fails(L"<panel><button action={\"wake\"}><text>a</text></button></panel>", L"is an action, written as words"));
+    CHECK(Fails(L"<panel><button action=\"component.page.set:2\"><text>a</text></button></panel>", L"is not an action"));
+    CHECK(Fails(L"<panel><button action=\"wake\" color=\"#FFFFFF\"><text>a</text></button></panel>", L"<button> has no attribute color"));
+    // States belong to buttons, and change what can ease.
+    CHECK(Fails(L"<panel><text hover:opacity=\"1\">a</text></panel>", L"hover: works on a <button> and what it holds"));
+    CHECK(Fails(L"<panel><button action=\"wake\" pressed:color=\"#FFFFFF\"><text>a</text></button></panel>",
+                L"is not an attribute that can change on <button>"));
+    CHECK(Fails(L"<panel><button action=\"wake\"><text pressed:opacity=\"2\">a</text></button></panel>", L"is not a value for opacity"));
+    auto parses = [](const std::wstring &meta) {
+        alc::Component c;
+        return alc::Parse(ToUtf8(meta + L"<panel><text>a</text></panel>"), &c, nullptr) ? c.pages : -1;
+    };
+    CHECK(parses(L"<meta format=\"2\" name=\"T\" pages=\"3\"/>") == 3 && parses(L"<meta format=\"2\" name=\"T\" pages=\"0\"/>") == -1);
+    CHECK(parses(L"<meta format=\"2\" name=\"T\" pages=\"21\"/>") == -1 && parses(L"<meta format=\"2\" name=\"T\"/>") == 1);
+
+    // Pages go round.
+    CHECK(alc::PageAfter(L"component.page.next", 3, 3) == 1 && alc::PageAfter(L"component.page.previous", 1, 3) == 3);
+    CHECK(alc::PageAfter(L"component.page.set:2", 3, 3) == 2 && alc::PageAfter(L"wake", 2, 3) == 2);
+    CHECK(alc::IsAction(L"component.page.set:3", 3) && !alc::IsAction(L"component.page.set:4", 3) && !alc::IsAction(L"component.page.set:01", 3));
+
+    // Evaluated with the page, and as the pointer has the button: hovered, held down.
+    auto c = std::make_shared<alc::Component>();
+    CHECK(alc::Parse(ToUtf8(L"<meta format=\"2\" name=\"T\" pages=\"3\"/>"
+                            L"<panel><line><button action=\"component.page.next\" longpress=\"wake\" hover:opacity=\"0.8\" pressed:scale=\"0.9\">"
+                            L"<shape kind=\"rect\" width=\"1\" height=\"1\" color=\"#FFFFFF\" pressed:color=\"#FF0000\"/>"
+                            L"<text>Next {component.page}/{component.pages}</text></button></line></panel>"),
+                     c.get(), nullptr));
+    alc::Moment m = At();
+    m.page = 2;
+    const skin::Resolved still = alc::Instance(c, {}).Render(m);
+    CHECK(still.buttons.size() == 1 && still.panels.size() == 1);
+    if (still.buttons.size() != 1 || still.panels.size() != 1) return;
+    const std::wstring key = still.buttons[0].key;
+    CHECK(still.buttons[0].action == L"component.page.next" && still.buttons[0].longpress == L"wake");
+    const skin::Line &line = still.panels[0].lines[0];
+    CHECK(line.texts.size() == 2 && line.texts[0].button == 0 && line.texts[1].button == 0);
+    CHECK(line.texts[1].value == L"Next 2/3" && line.texts[0].opacity == 1.0f && line.texts[0].live.scale == 1.0f);
+    m.hovered = key;
+    const skin::Resolved hovered = alc::Instance(c, {}).Render(m);
+    CHECK(hovered.panels[0].lines[0].texts[1].opacity == 0.8f && hovered.panels[0].lines[0].texts[0].live.scale == 1.0f);
+    m.pressed = key;
+    const skin::Resolved pressed = alc::Instance(c, {}).Render(m);
+    const skin::Text &shape = pressed.panels[0].lines[0].texts[0];
+    CHECK(shape.opacity == 0.8f && shape.live.scale == 0.9f && shape.color == 0xFFFF0000u);
+    // What a state changes eases there and back.
+    auto eases = [&](const skin::Text &t, const wchar_t *name) {
+        return std::any_of(t.live.motions.begin(), t.live.motions.end(), [&](const skin::Motion &x) { return x.attribute == name && x.seconds > 0.0f; });
+    };
+    CHECK(eases(line.texts[0], L"opacity") && eases(line.texts[0], L"scale") && eases(line.texts[0], L"color"));
+    CHECK(eases(line.texts[1], L"opacity") && !eases(line.texts[1], L"color"));
+
+    // In a free panel a button is a line of its own, placed by its x and y.
+    const skin::Resolved free = Render(L"<panel layout=\"free\" width=\"4\" height=\"4\"><button x=\"2\" y=\"1\" action=\"wake\">"
+                                       L"<shape kind=\"ellipse\" width=\"1\" height=\"1\"/></button></panel>");
+    CHECK(free.buttons.size() == 1 && free.panels.size() == 1 && free.panels[0].lines.size() == 1);
+    if (free.panels.size() == 1 && free.panels[0].lines.size() == 1) {
+        const skin::Line &l = free.panels[0].lines[0];
+        CHECK(l.button == 0 && l.live.x == 2.0f && l.live.y == 1.0f && !l.wraps);
+    }
+
+    // Drawn: each button can be pressed where what it holds is.
+    Canvas flow;
+    CHECK(flow.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
+                    L"<button action=\"wake\"><shape kind=\"rect\" width=\"1\" height=\"1\" space=\"1\" color=\"#FF0000\"/></button></line></panel>"));
+    flow.Draw();
+    const std::vector<SkinView::Region> regions = flow.view.Regions(0);
+    const D2D1_RECT_F square = flow.BoundOf(L"p1.l1.s1");
+    CHECK(regions.size() == 1);
+    if (regions.size() == 1) {
+        CHECK(regions[0].button.action == L"wake");
+        CHECK(Near(regions[0].rect.left, square.left, 0.5f) && Near(regions[0].rect.right, square.right, 0.5f));
+    }
+    Canvas placed;
+    CHECK(placed.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
+                      L"<button x=\"3\" y=\"1\" action=\"component.page.next\" pressed:scale=\"0.5\">"
+                      L"<shape kind=\"rect\" width=\"1\" height=\"1\" color=\"#FF0000\"/></button></panel>"));
+    placed.Draw();
+    const std::vector<SkinView::Region> there = placed.view.Regions(0);
+    const float em = Canvas::kHeight * 0.2f;
+    CHECK(there.size() == 1);
+    if (there.size() == 1) CHECK(Near((there[0].rect.left + there[0].rect.right) / 2, 3 * em, 1.5f) && Near(there[0].rect.right - there[0].rect.left, em, 1.5f));
+    // Held down, it shrinks as its pressed: says, easing there.
+    placed.view.SetPointer(1, L"", there.empty() ? L"" : there[0].button.key);
+    placed.view.Tick(Friday(), 1);
+    placed.clock += 1.0;
+    placed.Draw();
+    const skin::Resolved &now = placed.view.Drawn();
+    CHECK(!now.panels.empty() && !now.panels[0].lines.empty() && Near(now.panels[0].lines[0].texts[0].live.scale, 0.5f, 0.01f));
+}

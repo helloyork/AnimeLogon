@@ -35,6 +35,8 @@ export interface Environment {
   langChoice: string;  // the person's own choice of it, or empty when it follows Windows
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
+  // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
+  fontFiles: { id: string; family: string; name: string }[];
   devices: { id: string; name: string }[];
 }
 
@@ -51,6 +53,7 @@ export interface Settings {
   componentDisplays: 'auto' | 'primary' | 'all';
   otherDisplays: 'blur' | 'picture' | 'black';  // what the other displays show from the wake until sign-in
   media: boolean;
+  componentInput: boolean;
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
   favorites: string[];  // the installed themes marked as favourites, in the order they were marked

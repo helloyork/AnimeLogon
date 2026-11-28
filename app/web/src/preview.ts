@@ -135,6 +135,8 @@ export function edit(op: string, args: Record<string, unknown> = {}) {
   return seq;
 }
 export const setValue = (inst: string, key: string, value: string | number) => edit('set', { instance: inst, key, value: String(value) });
+// A font file the person picks, kept in the library and made the value of `key` (a font).
+export const importFont = (inst: string, key: string) => edit('importFont', { instance: inst, key });
 export const setValues = (inst: string, values: Record<string, string>, gesture?: number) => edit('setMany', { instance: inst, values, ...(gesture ? { gesture } : {}) });
 export const clearValues = (inst: string, keys: string[]) => edit('clear', { instance: inst, keys });
 

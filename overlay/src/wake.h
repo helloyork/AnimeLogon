@@ -42,6 +42,9 @@ public:
     }
 
     bool active() const { return armed_ && !requested_; }
+    // Whether an input of `messageTick` could still wake it: it came after the screen came up,
+    // and nobody has woken it yet.
+    bool Fresh(DWORD messageTick) const { return active() && static_cast<LONG>(messageTick - armedAt_) > 0; }
     bool requested() const { return requested_; }
 
     // True when this packet is a fresh press.

@@ -1,17 +1,26 @@
-// The library's files: sound files a user chose for AnimeLogon to play, in the library's files\
-// (library.h), administrators-only like the rest of it.
+// The library's files: sound files a user chose for AnimeLogon to play and font files a user chose
+// for it to draw with, in the library's files\ (library.h), administrators-only like the rest of it.
 //
 // Each is kept under the SHA-256 of its bytes, so the same file is kept once however often it is
-// chosen: files\<sha256>.wav, the sound as AnimeLogon plays every sound (48 kHz 16-bit stereo PCM,
-// wallpaper.h IsCanonicalWav), and beside it files\<sha256>.ini, what the settings app shows of it:
-//   kind = audio
-//   name = <the chosen file's name, without its folder>
-//   seconds = <how long it plays>
+// chosen, with files\<sha256>.ini beside it, what the settings app shows of it:
+//   files\<sha256>.wav: a sound as AnimeLogon plays every sound (48 kHz 16-bit stereo PCM,
+//   wallpaper.h IsCanonicalWav), and its .ini:
+//     kind = audio
+//     name = <the chosen file's name, without its folder>
+//     seconds = <how long it plays>
+//   files\<sha256>.ttf, .otf or .ttc: a font file byte for byte as it was chosen (TrueType,
+//   OpenType with PostScript outlines, or a collection of either), and its .ini:
+//     kind = font
+//     name = <the chosen file's name, without its folder>
+//     family = <the font family it holds, as DirectWrite names it in English; a collection's first>
+//     format = ttf | otf | ttc
+// A component's font setting names a kept font file by its id where it would name a family.
 // The settings app turns the user's file into this form as the user; the elevated helper checks it
 // again and writes it (`--commit-file`, config/src/commit.h). Nothing that runs as SYSTEM ever reads
 // the user's own file. A file no theme names any more is removed by a later commit or theme removal.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,25 +29,41 @@ namespace animelogon::files {
 
 // The longest sound file the library keeps.
 constexpr double kMaxSoundSeconds = 20 * 60;
+// The largest font file the library keeps.
+constexpr uint64_t kMaxFontBytes = 32ull * 1024 * 1024;
 constexpr size_t kMaxInfoBytes = 4096;
+
+enum class Kind { Audio, Font };
 
 struct File {
     std::wstring id;    // 64 lowercase hex digits
+    Kind kind = Kind::Audio;
     std::wstring name;  // what the user chose it as
-    double seconds = 0;
-    std::wstring path;  // the .wav, filled in when loaded
+    double seconds = 0;   // a sound's
+    std::wstring family;  // a font's
+    std::wstring format;  // a font's: ttf, otf or ttc
+    std::wstring path;    // the .wav or the font file, filled in when loaded
 };
 
 bool IsFileId(std::wstring_view id);
 
-std::wstring Dir();                               // <library>\files
-std::wstring SoundPath(const std::wstring &id);  // files\<id>.wav
-std::wstring InfoPath(const std::wstring &id);   // files\<id>.ini
+std::wstring Dir();                                                   // <library>\files
+std::wstring SoundPath(const std::wstring &id);                       // files\<id>.wav
+std::wstring FontPath(const std::wstring &id, const std::wstring &format);  // files\<id>.<format>
+std::wstring InfoPath(const std::wstring &id);                        // files\<id>.ini
+
+// What a font file's first bytes say it is: ttf (TrueType outlines), otf (PostScript outlines) or
+// ttc (a collection); empty for anything else, WOFF and Type 1 among them.
+std::wstring FontFormat(const uint8_t *head, size_t size);
 
 std::string Serialize(const File &file);
 bool Parse(std::string_view text, File *out, std::wstring *why = nullptr);
 
 // The sound file `id` names, when it is there, administrators-only and well formed.
 bool LoadSound(const std::wstring &id, File *out, std::wstring *why = nullptr);
+// The font file `id` names, likewise.
+bool LoadFont(const std::wstring &id, File *out, std::wstring *why = nullptr);
+// Every font file the library keeps that loads, in no particular order.
+std::vector<File> Fonts();
 
 }  // namespace animelogon::files

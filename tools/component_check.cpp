@@ -86,7 +86,8 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"text.value", L"What the text shows: words, and data names in braces, such as `{battery.percent}%`."},
     {L"text.when", L"Draws the text only while the condition holds."},
     {L"text.font", L"A font family. Empty, or a font the PC lacks: Segoe UI Variable Display, or Segoe UI. "
-                   L"Only fonts installed for all users are available to the lock screen."},
+                   L"Only fonts installed for all users are available to the lock screen. A font file imported in "
+                   L"the AnimeLogon app is named by the SHA-256 of its bytes, in lowercase hex, in place of a family."},
     {L"text.size", L"Size relative to the panel's em."},
     {L"text.weight", L"Font weight. The nearest weight the font has is used."},
     {L"text.style", L"Upright or italic."},

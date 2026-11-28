@@ -1,13 +1,14 @@
 #include "fonts.h"
 
 #include <windows.h>
-#include <dwrite.h>
+#include <dwrite_3.h>
 #include <shlobj.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 
 #include "animelogon/clock.h"
+#include "animelogon/files.h"
 
 #pragma comment(lib, "dwrite.lib")
 
@@ -81,7 +82,10 @@ std::vector<Family> MachineFamilies() {
         ComPtr<IDWriteLocalizedStrings> names;
         if (FAILED(collection->GetFontFamily(i, &family)) || FAILED(family->GetFamilyNames(&names))) continue;
         Family f{Name(names.Get(), locale), Name(names.Get(), L"en-us")};
-        if (f.stored.empty() || f.stored[0] == L'@' || !animelogon::IsFontFamilyName(f.stored)) continue;
+        // A family named like a library file's id would read as that file (files.h).
+        if (f.stored.empty() || f.stored[0] == L'@' || !animelogon::IsFontFamilyName(f.stored) ||
+            animelogon::files::IsFileId(f.stored))
+            continue;
         if (StartsWithNoCase(FirstFile(family.Get()), perUser)) continue;
         if (f.name.empty()) f.name = f.stored;
         out.push_back(std::move(f));
@@ -91,6 +95,41 @@ std::vector<Family> MachineFamilies() {
                                nullptr, nullptr, 0) == CSTR_LESS_THAN;
     });
     return out;
+}
+
+std::wstring FamilyOf(const void *bytes, size_t size) {
+    // A factory of its own, so that the loader registered here is seen by nothing else.
+    ComPtr<IDWriteFactory5> write;
+    ComPtr<IDWriteInMemoryFontFileLoader> loader;
+    if (!bytes || size == 0 || size > UINT32_MAX ||
+        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED, __uuidof(IDWriteFactory5),
+                                   reinterpret_cast<IUnknown **>(write.GetAddressOf()))) ||
+        FAILED(write->CreateInMemoryFontFileLoader(&loader)) || FAILED(write->RegisterFontFileLoader(loader.Get())))
+        return {};
+    std::wstring family;
+    ComPtr<IDWriteFontFile> file;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    ComPtr<IDWriteFontSet> set;
+    ComPtr<IDWriteFontCollection1> collection;
+    ComPtr<IDWriteFontFamily1> first;
+    ComPtr<IDWriteLocalizedStrings> names;
+    // The fonts grouped into families as a text format looks them up (weight, width and slope), the
+    // way the logon screen will.
+    if (SUCCEEDED(loader->CreateInMemoryFontFileReference(write.Get(), bytes, (UINT32)size, nullptr, &file)) &&
+        SUCCEEDED(write->CreateFontSetBuilder(&builder)) && SUCCEEDED(builder->AddFontFile(file.Get())) &&
+        SUCCEEDED(builder->CreateFontSet(&set)) && set->GetFontCount() > 0 &&
+        SUCCEEDED(write->CreateFontCollectionFromFontSet(set.Get(), &collection)) &&
+        collection->GetFontFamilyCount() > 0 && SUCCEEDED(collection->GetFontFamily(0, &first)) &&
+        SUCCEEDED(first->GetFamilyNames(&names)))
+        family = Name(names.Get(), L"en-us");
+    write->UnregisterFontFileLoader(loader.Get());
+    // Shown as text: no control characters or slashes, a sensible length.
+    family.erase(std::remove_if(family.begin(), family.end(), [](wchar_t c) { return c < 32 || c == 127; }), family.end());
+    std::replace_if(family.begin(), family.end(), [](wchar_t c) { return c == L'\\' || c == L'/'; }, L'-');
+    if (family.size() > 128) family.resize(128);
+    while (!family.empty() && family.back() == L' ') family.pop_back();
+    while (!family.empty() && family.front() == L' ') family.erase(family.begin());
+    return family;
 }
 
 }  // namespace fonts

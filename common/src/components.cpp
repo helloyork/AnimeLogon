@@ -59,7 +59,7 @@ std::string BatteryText() {
   <settings>
     <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="top-right">)") + kPositions + LR"(</choice>
     <number id="size" label="大小" detail="电量数字的字号，以屏幕高度的百分比计。" default="2.6" min="1.5" max="8" step="0.1"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
     <color id="color" label="颜色" default="#FFFFFF"/>
     <toggle id="icon" label="电池图标" detail="在电量前显示电池图标，图标随电量和充电状态变化。" default="on" on="true" off="false"/>
     <toggle id="remaining" label="剩余时间" detail="使用电池供电时，显示预计剩余使用时间。" default="on" on="true" off="false"/>
@@ -93,7 +93,7 @@ std::string MediaText() {
   <settings>
     <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-left">)") + kPositions + LR"(</choice>
     <number id="size" label="大小" detail="标题文字的字号，以屏幕高度的百分比计。" default="2.4" min="1.5" max="8" step="0.1"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
     <color id="color" label="颜色" default="#FFFFFF"/>
     <toggle id="icon" label="播放状态图标" detail="在进度条前显示播放或暂停图标。" default="on" on="true" off="false"/>
     <toggle id="artist" label="艺术家" default="on" on="true" off="false"/>
@@ -134,7 +134,7 @@ std::string CountdownText() {
     <date id="target" label="日期" detail="倒计时的目标日期，过期后不再显示。" default="2027-01-01"/>
     <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-right">)") + kPositions + LR"(</choice>
     <number id="size" label="大小" detail="天数文字的字号，以屏幕高度的百分比计。" default="5" min="2" max="15" step="0.1"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
     <color id="color" label="颜色" default="#FFFFFF"/>
     <toggle id="words" label="前缀与单位" detail="在天数前后显示「还有」和「天」。" default="on" on="true" off="false"/>
     )" + kPlate + LR"(

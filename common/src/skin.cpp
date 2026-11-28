@@ -577,7 +577,7 @@ const Offer kOffers[] = {
     {L"text", L"show", L"显示", L"关闭后不显示该文字，也不占位。", Control::Toggle, 0, 0, 0, L"true"},
     {L"bar", L"show", L"显示", L"关闭后不显示该进度条，也不占位。", Control::Toggle, 0, 0, 0, L"true"},
     {L"spectrum", L"show", L"显示", L"关闭后不显示该频谱，也不占位。", Control::Toggle, 0, 0, 0, L"true"},
-    {L"text", L"font", L"字体", L"仅列出为所有用户安装的字体。", Control::Font, 0, 0, 0, L""},
+    {L"text", L"font", L"字体", L"列出为所有用户安装的字体和导入的字体文件。", Control::Font, 0, 0, 0, L""},
     {L"text", L"weight", L"字重", L"字体不含所选字重时，使用最接近的字重。", Control::Slider, 100, 900, 50, L"400"},
     {L"text", L"size", L"相对大小", L"相对于组件大小。", Control::Slider, 0.05, 2, 0.01, L"1"},
     {L"text", L"tracking", L"字距", L"相对于本段文字的字号。", Control::Slider, -0.2, 0.5, 0.005, L"0"},
@@ -1966,7 +1966,7 @@ bool SameFormat2(const Text &a, const Text &b) {
            a.speed == b.speed && a.outline == b.outline && a.outlineOpacity == b.outlineOpacity &&
            a.outlineColor == b.outlineColor && a.glow == b.glow && a.glowOpacity == b.glowOpacity &&
            a.glowColor == b.glowColor && a.counts == b.counts && a.number == b.number && a.decimals == b.decimals &&
-           a.thickness == b.thickness && Same(a.live, b.live);
+           a.thickness == b.thickness && Same(a.live, b.live) && a.button == b.button;
 }
 
 bool Same(const Text &a, const Text &b) {
@@ -1986,7 +1986,7 @@ bool Same(const Panel &a, const Panel &b) {
     for (size_t l = 0; l < a.lines.size(); ++l) {
         const Line &x = a.lines[l], &y = b.lines[l];
         if (x.gap != y.gap || !Same(x.when, y.when) || x.shown != y.shown || x.texts.size() != y.texts.size() ||
-            x.opacity != y.opacity || x.wraps != y.wraps || !Same(x.live, y.live))
+            x.opacity != y.opacity || x.wraps != y.wraps || !Same(x.live, y.live) || x.button != y.button)
             return false;
         for (size_t t = 0; t < x.texts.size(); ++t)
             if (!Same(x.texts[t], y.texts[t])) return false;
@@ -2002,7 +2002,8 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
-           a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live);
+           a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
+           a.part == b.part;
 }
 
 }  // namespace
@@ -2013,7 +2014,10 @@ bool operator==(const Resolved &a, const Resolved &b) {
     if (a.panels.size() != b.panels.size()) return false;
     for (size_t p = 0; p < a.panels.size(); ++p)
         if (!Same(a.panels[p], b.panels[p])) return false;
-    return true;
+    return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
+        return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
+               x.wheelDown == y.wheelDown;
+    });
 }
 
 bool Listens(const Resolved &skin) {
@@ -2043,7 +2047,7 @@ std::string DefaultText() {
       <option value="bottom-right" label="右下"/>
     </choice>
     <number id="size" label="大小" detail="时间文字的字号，以屏幕高度的百分比计。" default="10" min="5" max="20" step="0.5"/>
-    <font id="font" label="字体" detail="仅列出为所有用户安装的字体。" default=""/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
     <color id="color" label="颜色" default="#FFFFFF"/>
     <toggle id="shade" label="背景遮罩" detail="在时钟下方加深背景，提高在浅色壁纸上的可读性。" default="on" on="0.22" off="0"/>
   </settings>

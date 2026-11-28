@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <cmath>
+#include <cstring>
 #include <set>
 
 #include "animelogon/library.h"
@@ -21,11 +22,41 @@ bool IsFileId(std::wstring_view id) {
 
 std::wstring Dir() { return library::Dir() + L"\\files"; }
 std::wstring SoundPath(const std::wstring &id) { return Dir() + L"\\" + id + L".wav"; }
+std::wstring FontPath(const std::wstring &id, const std::wstring &format) { return Dir() + L"\\" + id + L"." + format; }
 std::wstring InfoPath(const std::wstring &id) { return Dir() + L"\\" + id + L".ini"; }
 
+std::wstring FontFormat(const uint8_t *head, size_t size) {
+    if (size < 4) return {};
+    // The sfnt version a font file starts with: 0x00010000 or 'true' for TrueType outlines, 'OTTO'
+    // for PostScript (CFF) outlines, and 'ttcf' for a collection of either.
+    if (std::memcmp(head, "\0\1\0\0", 4) == 0 || std::memcmp(head, "true", 4) == 0) return L"ttf";
+    if (std::memcmp(head, "OTTO", 4) == 0) return L"otf";
+    if (std::memcmp(head, "ttcf", 4) == 0) return L"ttc";
+    return {};
+}
+
+namespace {
+
+bool IsFontFormat(const std::wstring &f) { return f == L"ttf" || f == L"otf" || f == L"ttc"; }
+
+// Shown as text, never used as a path.
+bool IsShownText(const std::wstring &value) {
+    if (value.empty() || value.size() > 128) return false;
+    for (wchar_t c : value)
+        if (c < 32 || c == 127 || c == L'\\' || c == L'/') return false;
+    return true;
+}
+
+}  // namespace
+
 std::string Serialize(const File &f) {
-    std::string out = "kind = audio\r\n";
+    std::string out = f.kind == Kind::Font ? "kind = font\r\n" : "kind = audio\r\n";
     out += "name = " + ToUtf8(f.name) + "\r\n";
+    if (f.kind == Kind::Font) {
+        out += "family = " + ToUtf8(f.family) + "\r\n";
+        out += "format = " + ToUtf8(f.format) + "\r\n";
+        return out;
+    }
     char seconds[32];
     snprintf(seconds, sizeof(seconds), "%.3f", f.seconds);
     out += std::string("seconds = ") + seconds + "\r\n";
@@ -40,7 +71,7 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
     if (text.size() > kMaxInfoBytes) return fail(L"too long");
     if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
     File f;
-    bool audio = false, seconds = false;
+    bool kind = false, seconds = false;
     std::set<std::wstring> seen;
     const std::wstring all = FromUtf8(text);
     for (size_t at = 0; at < all.size();) {
@@ -55,13 +86,12 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
         const std::wstring value(Trim(line.substr(eq + 1)));
         if (!seen.insert(key).second) return fail(L"a key is given twice");
         if (key == L"kind") {
-            if (value != L"audio") return fail(L"an unknown kind");
-            audio = true;
+            if (value == L"audio") f.kind = Kind::Audio;
+            else if (value == L"font") f.kind = Kind::Font;
+            else return fail(L"an unknown kind");
+            kind = true;
         } else if (key == L"name") {
-            // Shown as text, never used as a path.
-            if (value.empty() || value.size() > 128) return fail(L"a name out of shape");
-            for (wchar_t c : value)
-                if (c < 32 || c == 127 || c == L'\\' || c == L'/') return fail(L"a name out of shape");
+            if (!IsShownText(value)) return fail(L"a name out of shape");
             f.name = value;
         } else if (key == L"seconds") {
             wchar_t *rest = nullptr;
@@ -69,34 +99,76 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
             if (value.empty() || !rest || *rest || !std::isfinite(f.seconds) || f.seconds <= 0 || f.seconds > kMaxSoundSeconds)
                 return fail(L"seconds out of range");
             seconds = true;
+        } else if (key == L"family") {
+            if (!IsShownText(value)) return fail(L"a family out of shape");
+            f.family = value;
+        } else if (key == L"format") {
+            if (!IsFontFormat(value)) return fail(L"an unknown format");
+            f.format = value;
         }
         // Unknown keys are left for later versions.
     }
-    if (!audio || f.name.empty() || !seconds) return fail(L"a key is missing");
+    if (!kind || f.name.empty()) return fail(L"a key is missing");
+    if (f.kind == Kind::Audio ? !seconds : (f.family.empty() || f.format.empty())) return fail(L"a key is missing");
     *out = std::move(f);
     return true;
 }
 
-bool LoadSound(const std::wstring &id, File *out, std::wstring *why) {
+namespace {
+
+// The file `id` names, of `kind`, when its .ini and the file it describes are there,
+// administrators-only and well formed.
+bool Load(const std::wstring &id, Kind kind, File *out, std::wstring *why) {
     if (!IsFileId(id)) {
         if (why) *why = L"not a file id";
         return false;
     }
     std::wstring reason;
     std::vector<uint8_t> bytes;
-    const std::wstring info = InfoPath(id), sound = SoundPath(id);
-    if (!secure::IsTrusted(info, &reason) || !secure::IsTrusted(sound, &reason)) {
+    const std::wstring info = InfoPath(id);
+    File f;
+    if (!secure::IsTrusted(info, &reason)) {
         if (why) *why = L"file " + id + L" " + reason;
         return false;
     }
     if (!secure::ReadFileBytes(info, &bytes, kMaxInfoBytes) ||
-        !Parse(std::string_view((const char *)bytes.data(), bytes.size()), out, &reason)) {
+        !Parse(std::string_view((const char *)bytes.data(), bytes.size()), &f, &reason)) {
         if (why) *why = L"file " + id + L": " + (reason.empty() ? std::wstring(L"cannot be read") : reason);
         return false;
     }
-    out->id = id;
-    out->path = sound;
+    if (f.kind != kind) {
+        if (why) *why = L"file " + id + (kind == Kind::Font ? L" is not a font" : L" is not a sound");
+        return false;
+    }
+    const std::wstring path = kind == Kind::Font ? FontPath(id, f.format) : SoundPath(id);
+    if (!secure::IsTrusted(path, &reason)) {
+        if (why) *why = L"file " + id + L" " + reason;
+        return false;
+    }
+    f.id = id;
+    f.path = path;
+    *out = std::move(f);
     return true;
+}
+
+}  // namespace
+
+bool LoadSound(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Audio, out, why); }
+bool LoadFont(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Font, out, why); }
+
+std::vector<File> Fonts() {
+    std::vector<File> out;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW((Dir() + L"\\*.ini").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return out;
+    do {
+        const std::wstring name = fd.cFileName;
+        if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) || name.size() != 68) continue;
+        File f;
+        if (LoadFont(name.substr(0, 64), &f)) out.push_back(std::move(f));
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    return out;
 }
 
 }  // namespace animelogon::files

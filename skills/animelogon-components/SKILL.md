@@ -14,7 +14,8 @@ AnimeLogon app. Nothing in it computes: there are no scripts, expressions, image
 There are two formats. Format 1 (`component.xml`, below) is static. Format 2 (`component.alc`, a
 folder with its images) adds expressions computed from data, `{#if}` and `{#each}` blocks, images
 and shapes: [reference/format-2.md](reference/format-2.md). Use format 2 when a component needs any
-of those; examples are the `examples/format2-*` folders (`format2-dial` places and turns parts freely).
+of those; examples are the `examples/format2-*` folders (`format2-dial` places and turns parts freely,
+`format2-pages` turns pages with a button).
 
 Read these as you need them:
 
