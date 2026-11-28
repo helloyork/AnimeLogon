@@ -253,8 +253,14 @@ export function removeFromList(list: number, id: string) {
   if (r.on && !canRotate(after)) global('rotation.on', false);
   setList(list, left);
 }
+// Takes period `list` away; with nothing left to move through, the rotation goes off too.
+export function removePeriod(list: number) {
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  if (r.on && !canRotate({ ...r, periods: r.periods.filter((_, i) => i !== list - 1) })) global('rotation.on', false);
+  global(rotationKey(list, 'remove'), '');
+}
 export const inRotation = (id: string) => rotationList(0).includes(id);
-export const setRotation = (ids: string[]) => setList(0, ids);
 export const addToRotation = (ids: string[]) => addToList(0, ids);
 export const removeFromRotation = (id: string) => removeFromList(0, id);
 export function applyFlow(id: string) {

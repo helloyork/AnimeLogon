@@ -25,6 +25,7 @@ import {
   perMonitor,
   placeOf,
   removeFromList,
+  removePeriod,
   removeFromRotation,
   renameFlow,
   resetFlow,
@@ -506,7 +507,7 @@ function RotationDock() {
                   <div className="rotacts">
                     <IconButton size="sm" quiet label={tr('library.rotation.move_up')} tip={tr('library.rotation.priority')} icon={<ArrowUp16Regular />}
                       disabled={at <= 1} onClick={() => { global(rotationKey(at, 'move'), at - 1); setPicked(at - 1); }} />
-                    <Button size="sm" quiet icon={<Delete16Regular />} onClick={() => { global(rotationKey(at, 'remove'), ''); setPicked(at - 1); }}>
+                    <Button size="sm" quiet icon={<Delete16Regular />} onClick={() => { removePeriod(at); setPicked(at - 1); }}>
                       {tr('library.rotation.remove_period')}
                     </Button>
                   </div>
