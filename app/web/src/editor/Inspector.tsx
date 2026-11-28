@@ -171,6 +171,12 @@ function SoundOff({ text, what }: { text: string; what: 'sound' | 'video-sound' 
 }
 
 const seconds = (n: number) => (n > 0 ? tr('inspector.greeting.seconds', { n: n.toFixed(1) }) : '');
+// How long a sound plays: seconds under a minute, minutes and seconds (4:22) from one up.
+const duration = (n: number) => {
+  if (n < 60) return seconds(n);
+  const whole = Math.round(n);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+};
 
 // Listening to a sound, in the box where a component row has its icon.
 function ListenBox({ label, playing, onClick }: { label: string; playing: boolean; onClick: () => void }) {
@@ -320,7 +326,7 @@ function MusicView({ m }: { m: Music }) {
               icon={playing ? <Stop16Regular /> : <Play16Regular />} onClick={listen} />
           )}
         </Prop>
-        {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { n: m.seconds.toFixed(1) })}</div>}
+        {m.source === 'file' && m.seconds > 0 && <div className="pmore inote">{tr('inspector.music.length', { time: duration(m.seconds) })}</div>}
         {m.source !== 'none' && (
           <NumberField id="music-volume" label={tr('inspector.music.volume')} min={0} max={1} step={0.01} value={String(m.volume)}
             modified={m.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}

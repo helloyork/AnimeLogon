@@ -313,7 +313,7 @@
   "inspector.music.crossfade.detail": "音频播放到末尾、回到开头时，在此时长内让结尾淡出、开头淡入。为 0 时直接回到开头，适用于本身可以无缝循环的音乐。",
   "inspector.music.choose": "选择音频文件…",
   "inspector.music.empty": "未设置背景音乐。选择音频文件后，将在锁屏界面循环播放。",
-  "inspector.music.length": "时长 {n} 秒",
+  "inspector.music.length": "时长 {time}",
   "inspector.music.reset": "恢复主题默认背景音乐",
   "inspector.label": "调整",
   "inspector.layout": "排版",

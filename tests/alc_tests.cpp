@@ -1,0 +1,265 @@
+// Reading format 2 components (component.alc): sections, markup, blocks and the names they use.
+#include <string>
+
+#include "animelogon/alc.h"
+#include "animelogon/text.h"
+#include "check.h"
+
+using namespace animelogon;
+using alc::Node;
+
+namespace {
+
+bool Read(const std::wstring &text, alc::Component *out, std::wstring *error = nullptr) {
+    std::wstring local;
+    return alc::Parse(ToUtf8(text), out, error ? error : &local);
+}
+
+// The error reading `text` gives, or empty when it reads.
+std::wstring ErrorOf(const std::wstring &text) {
+    alc::Component c;
+    std::wstring error;
+    return Read(text, &c, &error) ? std::wstring() : error;
+}
+
+bool Fails(const std::wstring &text, const wchar_t *expected) {
+    const std::wstring error = ErrorOf(text);
+    if (error.empty()) return false;
+    if (error.find(expected) == std::wstring::npos) {
+        std::printf("  unexpected error: %ls\n", error.c_str());
+        return false;
+    }
+    return true;
+}
+
+const std::wstring kMeta = L"<meta format=\"2\" name=\"Test\" author=\"someone\"/>\n";
+
+const wchar_t *const kWeather = LR"(<meta format="2" name="天气" author="someone"/>
+
+<settings>
+  <place id="where" label="地点" default="31.23,121.47"/>
+  <choice id="units" label="温度单位" default="celsius">
+    <option value="celsius" label="摄氏"/>
+    <option value="fahrenheit" label="华氏"/>
+  </choice>
+</settings>
+
+<network>
+  <allow url="https://api.open-meteo.com/v1/*" label="读取天气"/>
+</network>
+
+<script lang="lua" context="service">
+  local function refresh()
+    if a < b and c > d then end   -- markup characters in a script stay as they are
+  end
+</script>
+
+{#if session.state == "locked"}
+  <panel anchor="top-right" size="4">
+    {@const w = store.weather and store.weather[settings.where.id .. "/" .. settings.units]}
+    {#if w}
+      <line transition:fade>
+        <image src="assets/{w.sky}.svg"/>
+        <text>{math.floor(w.temp + 0.5)}°</text>
+      </line>
+    {:else}
+      <line><text opacity="0.6">--°</text></line>
+    {/if}
+  </panel>
+{/if}
+)";
+
+const wchar_t *const kTodo = LR"(<meta format="2" name="今日待办"/>
+<settings>
+  <number id="rows" label="最多显示几条" default="6" min="1" max="20"/>
+</settings>
+<feed>
+  <list id="tasks" label="待办" max="100">
+    <text id="title" label="内容" max="200" required="true"/>
+    <toggle id="done" label="已完成"/>
+  </list>
+</feed>
+<public label="开机屏上显示还剩几件"/>
+<script lang="lua" context="service">
+  function service.finish(i) return true end
+</script>
+<panel anchor="top-left" size="3">
+  {#if session.state == "locked"}
+    {#each store.tasks as t, i}
+      {#if i <= settings.rows}
+        <button on:press={service.finish(i)} pressed:scale="0.97" pending:opacity="0.6">
+          <text opacity={t.done and 0.45 or 1} strike={t.done}>{t.title}</text>
+        </button>
+      {/if}
+    {:else}
+      <text opacity="0.6">在 Feed 里写下今天的待办</text>
+    {/each}
+  {:else if public.left and public.left > 0}
+    <line><text>今天还有 {public.left} 件事</text></line>
+  {/if}
+</panel>
+)";
+
+}  // namespace
+
+TEST(alc_reads_a_weather_component) {
+    alc::Component c;
+    std::wstring error;
+    CHECK(Read(kWeather, &c, &error));
+    if (!error.empty()) std::printf("  %ls\n", error.c_str());
+    CHECK(c.name == L"天气" && c.author == L"someone");
+    CHECK(c.settings.size() == 2);
+    CHECK(c.settings[0].kind == alc::SettingKind::Place);
+    CHECK(c.settings[1].options.size() == 2);
+    CHECK(c.network.size() == 1 && *c.network[0].Find(L"url") == L"https://api.open-meteo.com/v1/*");
+    CHECK(c.backend && !c.frontend);
+    CHECK(c.backend->source.find(L"if a < b and c > d then end") != std::wstring::npos);
+    CHECK(c.backend->line == 15);  // the script's first line is the rest of the <script> line
+    CHECK(c.markup.size() == 1);
+    const Node &guard = c.markup[0];
+    CHECK(guard.kind == Node::Kind::If && guard.branches.size() == 1);
+    const Node &panel = guard.branches[0][0];
+    CHECK(panel.kind == Node::Kind::Element && panel.name == L"panel");
+    CHECK(panel.Find(L"anchor")->literal == L"top-right");
+    CHECK(panel.children.size() == 2);
+    CHECK(panel.children[0].kind == Node::Kind::Const && panel.children[0].item == L"w");
+    const Node &inner = panel.children[1];
+    CHECK(inner.kind == Node::Kind::If && inner.otherwise.size() == 1);
+    const Node &line = inner.branches[0][0];
+    CHECK(line.directives.size() == 1 && line.directives[0].kind == alc::Directive::Kind::Transition);
+    CHECK(line.directives[0].value.name == L"fade" && !line.directives[0].hasValue);
+    const Node &image = line.children[0];
+    const alc::Attribute *src = image.Find(L"src");
+    CHECK(src && src->kind == alc::Attribute::Kind::Template);
+    CHECK(src->texts.size() == 2 && src->texts[0] == L"assets/" && src->texts[1] == L".svg");
+    const Node &text = line.children[1];
+    CHECK(text.children.size() == 1 && text.children[0].kind == Node::Kind::Text);
+    CHECK(text.children[0].texts.size() == 2 && text.children[0].texts[1] == L"°");
+}
+
+TEST(alc_reads_a_todo_component) {
+    alc::Component c;
+    std::wstring error;
+    CHECK(Read(kTodo, &c, &error));
+    if (!error.empty()) std::printf("  %ls\n", error.c_str());
+    CHECK(c.feed.size() == 1 && c.feed[0].name == L"list" && c.feed[0].children.size() == 2);
+    CHECK(c.publicLabel && *c.publicLabel == L"开机屏上显示还剩几件");
+    const Node &panel = c.markup[0];
+    const Node &guard = panel.children[0];
+    CHECK(guard.branches.size() == 2);  // {#if} and {:else if}
+    const Node &each = guard.branches[0][0];
+    CHECK(each.kind == Node::Kind::Each && each.item == L"t" && each.index == L"i");
+    CHECK(each.otherwise.size() == 1);
+    const Node &button = each.children[0].branches[0][0];
+    CHECK(button.name == L"button" && button.directives.size() == 3);
+    const alc::Directive &press = button.directives[0];
+    CHECK(press.kind == alc::Directive::Kind::On && press.value.name == L"press");
+    CHECK(c.expressions[press.value.expression].callee() == L"service.finish");
+    CHECK(button.directives[2].kind == alc::Directive::Kind::Pending);
+}
+
+TEST(alc_text_collapses_spaces_and_decodes) {
+    alc::Component c;
+    CHECK(Read(kMeta + L"<panel><line><text>\n   Hello,\n   {session.user} &amp; &#x263A;   </text></line></panel>", &c));
+    const Node &text = c.markup[0].children[0].children[0];
+    CHECK(text.children.size() == 1);
+    const Node &words = text.children[0];
+    CHECK(words.texts.size() == 2);
+    CHECK(words.texts[0] == L"Hello, ");
+    CHECK(words.texts[1] == L" & \x263A");
+    CHECK(Read(kMeta + L"<panel>\n  <line>\n  </line>\n</panel>", &c));  // spaces between elements are nothing
+}
+
+TEST(alc_attribute_values) {
+    alc::Component c;
+    CHECK(Read(kMeta + L"<panel size=\"4\" opacity={battery.level} margin=\"{battery.level}\" anchor='x {time.hour} y'><line/></panel>", &c));
+    const Node &panel = c.markup[0];
+    CHECK(panel.Find(L"size")->kind == alc::Attribute::Kind::Literal);
+    CHECK(panel.Find(L"opacity")->kind == alc::Attribute::Kind::Expression);
+    CHECK(panel.Find(L"margin")->kind == alc::Attribute::Kind::Expression);  // "{x}" is {x}
+    CHECK(panel.Find(L"anchor")->kind == alc::Attribute::Kind::Template);
+    CHECK(Read(kMeta + L"<panel><line><text italic>x</text></line></panel>", &c));
+    CHECK(c.markup[0].children[0].children[0].Find(L"italic")->literal == L"true");
+    CHECK(Read(kMeta + L"<panel><line><text>{\"}\" .. '{'}</text></line></panel>", &c));  // braces in strings
+}
+
+TEST(alc_settings_values) {
+    alc::Component c;
+    CHECK(Read(kWeather, &c));
+    const alc::Setting &where = c.settings[0];
+    const expr::Value place = alc::ValueOf(where, nullptr);
+    CHECK(place.table() && place.table()->Field(L"lat").number() == 31.23);
+    CHECK(place.table()->Field(L"id").string() == L"31.23,121.47");
+    const std::wstring tokyo = L"35.68,139.69";
+    CHECK(alc::ValueOf(where, &tokyo).table()->Field(L"lon").number() == 139.69);
+    const std::wstring bad = L"100,0";
+    CHECK(!alc::IsValue(where, bad));
+    CHECK(alc::ValueOf(where, &bad).table()->Field(L"lat").number() == 31.23);  // the default instead
+    CHECK(Read(kTodo, &c));
+    const alc::Setting &rows = c.settings[0];
+    CHECK(alc::ValueOf(rows, nullptr).number() == 6);
+    const std::wstring tooMany = L"50";
+    CHECK(alc::ValueOf(rows, &tooMany).number() == 6);
+    CHECK(Read(kMeta + L"<settings><toggle id=\"sec\" label=\"秒\"/><color id=\"ink\" label=\"颜色\"/></settings>", &c));
+    CHECK(alc::ValueOf(c.settings[0], nullptr).type() == expr::Value::Type::Boolean);
+    CHECK(alc::ValueOf(c.settings[1], nullptr).string() == L"#FFFFFF");
+}
+
+TEST(alc_frontend_script_names) {
+    alc::Component c;
+    // With a frontend script, names the markup does not know are taken to be its variables.
+    CHECK(Read(kMeta + L"<script lang=\"lua\">page = 1\nfunction next() page = page + 1 end</script>"
+                       L"<panel><line><button on:press={next}><text>{page}</text></button></line></panel>",
+               &c));
+    CHECK(c.frontend && c.frontend->source.find(L"function next()") != std::wstring::npos);
+    CHECK(Fails(kMeta + L"<panel><line><text>{page}</text></line></panel>", L"unknown name page"));
+}
+
+TEST(alc_rejects_bad_files) {
+    CHECK(Fails(L"<panel/>", L"must start with <meta"));
+    CHECK(Fails(L"<settings/>" + kMeta, L"must start with <meta"));
+    CHECK(Fails(L"<meta format=\"1\" name=\"x\"/>", L"component.xml"));
+    CHECK(Fails(L"<meta format=\"3\" name=\"x\"/>", L"newer AnimeLogon"));
+    CHECK(Fails(L"<meta format=\"2\"/>", L"needs a name"));
+    CHECK(Fails(kMeta + kMeta, L"<meta> must come first"));
+    CHECK(Fails(kMeta + L"<panel><blink/></panel>", L"unknown element <blink>"));
+    CHECK(Fails(kMeta + L"<text>x</text>", L"inside a <panel>"));
+    CHECK(Fails(kMeta + L"<panel><line><line/></line></panel>", L"<line> cannot hold <line>"));
+    CHECK(Fails(kMeta + L"<panel>hello</panel>", L"words go inside <text>"));
+    CHECK(Fails(kMeta + L"<panel><line><text><image/></text></line></panel>", L"holds words, not elements"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{nosuch}</text></line></panel>", L"unknown name nosuch"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{settings.nosuch}</text></line></panel>", L"no setting nosuch"));
+    CHECK(Fails(kMeta + L"<panel><line><button on:press={service.go()}/></line></panel>", L"needs a backend script"));
+    CHECK(Fails(kMeta + L"<panel><line><button on:press={go()}/></line></panel>", L"needs a frontend script"));
+    CHECK(Fails(kMeta + L"<panel><line><button on:press/></line></panel>", L"needs a handler"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{service.go}</text></line></panel>", L"called in a handler"));
+    CHECK(Fails(kMeta + L"{#if true}<panel/>", L"{#if} is not closed with {/if}"));
+    CHECK(Fails(kMeta + L"<panel>{#if true}</panel>{/if}", L"{/if} is expected before </panel>"));
+    CHECK(Fails(kMeta + L"{:else}", L"is not inside a block"));
+    CHECK(Fails(kMeta + L"<panel></line>", L"</panel> is expected before </line>"));
+    CHECK(Fails(kMeta + L"<panel size=\"1\" size=\"2\"/>", L"written twice"));
+    CHECK(Fails(kMeta + L"<panel foo:bar=\"1\"/>", L"unknown directive foo:"));
+    CHECK(Fails(kMeta + L"<panel><settings/></panel>", L"belongs at the top"));
+    CHECK(Fails(kMeta + L"<panel><line><text>&nbsp;</text></line></panel>", L"unknown entity"));
+    CHECK(Fails(kMeta + L"<script lang=\"lua\"></script><script lang=\"lua\"></script>", L"one frontend script"));
+    CHECK(Fails(kMeta + L"<script lang=\"js\"></script>", L"lang=\"lua\""));
+    CHECK(Fails(kMeta + L"<settings><number id=\"x\" label=\"x\" default=\"200\"/></settings>", L"default of x"));
+    CHECK(Fails(kMeta + L"<settings><number id=\"x\" label=\"x\"/><toggle id=\"x\" label=\"y\"/></settings>", L"declared twice"));
+    CHECK(Fails(kMeta + L"<settings><place id=\"p\" label=\"p\"/></settings>", L"a place needs a default"));
+    CHECK(Fails(kMeta + L"<settings/><settings/>", L"written twice"));
+    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\"/></list></feed>", L"cannot hold <secret>"));
+    CHECK(Fails(kMeta + L"<network><allow url=\"https://a.com/*\"/></network>", L"needs a label"));
+    CHECK(Fails(kMeta + L"<channel listen=\"a\" emit=\"b\" label=\"x\"/>", L"listens or emits"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));
+    CHECK(Fails(kMeta + L"{#each store.tasks}<panel/>{/each}", L"names the item"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{'open}</text></line></panel>", L"not closed"));
+}
+
+TEST(alc_locals_follow_blocks) {
+    alc::Component c;
+    // {#each} names are seen only inside its body; {@const} names by what follows them.
+    CHECK(Fails(kMeta + L"<panel>{#each store.tasks as t}<line/>{/each}<line><text>{t}</text></line></panel>", L"unknown name t"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{w}</text></line>{@const w = 1}</panel>", L"unknown name w"));
+    CHECK(Read(kMeta + L"<panel>{@const w = 1}<line><text>{w}</text></line></panel>", &c));
+    CHECK(Read(kMeta + L"<panel>{#each store.tasks as t, i}<line><text>{i}. {t.title}</text></line>{/each}</panel>", &c));
+}
