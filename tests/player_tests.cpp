@@ -1011,6 +1011,79 @@ TEST(CopiedVideoPlaysInThePlayer) {
     animelogon::secure::RemoveTree(scratch);
 }
 
+// `frames` frames of the quadrants as 10-bit AV1, by a graphics card's AV1 encoder if this machine
+// has one that takes 10-bit frames; false otherwise.
+bool MakeTenBitClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, IMFDXGIDeviceManager *manager) {
+    ComPtr<IMFAttributes> attrs;
+    MFCreateAttributes(&attrs, 3);
+    attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    if (manager) attrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, manager);
+    ComPtr<IMFMediaType> coded = VideoType(MFVideoFormat_AV1, w, h), raw = VideoType(MFVideoFormat_P010, w, h);
+    coded->SetUINT32(MF_MT_AVG_BITRATE, w * h * 4);
+    raw->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 2);
+    ComPtr<IMFSinkWriter> writer;
+    DWORD video = 0;
+    if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
+        FAILED(writer->AddStream(coded.Get(), &video)) || FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
+        FAILED(writer->BeginWriting()))
+        return false;
+    // P010: each sample's 10 bits at the top of 16, luma then interleaved chroma.
+    std::vector<uint16_t> picture((size_t)w * h * 3 / 2);
+    for (UINT32 y = 0; y < h; ++y)
+        for (UINT32 x = 0; x < w; ++x) picture[(size_t)y * w + x] = (uint16_t)(ColourAt(w, h, x, y).y << 8);
+    uint16_t *uv = picture.data() + (size_t)w * h;
+    for (UINT32 y = 0; y < h / 2; ++y)
+        for (UINT32 x = 0; x < w / 2; ++x) {
+            const Yuv &c = ColourAt(w, h, x * 2, y * 2);
+            uv[(size_t)y * w + x * 2] = (uint16_t)(c.u << 8);
+            uv[(size_t)y * w + x * 2 + 1] = (uint16_t)(c.v << 8);
+        }
+    for (UINT32 f = 0; f < frames; ++f) {
+        const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
+        ComPtr<IMFSample> frame = SampleOf((const uint8_t *)picture.data(), picture.size() * 2, at, next - at);
+        if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
+    }
+    return SUCCEEDED(writer->Finalize());
+}
+
+// A 10-bit video converted on the graphics card: its frames come from the decoder as P010 and go to
+// the H.264 encoder as NV12 through the card's video processor, not back to the processor's path.
+// What is written plays in the overlay's player with every quadrant in place.
+TEST(TenBitVideoIsConvertedOnTheGraphicsCard) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    if (transcode::HardwareEncoders().empty()) return Skipped("no graphics card's H.264 encoder");
+    ComPtr<ID3D11Device> gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!MakeDevice(true, &gpu) || FAILED(MFCreateDXGIDeviceManager(&token, &manager)) ||
+        FAILED(manager->ResetDevice(gpu.Get(), token)))
+        return Skipped("no hardware device with video support");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\ten-bit.mp4";
+    if (!MakeTenBitClip(clip, 1280, 720, 20, manager.Get())) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("no graphics card's AV1 encoder for 10-bit frames to make the clip with");
+    }
+    transcode::Source source;
+    source.path = clip;
+    transcode::Options options;
+    options.path = transcode::Path::Hardware;  // failing rather than falling back to the processor
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = transcode::Run(source, scratch + L"\\out", L"Ten bits", cancel, nullptr, options);
+    CHECK(r.ok && r.hardware);
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    CHECK(r.info.width == 1280 && r.info.height == 720);
+    const std::wstring play = scratch + L"\\play";
+    CreateDirectoryW(play.c_str(), nullptr);
+    CHECK(CopyFileW((scratch + L"\\out\\video.mp4").c_str(), (play + L"\\quadrants 1280x720.mp4").c_str(), TRUE));
+    if (r.ok && !PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
 // A video whose samples span 0-255 says so to the player, which draws it so, before and after its
 // picture is copied for the logon screen; one in the usual 16-235 does not.
 TEST(PlayerKnowsAFullRangeVideo) {

@@ -396,6 +396,11 @@ struct Gpu {
     ComPtr<ID3D11DeviceContext> context;
     ComPtr<IMFDXGIDeviceManager> manager;
     std::wstring adapterName;
+    // The card's video processor, made for the first 10-bit frame (see ConvertTexture).
+    ComPtr<ID3D11VideoDevice> videoDevice;
+    ComPtr<ID3D11VideoContext> videoContext;
+    ComPtr<ID3D11VideoProcessorEnumerator> processors;
+    ComPtr<ID3D11VideoProcessor> processor;
 };
 
 HRESULT CreateGpu(const EncoderInfo &encoder, Gpu *gpu) {
@@ -606,14 +611,74 @@ bool TextureOf(IMFSample *sample, ComPtr<ID3D11Texture2D> *texture, UINT *slice)
            SUCCEEDED(dxgi->GetSubresourceIndex(slice));
 }
 
+// A 10-bit frame (P010) into the encoder's 8-bit one, on the graphics card's video processor, which
+// takes the picture out of the decoder's larger texture and scales it to the encoder's size on the way.
+// AV1 and HEVC decoders on the card hand out P010 for 10-bit video even where the reader was asked for
+// NV12. The samples keep their range, which the encoder is told (ConfigureWriter).
+HRESULT ConvertTexture(Gpu *gpu, ID3D11Texture2D *source, UINT slice, const D3D11_TEXTURE2D_DESC &in, const Frame &f,
+                       bool fullRange, ID3D11Texture2D *target, UINT outW, UINT outH) {
+    HRESULT hr = S_OK;
+    if (!gpu->processor) {
+        if (FAILED(hr = gpu->device.As(&gpu->videoDevice)) || FAILED(hr = gpu->context.As(&gpu->videoContext))) return hr;
+        D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
+        content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+        content.InputWidth = (UINT)(f.picture.right - f.picture.left);
+        content.InputHeight = (UINT)(f.picture.bottom - f.picture.top);
+        content.OutputWidth = outW;
+        content.OutputHeight = outH;
+        content.Usage = D3D11_VIDEO_USAGE_OPTIMAL_SPEED;
+        UINT inSupport = 0, outSupport = 0;
+        if (FAILED(hr = gpu->videoDevice->CreateVideoProcessorEnumerator(&content, &gpu->processors))) return hr;
+        if (FAILED(gpu->processors->CheckVideoProcessorFormat(DXGI_FORMAT_P010, &inSupport)) ||
+            !(inSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT) ||
+            FAILED(gpu->processors->CheckVideoProcessorFormat(DXGI_FORMAT_NV12, &outSupport)) ||
+            !(outSupport & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT))
+            return MF_E_UNSUPPORTED_D3D_TYPE;
+        if (FAILED(hr = gpu->videoDevice->CreateVideoProcessor(gpu->processors.Get(), 0, &gpu->processor))) return hr;
+        D3D11_VIDEO_PROCESSOR_COLOR_SPACE space{};
+        space.YCbCr_Matrix = 1;  // BT.709
+        space.Nominal_Range = fullRange ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+        gpu->videoContext->VideoProcessorSetStreamColorSpace(gpu->processor.Get(), 0, &space);
+        gpu->videoContext->VideoProcessorSetOutputColorSpace(gpu->processor.Get(), &space);
+        gpu->videoContext->VideoProcessorSetStreamFrameFormat(gpu->processor.Get(), 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+        gpu->videoContext->VideoProcessorSetStreamAutoProcessingMode(gpu->processor.Get(), 0, FALSE);
+        ALOG(L"transcode: converting 10-bit frames to 8-bit on the graphics card's video processor (%ux%u)", in.Width,
+             in.Height);
+    }
+    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inDesc{};
+    inDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+    inDesc.Texture2D.ArraySlice = slice;
+    D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outDesc{};
+    outDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+    ComPtr<ID3D11VideoProcessorInputView> inView;
+    ComPtr<ID3D11VideoProcessorOutputView> outView;
+    if (FAILED(hr = gpu->videoDevice->CreateVideoProcessorInputView(source, gpu->processors.Get(), &inDesc, &inView)) ||
+        FAILED(hr = gpu->videoDevice->CreateVideoProcessorOutputView(target, gpu->processors.Get(), &outDesc, &outView)))
+        return hr;
+    const RECT picture = f.picture, whole{0, 0, (LONG)outW, (LONG)outH};
+    gpu->videoContext->VideoProcessorSetStreamSourceRect(gpu->processor.Get(), 0, TRUE, &picture);
+    gpu->videoContext->VideoProcessorSetStreamDestRect(gpu->processor.Get(), 0, TRUE, &whole);
+    gpu->videoContext->VideoProcessorSetOutputTargetRect(gpu->processor.Get(), TRUE, &whole);
+    D3D11_VIDEO_PROCESSOR_STREAM stream{};
+    stream.Enable = TRUE;
+    stream.pInputSurface = inView.Get();
+    return gpu->videoContext->VideoProcessorBlt(gpu->processor.Get(), outView.Get(), 0, 1, &stream);
+}
+
 // Copies the picture out of a frame decoded in video memory into the encoder's frame, on the
-// graphics card: the decoder's 1920 x 1088 becomes 1920 x 1080 here.
-HRESULT CopyTexture(ID3D11DeviceContext *context, ID3D11Texture2D *source, UINT slice, const Frame &f, IMFSample *out) {
+// graphics card: the decoder's 1920 x 1088 becomes 1920 x 1080 here. A 10-bit frame is converted
+// instead (ConvertTexture).
+HRESULT CopyTexture(Gpu *gpu, ID3D11Texture2D *source, UINT slice, const Frame &f, bool fullRange, IMFSample *out) {
     ComPtr<ID3D11Texture2D> target;
     UINT unused = 0;
     if (!TextureOf(out, &target, &unused)) return MF_E_UNEXPECTED;
     D3D11_TEXTURE2D_DESC d{};
     source->GetDesc(&d);
+    D3D11_TEXTURE2D_DESC t{};
+    target->GetDesc(&t);
+    if (d.Format == DXGI_FORMAT_P010 && d.Width >= (UINT)f.picture.right && d.Height >= (UINT)f.picture.bottom)
+        return ConvertTexture(gpu, source, slice, d, f, fullRange, target.Get(), t.Width, t.Height);
+    ID3D11DeviceContext *context = gpu->context.Get();
     if (d.Format != DXGI_FORMAT_NV12 || d.Width < (UINT)f.picture.right || d.Height < (UINT)f.picture.bottom) {
         ALOG(L"transcode: the decoder's frame is format %u, %ux%u, for a picture to %ld,%ld", (unsigned)d.Format, d.Width,
              d.Height, f.picture.right, f.picture.bottom);
@@ -907,7 +972,7 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
         hr = pool->Take(cancel, &encoderFrame);
         if (hr == E_ABORT) continue;  // the cancel is seen at the top
         if (FAILED(hr)) return abandon(Fail("transcode.error.video_encode", L"waiting for the encoder", hr));
-        hr = onGpu ? CopyTexture(gpu->context.Get(), decoded.Get(), slice, frame, encoderFrame.Get())
+        hr = onGpu ? CopyTexture(gpu, decoded.Get(), slice, frame, fullRange, encoderFrame.Get())
                    : CopyPicture(sample.Get(), frame, encoderFrame.Get());
         if (FAILED(hr)) return abandon(Fail("transcode.error.video_encode", L"copying a frame", hr));
         // Each frame lasts as long as the decoder says or, where it does not say (a decoder on the
