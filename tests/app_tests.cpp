@@ -939,6 +939,13 @@ TEST(AppLibraryKeepsTheThemeList) {
     // A theme the list does not hold, chosen by hand: the list stops.
     app::Library n(s);
     CHECK(n.SetGlobal(L"rotation.themes", kThemeU) && n.Apply(kThemeT, L"") && !n.settings().rotation && n.Current() == kThemeT);
+    // Stopped, a theme the list holds starts it again from that theme, once it has two to move through.
+    CHECK(n.Apply(kThemeU, L"") && !n.settings().rotation && n.Current() == kThemeU);
+    CHECK(n.SetGlobal(L"rotation.themes", kThemeU + L",default") && n.Apply(kThemeT, L"") && !n.settings().rotation);
+    CHECK(n.Apply(L"default", L"") && n.settings().rotation && n.Current() == kDefaultTheme);
+    // Started again while a theme the list does not hold is in use, the list takes over at once.
+    CHECK(n.Apply(kThemeT, L"") && !n.settings().rotation);
+    CHECK(n.SetGlobal(L"rotation.on", L"true") && n.settings().rotation && n.settings().theme == kThemeU && n.Current() == kThemeU);
     // Renamed and removed themes follow.
     app::Library o(s);
     o.Move(kThemeU, L"dddddddddddddddd");
@@ -979,6 +986,16 @@ TEST(AppLibraryKeepsTheRotationsPeriods) {
     CHECK(!l.SetGlobal(L"rotation.period.1.move", L"3"));
     // A period's theme chosen by hand keeps the rotation on.
     CHECK(l.Apply(kThemeU, L"") && l.settings().rotation);
+    // The periods switched off are kept; on again, they are in force once more.
+    CHECK(l.SetGlobal(L"rotation.periods", L"false") && !l.settings().rotationPeriodsOn && l.settings().rotationPeriods.size() == 2);
+    {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        CHECK(w.text().find(L"\"periodsOn\":false") != std::wstring::npos && w.text().find(L"\"active\":0") != std::wstring::npos);
+    }
+    CHECK(!l.SetGlobal(L"rotation.periods", L"maybe") && l.SetGlobal(L"rotation.periods", L"true") && l.settings().rotationPeriodsOn);
     // Written as settings.ini keeps it, and told to the page.
     const Settings back = ParseSettings(SerializeSettings(l.settings()));
     CHECK(back.rotationPeriods == l.settings().rotationPeriods);

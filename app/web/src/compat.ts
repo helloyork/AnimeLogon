@@ -2,7 +2,7 @@
 // as globals and the actions a person would take. Nothing in the page uses these.
 import { liftFor, pv } from './preview';
 import { send } from './native';
-import { applyFlow, apply, deleteFlow, getState, leaveTheme, openDialog, openTheme, select, setState, setTab, type Tab } from './store';
+import { applyFlow, apply, deleteFlow, getState, leaveTheme, openDialog, openRotation, openTheme, select, setState, setTab, type Tab } from './store';
 
 export function exposeForTests() {
   const w = window as unknown as Record<string, unknown>;
@@ -18,6 +18,7 @@ export function exposeForTests() {
     send,
     openTheme,
     leaveTheme: () => leaveTheme(),
+    openRotation: (list?: number) => openRotation(list),
     apply,
     applyFlow,
     deleteFlow,

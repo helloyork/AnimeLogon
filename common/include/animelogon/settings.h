@@ -253,13 +253,15 @@ struct Settings {
     // lock), `rotation_minutes` and `rotation_order` (sequential or shuffle) say how. `theme` is then
     // the theme last chosen by hand: choosing one that is in the list moves the rotation to it.
     // `rotation_period.<n>.*`: time periods with lists of their own (RotationPeriod), in order; the
-    // list above holds the rest of the time.
+    // list above holds the rest of the time. `rotation_periods`: whether the periods are in force;
+    // false keeps them as they are and lets the list above hold all day.
     bool rotation = false;
     std::vector<std::wstring> rotationThemes;
     RotationTrigger rotationTrigger = RotationTrigger::Interval;
     int rotationMinutes = kRotationMinutes;
     RotationOrder rotationOrder = RotationOrder::Sequential;
     std::vector<RotationPeriod> rotationPeriods;
+    bool rotationPeriodsOn = true;
     // `render_quality`, `render_fps`, `render_fps_battery`, `render_fps_saver`, `render_video_memory`,
     // `render_particles`: how every scene is drawn.
     RenderSettings render;

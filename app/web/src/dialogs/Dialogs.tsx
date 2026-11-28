@@ -8,7 +8,7 @@ import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
 import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
-import { addToList, apply, closeDialog, importFlow, periodLabel, placeOf, rotationList, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
+import { addToList, apply, closeDialog, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
 import { Button, cx, TextInput } from '../ui/controls';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
@@ -261,7 +261,7 @@ function RotationDialog({ d }: { d: Extract<DialogState, { kind: 'rotation' }> }
   const s = useStore();
   const [chosen, setChosen] = useState<string[]>([]);
   const period = d.list > 0 ? s.lib!.settings.rotation.periods[d.list - 1] : undefined;
-  const inList = rotationList(d.list);
+  const inList = listShown(d.list);
   const others = s.lib!.themes.filter(t => !inList.includes(t.id));
   const picked = chosen.filter(id => others.some(t => t.id === id));
   const all = others.length > 0 && picked.length === others.length;

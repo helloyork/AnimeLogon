@@ -1,0 +1,123 @@
+/* The rotation at the foot of the library (library/RotationBar.tsx): one row, its content in the
+   page's column. The theme shown is outlined in the text colour; only the switch takes the accent. */
+.rotbar { flex: none; border-top: 1px solid var(--border); background: var(--surface-1); }
+.rotbar .dockin { display: flex; align-items: center; gap: var(--s4); max-width: 1280px; height: 56px; margin: 0 auto; padding: 0 var(--s10); }
+.rotbar h2 { flex: none; display: flex; align-items: baseline; gap: var(--s2); margin: 0; font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+.rotbar h2 .t2 { color: var(--text-2); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+/* Room for the outline round the theme shown; many themes scroll sideways. */
+.rotstrip { flex: 0 1 auto; min-width: 0; max-width: 50%; display: flex; align-items: center; gap: var(--s2); margin: 0 -4px; padding: 4px; overflow-x: auto; scrollbar-width: none; }
+.rotitem { position: relative; flex: none; height: 36px; aspect-ratio: var(--arw) / var(--arh); }
+.rotitem[draggable=true] { cursor: grab; }
+.rotitem.dragging { opacity: .45; }
+.rotthumb { position: absolute; inset: 0; padding: 0; border: 0; border-radius: var(--r-xs); background: #000; cursor: pointer; }
+.rotthumb > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.rotthumb::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border); pointer-events: none; }
+.rotthumb.now { outline: 2px solid var(--text-1); outline-offset: 2px; }
+.rotstrip.paused .rotthumb > img { opacity: .4; }
+.rotitem .rm {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  background: rgba(20, 20, 22, .78);
+  color: #fff;
+  opacity: 0;
+  transition: opacity .12s;
+}
+.rotitem .rm:hover { background: rgba(40, 40, 44, .92); }
+.rotitem:hover .rm, .rotitem:focus-within .rm { opacity: 1; }
+.rotstatus { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: var(--s3); color: var(--text-2); font-size: 13px; line-height: 20px; white-space: nowrap; }
+.rotstatus .say { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rotstatus b { color: var(--text-1); font-weight: 400; }
+.rotstatus .btn { flex: none; }
+.rotright { flex: none; display: flex; align-items: center; gap: var(--s2); height: 28px; padding-left: var(--s4); border-left: 1px solid var(--border); font-size: 13px; }
+.rotright .switch { margin-right: var(--s1); }
+
+/* The rotation's page (library/RotationPage.tsx): its lists on the left, the one chosen beside them. */
+.rotpage { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.rotpage .subhead .tools { gap: var(--s3); font-size: 13px; }
+.rotbody { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 360px; }
+.rotlists { min-height: 0; overflow-y: auto; padding: var(--s6) var(--s10); }
+.rotlists .inner { max-width: 760px; margin: 0 auto; }
+.rotlists [role=tablist] { display: flex; flex-direction: column; gap: var(--s1); }
+.rotrow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--s6);
+  width: 100%;
+  min-height: 95px;
+  padding: var(--s4);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.rotrow:hover { background: var(--surface-2); }
+.rotrow[aria-selected=true] { background: var(--surface-3); }
+.rotrow .words { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rotrow .nm { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--s2); font: 600 16px/24px var(--font); font-variant-numeric: tabular-nums; }
+.rotrow .nm > span { white-space: nowrap; }
+.rotrow .nm.rest { color: var(--text-2); font-weight: 400; }
+.rotrow .tag { color: var(--text-2); font: 400 12px/18px var(--font); }
+.rotrow .sum { overflow: hidden; color: var(--text-2); font-size: 13px; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
+.rotrow .pics { display: flex; align-items: center; gap: var(--s2); }
+.rotrow .pic { position: relative; flex: none; height: 63px; aspect-ratio: var(--arw) / var(--arh); overflow: hidden; border-radius: var(--r-sm); background: #000; }
+.rotrow .pic > img, .rottheme .pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.rotrow .pic::after, .rottheme .pic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border); }
+.rotrow .more { padding: 0 var(--s1); color: var(--text-3); font-size: 13px; }
+.rotadd { padding: var(--s3) var(--s2); }
+
+.rotpanel .ihead { border-bottom: 1px solid var(--border); }
+.rotsec { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4); border-bottom: 1px solid var(--border); }
+.rotsec h3 { margin: 0; font: 600 13px/20px var(--font); }
+.rottime { gap: var(--s2); }
+.rottime .t-cap { color: var(--text-2); }
+/* The days, a button that opens their menu, drawn as the page's dropdowns are. */
+.daysbtn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  height: var(--h-sm);
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--field);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .12s;
+}
+.daysbtn:hover { border-color: var(--text-3); }
+.daysbtn[aria-expanded=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.daysbtn > svg { flex: none; color: var(--text-2); }
+.rotthemes { display: flex; flex-direction: column; margin: 0 calc(var(--s2) * -1); }
+.rottheme { display: flex; align-items: center; gap: var(--s3); height: 40px; padding: 0 var(--s2); border-radius: var(--r-sm); }
+.rottheme[draggable=true] { cursor: grab; }
+.rottheme:hover { background: var(--surface-2); }
+.rottheme.dragging { opacity: .45; }
+.rottheme .grip { flex: none; margin-right: calc(var(--s1) * -1); color: var(--text-3); }
+.rottheme .pic { position: relative; flex: none; height: 27px; aspect-ratio: var(--arw) / var(--arh); overflow: hidden; border-radius: var(--r-xs); background: #000; }
+.rottheme .ellipsis { flex: 1; }
+.rottheme .rm { flex: none; opacity: 0; transition: opacity .12s; }
+.rottheme:hover .rm, .rottheme:focus-within .rm { opacity: 1; }
+
+@media (max-width: 900px) {
+  .rotbar .dockin { padding-left: var(--s5); padding-right: var(--s5); }
+  .rotlists { padding-left: var(--s5); padding-right: var(--s5); }
+  .rotbody { grid-template-columns: minmax(0, 1fr) 320px; }
+  .rotrow { min-height: 77px; }
+  .rotrow .pic { height: 45px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rotitem .rm, .rottheme .rm, .daysbtn { transition: none; }
+}

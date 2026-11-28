@@ -4,6 +4,7 @@ import { Dialogs } from './dialogs/Dialogs';
 import { EditorPage } from './editor/EditorPage';
 import { WindowButtons, WindowTitle } from './frame';
 import { LibraryPage } from './library/LibraryPage';
+import { RotationPage } from './library/RotationPage';
 import { LockPreview } from './lock/LockPreview';
 import { SettingsPage } from './settings/SettingsPage';
 import { DiscoverPage } from './steam/DiscoverPage';
@@ -107,12 +108,14 @@ function useBack() {
 function pageOf(s: ReturnType<typeof useStore>) {
   if (s.tab === 'discover' && s.env.steam) return 'discover';
   if (s.tab === 'settings') return 'settings';
+  if (s.tab === 'mine' && s.view === 'rotation') return 'rotation';
   return s.tab === 'mine' && s.view === 'theme' && !!s.open ? 'theme' : 'library';
 }
 
 function Page() {
   const page = pageOf(useStore());
-  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'theme' ? <EditorPage /> : <LibraryPage />;
+  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'theme' ? <EditorPage />
+    : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
 }
 
 // An import or an export under way, with Cancel. An export does not say how far it is, so its bar
@@ -131,7 +134,7 @@ function BusyBar() {
   );
 }
 
-// Over the library, above the rotation's bar at the window's foot (48 px).
+// Over the library, above the rotation's bar at the window's foot (56 px).
 function Toasts() {
   const s = useStore();
   const docked = !s.setup && !!s.lib && pageOf(s) === 'library';
@@ -149,5 +152,5 @@ function Toasts() {
       ),
     [dispatchToast],
   );
-  return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: docked ? 72 : 24 }} />;
+  return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: docked ? 80 : 24 }} />;
 }

@@ -89,7 +89,8 @@ export interface Rotation {
   order: RotationOrder;
   next: number;                     // when the list in force moves on by its interval, in ms since 1970; 0 when it is not counting time
   periods: RotationPeriod[];
-  active: number;                   // the list that holds the time now: 0 the main list, n periods[n - 1]
+  periodsOn: boolean;               // whether the periods are in force; off they are kept and the main list holds all day
+  active: number;                  // the list that holds the time now: 0 the main list, n periods[n - 1]
   change: { at: number; list: number; theme: string };  // the next change of list (0 when none), and the theme it brings when known
 }
 

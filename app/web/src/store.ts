@@ -36,7 +36,8 @@ export interface State {
   lib: Library | null;
   open: OpenTheme | null;
   clock: string;                    // the clock as the logon screen words it now
-  view: 'library' | 'theme';
+  view: 'library' | 'theme' | 'rotation';
+  rotationList: number;             // on the rotation's page: the list whose settings are shown
   tab: Tab;
   sel: Selection;
   screen: number;                   // spanning with components on every screen: which copy was clicked
@@ -62,6 +63,7 @@ let state: State = {
   open: null,
   clock: '',
   view: 'library',
+  rotationList: 0,
   tab: 'mine',
   sel: { inst: null, part: null },
   screen: 0,
@@ -195,6 +197,11 @@ export function leaveTheme() {
   send('close');
   setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, hover: null });
 }
+// The rotation's page sits under the library's too, opened at list `list` (0 the main list, n the
+// n-th period), the one in force unless said.
+export function openRotation(list = state.lib?.settings.rotation.active ?? 0) {
+  setState({ view: 'rotation', tab: 'mine', rotationList: list, hover: null });
+}
 // The pages of the app bar. A theme open under the library stays open while the settings are
 // shown, so coming back finds it as it was, selection and undo included. Choosing the library
 // again while on a theme's page goes back to the list, as Windows' settings do.
@@ -206,6 +213,7 @@ export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
 
 export function setTab(tab: Tab) {
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'theme') return leaveTheme();
+  if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });
   setState({ tab, hover: null });
 }
 export function select(inst: string | null, part: string | null = null) {
@@ -218,6 +226,7 @@ export function select(inst: string | null, part: string | null = null) {
 export function goBack() {
   if (state.dialogs.length || state.lock || state.setup) return;
   if (state.tab === 'settings' || state.tab === 'discover') return setTab('mine');
+  if (state.view === 'rotation') return setState({ view: 'library', hover: null });
   if (state.view !== 'theme') return;
   const { inst, part } = state.sel;
   if (part) return select(inst === 'wallpaper' ? null : inst, null);
@@ -234,8 +243,11 @@ export function rotationList(list: number): string[] {
   const r = state.lib?.settings.rotation;
   return !r ? [] : list === 0 ? r.themes : r.periods[list - 1]?.themes ?? [];
 }
-// Whether there is anything to move through: two themes, or a period with a theme.
-export const canRotate = (r: Rotation) => r.themes.length >= 2 || r.periods.some(p => p.themes.length > 0);
+// Whether there is anything to move through: two themes in the main list, or, while the periods are
+// in force, a period with a theme (rotation::Moves). Then the rotation runs, unless a theme no list
+// holds was chosen by hand: it is paused until it is resumed or a listed theme is chosen.
+export const canRotate = (r: Rotation) => r.themes.length >= 2 || (r.periodsOn && r.periods.some(p => p.themes.length > 0));
+export const paused = (r: Rotation) => !r.on && canRotate(r);
 // A period as the page names it: 08:00–18:00, 22:00–次日 06:00, 18:00–24:00; a whole day as 全天 when
 // it begins at midnight, else as 24 hours from its start.
 export function periodLabel(p: RotationPeriod) {
@@ -243,39 +255,90 @@ export function periodLabel(p: RotationPeriod) {
   if (p.end === '00:00') return `${p.start}–24:00`;
   return p.end < p.start ? `${p.start}–${t('library.rotation.next_day', { time: p.end })}` : `${p.start}–${p.end}`;
 }
-// Whether any list holds the theme: chosen by hand, it is shown until the rotation's next move.
+// The name of list `n`: a period's time, else 其余时间 beside periods in force, else 全天.
+export function listName(n: number) {
+  const r = state.lib?.settings.rotation;
+  const p = n > 0 ? r?.periods[n - 1] : undefined;
+  return p ? periodLabel(p) : t(r?.periodsOn && r.periods.length ? 'library.rotation.rest' : 'library.rotation.all_day');
+}
+// Whether any list in force holds the theme: chosen by hand, it is shown until the rotation's next move.
 export function inAnyList(id: string) {
   const r = state.lib?.settings.rotation;
-  return !!r && (r.themes.includes(id) || r.periods.some(p => p.themes.includes(id)));
+  return !!r && (r.themes.includes(id) || (r.periodsOn && r.periods.some(p => p.themes.includes(id))));
 }
+// The themes of list `n` as the page shows them. With nothing to move through, the main list is the
+// theme in use alone, and so is an empty main list while it holds the time: adding to it starts from
+// that theme.
+export function listShown(n: number): string[] {
+  const r = state.lib?.settings.rotation;
+  const current = state.lib?.current ?? '';
+  if (!r) return [];
+  if (n === 0 && current && r.themes.length < 2 && (!canRotate(r) || (r.on && r.active === 0 && !r.themes.length))) return [current];
+  return rotationList(n);
+}
+// After a list or the periods change: the rotation starts once there is something to move through,
+// and stops once there is not, what it had got to staying on the logon screen. Stopping is said
+// before the change and starting after it, so the native side judges each against the lists it
+// applies to.
+function changeLists(after: Rotation, change: () => void) {
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  const before = canRotate(r), now = canRotate(after);
+  if (before && !now && r.on) global('rotation.on', false);
+  change();
+  if (!before && now) global('rotation.on', true);
+}
+const withList = (r: Rotation, n: number, ids: string[]): Rotation =>
+  n === 0 ? { ...r, themes: ids } : { ...r, periods: r.periods.map((p, i) => (i === n - 1 ? { ...p, themes: ids } : p)) };
 export const setList = (list: number, ids: string[]) => global(rotationKey(list, 'themes'), ids.join(','));
 export function addToList(list: number, ids: string[]) {
-  const now = rotationList(list);
-  setList(list, [...now, ...ids.filter(id => !now.includes(id))]);
+  const r = state.lib?.settings.rotation;
+  if (!r) return;
+  const now = listShown(list);
+  const next = [...now, ...ids.filter(id => !now.includes(id))];
+  if (next.join(',') !== rotationList(list).join(',')) changeLists(withList(r, list, next), () => setList(list, next));
 }
 export function removeFromList(list: number, id: string) {
   const r = state.lib?.settings.rotation;
   if (!r) return;
   const left = rotationList(list).filter(t => t !== id);
-  // Nothing left to move through turns it off.
-  const after = list === 0 ? { ...r, themes: left } : { ...r, periods: r.periods.map((p, i) => (i === list - 1 ? { ...p, themes: left } : p)) };
-  if (r.on && !canRotate(after)) global('rotation.on', false);
-  setList(list, left);
+  const after = withList(r, list, left);
+  changeLists(after, () => setList(list, left));
+  // Stopped with one theme left: that theme is what the logon screen shows.
+  if (r.on && !canRotate(after) && left.length === 1 && state.lib!.current !== left[0]) apply(left[0]);
 }
-// Takes period `list` away; with nothing left to move through, the rotation goes off too.
+// Takes period `list` away.
 export function removePeriod(list: number) {
   const r = state.lib?.settings.rotation;
   if (!r) return;
-  if (r.on && !canRotate({ ...r, periods: r.periods.filter((_, i) => i !== list - 1) })) global('rotation.on', false);
-  global(rotationKey(list, 'remove'), '');
+  changeLists({ ...r, periods: r.periods.filter((_, i) => i !== list - 1) }, () => global(rotationKey(list, 'remove'), ''));
 }
-export const inRotation = (id: string) => rotationList(0).includes(id);
+// Puts the time periods in force or out of it; they are kept either way.
+export function setPeriodsOn(on: boolean) {
+  const r = state.lib?.settings.rotation;
+  if (r) changeLists({ ...r, periodsOn: on }, () => global('rotation.periods', on));
+}
+// A new period begins where the last one ends (in the evening when it is the first) and lasts half a
+// day, so two make a day and a night; adding one puts the periods in force. Returns its number. Until
+// it has a theme it holds no time.
+export function addPeriod() {
+  const r = state.lib?.settings.rotation;
+  if (!r) return 0;
+  const last = r.periods[r.periods.length - 1];
+  const start = last ? last.end : '18:00';
+  const m = (Number(start.slice(0, 2)) * 60 + Number(start.slice(3, 5)) + 720) % 1440;
+  global('rotation.period.add', `${start}-${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+  if (!r.periodsOn) setPeriodsOn(true);
+  return r.periods.length + 1;
+}
+// The main list as a theme's menu offers it: nothing is in it while it has nothing to move through.
+export const inRotation = (id: string) => !!state.lib && canRotate(state.lib.settings.rotation) && rotationList(0).includes(id);
 export const addToRotation = (ids: string[]) => addToList(0, ids);
 export const removeFromRotation = (id: string) => removeFromList(0, id);
 export function applyFlow(id: string) {
-  // Chosen by hand, a theme no list of the rotation holds stops it (app/src/library.h).
+  // Chosen by hand, a theme no list of the rotation holds pauses it (app/src/library.cpp Apply).
   const r = state.lib?.settings.rotation;
-  if (r?.on && !inAnyList(id) && !perMonitor()) toast(t('msg.rotation_stopped'));
+  if (r?.on && canRotate(r) && !inAnyList(id) && !perMonitor()) toast(t('msg.rotation_stopped'));
   if (!perMonitor()) apply(id);
   else openDialog({ kind: 'monitor', theme: id });
 }
