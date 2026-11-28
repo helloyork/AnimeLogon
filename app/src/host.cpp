@@ -905,6 +905,11 @@ void Host::SendEnvironment() {
     for (const fonts::Family &f : fonts::MachineFamilies())
         w.BeginObject().Member(L"name", f.name).Member(L"stored", f.stored).EndObject();
     w.EndArray();
+    // The font files the library keeps, which a font setting names by their id (files.h).
+    w.Key(L"fontFiles").BeginArray();
+    for (const files::File &f : library_.stores().Fonts())
+        w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name).EndObject();
+    w.EndArray();
     w.Key(L"devices").BeginArray();
     for (const devices::Output &d : devices::ListOutputs())
         w.BeginObject().Member(L"id", d.id).Member(L"name", d.name).EndObject();
@@ -1222,6 +1227,11 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (m.source != music::Source::None && secure::IsTrusted(m.path, &why)) streamed = m.path;
         }
         type = L"audio/wav";
+    } else if (path.rfind(L"font/", 0) == 0) {
+        // A font file the library keeps, for the page to show its family in: font/<id>.
+        files::File f;
+        if (library_.stores().LoadFont(path.substr(5), &f)) streamed = f.path;
+        type = f.format == L"otf" ? L"font/otf" : f.format == L"ttc" ? L"font/collection" : L"font/ttf";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);
@@ -1496,6 +1506,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.ResetMusic(), false, seq);
     } else if (op == L"musicImport") {
         ImportSound(true);
+    } else if (op == L"importFont") {
+        ImportFont(instance, m[L"key"].Str());
     } else if (op == L"reset") {
         Edited(library_.Reset(), false, seq);
     } else if (op == L"undo") {
@@ -1993,6 +2005,41 @@ void Host::ImportSound(bool music) {
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
     else Problem(i18n::Tr("msg.import_write.sound"));
+    SendState();
+}
+
+void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
+    if (RefuseWhileBusy() || library_.open().empty()) return;
+    const std::wstring path =
+        PickFile(hwnd_, Filters({{i18n::Tr("filter.fonts"), L"*.ttf;*.otf;*.ttc"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(),
+                 nullptr, false, L"");
+    if (path.empty()) return;
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) {
+        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+        return;
+    }
+    std::wstring id, family;
+    const staging::Result r = staging::Font(path, dir, &id, &family);
+    if (!r.ok) {
+        secure::RemoveTree(dir);
+        Problem(r.error);
+        return;
+    }
+    // Kept by its content: a file the library has already needs no prompt.
+    files::File known;
+    const int code = library_.stores().LoadFont(id, &known) ? commit::kOk
+                                                           : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" font");
+    secure::RemoveTree(dir);
+    if (code == commit::kOk) {
+        Toast(i18n::Tr("msg.font_set", {{L"name", family}}));
+        // The list of fonts first, so that the page has the new one by the time the value names it.
+        SendEnvironment();
+        Edited(library_.SetValue(instance, key, id, 0), false, 0);
+        return;
+    }
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+    else Problem(i18n::Tr("msg.import_write.font"));
     SendState();
 }
 

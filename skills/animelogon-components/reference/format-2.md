@@ -62,7 +62,7 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | `<choice>` | the chosen `<option value>` | `<option value="..." label="..."/>` children |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
 | `<text>` | a string, at most `max` characters (1 to 128) | `max` |
-| `<font>` | a font family name, `""` for the default | |
+| `<font>` | a font family name, `""` for the default; a font file imported in the app is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id}` | `default` is required: `"31.23,121.47"` |
 
 Every setting has `id` (a lowercase letter, then lowercase letters, digits and `_`, at most 32),

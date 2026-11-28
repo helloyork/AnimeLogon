@@ -24,6 +24,8 @@ export const thumbUrl = (id: string, revision: number, width: number, tick: numb
 export const layerUrl = (id: string, revision: number, width: number, tick: number, height = 0) =>
   `${ORIGIN}layer/${id}.png?w=${width}${height ? '&h=' + height : ''}&r=${revision}.${tick}`;
 export const wallpaperUrl = (ref: string) => `${ORIGIN}wallpaper/${ref}.bmp`;
+// A font file the library keeps, by its id.
+export const fontUrl = (id: string) => `${ORIGIN}font/${id}`;
 // One of a theme's greeting sounds, to listen to on its page.
 export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${theme}/${ref}.wav`;
 // A theme's background music as it plays now, to listen to; `what` changes with it, so that the page

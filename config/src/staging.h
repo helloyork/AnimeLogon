@@ -69,4 +69,10 @@ Result Component(const std::wstring &source, const std::wstring &dir);
 Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds,
              const std::wstring &shownAs = L"");
 
+// A font file (TTF, OTF or TTC), staged for `--commit-file <dir> font` as dir\font.bin, its bytes
+// as they are, and dir\file.ini (files.h). Refused when it is larger than files::kMaxFontBytes or
+// DirectWrite reads no font family from it. `id` receives the id the library will keep it under (the
+// SHA-256 of its bytes), `family` the family it holds; Result::name is the file's name.
+Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *id, std::wstring *family);
+
 }  // namespace staging

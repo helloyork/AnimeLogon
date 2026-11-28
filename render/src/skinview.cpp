@@ -2,7 +2,7 @@
 
 #include <d2d1_1helper.h>
 #include <d2d1effects.h>
-#include <dwrite_1.h>
+#include <dwrite_3.h>
 
 #include <algorithm>
 #include <atomic>
@@ -11,6 +11,7 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/files.h"
 #include "animelogon/log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -734,6 +735,7 @@ bool SkinView::Init(ID2D1Device *device) {
     if (SUCCEEDED(hr))
         hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
                                  reinterpret_cast<IUnknown **>(write_.GetAddressOf()));
+    if (SUCCEEDED(hr)) hr = write_->GetSystemFontCollection(&system_);
     for (size_t i = 0; i < 2 * kShadows && SUCCEEDED(hr); ++i) {  // for the text, then for the spectra
         ComPtr<ID2D1Effect> shadow;
         hr = dc_->CreateEffect(CLSID_D2D1Shadow, &shadow);
@@ -760,6 +762,8 @@ void SkinView::Release() {
     shadows_.clear();
     round_.Reset();
     factory_.Reset();
+    files_.clear();
+    system_.Reset();
     write_.Reset();
     dc_.Reset();
     words_.clear();
@@ -1361,12 +1365,55 @@ std::vector<std::vector<std::vector<std::wstring>>> SkinView::WordsOf(const skin
     return words;
 }
 
-std::wstring SkinView::Family(const std::wstring &wanted) const {
-    if (!wanted.empty() && HasFamily(write_.Get(), wanted)) return wanted;
+SkinView::Font SkinView::FileFont(const std::wstring &id) const {
+    files::File file;
+    std::wstring why;
+    Font font;
+    ComPtr<IDWriteFactory5> write;
+    ComPtr<IDWriteFontFile> reference;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    ComPtr<IDWriteFontSet> set;
+    ComPtr<IDWriteFontCollection1> collection;
+    ComPtr<IDWriteFontFamily1> first;
+    ComPtr<IDWriteLocalizedStrings> names;
+    UINT32 index = 0, length = 0;
+    BOOL exists = FALSE;
+    if (!files::LoadFont(id, &file, &why)) {
+        ALOG(L"skin: %s -- the default font instead", why.c_str());
+        return font;
+    }
+    // Grouped into families by weight, width and slope, as a text format looks them up.
+    if (FAILED(write_.As(&write)) || FAILED(write->CreateFontFileReference(file.path.c_str(), nullptr, &reference)) ||
+        FAILED(write->CreateFontSetBuilder(&builder)) || FAILED(builder->AddFontFile(reference.Get())) ||
+        FAILED(builder->CreateFontSet(&set)) || FAILED(write->CreateFontCollectionFromFontSet(set.Get(), &collection)) ||
+        collection->GetFontFamilyCount() == 0 || FAILED(collection->GetFontFamily(0, &first)) ||
+        FAILED(first->GetFamilyNames(&names))) {
+        ALOG(L"skin: font file %s (%s) cannot be read -- the default font instead", id.c_str(), file.name.c_str());
+        return font;
+    }
+    if (FAILED(names->FindLocaleName(L"en-us", &index, &exists)) || !exists) index = 0;
+    if (FAILED(names->GetStringLength(index, &length))) return font;
+    std::wstring family(length + 1, L'\0');
+    if (FAILED(names->GetString(index, family.data(), length + 1))) return font;
+    family.resize(length);
+    font.family = family;
+    font.collection = collection;
+    return font;
+}
+
+SkinView::Font SkinView::FontOf(const std::wstring &wanted) const {
+    if (files::IsFileId(wanted)) {
+        auto found = files_.find(wanted);
+        if (found == files_.end()) found = files_.emplace(wanted, FileFont(wanted)).first;
+        if (!found->second.family.empty()) return found->second;
+    }
+    std::wstring family;
+    if (!wanted.empty() && HasFamily(write_.Get(), wanted)) family = wanted;
     // The icon fonts of Windows 11 and Windows 10 put the same icons at the same code points.
-    if (wanted == L"Segoe Fluent Icons" && HasFamily(write_.Get(), L"Segoe MDL2 Assets")) return L"Segoe MDL2 Assets";
-    if (wanted == L"Segoe MDL2 Assets" && HasFamily(write_.Get(), L"Segoe Fluent Icons")) return L"Segoe Fluent Icons";
-    return HasFamily(write_.Get(), L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
+    else if (wanted == L"Segoe Fluent Icons" && HasFamily(write_.Get(), L"Segoe MDL2 Assets")) family = L"Segoe MDL2 Assets";
+    else if (wanted == L"Segoe MDL2 Assets" && HasFamily(write_.Get(), L"Segoe Fluent Icons")) family = L"Segoe Fluent Icons";
+    else family = HasFamily(write_.Get(), L"Segoe UI Variable Display") ? L"Segoe UI Variable Display" : L"Segoe UI";
+    return {family, system_};
 }
 
 void SkinView::Figures(IDWriteTextLayout *layout, const skin::Text &text, DWRITE_TEXT_RANGE range) const {
@@ -1380,7 +1427,8 @@ void SkinView::Figures(IDWriteTextLayout *layout, const skin::Text &text, DWRITE
 ComPtr<IDWriteTextLayout> SkinView::Alone(const skin::Text &t, const std::wstring &words, float px) const {
     ComPtr<IDWriteTextFormat> format;
     ComPtr<IDWriteTextLayout> layout;
-    if (FAILED(write_->CreateTextFormat(Family(t.font).c_str(), nullptr, (DWRITE_FONT_WEIGHT)t.weight,
+    const Font font = FontOf(t.font);
+    if (FAILED(write_->CreateTextFormat(font.family.c_str(), font.collection.Get(), (DWRITE_FONT_WEIGHT)t.weight,
                                         t.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
                                         DWRITE_FONT_STRETCH_NORMAL, px * t.size, format_.locale.c_str(), &format)) ||
         FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) ||
@@ -1476,7 +1524,8 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
     const skin::Text &first = firstText != runs.end() ? *firstText->text : *runs.front().text;
     const std::wstring &locale = format_.locale;
     ComPtr<IDWriteTextFormat> format;
-    if (FAILED(write_->CreateTextFormat(Family(first.font).c_str(), nullptr, (DWRITE_FONT_WEIGHT)first.weight,
+    const Font firstFont = FontOf(first.font);
+    if (FAILED(write_->CreateTextFormat(firstFont.family.c_str(), firstFont.collection.Get(), (DWRITE_FONT_WEIGHT)first.weight,
                                         first.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL,
                                         DWRITE_FONT_STRETCH_NORMAL, px * first.size, locale.c_str(), &format)) ||
         FAILED(format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)) ||
@@ -1648,7 +1697,10 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
             line.spill = std::max(line.spill, SpillOf(TurnOf(t.live, box, px), box) + t.glow * px * 1.5f + t.outline * px);
             continue;
         }
-        line.layout->SetFontFamilyName(Family(t.font).c_str(), range);
+        // Each text's own collection with its family: a file's family is found in no other.
+        const Font font = FontOf(t.font);
+        line.layout->SetFontCollection(font.collection.Get(), range);
+        line.layout->SetFontFamilyName(font.family.c_str(), range);
         line.layout->SetFontWeight((DWRITE_FONT_WEIGHT)t.weight, range);
         line.layout->SetFontStyle(t.italic ? DWRITE_FONT_STYLE_ITALIC : DWRITE_FONT_STYLE_NORMAL, range);
         line.layout->SetFontSize(px * t.size, range);

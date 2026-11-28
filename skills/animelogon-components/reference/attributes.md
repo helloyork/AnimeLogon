@@ -44,7 +44,7 @@ Every attribute each element of a component takes, with the values AnimeLogon ac
 | `label` | 1 to 40 characters | — | no | The text's name in the AnimeLogon app's list of parts. Without one, the AnimeLogon app names it after the data it shows. |
 | `value` | words and `{data}`, up to 256 characters | — | no | What the text shows: words, and data names in braces, such as `{battery.percent}%`. |
 | `when` | [condition](component-format.md#conditions) | — | no | Draws the text only while the condition holds. |
-| `font` | font family, or empty | — | yes | A font family. Empty, or a font the PC lacks: Segoe UI Variable Display, or Segoe UI. Only fonts installed for all users are available to the lock screen. |
+| `font` | font family, or empty | — | yes | A font family. Empty, or a font the PC lacks: Segoe UI Variable Display, or Segoe UI. Only fonts installed for all users are available to the lock screen. A font file imported in the AnimeLogon app is named by the SHA-256 of its bytes, in lowercase hex, in place of a family. |
 | `size` | number, 0.05 to 4 | `1` | yes | Size relative to the panel's em. |
 | `weight` | 1 to 999, or `thin` `extralight` `light` `regular` `medium` `semibold` `bold` `extrabold` `black` | `400` | yes | Font weight. The nearest weight the font has is used. |
 | `style` | `normal` `italic` | `normal` | yes | Upright or italic. |

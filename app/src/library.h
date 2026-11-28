@@ -39,6 +39,9 @@ public:
     virtual animelogon::rotation::State ReadRotation() const { return {}; }
     // A sound file of the library (files.h).
     virtual bool LoadFile(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadSound(id, out); }
+    // A font file of the library, and every one it keeps (files.h).
+    virtual bool LoadFont(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadFont(id, out); }
+    virtual std::vector<animelogon::files::File> Fonts() const { return animelogon::files::Fonts(); }
 };
 const Stores &DiskStores();
 

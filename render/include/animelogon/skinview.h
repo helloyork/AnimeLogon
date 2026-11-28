@@ -250,7 +250,16 @@ private:
     // length: less than 1 where the line would otherwise be wider than its display.
     bool Lay(Line &line, const skin::Panel &panel, const skin::Line &source, const std::vector<std::wstring> &words,
              float px, float spectra = 1.0f);
-    std::wstring Family(const std::wstring &wanted) const;
+    // The font a text names: a family installed for all users, or by its id a font file the library
+    // keeps (files.h), each with the collection it is in; for anything else the default font.
+    struct Font {
+        std::wstring family;
+        Microsoft::WRL::ComPtr<IDWriteFontCollection> collection;
+    };
+    Font FontOf(const std::wstring &wanted) const;
+    // The library's font file `id` as a collection of its own and the first family in it; no family
+    // when it cannot be loaded.
+    Font FileFont(const std::wstring &id) const;
     // `words` laid out alone as `text` says, on one line, for measuring or for drawing apart from
     // its line.
     Microsoft::WRL::ComPtr<IDWriteTextLayout> Alone(const skin::Text &text, const std::wstring &words, float px) const;
@@ -305,6 +314,8 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Factory> factory_;
     Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_;  // round caps and joins, for lines
     Microsoft::WRL::ComPtr<IDWriteFactory> write_;
+    Microsoft::WRL::ComPtr<IDWriteFontCollection> system_;  // the fonts installed for all users
+    mutable std::map<std::wstring, Font> files_;             // the library's font files, by id, once loaded
     std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> shadows_;
     std::vector<Slot> slots_;
 };

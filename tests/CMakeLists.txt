@@ -54,6 +54,8 @@ target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
 # A loop crossfading back to its start: the format, settings.ini, and the arithmetic the player and
 # the sound share (header-only).
 target_sources(animelogon_tests PRIVATE loop_tests.cpp)
+# Font files the library keeps: what is shown of one, and the component renderer drawing with one.
+target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
@@ -86,6 +88,7 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/commit.cpp
     ${PROJECT_SOURCE_DIR}/config/src/store.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp)

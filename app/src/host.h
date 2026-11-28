@@ -121,6 +121,9 @@ private:
     // A sound file the user picks, into the library's files\ and the open theme's greeting.
     // A sound file of the person's own for the open theme: one of its greeting's sounds, or its music.
     void ImportSound(bool music);
+    // A font file the user picks, into the library's files\ and as the value of `key` of the open
+    // theme's `instance`, a font setting or adjustment.
+    void ImportFont(const std::wstring &instance, const std::wstring &key);
     void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
     void CopyTheme(const std::wstring &id, const std::wstring &name);
     void RenameTheme(const std::wstring &id, const std::wstring &name);
