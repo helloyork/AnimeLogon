@@ -1069,6 +1069,58 @@ bool WriteAudioWav(const Source &source, const std::wstring &wavPath, const std:
     return true;
 }
 
+}  // namespace
+
+SoundResult DecodeSound(const std::wstring &path, double maxSeconds, std::vector<uint8_t> *pcm) {
+    pcm->clear();
+    if (!MediaFoundationPresent()) return SoundResult::Unreadable;
+    MfScope mf;
+    ComPtr<IMFSourceReader> reader;
+    if (!mf.ok || FAILED(MFCreateSourceReaderFromURL(path.c_str(), nullptr, &reader))) return SoundResult::Unreadable;
+    reader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    if (FAILED(reader->SetStreamSelection(kAudio, TRUE))) return SoundResult::Unreadable;
+    ComPtr<IMFMediaType> want, current;
+    MFCreateMediaType(&want);
+    want->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio);
+    want->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_PCM);
+    want->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
+    want->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kAudioRate);
+    want->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kAudioChannels);
+    if (FAILED(reader->SetCurrentMediaType(kAudio, nullptr, want.Get())) ||
+        FAILED(reader->GetCurrentMediaType(kAudio, &current)) || !IsOutputPcm(current.Get()))
+        return SoundResult::Unreadable;
+    const uint64_t most = (uint64_t)(maxSeconds * kAudioRate) * kAudioFrameBytes;
+    for (;;) {
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> sample;
+        const HRESULT hr = reader->ReadSample(kAudio, 0, nullptr, &flags, &ts, &sample);
+        if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) return SoundResult::Unreadable;
+        if (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) {
+            ComPtr<IMFMediaType> now;
+            if (FAILED(reader->GetCurrentMediaType(kAudio, &now)) || !IsOutputPcm(now.Get())) return SoundResult::Unreadable;
+        }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) break;
+        if (!sample) continue;
+        ComPtr<IMFMediaBuffer> buffer;
+        BYTE *data = nullptr;
+        DWORD length = 0;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->Lock(&data, nullptr, &length)))
+            return SoundResult::Unreadable;
+        const DWORD whole = length - length % kAudioFrameBytes;
+        const bool fits = pcm->size() + whole <= most;
+        if (fits) pcm->insert(pcm->end(), data, data + whole);
+        buffer->Unlock();
+        if (!fits) {
+            pcm->clear();
+            return SoundResult::TooLong;
+        }
+    }
+    return pcm->empty() ? SoundResult::Unreadable : SoundResult::Ok;
+}
+
+namespace {
+
 bool WriteText(const std::wstring &path, const std::string &text) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;

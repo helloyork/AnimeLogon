@@ -58,7 +58,7 @@ export interface Settings {
   render: { quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string; videoMemory: number; particles: number };
   rotation: Rotation;
   clock: { hours: 'auto' | '12' | '24'; ampm: boolean; date: 'weekday' | 'long' | 'none'; language: string };
-  audio: { enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean };
+  audio: { enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean; greeting: boolean; greetingVolume: number };
 }
 
 // The themes the lock screen moves through (common/include/animelogon/rotation.h).

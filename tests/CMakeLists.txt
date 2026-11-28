@@ -49,6 +49,9 @@ target_sources(animelogon_tests PRIVATE runtime_tests.cpp)
 # The wallpaper's sound track giving way to other programs' sound, and not to one that only repeats
 # it (header-only).
 target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
+# A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
+# desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
+target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
 # Which of the other displays get a still after a wake, what each is cut from, and the blur.
 target_sources(animelogon_tests PRIVATE stills_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/stills.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src)

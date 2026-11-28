@@ -22,6 +22,7 @@ such as `art/sky.png`. `scene_check --pack <folder> <out.alscene>` writes one.
 | Video | MP4, MOV, MKV or WebM, transcoded as AnimeLogon's video wallpapers are. |
 | Lottie | JSON, drawn with ThorVG. Expressions are not run. |
 | Shaders | HLSL source, compiled when imported (see Shaders below). |
+| Sounds | WAV, MP3, M4A (AAC) or FLAC, at most 30 seconds. Imported as 48 kHz stereo WAV. |
 
 When it is imported, AnimeLogon draws the scene once in its sandboxed renderer at the moment `still`
 for the still picture and thumbnail, and measures how fast this PC draws it. It also keeps each
@@ -65,6 +66,7 @@ shape, at the same moment.
   <lottie id="badge" file="badge.json"/>
   <shader id="aurora" kind="layer" file="aurora.hlsl"/>
   <shader id="ripple" kind="effect" file="ripple.hlsl"/>
+  <sound id="hello" file="voice/hello.mp3"/>
 </assets>
 ```
 
@@ -76,6 +78,7 @@ shape, at the same moment.
 - `<video>`: at most one in a scene.
 - `<lottie>`: at most four.
 - `<shader>`: `kind="layer"` draws a layer; `kind="effect"` is an effect on a node. At most eight.
+- `<sound>`: a short sound for a greeting (below). At most four, 30 seconds and 32 MB each.
 
 Ids are letters, digits, `-` and `_`, starting with a letter, and unique across the scene.
 
@@ -261,7 +264,8 @@ the emitter's `blend`, so `add` brightens where they overlap, and an emitter can
 
 ## Data
 
-What a `when` and a `<drive>` can read: the time and clock, the date, the battery and power, what
+What a `when` and a `<drive>` can read (a greeting's `when` reads only some of them, see Greetings):
+the time and clock, the date, the battery and power, what
 is playing and how far through it, the sound playing on the PC, and how far the lock screen has
 faded after the user woke it. The names are in [attributes.md](attributes.md). A scene shows no
 text; put text over it with a component.
@@ -296,6 +300,42 @@ A toggle's value is `true` or `false` unless it gives `on` and `off`. On top of 
   carries the default, not the user's picture.
 
 A theme keeps the user's values; the same scene can appear in several themes with different values.
+
+## Greetings
+
+```xml
+<settings>
+  <toggle id="greet" label="Greeting" default="on"/>
+  <choice id="line" label="Greeting line" default="hello" when="$greet">
+    <option value="hello" label="Welcome back"/>
+    <option value="cheer" label="Good luck today"/>
+  </choice>
+</settings>
+<assets>...<sound id="hello" file="voice/hello.mp3"/><sound id="cheer" file="voice/cheer.mp3"/>
+  <sound id="night" file="voice/night.mp3"/></assets>
+<greeting sound="night" when="clock.period=night" volume="0.6"/>
+<greeting sound="$line" when="$greet" volume="0.8" delay="0.5"/>
+```
+
+A `<greeting>` plays a sound once the user reaches their desktop from a logon screen that showed
+the scene: after signing in, and after unlocking. Nothing plays on the logon screen itself. Of
+several greetings, the first whose `when` holds plays; when none holds, nothing plays.
+
+| Attribute | Value |
+|---|---|
+| `sound` | A `<sound>` asset's id, or a `<choice>` setting whose options are sound ids. Required. |
+| `volume` | 0 to 1. Default 1. |
+| `delay` | Seconds to wait once the desktop is up, 0 to 10. Default 0. |
+| `when` | A condition on a setting, `clock.period`, `date.season`, `battery.state` or `power.source`. |
+
+Any of them but `when` may be `$id`. A greeting is not a node: it takes no children, and a scene
+still draws at least one node.
+
+How loud it plays is `volume` times the user's own volumes: AnimeLogon's volume and its greeting
+volume in the app's Sound settings, then Windows' volume for AnimeLogon and for the device. It does
+not play while the user has switched sound or greetings off in the app, while Windows has the device
+muted, while another app is playing sound, or while a presentation or a full-screen game is up. It
+plays at most once for each logon screen.
 
 ## Making scenes fast
 

@@ -57,6 +57,12 @@ Result Run(const std::wstring &sourcePath, const std::wstring &outputDir, const 
 Result Run(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
            const std::atomic<bool> &cancel, const std::function<void(double)> &progress, const Options &options = {});
 
+// A short sound -- a scene's <sound> -- decoded whole to 48 kHz 16-bit stereo samples in memory, as
+// the library keeps it (animelogon/wallpaper.h CanonicalWav). Unreadable: the file holds no sound that
+// decodes. TooLong: it lasts longer than `maxSeconds`. Call with COM initialised.
+enum class SoundResult { Ok, Unreadable, TooLong };
+SoundResult DecodeSound(const std::wstring &path, double maxSeconds, std::vector<uint8_t> *pcm);
+
 // The graphics cards' H.264 encoders Media Foundation offers on this machine, by name, the one
 // Run uses first. Call with COM initialised and Media Foundation started.
 std::vector<std::wstring> HardwareEncoders();

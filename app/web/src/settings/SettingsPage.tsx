@@ -269,6 +269,14 @@ export function SettingsPage() {
                   </Row>
                 </>
               )}
+              {s.env.scenes && (
+                <Row sub title={t('settings.sound.greeting')} description={t('settings.sound.greeting.detail')}>
+                  {() => <Switch label={t('settings.sound.greeting')} checked={set.audio.greeting} onChange={v => global('audio.greeting', v)} />}
+                </Row>
+              )}
+              {s.env.scenes && set.audio.greeting && (
+                <Row sub title={t('settings.sound.greeting_volume')}>{id => <Volume labelledBy={id} value={set.audio.greetingVolume} onDone={v => global('audio.greetingVolume', v)} />}</Row>
+              )}
             </>
           )}
         </Group>

@@ -307,6 +307,10 @@ bool Import(ID3D11Device *device, const Files &package, Files *library, std::wst
             out.push_back({stored, f->bytes});  // checked above
             break;
         }
+        case sg::AssetKind::Sound:
+            // Decoded by the importer itself and never drawn: the renderer has no use for it.
+            ++next;
+            break;
         case sg::AssetKind::LayerShader: case sg::AssetKind::EffectShader: {
             const auto &[file, stored] = names[next++];
             const File *f = sg::Find(package, file);

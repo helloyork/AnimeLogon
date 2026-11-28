@@ -355,7 +355,7 @@ bool LoadFiles(const std::wstring &dir, bool trusted, Files *files, scenegraph::
         return false;
     size_t total = out.front().bytes.size();
     for (const auto &name : scenegraph::LibraryFiles(*document)) {
-        if (name == L"video.mp4") continue;
+        if (name == L"video.mp4" || scenegraph::IsSoundFile(name)) continue;
         const auto ext = name.substr(name.find_last_of(L'.'));
         const size_t limit = ext == L".hlsl" ? scenegraph::kMaxShaderBytes : ext == L".dxbc" ? scenegraph::kMaxCompiledBytes :
             ext == L".json" ? scenegraph::kMaxLottieBytes : scenegraph::kMaxBundleBytes;

@@ -1,6 +1,6 @@
 ---
 name: animelogon-scenes
-description: Write, fix, check and package AnimeLogon scenes, the animated lock-screen wallpapers described by a scene.xml (root element <scene format="2">) with its pictures, masks, frame sequences, particles, effects, Lottie animations and HLSL shaders, packed as an .alscene. Use when asked to create or change an AnimeLogon scene or animated wallpaper, bring an illustration to life (swaying hair, breathing, blinking, falling petals, glowing lights), write a scene layer or effect shader, or find out why AnimeLogon refuses a scene.
+description: Write, fix, check and package AnimeLogon scenes, the animated lock-screen wallpapers described by a scene.xml (root element <scene format="2">) with its pictures, masks, frame sequences, particles, effects, Lottie animations, HLSL shaders and greeting sounds, packed as an .alscene. Use when asked to create or change an AnimeLogon scene or animated wallpaper, bring an illustration to life (swaying hair, breathing, blinking, falling petals, glowing lights), add a welcome voice played at the desktop, write a scene layer or effect shader, or find out why AnimeLogon refuses a scene.
 license: MIT. See LICENSE in this folder.
 ---
 
@@ -9,7 +9,8 @@ license: MIT. See LICENSE in this folder.
 A scene is an animated wallpaper: one XML file, `scene.xml`, and the files it names. It declares
 nodes drawn in order (pictures, fills, particle emitters, groups), motions that move their
 properties, effects that bend, light and colour them, a camera that gives depth, and settings the
-user can change in the AnimeLogon app. Every frame is a function of the moment and the inputs
+user can change in the AnimeLogon app, and greetings: short sounds played once the user reaches
+their desktop. Every frame is a function of the moment and the inputs
 (clock, battery, what is playing, the sound, waking), so any moment can be drawn directly. Nothing
 in it runs but its shaders, which keep to a fixed contract.
 
@@ -91,7 +92,8 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - Unknown elements and attributes are errors, not ignored. Each node takes only its own attributes
   and the common ones (`attributes.md`); effects take only their own.
 - Every asset has a unique id and one `file` (a `<frames>` has 1 to 120 `<frame file>`). File paths
-  are up to four parts of letters, digits, `.`, `_` and `-`. Pictures are PNG or JPEG.
+  are up to four parts of letters, digits, `.`, `_` and `-`. Pictures are PNG or JPEG; sounds are
+  WAV, MP3, M4A or FLAC, at most 30 seconds.
 - A layer needs a `source`; a `mask` must name a `<mask>` asset; a particle `source` is an image or
   frame sequence; an effect has a `type` or a `source` (a `kind="effect"` shader), not both.
 - A value is either written out or a whole `$id`; `$id` must suit the attribute for every value the
@@ -102,7 +104,10 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
   front. Settings' own `when` may only name other settings.
 - Limits: 64 nodes, 4 levels of groups, 8 effects a node and 32 in all, 8 emitters and 20 000
-  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 32 settings, 512 MB of textures.
+  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 4 sounds, 8 greetings, 32
+  settings, 512 MB of textures.
+- A `<greeting>` names a `<sound>` and is not a node: a scene still draws at least one node. Its
+  `when` reads only settings, `clock.period`, `date.season`, `battery.state` and `power.source`.
 
 ## Design
 
@@ -124,6 +129,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   any screen shows them, but not what particles wear or what sits under a moving size; size those
   to the stage yourself. `scene_check` reports the video memory, which pictures get smaller, and
   warns about oversized pictures it cannot shrink.
+- **Greetings are heard by whoever is in the room.** Keep them short and quiet (`volume` around
+  0.5 to 0.8), give the user a toggle and the line to choose, and vary them by `clock.period` rather
+  than playing one line at every unlock.
 - **Shaders:** a layer shader returns straight colour; an effect shader reads premultiplied
   `source` and returns premultiplied colour. Write `main(float2 uv : TEXCOORD0)` only.
 

@@ -61,6 +61,14 @@ const Prop kLayer[] = {
     {L"repeat", Type::Enum, 0, 0, kRepeats, false, L"loop"},
     {L"gap", Type::Range, 0, 3600, nullptr, false, L""},
 };
+// <greeting>, which is not a node: it plays a sound at the desktop.
+const Prop kGreeting[] = {
+    {L"sound", Type::Asset, 0, 0, nullptr, false, L""},
+    {L"volume", Type::Number, 0, 1, nullptr, false, L"1"},
+    {L"delay", Type::Number, 0, 10, nullptr, false, L"0"},
+};
+// What a greeting's `when` can read besides settings: what is known at the desktop, where it plays.
+const wchar_t *const kGreetingData[] = {L"clock.period", L"date.season", L"battery.state", L"power.source", nullptr};
 const Prop kFill[] = {
     {L"color", Type::Color, 0, 0, nullptr, true, L"#000000"},
     {L"colors", Type::Colors, 0, 0, nullptr, false, L""},
@@ -291,6 +299,7 @@ bool PackageExtension(AssetKind kind, std::wstring_view f) {
         return Ends(f, L".png") || Ends(f, L".jpg") || Ends(f, L".jpeg") || Ends(f, L".tex");
     case AssetKind::Video: return Ends(f, L".mp4") || Ends(f, L".mov") || Ends(f, L".mkv") || Ends(f, L".webm");
     case AssetKind::Lottie: return Ends(f, L".json");
+    case AssetKind::Sound: return Ends(f, L".wav") || Ends(f, L".mp3") || Ends(f, L".m4a") || Ends(f, L".flac");
     default: return Ends(f, L".hlsl");
     }
 }
@@ -300,6 +309,7 @@ std::wstring StoredName(const Asset &a, size_t frame) {
     case AssetKind::Frames: return L"textures/" + a.id + L"-" + std::to_wstring(frame) + L".tex";
     case AssetKind::Video: return L"video.mp4";
     case AssetKind::Lottie: return L"lottie/" + a.id + L".json";
+    case AssetKind::Sound: return L"sounds/" + a.id + L".wav";
     default: return L"shaders/" + a.id + L".hlsl";
     }
 }
@@ -496,7 +506,7 @@ public:
     }
 
     bool Assets(const xml::Element &e) {
-        size_t images = 0, videos = 0, lotties = 0, shaders = 0;
+        size_t images = 0, videos = 0, lotties = 0, shaders = 0, sounds = 0;
         for (const auto &a : e.children) {
             Asset asset; asset.line = a.line;
             const auto *id = a.Find(L"id");
@@ -507,6 +517,7 @@ public:
             else if (a.name == L"frames") asset.kind = AssetKind::Frames;
             else if (a.name == L"video") asset.kind = AssetKind::Video;
             else if (a.name == L"lottie") asset.kind = AssetKind::Lottie;
+            else if (a.name == L"sound") asset.kind = AssetKind::Sound;
             else if (a.name == L"shader") {
                 const auto *kind = a.Find(L"kind");
                 if (!kind || (*kind != L"layer" && *kind != L"effect")) return Fail(a, L"a shader's kind is layer or effect");
@@ -537,6 +548,7 @@ public:
             case AssetKind::Video: if (++videos > kMaxVideos) return Fail(a, L"a scene has at most one video"); break;
             case AssetKind::Lottie: if (++lotties > kMaxLotties) return Fail(a, L"too many Lottie animations"); break;
             case AssetKind::LayerShader: case AssetKind::EffectShader: if (++shaders > kMaxShaders) return Fail(a, L"too many shaders"); break;
+            case AssetKind::Sound: if (++sounds > kMaxSounds) return Fail(a, L"too many sounds"); break;
             default: if (++images > kMaxImages) return Fail(a, L"too many images"); break;
             }
             d.assets.push_back(std::move(asset));
@@ -797,6 +809,33 @@ public:
         return true;
     }
 
+    // <greeting sound volume delay when>: no children; its values are checked as attributes are.
+    bool ReadGreeting(const xml::Element &e) {
+        if (d.greetings.size() == kMaxGreetings) return Fail(e, L"too many greetings");
+        if (!e.children.empty()) return Fail(e, L"a greeting has no children");
+        Greeting g;
+        g.line = e.line;
+        for (const auto &[k, v] : e.attributes) {
+            if (k == L"when") {
+                if (!CheckCondition(e.line, v, false)) return false;
+                Condition c;
+                SplitCondition(v, &c);
+                if (!c.setting && !InWords(kGreetingData, c.name))
+                    return Fail(e, L"a greeting's condition reads settings, clock.period, date.season, battery.state or power.source: " + v);
+                g.when = v;
+                continue;
+            }
+            const Prop *p = nullptr;
+            for (const Prop &q : kGreeting) if (k == q.name) p = &q;
+            if (!p) return Fail(e, L"unknown attribute " + k);
+            if (!Value(e.line, *p, v, {AssetKind::Sound})) return false;
+            (k == L"sound" ? g.sound : k == L"volume" ? g.volume : g.delay) = v;
+        }
+        if (g.sound.empty()) return Fail(e, L"a greeting needs a sound");
+        d.greetings.push_back(std::move(g));
+        return true;
+    }
+
     bool Run() {
         const auto &root = d.xml;
         const auto *format = root.Find(L"format");
@@ -833,6 +872,10 @@ public:
         bool any = false;
         for (const auto &e : root.children) {
             if (e.name == L"settings" || e.name == L"assets") continue;
+            if (e.name == L"greeting") {
+                if (!ReadGreeting(e)) return false;
+                continue;
+            }
             if (e.name == L"camera") {
                 if (++cameras > 1 || !e.attributes.empty()) return Fail(e, L"one <camera> without attributes");
                 for (const auto &c : e.children) {
@@ -1215,6 +1258,23 @@ bool Bake(const Document &d, const Values &values, Document *out, std::wstring *
         }
     }
     return Parse(xml::Write(root), d.mode, out, why);
+}
+
+bool PickGreeting(const Document &d, const Values &values, const Inputs &in, ChosenGreeting *out) {
+    for (const Greeting &g : d.greetings) {
+        if (!Holds(d, values, in, g.when)) continue;
+        ChosenGreeting c;
+        c.sound = Resolve(d, values, g.sound);
+        const Asset *a = d.FindAsset(c.sound);
+        if (!a || a->kind != AssetKind::Sound) continue;
+        double n = 0;
+        if (!g.volume.empty() && Number(Resolve(d, values, g.volume), &n)) c.volume = std::clamp(n, 0.0, 1.0);
+        if (!g.delay.empty() && Number(Resolve(d, values, g.delay), &n)) c.delay = std::clamp(n, 0.0, 10.0);
+        c.line = g.line;
+        *out = std::move(c);
+        return true;
+    }
+    return false;
 }
 
 std::wstring Period(const Inputs &in) {
@@ -1627,6 +1687,7 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Vector: return L"one to four numbers, or a colour";
     case Type::Asset:
         if (std::wstring(p.name) == L"mask") return L"a `<mask>` asset's id";
+        if (element == L"greeting") return L"a `<sound>` asset's id";
         return element == L"particles" ? L"an `<image>` or `<frames>` asset's id"
                                        : L"an `<image>`, `<frames>`, `<video>`, `<lottie>` or `kind=\"layer\"` `<shader>` asset's id";
     }
@@ -1643,6 +1704,7 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"layer", std::begin(kLayer), std::end(kLayer));
     add(L"fill", std::begin(kFill), std::end(kFill));
     add(L"particles", std::begin(kParticles), std::end(kParticles));
+    add(L"greeting", std::begin(kGreeting), std::end(kGreeting));
     for (const auto &s : Effects()) add(L"effect " + std::wstring(s.type), s.props.data(), s.props.data() + s.props.size());
     return out;
 }
@@ -1747,6 +1809,9 @@ int FormatOf(std::string_view utf8) {
     if (*format == L"2") return 2;
     return 0;
 }
+
+std::wstring SoundName(const Asset &sound) { return StoredName(sound, 0); }
+bool IsSoundFile(std::wstring_view name) { return name.rfind(L"sounds/", 0) == 0; }
 
 std::wstring ChosenName(const std::wstring &settingId) { return L"chosen/" + settingId + L".bmp"; }
 std::wstring CompiledName(const Asset &a) { return L"shaders/" + a.id + L".dxbc"; }

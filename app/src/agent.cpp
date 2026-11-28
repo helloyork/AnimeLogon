@@ -24,6 +24,7 @@
 #include "animelogon/rotation.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
+#include "greeting.h"
 #include "lockscreen.h"
 
 namespace app {
@@ -207,6 +208,9 @@ int RunAgent() {
 
     GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
     lockscreen::Keeper keeper;
+    // A scene's greeting once the person reaches the desktop, on a thread of its own (greeting.h).
+    Greeter greeter;
+    greeter.Start();
     Pipe pipe;
     live::Live sent;
     bool connected = false, showing = false;
