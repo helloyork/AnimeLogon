@@ -435,6 +435,7 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
     // In an overlap, the end of the time round before shows under this one, fading out.
     frame->from = 0.0f;
     frame->fromLuma = frame->fromChroma = nullptr;
+    frame->fromTime = 0.0;
     const double period = range_.period;
     // A frame is shown from a little before it is due, so the time may still be short of the seam
     // while the next time round's first frame is already on show: the overlap goes by that frame.
@@ -452,6 +453,7 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
             frame->fromChroma = end.chroma;
             frame->fromUMax = end.uMax;
             frame->fromVMax = end.vMax;
+            frame->fromTime = end.time;
         }
     }
     // While the two blend every picture is new; and once more as the end leaves.
