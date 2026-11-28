@@ -185,6 +185,6 @@ Names a text's `value` can hold in braces (`text`), a bar's `value` (`fraction`)
 | Lines in one panel | 8 |
 | Texts, bars and spectra in one line | 8 |
 | Shadows in one panel | 4, and one backdrop |
-| Components in one theme, hidden ones included | 8 |
+| Components in one theme, hidden ones included | 64 |
 | `<set>` elements for one component in a theme | 128 |
-| Component files in one theme package | 8 |
+| Component files in one theme package | 64 |

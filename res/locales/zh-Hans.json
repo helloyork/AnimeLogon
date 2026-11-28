@@ -288,7 +288,7 @@
   "inspector.fit.fill": "填充",
   "inspector.fit.fit": "适应",
   "inspector.fit.stretch": "拉伸",
-  "inspector.full": "已达到 8 个组件的上限（含已隐藏的组件）。",
+  "inspector.full": "已达到 64 个组件的上限（含已隐藏的组件）。",
   "inspector.greeting": "问候",
   "inspector.greeting.on": "启用问候",
   "inspector.greeting.detail": "每次登录或解锁并进入桌面后，从下列声音中随机播放一段。同一段声音不会连续播放两次。",
