@@ -1,0 +1,29 @@
+<meta format="2" name="Dial" author="AnimeLogon"/>
+
+<!-- A clock face in a free panel: each part placed by x and y from the panel's top left, the
+     hands turned about the middle, on a frosted round plate. The dot by the twelve breathes. -->
+<settings>
+  <color id="ink" label="Hands" default="#FFFFFF"/>
+  <toggle id="seconds" label="Second hand" default="true"/>
+</settings>
+
+<panel anchor="top-right" size="5" margin="5" layout="free" width="4" height="4">
+  <backdrop shape="plate" blur="0.3" opacity="0.2" color="#000000" radius="2.2" padding-x="0.2" padding-y="0.2"/>
+  <shadow blur="0.05" opacity="0.35" y="0.02"/>
+  {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
+    <!-- Moved up from the middle, then turned about it. -->
+    <shape x="2" y="2" width="0.08" height={a % 90 == 0 and 0.4 or 0.25} dy="-1.6" rotate={a}
+           color={settings.ink} opacity="0.8"/>
+  {/each}
+  <shape x="2" y="2" origin="bottom" width="0.14" height="1.05" radius="0.07"
+         rotate={time.hour % 12 * 30 + time.minute / 2} color={settings.ink}/>
+  <shape x="2" y="2" origin="bottom" width="0.09" height="1.5" radius="0.045"
+         rotate={time.minute * 6 + time.second / 10} color={settings.ink}/>
+  {#if settings.seconds}
+    <shape x="2" y="2" origin="bottom" width="0.035" height="1.6" rotate={time.second * 6} color="#FF6060"/>
+  {/if}
+  <shape kind="ellipse" x="2" y="2" width="0.22" height="0.22" color="#FF6060"/>
+  <shape kind="ellipse" x="2" y="0.85" width="0.12" height="0.12" color="#FF6060">
+    <animate attribute="opacity" values="1; 0.25; 1" duration="2.4" repeat="forever"/>
+  </shape>
+</panel>

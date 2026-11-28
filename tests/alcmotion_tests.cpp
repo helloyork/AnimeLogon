@@ -1,0 +1,665 @@
+// Format 2's motion and finer drawing: elements turned and placed freely, path shapes, image fits,
+// words wrapped, outlined and glowing, glass and blending; and what moves on its own -- attributes
+// easing toward new values, transitions, <animate>, scrolling words -- drawn on a clock the test
+// sets.
+#include <d2d1_1.h>
+#include <d2d1_1helper.h>
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+
+#include "animelogon/alcrender.h"
+#include "animelogon/componentimages.h"
+#include "animelogon/image.h"
+#include "animelogon/skinpreview.h"
+#include "animelogon/skinview.h"
+#include "animelogon/text.h"
+#include "check.h"
+
+using namespace animelogon;
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+const std::wstring kMeta = L"<meta format=\"2\" name=\"Test\"/>\n";
+const RegionalFormat kUs{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+
+std::shared_ptr<const alc::Component> Compile(const std::wstring &markup, std::wstring *error = nullptr) {
+    auto c = std::make_shared<alc::Component>();
+    std::wstring why;
+    if (!alc::Parse(ToUtf8(kMeta + markup), c.get(), &why)) {
+        if (error) *error = why;
+        else std::printf("  %ls\n", why.c_str());
+        return nullptr;
+    }
+    return c;
+}
+
+bool Fails(const std::wstring &markup, const std::wstring &part) {
+    std::wstring error;
+    if (Compile(markup, &error)) return false;
+    if (error.find(part) == std::wstring::npos) std::printf("  unexpected error: %ls\n", error.c_str());
+    return error.find(part) != std::wstring::npos;
+}
+
+SYSTEMTIME Friday() {
+    SYSTEMTIME t{};
+    t.wYear = 2026, t.wMonth = 11, t.wDay = 27, t.wDayOfWeek = 5, t.wHour = 21, t.wMinute = 5, t.wSecond = 30;
+    return t;
+}
+
+alc::Moment At(const data::Snapshot *data = nullptr) {
+    alc::Moment m;
+    m.local = Friday();
+    m.data = data;
+    m.format = kUs;
+    m.locked = true;
+    return m;
+}
+
+skin::Resolved Render(const std::wstring &markup, const data::Snapshot *data = nullptr) {
+    const auto c = Compile(markup);
+    return c ? alc::Instance(c, {}).Render(At(data)) : skin::Resolved{};
+}
+
+data::Snapshot Battery(int percent) {
+    data::Snapshot s;
+    s.battery.state = data::BatteryState::Discharging;
+    s.battery.percent = percent;
+    return s;
+}
+
+// A SkinView drawing onto a black picture of its own, on a clock the test turns.
+class Canvas {
+public:
+    static constexpr UINT kWidth = 640, kHeight = 360;
+    double clock = 0.0;
+    SkinView view;
+
+    bool Ready() {
+        if (target_) return true;
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<ID2D1Factory1> factory;
+        ComPtr<ID2D1Device> d2d;
+        const D2D1_FACTORY_OPTIONS options{};
+        for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
+            if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                            device_.ReleaseAndGetAddressOf(), nullptr, context_.ReleaseAndGetAddressOf())))
+                break;
+        if (!device_ || FAILED(device_.As(&dxgi)) ||
+            FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options,
+                                     reinterpret_cast<void **>(factory.GetAddressOf()))) ||
+            FAILED(factory->CreateDevice(dxgi.Get(), &d2d)) || !view.Init(d2d.Get()))
+            return false;
+        view.SetClock([this] { return clock; });
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = kWidth, desc.Height = kHeight, desc.MipLevels = desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<IDXGISurface> surface;
+        const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+        if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture_)) || FAILED(texture_.As(&surface)) ||
+            FAILED(view.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &target_)))
+            return false;
+        desc.BindFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        return SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &staging_));
+    }
+
+    // Shows `markup` with the battery at `percent`.
+    bool Show(const std::wstring &markup, int percent = 50, std::shared_ptr<const alc::Images> images = nullptr) {
+        const auto c = Compile(markup);
+        if (!c || !Ready()) return false;
+        view.SetData(Battery(percent));
+        view.Set(std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}, images), ClockStyle{}, kUs);
+        view.Tick(Friday(), 1);
+        return true;
+    }
+
+    void SetBattery(int percent) {
+        view.SetData(Battery(percent));
+        view.Tick(Friday(), 1);
+    }
+
+    // The picture at the clock's time, B G R A, black where nothing is drawn.
+    std::vector<uint8_t> Draw() {
+        std::vector<uint8_t> out;
+        ID2D1DeviceContext *dc = view.context();
+        dc->SetTarget(target_.Get());
+        dc->BeginDraw();
+        dc->Clear(D2D1::ColorF(0, 0, 0, 1));
+        dc->EndDraw();
+        dc->SetTarget(nullptr);
+        if (!view.Draw(target_.Get(), kWidth, kHeight, 0)) return out;
+        context_->CopyResource(staging_.Get(), texture_.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(context_->Map(staging_.Get(), 0, D3D11_MAP_READ, 0, &map))) return out;
+        out.resize((size_t)kWidth * kHeight * 4);
+        for (UINT y = 0; y < kHeight; ++y)
+            memcpy(out.data() + (size_t)y * kWidth * 4, (const uint8_t *)map.pData + (size_t)y * map.RowPitch, (size_t)kWidth * 4);
+        context_->Unmap(staging_.Get(), 0);
+        return out;
+    }
+
+    // The brightest red anywhere in the picture.
+    static int Reddest(const std::vector<uint8_t> &px) {
+        int most = 0;
+        for (size_t i = 0; i + 3 < px.size(); i += 4) most = std::max(most, (int)px[i + 2]);
+        return most;
+    }
+
+    D2D1_RECT_F BoundOf(const std::wstring &key) {
+        for (const SkinView::Bound &b : view.Bounds(0))
+            if (b.key == key) return b.rect;
+        return D2D1::RectF();
+    }
+
+private:
+    ComPtr<ID3D11Device> device_;
+    ComPtr<ID3D11DeviceContext> context_;
+    ComPtr<ID3D11Texture2D> texture_, staging_;
+    ComPtr<ID2D1Bitmap1> target_;
+};
+
+bool Near(float a, float b, float within) { return std::fabs(a - b) <= within; }
+
+}  // namespace
+
+TEST(alcmotion_paths_read_as_svg_writes_them) {
+    std::vector<skin::PathStep> s;
+    CHECK(skin::ParsePath(L"M0 0 L10 0 l0 10 H0 v-5 Z", &s) && s.size() == 6);
+    CHECK(s[2].kind == skin::PathStep::Kind::Line && s[2].x[0] == 10 && s[2].y[0] == 10);
+    CHECK(s[3].x[0] == 0 && s[3].y[0] == 10 && s[4].y[0] == 5 && s[5].kind == skin::PathStep::Kind::Close);
+    // Numbers after a move are lines; numbers may run together.
+    CHECK(skin::ParsePath(L"M1,2 3,4-5-6", &s) && s.size() == 3 && s[2].x[0] == -5 && s[2].y[0] == -6);
+    // A quadratic as the cubic that draws it, a smooth curve mirroring the one before.
+    CHECK(skin::ParsePath(L"M0 0 Q 10 10 20 0 T 40 0", &s) && s.size() == 3 && s[1].kind == skin::PathStep::Kind::Cubic);
+    CHECK(Near(s[1].x[0], 20.0f / 3, 1e-3f) && Near(s[1].y[0], 20.0f / 3, 1e-3f) && s[2].x[2] == 40);
+    CHECK(skin::ParsePath(L"M0 0 C 0 10 10 10 10 0 S 20 -10 20 0", &s) && s.size() == 3 && s[2].x[0] == 10 && s[2].y[0] == -10);
+    // An arc ends where it says, in curves of at most a quarter turn.
+    CHECK(skin::ParsePath(L"M0 10 A 10 10 0 1 1 20 10", &s) && s.size() == 3 && s.back().x[2] == 20 && s.back().y[2] == 10);
+    CHECK(skin::ParsePath(L"M10 0 a10 10 0 0 0 0 20", &s) && s.back().kind == skin::PathStep::Kind::Cubic &&
+          s.back().x[2] == 10 && s.back().y[2] == 20);
+    CHECK(!skin::ParsePath(L"L0 0", &s));     // starts with a move
+    CHECK(!skin::ParsePath(L"M0", &s));       // half a point
+    CHECK(!skin::ParsePath(L"M0 0 X1", &s));  // no such command
+    CHECK(!skin::ParsePath(L"", &s));
+    CHECK(!skin::ParsePath(L"M0 0 A 1 1 0 2 0 1 1", &s));  // a flag is 0 or 1
+}
+
+TEST(alcmotion_markup_checks_what_moves) {
+    CHECK(Compile(L"<panel><text rotate=\"10\" scale=\"1.5\" dx=\"0.2\" dy=\"-0.1\" origin=\"bottom-left\">a</text></panel>") != nullptr);
+    CHECK(Compile(L"<panel layout=\"free\" width=\"4\" height=\"4\"><shape x=\"2\" y=\"2\" kind=\"path\" d=\"M0 0 L1 1 Z\" "
+                  L"viewbox=\"0 0 1 1\" dash=\"0.1 0.05\" colors=\"#FF0000 0%, #0000FF 100%\" angle=\"45\"/></panel>") != nullptr);
+    CHECK(Compile(L"<panel blend=\"multiply\"><backdrop shape=\"plate\" blur=\"0.3\" opacity=\"0.2\"/><text lines=\"3\" max=\"8\" "
+                  L"overflow=\"scroll\" scroll-speed=\"3\" outline=\"0.05\" outline-color=\"#000000\" glow=\"0.2\">a</text>"
+                  L"<image src=\"assets/a.png\" fit=\"cover\" mask=\"ellipse\"/></panel>") != nullptr);
+    CHECK(Fails(L"<panel><shape kind=\"path\" d=\"Q1\"/></panel>", L"is not a value for d"));
+    CHECK(Fails(L"<panel><shape kind=\"path\" viewbox=\"0 0 0 1\"/></panel>", L"is not a value for viewbox"));
+    CHECK(Fails(L"<panel layout=\"grid\"><text>a</text></panel>", L"is not a value for layout"));
+    // <animate> names an attribute its element can animate, with values that attribute takes.
+    CHECK(Compile(L"<panel><text>a<animate attribute=\"opacity\" values=\"0; 1; 0.5\" duration=\"2\" repeat=\"forever\" "
+                  L"direction=\"alternate\" easing=\"linear\"/></text><shape><animate attribute=\"color\" from=\"#FF0000\" "
+                  L"to=\"#0000FF\"/></shape><animate attribute=\"offset-x\" from=\"0\" to=\"10\"/></panel>") != nullptr);
+    CHECK(Fails(L"<panel><text>a<animate attribute=\"font\" from=\"a\" to=\"b\"/></text></panel>", L"no attribute font that can be animated"));
+    CHECK(Fails(L"<panel><text>a<animate attribute=\"opacity\" from=\"0\" to=\"red\"/></text></panel>", L"not two to 64 values"));
+    CHECK(Fails(L"<panel><text>a<animate attribute=\"opacity\" to=\"1\"/></text></panel>", L"needs values"));
+    CHECK(Fails(L"<panel><text>a<animate from=\"0\" to=\"1\"/></text></panel>", L"names the attribute"));
+    CHECK(Fails(L"<panel><text>a<animate attribute=\"opacity\" from=\"0\" to=\"1\">x</animate></text></panel>", L"holds nothing"));
+    CHECK(Fails(L"<panel><text>a<animate attribute=\"opacity\" from=\"0\" to=\"1\" repeat=\"0\"/></text></panel>",
+                L"is not a value for repeat"));
+    // Transitions are fade, rise or zoom, with their seconds in a table.
+    CHECK(Compile(L"<panel transition:fade><line in:rise={{ duration = 0.5 }} out:zoom><text>a</text></line></panel>") != nullptr);
+    CHECK(Fails(L"<panel transition:slide><text>a</text></panel>", L"fade, rise or zoom"));
+    CHECK(Fails(L"<panel in:fade=\"0.3\"><text>a</text></panel>", L"{{ duration"));
+    CHECK(Fails(L"<panel><backdrop transition:fade opacity=\"0.2\"/><text>a</text></panel>", L"has no transition"));
+}
+
+TEST(alcmotion_evaluation_keeps_elements_apart_and_says_what_moves) {
+    data::Snapshot s = Battery(40);
+    const skin::Resolved r = Render(
+        L"<panel transition:fade={{ duration = 0.8, delay = 0.1 }}>"
+        L"{#each {1, 2} as n}<line in:rise><text size={tween(n, 2)} color={spring('#FF0000')}>{n}"
+        L"<animate attribute=\"dx\" values=\"0; 1\" duration=\"3\"/></text></line>{/each}"
+        L"<line><bar value={tween(battery.level, 0.5)}/><text>{tween(battery.percent, 1)}</text></line></panel>",
+        &s);
+    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 3);
+    if (r.panels.size() != 1 || r.panels[0].lines.size() != 3) return;
+    const skin::Panel &p = r.panels[0];
+    CHECK(p.live.key == L"e1" && p.live.in.kind == skin::Enter::Fade && p.live.out.kind == skin::Enter::Fade);
+    CHECK(Near(p.live.in.duration, 0.8f, 1e-6f) && Near(p.live.in.delay, 0.1f, 1e-6f));
+    // Each time round its own key.
+    CHECK(p.lines[0].live.key == L"e2/1" && p.lines[1].live.key == L"e2/2" && p.lines[0].texts[0].live.key == L"e3/1");
+    CHECK(p.lines[0].live.in.kind == skin::Enter::Rise && p.lines[0].live.out.kind == skin::Enter::None);
+    const skin::Text &t = p.lines[1].texts[0];
+    CHECK(t.size == 2.0f && t.color == 0xFFFF0000u && t.value == L"2");
+    CHECK(t.live.motions.size() == 2 && t.live.motions[0].attribute == L"size" && !t.live.motions[0].spring &&
+          t.live.motions[0].seconds == 2.0f && t.live.motions[1].attribute == L"color" && t.live.motions[1].spring);
+    CHECK(t.live.animations.size() == 1 && t.live.animations[0].attribute == L"dx" && t.live.animations[0].values.size() == 2 &&
+          t.live.animations[0].duration == 3.0f && t.live.animations[0].repeat == 1);
+    const skin::Line &last = p.lines[2];
+    CHECK(last.texts[0].bar && Near(last.texts[0].fraction, 0.4f, 1e-6f) && last.texts[0].live.motions.size() == 1 &&
+          last.texts[0].live.motions[0].attribute == L"value");
+    CHECK(last.texts[1].counts && last.texts[1].number == 40.0 && last.texts[1].decimals == 0 &&
+          last.texts[1].live.motions.size() == 1 && last.texts[1].live.motions[0].attribute == L"#");
+    // A free panel's element straight in it is a line of its own, which it places.
+    const skin::Resolved f = Render(L"<panel layout=\"free\"><shape x=\"1\" y=\"2\" origin=\"top\" out:fade/><text x=\"3\">a</text></panel>");
+    CHECK(f.panels.size() == 1 && f.panels[0].free && f.panels[0].lines.size() == 2);
+    if (f.panels.size() == 1 && f.panels[0].lines.size() == 2) {
+        const skin::Line &l = f.panels[0].lines[0];
+        CHECK(l.wraps && l.texts.size() == 1 && l.texts[0].live.x == 1.0f && l.texts[0].live.y == 2.0f && l.texts[0].live.origin == 1);
+        CHECK(l.live.out.kind == skin::Enter::Fade && l.texts[0].live.out.kind == skin::Enter::None);
+        CHECK(l.live.key == l.texts[0].live.key + L"/line");
+    }
+}
+
+TEST(alcmotion_attributes_ease_toward_new_values) {
+    Canvas c;
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width={tween((battery.level or 0) * 4, 1)} "
+                 L"height=\"1\" color=\"#FF0000\"/></line></panel>",
+                 25));
+    c.Draw();
+    const float px = Canvas::kHeight * 0.2f;
+    auto width = [&] { return c.BoundOf(L"p1.l1.s1").right - c.BoundOf(L"p1.l1.s1").left; };
+    CHECK(Near(width(), px, 2.0f));  // first drawn where it is, not eased in
+    CHECK(!c.view.Animating());
+    c.SetBattery(75);
+    c.Draw();
+    CHECK(Near(width(), px, 2.0f) && c.view.Animating());  // on its way
+    c.clock = 0.5;
+    c.Draw();
+    CHECK(Near(width(), px * (1.0f + 2.0f * 0.875f), 2.0f));  // eased out: 1 - (1 - 0.5)^3
+    c.clock = 1.0;
+    c.Draw();
+    CHECK(Near(width(), px * 3.0f, 2.0f) && !c.view.Animating());
+
+    // A spring overshoots and settles.
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width={spring((battery.level or 0) * 4, 0.2, 0.3)} "
+                 L"height=\"1\"/></line></panel>",
+                 25));
+    c.clock = 10.0;
+    c.Draw();
+    c.SetBattery(75);
+    float most = 0.0f;
+    for (int frame = 1; frame <= 240; ++frame) {
+        c.clock = 10.0 + frame / 60.0;
+        c.Draw();
+        most = std::max(most, c.view.Drawn().panels[0].lines[0].texts[0].length);
+    }
+    CHECK(most > 3.05f);
+    CHECK(Near(c.view.Drawn().panels[0].lines[0].texts[0].length, 3.0f, 0.01f) && !c.view.Animating());
+
+    // A number written as the words counts its way there.
+    CHECK(c.Show(L"<panel anchor=\"center\"><text>{tween(battery.percent, 1)}</text></panel>", 20));
+    c.clock = 20.0;
+    c.Draw();
+    c.SetBattery(60);
+    c.clock = 20.5;
+    c.Draw();
+    CHECK(c.view.Drawn().panels[0].lines[0].texts[0].value == L"55");  // 20 + 40 * 0.875
+    c.clock = 21.5;
+    c.Draw();
+    CHECK(c.view.Drawn().panels[0].lines[0].texts[0].value == L"60");
+}
+
+TEST(alcmotion_transitions_bring_elements_in_and_take_them_out) {
+    Canvas c;
+    const std::wstring markup = L"{#if battery.percent > 50}<panel anchor=\"center\" size=\"20\" transition:fade={{ duration = 1 }}>"
+                                L"<line><shape kind=\"rect\" width=\"2\" height=\"2\" color=\"#FF0000\"/></line></panel>{/if}";
+    CHECK(c.Show(markup, 75));
+    CHECK(Canvas::Reddest(c.Draw()) == 255);  // there from the first, without its way in
+    c.SetBattery(25);                        // hidden: goes out over a second
+    CHECK(Canvas::Reddest(c.Draw()) == 255 && c.view.Animating());
+    c.clock = 0.5;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 6.0f));
+    c.clock = 1.0;
+    CHECK(Canvas::Reddest(c.Draw()) == 0 && c.view.Drawn().panels.empty() && !c.view.Animating());
+    c.clock = 2.0;
+    c.SetBattery(80);  // shown again: comes in
+    CHECK(Canvas::Reddest(c.Draw()) == 0 && c.view.Animating());
+    c.clock = 2.5;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 6.0f));
+    c.clock = 3.0;
+    CHECK(Canvas::Reddest(c.Draw()) == 255 && !c.view.Animating());
+
+    // A line rising in among others; an element going out keeps its place until it is gone.
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"10\">{#if battery.percent > 50}<line in:rise out:fade={{ duration = 0.4 }}>"
+                 L"<text>up</text></line>{/if}<line><text>stays</text></line></panel>",
+                 25));
+    c.clock = 5.0;
+    c.Draw();
+    c.SetBattery(75);
+    c.Draw();
+    CHECK(c.view.Drawn().panels[0].lines.size() == 2 && c.view.Drawn().panels[0].lines[0].live.fade == 0.0f);
+    c.clock = 5.15;
+    c.Draw();
+    const skin::Line &rising = c.view.Drawn().panels[0].lines[0];
+    CHECK(rising.live.fade > 0.0f && rising.live.fade < 1.0f && rising.live.dy > 0.0f);
+    c.clock = 6.0;
+    c.Draw();
+    c.SetBattery(25);
+    c.clock = 6.2;
+    c.Draw();
+    CHECK(c.view.Drawn().panels[0].lines.size() == 2 && c.view.Drawn().panels[0].lines[0].live.leaving == 6.0);
+    c.clock = 6.5;
+    c.Draw();
+    CHECK(c.view.Drawn().panels[0].lines.size() == 1 && c.view.Drawn().panels[0].lines[0].texts[0].value == L"stays");
+}
+
+TEST(alcmotion_animate_plays_keyframes) {
+    Canvas c;
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width=\"2\" height=\"2\" color=\"#FF0000\">"
+                 L"<animate attribute=\"opacity\" values=\"0; 1\" duration=\"2\" repeat=\"forever\" easing=\"linear\"/></shape></line></panel>"));
+    auto opacity = [&] { return c.view.Drawn().panels[0].lines[0].texts[0].opacity; };
+    c.Draw();
+    CHECK(Near(opacity(), 0.0f, 1e-3f) && c.view.Animating());
+    c.clock = 1.0;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 6.0f));
+    c.clock = 2.5;
+    c.Draw();
+    CHECK(Near(opacity(), 0.25f, 1e-3f));  // round again
+    // Backwards every other time, twice, then the end holds; and a delay before it starts.
+    CHECK(c.Show(L"<panel anchor=\"center\"><text>a<animate attribute=\"dx\" values=\"0; 1; 3\" duration=\"1\" delay=\"0.5\" "
+                 L"repeat=\"2\" direction=\"alternate\" easing=\"linear\"/></text></panel>"));
+    auto dx = [&] { return c.view.Drawn().panels[0].lines[0].texts[0].live.dx; };
+    c.clock = 10.0;  // born at 2.5, when it was shown
+    c.Draw();
+    CHECK(Near(dx(), 0.0f, 1e-3f) && !c.view.Animating());
+    CHECK(c.Show(L"<panel anchor=\"center\"><text>a<animate attribute=\"dx\" values=\"0; 1; 3\" duration=\"1\" delay=\"0.5\" "
+                 L"repeat=\"2\" direction=\"alternate\" easing=\"linear\"/></text></panel>"));
+    c.Draw();
+    CHECK(dx() == 0.0f && c.view.Animating());
+    c.clock = 10.25;  // in its delay
+    c.Draw();
+    CHECK(dx() == 0.0f);
+    c.clock = 10.75;  // a quarter in: half way to the middle value
+    c.Draw();
+    CHECK(Near(dx(), 0.5f, 1e-3f));
+    c.clock = 11.25;  // three quarters in
+    c.Draw();
+    CHECK(Near(dx(), 2.0f, 1e-3f));
+    c.clock = 11.75;  // the second time, backwards: a quarter in
+    c.Draw();
+    CHECK(Near(dx(), 2.0f, 1e-3f));
+    c.clock = 13.0;
+    c.Draw();
+    CHECK(Near(dx(), 0.0f, 1e-3f) && !c.view.Animating());
+    // A colour, through its channels.
+    c.clock = 20.0;
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width=\"2\" height=\"2\">"
+                 L"<animate attribute=\"color\" from=\"#000000\" to=\"#FF0000\" duration=\"2\" easing=\"linear\"/></shape></line></panel>"));
+    c.Draw();
+    c.clock = 21.0;
+    c.Draw();
+    CHECK(c.view.Drawn().panels[0].lines[0].texts[0].color == 0xFF800000u);
+}
+
+TEST(alcmotion_words_scroll_only_when_wider_than_their_room) {
+    Canvas c;
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"10\"><text max=\"3\" overflow=\"scroll\" color=\"#FF0000\">"
+                 L"A title much too long for its room</text></panel>"));
+    c.Draw();
+    CHECK(c.view.Animating());
+    const D2D1_RECT_F room = c.BoundOf(L"p1.l1.t1");
+    CHECK(Near(room.right - room.left, 3 * 36.0f, 2.0f));
+    // Its words move through the room once the pause is over, and stay inside it.
+    c.clock = 0.2;
+    const std::vector<uint8_t> before = c.Draw();
+    c.clock = 2.5;
+    const std::vector<uint8_t> later = c.Draw();
+    CHECK(before != later);
+    bool outside = false;
+    for (UINT y = 0; y < Canvas::kHeight; ++y)
+        for (UINT x = 0; x < Canvas::kWidth; ++x)
+            if (later[((size_t)y * Canvas::kWidth + x) * 4 + 2] > 128 && (x + 1 < room.left || x > room.right + 1)) outside = true;
+    CHECK(!outside);
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"10\"><text max=\"30\" overflow=\"scroll\">Short</text></panel>"));
+    c.Draw();
+    CHECK(!c.view.Animating());
+}
+
+TEST(alcmotion_free_panels_place_and_turn_elements) {
+    Canvas c;
+    // A 4 em square box: one shape at its middle, one turned a quarter about its own bottom.
+    CHECK(c.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
+                 L"<shape kind=\"rect\" x=\"2\" y=\"2\" width=\"1\" height=\"1\" color=\"#FF0000\"/>"
+                 L"<shape kind=\"rect\" x=\"2\" y=\"2\" width=\"0.2\" height=\"2\" origin=\"bottom\" rotate=\"90\" color=\"#00FF00\"/>"
+                 L"<shape kind=\"rect\" x=\"0\" y=\"0\" width=\"0.5\" height=\"0.5\" origin=\"top-left\" dy=\"0.5\" color=\"#0000FF\"/>"
+                 L"</panel>"));
+    const std::vector<uint8_t> px = c.Draw();
+    const float em = Canvas::kHeight * 0.2f;
+    const D2D1_RECT_F whole = c.BoundOf(L"p1"), red = c.BoundOf(L"p1.l1.s1");
+    CHECK(Near(whole.right - whole.left, 4 * em, 1.5f) && Near(whole.bottom - whole.top, 4 * em, 1.5f));
+    CHECK(Near((red.left + red.right) / 2 - whole.left, 2 * em, 1.5f) && Near(red.right - red.left, em, 1.5f));
+    auto at = [&](float x, float y, int channel) {
+        const size_t i = ((size_t)std::lround(whole.top + y * em) * Canvas::kWidth + (size_t)std::lround(whole.left + x * em)) * 4;
+        return (int)px[i + channel];
+    };
+    CHECK(at(2.0f, 1.8f, 2) > 200);   // the red square's middle
+    CHECK(at(2.9f, 2.0f, 1) > 200);   // the green bar, turned to lie to the right of the middle
+    CHECK(at(2.0f, 1.2f, 1) < 50);    // not standing above it
+    CHECK(at(0.25f, 0.75f, 0) > 200); // the blue square, moved down half an em
+    CHECK(at(0.25f, 0.2f, 0) < 50);
+}
+
+TEST(alcmotion_words_wrap_outline_and_glow) {
+    SkinPreview preview;
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    auto draw = [&](const std::wstring &markup, Picture *out, std::vector<SkinView::Bound> *bounds) {
+        const auto c = Compile(markup);
+        return c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true,
+                                   ClockStyle{}, kUs, Friday(), out, bounds);
+    };
+    Picture one, three;
+    std::vector<SkinView::Bound> b1, b3;
+    const std::wstring words = L"These words are far too many for one line of this width";
+    CHECK(draw(L"<panel anchor=\"center\" size=\"8\"><line><text max=\"6\">" + words + L"</text></line><line><text>next</text></line></panel>", &one, &b1));
+    CHECK(draw(L"<panel anchor=\"center\" size=\"8\"><line><text max=\"6\" lines=\"3\">" + words +
+                   L"</text></line><line><text>next</text></line></panel>",
+               &three, &b3));
+    auto rect = [](const std::vector<SkinView::Bound> &b, const std::wstring &key) {
+        for (const SkinView::Bound &x : b)
+            if (x.key == key) return x.rect;
+        return D2D1::RectF();
+    };
+    const D2D1_RECT_F single = rect(b1, L"p1.l1.t1"), wrapped = rect(b3, L"p1.l1.t1");
+    CHECK(Near(wrapped.bottom - wrapped.top, 3 * (single.bottom - single.top), 4.0f));  // three lines
+    CHECK(wrapped.right - wrapped.left <= 6 * 360 * 0.08f + 1.0f);
+    // The line after it is set from its last line: two lines further down than after one line.
+    const float after1 = rect(b1, L"p1.l2.t1").top - single.top, after3 = rect(b3, L"p1.l2.t1").top - wrapped.top;
+    CHECK(Near(after3 - after1, 2 * (single.bottom - single.top), 3.0f));
+
+    Picture outlined, glowing;
+    CHECK(draw(L"<panel anchor=\"center\" size=\"20\"><text weight=\"bold\" color=\"#000000\" outline=\"0.05\" outline-color=\"#00FF00\">HH</text></panel>",
+               &outlined, nullptr));
+    CHECK(draw(L"<panel anchor=\"center\" size=\"20\"><text weight=\"bold\" color=\"#000000\" glow=\"0.3\" glow-color=\"#0000FF\" glow-opacity=\"1\">HH</text></panel>",
+               &glowing, nullptr));
+    int green = 0, blue = 0;
+    for (size_t i = 0; i + 3 < outlined.bgra.size(); i += 4) green += outlined.bgra[i + 1] > 200 && outlined.bgra[i + 2] < 60;
+    for (size_t i = 0; i + 3 < glowing.bgra.size(); i += 4) blue += glowing.bgra[i] > 60 && glowing.bgra[i + 2] < 40;
+    CHECK(green > 300);
+    CHECK(blue > 1000);
+}
+
+TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {
+    // Stripes one pixel wide: blurred, they average to grey.
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.resize((size_t)640 * 360 * 4);
+    for (UINT y = 0; y < 360; ++y)
+        for (UINT x = 0; x < 640; ++x) {
+            uint8_t *p = &background.bgra[((size_t)y * 640 + x) * 4];
+            const uint8_t v = (x % 2) ? 255 : 0;
+            p[0] = p[1] = p[2] = v;
+            p[3] = 255;
+        }
+    SkinPreview preview;
+    auto draw = [&](const std::wstring &markup, Picture *out, std::vector<SkinView::Bound> *bounds) {
+        const auto c = Compile(markup);
+        return c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true,
+                                   ClockStyle{}, kUs, Friday(), out, bounds);
+    };
+    Picture glass;
+    std::vector<SkinView::Bound> bounds;
+    CHECK(draw(L"<panel anchor=\"center\" size=\"10\"><backdrop shape=\"plate\" blur=\"0.3\" opacity=\"0\" padding-x=\"2\" padding-y=\"1\"/>"
+               L"<text color=\"#FF0000\">.</text></panel>",
+               &glass, &bounds));
+    // Inside the plate, beside the dot: grey, not stripes.
+    const D2D1_RECT_F p = bounds.empty() ? D2D1::RectF() : bounds[0].rect;
+    const int y = (int)std::lround(p.bottom + 10), x = (int)std::lround(p.left - 20);
+    if (y > 0 && y < 360 && x > 1 && x < 638) {
+        const uint8_t *a = &glass.bgra[((size_t)y * 640 + x) * 4], *b = &glass.bgra[((size_t)y * 640 + x + 1) * 4];
+        CHECK(std::abs((int)a[1] - (int)b[1]) < 40 && a[1] > 80 && a[1] < 180);
+    } else {
+        CHECK(false);
+    }
+    // Far from it: the stripes as they were.
+    const uint8_t *far0 = &glass.bgra[(10 * 640 + 10) * 4], *far1 = &glass.bgra[(10 * 640 + 11) * 4];
+    CHECK(std::abs((int)far0[1] - (int)far1[1]) > 200);
+
+    // Multiplied over the stripes, red leaves the white ones red and the black ones black.
+    Picture multiplied;
+    CHECK(draw(L"<panel anchor=\"center\" size=\"20\" blend=\"multiply\"><shape kind=\"rect\" width=\"2\" height=\"2\" color=\"#FF0000\"/></panel>",
+               &multiplied, nullptr));
+    const uint8_t *white = &multiplied.bgra[(180 * 640 + 321) * 4], *black = &multiplied.bgra[(180 * 640 + 320) * 4];
+    CHECK(white[2] > 240 && white[1] < 20 && white[0] < 20);
+    CHECK(black[2] < 20 && black[1] < 20);
+}
+
+TEST(alcmotion_images_fit_and_mask) {
+    // Images come from the component's folder; here a red square drawn into a 4:1 box.
+    struct Red : alc::Images {
+        bool Load(const std::wstring &, int *w, int *h, std::vector<uint8_t> *bgra) const override {
+            *w = 40, *h = 10;
+            bgra->assign((size_t)40 * 10 * 4, 0);
+            for (size_t i = 0; i < bgra->size(); i += 4) (*bgra)[i + 2] = (*bgra)[i + 3] = 255;
+            return true;
+        }
+    };
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    SkinPreview preview;
+    auto reds = [&](const std::wstring &image) {
+        const auto c = Compile(L"<panel anchor=\"center\" size=\"20\">" + image + L"</panel>");
+        Picture out;
+        int n = 0;
+        if (c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}, std::make_shared<Red>()),
+                                true, ClockStyle{}, kUs, Friday(), &out))
+            for (size_t i = 0; i + 3 < out.bgra.size(); i += 4) n += out.bgra[i + 2] > 128;
+        return n;
+    };
+    const float em = 72.0f;
+    const int contain = reds(L"<image src=\"assets/a.png\" size=\"2\" width=\"2\"/>");
+    const int cover = reds(L"<image src=\"assets/a.png\" size=\"2\" width=\"2\" fit=\"cover\"/>");
+    const int circle = reds(L"<image src=\"assets/a.png\" size=\"2\" width=\"2\" fit=\"cover\" mask=\"ellipse\"/>");
+    CHECK(Near((float)contain, 2 * em * 0.5f * em, 300.0f));      // a 4:1 strip across the square
+    CHECK(Near((float)cover, 4 * em * em, 400.0f));               // the whole square
+    CHECK(Near((float)circle, 3.14159f * em * em, 400.0f));       // the circle inside it
+}
+
+namespace {
+
+// Four by four pixels: red for a tenth of a second, then blue for a fifth, round and round.
+const std::vector<uint8_t> kTwoFrameGif = {
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x04, 0x00, 0x04, 0x00, 0x91, 0x00, 0x00, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00,
+    0xFF, 0x00, 0x00, 0x00, 0x00, 0x21, 0xFF, 0x0B, 0x4E, 0x45, 0x54, 0x53, 0x43, 0x41, 0x50, 0x45, 0x32, 0x2E, 0x30, 0x03,
+    0x01, 0x00, 0x00, 0x00, 0x21, 0xF9, 0x04, 0x04, 0x0A, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04,
+    0x00, 0x00, 0x02, 0x0A, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x00, 0x01, 0x02, 0x05, 0x00, 0x21, 0xF9, 0x04, 0x04, 0x14,
+    0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x00, 0x02, 0x0A, 0x4C, 0x98, 0x30, 0x61, 0xC2,
+    0x84, 0x09, 0x13, 0x26, 0x05, 0x00, 0x3B};
+
+// A component's images as the GIF above decodes, frame by frame.
+struct Animated : alc::Images {
+    std::vector<image::Picture> frames;
+    std::vector<int> delays;
+    Animated() {
+        std::wstring why;
+        DecodeFrames(L"assets/a.gif", kTwoFrameGif, &frames, &delays, &why);
+    }
+    bool Load(const std::wstring &asset, int *w, int *h, std::vector<uint8_t> *bgra) const override { return LoadFrame(asset, 0, w, h, bgra); }
+    std::vector<int> Delays(const std::wstring &) const override { return delays; }
+    bool LoadFrame(const std::wstring &, size_t index, int *w, int *h, std::vector<uint8_t> *bgra) const override {
+        if (index >= frames.size()) return false;
+        *w = frames[index].width, *h = frames[index].height, *bgra = frames[index].bgra;
+        return true;
+    }
+};
+
+}  // namespace
+
+TEST(alcmotion_gif_frames_decode_store_and_play) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    std::vector<image::Picture> frames;
+    std::vector<int> delays;
+    std::wstring why;
+    CHECK(DecodeFrames(L"assets/a.gif", kTwoFrameGif, &frames, &delays, &why) && frames.size() == 2);
+    CHECK(delays == std::vector<int>({100, 200}));
+    if (frames.size() == 2) {
+        CHECK(frames[0].width == 4 && frames[0].height == 4 && frames[1].width == 4);
+        CHECK(frames[0].bgra[2] == 255 && frames[0].bgra[0] == 0 && frames[0].bgra[3] == 255);  // red
+        CHECK(frames[1].bgra[0] == 255 && frames[1].bgra[2] == 0);                             // blue
+    }
+    // A still picture is one frame.
+    std::vector<uint8_t> png, white((size_t)4 * 4 * 4, 255);
+    CHECK(image::EncodePng(4, 4, white.data(), white.size(), &png, &why));
+    CHECK(DecodeFrames(L"assets/w.png", png, &frames, &delays, &why) && frames.size() == 1 && delays.empty());
+
+    // Where an import keeps the frames, and what the elevated helper lets be there.
+    CHECK(alc::FrameFile(L"D:\\c", L"assets/a.gif", 0) == L"D:\\c\\images\\a.gif.bmp");
+    CHECK(alc::FrameFile(L"D:\\c", L"assets/x/a.gif", 2) == L"D:\\c\\images\\x\\a.gif.2.bmp");
+    CHECK(alc::DelaysFile(L"D:\\c", L"assets/a.gif") == L"D:\\c\\images\\a.gif.frames");
+    CHECK(alc::ImagePartOf(L"images/a.gif.bmp") == alc::ImagePart::Image);
+    CHECK(alc::ImagePartOf(L"images/x/a.gif.17.bmp") == alc::ImagePart::Frame);
+    CHECK(alc::ImagePartOf(L"images/a.gif.frames") == alc::ImagePart::Delays);
+    CHECK(alc::ImagePartOf(L"images/a.gif.256.bmp") == alc::ImagePart::None);  // more frames than may be
+    CHECK(alc::ImagePartOf(L"images/a.gif.01.bmp") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"images/a.gif.0.bmp") == alc::ImagePart::None);  // the first frame has no number
+    CHECK(alc::ImagePartOf(L"images/a.txt.frames") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"images/a.gif.x.bmp") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"images/../a.gif.bmp") == alc::ImagePart::None);
+    CHECK(alc::ImagePartOf(L"assets/a.gif") == alc::ImagePart::None);
+    std::vector<int> d;
+    CHECK(alc::ParseDelays("100\n200\n", &d) && d == std::vector<int>({100, 200}));
+    CHECK(alc::WriteDelays({100, 200}) == "100\n200\n");
+    CHECK(!alc::ParseDelays("100\n", &d));          // one frame is no animation
+    CHECK(!alc::ParseDelays("100\n200", &d));       // every line ends
+    CHECK(!alc::ParseDelays("5\n100\n", &d));       // too short a time
+    CHECK(!alc::ParseDelays("0100\n100\n", &d));
+    CHECK(!alc::ParseDelays("100\r\n200\n", &d));
+    CHECK(!alc::ParseDelays("100\n\n200\n", &d));
+    CHECK(!alc::ParseDelays("70000\n100\n", &d));
+
+    // It plays round and round on the clock, drawn again only when its frame changes.
+    Canvas c;
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/a.gif\" size=\"2\"/></panel>", 50,
+                 std::make_shared<Animated>()));
+    auto colour = [&](const std::vector<uint8_t> &px) {
+        const size_t i = ((size_t)(Canvas::kHeight / 2) * Canvas::kWidth + Canvas::kWidth / 2) * 4;
+        return px.size() > i + 2 ? (px[i + 2] > 200 ? L'r' : px[i] > 200 ? L'b' : L'?') : L'-';
+    };
+    c.clock = 0.0;
+    CHECK(colour(c.Draw()) == L'r' && !c.view.Animating());
+    c.clock = 0.05;
+    CHECK(!c.view.Animating());
+    c.clock = 0.15;
+    CHECK(c.view.Animating() && colour(c.Draw()) == L'b' && !c.view.Animating());
+    c.clock = 0.35;  // a tenth and a fifth: round again
+    CHECK(c.view.Animating() && colour(c.Draw()) == L'r');
+    if (SUCCEEDED(co)) CoUninitialize();
+}

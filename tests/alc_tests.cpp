@@ -224,7 +224,7 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<text>x</text>", L"inside a <panel>"));
     CHECK(Fails(kMeta + L"<panel><line><line/></line></panel>", L"<line> cannot hold <line>"));
     CHECK(Fails(kMeta + L"<panel>hello</panel>", L"words go inside <text>"));
-    CHECK(Fails(kMeta + L"<panel><line><text><image/></text></line></panel>", L"holds words, not elements"));
+    CHECK(Fails(kMeta + L"<panel><line><text><image/></text></line></panel>", L"holds words, and <animate>, not elements"));
     CHECK(Fails(kMeta + L"<panel><line><text>{nosuch}</text></line></panel>", L"unknown name nosuch"));
     CHECK(Fails(kMeta + L"<panel><line><text>{settings.nosuch}</text></line></panel>", L"no setting nosuch"));
     CHECK(Fails(kMeta + L"<panel><line><button on:press={service.go()}/></line></panel>", L"needs a backend script"));

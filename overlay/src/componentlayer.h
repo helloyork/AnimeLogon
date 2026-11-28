@@ -38,6 +38,8 @@ public:
     void SetAudio(const animelogon::spectrum::Frame &frame);
     bool Listens() const;
     bool Moving() const;
+    // Whether a format 2 component moves on its own (SkinView::Animating), so must be drawn again.
+    bool Animating() const;
     // Reads the time; returns true when the words of any instance changed.
     bool Tick();
 

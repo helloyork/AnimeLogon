@@ -521,15 +521,25 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));
         if (!IsAsset(name)) continue;
-        // The pixels the logon screen reads, decoded here, as the person, never there.
-        image::Picture picture;
-        if (!animelogon::DecodeAsset(name, bytes, &picture, &why))
+        // The pixels the logon screen reads, decoded here, as the person, never there: an
+        // animated GIF's further frames beside its first, with how long each shows.
+        std::vector<image::Picture> frames;
+        std::vector<int> delays;
+        if (!animelogon::DecodeFrames(name, bytes, &frames, &delays, &why))
             return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", name + L" " + why}}));
-        const std::vector<uint8_t> canonical =
-            bitmap::BuildPremultiplied(picture.width, picture.height, picture.bgra.data(), picture.bgra.size());
-        const std::wstring image = L"images/" + name.substr(7) + L".bmp";
-        if (canonical.empty() || !MakeParents(dir, image) || !WriteNew(dir + L"\\" + Native(image), canonical.data(), canonical.size()))
-            return Error(animelogon::i18n::Tr("error.temp_file"));
+        const std::wstring stem = L"images/" + name.substr(7);
+        for (size_t i = 0; i < frames.size(); ++i) {
+            const image::Picture &picture = frames[i];
+            const std::vector<uint8_t> canonical =
+                bitmap::BuildPremultiplied(picture.width, picture.height, picture.bgra.data(), picture.bgra.size());
+            const std::wstring image = stem + (i ? L"." + std::to_wstring(i) : L"") + L".bmp";
+            if (canonical.empty() || !MakeParents(dir, image) || !WriteNew(dir + L"\\" + Native(image), canonical.data(), canonical.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        if (frames.size() > 1) {
+            const std::string text = alc::WriteDelays(delays);
+            if (!WriteNew(dir + L"\\" + Native(stem + L".frames"), text.data(), text.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
     }
     if (!WriteNew(dir + L"\\component.alc", alcBytes.data(), alcBytes.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
     Result r;

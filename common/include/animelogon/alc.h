@@ -141,6 +141,21 @@ constexpr int kMaxImageSide = 2048;  // pixels, the longer side of a component's
 // Where the import keeps an asset's pixels in the component's folder, as a canonical bitmap with
 // its transparency (bitmap.h): images\<the path after assets/>.bmp.
 std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset);
+// An animated image (a GIF of more than one frame) keeps its first frame there and the others
+// beside it, images\<path>.<n>.bmp for frame n from 1, with how long each frame shows in
+// images\<path>.frames: one whole number of milliseconds per line, the first frame's first.
+constexpr size_t kMaxFrames = 256;
+std::wstring FrameFile(const std::wstring &componentDir, const std::wstring &asset, size_t index);
+std::wstring DelaysFile(const std::wstring &componentDir, const std::wstring &asset);
+constexpr size_t kMaxDelaysBytes = 4096;
+// The delays as a DelaysFile holds them: 2 to kMaxFrames lines, each 10 to 60000 written in digits
+// alone, every line ending in '\n'; false for anything else.
+bool ParseDelays(std::string_view text, std::vector<int> *out);
+std::string WriteDelays(const std::vector<int> &delays);
+// Whether `name`, under a component's images\ folder with '/' between names, is one of the files
+// an import writes there: an image, a further frame, or the delays of an animated one.
+enum class ImagePart { None, Image, Frame, Delays };
+ImagePart ImagePartOf(const std::wstring &name);
 
 // The root names markup may read besides its own locals: data, settings, the store, and the
 // backend (service.ready; service.name(...) in handlers).

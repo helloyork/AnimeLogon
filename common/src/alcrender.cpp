@@ -4,11 +4,13 @@
 #include <cmath>
 #include <cwchar>
 
-#include "animelogon/bitmap.h"
-#include "animelogon/secure.h"
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/secure.h"
 
 namespace animelogon::alc {
 namespace {
@@ -180,9 +182,25 @@ private:
     std::vector<std::pair<std::wstring, Value>> names_;
 };
 
+// Each element of a component's markup numbered once, in the order it is written, so that the
+// same element is known again from one evaluation to the next.
+std::map<const Node *, int> NumberElements(const std::vector<Node> &markup) {
+    std::map<const Node *, int> ids;
+    std::function<void(const std::vector<Node> &)> walk = [&](const std::vector<Node> &nodes) {
+        for (const Node &n : nodes) {
+            if (n.kind == Node::Kind::Element) ids.emplace(&n, (int)ids.size() + 1);
+            walk(n.children);
+            for (const auto &b : n.branches) walk(b);
+            walk(n.otherwise);
+        }
+    };
+    walk(markup);
+    return ids;
+}
+
 class Renderer {
 public:
-    explicit Renderer(const Component &c) : c_(c) { budget_.steps = kRenderSteps; }
+    Renderer(const Component &c, const std::map<const Node *, int> &ids) : c_(c), ids_(ids) { budget_.steps = kRenderSteps; }
 
     skin::Resolved Run(const expr::Scope &roots) {
         Walk(c_.markup, roots, [&](const Node &n, const expr::Scope &scope) {
@@ -195,6 +213,54 @@ private:
     using Visit = std::function<void(const Node &, const expr::Scope &)>;
 
     bool Spent() const { return budget_.exhausted; }
+
+    // The element as it is known from one evaluation to the next: where it is written, and for
+    // each {#each} around it which time round.
+    std::wstring Key(const Node &n) const {
+        const auto it = ids_.find(&n);
+        std::wstring key = L"e" + std::to_wstring(it == ids_.end() ? 0 : it->second);
+        for (size_t i : rounds_) key += L"/" + std::to_wstring(i);
+        return key;
+    }
+
+    // A transition's seconds, from {{ duration = s, delay = s }}.
+    void Timing(const Directive &d, const expr::Scope &scope, skin::Transition *t) {
+        if (!d.hasValue || d.value.kind != Attribute::Kind::Expression) return;
+        const Value v = Eval(d.value.expression, scope);
+        const expr::Table *table = v.table();
+        if (!table) return;
+        auto seconds = [&](const wchar_t *name, float *out) {
+            const auto f = table->fields.find(name);
+            if (f != table->fields.end() && f->second.type() == Value::Type::Number && std::isfinite(f->second.number()))
+                *out = (float)std::clamp(f->second.number(), 0.0, 60.0);
+        };
+        seconds(L"duration", &t->duration);
+        seconds(L"delay", &t->delay);
+    }
+
+    // What a format 2 element carries besides its look: its key, the attributes that ease (from
+    // `motions`), its transitions, and with `children` the <animate>s among its children.
+    void Live(const Node &n, const expr::Scope &scope, const std::vector<skin::Motion> &motions, const std::wstring &element,
+              skin::Live *live, bool children = true) {
+        live->key = Key(n);
+        live->motions = motions;
+        for (const Directive &d : n.directives) {
+            if (d.kind != Directive::Kind::Transition && d.kind != Directive::Kind::In && d.kind != Directive::Kind::Out) continue;
+            skin::Transition t;
+            t.kind = d.value.name == L"rise" ? skin::Enter::Rise : d.value.name == L"zoom" ? skin::Enter::Zoom : skin::Enter::Fade;
+            Timing(d, scope, &t);
+            if (d.kind != Directive::Kind::Out) live->in = t;
+            if (d.kind != Directive::Kind::In) live->out = t;
+        }
+        if (children) Walk(n.children, scope, [&](const Node &child, const expr::Scope &s) { Animate(child, s, element, live); });
+    }
+
+    // An <animate> among an element's children, for that element.
+    void Animate(const Node &n, const expr::Scope &scope, const std::wstring &element, skin::Live *live) {
+        if (n.kind != Node::Kind::Element || n.name != L"animate" || live->animations.size() >= 16) return;
+        skin::Animation a;
+        if (skin::ReadAnimation(element, Attributes(n, scope), &a)) live->animations.push_back(std::move(a));
+    }
 
     Value Eval(int index, const expr::Scope &scope) {
         if (index < 0 || (size_t)index >= c_.expressions.size() || Spent()) return {};
@@ -233,7 +299,9 @@ private:
                     Frame item(&frame);
                     item.Set(n.item, t->list[i]);
                     if (!n.index.empty()) item.Set(n.index, Value::Number((double)(i + 1)));
+                    rounds_.push_back(i + 1);
                     Walk(n.children, item, visit);
+                    rounds_.pop_back();
                 }
                 break;
             }
@@ -262,21 +330,40 @@ private:
         return false;
     }
 
-    skin::Evaluated Attributes(const Node &n, const expr::Scope &scope, const wchar_t *skip = nullptr) {
+    // An element's attributes, evaluated; those that ease toward new values (tween, spring) are
+    // added to `motions`, under `prefix` and their name.
+    skin::Evaluated Attributes(const Node &n, const expr::Scope &scope, const wchar_t *skip = nullptr,
+                               std::vector<skin::Motion> *motions = nullptr, const std::wstring &prefix = {}) {
         skin::Evaluated out;
         for (const Attribute &a : n.attributes) {
             if (skip && a.name == skip) continue;
             std::wstring v;
             if (Text(a, scope, &v)) out.emplace_back(a.name, std::move(v));
+            if (motions && a.kind == Attribute::Kind::Expression && a.expression >= 0 &&
+                (size_t)a.expression < c_.expressions.size())
+                if (const auto m = MotionOf(c_.expressions[a.expression].motion(), prefix + a.name)) motions->push_back(*m);
         }
+        return out;
+    }
+
+    static std::optional<skin::Motion> MotionOf(const expr::Motion &m, const std::wstring &attribute) {
+        if (m.kind == expr::Motion::Kind::None) return std::nullopt;
+        skin::Motion out;
+        out.attribute = attribute;
+        out.spring = m.kind == expr::Motion::Kind::Spring;
+        out.seconds = (float)std::clamp(m.seconds, 0.0, 60.0);
+        out.stiffness = (float)std::clamp(m.stiffness, 0.001, 1.0);
+        out.damping = (float)std::clamp(m.damping, 0.0, 1.0);
         return out;
     }
 
     void Panel(const Node &n, const expr::Scope &scope) {
         if (out_.panels.size() >= kMaxPanels) return;
         skin::Panel panel;
-        skin::ReadPanel(Attributes(n, scope), &panel);
-        // Inline elements written straight in the panel, one after another, share a line.
+        std::vector<skin::Motion> motions;
+        skin::ReadPanel(Attributes(n, scope, nullptr, &motions), &panel);
+        // Inline elements written straight in the panel, one after another, share a line; in a
+        // free panel each is a line of its own, placed by its x and y.
         skin::Line *open = nullptr;
         Walk(n.children, scope, [&](const Node &child, const expr::Scope &s) {
             if (child.kind != Node::Kind::Element) return;
@@ -284,8 +371,13 @@ private:
                 open = nullptr;
                 if (panel.lines.size() >= kMaxLines) return;
                 skin::Line line;
-                skin::ReadLine(Attributes(child, s), &line);
-                Walk(child.children, s, [&](const Node &item, const expr::Scope &is) { Inline(item, is, &line); });
+                std::vector<skin::Motion> own;
+                skin::ReadLine(Attributes(child, s, nullptr, &own), &line);
+                Live(child, s, own, L"line", &line.live, false);
+                Walk(child.children, s, [&](const Node &item, const expr::Scope &is) {
+                    if (item.kind == Node::Kind::Element && item.name == L"animate") Animate(item, is, L"line", &line.live);
+                    else Inline(item, is, &line);
+                });
                 panel.lines.push_back(std::move(line));
             } else if (child.name == L"shadow") {
                 open = nullptr;
@@ -295,7 +387,24 @@ private:
                 panel.shadows.push_back(shadow);
             } else if (child.name == L"backdrop") {
                 open = nullptr;
-                skin::ReadBackdrop(Attributes(child, s), &panel);
+                skin::ReadBackdrop(Attributes(child, s, nullptr, &motions, L"backdrop."), &panel);
+            } else if (child.name == L"animate") {
+                Animate(child, s, L"panel", &panel.live);
+            } else if (panel.free) {
+                if (panel.lines.size() >= kMaxLines) return;
+                skin::Line line;
+                line.gap = 0.0f;
+                Inline(child, s, &line);
+                if (line.texts.empty()) return;
+                // The line only carries the element, which says where it goes; the element's way
+                // in and out is the line's, as the line comes and goes with it.
+                skin::Live &item = line.texts.back().live;
+                line.wraps = true;
+                line.live.key = item.key + L"/line";
+                line.live.in = item.in;
+                line.live.out = item.out;
+                item.in = item.out = {};
+                panel.lines.push_back(std::move(line));
             } else {
                 if (!open) {
                     if (panel.lines.size() >= kMaxLines) return;
@@ -305,6 +414,8 @@ private:
                 Inline(child, s, open);
             }
         });
+        // Its own <animate>s were read with its children above.
+        Live(n, scope, motions, L"panel", &panel.live, false);
         // A panel with nothing to say is not drawn at all.
         const bool says = std::any_of(panel.lines.begin(), panel.lines.end(), [](const skin::Line &l) { return !l.texts.empty(); });
         if (says) out_.panels.push_back(std::move(panel));
@@ -326,6 +437,30 @@ private:
         }
     }
 
+    // A text whose words are one number in tween() or spring(), `{tween(battery.percent, 1)}`:
+    // the number eases toward each new value, written with as many decimals as the value has.
+    void Counting(const Node &n, const expr::Scope &scope, skin::Text *t, std::vector<skin::Motion> *motions) {
+        const Node *words = nullptr;
+        for (const Node &child : n.children) {
+            if (child.kind == Node::Kind::Element && child.name == L"animate") continue;
+            if (child.kind != Node::Kind::Text || words) return;
+            words = &child;
+        }
+        if (!words || words->expressions.size() != 1 || words->texts.size() != 2 || !words->texts[0].empty() ||
+            !words->texts[1].empty())
+            return;
+        const int index = words->expressions[0];
+        if (index < 0 || (size_t)index >= c_.expressions.size()) return;
+        const auto m = MotionOf(c_.expressions[index].motion(), L"#");
+        const Value v = Eval(index, scope);
+        if (!m || v.type() != Value::Type::Number || !std::isfinite(v.number()) || std::fabs(v.number()) > 1e12) return;
+        t->counts = true;
+        t->number = v.number();
+        const size_t dot = t->value.find(L'.');
+        t->decimals = dot == std::wstring::npos ? 0 : (int)std::min<size_t>(6, t->value.size() - dot - 1);
+        motions->push_back(*m);
+    }
+
     void Inline(const Node &n, const expr::Scope &scope, skin::Line *line) {
         if (n.kind != Node::Kind::Element) return;
         if (n.name == L"button") {
@@ -337,13 +472,17 @@ private:
         const bool image = n.name == L"image", shape = n.name == L"shape";
         if ((!text && !bar && !spectrum && !image && !shape) || line->texts.size() >= kMaxItems) return;
         skin::Text t;
-        skin::ReadText(n.name, Attributes(n, scope, bar ? L"value" : nullptr), &t);
+        std::vector<skin::Motion> motions;
+        skin::ReadText(n.name, Attributes(n, scope, bar ? L"value" : nullptr, &motions), &t);
         t.literal = true;
         size_t count = 1;
         for (const skin::Text &other : line->texts)
             count += other.bar == bar && other.spectrum == spectrum && other.image == image && other.shape == shape;
         t.name = (spectrum ? L"a" : bar ? L"r" : image ? L"i" : shape ? L"s" : L"t") + std::to_wstring(count);
-        if (text) Content(n.children, scope, &t.value);
+        if (text) {
+            Content(n.children, scope, &t.value);
+            Counting(n, scope, &t, &motions);
+        }
         if (bar) {
             t.fraction = -1.0f;
             if (const Attribute *a = n.Find(L"value")) {
@@ -354,12 +493,17 @@ private:
                     f = std::wcstod(v.c_str(), &end);
                     if (end == v.c_str() + v.size() && std::isfinite(f)) t.fraction = (float)std::clamp(f, 0.0, 1.0);
                 }
+                if (a->kind == Attribute::Kind::Expression && a->expression >= 0 && (size_t)a->expression < c_.expressions.size())
+                    if (const auto m = MotionOf(c_.expressions[a->expression].motion(), L"value")) motions.push_back(*m);
             }
         }
+        Live(n, scope, motions, n.name, &t.live);
         line->texts.push_back(std::move(t));
     }
 
     const Component &c_;
+    const std::map<const Node *, int> &ids_;
+    std::vector<size_t> rounds_;  // for each {#each} the walk is in, which time round (from 1)
     expr::Budget budget_;
     skin::Resolved out_;
 };
@@ -404,7 +548,28 @@ public:
     explicit Folder(std::wstring dir) : dir_(std::move(dir)) {}
 
     bool Load(const std::wstring &asset, int *width, int *height, std::vector<uint8_t> *bgra) const override {
-        const std::wstring path = ImageFile(dir_, asset);
+        return Read(ImageFile(dir_, asset), width, height, bgra);
+    }
+
+    std::vector<int> Delays(const std::wstring &asset) const override {
+        const std::wstring path = DelaysFile(dir_, asset);
+        std::vector<uint8_t> bytes;
+        std::vector<int> delays;
+        std::wstring why;
+        if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES || !secure::IsTrusted(path, &why) ||
+            !secure::ReadFileBytes(path, &bytes, kMaxDelaysBytes) ||
+            !ParseDelays(std::string_view((const char *)bytes.data(), bytes.size()), &delays))
+            return {};
+        return delays;
+    }
+
+    bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const override {
+        return Read(FrameFile(dir_, asset, index), width, height, bgra);
+    }
+
+private:
+    // A canonical bitmap of a component's image in its folder, administrators' alone.
+    static bool Read(const std::wstring &path, int *width, int *height, std::vector<uint8_t> *bgra) {
         std::vector<uint8_t> bytes;
         std::wstring why;
         int w = 0, h = 0;
@@ -441,11 +606,12 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
     }
     settings_ = TableOf(std::move(settings));
     reads_ = ReadsOf(*component_);
+    ids_ = NumberElements(component_->markup);
 }
 
 skin::Resolved Instance::Render(const Moment &moment) const {
     const Roots roots(moment, settings_);
-    return Renderer(*component_).Run(roots);
+    return Renderer(*component_, ids_).Run(roots);
 }
 
 }  // namespace animelogon::alc

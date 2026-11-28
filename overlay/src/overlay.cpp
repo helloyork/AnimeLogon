@@ -1105,6 +1105,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     const ULONGLONG start = GetTickCount64();
     const double entranceStart = PreciseSeconds();  // what the components' entrances count from
     bool componentsFading = withComponents;
+    ULONGLONG componentFrameAt = 0;  // when a component moving on its own was last drawn
     // The video's clock stands still while the panel is dark or the machine sleeps.
     const ULONGLONG clockStart = screen::AwakeMs();
     ULONGLONG darkMs = 0, darkSince = 0;
@@ -1357,6 +1358,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
             const int sceneFps = animelogon::FrameRateNow(plan.render,
                 snapshot.battery.state == animelogon::data::BatteryState::Discharging, snapshot.battery.saver);
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),sceneFps) || fresh;
+            // A component that moves on its own (easing, transitions, <animate>, scrolling words)
+            // is drawn again no more often than the frame rate cap allows; with `still` it moves
+            // only as the screen is drawn for other reasons.
+            if (withComponents && sceneFps != animelogon::kFpsStill && layer.Animating() &&
+                (sceneFps == animelogon::kFpsDisplay || now - componentFrameAt >= (ULONGLONG)(1000 / std::max(1, sceneFps)))) {
+                componentFrameAt = now;
+                fresh = true;
+            }
             if (!track.empty() && scenes.Static(track)) { audio.FadeOut(.2f); track.clear(); }
             if (componentsFading) {
                 // Each panel comes in as its component says (enter, enter-delay, enter-duration),

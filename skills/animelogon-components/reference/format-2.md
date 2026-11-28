@@ -17,7 +17,7 @@ the lock screen never decodes a file.
 
 Format 1 (`component.xml`, [component-format.md](component-format.md)) keeps working. Use format 2
 when a component needs a value computed from data, a list, a choice between layouts, an image or a
-shape.
+shape, freely placed or turned parts, or anything that moves.
 
 ## The file
 
@@ -50,7 +50,6 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | `<settings>` | What each placement of the component can adjust in the theme editor. |
 | `<feed>` | Data the person keeps for the component on the Feed page (read and checked; not used yet). |
 | `<network>` | Addresses its backend may reach (read and checked; not used yet). |
-| `<public label="..."/>` | It shows data on the start-up screen (read; not used yet). |
 | `<channel .../>`, `<sources>`, `<keys .../>` | Push channels, declared sources, keys (read; not used yet). |
 | `<script lang="lua">`, `<script lang="lua" context="service">` | Its frontend and backend scripts (kept; not run yet). |
 
@@ -78,15 +77,20 @@ elements. Words go only inside `<text>`.
 
 | Element | Holds | Attributes |
 |---|---|---|
-| `<panel>` | lines, inline elements, `<shadow>`, `<backdrop>` | as format 1's panel: `anchor`, `size`, `margin`, `offset-x`, `offset-y`, `align`, `opacity`, `enter`, `enter-delay`, `enter-duration` |
-| `<line>` | inline elements | `gap` |
-| `<text>` | words and `{expressions}` | as format 1's text, and `strike` |
-| `<bar>` | | `value`, a number from 0 to 1 (required); as format 1's bar otherwise |
+| `<panel>` | lines, inline elements, `<shadow>`, `<backdrop>`, `<animate>` | as format 1's panel: `anchor`, `size`, `margin`, `offset-x`, `offset-y`, `align`, `opacity`, `enter`, `enter-delay`, `enter-duration`; and `layout`, `width`, `height`, `blend` |
+| `<line>` | inline elements, `<animate>` | `gap`, `opacity`, and the [placing](#turning-and-placing) attributes |
+| `<text>` | words and `{expressions}`, `<animate>` | as format 1's text; and `strike`, `lines`, `overflow`, `scroll-speed`, `outline`, `outline-color`, `outline-opacity`, `glow`, `glow-color`, `glow-opacity` |
+| `<bar>` | `<animate>` | `value`, a number from 0 to 1 (required); as format 1's bar otherwise |
 | `<spectrum>` | | as format 1's spectrum |
-| `<image>` | | `src` (required), `size`, `width`, `radius`, `opacity`, `space` |
-| `<shape>` | | `kind`, `width`, `height`, `color`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `radius`, `start`, `sweep`, `thickness`, `space` |
-| `<shadow/>`, `<backdrop/>` | | as format 1's |
+| `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask` |
+| `<shape>` | `<animate>` | `kind`, `width`, `height`, `color`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `radius`, `start`, `sweep`, `thickness`, `space`, `d`, `viewbox`, `dash`, `colors`, `angle` |
+| `<shadow/>` | | as format 1's |
+| `<backdrop/>` | | as format 1's, and `blur` |
+| `<animate/>` | | `attribute`, `values` or `from` and `to`, `duration`, `delay`, `repeat`, `direction`, `easing`: see [Motion](#motion) |
 | `<button>` | inline elements | drawn as its contents for now; pressing comes later |
+
+Inline elements (`<text>`, `<bar>`, `<spectrum>`, `<image>`, `<shape>`) and lines also take the
+placing attributes `rotate`, `scale`, `dx`, `dy`, `origin`, `x` and `y`.
 
 Format 1's attributes keep their values, defaults and ranges ([attributes.md](attributes.md)), but
 format 2 has no `label`, `when`, `show` or `until`, and `<text>` has no `value`: the words are its
@@ -94,18 +98,115 @@ contents, and blocks decide what is shown.
 
 **Images.** `src` names a file under `assets/`: `assets/sun.svg`, `assets/icons/rain.png`. Names are
 letters, digits, `.`, `_` and `-`, joined by `/`. `size` is its height in em (1 by default); it is
-as wide as its proportions make it, unless `width` says otherwise, and is fitted inside that box.
-`radius` rounds its corners (em). An SVG is drawn at 512 pixels on its longer side; any image is
-kept at 2048 at most.
+as wide as its proportions make it, unless `width` says otherwise. `fit` says how it fills that
+box: `contain` (the default: all of it, as large as fits), `cover` (the whole box, cut at the
+sides) or `fill` (stretched). `radius` rounds its corners (em); `mask="ellipse"` cuts it to the
+ellipse inside the box instead, so a square box with `fit="cover" mask="ellipse"` gives a round
+cover picture. An SVG is drawn at 512 pixels on its longer side; any image is kept at 2048 at most.
 
-**Shapes.** `kind` is `rect` (the default), `ellipse`, `ring`, `arc` or `line`, drawn in a box
-`width` em wide and `height` em tall. `color` and `opacity` fill it; `stroke`, `stroke-width` (em)
-and `stroke-opacity` outline a rectangle or an ellipse. A `ring` or an `arc` runs from `start`
-degrees (0 at the top, clockwise) through `sweep` (360 is all the way round), `thickness` em wide;
-a ring also draws its whole track in `stroke` at `stroke-opacity`. A `line` is a bar `height` em
-thick.
+An animated GIF plays round and round on the lock screen. Its frames are decoded when the
+component is imported, at most 256 of them, made smaller if all of them together would pass 24
+million pixels. APNG and animated WebP show their first frame.
+
+**Shapes.** `kind` is `rect` (the default), `ellipse`, `ring`, `arc`, `line` or `path`, drawn in a
+box `width` em wide and `height` em tall. `color` and `opacity` fill it, or `colors` (stops, as a
+spectrum's: `"#FF0080 0%, #00C0FF 100%"`) fill it with a gradient along `angle` degrees (0 up, 90,
+the default, to the right). `stroke`, `stroke-width` (em) and `stroke-opacity` outline a rectangle,
+an ellipse or a path; `dash` (em, `"0.2 0.1"`: dash, gap, ...) breaks the outline, or a ring's or an
+arc's line, into dashes. A `ring` or an `arc` runs from `start` degrees (0 at the top, clockwise)
+through `sweep` (360 is all the way round), `thickness` em wide; a ring also draws its whole track
+in `stroke` at `stroke-opacity`. A `line` is a bar `height` em thick.
+
+A `path` draws `d`, SVG path data (`M L H V C S Q T A Z`, absolute and relative), fitted inside its
+box with its proportions kept: from `viewbox` (`"0 0 24 24"`) when given, else from the path's own
+bounds.
+
+```svelte
+<shape kind="path" width="1" height="1" viewbox="0 0 24 24" color="#FFD000"
+       d="M12 2 L15 9 L22 9 L16.5 13.5 L18.5 21 L12 16.5 L5.5 21 L7.5 13.5 L2 9 L9 9 Z"/>
+```
 
 Images, shapes and bars sit on the line centred on its words.
+
+**Words.** Besides format 1's attributes, a `<text>` may be struck through (`strike`). With `max`
+(em) and `lines` (1 to 20) its words wrap onto that many lines at most, the last cut short with an
+ellipsis; the line after it is set from its last line. With `max` and `overflow="scroll"`, words
+wider than `max` scroll round in that room at `scroll-speed` em a second (2 by default), pausing
+where they begin. `outline` (em) draws an outline outside the letters in `outline-color` (black by
+default) at `outline-opacity`; `glow` (em) a soft glow around them in `glow-color` (white) at
+`glow-opacity` (0.8).
+
+## Turning and placing
+
+`rotate` (degrees, clockwise), `scale` and `dx`, `dy` (em) draw an element or a whole line moved and
+turned without moving anything else. It is moved first, then scaled and turned about its `origin`
+as it was laid out: one of `top-left`, `top`, `top-right`, `left`, `center` (the default), `right`,
+`bottom-left`, `bottom`, `bottom-right`, a point of its box. So `dy="-1.6" rotate="30"` puts a dial's
+tick 1.6 em out from its origin, 30 degrees round, and `origin="bottom" rotate={time.minute * 6}`
+turns a minute hand about its foot.
+
+A panel with `layout="free"` does not set its lines one under another: each line, and each inline
+element written straight in the panel, goes where its `x` and `y` (em from the panel's top left)
+say, its `origin` on that point, and they may overlap. The panel's box is `width` by `height` em from
+its top left, or with either missing what its parts cover; `anchor`, `margin` and the offsets place
+that box. Parts outside the box are drawn all the same.
+
+```svelte
+<panel anchor="top-right" size="5" layout="free" width="4" height="4">
+  {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
+    <shape x="2" y="2" width="0.08" height="0.3" dy="-1.6" rotate={a}/>
+  {/each}
+  <shape x="2" y="2" origin="bottom" width="0.12" height="1.1" rotate={time.hour % 12 * 30 + time.minute / 2}/>
+  <shape x="2" y="2" origin="bottom" width="0.07" height="1.6" rotate={time.minute * 6}/>
+</panel>
+```
+
+## Glass and blending
+
+A `<backdrop shape="plate" blur="0.3"/>` blurs what is under its plate (`blur` in em, up to 2), with
+its `color` at its `opacity` laid over the blur as a tint: white to brighten, black to darken. A
+panel's `blend` lays all it draws over what is under it as `normal` (the default), `multiply`,
+`screen` or `overlay`. Both see the wallpaper and the panels drawn before; the app's live preview,
+drawn apart from its wallpaper, shows a plate's tint without the blur and blends over nothing.
+
+## Motion
+
+Format 2 elements can move on their own. The lock screen draws them as they move, no faster than
+its frame rate cap; the AnimeLogon app's previews show one moment.
+
+**Easing.** Wrap an attribute's whole value in `tween(value, seconds)` (0.3 by default) or
+`spring(value, stiffness, damping)` (0.15 and 0.8 by default) and each new value is reached smoothly
+rather than at once: `sweep={tween(battery.level * 360, 0.8)}`. A text whose words are one such
+number counts its way there, written with as many decimals as the value has:
+`<text>{tween(battery.percent, 1)}</text>`. Numbers and colours ease; the first value is drawn as it
+is.
+
+**Transitions.** An element, a line or a panel inside a block may come in and go out when the block
+shows or hides it: `transition:fade` both ways, or `in:rise`, `out:zoom` one way each, with `fade`,
+`rise` (up a little while it fades in, down while it fades out) or `zoom` (a little larger while it
+fades). Give the seconds as `transition:fade={{ duration = 0.5, delay = 0.1 }}` (0.3 and 0 by
+default). Transitions play for what changes after the screen first shows the component; a panel's
+`enter` is still how it comes in then. What goes out keeps its place until it is gone.
+
+```svelte
+{#if media.state == "playing"}
+  <line transition:rise><text>{media.title}</text></line>
+{/if}
+```
+
+**Keyframes.** An `<animate/>` inside an element plays one of its number or colour attributes
+through `values` (`"0; 1; 0.5"`, two to 64, evenly spaced in time) or from `from` to `to`, over
+`duration` seconds (1) after `delay` (0), `repeat` times (a whole number, or `forever`; 1 by
+default), each time forwards, or with `direction="alternate"` forwards then backwards. `easing` is
+`linear`, `ease` (the default), `ease-in`, `ease-out` or `ease-in-out`, applied between each pair of
+values. It starts when its element is first drawn; before its delay the attribute is its own, and
+after the last time the last value holds. A panel's `<animate>` plays the panel's own attributes.
+
+```svelte
+<shape kind="ellipse" width="0.2" height="0.2" color="#FF6060">
+  <animate attribute="opacity" values="1; 0.25; 1" duration="2.4" repeat="forever"/>
+</shape>
+```
 
 **Values.** Write an attribute as `name="text"`, `name="text {expression} text"`, `name={expression}`,
 or bare (`hang` is `hang="true"`). A value an attribute cannot take, or `nil`, leaves it at its
@@ -144,7 +245,7 @@ The expression part of Lua 5.4: numbers, strings, `true`, `false`, `nil`, `a.b`,
 `math.floor`, `math.ceil`, `math.abs`, `math.min`, `math.max`, `math.sqrt`, `math.sin`, `math.cos`,
 `math.atan`, `math.pi`, `math.huge`, `round`, `clamp(x, lo, hi)`, `lerp(a, b, t)`, `upper`,
 `lower`, `sub(s, i, j)`, `len`, `string.format` (`%d %i %x %X %f %F %e %E %g %G %s %%`), `tostring`,
-`tonumber`.
+`tonumber`, and around a whole attribute value `tween` and `spring` ([Motion](#motion)).
 
 A missing value is `nil`, and `nil` in arithmetic or concatenation gives `nil`, which draws
 nothing: `{w.temp .. "°"}` shows nothing until there is a temperature. Fall back with `or`:
@@ -170,7 +271,7 @@ plays if it reads where playback is, and when the battery or the music changes.
 ## Checking and looking
 
 - `component_check component.alc` (or the folder's `.alcomponent`) reads it as the importer does,
-  decodes every asset, and says what it reads.
+  decodes every asset (saying how an animated GIF plays), and says what it reads.
 - `skin_preview picture.png out.png --skin component.alc [--startup] [--data sample]
   [--time 21:05:30] [setting=value ...]` draws it over a picture, as on a lock screen or, with
   `--startup`, on the start-up screen.

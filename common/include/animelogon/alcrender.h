@@ -73,8 +73,15 @@ class Images {
 public:
     virtual ~Images() = default;
     // The image, premultiplied BGRA rows top to bottom, its longer side at most kMaxImageSide;
-    // false when there is none.
+    // false when there is none. An animated image's first frame.
     virtual bool Load(const std::wstring &asset, int *width, int *height, std::vector<uint8_t> *bgra) const = 0;
+    // An animated image: how long each of its frames shows, in milliseconds, two or more; empty
+    // for a still one.
+    virtual std::vector<int> Delays(const std::wstring &) const { return {}; }
+    // Its frame `index`, from 0 (Load's), as Load gives the first.
+    virtual bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const {
+        return index == 0 && Load(asset, width, height, bgra);
+    }
 };
 // The canonical bitmaps in an imported component's folder (ImageFile), administrators-only files.
 std::shared_ptr<const Images> FolderImages(const std::wstring &componentDir);
@@ -97,6 +104,9 @@ private:
     std::shared_ptr<const Images> images_;
     expr::Value settings_;  // a table, by setting id
     Reads reads_;
+    // Each element of the markup by its place in it, from 1, for the keys that know an element
+    // again from one evaluation to the next (skin::Live::key).
+    std::map<const Node *, int> ids_;
 };
 
 }  // namespace animelogon::alc
