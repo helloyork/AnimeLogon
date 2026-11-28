@@ -71,6 +71,14 @@ public:
         return WriteBytes(file, bytes.data(), bytes.size());
     }
     DWORD RemoveTree(const std::wstring &dir) const override { return animelogon::secure::RemoveTree(dir); }
+    // settings.ini beside the stores, as the tests and the developer tools lay them out.
+    bool ReadSettings(animelogon::Settings *out) const override {
+        const std::string text = ReadText(root_ + L"\\settings.ini", animelogon::kMaxSettingsBytes);
+        std::vector<std::wstring> problems;
+        *out = animelogon::ParseSettings(animelogon::FromUtf8(text), &problems);
+        return text.empty() || problems.empty() ||
+               (problems.size() == 1 && problems.front().find(L"no valid theme") != std::wstring::npos);
+    }
 
     // Makes every write of a file whose name ends so fail, to see a command undo itself.
     void FailWritesOf(const wchar_t *suffix) { failOn_ = suffix; }

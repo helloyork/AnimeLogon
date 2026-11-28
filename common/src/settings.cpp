@@ -17,6 +17,21 @@
 #include "animelogon/wallpaper.h"
 
 namespace animelogon {
+
+static bool ParseBoundedFloat(std::wstring_view text, float low, float high, float *out);
+
+bool IsGreetingSoundRef(std::wstring_view ref) {
+    if (ref.size() == 64) {
+        for (wchar_t c : ref)
+            if (!((c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f'))) return false;
+        return true;
+    }
+    // A scene asset id: letters, digits and '-', at most 32, neither end a '-'.
+    if (ref.empty() || ref.size() > 32 || ref.front() == L'-' || ref.back() == L'-') return false;
+    for (wchar_t c : ref)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-')) return false;
+    return true;
+}
 namespace {
 
 constexpr int kReadAttempts = 5;
@@ -99,6 +114,34 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         float blur = 0.0f;
         if (!ParseBlur(value, &blur)) return false;
         s->themeOverrides[themeId].blur = blur;
+        return true;
+    }
+    if (what == L"greeting") {
+        bool on = false;
+        if (!ParseBool(value, &on)) return false;
+        s->themeOverrides[themeId].greeting = on;
+        return true;
+    }
+    if (what == L"greeting-volume") {
+        float volume = 1.0f;
+        if (!ParseBoundedFloat(value, 0.0f, 1.0f, &volume)) return false;
+        s->themeOverrides[themeId].greetingVolume = volume;
+        return true;
+    }
+    if (what == L"greeting-sounds") {
+        // Each sound once, at most kGreetingSoundsMax; empty is none, which keeps the greeting silent.
+        std::vector<std::wstring> sounds;
+        for (size_t at = 0; at < value.size();) {
+            size_t comma = value.find(L',', at);
+            if (comma == std::wstring_view::npos) comma = value.size();
+            const std::wstring_view ref = value.substr(at, comma - at);
+            if (!IsGreetingSoundRef(ref) || std::find(sounds.begin(), sounds.end(), ref) != sounds.end() ||
+                sounds.size() == kGreetingSoundsMax)
+                return false;
+            sounds.emplace_back(ref);
+            at = comma + 1;
+        }
+        s->themeOverrides[themeId].greetingSounds = std::move(sounds);
         return true;
     }
     const size_t inner = what.find(L'.');
@@ -433,6 +476,13 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         if (o.wakeSeconds) *out += prefix + L"wake-duration = " + Format(L"%g", *o.wakeSeconds) + L"\r\n";
         if (o.brightness) *out += prefix + L"brightness = " + Format(L"%g", *o.brightness) + L"\r\n";
         if (o.blur) *out += prefix + L"blur = " + Format(L"%g", *o.blur) + L"\r\n";
+        if (o.greeting) *out += prefix + L"greeting = " + (*o.greeting ? L"true" : L"false") + L"\r\n";
+        if (o.greetingVolume) *out += prefix + L"greeting-volume = " + Format(L"%g", *o.greetingVolume) + L"\r\n";
+        if (o.greetingSounds) {
+            std::wstring list;
+            for (const std::wstring &ref : *o.greetingSounds) list += (list.empty() ? L"" : L",") + ref;
+            *out += prefix + L"greeting-sounds = " + list + L"\r\n";
+        }
         for (const auto &[key, value] : o.wallpaperValues)
             *out += prefix + L"wallpaper." + key + L" = " + value + L"\r\n";
         for (const auto &[instance, io] : o.instances) {
@@ -501,10 +551,10 @@ std::wstring SerializeSettings(const Settings &s) {
     return out;
 }
 
-float GreetingGain(const AudioSettings &a, double sceneVolume) {
+float GreetingGain(const AudioSettings &a, double themeVolume) {
     if (!a.enabled || !a.greeting.enabled) return 0.0f;
-    const double scene = sceneVolume > 0 ? (sceneVolume < 1 ? sceneVolume : 1.0) : 0.0;
-    return (float)(a.volume / 100.0 * (a.greeting.volume / 100.0) * scene);
+    const double theme = themeVolume > 0 ? (themeVolume < 1 ? themeVolume : 1.0) : 0.0;
+    return (float)(a.volume / 100.0 * (a.greeting.volume / 100.0) * theme);
 }
 
 Settings LoadSettings(bool requireTrusted, std::wstring *why) {

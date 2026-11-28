@@ -246,7 +246,7 @@ export function SettingsPage() {
         </Group>
 
         <Group title={t('settings.sound')}>
-          <Row title={t('settings.sound.play')}>
+          <Row title={t('settings.sound.play')} anchor="sound">
             {() => <Switch label={t('settings.sound.play')} checked={set.audio.enabled} onChange={v => global('audio.enabled', v)} />}
           </Row>
           {set.audio.enabled && (
@@ -258,7 +258,7 @@ export function SettingsPage() {
                 )}
               </Row>
               <Row sub title={t('settings.sound.volume')}>{id => <Volume labelledBy={id} value={set.audio.volume} onDone={v => global('audio.volume', v)} />}</Row>
-              <Row sub title={t('settings.sound.video')} description={t('settings.sound.video.detail')}>
+              <Row sub title={t('settings.sound.video')} description={t('settings.sound.video.detail')} anchor="video-sound">
                 {() => <Switch label={t('settings.sound.video')} checked={set.audio.video} onChange={v => global('audio.video', v)} />}
               </Row>
               {set.audio.video && (
@@ -269,12 +269,10 @@ export function SettingsPage() {
                   </Row>
                 </>
               )}
-              {s.env.scenes && (
-                <Row sub title={t('settings.sound.greeting')} description={t('settings.sound.greeting.detail')}>
-                  {() => <Switch label={t('settings.sound.greeting')} checked={set.audio.greeting} onChange={v => global('audio.greeting', v)} />}
-                </Row>
-              )}
-              {s.env.scenes && set.audio.greeting && (
+              <Row sub title={t('settings.sound.greeting')} description={t('settings.sound.greeting.detail')} anchor="greeting-sound">
+                {() => <Switch label={t('settings.sound.greeting')} checked={set.audio.greeting} onChange={v => global('audio.greeting', v)} />}
+              </Row>
+              {set.audio.greeting && (
                 <Row sub title={t('settings.sound.greeting_volume')}>{id => <Volume labelledBy={id} value={set.audio.greetingVolume} onDone={v => global('audio.greetingVolume', v)} />}</Row>
               )}
             </>

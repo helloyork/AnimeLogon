@@ -3,7 +3,6 @@
 #include <windows.h>
 #include <endpointvolume.h>
 #include <mmdeviceapi.h>
-#include <shellapi.h>
 #include <wrl/client.h>
 #include <wtsapi32.h>
 #include <xaudio2.h>
@@ -12,13 +11,13 @@
 #include <string>
 #include <vector>
 
-#include "animelogon/data.h"
+#include "animelogon/draw.h"
+#include "animelogon/greeting.h"
 #include "animelogon/log.h"
+#include "animelogon/monitors.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
-#include "animelogon/scenegraph.h"
-#include "animelogon/scenehost.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/shown.h"
@@ -31,13 +30,11 @@ using Microsoft::WRL::ComPtr;
 namespace app {
 namespace {
 
-namespace sg = animelogon::scenegraph;
-
 constexpr DWORD kLookMs = 250;
 // After a sign-in, how long the greeting waits for the taskbar, which comes up with the desktop.
 constexpr ULONGLONG kShellWaitMs = 20000;
-// Another program counts as making sound when the device's meter peaks above -60 dBFS.
-constexpr float kAudiblePeak = 0.001f;
+// The longest sound a greeting plays to its end: the library keeps longer files (files.h) for other uses.
+constexpr size_t kMaxPlayBytes = 44 + (size_t)(10 * 60) * 48000 * 4;
 
 // The session's state: whether it is locked and when it was signed in to (UTC FILETIME ticks). False
 // when Windows will not say. (Windows 7 reported the lock the other way round; AnimeLogon needs 10.)
@@ -65,80 +62,35 @@ bool Locked() {
     return SessionState(&locked, &at) && locked;
 }
 
-// When the logon screen greeted last, kept beside agent.log so that an agent started again does not
-// greet twice for one screen.
-std::wstring GreetedPath() { return animelogon::paths::UserDataDir() + L"\\greeted"; }
+// What the agent remembers of earlier greetings (arrival.h Memory), beside agent.log.
+std::wstring MemoryPath() { return animelogon::paths::UserDataDir() + L"\\greeting.txt"; }
 
-uint64_t ReadGreeted() {
+arrival::Memory ReadMemory() {
     std::vector<uint8_t> bytes;
-    if (!animelogon::secure::ReadFileBytes(GreetedPath(), &bytes, 64)) return 0;
-    uint64_t v = 0;
-    for (uint8_t c : bytes) {
-        if (c < '0' || c > '9') break;
-        v = v * 10 + (c - '0');
-    }
-    return v;
+    if (!animelogon::secure::ReadFileBytes(MemoryPath(), &bytes, 256 * 1024)) return {};
+    return arrival::Memory::Parse(animelogon::FromUtf8(std::string_view((const char *)bytes.data(), bytes.size())));
 }
 
-void WriteGreeted(uint64_t at) {
-    const std::string text = std::to_string(at);
-    HANDLE f = CreateFileW(GreetedPath().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+void WriteMemory(const arrival::Memory &m) {
+    const std::string text = animelogon::ToUtf8(m.Serialize());
+    HANDLE f = CreateFileW(MemoryPath().c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
     DWORD wrote = 0;
     WriteFile(f, text.data(), (DWORD)text.size(), &wrote, nullptr);
     CloseHandle(f);
 }
 
-// Sleeps up to `ms`, in short steps; false as soon as the agent stops or the session locks again.
-bool Wait(ULONGLONG ms, const std::atomic<bool> &stop) {
-    const ULONGLONG until = GetTickCount64() + ms;
-    while (GetTickCount64() < until) {
-        if (stop || Locked()) return false;
-        Sleep((DWORD)std::min<ULONGLONG>(100, until - GetTickCount64()));
-    }
-    return !stop;
+// The theme the logon screen shows now, on the primary display.
+std::wstring ThemeOnScreen() {
+    const animelogon::Settings settings = animelogon::rotation::LoadShown();
+    std::wstring primary;
+    for (const animelogon::MonitorInfo &m : animelogon::EnumerateMonitors())
+        if (m.primary) primary = m.key;
+    return animelogon::ResolveTheme(settings, primary).themeId;
 }
 
-struct Chosen {
-    std::wstring wav;     // the sound's file in the library
-    std::wstring sound;   // its asset id, for the log
-    double sceneVolume = 1, delay = 0;
-};
-
-// The greeting the theme's scene plays now, with the theme's values for the scene's settings and the
-// clock, date and battery as they are. False, saying why, when there is none to play.
-bool FindGreeting(const animelogon::Settings &loaded, const std::wstring &theme, Chosen *out, std::wstring *why) {
-    animelogon::Settings settings = loaded;
-    settings.theme = theme;
-    settings.monitorMode = animelogon::MonitorMode::Duplicate;
-    const animelogon::ResolvedTheme r = animelogon::ResolveTheme(settings, L"");
-    if (r.themeId != theme) return *why = L"theme " + theme + L" is no longer installed", false;
-    if (!r.wallpaper || r.wallpaper->kind != animelogon::WallpaperKind::Scene || r.wallpaper->sceneLegacy)
-        return *why = L"theme " + theme + L"'s wallpaper is not a scene", false;
-    std::vector<uint8_t> xml;
-    sg::Document d;
-    std::wstring reason;
-    if (!animelogon::secure::IsTrusted(r.wallpaper->scenePath, &reason) ||
-        !animelogon::secure::ReadFileBytes(r.wallpaper->scenePath, &xml, sg::kMaxTextBytes) ||
-        !sg::Parse(std::string_view((const char *)xml.data(), xml.size()), sg::Mode::Stored, &d, &reason))
-        return *why = L"theme " + theme + L"'s scene could not be read: " + reason, false;
-    if (d.greetings.empty()) return *why = L"theme " + theme + L"'s scene has no greeting", false;
-    sg::Inputs in;
-    animelogon::data::Snapshot now;
-    now.battery = animelogon::data::ReadBattery();
-    animelogon::scene::SetData(&in, now, animelogon::rotation::Now());
-    sg::ChosenGreeting c;
-    if (!sg::PickGreeting(d, r.wallpaperValues, in, &c))
-        return *why = L"none of theme " + theme + L"'s greetings holds now", false;
-    const sg::Asset *a = d.FindAsset(c.sound);
-    std::wstring wav = r.wallpaper->scenePath.substr(0, r.wallpaper->scenePath.find_last_of(L'\\') + 1) + sg::SoundName(*a);
-    std::replace(wav.begin(), wav.end(), L'/', L'\\');
-    out->wav = wav;
-    out->sound = c.sound;
-    out->sceneVolume = c.volume;
-    out->delay = c.delay;
-    return true;
-}
+// When the machine started, in UTC FILETIME ticks.
+uint64_t StartedAt() { return animelogon::rotation::Now() - GetTickCount64() * 10000ull; }
 
 // The output the settings name when it is there, else the person's default; its id in `id`, empty
 // for the default.
@@ -158,8 +110,9 @@ ComPtr<IMMDevice> Output(const std::wstring &chosen, std::wstring *id) {
     return device;
 }
 
-// Why the greeting is not to play on `device` now, or nothing.
-std::wstring Holds(IMMDevice *device) {
+// Why nothing would be heard on `device` now, or nothing: Windows has it muted or at zero. Another
+// program's sound is no reason: the greeting plays over it.
+std::wstring Silent(IMMDevice *device) {
     ComPtr<IAudioEndpointVolume> volume;
     if (SUCCEEDED(device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr, &volume))) {
         BOOL muted = FALSE;
@@ -167,18 +120,6 @@ std::wstring Holds(IMMDevice *device) {
         if (SUCCEEDED(volume->GetMute(&muted)) && muted) return L"Windows has the output muted";
         if (SUCCEEDED(volume->GetMasterVolumeLevelScalar(&level)) && level <= 0.0f) return L"Windows has the output at zero";
     }
-    QUERY_USER_NOTIFICATION_STATE state{};
-    if (SUCCEEDED(SHQueryUserNotificationState(&state)) &&
-        (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE))
-        return L"a full-screen program or a presentation is up";
-    // Nothing of AnimeLogon's plays on it yet, so whatever the meter hears is another program's.
-    ComPtr<IAudioMeterInformation> meter;
-    if (SUCCEEDED(device->Activate(__uuidof(IAudioMeterInformation), CLSCTX_ALL, nullptr, &meter)))
-        for (int i = 0; i < 6; ++i) {
-            float peak = 0.0f;
-            if (SUCCEEDED(meter->GetPeakValue(&peak)) && peak > kAudiblePeak) return L"another program is making sound";
-            Sleep(50);
-        }
     return {};
 }
 
@@ -188,9 +129,9 @@ bool Play(const std::wstring &wav, float gain, const std::wstring &deviceId, con
     std::vector<uint8_t> bytes;
     std::wstring reason;
     if (!animelogon::secure::IsTrusted(wav, &reason)) return *why = wav + L" " + reason, false;
-    if (!animelogon::secure::ReadFileBytes(wav, &bytes, sg::kMaxStoredSoundBytes) ||
+    if (!animelogon::secure::ReadFileBytes(wav, &bytes, kMaxPlayBytes) ||
         !animelogon::IsCanonicalWav(bytes.data(), bytes.size(), bytes.size()))
-        return *why = wav + L" is not a sound the library keeps", false;
+        return *why = wav + L" is not a sound the library keeps, or is too long to greet with", false;
     HMODULE dll = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) return *why = L"XAudio2 is not available", false;
     using CreateFn = HRESULT(WINAPI *)(IXAudio2 **, UINT32, XAUDIO2_PROCESSOR);
@@ -242,47 +183,52 @@ bool Play(const std::wstring &wav, float gain, const std::wstring &deviceId, con
     return played;
 }
 
-// The person has just reached their desktop: plays the greeting of the logon screen they came from,
-// once, if everything says so.
-void Arrived(arrival::Reached how, DWORD session, const std::atomic<bool> &stop) {
+// The person has just reached their desktop: plays one of the greeting's sounds of the theme they came
+// from, drawn so that it is never the one played last time for that theme.
+void Arrived(arrival::Reached how, DWORD session, uint64_t lockedAt, uint64_t signedInAt, const std::atomic<bool> &stop) {
     const wchar_t *came = how == arrival::Reached::Unlocked ? L"unlocking" : L"signing in";
+    arrival::Memory memory = ReadMemory();
+    if (how == arrival::Reached::SignedIn) {
+        // The agent started again soon after the same sign-in: it was greeted already.
+        if (memory.signedIn == signedInAt) return;
+        memory.signedIn = signedInAt;
+        WriteMemory(memory);
+    }
+    // The theme of the logon screen the person came from: shown.ini's when it is that screen, else the
+    // one on the logon screen now.
     animelogon::shown::Shown shown;
-    std::wstring why;
-    if (!animelogon::shown::Load(&shown, &why)) {
-        ALOG(L"greeting: the desktop is up after %s; no logon screen to greet for (%s)", came, why.c_str());
-        return;
-    }
-    const uint64_t greeted = ReadGreeted();
-    if (!arrival::Due(shown.session, shown.at, session, greeted, animelogon::rotation::Now())) {
-        ALOG(L"greeting: the desktop is up after %s; the logon screen last shown (session %lu) has nothing new to greet for",
-             came, shown.session);
-        return;
-    }
-    // One logon screen greets once, whatever happens next.
-    WriteGreeted(shown.at);
+    const bool noted = animelogon::shown::Load(&shown) &&
+                       arrival::CameFrom(how, shown.session, shown.at, session, lockedAt, signedInAt, StartedAt());
+    const std::wstring theme = noted ? shown.theme : ThemeOnScreen();
     const animelogon::Settings settings = animelogon::LoadSettings(false);
     if (animelogon::GreetingGain(settings.audio, 1.0) <= 0.0f) {
-        ALOG(L"greeting: the desktop is up after %s; the settings leave the greeting silent", came);
+        ALOG(L"greeting: the desktop is up after %s; sound or greetings are switched off in the settings", came);
         return;
     }
-    Chosen chosen;
-    if (!FindGreeting(settings, shown.theme, &chosen, &why)) {
-        ALOG(L"greeting: the desktop is up after %s; %s", came, why.c_str());
+    const animelogon::greeting::Greeting g = animelogon::greeting::ForTheme(settings, theme);
+    if (!g.Plays()) {
+        ALOG(L"greeting: the desktop is up after %s; theme %s's greeting is %s", came, theme.c_str(),
+             g.on ? L"on but has no sound" : L"off");
         return;
     }
-    const float gain = animelogon::GreetingGain(settings.audio, chosen.sceneVolume);
+    const float gain = animelogon::GreetingGain(settings.audio, g.volume);
     if (gain <= 0.0f) {
-        ALOG(L"greeting: theme %s's greeting %s is at volume 0", shown.theme.c_str(), chosen.sound.c_str());
+        ALOG(L"greeting: theme %s's greeting is at volume 0", theme.c_str());
         return;
     }
+    // One of its sounds, at random and never the one played the time before (draw.h).
+    std::vector<std::wstring> refs;
+    for (const auto &s : g.sounds) refs.push_back(s.ref);
+    arrival::Memory::Draws &draws = memory.themes[theme];
+    animelogon::draw::Source source = animelogon::draw::Source::Fresh();
+    const std::wstring ref = animelogon::draw::FromBag(refs, &draws.bag, draws.last, source);
+    draws.last = ref;
+    WriteMemory(memory);
+    const auto sound = std::find_if(g.sounds.begin(), g.sounds.end(), [&](const auto &s) { return s.ref == ref; });
     // After a sign-in the desktop comes up some seconds later than the session: the taskbar says when.
     if (how == arrival::Reached::SignedIn) {
         const ULONGLONG until = GetTickCount64() + kShellWaitMs;
         while (!FindWindowW(L"Shell_TrayWnd", nullptr) && GetTickCount64() < until && !stop) Sleep(200);
-    }
-    if (!Wait((ULONGLONG)(chosen.delay * 1000), stop)) {
-        ALOG(L"greeting: the session locked again before the greeting");
-        return;
     }
     std::wstring deviceId;
     const ComPtr<IMMDevice> device = Output(settings.audio.device, &deviceId);
@@ -290,15 +236,17 @@ void Arrived(arrival::Reached how, DWORD session, const std::atomic<bool> &stop)
         ALOG(L"greeting: there is no output device");
         return;
     }
-    const std::wstring held = Holds(device.Get());
-    if (!held.empty()) {
-        ALOG(L"greeting: theme %s's greeting %s is not played: %s", shown.theme.c_str(), chosen.sound.c_str(), held.c_str());
+    const std::wstring silent = Silent(device.Get());
+    if (!silent.empty()) {
+        ALOG(L"greeting: theme %s's greeting is not played: %s", theme.c_str(), silent.c_str());
         return;
     }
-    ALOG(L"greeting: plays theme %s's %s at %.3f (AnimeLogon %d%% x greeting %d%% x the scene's %.2f)%s", shown.theme.c_str(),
-         chosen.sound.c_str(), gain, settings.audio.volume, settings.audio.greeting.volume, chosen.sceneVolume,
+    ALOG(L"greeting: after %s, plays theme %s's %s (%s, %zu to draw from) at %.3f (AnimeLogon %d%% x greetings %d%% x the theme's %.2f)%s",
+         came, theme.c_str(), sound->label.c_str(), noted ? L"the logon screen's theme" : L"the theme on the logon screen now",
+         refs.size(), gain, settings.audio.volume, settings.audio.greeting.volume, g.volume,
          deviceId.empty() ? L"" : L" on the output chosen in the settings");
-    if (!Play(chosen.wav, gain, deviceId, stop, &why)) ALOG(L"greeting: stopped: %s", why.c_str());
+    std::wstring why;
+    if (!Play(sound->path, gain, deviceId, stop, &why)) ALOG(L"greeting: stopped: %s", why.c_str());
 }
 
 }  // namespace
@@ -324,7 +272,7 @@ void Greeter::Run() {
         uint64_t signedInAt = 0;
         if (SessionState(&locked, &signedInAt)) {
             const arrival::Reached reached = rule.Look(locked, animelogon::rotation::Now(), signedInAt);
-            if (reached != arrival::Reached::No) Arrived(reached, session, stop_);
+            if (reached != arrival::Reached::No) Arrived(reached, session, rule.lockedAt(), signedInAt, stop_);
         } else if (!said) {
             ALOG(L"greeting: Windows does not say whether this session is locked -- no greetings");
             said = true;

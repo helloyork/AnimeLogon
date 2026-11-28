@@ -1158,6 +1158,22 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, nullptr, &wall)) body = Png(p);
         }
         type = L"image/png";
+    } else if (path.rfind(L"greeting/", 0) == 0 && EndsWith(path, L".wav")) {
+        // One of a theme's greeting sounds, for the page to play: greeting/<theme>/<ref>.wav, only
+        // those the theme's greeting plays or its scene offers, read from the library.
+        const size_t slash = path.find(L'/', 9);
+        const std::wstring id = slash == std::wstring::npos ? L"" : path.substr(9, slash - 9);
+        const std::wstring ref = slash == std::wstring::npos ? L"" : path.substr(slash + 1, path.size() - slash - 5);
+        if (library_.Entry(id) && IsGreetingSoundRef(ref)) {
+            const greeting::Greeting g = library_.Greeting(id);
+            std::wstring wav;
+            for (const auto *list : {&g.sounds, &g.offered})
+                for (const greeting::Sound &s : *list)
+                    if (s.ref == ref) wav = s.path;
+            std::wstring why;
+            if (!wav.empty() && secure::IsTrusted(wav, &why)) secure::ReadFileBytes(wav, &body, 64ull * 1024 * 1024);
+        }
+        type = L"audio/wav";
     } else if (path.rfind(L"wallpaper/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring ref = path.substr(10, path.size() - 14);
         if (IsWallpaperRef(ref) && pictures_.Wallpaper(ref, Scaling::Fill, 256, 144, &p)) body = Bmp(p);
@@ -1402,6 +1418,20 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetBrightness((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"blur") {
         Edited(library_.SetBlur((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"greeting") {
+        Edited(library_.SetGreeting(m[L"on"].Bool()), false, seq);
+    } else if (op == L"greetingVolume") {
+        Edited(library_.SetGreetingVolume((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"greetingSounds") {
+        std::vector<std::wstring> refs;
+        for (const json::Value &r : m[L"sounds"].Items()) refs.push_back(r.Str());
+        Edited(library_.SetGreetingSounds(refs), false, seq);
+    } else if (op == L"greetingAdd") {
+        Edited(library_.AddGreetingSound(m[L"ref"].Str()), false, seq);
+    } else if (op == L"greetingReset") {
+        Edited(library_.ResetGreeting(), false, seq);
+    } else if (op == L"greetingImport") {
+        ImportGreetingSound();
     } else if (op == L"reset") {
         Edited(library_.Reset(), false, seq);
     } else if (op == L"undo") {
@@ -1852,6 +1882,42 @@ void Host::ImportComponent(bool add) {
     } else {
         Problem(i18n::Tr("msg.import_write.component"));
     }
+    SendState();
+}
+
+void Host::ImportGreetingSound() {
+    if (RefuseWhileBusy() || library_.open().empty()) return;
+    const std::wstring path =
+        PickFile(hwnd_,
+                 Filters({{i18n::Tr("filter.sounds"), L"*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma;*.ogg;*.opus"}, {i18n::Tr("filter.all"), L"*.*"}})
+                     .c_str(),
+                 nullptr, false, L"");
+    if (path.empty()) return;
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) {
+        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+        return;
+    }
+    std::wstring id;
+    double seconds = 0;
+    const staging::Result r = staging::Sound(path, dir, scenegraph::kMaxSoundSeconds, &id, &seconds);
+    if (!r.ok) {
+        secure::RemoveTree(dir);
+        Problem(r.error);
+        return;
+    }
+    // Kept by its content: a file the library has already needs no prompt.
+    files::File known;
+    const int code = library_.stores().LoadFile(id, &known) ? commit::kOk
+                                                           : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" audio");
+    secure::RemoveTree(dir);
+    if (code == commit::kOk) {
+        Toast(i18n::Tr("msg.greeting_added", {{L"name", r.name}}));
+        Edited(library_.AddGreetingSound(id), false, 0);
+        return;
+    }
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+    else Problem(i18n::Tr("msg.import_write.sound"));
     SendState();
 }
 

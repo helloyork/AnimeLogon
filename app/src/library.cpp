@@ -65,8 +65,8 @@ double Tenths(float blur) { return std::round(blur * 10.0) / 10.0; }
 
 bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values.empty(); }
 bool Empty(const ThemeOverrides &o) {
-    return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur &&
-           o.wallpaperValues.empty() && o.instances.empty();
+    return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.greeting &&
+           !o.greetingVolume && !o.greetingSounds && o.wallpaperValues.empty() && o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
@@ -260,7 +260,8 @@ theme::Theme Library::Edited(const std::wstring &id) const { return theme::Edite
 int Library::Modifications(const std::wstring &id) const {
     const ThemeOverrides &o = set_.OverridesFor(id);
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
-            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (int)o.wallpaperValues.size();
+            (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.greeting ? 1 : 0) + (o.greetingVolume ? 1 : 0) +
+            (o.greetingSounds ? 1 : 0) + (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }
@@ -719,6 +720,89 @@ bool Library::SetBlur(float blur, int gesture) {
     return true;
 }
 
+animelogon::greeting::Greeting Library::Greeting(const std::wstring &id) const {
+    WallpaperInfo info;
+    std::vector<uint8_t> bytes;
+    scenegraph::Document scene;
+    const bool hasScene = stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr) &&
+                          info.kind == WallpaperKind::Scene && !info.sceneLegacy &&
+                          secure::ReadFileBytes(info.scenePath, &bytes, scenegraph::kMaxTextBytes) &&
+                          scenegraph::Parse(std::string_view((const char *)bytes.data(), bytes.size()), scenegraph::Mode::Stored,
+                                            &scene, nullptr);
+    const std::wstring dir = hasScene ? info.scenePath.substr(0, info.scenePath.find_last_of(L'\\')) : L"";
+    const auto it = set_.themeOverrides.find(id);
+    greeting::Greeting g = greeting::Resolve(hasScene ? &scene : nullptr, dir, it == set_.themeOverrides.end() ? nullptr : &it->second,
+                                             [this](const std::wstring &file, files::File *out) { return stores_.LoadFile(file, out); });
+    for (greeting::Sound &s : g.offered) s.seconds = greeting::SecondsOf(s.path);
+    for (greeting::Sound &s : g.sounds)
+        if (s.scene) s.seconds = greeting::SecondsOf(s.path);
+    return g;
+}
+
+bool Library::SetGreeting(bool on) {
+    if (open_.empty()) return false;
+    const greeting::Greeting g = Greeting(open_);
+    Step(0);
+    if (on == g.ownOn) Overrides().greeting.reset();
+    else Overrides().greeting = on;
+    Tidy();
+    return true;
+}
+
+bool Library::SetGreetingVolume(float volume, int gesture) {
+    if (open_.empty() || !(volume >= 0.0f && volume <= 1.0f)) return false;
+    const greeting::Greeting g = Greeting(open_);
+    Step(gesture);
+    volume = std::round(volume * 100.0f) / 100.0f;
+    if (std::fabs(volume - g.ownVolume) < 0.001f) Overrides().greetingVolume.reset();
+    else Overrides().greetingVolume = volume;
+    Tidy();
+    return true;
+}
+
+bool Library::SetGreetingSounds(const std::vector<std::wstring> &refs) {
+    if (open_.empty() || refs.size() > kGreetingSoundsMax) return false;
+    for (size_t i = 0; i < refs.size(); ++i)
+        if (!IsGreetingSoundRef(refs[i]) || std::find(refs.begin(), refs.begin() + i, refs[i]) != refs.begin() + i) return false;
+    const greeting::Greeting g = Greeting(open_);
+    Step(0);
+    if (refs == g.ownSounds) Overrides().greetingSounds.reset();
+    else Overrides().greetingSounds = refs;
+    Tidy();
+    return true;
+}
+
+bool Library::AddGreetingSound(const std::wstring &ref) {
+    if (open_.empty() || !IsGreetingSoundRef(ref)) return false;
+    const greeting::Greeting g = Greeting(open_);
+    std::vector<std::wstring> refs;
+    for (const greeting::Sound &s : g.sounds) refs.push_back(s.ref);
+    if (std::find(refs.begin(), refs.end(), ref) != refs.end()) return true;
+    if (refs.size() >= kGreetingSoundsMax) return false;
+    refs.push_back(ref);
+    Step(0);
+    if (refs == g.ownSounds) Overrides().greetingSounds.reset();
+    else Overrides().greetingSounds = refs;
+    if (!g.on && g.sounds.empty()) {
+        if (g.ownOn) Overrides().greeting.reset();
+        else Overrides().greeting = true;
+    }
+    Tidy();
+    return true;
+}
+
+bool Library::ResetGreeting() {
+    if (open_.empty()) return false;
+    const ThemeOverrides &o = set_.OverridesFor(open_);
+    if (!o.greeting && !o.greetingVolume && !o.greetingSounds) return false;
+    Step(0);
+    Overrides().greeting.reset();
+    Overrides().greetingVolume.reset();
+    Overrides().greetingSounds.reset();
+    Tidy();
+    return true;
+}
+
 bool Library::Reset() {
     if (open_.empty() || !set_.themeOverrides.count(open_)) return false;
     Step(0);
@@ -1070,6 +1154,25 @@ void Library::WriteOpen(json::Writer &w) const {
         w.EndArray().EndObject();
     }
     w.EndObject();
+    // The greeting played at the desktop: what it is now, what the scene suggests, and the scene's
+    // sounds it does not play yet, which the page offers to add.
+    {
+        const greeting::Greeting g = Greeting(open_);
+        auto sound = [&](const greeting::Sound &s) {
+            w.BeginObject().Member(L"ref", s.ref).Member(L"label", s.label).Member(L"seconds", std::round(s.seconds * 10.0) / 10.0);
+            w.Member(L"scene", s.scene).EndObject();
+        };
+        w.Key(L"greeting").BeginObject();
+        w.Member(L"on", g.on).Member(L"onModified", o.greeting.has_value());
+        w.Member(L"volume", Percents(g.volume)).Member(L"ownVolume", Percents(g.ownVolume)).Member(L"volumeModified", o.greetingVolume.has_value());
+        w.Member(L"soundsModified", o.greetingSounds.has_value()).Member(L"suggested", !g.ownSounds.empty());
+        w.Key(L"sounds").BeginArray();
+        for (const greeting::Sound &s : g.sounds) sound(s);
+        w.EndArray().Key(L"offered").BeginArray();
+        for (const greeting::Sound &s : g.offered)
+            if (std::none_of(g.sounds.begin(), g.sounds.end(), [&](const greeting::Sound &x) { return x.ref == s.ref; })) sound(s);
+        w.EndArray().EndObject();
+    }
     w.Member(L"fit", ToString(edited.fit)).Member(L"fitModified", o.fit.has_value());
     // What the theme itself says, to put back.
     w.Member(L"ownWallpaper", own.wallpaper).Member(L"ownFit", ToString(own.fit));

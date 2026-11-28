@@ -9,6 +9,8 @@ import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, SceneControls, Workshop } from './types';
 
 export type Tab = 'mine' | 'discover' | 'settings';
+// What the settings page points out when asked to: the switch, or one of the sound settings.
+export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound';
 
 export interface Selection {
   inst: string | null;  // an instance id, or 'wallpaper' for a scene's layers
@@ -47,7 +49,8 @@ export interface State {
   workshop: Workshop | null;        // Wallpaper Engine's wallpapers, as last looked for
   // A setting to point out, because the icon in the system tray opened the app at it. A new object
   // each time it is asked for; the settings page clears it once it has.
-  reveal: { what: 'switch' } | null;
+  // Or a sound setting, because something on a theme's page would play sound that is switched off.
+  reveal: { what: Reveal } | null;
   // The setup wizard fills the window: from when the native side says setup is pending until the
   // person, AnimeLogon switched on, goes on to the library from its last page.
   setup: boolean;
@@ -195,6 +198,12 @@ export function leaveTheme() {
 // The pages of the app bar. A theme open under the library stays open while the settings are
 // shown, so coming back finds it as it was, selection and undo included. Choosing the library
 // again while on a theme's page goes back to the list, as Windows' settings do.
+// Goes to the settings and points out the sound setting that keeps something from being heard. The
+// theme open on its page stays open under the library's tab.
+export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
+  setState({ tab: 'settings', lock: null, hover: null, reveal: { what } });
+}
+
 export function setTab(tab: Tab) {
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'theme') return leaveTheme();
   setState({ tab, hover: null });

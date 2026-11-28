@@ -18,6 +18,8 @@
 //   --commit-component  component.xml
 //   --commit-theme      theme.xml in installed form; each ref names a built-in or an entry
 //                       already in the stores.
+//   --commit-file       sound.wav (canonical WAV, files.h) and file.ini (its name); the file is kept
+//                       as files\<sha256 of sound.wav>.wav, computed here, once however often it comes.
 //   --commit-package    theme.xml in package form (theme.h);
 //                       wallpaper\, staged as for --commit-wallpaper, exactly when theme.xml
 //                       names a wallpaper file, and of the kind its name says (wallpaper.mp4 a
@@ -31,8 +33,11 @@
 #include <windows.h>
 
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
+
+#include "animelogon/settings.h"
 
 namespace store {
 
@@ -53,6 +58,8 @@ public:
     // Copies the rest of `source`, from its current position, into a new `file`.
     virtual DWORD CopyInto(HANDLE source, const std::wstring &file) const = 0;
     virtual DWORD RemoveTree(const std::wstring &dir) const = 0;
+    // settings.ini as it is now, for what it still names; false when it could not be read cleanly.
+    virtual bool ReadSettings(animelogon::Settings *out) const;
 };
 const Target &Disk();
 
@@ -73,7 +80,19 @@ int RemoveWallpaper(const Target &t, const std::wstring &id);
 int CommitComponent(const Target &t, const std::wstring &id, const std::wstring &dir);
 int RemoveComponent(const Target &t, const std::wstring &id);
 int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir);
+// Also removes the library files no theme names any more (RemoveUnnamedFiles).
 int RemoveTheme(const Target &t, const std::wstring &id);
+// A staged sound file into the library's files\ (`kind` is "audio"). Its id is the SHA-256 of
+// sound.wav, which the settings app works out as well; `id` receives it.
+int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
+
+// The library files settings.ini names: every theme's greeting sounds that are files (files.h).
+std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);
+// Removes the library files that settings.ini (Target::ReadSettings) does not name, except `keep` and
+// files written in the last ten minutes -- a file just committed that the settings app has yet to
+// name. Does nothing when settings.ini could not be read without a problem: a line it could not
+// read might have named a file.
+void RemoveUnnamedFiles(const Target &t, const std::wstring &keep = {});
 
 // What --commit-package did.
 struct PackageResult {

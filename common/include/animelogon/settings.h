@@ -130,16 +130,22 @@ struct AudioSettings {
     std::wstring device;  // empty: follow the signed-in user's default device
     int volume = 80;      // 0..100
     AudioSource videoTrack;
-    // `greeting_audio`, `greeting_audio_volume`: a scene's greeting, played once the person reaches
-    // their desktop (scenegraph.h Greeting) by their own session's agent, not by the logon screen.
+    // `greeting_audio`, `greeting_audio_volume`: the themes' greetings, played once the person reaches
+    // their desktop (greeting.h) by their own session's agent, not by the logon screen.
     AudioSource greeting;
     // `video_audio_yield`: the video's sound track is silent while another program makes sound on
     // the same device, and comes back once it has been quiet for a while.
     bool videoYields = true;
 };
-// How loud a scene's greeting plays before Windows' own volumes, 0..1: AnimeLogon's volume x the
-// greeting's x the scene's own (0..1). 0 when the audio system or the greeting is switched off.
-float GreetingGain(const AudioSettings &audio, double sceneVolume);
+// How loud a theme's greeting plays before Windows' own volumes, 0..1: AnimeLogon's volume x the
+// greetings' x the theme's own greeting volume (0..1). 0 when the audio system or greetings are off.
+float GreetingGain(const AudioSettings &audio, double themeVolume);
+
+// The most sounds one theme's greeting holds.
+constexpr size_t kGreetingSoundsMax = 16;
+// A sound a greeting may name: a <sound> asset id of the theme's scene, or a sound file of the
+// library (64 lowercase hex digits, files.h).
+bool IsGreetingSoundRef(std::wstring_view ref);
 
 // What settings.ini changes about one component instance of a theme:
 // theme.<theme id>.<instance>.ref / .visible / .<setting id> / .<element>.<attribute>.
@@ -150,7 +156,7 @@ struct InstanceOverrides {
 };
 
 // What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .wake /
-// .wake-duration / .brightness / .blur / .<instance>.*.
+// .wake-duration / .brightness / .blur / .greeting / .greeting-volume / .greeting-sounds / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
     std::optional<Scaling> fit;
@@ -158,6 +164,10 @@ struct ThemeOverrides {
     std::optional<float> wakeSeconds;  // theme.<theme id>.wake-duration
     std::optional<float> brightness;   // theme.<theme id>.brightness
     std::optional<float> blur;         // theme.<theme id>.blur
+    // The theme's greeting (greeting.h), each in place of what its scene suggests:
+    std::optional<bool> greeting;                       // theme.<theme id>.greeting: on or off
+    std::optional<float> greetingVolume;                // theme.<theme id>.greeting-volume, 0..1
+    std::optional<std::vector<std::wstring>> greetingSounds;  // theme.<theme id>.greeting-sounds, comma-separated
     skin::Values wallpaperValues;  // scene settings and pN layer adjustments
     std::map<std::wstring, InstanceOverrides> instances;  // by instance id
 };

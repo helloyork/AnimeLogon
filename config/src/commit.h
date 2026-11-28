@@ -9,6 +9,7 @@
 //   --commit-theme <id> <dir>        install a staged theme (installed form) as themes\<id>
 //   --remove-theme <id>
 //   --commit-package <dir>           install a staged theme package under new ids
+//   --commit-file <dir> audio        keep a staged sound file in the library's files\ (files.h)
 //   --switch-on, --switch-off        turn the logon screen overlay on or off
 //
 // <dir> is an import directory (store::IsImportDir). One command line may hold several

@@ -7,6 +7,7 @@
 #include <winioctl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <string>
@@ -14,6 +15,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/image.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
@@ -964,7 +966,7 @@ TEST(CommitSceneTakesItsSounds) {
     const auto wallpaper = dir + L"\\wallpaper";
     CHECK(paths::CreateDirectories(wallpaper+L"\\sounds"));
     CHECK(WriteAll(wallpaper+L"\\scene.xml",std::string("<scene format=\"2\" name=\"hi\"><assets><sound id=\"hello\" file=\"sounds/hello.wav\"/>"
-                                                         "</assets><greeting sound=\"hello\" volume=\"0.5\"/><fill/></scene>")));
+                                                         "</assets><greeting sounds=\"hello\" volume=\"0.5\"/><fill/></scene>")));
     std::vector<uint8_t> samples(48000 * 4, 0);
     const std::vector<uint8_t> wav = CanonicalWav(samples.data(), samples.size());
     CHECK(WriteAll(wallpaper+L"\\sounds\\hello.wav",wav));
@@ -984,6 +986,60 @@ TEST(CommitSceneTakesItsSounds) {
     CHECK(WriteAll(wallpaper+L"\\sounds\\hello.wav",wav));
     CHECK(WriteAll(wallpaper+L"\\sounds\\extra.wav",wav));
     CHECK(store::CommitPackage(target,dir) == commit::kFailed);
+    secure::RemoveTree(root);
+}
+
+// A sound the user picks goes into the library's files\ under the SHA-256 of its bytes, once however
+// often it comes; files settings.ini no longer names are removed later, but not young ones, and not
+// at all when settings.ini has a line that could not be read.
+TEST(CommitFileKeepsASoundOnceAndTidiesUnnamedOnes) {
+    const auto root = ScratchDir(), dir = ImportDir(root);
+    scratch::PlainTarget target(root + L"\\store");
+    std::vector<uint8_t> samples(48000 * 4, 7);
+    const std::vector<uint8_t> wav = CanonicalWav(samples.data(), samples.size());
+    files::File f;
+    f.name = L"hello.mp3";
+    f.seconds = 99;  // worked out again from the sound
+    CHECK(WriteAll(dir + L"\\sound.wav", wav) && WriteAll(dir + L"\\file.ini", files::Serialize(f)));
+    std::wstring id;
+    CHECK(store::CommitFile(target, dir, L"audio", &id) == commit::kOk);
+    CHECK(id == Sha256Of(wav.data(), wav.size()) && files::IsFileId(id));
+    const std::wstring kept = store::In(target, files::SoundPath(id));
+    CHECK(ReadAll(kept) == wav);
+    files::File back;
+    CHECK(files::Parse(Text(ReadAll(store::In(target, files::InfoPath(id)))), &back) && back.name == L"hello.mp3" &&
+          std::abs(back.seconds - 1.0) < 1e-6);
+    // The same sound again is the same file.
+    CHECK(store::CommitFile(target, dir, L"audio", &id) == commit::kOk && id == Sha256Of(wav.data(), wav.size()));
+    // Only canonical WAV, only "audio", only exactly the two files.
+    CHECK(store::CommitFile(target, dir, L"font") == commit::kBadArgs);
+    CHECK(WriteAll(dir + L"\\extra.txt", std::string("x")));
+    CHECK(store::CommitFile(target, dir, L"audio") == commit::kFailed);
+    DeleteFileW((dir + L"\\extra.txt").c_str());
+    std::vector<uint8_t> odd = wav;
+    odd[22] = 1;  // mono
+    CHECK(WriteAll(dir + L"\\sound.wav", odd) && store::CommitFile(target, dir, L"audio") == commit::kFailed);
+    // An old file nothing names goes; one a theme's greeting names stays.
+    auto age = [&](const std::wstring &path) {
+        HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        FILETIME old{};
+        old.dwHighDateTime = 0x01D00000;  // years ago
+        SetFileTime(h, nullptr, nullptr, &old);
+        CloseHandle(h);
+    };
+    age(kept);
+    age(store::In(target, files::InfoPath(id)));
+    CHECK(WriteAll(root + L"\\store\\settings.ini", std::string("theme = default\r\ntheme.0123456789abcdef.greeting-sounds = ") +
+                                                        ToUtf8(id) + "\r\n"));
+    store::RemoveUnnamedFiles(target);
+    CHECK(Exists(kept));
+    // A line it cannot read: nothing is removed.
+    CHECK(WriteAll(root + L"\\store\\settings.ini", std::string("theme = default\r\ntheme.0123456789abcdef.greeting-sounds = ../x\r\n")));
+    store::RemoveUnnamedFiles(target);
+    CHECK(Exists(kept));
+    CHECK(WriteAll(root + L"\\store\\settings.ini", std::string("theme = default\r\n")));
+    store::RemoveUnnamedFiles(target);
+    CHECK(!Exists(kept) && !Exists(store::In(target, files::InfoPath(id))));
     secure::RemoveTree(root);
 }
 

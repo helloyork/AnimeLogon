@@ -24,7 +24,7 @@ constexpr size_t kMaxNodes = 64, kMaxNesting = 4, kMaxEffectsPerNode = 8, kMaxEf
 constexpr size_t kMaxEmitters = 8, kMaxParticles = 20000, kMaxImages = 32, kMaxFrames = 120;
 constexpr size_t kMaxVideos = 1, kMaxLotties = 4, kMaxShaders = 8, kMaxSettings = 32;
 constexpr size_t kMaxMotionsPerNode = 16, kMaxKeys = 64, kMaxTextBytes = 256 * 1024;
-constexpr size_t kMaxSounds = 4, kMaxGreetings = 8;
+constexpr size_t kMaxSounds = 16;
 // A sound is short: a greeting, a chime.
 constexpr double kMaxSoundSeconds = 30;
 
@@ -38,6 +38,7 @@ struct Asset {
     AssetKind kind = AssetKind::Image;
     std::vector<std::wstring> files;  // one file, or one per frame in order
     bool exact = false;               // kept uncompressed instead of BC7
+    std::wstring label;               // a sound's name in the settings app; empty for its id
     int line = 0;
 };
 
@@ -94,14 +95,14 @@ struct Setting {
     std::wstring when;     // shown in the settings only while this holds ("$id", "$id=value", "!$id")
 };
 
-// <greeting>: a sound played once the person reaches their desktop -- after signing in or unlocking
-// -- from a logon screen that showed the scene. Of several, the first whose `when` holds plays.
-// Nothing on the logon screen itself plays it.
+// <greeting sounds volume>: what the scene suggests for its theme's greeting, which AnimeLogon plays
+// once the person reaches their desktop after signing in or unlocking (animelogon/greeting.h). Only
+// defaults: the user turns the greeting on or off, sets its volume and chooses its sounds per theme,
+// whether or not the scene says anything.
 struct Greeting {
-    std::wstring sound;   // a <sound> asset's id, or $setting
-    std::wstring volume;  // 0..1, or $setting; empty for 1
-    std::wstring delay;   // seconds after the desktop is up, 0..10, or $setting; empty for 0
-    std::wstring when;    // on settings and on what a desktop knows: the clock, the date, the battery
+    bool declared = false;            // the scene has a <greeting>
+    std::vector<std::wstring> sounds; // <sound> asset ids, drawn at random, never one twice in a row
+    double volume = 1;                // 0..1
     int line = 0;
 };
 
@@ -114,7 +115,7 @@ struct Document {
     std::vector<Asset> assets;
     std::vector<Motion> camera;
     std::vector<Node> nodes;
-    std::vector<Greeting> greetings;
+    Greeting greeting;
     xml::Element xml;
     const Asset *FindAsset(std::wstring_view id) const;
     const Setting *FindSetting(std::wstring_view id) const;
@@ -230,16 +231,6 @@ double KeptShare(double most);
 // repeats as `repeat` says, and with gapMax > 0 rests at its start between runs for a pseudo-random
 // time from gapMin to gapMax (picked from `seed`), worked out directly for any t.
 double Local(double t, double length, Repeat repeat, double delay, double gapMin, double gapMax, uint32_t seed);
-
-// The greeting to play: the first whose `when` holds with these values and inputs (only the clock,
-// the date, the battery and the power source are read), its settings resolved. False when none holds.
-struct ChosenGreeting {
-    std::wstring sound;  // the <sound> asset's id
-    double volume = 1;   // 0..1
-    double delay = 0;    // seconds
-    int line = 0;        // of its <greeting>, for the log
-};
-bool PickGreeting(const Document &document, const Values &values, const Inputs &inputs, ChosenGreeting *out);
 
 // Whether any part of the scene changes with time or inputs; a scene that does not can be drawn once.
 bool Moves(const Document &document);

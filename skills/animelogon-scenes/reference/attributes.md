@@ -4,7 +4,7 @@
 
 # Scene attributes
 
-Every attribute of the nodes, particles, built-in effects and greetings of a scene, with the values AnimeLogon accepts. The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the value of one of the scene's settings.
+Every attribute of the nodes, particles and built-in effects of a scene, with the values AnimeLogon accepts. The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the value of one of the scene's settings.
 
 - **Default**: the value when the attribute is not written.
 - **Moves**: whether a motion (`<keys>`, `<wave>`, `<wander>`, `<drive>`) can move it. An effect's attribute is moved as `<effect id>.<attribute>`, so the effect needs an `id`.
@@ -79,14 +79,6 @@ Every attribute of the nodes, particles, built-in effects and greetings of a sce
 | `sway` | number, 0 to 1000 | `0` | yes | Side-to-side drift, in points, each particle at its own pace (2 to 5 seconds a swing); half as much up and down. |
 | `twinkle` | number, 0 to 1 | `0` | yes | How far each particle's brightness rises and falls, at its own pace. |
 | `stretch` | number, 0 to 1 | `0` | no | Draws each particle as a streak along its motion, as long as it moves in this many seconds. |
-
-## `<greeting>`
-
-| Attribute | Value | Default | Moves | Description |
-|---|---|---|---|---|
-| `sound` | a `<sound>` asset's id | — | no | The sound played: an asset, or a `<choice>` setting whose options are sound asset ids, so the user picks the line. |
-| `volume` | number, 0 to 1 | `1` | no | How loud it plays, multiplied with the user's volumes (AnimeLogon's own and the greeting's in the app, then Windows'). |
-| `delay` | number, 0 to 10 | `0` | no | Seconds to wait once the desktop is up, so that it comes after the desktop has settled. |
 
 ## Built-in effects
 
@@ -313,8 +305,7 @@ Names a `when` condition and a `<drive by>` can read. Numbers drive a property; 
 | Videos | 1 |
 | Lottie animations | 4, 16 MB each |
 | Shaders | 8, 64 KB of source each |
-| Sounds | 4, 30 seconds and 32 MB each |
-| Greetings | 8 |
+| Sounds | 16, 30 seconds and 32 MB each |
 | Settings | 32 |
 | Motions on one node | 16 |
 | Keys in one `<keys>` | 64 |

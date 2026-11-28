@@ -9,8 +9,9 @@ license: MIT. See LICENSE in this folder.
 A scene is an animated wallpaper: one XML file, `scene.xml`, and the files it names. It declares
 nodes drawn in order (pictures, fills, particle emitters, groups), motions that move their
 properties, effects that bend, light and colour them, a camera that gives depth, and settings the
-user can change in the AnimeLogon app, and greetings: short sounds played once the user reaches
-their desktop. Every frame is a function of the moment and the inputs
+user can change in the AnimeLogon app. It may also bring short sounds and suggest them for the
+theme's greeting, which AnimeLogon plays when the user reaches their desktop. Every frame is a
+function of the moment and the inputs
 (clock, battery, what is playing, the sound, waking), so any moment can be drawn directly. Nothing
 in it runs but its shaders, which keep to a fixed contract.
 
@@ -104,10 +105,11 @@ Most refusals come from these. The full rules are in `scene-format.md`.
 - `when` takes one condition: a data name, `$id`, either with `=`/`!=` a word or value, or `!` in
   front. Settings' own `when` may only name other settings.
 - Limits: 64 nodes, 4 levels of groups, 8 effects a node and 32 in all, 8 emitters and 20 000
-  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 4 sounds, 8 greetings, 32
-  settings, 512 MB of textures.
-- A `<greeting>` names a `<sound>` and is not a node: a scene still draws at least one node. Its
-  `when` reads only settings, `clock.period`, `date.season`, `battery.state` and `power.source`.
+  particles, 32 pictures, 1 video, 4 Lottie animations, 8 shaders, 16 sounds, 32 settings, 512 MB
+  of textures.
+- At most one `<greeting sounds="a b" volume="0.8"/>`: literal `<sound>` ids and a volume, no `$id`
+  and no `when`. It only suggests the theme's greeting, which the user changes on the theme's page.
+  It is not a node: a scene still draws at least one node.
 
 ## Design
 
@@ -129,9 +131,9 @@ Most refusals come from these. The full rules are in `scene-format.md`.
   any screen shows them, but not what particles wear or what sits under a moving size; size those
   to the stage yourself. `scene_check` reports the video memory, which pictures get smaller, and
   warns about oversized pictures it cannot shrink.
-- **Greetings are heard by whoever is in the room.** Keep them short and quiet (`volume` around
-  0.5 to 0.8), give the user a toggle and the line to choose, and vary them by `clock.period` rather
-  than playing one line at every unlock.
+- **Greetings are heard by whoever is in the room, at every unlock.** Keep them short and quiet
+  (`volume` around 0.5 to 0.8), and suggest several lines so the random draw has something to vary;
+  label each so the user can tell them apart.
 - **Shaders:** a layer shader returns straight colour; an effect shader reads premultiplied
   `source` and returns premultiplied colour. Write `main(float2 uv : TEXCOORD0)` only.
 

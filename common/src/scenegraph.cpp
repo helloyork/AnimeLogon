@@ -61,14 +61,6 @@ const Prop kLayer[] = {
     {L"repeat", Type::Enum, 0, 0, kRepeats, false, L"loop"},
     {L"gap", Type::Range, 0, 3600, nullptr, false, L""},
 };
-// <greeting>, which is not a node: it plays a sound at the desktop.
-const Prop kGreeting[] = {
-    {L"sound", Type::Asset, 0, 0, nullptr, false, L""},
-    {L"volume", Type::Number, 0, 1, nullptr, false, L"1"},
-    {L"delay", Type::Number, 0, 10, nullptr, false, L"0"},
-};
-// What a greeting's `when` can read besides settings: what is known at the desktop, where it plays.
-const wchar_t *const kGreetingData[] = {L"clock.period", L"date.season", L"battery.state", L"power.source", nullptr};
 const Prop kFill[] = {
     {L"color", Type::Color, 0, 0, nullptr, true, L"#000000"},
     {L"colors", Type::Colors, 0, 0, nullptr, false, L""},
@@ -529,6 +521,9 @@ public:
                 else if (k == L"exact" && (asset.kind == AssetKind::Image || asset.kind == AssetKind::Frames)) {
                     if (v != L"true" && v != L"false") return Fail(a, L"exact is true or false");
                     asset.exact = v == L"true";
+                } else if (k == L"label" && asset.kind == AssetKind::Sound) {
+                    if (!Label(v, 40)) return Fail(a, L"invalid label");
+                    asset.label = v;
                 } else return Fail(a, L"unknown attribute " + k);
             }
             if (asset.kind == AssetKind::Frames) {
@@ -809,30 +804,30 @@ public:
         return true;
     }
 
-    // <greeting sound volume delay when>: no children; its values are checked as attributes are.
+    // <greeting sounds="a b" volume="0.8"/>: the defaults of the theme's greeting. Literal values only:
+    // the user changes the greeting with AnimeLogon's own controls, not through the scene's settings.
     bool ReadGreeting(const xml::Element &e) {
-        if (d.greetings.size() == kMaxGreetings) return Fail(e, L"too many greetings");
+        if (d.greeting.declared) return Fail(e, L"one <greeting>");
         if (!e.children.empty()) return Fail(e, L"a greeting has no children");
         Greeting g;
+        g.declared = true;
         g.line = e.line;
         for (const auto &[k, v] : e.attributes) {
-            if (k == L"when") {
-                if (!CheckCondition(e.line, v, false)) return false;
-                Condition c;
-                SplitCondition(v, &c);
-                if (!c.setting && !InWords(kGreetingData, c.name))
-                    return Fail(e, L"a greeting's condition reads settings, clock.period, date.season, battery.state or power.source: " + v);
-                g.when = v;
-                continue;
+            if (k == L"sounds") {
+                for (const std::wstring &id : Words(v)) {
+                    const Asset *a = d.FindAsset(id);
+                    if (!a || a->kind != AssetKind::Sound) return Fail(e, L"sounds: not a <sound> asset: " + id);
+                    if (std::find(g.sounds.begin(), g.sounds.end(), id) != g.sounds.end()) return Fail(e, L"sounds: repeated " + id);
+                    g.sounds.push_back(id);
+                }
+            } else if (k == L"volume") {
+                if (!Number(v, &g.volume) || g.volume < 0 || g.volume > 1) return Fail(e, L"volume: a number from 0 to 1");
+            } else {
+                return Fail(e, L"unknown attribute " + k);
             }
-            const Prop *p = nullptr;
-            for (const Prop &q : kGreeting) if (k == q.name) p = &q;
-            if (!p) return Fail(e, L"unknown attribute " + k);
-            if (!Value(e.line, *p, v, {AssetKind::Sound})) return false;
-            (k == L"sound" ? g.sound : k == L"volume" ? g.volume : g.delay) = v;
         }
-        if (g.sound.empty()) return Fail(e, L"a greeting needs a sound");
-        d.greetings.push_back(std::move(g));
+        if (g.sounds.empty()) return Fail(e, L"a greeting names at least one sound");
+        d.greeting = std::move(g);
         return true;
     }
 
@@ -1260,23 +1255,6 @@ bool Bake(const Document &d, const Values &values, Document *out, std::wstring *
     return Parse(xml::Write(root), d.mode, out, why);
 }
 
-bool PickGreeting(const Document &d, const Values &values, const Inputs &in, ChosenGreeting *out) {
-    for (const Greeting &g : d.greetings) {
-        if (!Holds(d, values, in, g.when)) continue;
-        ChosenGreeting c;
-        c.sound = Resolve(d, values, g.sound);
-        const Asset *a = d.FindAsset(c.sound);
-        if (!a || a->kind != AssetKind::Sound) continue;
-        double n = 0;
-        if (!g.volume.empty() && Number(Resolve(d, values, g.volume), &n)) c.volume = std::clamp(n, 0.0, 1.0);
-        if (!g.delay.empty() && Number(Resolve(d, values, g.delay), &n)) c.delay = std::clamp(n, 0.0, 10.0);
-        c.line = g.line;
-        *out = std::move(c);
-        return true;
-    }
-    return false;
-}
-
 std::wstring Period(const Inputs &in) {
     const double h = in.day * 24;
     if (h >= 5 && h < 7) return L"dawn";
@@ -1687,7 +1665,6 @@ std::wstring ValuesOf(const Prop &p, const std::wstring &element) {
     case Type::Vector: return L"one to four numbers, or a colour";
     case Type::Asset:
         if (std::wstring(p.name) == L"mask") return L"a `<mask>` asset's id";
-        if (element == L"greeting") return L"a `<sound>` asset's id";
         return element == L"particles" ? L"an `<image>` or `<frames>` asset's id"
                                        : L"an `<image>`, `<frames>`, `<video>`, `<lottie>` or `kind=\"layer\"` `<shader>` asset's id";
     }
@@ -1704,7 +1681,6 @@ std::vector<AttributeInfo> AttributeTable() {
     add(L"layer", std::begin(kLayer), std::end(kLayer));
     add(L"fill", std::begin(kFill), std::end(kFill));
     add(L"particles", std::begin(kParticles), std::end(kParticles));
-    add(L"greeting", std::begin(kGreeting), std::end(kGreeting));
     for (const auto &s : Effects()) add(L"effect " + std::wstring(s.type), s.props.data(), s.props.data() + s.props.size());
     return out;
 }

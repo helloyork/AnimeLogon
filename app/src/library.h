@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "animelogon/components.h"
+#include "animelogon/files.h"
+#include "animelogon/greeting.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
 #include "animelogon/settings.h"
@@ -34,6 +36,8 @@ public:
     virtual bool WriteSettings(const std::wstring &text) const = 0;
     // Where the theme list has got to (rotation.ini), which only the logon screen writes.
     virtual animelogon::rotation::State ReadRotation() const { return {}; }
+    // A sound file of the library (files.h).
+    virtual bool LoadFile(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadSound(id, out); }
 };
 const Stores &DiskStores();
 
@@ -126,6 +130,17 @@ public:
     bool SetBrightness(float brightness, int gesture);
     // How much the open theme's wallpaper is blurred, 0 to kBlurMax (a percentage of the height).
     bool SetBlur(float blur, int gesture);
+    // The open theme's greeting (greeting.h): on or off, its volume (0 to 1) and its sounds, each kept
+    // as an override only where it differs from what the theme's scene suggests. Adding a sound to a
+    // greeting that is off with none turns it on, in the same step.
+    bool SetGreeting(bool on);
+    bool SetGreetingVolume(float volume, int gesture);
+    bool SetGreetingSounds(const std::vector<std::wstring> &refs);
+    bool AddGreetingSound(const std::wstring &ref);
+    // Puts back what the theme's scene suggests.
+    bool ResetGreeting();
+    // Theme `id`'s greeting as it is now, with the library's files.
+    animelogon::greeting::Greeting Greeting(const std::wstring &id) const;
     bool Reset();
     bool Undo();
     bool Redo();

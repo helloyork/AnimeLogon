@@ -80,11 +80,6 @@ const std::map<std::wstring, std::wstring> kAbout = {
     {L"node.depth", L"How far the camera's motion moves it: 0 not at all (far away), 1 fully (near). Only nodes at the top "
                     L"level take part; a group's children move with the group. A full-screen overlay should say `0`."},
     {L"node.mask", L"A mask over the node's box: it shows where the mask is white and is hidden where it is black."},
-    {L"greeting.sound", L"The sound played: an asset, or a `<choice>` setting whose options are sound asset ids, so the user "
-                        L"picks the line."},
-    {L"greeting.volume", L"How loud it plays, multiplied with the user's volumes (AnimeLogon's own and the greeting's in the "
-                         L"app, then Windows')."},
-    {L"greeting.delay", L"Seconds to wait once the desktop is up, so that it comes after the desktop has settled."},
     {L"layer.source", L"What the layer shows. A frame sequence plays; a video plays stretched to the box; a Lottie animation "
                       L"is drawn at the size it covers; a layer shader draws the box."},
     {L"layer.fps", L"Frames a second of a frame sequence."},
@@ -492,19 +487,15 @@ void CheckScene(const Contents &c, std::vector<std::wstring> *problems, std::vec
         for (const auto &s : sounds) list += (list.empty() ? L"" : L", ") + s;
         summary->push_back(Format(sounds.size() == 1 ? L"%zu sound: %s" : L"%zu sounds: %s", sounds.size(), list.c_str()));
     }
-    if (!d.greetings.empty())
-        summary->push_back(Format(d.greetings.size() == 1 ? L"%zu greeting, played at the desktop" : L"%zu greetings, the first that holds played at the desktop",
-                                  d.greetings.size()));
-    for (const sg::Asset &a : d.assets) {
-        if (a.kind != sg::AssetKind::Sound) continue;
-        bool used = false;
-        for (const sg::Greeting &g : d.greetings) {
-            if (g.sound == a.id) used = true;
-            if (const sg::Setting *s = g.sound.size() > 1 && g.sound[0] == L'$' ? d.FindSetting(g.sound.substr(1)) : nullptr)
-                for (const auto &o : s->base.options) used = used || o.value == a.id;
-        }
-        if (!used) warnings->push_back(Format(L"line %d: no greeting plays the sound %s", a.line, a.id.c_str()));
-    }
+    if (d.greeting.declared)
+        summary->push_back(Format(L"a greeting of %zu sound(s) at volume %g suggested for the theme; the user can change it",
+                                  d.greeting.sounds.size(), d.greeting.volume));
+    // Sounds the greeting leaves out stay offered: the user can still add them to it on the theme page.
+    for (const sg::Asset &a : d.assets)
+        if (a.kind == sg::AssetKind::Sound &&
+            std::find(d.greeting.sounds.begin(), d.greeting.sounds.end(), a.id) == d.greeting.sounds.end())
+            warnings->push_back(Format(L"line %d: the greeting does not play the sound %s by default; the user can add it",
+                                       a.line, a.id.c_str()));
 }
 
 int Check(const std::vector<fs::path> &paths);
@@ -557,7 +548,7 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
          L"     common/src/scenegraph.cpp, build and run\n"
          L"     scene_check --write-reference skills/animelogon-scenes/reference/attributes.md -->\n\n";
     s += L"# Scene attributes\n\n";
-    s += L"Every attribute of the nodes, particles, built-in effects and greetings of a scene, with the values AnimeLogon accepts. "
+    s += L"Every attribute of the nodes, particles and built-in effects of a scene, with the values AnimeLogon accepts. "
          L"The scene file's other elements are in [scene-format.md](scene-format.md). Any value may instead be `$id`, the "
          L"value of one of the scene's settings.\n\n";
     s += L"- **Default**: the value when the attribute is not written.\n";
@@ -622,7 +613,6 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += Format(L"| Lottie animations | %zu, %zu MB each |\n", sg::kMaxLotties, sg::kMaxLottieBytes >> 20);
     s += Format(L"| Shaders | %zu, %zu KB of source each |\n", sg::kMaxShaders, sg::kMaxShaderBytes >> 10);
     s += Format(L"| Sounds | %zu, %g seconds and %zu MB each |\n", sg::kMaxSounds, sg::kMaxSoundSeconds, sg::kMaxSoundBytes >> 20);
-    s += Format(L"| Greetings | %zu |\n", sg::kMaxGreetings);
     s += Format(L"| Settings | %zu |\n", sg::kMaxSettings);
     s += Format(L"| Motions on one node | %zu |\n", sg::kMaxMotionsPerNode);
     s += Format(L"| Keys in one `<keys>` | %zu |\n", sg::kMaxKeys);

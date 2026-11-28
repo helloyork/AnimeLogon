@@ -230,6 +230,9 @@
 .item .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .item .tx small { color: var(--text-3); font-size: 12px; }
 .item .chev { flex: none; width: 12px; height: 12px; color: var(--text-3); }
+/* A greeting's sound: listen to it, its name and length, take it out. */
+.item.sound { min-height: 40px; padding-left: var(--s1); }
+.sec-b > .notice { margin-bottom: var(--s3); }
 /* The chevron after a part's switch, where the row's button ends before the switch: in line with
    the chevrons inside the buttons of the rows without one. */
 .item > .chev-after { flex: none; display: grid; place-items: center; margin-right: var(--s2); cursor: pointer; }

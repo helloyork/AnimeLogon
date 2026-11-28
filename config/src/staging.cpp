@@ -9,7 +9,9 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/sha256.h"
 #include "animelogon/log.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
@@ -360,6 +362,32 @@ Result Component(const std::wstring &source, const std::wstring &dir) {
     Result r;
     r.ok = true;
     r.name = parsed.name;
+    return r;
+}
+
+Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds) {
+    std::wstring name = FileName(source);
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"sound";
+    std::vector<uint8_t> pcm;
+    const transcode::SoundResult decoded = transcode::DecodeSound(source, maxSeconds, &pcm);
+    if (decoded == transcode::SoundResult::TooLong)
+        return Error(animelogon::i18n::Tr("sound.error.long", {{L"name", name}, {L"seconds", Format(L"%g", maxSeconds)}}));
+    const std::vector<uint8_t> wav = decoded == transcode::SoundResult::Ok ? CanonicalWav(pcm.data(), pcm.size()) : std::vector<uint8_t>();
+    if (wav.empty()) return Error(animelogon::i18n::Tr("sound.error.read", {{L"name", name}}));
+    files::File f;
+    f.name = name;
+    f.seconds = (double)pcm.size() / (48000.0 * 4);
+    const std::string info = files::Serialize(f);
+    if (!WriteNew(dir + L"\\sound.wav", wav.data(), wav.size()) || !WriteNew(dir + L"\\file.ini", info))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = Sha256Of(wav.data(), wav.size());
+    if (seconds) *seconds = f.seconds;
+    Result r;
+    r.ok = true;
+    r.name = name;
     return r;
 }
 

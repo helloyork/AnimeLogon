@@ -225,6 +225,30 @@ export interface OpenTheme {
   ownWakeSeconds: number;
   room: number;       // how many more components fit
   instances: Instance[];
+  greeting: Greeting;
+}
+
+// A sound a theme's greeting plays: one of its scene's own, or a file of the library.
+export interface GreetingSound {
+  ref: string;
+  label: string;
+  seconds: number;
+  scene: boolean;
+}
+
+// The sound played once the person reaches the desktop, after every sign-in and unlock: one of
+// `sounds` at random, never the same twice in a row. Each part follows the scene's suggestion until
+// changed.
+export interface Greeting {
+  on: boolean;
+  onModified: boolean;
+  volume: number;          // 0..1
+  ownVolume: number;
+  volumeModified: boolean;
+  sounds: GreetingSound[];
+  soundsModified: boolean;
+  suggested: boolean;      // the scene suggests sounds of its own
+  offered: GreetingSound[]; // the scene's sounds the greeting does not play
 }
 
 // Where a panel or text landed in the preview, in its pixels.

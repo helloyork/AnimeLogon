@@ -6,6 +6,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -493,6 +494,108 @@ const Target &Disk() {
     return disk;
 }
 
+bool Target::ReadSettings(Settings *out) const {
+    const std::wstring path = paths::SettingsPath();
+    std::vector<uint8_t> bytes;
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        *out = Settings{};
+        return true;  // no settings.ini: nothing is named
+    }
+    if (!secure::ReadFileBytes(path, &bytes, kMaxSettingsBytes)) return false;
+    std::vector<std::wstring> problems;
+    *out = ParseSettings(FromUtf8(WithoutBom(bytes)), &problems);
+    return problems.empty() || (problems.size() == 1 && problems.front().find(L"no valid theme") != std::wstring::npos);
+}
+
+std::set<std::wstring> FilesNamedBy(const Settings &settings) {
+    std::set<std::wstring> named;
+    for (const auto &[theme, o] : settings.themeOverrides)
+        if (o.greetingSounds)
+            for (const std::wstring &ref : *o.greetingSounds)
+                if (files::IsFileId(ref)) named.insert(ref);
+    return named;
+}
+
+void RemoveUnnamedFiles(const Target &t, const std::wstring &keep) {
+    Settings settings;
+    if (!t.ReadSettings(&settings)) {
+        ALOG(L"file: settings.ini could not be read cleanly -- no library file is removed");
+        return;
+    }
+    const std::set<std::wstring> named = FilesNamedBy(settings);
+    const std::wstring dir = In(t, files::Dir());
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    const uint64_t nowTicks = ((uint64_t)now.dwHighDateTime << 32) | now.dwLowDateTime;
+    constexpr uint64_t kYoung = 10ull * 60 * 10'000'000;  // ten minutes, in FILETIME ticks
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return;
+    std::vector<std::wstring> gone;
+    do {
+        const std::wstring name = fd.cFileName;
+        const size_t dot = name.find(L'.');
+        if (dot == std::wstring::npos || (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
+        const std::wstring id = name.substr(0, dot);
+        const uint64_t written = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
+        if (!files::IsFileId(id) || id == keep || named.count(id) || written + kYoung > nowTicks) continue;
+        gone.push_back(name);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    for (const std::wstring &name : gone) {
+        const DWORD e = t.RemoveTree(dir + L"\\" + name);
+        ALOG(L"file: %s, which no theme names, %s", name.c_str(), e == ERROR_SUCCESS ? L"is removed" : L"could not be removed");
+    }
+}
+
+int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *idOut) {
+    if (!IsImportDir(dir) || kind != L"audio") return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"file: data directory", why);
+    if (!HoldsExactly(dir, {L"sound.wav", L"file.ini"}, {}, &why)) return Refused(L"file: refused", why);
+    Handle sound = OpenSource(dir + L"\\sound.wav", &why);
+    if (!sound) return Refused(L"file: refused", why);
+    const uint64_t size = SizeOf(sound.get());
+    uint8_t head[kWavHeaderBytes]{};
+    if (size > kWavHeaderBytes + (uint64_t)(files::kMaxSoundSeconds * 48000) * 4 || !ReadHead(sound.get(), head, kWavHeaderBytes) ||
+        !IsCanonicalWav(head, kWavHeaderBytes, size))
+        return Refused(L"file: refused", L"sound.wav is not a sound the library keeps");
+    Sha256 hash;
+    if (!hash.UpdateFromHandle(sound.get()) || !Rewind(sound.get())) return Refused(L"file: refused", L"sound.wav could not be read");
+    const std::wstring id = hash.Finish();
+    if (!files::IsFileId(id)) return Refused(L"file: refused", L"sound.wav could not be hashed");
+    Handle infoFile = OpenSource(dir + L"\\file.ini", &why);
+    std::vector<uint8_t> info;
+    files::File f;
+    if (!infoFile || !secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
+        !files::Parse(std::string_view((const char *)info.data(), info.size()), &f, &why))
+        return Refused(L"file: refused", L"file.ini: " + why);
+    // Only the name is taken from the staging; how long it plays is worked out from the sound itself.
+    f.seconds = (double)(size - kWavHeaderBytes) / (48000.0 * 4);
+    const std::wstring wav = In(t, files::SoundPath(id)), ini = In(t, files::InfoPath(id));
+    std::wstring reason;
+    if (t.Trusted(wav, &reason) && t.Trusted(ini, &reason)) {
+        ALOG(L"file: %s is in the library already", id.c_str());
+    } else {
+        DWORD e = t.MakeDirectory(In(t, files::Dir()));
+        t.RemoveTree(wav);
+        t.RemoveTree(ini);
+        // The sound first, then what is shown of it: until both are there nothing names it.
+        if (e == ERROR_SUCCESS) e = t.CopyInto(sound.get(), wav);
+        const std::string text = files::Serialize(f);
+        if (e == ERROR_SUCCESS) e = t.WriteBytes(ini, text.data(), text.size());
+        if (e != ERROR_SUCCESS) {
+            t.RemoveTree(wav);
+            t.RemoveTree(ini);
+            return Refused(L"file", Format(L"writing %s failed (%lu)", id.c_str(), e));
+        }
+        ALOG(L"file: %s (%.1f s) is in the library as %s", f.name.c_str(), f.seconds, id.c_str());
+    }
+    RemoveUnnamedFiles(t, id);
+    if (idOut) *idOut = id;
+    return commit::kOk;
+}
+
 std::wstring In(const Target &t, const std::wstring &dataPath) {
     const std::wstring data = library::Dir();
     if (dataPath.size() < data.size() || dataPath.compare(0, data.size(), data) != 0) return dataPath;
@@ -565,7 +668,9 @@ int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir
 
 int RemoveTheme(const Target &t, const std::wstring &id) {
     if (!IsHex16(id)) return commit::kBadArgs;
-    return t.RemoveTree(In(t, ThemeDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
+    if (t.RemoveTree(In(t, ThemeDir(id))) != ERROR_SUCCESS) return commit::kFailed;
+    RemoveUnnamedFiles(t);
+    return commit::kOk;
 }
 
 int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *result) {

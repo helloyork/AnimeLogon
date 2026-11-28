@@ -78,7 +78,8 @@ shape, at the same moment.
 - `<video>`: at most one in a scene.
 - `<lottie>`: at most four.
 - `<shader>`: `kind="layer"` draws a layer; `kind="effect"` is an effect on a node. At most eight.
-- `<sound>`: a short sound for a greeting (below). At most four, 30 seconds and 32 MB each.
+- `<sound>`: a short sound for the theme's greeting (below), with an optional `label`. At most 16,
+  30 seconds and 32 MB each.
 
 Ids are letters, digits, `-` and `_`, starting with a letter, and unique across the scene.
 
@@ -264,8 +265,7 @@ the emitter's `blend`, so `add` brightens where they overlap, and an emitter can
 
 ## Data
 
-What a `when` and a `<drive>` can read (a greeting's `when` reads only some of them, see Greetings):
-the time and clock, the date, the battery and power, what
+What a `when` and a `<drive>` can read: the time and clock, the date, the battery and power, what
 is playing and how far through it, the sound playing on the PC, and how far the lock screen has
 faded after the user woke it. The names are in [attributes.md](attributes.md). A scene shows no
 text; put text over it with a component.
@@ -304,38 +304,34 @@ A theme keeps the user's values; the same scene can appear in several themes wit
 ## Greetings
 
 ```xml
-<settings>
-  <toggle id="greet" label="Greeting" default="on"/>
-  <choice id="line" label="Greeting line" default="hello" when="$greet">
-    <option value="hello" label="Welcome back"/>
-    <option value="cheer" label="Good luck today"/>
-  </choice>
-</settings>
-<assets>...<sound id="hello" file="voice/hello.mp3"/><sound id="cheer" file="voice/cheer.mp3"/>
-  <sound id="night" file="voice/night.mp3"/></assets>
-<greeting sound="night" when="clock.period=night" volume="0.6"/>
-<greeting sound="$line" when="$greet" volume="0.8" delay="0.5"/>
+<assets>
+  <sound id="hello" file="voice/hello.mp3" label="Welcome back"/>
+  <sound id="cheer" file="voice/cheer.mp3" label="Good luck today"/>
+  <sound id="night" file="voice/night.mp3" label="Working late?"/>
+</assets>
+<greeting sounds="hello cheer" volume="0.8"/>
 ```
 
-A `<greeting>` plays a sound once the user reaches their desktop from a logon screen that showed
-the scene: after signing in, and after unlocking. Nothing plays on the logon screen itself. Of
-several greetings, the first whose `when` holds plays; when none holds, nothing plays.
+Every theme in AnimeLogon has a greeting: after every sign-in and every unlock, once the desktop is
+up, it plays one of its sounds, drawn at random and never the same one twice in a row. Nothing plays
+on the logon screen itself. The user turns a theme's greeting on or off, sets its volume and chooses
+its sounds on the theme's page, adding the scene's sounds or files of their own.
+
+A `<greeting>` is the scene's suggestion for that: with one, the greeting starts on, at `volume`,
+with `sounds`; without one, it starts off with no sounds. At most one, with no children. A greeting
+is not a node: a scene still draws at least one node.
 
 | Attribute | Value |
 |---|---|
-| `sound` | A `<sound>` asset's id, or a `<choice>` setting whose options are sound ids. Required. |
+| `sounds` | `<sound>` asset ids, separated by spaces, each once. Required. |
 | `volume` | 0 to 1. Default 1. |
-| `delay` | Seconds to wait once the desktop is up, 0 to 10. Default 0. |
-| `when` | A condition on a setting, `clock.period`, `date.season`, `battery.state` or `power.source`. |
 
-Any of them but `when` may be `$id`. A greeting is not a node: it takes no children, and a scene
-still draws at least one node.
+A scene's other `<sound>`s are offered on the theme's page for the user to add. `label` names a
+sound there; without one, its id does.
 
-How loud it plays is `volume` times the user's own volumes: AnimeLogon's volume and its greeting
-volume in the app's Sound settings, then Windows' volume for AnimeLogon and for the device. It does
-not play while the user has switched sound or greetings off in the app, while Windows has the device
-muted, while another app is playing sound, or while a presentation or a full-screen game is up. It
-plays at most once for each logon screen.
+How loud a greeting plays is the theme's volume times AnimeLogon's volume and its greetings volume
+in the app's Sound settings, then Windows' volume for AnimeLogon and for the device. It plays over
+other apps' sound, and not while Windows has the device muted.
 
 ## Making scenes fast
 

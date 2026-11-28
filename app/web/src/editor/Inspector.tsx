@@ -6,6 +6,9 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import {
   Add16Regular,
+  Dismiss16Regular,
+  Play16Regular,
+  Stop16Regular,
   Battery1016Regular,
   ChevronDown12Regular,
   ChevronRight12Regular,
@@ -20,11 +23,11 @@ import {
   Warning16Regular,
 } from '@fluentui/react-icons';
 import { ARRIVE, calm } from '../motion';
-import { wallpaperUrl } from '../native';
+import { greetingUrl, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
-import { getState, instOf, openDialog, select, setState, useStore } from '../store';
-import type { Instance, Part, SceneControls, Setting } from '../types';
+import { getState, instOf, openDialog, select, setState, showSoundSettings, useStore } from '../store';
+import type { Greeting, Instance, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, SettingField, ToggleField, type View } from './fields';
@@ -154,9 +157,109 @@ function sceneFields(settings: Setting[]) {
   return out;
 }
 
+/* --- sound --- */
+// Something on this page would play sound that the settings switch off: says so, and goes to the
+// setting that does.
+function SoundOff({ text, what }: { text: string; what: 'sound' | 'video-sound' | 'greeting-sound' }) {
+  return (
+    <div className="notice" role="status">
+      <Warning16Regular />
+      <span>{text}</span>
+      <Button size="sm" onClick={() => showSoundSettings(what)}>{tr('notice.sound_off.go')}</Button>
+    </div>
+  );
+}
+
+const seconds = (n: number) => (n > 0 ? tr('inspector.greeting.seconds', { n: n.toFixed(1) }) : '');
+
+// The sound played once the desktop is up after every sign-in and unlock: on or off, how loud, and the
+// sounds one is drawn from each time, never the same twice in a row.
+function GreetingView({ g }: { g: Greeting }) {
+  const s = useStore();
+  const a = s.lib!.settings.audio;
+  const theme = s.open!.id;
+  const [playing, setPlaying] = useState<string | null>(null);
+  const player = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => () => player.current?.pause(), []);
+  const listen = (ref: string) => {
+    player.current?.pause();
+    if (playing === ref) {
+      setPlaying(null);
+      return;
+    }
+    const el = new Audio(greetingUrl(theme, ref));
+    el.volume = Math.min(1, Math.max(0, g.volume));
+    el.onended = () => setPlaying(p => (p === ref ? null : p));
+    void el.play().catch(() => setPlaying(null));
+    player.current = el;
+    setPlaying(ref);
+  };
+  const remove = (ref: string) => {
+    if (playing === ref) listen(ref);
+    edit('greetingSounds', { sounds: g.sounds.filter(x => x.ref !== ref).map(x => x.ref) });
+  };
+  const off = !a.enabled ? 'sound' : !a.greeting ? 'greeting-sound' : null;
+  const modified = g.onModified || g.volumeModified || g.soundsModified;
+  return (
+    <>
+      {g.on && g.sounds.length > 0 && off && (
+        <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.greeting' : 'notice.sound_off.greeting_source')} />
+      )}
+      <div className="props">
+        <ToggleField id="greeting-on" label={tr('inspector.greeting.on')} detail={tr('inspector.greeting.detail')} value={g.on}
+          modified={g.onModified} write={on => edit('greeting', { on })} onReset={() => edit('greeting', { on: !g.on })} />
+        {g.on && (
+          <NumberField id="greeting-volume" label={tr('inspector.greeting.volume')} min={0} max={1} step={0.01} value={String(g.volume)}
+            modified={g.volumeModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
+            write={(v, gesture) => edit('greetingVolume', { value: v, ...(gesture ? { gesture } : {}) })}
+            onReset={() => edit('greetingVolume', { value: g.ownVolume })} />
+        )}
+      </div>
+      {g.sounds.length > 0 ? (
+        <div className="list">
+          {g.sounds.map(x => (
+            <div key={x.ref} className="item sound">
+              <IconButton size="sm" label={tr(playing === x.ref ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name: x.label })}
+                icon={playing === x.ref ? <Stop16Regular /> : <Play16Regular />} onClick={() => listen(x.ref)} />
+              <span className="tx">
+                <span className="ellipsis">{x.label}</span>
+                <small className="ellipsis">{[seconds(x.seconds), x.scene ? tr('inspector.greeting.from_scene') : ''].filter(Boolean).join(' · ')}</small>
+              </span>
+              <IconButton size="sm" label={tr('inspector.greeting.remove', { name: x.label })} icon={<Dismiss16Regular />} onClick={() => remove(x.ref)} />
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="inote">{tr('inspector.greeting.empty')}</p>
+      )}
+      <div className="adds">
+        <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={g.sounds.length >= 16} onClick={() => send('greetingImport')}>
+          {tr('inspector.greeting.add')}
+        </Button>
+        {g.offered.length > 0 && (
+          <Menu positioning="below-start">
+            <MenuTrigger disableButtonEnhancement>
+              <Button size="sm" variant="ghost" icon={<MusicNote216Regular />} disabled={g.sounds.length >= 16}>{tr('inspector.greeting.add_scene')}</Button>
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                {g.offered.map(x => (
+                  <MenuItem key={x.ref} onClick={() => edit('greetingAdd', { ref: x.ref })}>{x.label}{x.seconds > 0 ? ` (${seconds(x.seconds)})` : ''}</MenuItem>
+                ))}
+              </MenuList>
+            </MenuPopover>
+          </Menu>
+        )}
+        {modified && <ResetButton label={tr('inspector.greeting.reset')} onClick={() => edit('greetingReset')} />}
+      </div>
+    </>
+  );
+}
+
 function Overview() {
   const s = useStore();
-  const sections = useSections('overview', ['wallpaper', 'components', 'wake']);
+  const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'greeting']);
+  const audio = s.lib!.settings.audio;
   const t = s.open!, wp = t.wallpaper, scene = wp.scene;
   const full = t.room <= 0;
   const others = s.lib!.themes.some(x => x.id !== t.id);
@@ -167,6 +270,10 @@ function Overview() {
         <div className="top"><h2 className="ititle ellipsis">{t.name}</h2></div>
       </div>
       <Section value="wallpaper" title={tr('inspector.wallpaper')} sections={sections}>
+        {wp.audio && (!audio.enabled || !audio.video) && (
+          <SoundOff what={!audio.enabled ? 'sound' : 'video-sound'}
+            text={tr(!audio.enabled ? 'notice.sound_off.wallpaper' : 'notice.sound_off.video')} />
+        )}
         <div className="wp">
           <img className="pic" src={wallpaperUrl(wp.ref)} alt="" draggable={false} />
           <div className="tx">
@@ -250,6 +357,9 @@ function Overview() {
               onReset={() => edit('wakeSeconds', { value: t.ownWakeSeconds })} />
           )}
         </div>
+      </Section>
+      <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
+        <GreetingView g={t.greeting} />
       </Section>
     </>
   );

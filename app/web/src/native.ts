@@ -24,6 +24,8 @@ export const thumbUrl = (id: string, revision: number, width: number, tick: numb
 export const layerUrl = (id: string, revision: number, width: number, tick: number, height = 0) =>
   `${ORIGIN}layer/${id}.png?w=${width}${height ? '&h=' + height : ''}&r=${revision}.${tick}`;
 export const wallpaperUrl = (ref: string) => `${ORIGIN}wallpaper/${ref}.bmp`;
+// One of a theme's greeting sounds, to listen to on its page.
+export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${theme}/${ref}.wav`;
 export const lockUrl = (id: string, which: 'still' | 'full', query: string) => `${ORIGIN}lock/${id}/${which}.bmp?${query}`;
 
 // Every response says no-store, so a picture shown twice would be drawn twice. Pictures that are

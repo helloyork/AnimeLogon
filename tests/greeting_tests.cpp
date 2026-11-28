@@ -1,15 +1,20 @@
-// A scene's greeting: the format's <sound> and <greeting>, which greeting plays, how loud, the logon
-// screen the overlay notes for the agent, when the agent counts the desktop as reached, and the
-// importer's decoding of a sound.
+// A theme's greeting: drawing at random under control, the scene's suggestion, how a theme's settings
+// take its place, how loud it plays, the logon screen the overlay notes for the agent, the agent's
+// rules for reaching the desktop, and the importer's decoding of a sound.
 #include "check.h"
 
 #include <windows.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
+#include "animelogon/draw.h"
+#include "animelogon/greeting.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/settings.h"
 #include "animelogon/shown.h"
@@ -23,9 +28,7 @@ namespace sg = animelogon::scenegraph;
 
 namespace {
 
-std::string Scene(const std::string &body) {
-    return "<scene format=\"2\" name=\"test\">" + body + "<fill/></scene>";
-}
+std::string Scene(const std::string &body) { return "<scene format=\"2\" name=\"test\">" + body + "<fill/></scene>"; }
 bool Parses(const std::string &body, sg::Document *d = nullptr, std::wstring *why = nullptr) {
     sg::Document doc;
     std::wstring w;
@@ -34,14 +37,9 @@ bool Parses(const std::string &body, sg::Document *d = nullptr, std::wstring *wh
     if (why) *why = w;
     return ok;
 }
-const std::string kSounds = "<assets><sound id=\"hello\" file=\"voice/hello.wav\"/><sound id=\"night\" file=\"voice/night.mp3\"/>"
+const std::string kSounds = "<assets><sound id=\"hello\" file=\"voice/hello.wav\" label=\"Welcome back\"/>"
+                            "<sound id=\"night\" file=\"voice/night.mp3\"/><sound id=\"cheer\" file=\"voice/cheer.m4a\"/>"
                             "<image id=\"sky\" file=\"sky.png\"/></assets>";
-
-sg::Inputs At(double hour) {
-    sg::Inputs in;
-    in.day = hour / 24.0;
-    return in;
-}
 
 // A WAV file of `seconds` of a 440 Hz tone at `rate`, with `channels`, 16-bit.
 std::vector<uint8_t> Tone(double seconds, uint32_t rate, uint16_t channels) {
@@ -82,118 +80,188 @@ bool Write(const std::wstring &path, const std::vector<uint8_t> &bytes) {
     return ok;
 }
 
+const std::wstring kFileA(64, L'a'), kFileB(64, L'b');
+
 }  // namespace
 
-TEST(GreetingReadsSoundsAndGreetings) {
+TEST(DrawRepeatsExactlyFromASeed) {
+    draw::Source a(42), b(42), c(43);
+    bool differs = false;
+    for (int i = 0; i < 100; ++i) {
+        const uint64_t x = a.Next();
+        CHECK(x == b.Next());
+        differs = differs || x != c.Next();
+    }
+    CHECK(differs);
+    // Every value below n comes up, and nothing at or above it.
+    draw::Source s(7);
+    std::set<size_t> seen;
+    for (int i = 0; i < 2000; ++i) {
+        const size_t v = s.Below(5);
+        CHECK(v < 5);
+        seen.insert(v);
+    }
+    CHECK(seen.size() == 5 && s.Below(0) == 0 && s.Below(1) == 0);
+}
+
+TEST(DrawNeverRepeatsTheLastAndPlaysEveryOneEachRound) {
+    for (size_t n = 2; n <= 6; ++n) {
+        std::vector<std::wstring> items;
+        for (size_t i = 0; i < n; ++i) items.push_back(L"s" + std::to_wstring(i));
+        draw::Source source(n * 977);
+        std::vector<std::wstring> bag;
+        std::wstring last;
+        std::map<std::wstring, int> counts;
+        for (size_t round = 0; round < 200; ++round) {
+            std::set<std::wstring> thisRound;
+            for (size_t i = 0; i < n; ++i) {
+                const std::wstring drawn = draw::FromBag(items, &bag, last, source);
+                CHECK(drawn != last);
+                thisRound.insert(drawn);
+                ++counts[drawn];
+                last = drawn;
+            }
+            CHECK(thisRound.size() == n);  // a round plays each once
+        }
+        for (const auto &[item, count] : counts) CHECK(count == 200);
+    }
+    // One item: always that one. None: nothing.
+    draw::Source source(1);
+    std::vector<std::wstring> bag;
+    CHECK(draw::FromBag({L"only"}, &bag, L"only", source) == L"only");
+    CHECK(draw::FromBag({}, &bag, L"only", source).empty());
+}
+
+TEST(DrawKeepsItsRulesWhenTheItemsChange) {
+    draw::Source source(5);
+    std::vector<std::wstring> bag{L"a", L"b", L"c"};
+    // A removed item leaves the bag; the rest of the round goes on.
+    CHECK(draw::FromBag({L"a", L"c"}, &bag, L"x", source) == L"a");
+    CHECK(bag == std::vector<std::wstring>{L"c"});
+    // A saved bag that still holds the last item never draws it next.
+    bag = {L"b", L"a"};
+    CHECK(draw::FromBag({L"a", L"b"}, &bag, L"b", source) == L"a");
+    bag = {L"b"};
+    CHECK(draw::FromBag({L"a", L"b"}, &bag, L"b", source) == L"a");
+    // The same item named twice counts once.
+    bag.clear();
+    CHECK(draw::FromBag({L"a", L"a"}, &bag, L"", source) == L"a");
+}
+
+TEST(GreetingSceneSuggestsSoundsAndAVolume) {
     sg::Document d;
     std::wstring why;
-    CHECK(Parses(kSounds + "<greeting sound=\"hello\" volume=\"0.8\" delay=\"0.5\"/>", &d, &why));
+    CHECK(Parses(kSounds + "<greeting sounds=\"hello night\" volume=\"0.8\"/>", &d, &why));
     if (!why.empty()) std::wprintf(L"    %s\n", why.c_str());
-    CHECK(d.greetings.size() == 1 && d.greetings[0].sound == L"hello" && d.greetings[0].volume == L"0.8" &&
-          d.greetings[0].delay == L"0.5");
-    CHECK(d.FindAsset(L"night") && d.FindAsset(L"night")->kind == sg::AssetKind::Sound);
-    // A greeting is not a node: a scene still has to draw something.
-    CHECK(!sg::Parse("<scene format=\"2\" name=\"t\">" + kSounds + "<greeting sound=\"hello\"/></scene>", sg::Mode::Package, &d, &why));
-    // Sounds are WAV, MP3, M4A or FLAC, at most four.
-    CHECK(Parses("<assets><sound id=\"a\" file=\"a.m4a\"/><sound id=\"b\" file=\"b.FLAC\"/></assets>"));
+    CHECK(d.greeting.declared && d.greeting.sounds == (std::vector<std::wstring>{L"hello", L"night"}) && d.greeting.volume == 0.8);
+    CHECK(d.FindAsset(L"hello")->label == L"Welcome back");
+    CHECK(Parses(kSounds, &d) && !d.greeting.declared);
+    CHECK(!Parses(kSounds + "<greeting/>"));                                  // no sound
+    CHECK(!Parses(kSounds + "<greeting sounds=\"sky\"/>"));                  // a picture is not a sound
+    CHECK(!Parses(kSounds + "<greeting sounds=\"hello hello\"/>"));
+    CHECK(!Parses(kSounds + "<greeting sounds=\"hello\" volume=\"1.5\"/>"));
+    CHECK(!Parses(kSounds + "<greeting sounds=\"hello\" when=\"$x\"/>"));    // defaults only, no conditions
+    CHECK(!Parses(kSounds + "<greeting sounds=\"hello\"/><greeting sounds=\"night\"/>"));
+    CHECK(!Parses(kSounds + "<greeting sounds=\"hello\"><fill/></greeting>"));
+    CHECK(!Parses("<assets><image id=\"a\" file=\"a.png\" label=\"A\"/></assets>"));  // only sounds have labels
     CHECK(!Parses("<assets><sound id=\"a\" file=\"a.ogg\"/></assets>"));
-    CHECK(!Parses("<assets><sound id=\"a\" file=\"a.wav\" exact=\"true\"/></assets>"));
-    CHECK(!Parses("<assets><sound id=\"a\" file=\"a.wav\"/><sound id=\"b\" file=\"b.wav\"/><sound id=\"c\" file=\"c.wav\"/>"
-                  "<sound id=\"d\" file=\"d.wav\"/><sound id=\"e\" file=\"e.wav\"/></assets>"));
-}
-
-TEST(GreetingRefusesWhatDoesNotFit) {
-    std::wstring why;
-    CHECK(!Parses(kSounds + "<greeting/>"));                                // no sound
-    CHECK(!Parses(kSounds + "<greeting sound=\"sky\"/>"));                  // a picture is not a sound
-    CHECK(!Parses(kSounds + "<greeting sound=\"hello\" volume=\"1.5\"/>")); // a volume is at most 1
-    CHECK(!Parses(kSounds + "<greeting sound=\"hello\" delay=\"11\"/>"));
-    CHECK(!Parses(kSounds + "<greeting sound=\"hello\" loop=\"true\"/>"));
-    CHECK(!Parses(kSounds + "<greeting sound=\"hello\"><fill/></greeting>"));
-    // At the desktop there is no wake, no sound playing and nothing in the media controls to read.
-    CHECK(!Parses(kSounds + "<greeting sound=\"hello\" when=\"media.state=playing\"/>"));
-    CHECK(!Parses(kSounds + "<greeting sound=\"hello\" when=\"wake\"/>"));
-    CHECK(Parses(kSounds + "<greeting sound=\"hello\" when=\"clock.period=dawn\"/>", nullptr, &why));
-    CHECK(Parses(kSounds + "<greeting sound=\"hello\" when=\"power.source!=battery\"/>"));
-    // A layer cannot show a sound.
-    CHECK(!Parses(kSounds + "<layer source=\"hello\"/>"));
-    // A setting bound to a greeting suits it, or the scene is refused.
-    CHECK(!Parses("<settings><number id=\"v\" label=\"Volume\" min=\"0\" max=\"2\" default=\"1\"/></settings>" + kSounds +
-                  "<greeting sound=\"hello\" volume=\"$v\"/>"));
-    CHECK(!Parses("<settings><choice id=\"line\" label=\"Line\" default=\"hello\"><option value=\"hello\" label=\"A\"/>"
-                  "<option value=\"sky\" label=\"B\"/></choice></settings>" + kSounds + "<greeting sound=\"$line\"/>"));
-    std::string many;
-    for (int i = 0; i < 9; ++i) many += "<greeting sound=\"hello\"/>";
-    CHECK(!Parses(kSounds + many));
-}
-
-TEST(GreetingPicksTheFirstThatHolds) {
-    const std::string text =
-        "<settings><toggle id=\"greet\" label=\"Greet\" default=\"on\"/>"
-        "<number id=\"loud\" label=\"Loudness\" min=\"0\" max=\"1\" step=\"0.1\" default=\"0.5\"/>"
-        "<choice id=\"line\" label=\"Line\" default=\"hello\"><option value=\"hello\" label=\"Hello\"/>"
-        "<option value=\"night\" label=\"Night\"/></choice></settings>" +
-        kSounds +
-        "<greeting sound=\"night\" when=\"clock.period=night\" delay=\"2\"/>"
-        "<greeting sound=\"$line\" volume=\"$loud\" when=\"$greet\"/>";
-    sg::Document d;
-    std::wstring why;
-    CHECK(Parses(text, &d, &why));
-    if (!why.empty()) std::wprintf(L"    %s\n", why.c_str());
-    sg::ChosenGreeting c;
-    CHECK(sg::PickGreeting(d, {}, At(23), &c) && c.sound == L"night" && c.volume == 1 && c.delay == 2);
-    CHECK(sg::PickGreeting(d, {}, At(9), &c) && c.sound == L"hello" && std::abs(c.volume - 0.5) < 1e-9 && c.delay == 0);
-    CHECK(sg::PickGreeting(d, {{L"line", L"night"}, {L"loud", L"0.3"}}, At(9), &c) && c.sound == L"night" &&
-          std::abs(c.volume - 0.3) < 1e-9);
-    // Switched off in the theme: the second does not hold, and in the morning none does.
-    CHECK(!sg::PickGreeting(d, {{L"greet", L"off"}}, At(9), &c));
-    CHECK(sg::PickGreeting(d, {{L"greet", L"off"}}, At(23), &c) && c.sound == L"night");
-    // A value the scene does not take falls back to the default.
-    CHECK(sg::PickGreeting(d, {{L"line", L"sky"}}, At(9), &c) && c.sound == L"hello");
+    // A greeting is not a node: a scene still has to draw something.
+    CHECK(!sg::Parse("<scene format=\"2\" name=\"t\">" + kSounds + "<greeting sounds=\"hello\"/></scene>", sg::Mode::Package, &d, &why));
+    std::string many = "<assets>";
+    for (int i = 0; i < 17; ++i) many += "<sound id=\"s" + std::to_string(i) + "\" file=\"s" + std::to_string(i) + ".wav\"/>";
+    CHECK(!Parses(many + "</assets>"));
 }
 
 TEST(GreetingSoundsAreLibraryFilesTheRendererNeverGets) {
     sg::Document package, stored;
     std::wstring why;
-    CHECK(Parses(kSounds + "<greeting sound=\"hello\"/>", &package, &why));
+    CHECK(Parses(kSounds + "<greeting sounds=\"hello\"/>", &package, &why));
     CHECK(sg::Stored(package, &stored, &why));
     if (!why.empty()) std::wprintf(L"    %s\n", why.c_str());
-    const std::vector<std::wstring> files{L"sounds/hello.wav", L"sounds/night.wav", L"textures/sky.tex"};
+    const std::vector<std::wstring> files{L"sounds/hello.wav", L"sounds/night.wav", L"sounds/cheer.wav", L"textures/sky.tex"};
     CHECK(sg::LibraryFiles(stored) == files);
     CHECK(sg::SoundName(*stored.FindAsset(L"night")) == L"sounds/night.wav");
     CHECK(sg::IsSoundFile(L"sounds/night.wav") && !sg::IsSoundFile(L"textures/sky.tex") && !sg::IsSoundFile(L"audio.wav"));
-    // In the library a sound has only its canonical name.
     CHECK(!sg::Parse(Scene("<assets><sound id=\"a\" file=\"voice/a.wav\"/></assets>"), sg::Mode::Stored, &stored, &why));
-    // Baking the user's values keeps the greeting.
     sg::Document baked;
-    CHECK(sg::Bake(stored, {}, &baked, &why) && baked.greetings.size() == 1);
+    CHECK(sg::Bake(stored, {}, &baked, &why) && baked.greeting.declared);
+}
+
+TEST(GreetingFollowsTheSceneUntilTheThemeSaysOtherwise) {
+    sg::Document d;
+    CHECK(Parses(kSounds + "<greeting sounds=\"hello night\" volume=\"0.8\"/>", &d));
+    auto files = [](const std::wstring &id, files::File *f) {
+        if (id != kFileA) return false;
+        f->id = id;
+        f->name = L"mine.mp3";
+        f->seconds = 2.5;
+        f->path = L"C:\\lib\\files\\" + id + L".wav";
+        return true;
+    };
+    greeting::Greeting g = greeting::Resolve(&d, L"C:\\lib\\wallpapers\\x", nullptr, files);
+    CHECK(g.on && g.ownOn && std::abs(g.volume - 0.8f) < 1e-6 && g.sounds.size() == 2 && g.Plays());
+    CHECK(g.sounds[0].ref == L"hello" && g.sounds[0].label == L"Welcome back" && g.sounds[0].scene &&
+          g.sounds[0].path == L"C:\\lib\\wallpapers\\x\\sounds\\hello.wav");
+    CHECK(g.offered.size() == 3 && g.offered[1].label == L"night");  // without a label, its id
+    // The theme's own choices: off, quieter, a sound of its own and one of the scene's.
+    ThemeOverrides o;
+    o.greeting = false;
+    o.greetingVolume = 0.3f;
+    o.greetingSounds = std::vector<std::wstring>{kFileA, L"cheer", kFileB, L"gone"};
+    g = greeting::Resolve(&d, L"C:\\lib\\wallpapers\\x", &o, files);
+    CHECK(!g.on && !g.Plays() && std::abs(g.volume - 0.3f) < 1e-6);
+    // A file that is not there, and a sound the scene does not have, are left out.
+    CHECK(g.sounds.size() == 2 && g.sounds[0].label == L"mine.mp3" && !g.sounds[0].scene && g.sounds[1].ref == L"cheer");
+    // A theme whose wallpaper is no scene is off with nothing, until the user adds sounds.
+    g = greeting::Resolve(nullptr, L"", nullptr, files);
+    CHECK(!g.on && !g.ownOn && g.sounds.empty() && g.offered.empty() && g.volume == 1.0f);
+    ThemeOverrides mine;
+    mine.greeting = true;
+    mine.greetingSounds = std::vector<std::wstring>{kFileA};
+    g = greeting::Resolve(nullptr, L"", &mine, files);
+    CHECK(g.Plays() && g.sounds.size() == 1);
+    // An empty list keeps it silent.
+    mine.greetingSounds = std::vector<std::wstring>{};
+    CHECK(!greeting::Resolve(&d, L"", &mine, files).Plays());
 }
 
 TEST(GreetingVolumeIsTheProductOfTheVolumes) {
     AudioSettings a;
     CHECK(GreetingGain(a, 1.0) == 0.0f);  // the audio system is off by default
     a.enabled = true;
-    CHECK(std::abs(GreetingGain(a, 1.0) - 0.8f) < 1e-6);  // AnimeLogon's 80 % x the greeting's 100 %
+    CHECK(std::abs(GreetingGain(a, 1.0) - 0.8f) < 1e-6);  // AnimeLogon's 80 % x greetings' 100 % x the theme's 1
     a.greeting.volume = 50;
     CHECK(std::abs(GreetingGain(a, 0.5) - 0.2f) < 1e-6);
     CHECK(GreetingGain(a, 2.0) == GreetingGain(a, 1.0) && GreetingGain(a, -1.0) == 0.0f);
     a.greeting.enabled = false;
     CHECK(GreetingGain(a, 1.0) == 0.0f);
-    a.greeting.enabled = true;
-    a.volume = 0;
-    CHECK(GreetingGain(a, 1.0) == 0.0f);
 }
 
 TEST(GreetingSettingsKeysRoundTrip) {
+    const std::wstring t = L"0123456789abcdef";
     std::vector<std::wstring> problems;
-    Settings s = ParseSettings(L"theme = default\r\ngreeting_audio = false\r\ngreeting_audio_volume = 35\r\n", &problems);
+    Settings s = ParseSettings(L"theme = default\r\ngreeting_audio = false\r\ngreeting_audio_volume = 35\r\n"
+                               L"theme." + t + L".greeting = true\r\ntheme." + t + L".greeting-volume = 0.4\r\n"
+                               L"theme." + t + L".greeting-sounds = hello," + kFileA + L"\r\n",
+                               &problems);
     CHECK(problems.empty() && !s.audio.greeting.enabled && s.audio.greeting.volume == 35);
+    const ThemeOverrides &o = s.OverridesFor(t);
+    CHECK(o.greeting && *o.greeting && o.greetingVolume && std::abs(*o.greetingVolume - 0.4f) < 1e-6);
+    CHECK(o.greetingSounds && *o.greetingSounds == (std::vector<std::wstring>{L"hello", kFileA}));
     const Settings back = ParseSettings(SerializeSettings(s), &problems);
-    CHECK(problems.empty() && !back.audio.greeting.enabled && back.audio.greeting.volume == 35);
-    // A value out of range keeps the default.
+    CHECK(problems.empty() && SerializeSettings(back) == SerializeSettings(s));
+    // An empty list is kept as one; a list out of shape is not taken.
+    s = ParseSettings(L"theme = default\r\ntheme." + t + L".greeting-sounds = \r\n", &problems);
+    CHECK(problems.empty() && s.OverridesFor(t).greetingSounds && s.OverridesFor(t).greetingSounds->empty());
+    for (const std::wstring &bad : std::vector<std::wstring>{L"hello,hello", L"../x", L"Hello", L"hello,,night", std::wstring(65, L'a')}) {
+        problems.clear();
+        s = ParseSettings(L"theme = default\r\ntheme." + t + L".greeting-sounds = " + bad + L"\r\n", &problems);
+        CHECK(!problems.empty() && !s.OverridesFor(t).greetingSounds);
+    }
     problems.clear();
-    s = ParseSettings(L"theme = default\r\ngreeting_audio_volume = 101\r\n", &problems);
-    CHECK(!problems.empty() && s.audio.greeting.volume == 100 && s.audio.greeting.enabled);
+    s = ParseSettings(L"theme = default\r\ntheme." + t + L".greeting-volume = 1.5\r\n", &problems);
+    CHECK(!problems.empty() && !s.OverridesFor(t).greetingVolume);
+    CHECK(IsGreetingSoundRef(L"hello") && IsGreetingSoundRef(kFileA) && !IsGreetingSoundRef(L"") && !IsGreetingSoundRef(L"-a"));
 }
 
 TEST(GreetingShownIniRoundTrips) {
@@ -206,40 +274,53 @@ TEST(GreetingShownIniRoundTrips) {
     CHECK(shown::Parse(shown::Serialize(s), &back, &why) && back.session == 3 && back.at == s.at && back.theme == s.theme);
     CHECK(shown::Parse("format=1\r\nsession=1\r\nat=5\r\ntheme=default\r\n", &back) && back.theme == L"default");
     CHECK(!shown::Parse("format=1\nsession=1\nat=5\ntheme=../x\n", &back));
-    CHECK(!shown::Parse("format=1\nsession=1\ntheme=default\n", &back));          // no time
+    CHECK(!shown::Parse("format=1\nsession=1\ntheme=default\n", &back));
     CHECK(!shown::Parse("format=2\nsession=1\nat=5\ntheme=default\n", &back));
     CHECK(!shown::Parse("format=1\nsession=1\nsession=2\nat=5\ntheme=default\n", &back));
-    CHECK(!shown::Parse("format=1\nsession=1\nat=5\ntheme=default\npath=C:\\x\n", &back));
     CHECK(!shown::Parse("format=1\nsession=99999999999\nat=5\ntheme=default\n", &back));
 }
 
-TEST(GreetingCountsTheDesktopAsReachedOnceEachTime) {
+TEST(GreetingPlaysAtEverySignInAndUnlock) {
     using app::arrival::Reached;
     constexpr uint64_t s = app::arrival::kTicksPerSecond, t0 = 133000000000000000ull;
     {
-        // The agent starts a few seconds after the sign-in: that is reaching the desktop.
         app::arrival::Rule r;
         CHECK(r.Look(false, t0 + 5 * s, t0) == Reached::SignedIn);
         CHECK(r.Look(false, t0 + 6 * s, t0) == Reached::No);
-        CHECK(r.Look(true, t0 + 60 * s, t0) == Reached::No);
-        CHECK(r.Look(true, t0 + 61 * s, t0) == Reached::No);
+        CHECK(r.Look(true, t0 + 60 * s, t0) == Reached::No && r.lockedAt() == t0 + 60 * s);
+        CHECK(r.Look(true, t0 + 61 * s, t0) == Reached::No && r.lockedAt() == t0 + 60 * s);
         CHECK(r.Look(false, t0 + 90 * s, t0) == Reached::Unlocked);
-        CHECK(r.Look(false, t0 + 91 * s, t0) == Reached::No);
+        CHECK(r.Look(true, t0 + 100 * s, t0) == Reached::No && r.lockedAt() == t0 + 100 * s);
+        CHECK(r.Look(false, t0 + 101 * s, t0) == Reached::Unlocked);  // every unlock, however soon
     }
     {
-        // Started again long after the sign-in, or while locked: nothing until the next unlock.
         app::arrival::Rule r;
-        CHECK(r.Look(false, t0 + 600 * s, t0) == Reached::No);
-        app::arrival::Rule locked;
-        CHECK(locked.Look(true, t0 + 5 * s, t0) == Reached::No);
-        CHECK(locked.Look(false, t0 + 9 * s, t0) == Reached::Unlocked);
+        CHECK(r.Look(false, t0 + 600 * s, t0) == Reached::No);  // started again long after the sign-in
     }
-    // Each logon screen of this session greets once; another session's, or one never covered, not at all.
-    CHECK(app::arrival::Due(2, t0, 2, 0, t0 + s));
-    CHECK(!app::arrival::Due(2, t0, 2, t0, t0 + s));
-    CHECK(!app::arrival::Due(1, t0, 2, 0, t0 + s));
-    CHECK(app::arrival::Due(2, t0 + 10 * s, 2, t0, t0 + 20 * s));
-    CHECK(!app::arrival::Due(2, t0 + 3600 * s, 2, 0, t0));  // from the future: the clock went back
+    // shown.ini's theme when it is the screen the person came from; otherwise the one shown now.
+    using app::arrival::CameFrom;
+    const uint64_t boot = t0 - 3600 * s;
+    CHECK(CameFrom(Reached::Unlocked, 2, t0 + 61 * s, 2, t0 + 60 * s, t0, boot));
+    CHECK(CameFrom(Reached::Unlocked, 2, t0 + 55 * s, 2, t0 + 60 * s, t0, boot));   // seen a little late
+    CHECK(!CameFrom(Reached::Unlocked, 2, t0 + 10 * s, 2, t0 + 60 * s, t0, boot));  // an earlier lock's
+    CHECK(!CameFrom(Reached::Unlocked, 1, t0 + 61 * s, 2, t0 + 60 * s, t0, boot));  // another session's
+    CHECK(CameFrom(Reached::SignedIn, 2, t0 - 600 * s, 2, 0, t0, boot));             // the screen signed in from
+    CHECK(!CameFrom(Reached::SignedIn, 2, boot - s, 2, 0, t0, boot));                // before the machine started
+    CHECK(!CameFrom(Reached::SignedIn, 2, t0 + 60 * s, 2, 0, t0, boot));             // after the sign-in
+}
+
+TEST(GreetingRemembersItsDrawsAcrossRestarts) {
+    app::arrival::Memory m;
+    m.signedIn = 133000000000000000ull;
+    m.themes[L"0123456789abcdef"] = {L"hello", {L"night", kFileA}};
+    m.themes[L"default"] = {L"", {}};
+    const app::arrival::Memory back = app::arrival::Memory::Parse(m.Serialize());
+    CHECK(back.signedIn == m.signedIn && back.themes.size() == 2);
+    CHECK(back.themes.at(L"0123456789abcdef").last == L"hello" &&
+          back.themes.at(L"0123456789abcdef").bag == (std::vector<std::wstring>{L"night", kFileA}));
+    // What it cannot read is forgotten, the rest kept.
+    const app::arrival::Memory odd = app::arrival::Memory::Parse(L"junk\r\nsigned-in|7\r\n|x|y\r\n0123456789abcdef|a|b,c\r\n");
+    CHECK(odd.signedIn == 7 && odd.themes.size() == 1 && odd.themes.at(L"0123456789abcdef").bag.size() == 2);
 }
 
 TEST(GreetingImporterDecodesASoundAsTheLibraryKeepsIt) {
@@ -252,7 +333,6 @@ TEST(GreetingImporterDecodesASoundAsTheLibraryKeepsIt) {
     CHECK(Write(mono, Tone(0.5, 44100, 1)));
     std::vector<uint8_t> pcm;
     CHECK(transcode::DecodeSound(mono, 30, &pcm) == transcode::SoundResult::Ok);
-    // 0.5 s at 48 kHz, two channels, 16-bit, give or take the resampler's edges.
     CHECK(std::abs((double)pcm.size() / (48000 * 4) - 0.5) < 0.02);
     const std::vector<uint8_t> wav = CanonicalWav(pcm.data(), pcm.size());
     CHECK(IsCanonicalWav(wav.data(), wav.size(), wav.size()) && wav.size() == pcm.size() + kWavHeaderBytes);

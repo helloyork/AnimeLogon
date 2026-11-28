@@ -55,4 +55,11 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
 // A component file (.xml), staged for --commit-component as dir\component.xml, normalised.
 Result Component(const std::wstring &source, const std::wstring &dir);
 
+// A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for
+// `--commit-file <dir> audio` as dir\sound.wav, the library's form (files.h), and dir\file.ini with
+// its name. Refused when it holds no sound Windows can decode or lasts longer than `maxSeconds`.
+// `id` receives the id the library will keep it under (the SHA-256 of sound.wav), `seconds` how
+// long it plays. Needs COM on the calling thread.
+Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeconds, std::wstring *id, double *seconds);
+
 }  // namespace staging

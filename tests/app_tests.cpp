@@ -2,6 +2,7 @@
 // in memory.
 #include "check.h"
 
+#include <cmath>
 #include <map>
 #include <string>
 
@@ -288,6 +289,48 @@ TEST(AppImportableTypesAreTheImportersOwn) {
     using namespace app::importable;
     for (const wchar_t *e : kPictures) CHECK(staging::LooksLikePicture(std::wstring(L"C:\\a.") + e));
     for (const wchar_t *e : kVideos) CHECK(!staging::LooksLikePicture(std::wstring(L"C:\\a.") + e));
+}
+
+// A theme's greeting follows its scene's suggestion until changed; only what differs is kept, a sound
+// added to a greeting that has none turns it on, and the page is told what the scene offers.
+TEST(AppLibraryGreetingFollowsTheSceneUntilChanged) {
+    wchar_t temp[MAX_PATH]{}; GetTempPathW(MAX_PATH,temp);
+    const std::wstring path=std::wstring(temp)+L"scene-greeting-"+RandomHex(6)+L".xml";
+    const std::string xml="<scene format=\"2\" name=\"T\"><assets><sound id=\"hello\" file=\"sounds/hello.wav\" label=\"Hello\"/>"
+        "<sound id=\"night\" file=\"sounds/night.wav\"/></assets><greeting sounds=\"hello\" volume=\"0.8\"/><fill/></scene>";
+    HANDLE file=CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE); if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n=0; CHECK(WriteFile(file,xml.data(),(DWORD)xml.size(),&n,nullptr) && n == xml.size()); CloseHandle(file);
+    struct Remove { std::wstring path; ~Remove() { DeleteFileW(path.c_str()); } } remove{path};
+    auto stores=Stores(); auto &wp=stores.store.wallpapers[kWallpaperX]; wp.kind=WallpaperKind::Scene; wp.scenePath=path;
+    app::Library library(stores); CHECK(library.Open(kThemeT));
+    auto g = library.Greeting(kThemeT);
+    CHECK(g.on && g.sounds.size() == 1 && g.sounds[0].label == L"Hello" && std::abs(g.volume - 0.8f) < 1e-6);
+    // Saying what the scene says keeps nothing.
+    CHECK(library.SetGreeting(true) && library.SetGreetingVolume(0.8f, 0) && library.Modifications(kThemeT) == 0);
+    CHECK(library.SetGreetingVolume(0.5f, 0) && library.AddGreetingSound(L"night") && library.Modifications(kThemeT) == 2);
+    g = library.Greeting(kThemeT);
+    CHECK(g.sounds.size() == 2 && g.sounds[1].ref == L"night");
+    CHECK(!library.SetGreetingSounds({L"hello", L"hello"}) && !library.SetGreetingSounds({L"../x"}));
+    CHECK(library.SetGreetingSounds({L"hello"}) && library.Modifications(kThemeT) == 1);
+    CHECK(library.Save());
+    const ThemeOverrides saved = ParseSettings(stores.written).OverridesFor(kThemeT);
+    CHECK(saved.greetingVolume && !saved.greetingSounds && !saved.greeting);
+    json::Writer writer; library.WriteOpen(writer); json::Value opened;
+    CHECK(json::Parse(writer.text(),&opened));
+    const auto &greeting = opened[L"greeting"];
+    CHECK(greeting[L"on"].Bool() && greeting[L"volumeModified"].Bool() && greeting[L"sounds"].size() == 1);
+    CHECK(greeting[L"offered"].size() == 1 && greeting[L"offered"][0][L"ref"].Str() == L"night" && greeting[L"suggested"].Bool());
+    CHECK(library.ResetGreeting() && library.Modifications(kThemeT) == 0 && !library.ResetGreeting());
+    // Without a scene: off and empty, and the first sound added turns it on.
+    CHECK(library.SetWallpaper(kWallpaperY));
+    g = library.Greeting(kThemeT);
+    CHECK(!g.on && g.sounds.empty() && g.offered.empty());
+    CHECK(library.AddGreetingSound(L"night"));
+    const ThemeOverrides &o = library.settings().OverridesFor(kThemeT);
+    CHECK(o.greeting && *o.greeting && o.greetingSounds && o.greetingSounds->size() == 1);
+    // Undone in one step, both together.
+    CHECK(library.Undo() && !library.settings().OverridesFor(kThemeT).greeting);
 }
 
 TEST(AppLibraryKeepsOnlyRealChanges) {
