@@ -871,6 +871,8 @@
   "settings.component_displays.detail": "コンポーネントはサインイン画面を表示するディスプレイに表示されます。「複製」を選ぶと、ほかのディスプレイにも各ディスプレイの解像度に合わせて表示されます。",
   "settings.components": "コンポーネント",
   "settings.components.show": "コンポーネントを表示",
+  "settings.component_input": "コンポーネントの操作",
+  "settings.component_input.detail": "ロック画面でコンポーネントのボタンをクリックまたはタップすると、復帰せずにそのボタンが動作します。オフにすると、どこをクリックしても復帰します。",
   "settings.components.show.detail": "オフにすると、すべてのテーマで壁紙のみが表示されます。",
   "settings.displays": "ディスプレイ",
   "settings.enable": "AnimeLogon を有効にする",

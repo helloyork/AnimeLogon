@@ -213,6 +213,78 @@ float WakeProgress(const plan::Plan &plan, double at) {
     return seconds > 0.0f ? std::clamp((float)(at - g_overlay.fadeStart) / seconds, 0.0f, 1.0f) : 1.0f;
 }
 
+// The components' buttons (press.h): the screen's presenter and components while it is up and
+// they take presses (settings.ini `component_input`); null otherwise.
+press::Router g_press;
+Presenter *g_pressPresenter = nullptr;
+ComponentLayer *g_pressLayer = nullptr;
+// The pen or finger holding a button down, and what it is.
+UINT32 g_pressPointer = 0;
+press::Device g_pressDevice = press::Device::Mouse;
+
+bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
+
+std::optional<press::Hit> PressableAt(POINT at, RECT *display) {
+    return Pressing() ? g_pressPresenter->PressableAt(at, display) : std::nullopt;
+}
+
+// Carries out what pressing answered; `what` names, for the log, what woke the screen.
+void Act(const press::Outcome &o, const wchar_t *what) {
+    if (o.wake) {
+        g_press.Cancel();
+        Wake(what);
+    } else if (!o.action.empty() && g_pressLayer) {
+        ALOG(L"components: a button -- %s", o.action.c_str());
+        if (o.action == L"wake") {
+            g_press.Cancel();
+            Wake(L"a component's button");
+        } else {
+            g_pressLayer->Turn(o.instance, o.action);
+        }
+    }
+    if (g_pressLayer) g_pressLayer->SetPointer(g_press);
+}
+
+// A raw mouse packet before it is looked at for a wake (inputsink::Filter): a press at a dark
+// display only lights it, and the left button pressed on a component's button goes to the button.
+// The cursor says where. Everything else wakes the screen as it always did.
+void RouteRaw(RAWINPUT &input, DWORD tick) {
+    if (input.header.dwType != RIM_TYPEMOUSE || !g_overlay.intent.Fresh(tick)) return;
+    USHORT &flags = input.data.mouse.usButtonFlags;
+    constexpr USHORT kDowns = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN |
+                              RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN;
+    if (!g_overlay.displayOn) {
+        flags &= ~kDowns;
+        return;
+    }
+    if (!Pressing()) return;
+    POINT at{};
+    if (!GetCursorPos(&at)) return;
+    RECT display{};
+    const std::optional<press::Hit> hit = PressableAt(at, &display);
+    Act(g_press.Move(press::Device::Mouse, at, hit), L"");
+    if ((flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding()) {
+        const press::Outcome o = g_press.Down(press::Device::Mouse, at, hit, display, PreciseSeconds());
+        if (!o.wake) {
+            flags &= ~RI_MOUSE_LEFT_BUTTON_DOWN;  // the button has it
+            g_pressDevice = press::Device::Mouse;
+            Act(o, L"");
+        }
+    }
+    if (flags & RI_MOUSE_LEFT_BUTTON_UP) Act(g_press.Up(press::Device::Mouse, at, hit), L"");
+    if (flags & RI_MOUSE_WHEEL) Act(g_press.Wheel(hit, (SHORT)input.data.mouse.usButtonData), L"");
+    if (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN)) g_press.Cancel();
+}
+
+// A pen or finger on the screen (WM_POINTERDOWN, -UPDATE, -UP): where it is, and which device.
+bool PointerAt(WPARAM wp, POINT *at, press::Device *device) {
+    POINTER_INFO info{};
+    if (!GetPointerInfo(GET_POINTERID_WPARAM(wp), &info)) return false;
+    *at = info.ptPixelLocation;
+    *device = info.pointerType == PT_PEN ? press::Device::Pen : press::Device::Touch;
+    return true;
+}
+
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_WTSSESSION_CHANGE:
@@ -222,7 +294,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_INPUT:
         if (hwnd == g_overlay.inputWindow) {
-            if (inputsink::ReadMessage(reinterpret_cast<HRAWINPUT>(lp), g_overlay.intent, (DWORD)GetMessageTime()))
+            if (inputsink::ReadMessage(reinterpret_cast<HRAWINPUT>(lp), g_overlay.intent, (DWORD)GetMessageTime(), RouteRaw))
                 Wake(L"a press seen by raw input");
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -230,11 +302,44 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // A pen or a finger touching the screen wakes it as a click does, on whichever of the
         // windows it touched; nothing is withheld. A pen hovering or coming into range sends no
         // WM_POINTERDOWN. The mouse is left to raw input: without EnableMouseInPointer it sends
-        // no pointer messages, and a touchpad's clicks are mouse clicks.
+        // no pointer messages, and a touchpad's clicks are mouse clicks. At a dark display it
+        // only lights it; on a component's button it presses the button.
         POINTER_INPUT_TYPE type = PT_POINTER;
         const bool penOrTouch = GetPointerType(GET_POINTERID_WPARAM(wp), &type) && (type == PT_PEN || type == PT_TOUCH);
-        if (g_overlay.intent.ObservePointer(penOrTouch, (DWORD)GetMessageTime()))
+        const DWORD tick = (DWORD)GetMessageTime();
+        if (penOrTouch && g_overlay.intent.Fresh(tick)) {
+            if (!g_overlay.displayOn) return DefWindowProcW(hwnd, msg, wp, lp);
+            POINT at{};
+            press::Device device = press::Device::Touch;
+            RECT display{};
+            if (Pressing() && !g_press.Holding() && PointerAt(wp, &at, &device))
+                if (const std::optional<press::Hit> hit = PressableAt(at, &display)) {
+                    g_pressPointer = GET_POINTERID_WPARAM(wp);
+                    g_pressDevice = device;
+                    Act(g_press.Down(device, at, hit, display, PreciseSeconds()), L"");
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+        }
+        if (g_overlay.intent.ObservePointer(penOrTouch, tick))
             Wake(type == PT_PEN ? L"a pen touching the screen" : L"a touch on the screen");
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP: {
+        // The pen or finger holding a button: it may slide off it, swipe up from the bottom edge,
+        // or let go.
+        POINT at{};
+        press::Device device = press::Device::Touch;
+        if (g_press.Holding() && g_pressDevice != press::Device::Mouse && GET_POINTERID_WPARAM(wp) == g_pressPointer &&
+            PointerAt(wp, &at, &device)) {
+            const std::optional<press::Hit> hit = PressableAt(at, nullptr);
+            if (msg == WM_POINTERUP) {
+                g_pressPointer = 0;
+                Act(g_press.Up(g_pressDevice, at, hit), L"");
+            } else {
+                Act(g_press.Move(g_pressDevice, at, hit), L"a swipe up from the bottom edge");
+            }
+        }
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     case keyhook::kWakeMessage:  // a withheld wake key, from the hook thread
@@ -894,6 +999,20 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     };
     Beat();
     setUpComponents();
+    // The components' buttons take presses while this screen is up, unless the settings say
+    // every press wakes it; never past this scope, which the layer outlives.
+    struct PressScope {
+        ~PressScope() {
+            g_pressPresenter = nullptr;
+            g_pressLayer = nullptr;
+            g_pressPointer = 0;
+            g_press.Cancel();
+        }
+    } pressScope;
+    if (withComponents && settings.componentInput) {
+        g_pressPresenter = &presenter;
+        g_pressLayer = &layer;
+    }
     if (withComponents && feed.Poll(&snapshot)) layer.SetData(snapshot);
     if (withComponents) {
         presenter.SetComponentOpacity(0.0f);
@@ -946,7 +1065,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
     auto bindInput = [&](HWND window) {
         if (!window || window == g_overlay.inputWindow) return;
         const HWND old = g_overlay.inputWindow;
-        if (inputsink::Drain(old, g_overlay.intent)) Wake(L"a press seen by raw input");
+        if (inputsink::Drain(old, g_overlay.intent, RouteRaw)) Wake(L"a press seen by raw input");
         UnregisterHotKey(old, kRescueHotkeyId);
         if (power) UnregisterPowerSettingNotification(power);
         g_overlay.inputWindow = window;
@@ -1242,7 +1361,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, const Options &opt, HIN
         double ahead = 0.0;
         const double shownAt = PreciseSeconds() + (!emergency && presenter.SecondsToNextComposition(&ahead) ? ahead : 0.0);
 
-        if (inputsink::Drain(g_overlay.inputWindow, g_overlay.intent) || g_overlay.intent.requested()) Wake(L"a press seen by raw input");
+        if (inputsink::Drain(g_overlay.inputWindow, g_overlay.intent, RouteRaw) || g_overlay.intent.requested()) Wake(L"a press seen by raw input");
+        // A button held long enough does its long press.
+        if (g_press.Holding()) Act(g_press.Tick(PreciseSeconds()), L"");
 
         if (g_overlay.displayOn == false) {
             LASTINPUTINFO li{sizeof(li), 0};

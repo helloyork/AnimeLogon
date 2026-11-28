@@ -318,6 +318,8 @@ struct Text {
     int decimals = 0;
 
     Live live;
+    // Format 2: the <button> it is part of, by its place in Resolved::buttons; -1 for none.
+    int button = -1;
 };
 
 struct Line {
@@ -330,6 +332,9 @@ struct Line {
     // x, y and origin place it.
     bool wraps = false;
     Live live;
+    // In a free panel: the <button> the line is, written straight in the panel and placed by its
+    // own x and y (Resolved::buttons); -1 for none.
+    int button = -1;
 };
 
 struct Shadow {
@@ -371,8 +376,17 @@ struct Panel {
     int part = 0;
 };
 
+// Format 2: what pressing a <button> does. The elements it holds say which button they are part of
+// (Text::button, Line::button); where they are drawn is where it can be pressed.
+struct Button {
+    std::wstring key;  // the <button>'s Live key, so the same button is known from one evaluation to the next
+    // The actions (alc::IsAction) for a press, a long press and the wheel; empty for none.
+    std::wstring action, longpress, wheelUp, wheelDown;
+};
+
 struct Resolved {
     std::vector<Panel> panels;
+    std::vector<Button> buttons;
     // A format 2 component's images (alcrender.h), for the images its panels show.
     std::shared_ptr<const alc::Images> images;
 };

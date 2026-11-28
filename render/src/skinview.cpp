@@ -981,6 +981,14 @@ void SkinView::SetSession(bool locked, const std::wstring &user) {
     ++sessionVersion_;
 }
 
+void SkinView::SetPointer(int page, const std::wstring &hovered, const std::wstring &pressed) {
+    if (page == page_ && hovered == hovered_ && pressed == pressed_) return;
+    page_ = page;
+    hovered_ = hovered;
+    pressed_ = pressed;
+    ++sessionVersion_;
+}
+
 void SkinView::Carry(skin::Resolved *next, double now) {
     std::set<std::wstring> before, leaving, after;
     EachLive(skin_, [&](const skin::Live &l) {
@@ -1056,6 +1064,9 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.format = format_;
     moment.locked = locked_;
     moment.user = user_;
+    moment.page = page_;
+    moment.hovered = hovered_;
+    moment.pressed = pressed_;
     skin::Resolved drawn = instance_->Render(moment);
     if (!first) Carry(&drawn, Now());
     if (drawn == skin_) return false;
@@ -1940,29 +1951,33 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     whole.holdY[1] = built.at.y + originY + (top + lastBaseline) / 2.0f;
     whole.holdY[2] = built.at.y + originY + lastBaseline;
     built.bounds.push_back(whole);
+    std::map<int, D2D1_RECT_F> pressable;
     for (size_t i = 0; i < lines.size(); ++i) {
         const Line &l = lines[i];
         if (!l.layout) continue;
         for (const Line::Run &r : l.runs) {
+            const skin::Text &item = panel.lines[i].texts[r.text];
             const auto place = std::find_if(built.spectra.begin(), built.spectra.end(), [&](const Built::Spectrum &s) {
                 return s.line == i && s.text == r.text;
             });
+            D2D1_RECT_F box{};
             if (place != built.spectra.end()) {  // its room, rather than the line's height
-                built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + panel.lines[i].texts[r.text].name,
-                                        D2D1::RectF(built.at.x + place->box.left, built.at.y + place->box.top,
-                                                    built.at.x + place->box.right, built.at.y + place->box.bottom)});
-                continue;
+                box = D2D1::RectF(built.at.x + place->box.left, built.at.y + place->box.top, built.at.x + place->box.right,
+                                  built.at.y + place->box.bottom);
+            } else {
+                DWRITE_HIT_TEST_METRICS hit{};
+                UINT32 count = 0;
+                if (FAILED(l.layout->HitTestTextRange(r.range.startPosition, r.range.length, 0.0f, 0.0f, &hit, 1, &count)) ||
+                    !count)
+                    continue;
+                const float x = built.at.x + origins[i].x + hit.left, y = built.at.y + origins[i].y + hit.top;
+                box = D2D1::RectF(x, y, x + hit.width, y + hit.height);
             }
-            DWRITE_HIT_TEST_METRICS hit{};
-            UINT32 count = 0;
-            if (FAILED(l.layout->HitTestTextRange(r.range.startPosition, r.range.length, 0.0f, 0.0f, &hit, 1, &count)) ||
-                !count)
-                continue;
-            const float x = built.at.x + origins[i].x + hit.left, y = built.at.y + origins[i].y + hit.top;
-            built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + panel.lines[i].texts[r.text].name,
-                                    D2D1::RectF(x, y, x + hit.width, y + hit.height)});
+            built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + item.name, box});
+            if (item.button >= 0 && item.live.leaving < 0.0) Press(&pressable, item.button, box);
         }
     }
+    Pressable(built, pressable);
     Backdrop(built, panel, built.at.x + refX - before, built.at.y + originY + top, built.at.x + refX + after,
              built.at.y + originY + bottom, px);
     return true;
@@ -2061,16 +2076,40 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
         whole.holdY[c] = c == 0 ? whole.rect.top : c == 1 ? (whole.rect.top + whole.rect.bottom) / 2.0f : whole.rect.bottom;
     }
     built.bounds.push_back(whole);
+    std::map<int, D2D1_RECT_F> pressable;
     for (size_t i = 0; i < lines.size(); ++i) {
         if (!placed[i]) continue;
         const skin::Line &source = panel.lines[i];
         const std::wstring name = source.wraps && !source.texts.empty() ? source.texts.front().name : L"";
-        built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + (name.empty() ? L"" : L"." + name),
-                                D2D1::RectF(built.at.x + ox + boxes[i].left, built.at.y + oy + boxes[i].top,
-                                            built.at.x + ox + boxes[i].right, built.at.y + oy + boxes[i].bottom)});
+        const D2D1_RECT_F box = D2D1::RectF(built.at.x + ox + boxes[i].left, built.at.y + oy + boxes[i].top,
+                                            built.at.x + ox + boxes[i].right, built.at.y + oy + boxes[i].bottom);
+        built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + (name.empty() ? L"" : L"." + name), box});
+        // A button written straight in the panel is the line; one written in a line of the panel
+        // is taken as the whole line, whose own parts are not measured apart here.
+        int button = source.live.leaving < 0.0 ? source.button : -1;
+        if (button < 0 && source.live.leaving < 0.0 && !source.texts.empty() && source.texts.front().button >= 0 &&
+            std::all_of(source.texts.begin(), source.texts.end(), [&](const skin::Text &t) { return t.button == source.texts.front().button; }))
+            button = source.texts.front().button;
+        if (button >= 0) Press(&pressable, button, box);
     }
+    Pressable(built, pressable);
     Backdrop(built, panel, built.at.x + ox + left, built.at.y + oy + upper, built.at.x + ox + right, built.at.y + oy + lower, px);
     return true;
+}
+
+void SkinView::Press(std::map<int, D2D1_RECT_F> *pressable, int button, const D2D1_RECT_F &box) {
+    const auto it = pressable->find(button);
+    if (it == pressable->end()) {
+        pressable->emplace(button, box);
+        return;
+    }
+    D2D1_RECT_F &r = it->second;
+    r = D2D1::RectF(std::min(r.left, box.left), std::min(r.top, box.top), std::max(r.right, box.right), std::max(r.bottom, box.bottom));
+}
+
+void SkinView::Pressable(Built &built, const std::map<int, D2D1_RECT_F> &pressable) const {
+    for (const auto &[button, rect] : pressable)
+        if (button >= 0 && (size_t)button < drawn_.buttons.size()) built.regions.push_back({drawn_.buttons[button], rect});
 }
 
 bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
@@ -2253,6 +2292,13 @@ std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
         for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.bounds.begin(), b.bounds.end());
+    return out;
+}
+
+std::vector<SkinView::Region> SkinView::Regions(size_t slot) const {
+    std::vector<Region> out;
+    if (slot < slots_.size())
+        for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.regions.begin(), b.regions.end());
     return out;
 }
 

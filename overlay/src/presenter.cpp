@@ -473,6 +473,17 @@ bool Presenter::MoveComponentsTo(const RECT &monitor) {
     return true;
 }
 
+std::optional<press::Hit> Presenter::PressableAt(POINT at, RECT *display) const {
+    if (!components_ || componentsFailed_ || componentOpacity_ <= 0.0f) return std::nullopt;
+    for (size_t i = 0; i < targets_.size() && i < componentsPerTarget_.size(); ++i) {
+        const Target &t = targets_[i];
+        if (!t.showComponents || !PtInRect(&t.rect, at)) continue;
+        if (display) *display = t.rect;
+        return components_->HitTest(i, (float)(at.x - t.rect.left), (float)(at.y - t.rect.top), componentsPerTarget_[i]);
+    }
+    return std::nullopt;
+}
+
 bool Presenter::Owns(HWND hwnd) const {
     for (const Window &w : windows_)
         if (w.hwnd == hwnd) return true;

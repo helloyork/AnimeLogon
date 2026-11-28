@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "animelogon/skinview.h"
+#include "press.h"
 
 class ComponentLayer {
 public:
@@ -48,6 +49,15 @@ public:
     void SetEntrance(float seconds);
     bool Entering() const;
 
+    // The button under (`x`, `y`) of slot `slot`'s window, in its pixels, among the instances
+    // `which` names there: the one drawn last, on top, wins. None where no button is.
+    std::optional<press::Hit> HitTest(size_t slot, float x, float y, const std::vector<size_t> &which) const;
+    // What each instance's buttons show, as `router` has the pointer (press::Router), for the next
+    // Tick.
+    void SetPointer(const press::Router &router);
+    // Carries out a page action (alc::PageAfter) for `instance`; true when its page changed.
+    bool Turn(size_t instance, const std::wstring &action);
+
     // Draws the instances `which` names, in that order, onto `surface`, a window's back
     // buffer. `slot` keeps one cache per window.
     bool Draw(IDXGISurface *surface, UINT width, UINT height, size_t slot, const std::vector<size_t> &which,
@@ -60,6 +70,8 @@ private:
     // Each instance has its own device context; Direct2D shares the target between them, as
     // they come from one device.
     std::vector<std::unique_ptr<animelogon::SkinView>> views_;
+    // For each view: how many pages its component has (format 1's one), and the page it shows.
+    std::vector<int> pages_, page_;
     bool locked_ = false;
     std::wstring user_;
 };

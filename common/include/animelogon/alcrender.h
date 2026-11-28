@@ -16,6 +16,7 @@
 //   session   state ("locked" while somebody signed in has locked the computer, else "startup");
 //             user, the signed-in person's name while locked.
 //   settings  the placement's values for the component's settings (alc::ValueOf).
+//   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   store, public, system   empty for now; service.ready is false.
 // Whatever has no value is nil, and words that would be empty are nil too, so `a or b` falls back.
 #pragma once
@@ -44,6 +45,10 @@ struct Moment {
     RegionalFormat format;                 // in the style's language already (FormatFor)
     bool locked = false;                   // session.state
     std::wstring user;                     // session.user, while locked
+    // The placement's own state on the screen: its page (component.page), and the <button> the
+    // pointer is over and the one held down, by key (skin::Button::key); empty for none.
+    int page = 1;
+    std::wstring hovered, pressed;
 };
 
 // Which parts of a moment a component's markup reads, so it is evaluated again only when they
@@ -64,6 +69,7 @@ constexpr size_t kMaxLines = 64;     // lines of one panel
 constexpr size_t kMaxItems = 64;     // texts, bars and spectra of one line
 constexpr size_t kMaxRepeats = 1000; // times one {#each} repeats its body
 constexpr size_t kMaxWords = 4096;   // characters of one text
+constexpr size_t kMaxButtons = 64;   // buttons of one evaluation
 constexpr int kRenderSteps = 200000; // expression steps for one evaluation (expr::Budget)
 
 // Where a component's images come from, by the asset path its markup names (assets/...): the

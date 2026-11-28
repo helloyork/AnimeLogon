@@ -203,6 +203,9 @@ export function SettingsPage() {
           <Row title={t('settings.media')} description={t('settings.media.detail')}>
             {() => <Switch label={t('settings.media')} checked={set.media} onChange={v => global('media', v)} />}
           </Row>
+          <Row title={t('settings.component_input')} description={t('settings.component_input.detail')}>
+            {() => <Switch label={t('settings.component_input')} checked={set.componentInput} onChange={v => global('componentInput', v)} />}
+          </Row>
         </Group>
 
         <Group title={t('settings.displays')}>

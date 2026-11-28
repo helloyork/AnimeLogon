@@ -58,6 +58,8 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     view->Set(drawing, style, format);
     *index = views_.size();
     views_.push_back(std::move(view));
+    pages_.push_back(1);
+    page_.push_back(1);
     return true;
 }
 
@@ -67,9 +69,35 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
     view->SetSession(locked_, user_);
+    const int pages = instance->component().pages;
     view->Set(std::move(instance), style, format);
     *index = views_.size();
     views_.push_back(std::move(view));
+    pages_.push_back(std::max(1, pages));
+    page_.push_back(1);
+    return true;
+}
+
+std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y, const std::vector<size_t> &which) const {
+    for (auto it = which.rbegin(); it != which.rend(); ++it) {
+        if (*it >= views_.size()) continue;
+        const std::vector<animelogon::SkinView::Region> regions = views_[*it]->Regions(slot);
+        for (auto r = regions.rbegin(); r != regions.rend(); ++r)
+            if (x >= r->rect.left && x < r->rect.right && y >= r->rect.top && y < r->rect.bottom)
+                return press::Hit{*it, r->button};
+    }
+    return std::nullopt;
+}
+
+void ComponentLayer::SetPointer(const press::Router &router) {
+    for (size_t i = 0; i < views_.size(); ++i) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i));
+}
+
+bool ComponentLayer::Turn(size_t instance, const std::wstring &action) {
+    if (instance >= views_.size()) return false;
+    const int next = animelogon::alc::PageAfter(action, page_[instance], pages_[instance]);
+    if (next == page_[instance]) return false;
+    page_[instance] = next;
     return true;
 }
 
