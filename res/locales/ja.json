@@ -290,7 +290,7 @@
   "inspector.fit.fill": "ページ幅に合わせる",
   "inspector.fit.fit": "画面のサイズに合わせる",
   "inspector.fit.stretch": "拡大して表示",
-  "inspector.full": "コンポーネントの上限 (非表示のものを含めて 8 個) に達しました。",
+  "inspector.full": "コンポーネントの上限 (非表示のものを含めて 64 個) に達しました。",
   "inspector.greeting": "あいさつ",
   "inspector.greeting.on": "あいさつを有効にする",
   "inspector.greeting.detail": "サインインまたはロック解除後、デスクトップが表示されると、次のサウンドから 1 つをランダムに再生します。同じサウンドが 2 回続けて再生されることはありません。",

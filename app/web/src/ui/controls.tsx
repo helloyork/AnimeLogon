@@ -265,7 +265,9 @@ export function Select({ id, label, options, value, onChange, size = 'md', disab
   );
 }
 
-// A list one can also type into to find an entry (the fonts).
+// A list one can also type into to find an entry (the fonts). What is typed only searches: emptying
+// the field, or typing what no entry starts with, leaves the choice as it was, and closing the list
+// without picking shows the chosen entry again.
 export function SearchSelect({ id, label, options, value, onChange, size = 'sm', render, placeholder }: {
   id?: string;
   label?: string;
@@ -280,12 +282,20 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
   const [query, setQuery] = useState<string | null>(null);
   const q = (query ?? '').trim().toLowerCase();
   const shown = (q ? options.filter(o => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)) : options).slice(0, 200);
+  // Fluent reports a selection with no value whenever the typed text stops matching the chosen entry
+  // (on deleting its last letter, say). That is not a choice: taking it as one put the chosen entry's
+  // name back into the field under the cursor, so nothing could be typed after it.
+  const pick = (optionValue: string | undefined) => {
+    if (optionValue == null) return;
+    setQuery(null);
+    if (optionValue !== value) onChange(optionValue);
+  };
   return (
     <FluentCombobox id={id} aria-label={label} className={cx('select', size === 'sm' && 'sm')} size={size === 'sm' ? 'small' : 'medium'}
       expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
       value={query ?? current} selectedOptions={[value]} placeholder={placeholder}
       onChange={e => setQuery(e.target.value)} onOpenChange={(_, d) => !d.open && setQuery(null)}
-      onOptionSelect={(_, d) => { setQuery(null); if (d.optionValue != null && d.optionValue !== value) onChange(d.optionValue); }}>
+      onOptionSelect={(_, d) => pick(d.optionValue)}>
       {shown.map(o => <Option key={o.value || '-'} value={o.value} text={o.label} style={render?.(o)}>{o.label}</Option>)}
     </FluentCombobox>
   );

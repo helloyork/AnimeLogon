@@ -108,6 +108,9 @@ public:
                 if (!Music(e)) return false;
             } else if (e.name == L"component") {
                 if (theme_->components.size() >= kMaxInstances) return Fail(e, L"too many components");
+                // More than 8 say format 2 (theme.h), as music does.
+                if (!second && theme_->components.size() >= kMaxFormat1Instances)
+                    return Fail(e, L"more than 8 components need format 2");
                 if (!Component(e)) return false;
             } else {
                 return Fail(e, L"unknown element <" + e.name + L">");
@@ -375,7 +378,7 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
         } else if (!o.ref) {
             if (problems) problems->push_back(L"instance " + id + L" is not in the theme and is given no component -- ignored");
         } else if (e.components.size() >= kMaxInstances) {
-            if (problems) problems->push_back(L"instance " + id + L" would make more than 8 -- ignored");
+            if (problems) problems->push_back(L"instance " + id + L" would make more than " + std::to_wstring(kMaxInstances) + L" -- ignored");
         } else {
             e.components.push_back({id, *o.ref, o.visible.value_or(true), o.values});
         }
@@ -386,13 +389,13 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
 std::string Normalize(const Theme &theme) {
     xml::Element root;
     root.name = L"theme";
-    // A theme with music or a crossfade says format 2, one without 1, which AnimeLogon before them
-    // reads too.
+    // A theme with music, a crossfade or more than 8 components says format 2, one without 1,
+    // which AnimeLogon before them reads too.
     const bool music = theme.music != kMusicVideo || theme.musicVolume != 1.0f || theme.musicCrossfade > 0.0f;
     // So does one carrying a format 2 component, which AnimeLogon before them cannot show.
     const bool format2 = std::any_of(theme.components.begin(), theme.components.end(),
                                      [](const Instance &i) { return IsPackageFormat2Ref(i.ref); });
-    const bool second = music || theme.crossfade > 0.0f || format2;
+    const bool second = music || theme.crossfade > 0.0f || format2 || theme.components.size() > kMaxFormat1Instances;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     xml::Element wallpaper;

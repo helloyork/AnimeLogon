@@ -155,5 +155,5 @@ shows them in its previews; the real lock screen does not use it.
 In the AnimeLogon app, open a theme with **Customize**, select **Add component** under
 **Components** and choose **A component .xml file**. Windows asks for administrator approval once:
 components are kept where only administrators can write, because the lock screen shows them before
-anyone signs in. A theme holds up to 8 components. To share a theme with its components, export it,
+anyone signs in. A theme holds up to 64 components. To share a theme with its components, export it,
 or build an `.altheme` as `reference/theme-package.md` describes.

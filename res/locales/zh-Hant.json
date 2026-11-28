@@ -290,7 +290,7 @@
   "inspector.fit.fill": "填滿",
   "inspector.fit.fit": "最適大小",
   "inspector.fit.stretch": "延展",
-  "inspector.full": "已達 8 個元件的上限（含已隱藏的元件）。",
+  "inspector.full": "已達 64 個元件的上限（含已隱藏的元件）。",
   "inspector.greeting": "問候",
   "inspector.greeting.on": "啟用問候",
   "inspector.greeting.detail": "每次登入或解鎖並進入桌面後，從下列聲音中隨機播放一段。同一段聲音不會連續播放兩次。",
