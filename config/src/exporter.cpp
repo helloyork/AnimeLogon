@@ -83,6 +83,26 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         for (auto it = i.sets.begin(); it != i.sets.end();)
             it = skin::Accepts(c, it->first, it->second) ? std::next(it) : i.sets.erase(it);
         if (IsBuiltInComponent(i.ref) || componentFiles.count(i.ref)) continue;
+        if (c.format2) {
+            // A format 2 component goes in as its own archive: component.alc with its assets and
+            // modules. The bitmaps decoded from the assets are made again when it is imported.
+            const std::wstring file = L"components/" + i.ref + L".alcomponent";
+            std::vector<std::wstring> names;
+            if (c.folder.empty() || !Format2Files(c.folder, &names, package::kMaxComponentEntries - 1))
+                return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": its files cannot be listed");
+            std::vector<package::Item> parts{{"component.alc", c.folder + L"\\component.alc", {}}};
+            for (const std::wstring &name : names) {
+                std::wstring native = name;
+                std::replace(native.begin(), native.end(), L'/', L'\\');
+                parts.push_back({ToUtf8(name), c.folder + L"\\" + native, {}});
+            }
+            package::Item packed{ToUtf8(file), L"", {}};
+            if (!package::WriteToMemory(parts, &packed.bytes, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": " + why);
+            componentFiles[i.ref] = file;
+            components.push_back(std::move(packed));
+            continue;
+        }
         const std::wstring file = L"components/" + i.ref + L".xml";
         componentFiles[i.ref] = file;
         components.push_back({ToUtf8(file), L"", Bytes(skin::Normalize(c))});
