@@ -1,0 +1,139 @@
+// Format 2 components: one file, component.alc, in the component's folder next to its assets\ and
+// lib\. It is written like a Svelte component:
+//
+//   <meta format="2" name="Weather" author="someone"/>
+//   <settings> ... </settings>                 what each placement can adjust (the theme editor)
+//   <feed> ... </feed>                         data the person keeps for the component (the Feed page)
+//   <network> ... </network>                   the addresses its backend may reach
+//   <public label="..."/>                      it shows data on the start-up screen
+//   <channel listen="todo" into="tasks"/>      push channels
+//   <sources> ... </sources>                   declared sources a built-in backend fetches
+//   <keys take="space" action="..."/>          keys it takes without a script
+//   <script lang="lua" context="service">      its backend
+//   <script lang="lua">                        its frontend script
+//   ...markup...
+//
+// The markup is elements with attributes, text inside <text>, `{expression}` wherever a value
+// goes, and blocks: {#if c}...{:else if c}...{:else}...{/if}, {#each list as item, i}...{:else}...
+// {/each} and {@const name = expression}. Attributes are written name="text", name="text {expr}",
+// name={expr} or bare (true); directives are on:event={handler}, bind:value={...},
+// hover:/pressed:/pending:attribute="...", and transition:/in:/out:name={params}. Expressions are
+// expr.h's.
+//
+// The file is read here once, when the component is imported, and kept compiled: the logon screen
+// never reads the text. Scripts are kept as text for the script hosts; nothing here runs them.
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "animelogon/expr.h"
+#include "animelogon/xml.h"
+
+namespace animelogon::alc {
+
+constexpr size_t kMaxBytes = 512 * 1024;  // the whole file
+constexpr size_t kMaxNodes = 4096;        // markup nodes
+constexpr int kMaxDepth = 32;             // markup nesting
+constexpr size_t kMaxExpressions = 4096;
+constexpr size_t kMaxSettings = 48;
+constexpr size_t kMaxLabel = 80;
+
+// --- settings: what each placement of the component can adjust ------------------------------
+
+enum class SettingKind { Number, Toggle, Choice, Color, Text, Font, Place };
+
+struct Option {
+    std::wstring value, label;
+};
+
+struct Setting {
+    SettingKind kind = SettingKind::Number;
+    std::wstring id, label, detail, fallback;  // `fallback` is the default value as written
+    std::vector<Option> options;               // Choice
+    double min = 0, max = 100, step = 1;       // Number
+    size_t length = 200;                       // Text: the most characters
+};
+
+// Whether `value` is one this setting can take, written as settings.ini keeps it: a number,
+// "true"/"false", an option's value, #RRGGBB[AA], text, a font family, or "lat,lon".
+bool IsValue(const Setting &setting, const std::wstring &value);
+// The setting's value as expressions read it: a number, a boolean, a string, or for a place a
+// table {lat, lon, id}. `stored` is the value kept for the placement, if any and usable.
+expr::Value ValueOf(const Setting &setting, const std::wstring *stored);
+
+// --- markup ---------------------------------------------------------------------------------
+
+// A value written in markup: literal text, one expression, or text with expressions in it.
+struct Attribute {
+    enum class Kind { Literal, Expression, Template } kind = Kind::Literal;
+    std::wstring name;
+    std::wstring literal;                   // Literal
+    int expression = -1;                    // Expression: into Component::expressions
+    std::vector<std::wstring> texts;        // Template: the text around the expressions (one more)
+    std::vector<int> expressions;           // Template
+};
+
+// on:press, bind:value, hover:opacity, pressed:scale, pending:opacity, transition:fade, in:rise,
+// out:zoom. `value.name` is what follows the colon.
+struct Directive {
+    enum class Kind { On, Bind, Hover, Pressed, Pending, Transition, In, Out } kind = Kind::On;
+    Attribute value;
+    bool hasValue = false;
+};
+
+struct Node {
+    enum class Kind { Element, Text, If, Each, Const } kind = Kind::Element;
+    int line = 0;
+    // Element
+    std::wstring name;
+    std::vector<Attribute> attributes;
+    std::vector<Directive> directives;
+    std::vector<Node> children;  // Element, Each (the body)
+    // Text: the words, with expressions between them (texts has one more than expressions)
+    std::vector<std::wstring> texts;
+    std::vector<int> expressions;
+    // If: each condition with its body; `otherwise` is the {:else} body. Each: the {:else} body.
+    std::vector<int> conditions;
+    std::vector<std::vector<Node>> branches;
+    std::vector<Node> otherwise;
+    // Each: the list, and the names its body sees each item and its position (from 1) by.
+    // Const: `item` is the name and `expression` its value.
+    int expression = -1;
+    std::wstring item, index;
+
+    const Attribute *Find(std::wstring_view attribute) const;
+};
+
+struct Script {
+    std::wstring source;
+    // The file's line the source's first line is on (the rest of the <script> line), so line N
+    // of the script is line + N - 1 of the file.
+    int line = 0;
+};
+
+struct Component {
+    int format = 2;
+    std::wstring name, author;
+    std::vector<Setting> settings;
+    // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
+    // <channel> declarations, <sources> and <keys>.
+    std::vector<xml::Element> feed, network, channels, sources, keys;
+    std::optional<std::wstring> publicLabel;
+    std::optional<Script> backend, frontend;
+    std::vector<Node> markup;
+    std::vector<expr::Expression> expressions;
+
+    const Setting *FindSetting(std::wstring_view id) const;
+};
+
+// The root names markup may read besides its own locals: data, settings, the store, and the
+// backend (service.ready; service.name(...) in handlers).
+const std::vector<std::wstring> &DataRoots();
+
+// Reads component.alc. On failure `error` says what and on which line.
+bool Parse(std::string_view utf8, Component *out, std::wstring *error);
+
+}  // namespace animelogon::alc

@@ -1,5 +1,6 @@
 # Code shared by every program: paths, logs, settings, themes and their stores, and machine state.
 add_library(animelogon_common STATIC
+    src/alc.cpp
     src/audiocapture.cpp
     src/background.cpp
     src/bitmap.cpp
@@ -8,6 +9,7 @@ add_library(animelogon_common STATIC
     src/components.cpp
     src/data.cpp
     src/draw.cpp
+    src/expr.cpp
     src/files.cpp
     src/greeting.cpp
     src/music.cpp
