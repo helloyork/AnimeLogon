@@ -7,7 +7,7 @@ import { LANGUAGES, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
 import { send } from '../native';
 import { DisplaySketch } from '../displays';
-import { displayName, global, openLink, perMonitor, placeOf, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
+import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
 import { Button, cx, Select, Slider, Switch, type Choice } from '../ui/controls';
 
 // The control in a row is named by the row's title. `anchor` is what the icon in the system tray
@@ -219,7 +219,7 @@ export function SettingsPage() {
               {() => (
                 <Select label={displayName(m)} value={set.screens[m.key] || ''} onChange={v => global('screen.' + m.key, v)}
                   options={[{ value: '', label: t('settings.screen.follow', { name: themeOf(s.lib!.current)?.name ?? '' }) },
-                    ...s.lib!.themes.map(th => ({ value: th.id, label: th.name }))]} />
+                    ...favoritesFirst(s.lib!.themes).map(th => ({ value: th.id, label: th.name }))]} />
               )}
             </Row>
           ))}

@@ -53,6 +53,7 @@ export interface Settings {
   media: boolean;
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
+  favorites: string[];  // the installed themes marked as favourites, in the order they were marked
   // How scenes are drawn (settings.ini render_*): frame rates as a number, `display` or `still`;
   // video memory in MB, 0 for automatic; particles in percent.
   render: { quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string; videoMemory: number; particles: number };
