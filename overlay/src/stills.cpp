@@ -84,8 +84,9 @@ bool Compose(const Still &still, std::vector<uint8_t> *bgr, std::wstring *why) {
     if (w <= 0 || h <= 0) return *why = L"the display has no size", false;
     switch (still.wallpaper.source) {
     case plan::Source::Image:
-    case plan::Source::Scene: {
-        // A scene's still.bmp is read as an image wallpaper's image.bmp is.
+    case plan::Source::Scene:
+    case plan::Source::Plugin: {
+        // A scene's or a plugin's still.bmp is read as an image wallpaper's image.bmp is.
         picture::Image image;
         if (!picture::ReadImage(still.wallpaper.path, &image, why)) return false;
         const layout::Mapping m = layout::Map(image.width, image.height, still.canvas, still.rect, still.wallpaper.fit);

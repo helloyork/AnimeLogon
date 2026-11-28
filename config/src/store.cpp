@@ -8,6 +8,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/image.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -881,6 +882,8 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
         return Refused(L"plugin: refused", why);
     const plugin::Manifest &m = c.manifest;
     if (!IsWallpaperId(m.id) || m.id == kBundledWallpaper) return Refused(L"plugin: refused", L"its id is not one a wallpaper may have");
+    for (const wchar_t *kept : {kInfoName, plugin::kStillName})
+        if (m.Find(ToUtf8(kept))) return Refused(L"plugin: refused", std::wstring(L"it lists a file named ") + kept);
 
     const std::wstring target = In(t, WallpaperDir(m.id));
     const std::wstring incoming = target + L".new", outgoing = target + L".old";
@@ -907,7 +910,7 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
     if (e == ERROR_SUCCESS) e = t.MakeDirectory(incoming);
     if (e != ERROR_SUCCESS) return Refused(L"plugin", Format(L"%s cannot be made (%lu)", incoming.c_str(), e));
     std::set<std::wstring> made;
-    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> bytes, still;
     for (const package::Entry &entry : c.reader->Entries()) {
         if (entry.kind != package::Kind::PluginFile) continue;
         const plugin::File *f = m.Find(entry.name);
@@ -921,6 +924,20 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
             e = ERROR_INVALID_DATA;
         if (e == ERROR_SUCCESS) e = t.WriteBytes(path, bytes.data(), bytes.size());
         if (e != ERROR_SUCCESS) break;
+        if (entry.name == m.still) still = bytes;
+    }
+    // The still as the logon screen reads pictures. These bytes are the signed plugin's, checked
+    // against plugin.xml above, which is why this one picture is decoded here rather than as the
+    // signed-in user, as every picture from anywhere else is (image.h).
+    if (e == ERROR_SUCCESS) {
+        image::Picture picture;
+        std::wstring reason;
+        if (image::NormalizeBytes(still.data(), still.size(), &picture, &reason) != image::Status::Ok) {
+            t.RemoveTree(incoming);
+            return Refused(L"plugin: refused", L"its still picture cannot be read: " + reason);
+        }
+        const std::vector<uint8_t> bmp = bitmap::Build(picture.width, picture.height, picture.bgra.data(), picture.bgra.size());
+        e = bmp.empty() ? ERROR_INVALID_DATA : t.WriteBytes(incoming + L"\\" + plugin::kStillName, bmp.data(), bmp.size());
     }
     if (e == ERROR_SUCCESS) e = t.WriteBytes(incoming + L"\\" + plugin::kManifestName, c.xml.data(), c.xml.size());
     if (e == ERROR_SUCCESS) e = t.WriteBytes(incoming + L"\\" + plugin::kSignatureName, c.signature.data(), c.signature.size());

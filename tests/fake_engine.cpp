@@ -1,0 +1,114 @@
+// A stand-in for a signed plugin's engine, for pluginhost_tests.cpp: it speaks the wire of
+// animelogon/pluginipc.h and does what `--behave` says, without drawing anything but flat colours
+// and without a window.
+//   frames      frames into back alone; woken, takes over, then leaves with 3 a moment later
+//   front       the same, each frame with a front layer
+//   silent      beats, never draws
+//   nodevice    leaves with 2 at once
+//   notakeover  draws, and never answers a wake
+//   hang        draws; woken, takes over and its frame thread stops (no heartbeat), alive
+// Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
+// The first line of Command::values is copied into Status::room.
+#include <windows.h>
+#include <d3d11_1.h>
+#include <dxgi1_4.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "animelogon/pluginipc.h"
+
+using Microsoft::WRL::ComPtr;
+namespace ipc = animelogon::pluginipc;
+
+namespace {
+
+bool Device(const LUID &luid, ComPtr<ID3D11Device> *device) {
+    ComPtr<IDXGIFactory4> factory;
+    if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return false;
+    ComPtr<IDXGIAdapter> adapter;
+    if (FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)))) return false;
+    return SUCCEEDED(D3D11CreateDevice(adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                       D3D11_SDK_VERSION, &*device, nullptr, nullptr));
+}
+
+bool Open(ID3D11Device *device, HANDLE h, ComPtr<ID3D11Texture2D> *t, ComPtr<IDXGIKeyedMutex> *mutex, ComPtr<ID3D11RenderTargetView> *rtv) {
+    ComPtr<ID3D11Device1> d1;
+    return h && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&d1))) && SUCCEEDED(d1->OpenSharedResource1(h, IID_PPV_ARGS(&*t))) &&
+           SUCCEEDED(t->As(&*mutex)) && SUCCEEDED(device->CreateRenderTargetView(t->Get(), nullptr, &*rtv));
+}
+
+}  // namespace
+
+int wmain(int argc, wchar_t **argv) {
+    std::wstring behave = L"frames";
+    std::vector<HANDLE> handles;
+    for (int i = 1; i < argc; ++i) {
+        if (!wcscmp(argv[i], L"--behave") && i + 1 < argc) behave = argv[++i];
+        else if (!wcscmp(argv[i], L"--ipc"))
+            while (i + 1 < argc) handles.push_back((HANDLE)(uintptr_t)_wcstoui64(argv[++i], nullptr, 10));
+    }
+    if (handles.size() < 2) return (int)ipc::kExitBadCall;
+    const auto *cmd = static_cast<const ipc::Command *>(MapViewOfFile(handles[0], FILE_MAP_READ, 0, 0, 0));
+    auto *st = static_cast<ipc::Status *>(MapViewOfFile(handles[1], FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 0));
+    if (!cmd || !st || cmd->contract != ipc::kContract || cmd->size != sizeof(ipc::Command)) return (int)ipc::kExitBadCall;
+    // The command is read-only here: writing it must fail.
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!VirtualQuery(cmd, &mbi, sizeof(mbi)) || mbi.Protect != PAGE_READONLY) return (int)ipc::kExitBadCall;
+    {
+        const std::string values(cmd->values, std::min<size_t>(cmd->valuesBytes, sizeof(cmd->values)));
+        const std::string first = values.substr(0, values.find('\n'));
+        memcpy(st->room, first.data(), std::min(first.size(), sizeof(st->room) - 1));
+    }
+    if (behave == L"nodevice") return (int)ipc::kExitNoDevice;
+
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Texture2D> back, front;
+    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex;
+    ComPtr<ID3D11RenderTargetView> backRtv, frontRtv;
+    if (handles.size() < 4 || !Device(cmd->adapter, &device) || !Open(device.Get(), handles[2], &back, &backMutex, &backRtv) ||
+        !Open(device.Get(), handles[3], &front, &frontMutex, &frontRtv)) {
+        st->state = ipc::kFailed;
+        wcscpy_s(st->error, L"the fake engine could not open the textures");
+        return (int)ipc::kExitNoDevice;
+    }
+    device->GetImmediateContext(&context);
+
+    bool woken = false;
+    ULONGLONG tookOverAt = 0;
+    LONG frame = 0;
+    while (!cmd->stop) {
+        InterlockedIncrement(&st->heartbeat);
+        if (!woken && cmd->wake && behave != L"notakeover") {
+            woken = true;
+            st->wakeSeen = cmd->wake;
+            st->tookOverTick = tookOverAt = GetTickCount64();
+            InterlockedExchange(&st->state, ipc::kTookOver);
+            if (behave == L"hang") Sleep(INFINITE);
+        }
+        if (woken && GetTickCount64() - tookOverAt > 300) return (int)ipc::kExitDismissed;
+        if (!woken && behave != L"silent" && backMutex->AcquireSync(0, 0) == S_OK) {
+            const float b[4] = {0x80 / 255.f, 0x40 / 255.f, (frame & 255) / 255.f, 1.f};  // red, green, blue, alpha
+            context->ClearRenderTargetView(backRtv.Get(), b);
+            const bool withFront = behave == L"front" && frontMutex->AcquireSync(0, 0) == S_OK;
+            if (withFront) {
+                const float f[4] = {0x60 / 255.f, 0, 0, 0x80 / 255.f};
+                context->ClearRenderTargetView(frontRtv.Get(), f);
+                context->Flush();
+                frontMutex->ReleaseSync(1);
+            }
+            context->Flush();
+            st->front = withFront ? 1 : 0;
+            backMutex->ReleaseSync(1);
+            ++frame;
+            InterlockedIncrement(&st->frames);
+            InterlockedExchange(&st->state, ipc::kFrames);
+        }
+        Sleep(16);
+    }
+    return (int)(woken ? ipc::kExitDismissed : ipc::kExitNotWoken);
+}

@@ -1,0 +1,104 @@
+// A signed plugin's engine on the logon screen (animelogon/plugin.h, animelogon/pluginhost.h, host
+// mode of contract 1). One engine per appearance at most: the primary display's plugin, else the
+// first display's.
+//
+// - The screen is covered with the plugin's still (plan.h), as with any picture. Begin then verifies
+//   the installed plugin again and starts its engine on this desktop, beneath our windows. Its
+//   frames take over from the still with a crossfade once they come; until then the still stays, up
+//   to kFirstFrameMs -- a cold machine's first run has been seen to take 44 s.
+// - A failure leaves the still for the rest of the lock: the engine exits or says it failed, or no
+//   new frame for kStallMs while the display is on. Three locks in a row that failed, and it is not
+//   started again until another version is installed or the theme stops showing it. A first frame
+//   that never came is not counted.
+// - The components go between the engine's two layers: back (the whole picture), the components,
+//   then front (only its characters), when the frame has one.
+// - Woken, with the engine drawing on the primary display: Wake tells it and the screen's own wake
+//   transition does not run. The engine puts its window beneath ours and says it took over; ours
+//   go at once. If it has not within kHandoverMs, it is ended and the screen gives way as any
+//   theme's does.
+// - After a takeover the engine has the password screen until it exits (it does once the desktop
+//   is reached). The parked overlay watches it (Tend): no heartbeat for kHeartbeatMs ends it, and
+//   Windows' own screen shows, counted as dismissed as any abnormal ending is.
+// - Its own sound is its own: AnimeLogon's background music does not play with it (plan.h).
+#pragma once
+
+#include <windows.h>
+
+#include <optional>
+#include <string>
+
+#include "animelogon/pluginhost.h"
+#include "animelogon/settings.h"
+#include "plan.h"
+#include "presenter.h"
+
+class Plugins {
+public:
+    static constexpr ULONGLONG kFirstFrameMs = 60000;
+    static constexpr ULONGLONG kStallMs = 2000;
+    static constexpr ULONGLONG kHandoverMs = 1500;
+    static constexpr ULONGLONG kHeartbeatMs = 10000;
+    // How long an engine may stay on after the screen was used (signed in, unlocked) before it is
+    // stopped: it leaves by itself as soon as its desktop is not the one on the glass.
+    static constexpr ULONGLONG kAfterUseMs = 15000;
+    static constexpr ULONGLONG kFadeMs = 400;
+
+    Plugins() = default;
+    ~Plugins();
+    Plugins(const Plugins &) = delete;
+    Plugins &operator=(const Plugins &) = delete;
+
+    // Before the screen is covered: the plugin this appearance plays, if any.
+    void Prepare(const plan::Plan &plan);
+    // Once the screen is covered: starts the engine. `fps` is the frame rate cap for this lock
+    // (settings.h FrameRateNow); the still picture setting keeps the still.
+    void Begin(ID3D11Device *device, HWND insertAfter, int fps, animelogon::RenderQuality quality);
+    // Once a tick while the screen is up. True when the picture changed.
+    bool Tick(bool displayOn);
+    // What a display showing plugin wallpaper `w` draws: its still, with the engine's frames over it.
+    Presenter::Picture Picture(const plan::Wallpaper &w) const;
+    // The engine is drawing on the primary display, so a wake goes to it.
+    bool Drawing() const;
+
+    // Woken: tells the engine. False when there is none to take over.
+    bool Wake();
+    enum class Handover { Waiting, TookOver, Failed };
+    // After Wake, once a tick.
+    Handover Handing();
+
+    // The appearance is over. An engine that took the screen over is kept, and watched; any other
+    // is stopped.
+    void End();
+    // The graphics device was reset: the engine's textures are gone with it.
+    void FailAll(const std::wstring &why);
+
+    // Once a turn of the parked wait: watches an engine that has the password screen. `used` once
+    // the session is in use again.
+    void Tend(bool used);
+    bool Watching() const { return watching_; }
+
+private:
+    struct Chosen {
+        std::wstring id, version, dir;
+        animelogon::skin::Values values;
+        bool primary = false;
+        int width = 0, height = 0;
+    };
+    void Fail(const std::wstring &why, bool counted);
+    void Count();
+    void Load();
+    void Save();
+
+    std::optional<Chosen> chosen_;
+    animelogon::plugin::Engine engine_;
+    bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false;
+    ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;
+    unsigned frames_ = 0;
+    // Watching after a takeover.
+    LONG beat_ = 0;
+    ULONGLONG beatAt_ = 0, tendAt_ = 0, usedAt_ = 0;
+    // Failed locks in a row, for the plugin and version chosen; kept in plugin-health.ini.
+    int failures_ = 0;
+    bool healthRead_ = false;
+    std::wstring healthId_, healthVersion_;
+};

@@ -278,7 +278,8 @@ bool Refresh(const std::wstring &preview) {
     // as it is.
     if (wallpaper.source == plan::Source::None) return false;
     const bool video = wallpaper.source == plan::Source::Video;
-    const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene;
+    const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene ||
+                       wallpaper.source == plan::Source::Plugin;
     // Where the wallpaper sits on the primary display, as it is drawn there.
     const std::wstring placed =
         animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", animelogon::ToString(wallpaper.fit),
@@ -301,7 +302,9 @@ bool Refresh(const std::wstring &preview) {
     // is not keeps the key it always had.
     const bool own = wallpaper.source == plan::Source::Scene && !wallpaper.ownStill.empty() &&
                      wallpaper.path == wallpaper.ownStill;
-    const std::wstring drawn = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
+    std::wstring drawn = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
+    // A plugin's still is its version's: a newer version is baked again.
+    if (wallpaper.source == plan::Source::Plugin) drawn = L" plugin " + wallpaper.pluginVersion;
     // A video's key is what it was before themes, so the same video keeps the same background.
     const std::wstring key =
         (video ? animelogon::Format(L"%s|%s|%s", kVersion, wallpaper.id.c_str(), placed.c_str())

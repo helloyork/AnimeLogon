@@ -1,0 +1,179 @@
+// A plugin's engine as a child process (animelogon/pluginhost.h), against fake_engine.cpp: the wire,
+// frames with and without a front layer, the values, the wake and the takeover, and engines that
+// fail -- no device, no frames, no answer, a frame thread that stops. On WARP.
+#include "check.h"
+
+#include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <string>
+#include <vector>
+
+#include "animelogon/pluginhost.h"
+#include "animelogon/secure.h"
+
+using Microsoft::WRL::ComPtr;
+using namespace animelogon;
+
+namespace {
+
+ComPtr<ID3D11Device> Warp() {
+    ComPtr<ID3D11Device> device;
+    D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                      &device, nullptr, nullptr);
+    return device;
+}
+
+plugin::Launch FakeLaunch(const wchar_t *behave) {
+    plugin::Launch l;
+    l.exe = ANIMELOGON_FAKE_ENGINE;
+    l.package = l.exe.substr(0, l.exe.find_last_of(L"\\/"));
+    l.width = 64;
+    l.height = 32;
+    l.values = "room-a=on\nvolume=80\n";
+    l.extra = std::wstring(L"--behave ") + behave;
+    return l;
+}
+
+// Waits up to `ms` for `done`, taking frames meanwhile.
+template <class F> bool Within(plugin::Engine &e, DWORD ms, F done) {
+    for (const ULONGLONG end = GetTickCount64() + ms; GetTickCount64() < end; Sleep(5)) {
+        e.Poll();
+        if (done()) return true;
+    }
+    return done();
+}
+
+// The texel at (0, 0) of a view's texture, BGRA.
+uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view) {
+    if (!view) return 0;
+    ComPtr<ID3D11Resource> resource;
+    view->GetResource(&resource);
+    ComPtr<ID3D11Texture2D> texture;
+    if (FAILED(resource.As(&texture))) return 0;
+    D3D11_TEXTURE2D_DESC d{};
+    texture->GetDesc(&d);
+    d.BindFlags = 0;
+    d.MiscFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> staging;
+    ComPtr<ID3D11DeviceContext> context;
+    device->GetImmediateContext(&context);
+    if (FAILED(device->CreateTexture2D(&d, nullptr, &staging))) return 0;
+    context->CopyResource(staging.Get(), texture.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return 0;
+    const uint32_t texel = *static_cast<const uint32_t *>(m.pData);
+    context->Unmap(staging.Get(), 0);
+    return texel;
+}
+
+}  // namespace
+
+TEST(PluginEngineHandsOverFramesAndTheScreen) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    plugin::Engine e;
+    std::wstring why;
+    CHECK(e.Start(device.Get(), FakeLaunch(L"front"), &why));
+    CHECK(why.empty());
+    CHECK(e.Started() && e.pid() != 0 && e.width() == 64 && e.height() == 32);
+    // Frames come, each with its front layer; the values went across.
+    CHECK(Within(e, 15000, [&] { return e.taken() >= 3; }));
+    CHECK(e.state() == pluginipc::kFrames && e.frames() >= 3);
+    CHECK(e.Back() && e.Front());
+    const uint32_t back = TexelOf(device.Get(), e.Back());
+    CHECK(((back >> 8) & 0xff) == 0x40 && ((back >> 16) & 0xff) == 0x80 && (back >> 24) == 0xff);
+    CHECK(TexelOf(device.Get(), e.Front()) == 0x80600000u);
+    CHECK(e.room() == "room-a=on");
+    const LONG beat = e.heartbeat();
+    CHECK(Within(e, 2000, [&] { return e.heartbeat() > beat; }));
+    // Woken, it takes the screen over, then leaves by itself as the screen goes by.
+    CHECK(!e.TookOver());
+    e.Wake();
+    CHECK(Within(e, 2000, [&] { return e.TookOver(); }));
+    DWORD code = 99;
+    CHECK(Within(e, 5000, [&] { return e.Exited(&code); }));
+    CHECK(code == pluginipc::kExitDismissed);
+    CHECK(plugin::DescribeExit(code) == L"3, woken and gone by");
+}
+
+TEST(PluginEngineWithoutAFrontLayer) {
+    const ComPtr<ID3D11Device> device = Warp();
+    if (!device) return;
+    plugin::Engine e;
+    std::wstring why;
+    CHECK(e.Start(device.Get(), FakeLaunch(L"frames"), &why));
+    CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
+    CHECK(e.Back() && !e.Front());
+    // Told to stop, it goes; nothing of it is left.
+    const DWORD pid = e.pid();
+    e.Stop(5000);
+    CHECK(!e.Started() && !e.Back());
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    CHECK(!h || WaitForSingleObject(h, 0) == WAIT_OBJECT_0);
+    if (h) CloseHandle(h);
+}
+
+TEST(PluginEngineFailuresAreSeen) {
+    const ComPtr<ID3D11Device> device = Warp();
+    if (!device) return;
+    std::wstring why;
+    {
+        // No device: it leaves with 2, and never drew.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"nodevice"), &why));
+        DWORD code = 99;
+        CHECK(Within(e, 10000, [&] { return e.Exited(&code); }));
+        CHECK(code == pluginipc::kExitNoDevice && !e.Back());
+    }
+    {
+        // Alive and beating, but no frame.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"silent"), &why));
+        const LONG beat = e.heartbeat();
+        CHECK(Within(e, 5000, [&] { return e.heartbeat() > beat + 3; }));
+        CHECK(e.taken() == 0 && !e.Back() && !e.Exited());
+    }
+    {
+        // A wake it never answers: it stays as it was.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"notakeover"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 1; }));
+        e.Wake();
+        CHECK(!Within(e, 600, [&] { return e.TookOver(); }));
+    }
+    {
+        // Taken over, and then its frame thread stops: alive, no heartbeat. Ended by Kill.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"hang"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 1; }));
+        e.Wake();
+        CHECK(Within(e, 2000, [&] { return e.TookOver(); }));
+        const LONG beat = e.heartbeat();
+        Sleep(300);
+        CHECK(e.heartbeat() == beat && !e.Exited());
+        const DWORD pid = e.pid();
+        e.Kill();
+        HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+        CHECK(!h || WaitForSingleObject(h, 2000) == WAIT_OBJECT_0);
+        if (h) CloseHandle(h);
+    }
+    {
+        // A program that is not there is not started.
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(L"frames");
+        l.exe += L".missing.exe";
+        CHECK(!e.Start(device.Get(), l, &why) && !why.empty() && !e.Started());
+        // Nor with values longer than the wire holds, or no size.
+        l = FakeLaunch(L"frames");
+        l.values.assign(pluginipc::kValuesMax + 1, 'x');
+        CHECK(!e.Start(device.Get(), l, &why));
+        l = FakeLaunch(L"frames");
+        l.width = 0;
+        CHECK(!e.Start(device.Get(), l, &why));
+    }
+}

@@ -66,6 +66,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/exporter.cpp
         ${config_src}/remux.cpp
         ${config_src}/transcode.cpp
+        ${config_src}/transcodeapart.cpp
         ${config_src}/devices.cpp
         ${config_src}/fonts.cpp
     DESCRIPTION "AnimeLogon"

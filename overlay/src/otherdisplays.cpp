@@ -105,6 +105,7 @@ std::wstring KindOf(const plan::Wallpaper &w) {
     case plan::Source::Video: return L"the first frame of video " + w.id;
     case plan::Source::Image: return L"image " + w.id;
     case plan::Source::Scene: return L"the still of scene " + w.id;
+    case plan::Source::Plugin: return L"the still of plugin " + w.id;
     case plan::Source::Gradient: return L"the built-in wallpaper";
     case plan::Source::None: break;
     }

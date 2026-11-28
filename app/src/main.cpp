@@ -21,7 +21,9 @@
 #include "commit.h"
 #include "host.h"
 #include "lockscreen.h"
+#include "staging.h"
 #include "tray.h"
+#include "transcode.h"
 
 using namespace animelogon;
 
@@ -67,6 +69,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     const std::vector<std::wstring> args = argv ? std::vector<std::wstring>(argv + 1, argv + argc) : std::vector<std::wstring>();
     if (argv) LocalFree(argv);
+
+    // A video being converted for the window, in a process of its own (transcode.h).
+    if (!args.empty() && args[0] == transcode::kChildSwitch)
+        return transcode::RunChild(std::vector<std::wstring>(args.begin() + 1, args.end()));
 
     app::Arguments a;
     switch (app::ReadArguments(args, &a)) {
@@ -114,6 +120,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     }
     // The window's own log, beside its import directories.
     if (paths::CreateDirectories(paths::UserDataDir())) log::Open(paths::UserDataDir() + L"\\app.log");
+    staging::ConvertVideosApart();
 
     int code = 1;
     {

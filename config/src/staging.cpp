@@ -136,9 +136,12 @@ Result StageImage(const image::Picture &p, const std::wstring &dir, const std::w
     return r;
 }
 
+std::atomic<bool> g_apart{false};
+
 Result StageVideo(const transcode::Source &source, const std::wstring &dir, const std::wstring &name,
                   const std::atomic<bool> &cancel, const Progress &progress) {
-    const transcode::Result t = transcode::Run(source, dir, name, cancel, progress);
+    const transcode::Result t = g_apart.load() ? transcode::RunApart(source, dir, name, cancel, progress)
+                                               : transcode::Run(source, dir, name, cancel, progress);
     Result r;
     r.ok = t.ok;
     r.error = t.ok ? L"" : (t.error.empty() ? animelogon::i18n::Tr("transcode.error.failed") : t.error);
@@ -203,6 +206,8 @@ std::wstring RealPath(const std::wstring &dir) {
 Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir);
 
 }  // namespace
+
+void ConvertVideosApart() { g_apart = true; }
 
 std::wstring NewImportDir() {
     const std::wstring base = paths::UserDataDir();

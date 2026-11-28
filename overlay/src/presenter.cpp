@@ -145,6 +145,14 @@ bool Presenter::CreateShaders() {
     s.AddressU = s.AddressV = s.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     s.MaxLOD = D3D11_FLOAT32_MAX;
     if (FAILED(device_->CreateSamplerState(&s, &sampler_))) return false;
+    // A plugin's front layer goes over the components with its own (premultiplied) alpha.
+    D3D11_BLEND_DESC blend{};
+    blend.RenderTarget[0].BlendEnable = TRUE;
+    blend.RenderTarget[0].SrcBlend = blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blend.RenderTarget[0].DestBlend = blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+    blend.RenderTarget[0].BlendOp = blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+    if (FAILED(device_->CreateBlendState(&blend, &over_))) return false;
     // Without the blur the logon screen still works: a theme that asks for it is drawn sharp.
     blur_ = std::make_unique<GpuBlur>();
     if (!blur_->Create(device_.Get())) {
@@ -283,6 +291,7 @@ const Presenter::Texture *Presenter::Gradient(int rows) {
 const Presenter::Texture *Presenter::WallpaperTexture(const Target &target, animelogon::Scaling *fit) {
     switch (target.wallpaper.source) {
     case plan::Source::Scene:
+    case plan::Source::Plugin:
     case plan::Source::Image: {
         const auto it = images_.find(target.wallpaper.path);
         if (it == images_.end() || !it->second.texture.view) return nullptr;
@@ -656,6 +665,26 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
                 ALOG(L"present: the components could not be drawn -- continuing without them");
                 componentsFailed_ = true;
             }
+        }
+        // A plugin's characters, over the components (plugins.h): placed as its frame is, faded in
+        // with it, and as dark as the theme's brightness makes the frame under them.
+        if (pic.kind == Picture::Kind::Scene && pic.front && pic.sceneMix > 0 && placed) {
+            Params f = p;
+            f.source = 3.0f;
+            f.scale[0] = p.liveScale[0];
+            f.scale[1] = p.liveScale[1];
+            f.offset[0] = p.liveOffset[0];
+            f.offset[1] = p.liveOffset[1];
+            context_->UpdateSubresource(constants_.Get(), 0, nullptr, &f, 0, 0);
+            ID3D11RenderTargetView *direct[] = {rtv.Get()};
+            context_->OMSetRenderTargets(1, direct, nullptr);
+            context_->OMSetBlendState(over_.Get(), nullptr, 0xffffffff);
+            ID3D11ShaderResourceView *front[6] = {nullptr, nullptr, pic.front};
+            context_->PSSetShaderResources(0, 6, front);
+            context_->Draw(3, 0);
+            context_->PSSetShaderResources(0, 6, none);
+            context_->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+            context_->OMSetRenderTargets(0, nullptr, nullptr);
         }
         hr = w.swapChain->Present(0, 0);
         if (FAILED(hr)) {

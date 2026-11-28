@@ -79,6 +79,8 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
         if (!plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, why)) return false;
         if (m.id != id || m.version != w.pluginVersion) return *why = L"plugin.xml and wallpaper.ini disagree", false;
         for (const plugin::File &f : m.files) w.bytes += f.bytes;
+        w.imagePath = WallpaperDir(id) + L"\\" + plugin::kStillName;
+        if (!TrustedPayload(w.imagePath, &w.bytes, why)) return false;
     }
     if (w.kind == WallpaperKind::Scene) {
         w.scenePath = WallpaperDir(id) + L"\\scene.xml";

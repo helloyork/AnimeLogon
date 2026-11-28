@@ -7,7 +7,7 @@ cbuffer Params : register(b0) {
     float2 offset;
     float2 uvMax;     // the visible part of the video texture
     float dim;        // 0 shows the picture, 1 is black
-    float source;     // 0 black, 1 the video, 2 a picture
+    float source;     // 0 black, 1 the video, 2 a picture, 3 a plugin's front layer
     // A picture: how much of the scene shows over it. The video: how much of the outgoing frame
     // shows under it, where a loop crossfades back to its start (overlay/src/looping.h).
     float liveMix;
@@ -39,6 +39,13 @@ float3 Rgb(float y, float2 c) {
 float4 PS(float4 pos : SV_Position) : SV_Target {
     float2 uv = pos.xy * scale + offset;
     if (source < 0.5) return float4(0, 0, 0, 1);
+    // A plugin's front layer: premultiplied, blended over what is drawn already, faded in as the
+    // frame under it is (liveMix) and darkened by the same brightness.
+    if (source > 2.5) {
+        if (any(uv < 0) || any(uv > 1)) return float4(0, 0, 0, 0);
+        float4 c = picture.Sample(linearClamp, uv);
+        return float4(c.rgb * (1.0 - dim), c.a) * liveMix;
+    }
     // Pictures are drawn opaque, whatever their fourth byte says.
     if (source > 1.5) {
         float3 rgb = any(uv < 0) || any(uv > 1) ? float3(0,0,0) : picture.Sample(linearClamp, uv).rgb;
