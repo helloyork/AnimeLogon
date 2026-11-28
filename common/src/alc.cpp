@@ -1,0 +1,1054 @@
+#include "animelogon/alc.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cwchar>
+#include <cwctype>
+#include <memory>
+#include <set>
+
+#include "animelogon/text.h"
+
+namespace animelogon::alc {
+
+const Attribute *Node::Find(std::wstring_view attribute) const {
+    for (const Attribute &a : attributes)
+        if (a.name == attribute) return &a;
+    return nullptr;
+}
+
+const Setting *Component::FindSetting(std::wstring_view id) const {
+    for (const Setting &s : settings)
+        if (s.id == id) return &s;
+    return nullptr;
+}
+
+const std::vector<std::wstring> &DataRoots() {
+    static const std::vector<std::wstring> roots = {L"time",     L"battery", L"power", L"media",  L"session",
+                                                    L"system",   L"settings", L"store", L"public", L"service"};
+    return roots;
+}
+
+// --- settings -------------------------------------------------------------------------------
+
+namespace {
+
+bool ParseNumber(const std::wstring &text, double *out) {
+    if (text.empty() || text.size() > 32) return false;
+    wchar_t *end = nullptr;
+    const double value = std::wcstod(text.c_str(), &end);
+    if (end != text.c_str() + text.size() || !std::isfinite(value)) return false;
+    *out = value;
+    return true;
+}
+
+bool HasControl(const std::wstring &text) {
+    for (wchar_t c : text)
+        if (c < 0x20 || c == 0x7F) return true;
+    return false;
+}
+
+bool ParsePlace(const std::wstring &text, double *lat, double *lon) {
+    const size_t comma = text.find(L',');
+    if (comma == std::wstring::npos) return false;
+    return ParseNumber(std::wstring(Trim(text.substr(0, comma))), lat) && ParseNumber(std::wstring(Trim(text.substr(comma + 1))), lon) &&
+           *lat >= -90 && *lat <= 90 && *lon >= -180 && *lon <= 180;
+}
+
+bool IsColor(const std::wstring &text) {
+    if ((text.size() != 7 && text.size() != 9) || text[0] != L'#') return false;
+    for (size_t i = 1; i < text.size(); ++i)
+        if (!iswxdigit(text[i])) return false;
+    return true;
+}
+
+bool IsSettingId(const std::wstring &id) {
+    if (id.empty() || id.size() > 32 || !(id[0] >= L'a' && id[0] <= L'z')) return false;
+    for (wchar_t c : id)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
+    return true;
+}
+
+}  // namespace
+
+bool IsValue(const Setting &setting, const std::wstring &value) {
+    switch (setting.kind) {
+        case SettingKind::Number: {
+            double n;
+            return ParseNumber(value, &n) && n >= setting.min && n <= setting.max;
+        }
+        case SettingKind::Toggle: return value == L"true" || value == L"false";
+        case SettingKind::Choice:
+            return std::any_of(setting.options.begin(), setting.options.end(), [&](const Option &o) { return o.value == value; });
+        case SettingKind::Color: return IsColor(value);
+        case SettingKind::Text: return value.size() <= setting.length && !HasControl(value);
+        case SettingKind::Font: return value.size() <= 64 && !HasControl(value);
+        case SettingKind::Place: {
+            double lat, lon;
+            return ParsePlace(value, &lat, &lon);
+        }
+    }
+    return false;
+}
+
+expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
+    const std::wstring &text = stored && IsValue(setting, *stored) ? *stored : setting.fallback;
+    switch (setting.kind) {
+        case SettingKind::Number: {
+            double n = setting.min;
+            ParseNumber(text, &n);
+            return expr::Value::Number(n);
+        }
+        case SettingKind::Toggle: return expr::Value::Boolean(text == L"true");
+        case SettingKind::Place: {
+            double lat = 0, lon = 0;
+            if (!ParsePlace(text, &lat, &lon)) return {};
+            auto place = std::make_shared<expr::Table>();
+            place->fields[L"lat"] = expr::Value::Number(lat);
+            place->fields[L"lon"] = expr::Value::Number(lon);
+            place->fields[L"id"] = expr::Value::String(expr::ToText(expr::Value::Number(lat)) + L"," + expr::ToText(expr::Value::Number(lon)));
+            return expr::Value::Of(std::move(place));
+        }
+        default: return expr::Value::String(text);
+    }
+}
+
+// --- reading --------------------------------------------------------------------------------
+
+namespace {
+
+const wchar_t *const kElements[] = {L"panel", L"line",    L"text",   L"image",   L"shape", L"bar",
+                                    L"spectrum", L"button", L"slider", L"animate", L"pages", L"chart"};
+const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
+const wchar_t *const kFeedModules[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time",
+                                       L"place", L"secret", L"host", L"status", L"note"};
+const wchar_t *const kSources[] = {L"http", L"rss", L"calendar", L"image-url"};
+
+template <size_t N>
+bool OneOf(const std::wstring &name, const wchar_t *const (&list)[N]) {
+    for (const wchar_t *item : list)
+        if (name == item) return true;
+    return false;
+}
+
+// Which elements may hold which: panels at the top, lines and inline elements in panels, inline
+// elements in lines and buttons, words only in <text>, and <animate> in any element.
+bool Holds(const std::wstring &parent, const std::wstring &child) {
+    if (child == L"animate") return !parent.empty() && parent != L"animate";
+    if (parent.empty()) return child == L"panel";
+    if (parent == L"panel") return child == L"line" || OneOf(child, kInline);
+    if (parent == L"line") return OneOf(child, kInline);
+    if (parent == L"button") return OneOf(child, kInline) && child != L"button";
+    if (parent == L"pages") return child == L"line" || OneOf(child, kInline);
+    return false;
+}
+
+bool IsSpace(wchar_t c) { return c == L' ' || c == L'\t' || c == L'\r' || c == L'\n'; }
+
+bool IsNameStart(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || c == L'_'; }
+bool IsNameChar(wchar_t c) { return IsNameStart(c) || (c >= L'0' && c <= L'9') || c == L'-'; }
+
+// Why a reading stopped: the end of the file, a closing tag, or a block's {:...} or {/...}.
+struct Stop {
+    enum class Kind { End, Close, Delimiter } kind = Kind::End;
+    std::wstring text;  // Close: the element's name; Delimiter: what is inside the braces
+    size_t at = 0;
+};
+
+class Reader {
+public:
+    Reader(std::wstring text, Component *out) : text_(std::move(text)), out_(out) {
+        starts_.push_back(0);
+        for (size_t i = 0; i < text_.size(); ++i)
+            if (text_[i] == L'\n') starts_.push_back(i + 1);
+    }
+
+    bool Run(std::wstring *error) {
+        Stop stop;
+        if (!Children(&out_->markup, L"", false, 0, &stop) || !Expect(stop, Stop::Kind::End, L"")) return Failed(error);
+        if (!metaSeen_) {
+            Fail(0, L"the file must start with <meta format=\"2\" name=\"...\"/>");
+            return Failed(error);
+        }
+        std::vector<std::wstring> locals;
+        if (!Check(out_->markup, &locals)) return Failed(error);
+        return true;
+    }
+
+private:
+    // --- errors ----------------------------------------------------------------------------
+
+    int LineAt(size_t at) const {
+        return static_cast<int>(std::upper_bound(starts_.begin(), starts_.end(), at) - starts_.begin());
+    }
+
+    bool Fail(size_t at, const std::wstring &message) {
+        if (message_.empty()) message_ = Format(L"line %d: %s", LineAt(at), message.c_str());
+        return false;
+    }
+
+    bool Failed(std::wstring *error) const {
+        if (error) *error = message_.empty() ? L"the component could not be read" : message_;
+        return false;
+    }
+
+    bool Expect(const Stop &stop, Stop::Kind kind, const std::wstring &text) {
+        if (stop.kind == kind && stop.text == text) return true;
+        switch (stop.kind) {
+            case Stop::Kind::End: return Fail(stop.at, text.empty() ? L"the file ended early" : L"<" + text + L"> is not closed");
+            case Stop::Kind::Close: return Fail(stop.at, L"</" + stop.text + L"> closes nothing open");
+            default: return Fail(stop.at, L"{" + stop.text + L"} is not inside a block it belongs to");
+        }
+    }
+
+    // What is open, `opened` at `at`, ended at `stop` before its `closer`.
+    bool Unclosed(const Stop &stop, size_t at, const std::wstring &opened, const std::wstring &closer) {
+        switch (stop.kind) {
+            case Stop::Kind::End: return Fail(at, opened + L" is not closed with " + closer);
+            case Stop::Kind::Close: return Fail(stop.at, closer + L" is expected before </" + stop.text + L">");
+            default: return Fail(stop.at, closer + L" is expected before {" + stop.text + L"}");
+        }
+    }
+
+    // --- characters ------------------------------------------------------------------------
+
+    bool At(const wchar_t *s) const { return text_.compare(pos_, wcslen(s), s) == 0; }
+    void SkipSpace() {
+        while (pos_ < text_.size() && IsSpace(text_[pos_])) ++pos_;
+    }
+
+    bool SkipComment() {
+        if (!At(L"<!--")) return true;
+        const size_t end = text_.find(L"-->", pos_ + 4);
+        if (end == std::wstring::npos) return Fail(pos_, L"a comment is not closed");
+        pos_ = end + 3;
+        return true;
+    }
+
+    // The '}' that closes the '{' at `open`, skipping strings and nested braces.
+    bool FindClose(size_t open, size_t *close) {
+        int depth = 0;
+        for (size_t i = open; i < text_.size(); ++i) {
+            const wchar_t c = text_[i];
+            if (c == L'"' || c == L'\'') {
+                for (++i; i < text_.size() && text_[i] != c; ++i) {
+                    if (text_[i] == L'\\') ++i;
+                    if (i < text_.size() && text_[i] == L'\n') return Fail(i, L"a string in an expression is not closed");
+                }
+                if (i >= text_.size()) break;
+            } else if (c == L'{') {
+                ++depth;
+            } else if (c == L'}') {
+                if (--depth == 0) {
+                    *close = i;
+                    return true;
+                }
+            }
+        }
+        return Fail(open, L"'{' is not closed");
+    }
+
+    // Text with &amp; &lt; &gt; &quot; &apos; &#N; &#xH; made characters.
+    bool Decode(size_t from, size_t to, std::wstring *out) {
+        for (size_t i = from; i < to; ++i) {
+            if (text_[i] != L'&') {
+                out->push_back(text_[i]);
+                continue;
+            }
+            const size_t semi = text_.find(L';', i);
+            if (semi == std::wstring::npos || semi >= to || semi - i > 10) return Fail(i, L"a bare '&' (write &amp;)");
+            const std::wstring entity = text_.substr(i + 1, semi - i - 1);
+            if (entity == L"amp") out->push_back(L'&');
+            else if (entity == L"lt") out->push_back(L'<');
+            else if (entity == L"gt") out->push_back(L'>');
+            else if (entity == L"quot") out->push_back(L'"');
+            else if (entity == L"apos") out->push_back(L'\'');
+            else if (entity.size() > 1 && entity[0] == L'#') {
+                const bool hex = entity[1] == L'x' || entity[1] == L'X';
+                unsigned long cp = 0;
+                const std::wstring digits = entity.substr(hex ? 2 : 1);
+                if (digits.empty()) return Fail(i, L"an empty character reference");
+                for (wchar_t d : digits) {
+                    if (hex ? !iswxdigit(d) : !iswdigit(d)) return Fail(i, L"a bad character reference &" + entity + L";");
+                    cp = cp * (hex ? 16 : 10) + (iswdigit(d) ? d - L'0' : (d | 0x20) - L'a' + 10);
+                    if (cp > 0x10FFFF) return Fail(i, L"a character reference out of range");
+                }
+                if (cp == 0 || (cp >= 0xD800 && cp <= 0xDFFF)) return Fail(i, L"a character reference out of range");
+                if (cp < 0x10000) {
+                    out->push_back(static_cast<wchar_t>(cp));
+                } else {
+                    cp -= 0x10000;
+                    out->push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+                    out->push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+                }
+            } else {
+                return Fail(i, L"an unknown entity &" + entity + L";");
+            }
+            i = semi;
+        }
+        return true;
+    }
+
+    bool ReadName(std::wstring *out, bool attribute) {
+        const size_t start = pos_;
+        if (pos_ >= text_.size() || !IsNameStart(text_[pos_])) return Fail(pos_, L"a name is expected");
+        while (pos_ < text_.size() && IsNameChar(text_[pos_])) ++pos_;
+        if (attribute && pos_ < text_.size() && text_[pos_] == L':') {
+            ++pos_;
+            if (pos_ >= text_.size() || !IsNameStart(text_[pos_])) return Fail(pos_, L"a name is expected after ':'");
+            while (pos_ < text_.size() && IsNameChar(text_[pos_])) ++pos_;
+        }
+        *out = text_.substr(start, pos_ - start);
+        return true;
+    }
+
+    // --- expressions -----------------------------------------------------------------------
+
+    int AddExpression(const std::wstring &source, expr::Mode mode, size_t at) {
+        if (out_->expressions.size() >= kMaxExpressions) {
+            Fail(at, L"too many expressions");
+            return -1;
+        }
+        expr::Expression e;
+        std::wstring error;
+        if (!expr::Compile(source, mode, &e, &error)) {
+            Fail(at, L"{" + source + L"}: " + error);
+            return -1;
+        }
+        out_->expressions.push_back(std::move(e));
+        where_.push_back(at);
+        return static_cast<int>(out_->expressions.size()) - 1;
+    }
+
+    // --- plain elements: the sections ------------------------------------------------------
+
+    bool Plain(xml::Element *out, int depth) {
+        if (depth > 4) return Fail(pos_, L"the section nests too deeply");
+        const size_t start = pos_;
+        ++pos_;  // '<'
+        if (!ReadName(&out->name, false)) return false;
+        out->line = LineAt(start);
+        bool closed = false;
+        while (true) {
+            SkipSpace();
+            if (At(L"/>")) {
+                pos_ += 2;
+                closed = true;
+                break;
+            }
+            if (At(L">")) {
+                ++pos_;
+                break;
+            }
+            std::wstring name;
+            if (!ReadName(&name, false)) return false;
+            SkipSpace();
+            if (!At(L"=")) return Fail(pos_, L"the attribute " + name + L" needs a value");
+            ++pos_;
+            SkipSpace();
+            if (pos_ >= text_.size() || (text_[pos_] != L'"' && text_[pos_] != L'\'')) return Fail(pos_, L"an attribute value must be quoted");
+            const wchar_t quote = text_[pos_++];
+            const size_t end = text_.find(quote, pos_);
+            if (end == std::wstring::npos) return Fail(pos_, L"an attribute value is not closed");
+            std::wstring value;
+            if (!Decode(pos_, end, &value)) return false;
+            pos_ = end + 1;
+            if (out->Find(name)) return Fail(start, L"the attribute " + name + L" is written twice");
+            out->attributes.emplace_back(name, value);
+        }
+        if (closed) return true;
+        while (true) {
+            SkipSpace();
+            if (!SkipComment()) return false;
+            SkipSpace();
+            if (pos_ >= text_.size()) return Fail(start, L"<" + out->name + L"> is not closed");
+            if (At(L"</")) {
+                pos_ += 2;
+                std::wstring name;
+                if (!ReadName(&name, false)) return false;
+                SkipSpace();
+                if (!At(L">") || name != out->name) return Fail(pos_, L"</" + out->name + L"> is expected");
+                ++pos_;
+                return true;
+            }
+            if (At(L"<!--")) continue;
+            if (!At(L"<")) return Fail(pos_, L"<" + out->name + L"> holds elements only");
+            xml::Element child;
+            if (!Plain(&child, depth + 1)) return false;
+            out->children.push_back(std::move(child));
+        }
+    }
+
+    static std::wstring Get(const xml::Element &e, const wchar_t *name) {
+        const std::wstring *v = e.Find(name);
+        return v ? *v : std::wstring();
+    }
+
+    bool OnlyAttributes(const xml::Element &e, std::initializer_list<const wchar_t *> names) {
+        for (const auto &a : e.attributes)
+            if (std::none_of(names.begin(), names.end(), [&](const wchar_t *n) { return a.first == n; }))
+                return Fail(starts_[e.line - 1], L"<" + e.name + L"> has no attribute " + a.first);
+        return true;
+    }
+
+    bool Meta(const xml::Element &e, size_t at) {
+        if (metaSeen_ || seenOther_) return Fail(at, L"<meta> must come first, once");
+        metaSeen_ = true;
+        if (!OnlyAttributes(e, {L"format", L"name", L"author"})) return false;
+        const std::wstring format = Get(e, L"format");
+        if (format == L"1") return Fail(at, L"format 1 components are written as component.xml");
+        if (format != L"2") return Fail(at, format.empty() ? L"<meta> needs format=\"2\"" : L"format " + format + L" needs a newer AnimeLogon");
+        out_->name = Get(e, L"name");
+        out_->author = Get(e, L"author");
+        if (out_->name.empty() || out_->name.size() > kMaxLabel || HasControl(out_->name)) return Fail(at, L"<meta> needs a name of at most 80 characters");
+        if (out_->author.size() > kMaxLabel || HasControl(out_->author)) return Fail(at, L"the author is too long");
+        return true;
+    }
+
+    bool Settings(const xml::Element &section, size_t at) {
+        if (!section.attributes.empty()) return Fail(at, L"<settings> has no attributes");
+        for (const xml::Element &e : section.children) {
+            const size_t eat = starts_[e.line - 1];
+            Setting s;
+            if (e.name == L"number") s.kind = SettingKind::Number;
+            else if (e.name == L"toggle") s.kind = SettingKind::Toggle;
+            else if (e.name == L"choice") s.kind = SettingKind::Choice;
+            else if (e.name == L"color") s.kind = SettingKind::Color;
+            else if (e.name == L"text") s.kind = SettingKind::Text;
+            else if (e.name == L"font") s.kind = SettingKind::Font;
+            else if (e.name == L"place") s.kind = SettingKind::Place;
+            else return Fail(eat, L"unknown setting <" + e.name + L">");
+            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step"})) return false;
+            s.id = Get(e, L"id");
+            s.label = Get(e, L"label");
+            s.detail = Get(e, L"detail");
+            if (!IsSettingId(s.id)) return Fail(eat, L"a setting needs an id of lowercase letters, digits and _");
+            if (out_->FindSetting(s.id)) return Fail(eat, L"the setting " + s.id + L" is declared twice");
+            if (s.label.empty() || s.label.size() > kMaxLabel || HasControl(s.label)) return Fail(eat, L"the setting " + s.id + L" needs a label");
+            if (s.detail.size() > 200 || HasControl(s.detail)) return Fail(eat, L"the detail of " + s.id + L" is too long");
+            const bool numeric = s.kind == SettingKind::Number;
+            if (!numeric && s.kind != SettingKind::Text && (e.Find(L"min") || e.Find(L"max") || e.Find(L"step")))
+                return Fail(eat, L"only a number or a text takes min, max or step");
+            if (numeric) {
+                if ((e.Find(L"min") && !ParseNumber(Get(e, L"min"), &s.min)) || (e.Find(L"max") && !ParseNumber(Get(e, L"max"), &s.max)) ||
+                    (e.Find(L"step") && !ParseNumber(Get(e, L"step"), &s.step)) || s.min > s.max || s.step <= 0)
+                    return Fail(eat, L"the range of " + s.id + L" is not a range");
+            }
+            if (s.kind == SettingKind::Text && e.Find(L"max")) {
+                double n;
+                if (!ParseNumber(Get(e, L"max"), &n) || n < 1 || n > 2000 || n != std::floor(n)) return Fail(eat, L"a text's max is 1 to 2000");
+                s.length = static_cast<size_t>(n);
+            }
+            for (const xml::Element &o : e.children) {
+                if (s.kind != SettingKind::Choice || o.name != L"option") return Fail(starts_[o.line - 1], L"only a choice holds <option>s");
+                if (!OnlyAttributes(o, {L"value", L"label"})) return false;
+                Option option{Get(o, L"value"), Get(o, L"label")};
+                if (option.value.empty() || option.value.size() > 64 || HasControl(option.value) || option.label.empty() || option.label.size() > kMaxLabel)
+                    return Fail(starts_[o.line - 1], L"an option needs a value and a label");
+                if (std::any_of(s.options.begin(), s.options.end(), [&](const Option &x) { return x.value == option.value; }))
+                    return Fail(starts_[o.line - 1], L"the option " + option.value + L" is written twice");
+                s.options.push_back(std::move(option));
+            }
+            if (s.kind == SettingKind::Choice && s.options.empty()) return Fail(eat, L"the choice " + s.id + L" needs options");
+            if (const std::wstring *fallback = e.Find(L"default")) {
+                s.fallback = *fallback;
+            } else {
+                switch (s.kind) {
+                    case SettingKind::Number: s.fallback = expr::ToText(expr::Value::Number(s.min)); break;
+                    case SettingKind::Toggle: s.fallback = L"false"; break;
+                    case SettingKind::Choice: s.fallback = s.options[0].value; break;
+                    case SettingKind::Color: s.fallback = L"#FFFFFF"; break;
+                    case SettingKind::Place: return Fail(eat, L"a place needs a default");
+                    default: break;
+                }
+            }
+            if (!IsValue(s, s.fallback)) return Fail(eat, L"the default of " + s.id + L" is not a value it can take");
+            if (out_->settings.size() >= kMaxSettings) return Fail(eat, L"too many settings");
+            out_->settings.push_back(std::move(s));
+        }
+        return true;
+    }
+
+    bool Feed(const xml::Element &section, size_t at) {
+        if (!section.attributes.empty()) return Fail(at, L"<feed> has no attributes");
+        std::set<std::wstring> ids;
+        for (const xml::Element &e : section.children) {
+            const size_t eat = starts_[e.line - 1];
+            if (!OneOf(e.name, kFeedModules)) return Fail(eat, L"unknown Feed module <" + e.name + L">");
+            const std::wstring id = Get(e, L"id");
+            if (e.name != L"note") {
+                if (!IsSettingId(id)) return Fail(eat, L"a Feed module needs an id of lowercase letters, digits and _");
+                if (!ids.insert(id).second) return Fail(eat, L"the Feed module " + id + L" is declared twice");
+            }
+            for (const xml::Element &c : e.children) {
+                if (e.name == L"choice" && c.name == L"option") continue;
+                if (e.name != L"list" || c.name == L"list" || c.name == L"secret" || c.name == L"host" || c.name == L"note" || !OneOf(c.name, kFeedModules))
+                    return Fail(starts_[c.line - 1], L"<" + e.name + L"> cannot hold <" + c.name + L">");
+            }
+        }
+        out_->feed = section.children;
+        return true;
+    }
+
+    bool Network(const xml::Element &section, size_t at) {
+        if (!section.attributes.empty()) return Fail(at, L"<network> has no attributes");
+        for (const xml::Element &e : section.children) {
+            const size_t eat = starts_[e.line - 1];
+            if (e.name != L"allow") return Fail(eat, L"<network> holds <allow> entries");
+            if (!OnlyAttributes(e, {L"url", L"host", L"label"})) return false;
+            if (!e.Find(L"url") == !e.Find(L"host")) return Fail(eat, L"an <allow> has a url or a host");
+            if (Get(e, L"label").empty()) return Fail(eat, L"an <allow> needs a label saying what the address is for");
+        }
+        out_->network = section.children;
+        return true;
+    }
+
+    // --- the file's top level and its markup -----------------------------------------------
+
+    bool Section(const std::wstring &name, size_t at) {
+        if (name != L"meta" && !metaSeen_) return Fail(at, L"the file must start with <meta format=\"2\" name=\"...\"/>");
+        if (name == L"script") return ReadScript(at);
+        xml::Element e;
+        if (!Plain(&e, 0)) return false;
+        if (name == L"meta") return Meta(e, at);
+        seenOther_ = true;
+        const bool repeats = name == L"channel" || name == L"keys";
+        if (!repeats && !sections_.insert(name).second) return Fail(at, L"<" + name + L"> is written twice");
+        if (name == L"settings") return Settings(e, at);
+        if (name == L"feed") return Feed(e, at);
+        if (name == L"network") return Network(e, at);
+        if (name == L"public") {
+            if (!OnlyAttributes(e, {L"label"}) || Get(e, L"label").empty() || !e.children.empty())
+                return Fail(at, L"<public label=\"...\"/> says what the start-up screen shows");
+            out_->publicLabel = Get(e, L"label");
+            return true;
+        }
+        if (name == L"channel") {
+            if (!OnlyAttributes(e, {L"listen", L"emit", L"into", L"label"})) return false;
+            if (!e.Find(L"listen") == !e.Find(L"emit") || Get(e, L"label").empty() || (e.Find(L"into") && !e.Find(L"listen")))
+                return Fail(at, L"a <channel> listens or emits, with a label; into goes with listen");
+            out_->channels.push_back(std::move(e));
+            return true;
+        }
+        if (name == L"sources") {
+            for (const xml::Element &s : e.children)
+                if (!OneOf(s.name, kSources)) return Fail(starts_[s.line - 1], L"unknown source <" + s.name + L">");
+            out_->sources = e.children;
+            return true;
+        }
+        // keys
+        if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
+            return Fail(at, L"<keys> needs take and action");
+        out_->keys.push_back(std::move(e));
+        return true;
+    }
+
+    bool ReadScript(size_t at) {
+        seenOther_ = true;
+        pos_ += 7;  // "<script"
+        std::wstring lang, context;
+        while (true) {
+            SkipSpace();
+            if (At(L">")) {
+                ++pos_;
+                break;
+            }
+            std::wstring name;
+            if (!ReadName(&name, false)) return false;
+            SkipSpace();
+            if (!At(L"=")) return Fail(pos_, L"the attribute " + name + L" needs a value");
+            ++pos_;
+            SkipSpace();
+            if (pos_ >= text_.size() || text_[pos_] != L'"') return Fail(pos_, L"an attribute value must be quoted");
+            const size_t end = text_.find(L'"', pos_ + 1);
+            if (end == std::wstring::npos) return Fail(pos_, L"an attribute value is not closed");
+            const std::wstring value = text_.substr(pos_ + 1, end - pos_ - 1);
+            pos_ = end + 1;
+            if (name == L"lang") lang = value;
+            else if (name == L"context") context = value;
+            else return Fail(at, L"<script> has no attribute " + name);
+        }
+        if (lang != L"lua") return Fail(at, L"a script is written lang=\"lua\"");
+        if (!context.empty() && context != L"service") return Fail(at, L"a script's context is \"service\" or none");
+        const size_t end = text_.find(L"</script>", pos_);
+        if (end == std::wstring::npos) return Fail(at, L"<script> is not closed");
+        Script script{text_.substr(pos_, end - pos_), LineAt(pos_)};
+        pos_ = end + 9;
+        std::optional<Script> &slot = context.empty() ? out_->frontend : out_->backend;
+        if (slot) return Fail(at, context.empty() ? L"a component has one frontend script" : L"a component has one backend script");
+        slot = std::move(script);
+        return true;
+    }
+
+    // Words collected for one Text node.
+    struct Words {
+        std::vector<std::wstring> texts{L""};
+        std::vector<int> expressions;
+        size_t at = 0;
+        bool any = false;
+    };
+
+    bool Flush(Words *words, std::vector<Node> *out, bool inText) {
+        if (!words->any) return true;
+        Node node;
+        node.kind = Node::Kind::Text;
+        node.line = LineAt(words->at);
+        bool blank = words->expressions.empty();
+        for (std::wstring &piece : words->texts) {
+            std::wstring collapsed;
+            for (wchar_t c : piece) {
+                if (IsSpace(c)) {
+                    if (collapsed.empty() || collapsed.back() != L' ') collapsed.push_back(L' ');
+                } else {
+                    collapsed.push_back(c);
+                    blank = false;
+                }
+            }
+            piece = std::move(collapsed);
+        }
+        node.texts = std::move(words->texts);
+        node.expressions = std::move(words->expressions);
+        *words = Words();
+        if (blank) return true;
+        if (!inText) return Fail(starts_[node.line - 1], L"words go inside <text>");
+        out->push_back(std::move(node));
+        return true;
+    }
+
+    bool Children(std::vector<Node> *out, const std::wstring &parent, bool inText, int depth, Stop *stop) {
+        if (depth > kMaxDepth) return Fail(pos_, L"the markup nests too deeply");
+        Words words;
+        while (pos_ < text_.size()) {
+            if (At(L"<!--")) {
+                if (!SkipComment()) return false;
+                continue;
+            }
+            if (At(L"</")) {
+                if (!Flush(&words, out, inText)) return false;
+                stop->kind = Stop::Kind::Close;
+                stop->at = pos_;
+                pos_ += 2;
+                if (!ReadName(&stop->text, false)) return false;
+                SkipSpace();
+                if (!At(L">")) return Fail(pos_, L"'>' is expected");
+                ++pos_;
+                return true;
+            }
+            if (text_[pos_] == L'<') {
+                if (!Flush(&words, out, inText)) return false;
+                const size_t at = pos_;
+                ++pos_;
+                std::wstring name;
+                if (!ReadName(&name, false)) return false;
+                pos_ = at;
+                static const wchar_t *const kSections[] = {L"meta", L"settings", L"feed", L"network", L"public",
+                                                           L"channel", L"sources", L"keys", L"script"};
+                if (OneOf(name, kSections)) {
+                    if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
+                    if (!Section(name, at)) return false;
+                    continue;
+                }
+                if (!metaSeen_) return Fail(at, L"the file must start with <meta format=\"2\" name=\"...\"/>");
+                seenOther_ = true;
+                if (inText) return Fail(at, L"<text> holds words, not elements");
+                if (!ReadElement(out, parent, depth)) return false;
+                continue;
+            }
+            if (text_[pos_] == L'{') {
+                const size_t open = pos_;
+                size_t close;
+                if (!FindClose(open, &close)) return false;
+                const std::wstring inner = text_.substr(open + 1, close - open - 1);
+                const wchar_t first = inner.empty() ? L'\0' : inner[0];
+                if (first == L':' || first == L'/') {
+                    if (!Flush(&words, out, inText)) return false;
+                    stop->kind = Stop::Kind::Delimiter;
+                    stop->text = std::wstring(Trim(inner));
+                    stop->at = open;
+                    pos_ = close + 1;
+                    return true;
+                }
+                if (!metaSeen_) return Fail(open, L"the file must start with <meta format=\"2\" name=\"...\"/>");
+                seenOther_ = true;
+                pos_ = close + 1;
+                if (first == L'#' || first == L'@') {
+                    if (!Flush(&words, out, inText)) return false;
+                    if (!Block(inner, open, out, parent, inText, depth)) return false;
+                    continue;
+                }
+                if (!words.any) words.at = open;
+                words.any = true;
+                const int e = AddExpression(inner, expr::Mode::Value, open);
+                if (e < 0) return false;
+                words.expressions.push_back(e);
+                words.texts.emplace_back();
+                continue;
+            }
+            const size_t start = pos_;
+            while (pos_ < text_.size() && text_[pos_] != L'<' && text_[pos_] != L'{') ++pos_;
+            if (!words.any) words.at = start;
+            words.any = true;
+            if (!Decode(start, pos_, &words.texts.back())) return false;
+        }
+        if (!Flush(&words, out, inText)) return false;
+        stop->kind = Stop::Kind::End;
+        stop->at = pos_;
+        return true;
+    }
+
+    bool Block(const std::wstring &inner, size_t at, std::vector<Node> *out, const std::wstring &parent, bool inText, int depth) {
+        auto keyword = [&](const wchar_t *word) {
+            const size_t n = wcslen(word);
+            return inner.compare(0, n, word) == 0 && (inner.size() == n || IsSpace(inner[n]));
+        };
+        if (++nodes_ > kMaxNodes) return Fail(at, L"the markup is too large");
+        Node node;
+        node.line = LineAt(at);
+        if (keyword(L"#if")) {
+            node.kind = Node::Kind::If;
+            std::wstring condition(Trim(inner.substr(3)));
+            while (true) {
+                const int c = AddExpression(condition, expr::Mode::Value, at);
+                if (c < 0) return false;
+                node.conditions.push_back(c);
+                node.branches.emplace_back();
+                Stop stop;
+                if (!Children(&node.branches.back(), parent, inText, depth + 1, &stop)) return false;
+                if (stop.kind != Stop::Kind::Delimiter) return Unclosed(stop, at, L"{#if}", L"{/if}");
+                if (stop.text.compare(0, 8, L":else if") == 0 && stop.text.size() > 8 && IsSpace(stop.text[8])) {
+                    condition = std::wstring(Trim(stop.text.substr(8)));
+                    at = stop.at;
+                    continue;
+                }
+                if (stop.text == L":else") {
+                    Stop end;
+                    if (!Children(&node.otherwise, parent, inText, depth + 1, &end)) return false;
+                    if (!(end.kind == Stop::Kind::Delimiter && end.text == L"/if")) return Unclosed(end, at, L"{#if}", L"{/if}");
+                    break;
+                }
+                if (stop.text == L"/if") break;
+                return Fail(stop.at, L"{" + stop.text + L"} does not belong in {#if}");
+            }
+        } else if (keyword(L"#each")) {
+            node.kind = Node::Kind::Each;
+            const std::wstring header(Trim(inner.substr(5)));
+            // The last " as " outside strings splits the list from the names.
+            size_t split = std::wstring::npos;
+            wchar_t quote = 0;
+            for (size_t i = 0; i + 4 <= header.size(); ++i) {
+                const wchar_t c = header[i];
+                if (quote) {
+                    if (c == L'\\') ++i;
+                    else if (c == quote) quote = 0;
+                    continue;
+                }
+                if (c == L'"' || c == L'\'') quote = c;
+                else if (i > 0 && IsSpace(header[i - 1]) && header.compare(i, 2, L"as") == 0 && i + 2 < header.size() && IsSpace(header[i + 2]))
+                    split = i;
+            }
+            if (split == std::wstring::npos) return Fail(at, L"{#each list as item} names the item");
+            const std::wstring list(Trim(header.substr(0, split)));
+            const std::wstring names(Trim(header.substr(split + 2)));
+            const size_t comma = names.find(L',');
+            node.item = std::wstring(Trim(names.substr(0, comma)));
+            if (comma != std::wstring::npos) node.index = std::wstring(Trim(names.substr(comma + 1)));
+            if (!expr::IsName(node.item) || (comma != std::wstring::npos && !expr::IsName(node.index)) || node.item == node.index)
+                return Fail(at, L"{#each list as item, index} takes names");
+            node.expression = AddExpression(list, expr::Mode::Value, at);
+            if (node.expression < 0) return false;
+            Stop stop;
+            if (!Children(&node.children, parent, inText, depth + 1, &stop)) return false;
+            if (stop.kind == Stop::Kind::Delimiter && stop.text == L":else") {
+                if (!Children(&node.otherwise, parent, inText, depth + 1, &stop)) return false;
+            }
+            if (!(stop.kind == Stop::Kind::Delimiter && stop.text == L"/each")) return Unclosed(stop, at, L"{#each}", L"{/each}");
+        } else if (keyword(L"@const")) {
+            node.kind = Node::Kind::Const;
+            const std::wstring rest(Trim(inner.substr(6)));
+            size_t eq = std::wstring::npos;
+            for (size_t i = 0; i < rest.size(); ++i) {
+                if (rest[i] != L'=') continue;
+                const bool compare = (i + 1 < rest.size() && rest[i + 1] == L'=') || (i > 0 && wcschr(L"=~<>", rest[i - 1]));
+                if (!compare) {
+                    eq = i;
+                    break;
+                }
+            }
+            if (eq == std::wstring::npos) return Fail(at, L"{@const name = value}");
+            node.item = std::wstring(Trim(rest.substr(0, eq)));
+            if (!expr::IsName(node.item)) return Fail(at, L"{@const} needs a name");
+            node.expression = AddExpression(std::wstring(Trim(rest.substr(eq + 1))), expr::Mode::Value, at);
+            if (node.expression < 0) return false;
+        } else {
+            return Fail(at, L"unknown block {" + inner.substr(0, inner.find_first_of(L" \t\r\n")) + L"}");
+        }
+        out->push_back(std::move(node));
+        return true;
+    }
+
+    bool ReadValue(size_t at, Attribute *attribute, expr::Mode mode) {
+        if (text_[pos_] == L'{') {
+            size_t close;
+            if (!FindClose(pos_, &close)) return false;
+            attribute->kind = Attribute::Kind::Expression;
+            attribute->expression = AddExpression(text_.substr(pos_ + 1, close - pos_ - 1), mode, pos_);
+            pos_ = close + 1;
+            return attribute->expression >= 0;
+        }
+        if (text_[pos_] != L'"' && text_[pos_] != L'\'') return Fail(pos_, L"an attribute value is quoted or in {braces}");
+        const wchar_t quote = text_[pos_++];
+        std::vector<std::wstring> texts{L""};
+        std::vector<int> expressions;
+        while (true) {
+            if (pos_ >= text_.size()) return Fail(at, L"an attribute value is not closed");
+            const wchar_t c = text_[pos_];
+            if (c == quote) {
+                ++pos_;
+                break;
+            }
+            if (c == L'{') {
+                size_t close;
+                if (!FindClose(pos_, &close)) return false;
+                const int e = AddExpression(text_.substr(pos_ + 1, close - pos_ - 1), mode, pos_);
+                if (e < 0) return false;
+                expressions.push_back(e);
+                texts.emplace_back();
+                pos_ = close + 1;
+                continue;
+            }
+            const size_t start = pos_;
+            while (pos_ < text_.size() && text_[pos_] != quote && text_[pos_] != L'{') ++pos_;
+            if (!Decode(start, pos_, &texts.back())) return false;
+        }
+        if (expressions.empty()) {
+            attribute->kind = Attribute::Kind::Literal;
+            attribute->literal = texts[0];
+        } else if (expressions.size() == 1 && texts[0].empty() && texts[1].empty()) {
+            attribute->kind = Attribute::Kind::Expression;  // "{x}" is the same as {x}
+            attribute->expression = expressions[0];
+        } else {
+            if (mode == expr::Mode::Action) return Fail(at, L"an event handler is one call in {braces}");
+            attribute->kind = Attribute::Kind::Template;
+            attribute->texts = std::move(texts);
+            attribute->expressions = std::move(expressions);
+        }
+        return true;
+    }
+
+    bool ReadElement(std::vector<Node> *out, const std::wstring &parent, int depth) {
+        const size_t at = pos_;
+        if (++nodes_ > kMaxNodes) return Fail(at, L"the markup is too large");
+        ++pos_;
+        Node node;
+        node.kind = Node::Kind::Element;
+        node.line = LineAt(at);
+        if (!ReadName(&node.name, false)) return false;
+        if (!OneOf(node.name, kElements)) return Fail(at, L"unknown element <" + node.name + L">");
+        if (!Holds(parent, node.name))
+            return Fail(at, parent.empty() ? L"<" + node.name + L"> must be inside a <panel>" : L"<" + parent + L"> cannot hold <" + node.name + L">");
+        bool closed = false;
+        std::set<std::wstring> seen;
+        while (true) {
+            SkipSpace();
+            if (pos_ >= text_.size()) return Fail(at, L"<" + node.name + L" is not closed");
+            if (At(L"/>")) {
+                pos_ += 2;
+                closed = true;
+                break;
+            }
+            if (At(L">")) {
+                ++pos_;
+                break;
+            }
+            const size_t attributeAt = pos_;
+            std::wstring name;
+            if (!ReadName(&name, true)) return false;
+            if (!seen.insert(name).second) return Fail(attributeAt, L"the attribute " + name + L" is written twice");
+            const size_t colon = name.find(L':');
+            Directive directive;
+            bool isDirective = false;
+            if (colon != std::wstring::npos) {
+                static const struct {
+                    const wchar_t *prefix;
+                    Directive::Kind kind;
+                } kDirectives[] = {{L"on", Directive::Kind::On},         {L"bind", Directive::Kind::Bind},
+                                   {L"hover", Directive::Kind::Hover},   {L"pressed", Directive::Kind::Pressed},
+                                   {L"pending", Directive::Kind::Pending}, {L"transition", Directive::Kind::Transition},
+                                   {L"in", Directive::Kind::In},         {L"out", Directive::Kind::Out}};
+                const std::wstring prefix = name.substr(0, colon);
+                bool known = false;
+                for (const auto &d : kDirectives)
+                    if (prefix == d.prefix) directive.kind = d.kind, known = true;
+                if (!known) return Fail(attributeAt, L"unknown directive " + prefix + L":");
+                isDirective = true;
+            }
+            Attribute attribute;
+            attribute.name = isDirective ? name.substr(colon + 1) : name;
+            SkipSpace();
+            if (At(L"=")) {
+                ++pos_;
+                SkipSpace();
+                const expr::Mode mode = isDirective && directive.kind == Directive::Kind::On ? expr::Mode::Action : expr::Mode::Value;
+                if (!ReadValue(attributeAt, &attribute, mode)) return false;
+                directive.hasValue = true;
+            } else {
+                attribute.kind = Attribute::Kind::Literal;
+                attribute.literal = L"true";
+            }
+            if (isDirective) {
+                if (directive.kind == Directive::Kind::On && !directive.hasValue) return Fail(attributeAt, L"on:" + attribute.name + L" needs a handler");
+                if (directive.kind == Directive::Kind::Bind && attribute.kind != Attribute::Kind::Expression)
+                    return Fail(attributeAt, L"bind:" + attribute.name + L" binds to {a value}");
+                directive.value = std::move(attribute);
+                node.directives.push_back(std::move(directive));
+            } else {
+                node.attributes.push_back(std::move(attribute));
+            }
+        }
+        if (!closed) {
+            Stop stop;
+            if (!Children(&node.children, node.name, node.name == L"text", depth + 1, &stop)) return false;
+            if (!(stop.kind == Stop::Kind::Close && stop.text == node.name)) return Unclosed(stop, at, L"<" + node.name + L">", L"</" + node.name + L">");
+            if (node.name == L"text") TrimEnds(&node.children);
+        }
+        out->push_back(std::move(node));
+        return true;
+    }
+
+    // The words at the very start and end of a <text> lose their spaces.
+    static void TrimEnds(std::vector<Node> *children) {
+        if (children->empty()) return;
+        Node &first = children->front();
+        if (first.kind == Node::Kind::Text && !first.texts.empty()) {
+            std::wstring &t = first.texts.front();
+            t.erase(0, t.find_first_not_of(L' ') == std::wstring::npos ? t.size() : t.find_first_not_of(L' '));
+        }
+        Node &last = children->back();
+        if (last.kind == Node::Kind::Text && !last.texts.empty()) {
+            std::wstring &t = last.texts.back();
+            const size_t end = t.find_last_not_of(L' ');
+            t.erase(end == std::wstring::npos ? 0 : end + 1);
+        }
+    }
+
+    // --- names -----------------------------------------------------------------------------
+
+    bool CheckExpression(int index, const std::vector<std::wstring> &locals) {
+        const expr::Expression &e = out_->expressions[index];
+        const size_t at = where_[index];
+        if (e.mode() == expr::Mode::Action) {
+            const std::wstring &callee = e.callee();
+            if (callee.compare(0, 8, L"service.") == 0) {
+                if (!expr::IsName(callee.substr(8))) return Fail(at, L"service." + callee.substr(8) + L" is not a function name");
+                if (!out_->backend) return Fail(at, callee + L" needs a backend script (<script lang=\"lua\" context=\"service\">)");
+            } else if (!expr::IsName(callee)) {
+                return Fail(at, L"an event handler calls a function of the frontend script or service.<name>");
+            } else if (!out_->frontend) {
+                return Fail(at, callee + L" needs a frontend script (<script lang=\"lua\">)");
+            }
+        }
+        for (const std::wstring &path : e.paths()) {
+            const std::wstring root = path.substr(0, path.find(L'.'));
+            if (std::find(locals.begin(), locals.end(), root) != locals.end()) continue;
+            const auto &roots = DataRoots();
+            if (std::find(roots.begin(), roots.end(), root) != roots.end()) {
+                if (root == L"settings" && path.size() > 9) {
+                    const std::wstring id = path.substr(9, path.find(L'.', 9) - 9);
+                    if (!out_->FindSetting(id)) return Fail(at, L"there is no setting " + id);
+                }
+                if (root == L"service" && path != L"service.ready") return Fail(at, L"service." + path.substr(std::min<size_t>(8, path.size())) + L" is called in a handler, not read");
+                continue;
+            }
+            if (out_->frontend) continue;  // a variable of the frontend script
+            return Fail(at, L"unknown name " + root);
+        }
+        return true;
+    }
+
+    bool CheckAttribute(const Attribute &a, const std::vector<std::wstring> &locals) {
+        if (a.kind == Attribute::Kind::Expression) return CheckExpression(a.expression, locals);
+        for (int e : a.expressions)
+            if (!CheckExpression(e, locals)) return false;
+        return true;
+    }
+
+    bool Check(const std::vector<Node> &nodes, std::vector<std::wstring> *locals) {
+        const size_t mark = locals->size();
+        for (const Node &node : nodes) {
+            switch (node.kind) {
+                case Node::Kind::Element:
+                    for (const Attribute &a : node.attributes)
+                        if (!CheckAttribute(a, *locals)) return false;
+                    for (const Directive &d : node.directives)
+                        if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
+                    if (!Check(node.children, locals)) return false;
+                    break;
+                case Node::Kind::Text:
+                    for (int e : node.expressions)
+                        if (!CheckExpression(e, *locals)) return false;
+                    break;
+                case Node::Kind::If:
+                    for (size_t i = 0; i < node.conditions.size(); ++i)
+                        if (!CheckExpression(node.conditions[i], *locals) || !Check(node.branches[i], locals)) return false;
+                    if (!Check(node.otherwise, locals)) return false;
+                    break;
+                case Node::Kind::Each: {
+                    if (!CheckExpression(node.expression, *locals)) return false;
+                    const size_t before = locals->size();
+                    locals->push_back(node.item);
+                    if (!node.index.empty()) locals->push_back(node.index);
+                    if (!Check(node.children, locals)) return false;
+                    locals->resize(before);
+                    if (!Check(node.otherwise, locals)) return false;
+                    break;
+                }
+                case Node::Kind::Const:
+                    if (!CheckExpression(node.expression, *locals)) return false;
+                    locals->push_back(node.item);  // seen by what follows it in the same list
+                    break;
+            }
+        }
+        locals->resize(mark);
+        return true;
+    }
+
+    std::wstring text_;
+    Component *out_;
+    std::vector<size_t> starts_;
+    std::vector<size_t> where_;  // where each expression was written
+    size_t pos_ = 0;
+    size_t nodes_ = 0;
+    bool metaSeen_ = false, seenOther_ = false;
+    std::set<std::wstring> sections_;
+    std::wstring message_;
+};
+
+}  // namespace
+
+bool Parse(std::string_view utf8, Component *out, std::wstring *error) {
+    auto fail = [&](const wchar_t *what) {
+        if (error) *error = what;
+        return false;
+    };
+    if (utf8.size() > kMaxBytes) return fail(L"the component is too large");
+    if (utf8.size() >= 3 && static_cast<unsigned char>(utf8[0]) == 0xEF && static_cast<unsigned char>(utf8[1]) == 0xBB &&
+        static_cast<unsigned char>(utf8[2]) == 0xBF)
+        utf8.remove_prefix(3);
+    std::wstring text;
+    if (!utf8.empty()) {
+        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+        if (n <= 0) return fail(L"the component is not UTF-8 text");
+        text.resize(static_cast<size_t>(n));
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), text.data(), n);
+    }
+    if (text.find(L'\0') != std::wstring::npos) return fail(L"the component holds a null character");
+    Component component;
+    Reader reader(std::move(text), &component);
+    if (!reader.Run(error)) return false;
+    *out = std::move(component);
+    return true;
+}
+
+}  // namespace animelogon::alc
