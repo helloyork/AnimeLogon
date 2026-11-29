@@ -51,7 +51,8 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | `<settings>` | What each placement of the component can adjust in the theme editor, besides where its panels are and how large ([Where the person puts it](#where-the-person-puts-it)). |
 | `<feed>` | Data the person keeps for the component on the Feed page (read and checked; not used yet). |
 | `<network>` | Addresses its backend may reach (read and checked; not used yet). |
-| `<channel .../>`, `<sources>`, `<keys .../>` | Push channels, declared sources, keys (read; not used yet). |
+| `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
+| `<channel .../>`, `<sources>` | Push channels and declared sources (read; not used yet). |
 | `<script lang="lua">`, `<script lang="lua" context="service">` | Its frontend and backend scripts (kept; not run yet). |
 
 ## Settings
@@ -293,6 +294,40 @@ up, and a component reading `system.volume` shows the change.
     <slider bind:value={system.volume} length="5" thickness="0.1" thumb="0.32" space="0.35"
             opacity={system.mute and 0.4 or 1} hover:thumb="0.4"/>
   </line>
+</panel>
+```
+
+## Keys
+
+This is for the rare component that shows more when a key is pressed. Nearly every component
+should leave the keyboard alone: a button does the same, without the limit below.
+
+`<keys take="space" action="component.page.next"/>`, at the top of the file, takes a key: pressed
+while the lock screen is up, it does the action, any a button may name, and the screen stays up.
+But only **one key press each time the lock screen comes up** goes to a component, whichever
+component takes it. After that every key wakes the screen as it always has, a key a component
+takes too. The press that went to the component is not typed into the password box. A key pressed
+with Ctrl, Alt or a Windows key held is always Windows', and with the screen dark the first press
+only lights it.
+
+`take` names one key: `a` to `z`, `0` to `9` (the row above the letters), `space`, `enter`, `tab`,
+`backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`,
+`right`, or `f1` to `f24`. Esc, F11 and Fn always wake the screen and cannot be taken, nor can the
+volume and media keys. A component takes at most 8 keys, each once. When components on the screen
+take the same key, it goes to the one placed first in the primary display's theme. AnimeLogon does
+not promise that a key reaches a component, and when the AnimeLogon app switches pressing off, no
+component takes any key.
+
+```svelte
+<meta format="2" name="Details on a key" pages="2"/>
+
+<keys take="space" action="component.page.next"/>
+
+<panel anchor="bottom-left" size="7" margin="6">
+  <line><text weight="semibold" figures="tabular">{time.text}</text></line>
+  {#if component.page == 2}
+    <line gap="0.15" transition:fade><text size="0.32">{time.date}</text></line>
+  {/if}
 </panel>
 ```
 

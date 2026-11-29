@@ -153,6 +153,33 @@ bool IsAction(const std::wstring &action, int pages) {
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
 }
 
+unsigned KeyCode(std::wstring_view name) {
+    // Windows virtual-key codes, written out: this file does not include windows.h.
+    if (name.size() == 1) {
+        if (name[0] >= L'a' && name[0] <= L'z') return 0x41 + (name[0] - L'a');
+        if (name[0] >= L'0' && name[0] <= L'9') return 0x30 + (name[0] - L'0');
+        return 0;
+    }
+    static const struct {
+        const wchar_t *name;
+        unsigned code;
+    } kNamed[] = {{L"space", 0x20},  {L"enter", 0x0D},    {L"tab", 0x09},      {L"backspace", 0x08}, {L"delete", 0x2E},
+                  {L"insert", 0x2D}, {L"home", 0x24},     {L"end", 0x23},      {L"pageup", 0x21},    {L"pagedown", 0x22},
+                  {L"left", 0x25},   {L"up", 0x26},       {L"right", 0x27},    {L"down", 0x28}};
+    for (const auto &k : kNamed)
+        if (name == k.name) return k.code;
+    // f1 to f24, without a leading zero; F11 always wakes the screen.
+    if ((name.size() == 2 || name.size() == 3) && name[0] == L'f' && name[1] != L'0') {
+        unsigned n = 0;
+        for (size_t i = 1; i < name.size(); ++i) {
+            if (name[i] < L'0' || name[i] > L'9') return 0;
+            n = n * 10 + (name[i] - L'0');
+        }
+        if (n >= 1 && n <= 24 && n != 11) return 0x70 + (n - 1);
+    }
+    return 0;
+}
+
 int PageAfter(const std::wstring &action, int page, int pages) {
     pages = std::max(1, pages);
     page = std::clamp(page, 1, pages);
@@ -817,7 +844,19 @@ private:
         // keys
         if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
             return Fail(at, L"<keys> needs take and action");
-        out_->keys.push_back(std::move(e));
+        KeyTake take{Get(e, L"take"), 0, Get(e, L"action")};
+        if (take.key == L"esc" || take.key == L"escape" || take.key == L"f11" || take.key == L"fn")
+            return Fail(at, L"Esc, F11 and Fn always wake the lock screen: a component cannot take them");
+        take.code = KeyCode(take.key);
+        if (!take.code)
+            return Fail(at, L"<keys take> names a key: a to z, 0 to 9, space, enter, tab, backspace, delete, insert, home, end, "
+                            L"pageup, pagedown, up, down, left, right, or f1 to f24; not " + take.key);
+        if (!IsAction(take.action, out_->pages))
+            return Fail(at, L"<keys action> is an action a <button> may name, not " + take.action);
+        for (const KeyTake &k : out_->keys)
+            if (k.code == take.code) return Fail(at, L"the key " + take.key + L" is taken twice");
+        if (out_->keys.size() >= kMaxKeys) return Fail(at, L"a component takes at most 8 keys");
+        out_->keys.push_back(std::move(take));
         return true;
     }
 

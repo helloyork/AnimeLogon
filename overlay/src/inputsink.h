@@ -27,8 +27,9 @@ inline void Unregister() {
 }
 
 // Looks at a packet before the wake decision, and may take presses out of it (a press on a
-// component's button, or one that only lights a dark display). Null: none.
-using Filter = void (*)(RAWINPUT &input, DWORD messageTick);
+// component's button, or one that only lights a dark display). True when the whole packet is
+// spent (the key press a component took), so it is not looked at for a wake. Null: none.
+using Filter = bool (*)(RAWINPUT &input, DWORD messageTick);
 
 // One WM_INPUT message. Returns true if it was a fresh press.
 inline bool ReadMessage(HRAWINPUT handle, wake::Intent &intent, DWORD messageTick, Filter filter = nullptr) {
@@ -36,7 +37,7 @@ inline bool ReadMessage(HRAWINPUT handle, wake::Intent &intent, DWORD messageTic
     UINT size = sizeof(input);
     const UINT copied = GetRawInputData(handle, RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER));
     if (copied == (UINT)-1 || copied < sizeof(RAWINPUTHEADER) || input.header.dwSize > copied) return false;
-    if (filter) filter(input, messageTick);
+    if (filter && filter(input, messageTick)) return false;
     return intent.ObserveRaw(input, messageTick);
 }
 

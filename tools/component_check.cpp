@@ -684,6 +684,12 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) notes->push_back(Format(L"it declares %zu Feed module(s)", c->feed.size()));
     if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
+    if (!c->keys.empty()) {
+        std::wstring keys;
+        for (const alc::KeyTake &k : c->keys) keys += (keys.empty() ? L"" : L", ") + k.key;
+        notes->push_back(L"it takes the key(s) " + keys +
+                         L" on the lock screen: one key press in all each time the screen comes up goes to a component");
+    }
     if (out) *out = c;
 }
 
