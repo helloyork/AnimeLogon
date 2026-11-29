@@ -1,4 +1,4 @@
-// A stand-in for a signed plugin's engine, for pluginhost_tests.cpp: it speaks the wire of
+// A stand-in for a plugin's engine, for pluginhost_tests.cpp: it speaks the wire of
 // animelogon/pluginipc.h and does what `--behave` says, without drawing anything but flat colours
 // and without a window.
 //   frames      frames into back alone; woken, takes over, then leaves with 3 a moment later

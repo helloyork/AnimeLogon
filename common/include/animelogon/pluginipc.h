@@ -1,4 +1,4 @@
-// The wire between AnimeLogon and a signed plugin's engine (plugin.h): contract 1. The engine is
+// The wire between AnimeLogon and a plugin's engine (plugin.h): contract 1. The engine is
 // built elsewhere and reads these same structures, so their layout is the contract itself -- fields
 // are only ever added at the end, and a change that cannot be made so raises kContract.
 //

@@ -34,7 +34,7 @@ enum class Source {
     Image,     // image.bmp, read once
     Scene,     // its still (still.bmp, or the theme's own), then isolated scene frames
     Gradient,  // the built-in wallpaper, drawn by AnimeLogon itself
-    // A signed plugin (animelogon/plugin.h): its still (still.bmp, or the one its engine drew for the
+    // A plugin (animelogon/plugin.h): its still (still.bmp, or the one its engine drew for the
     // room it queued), then its engine's frames (plugins.h). Woken, the engine takes the primary
     // display over itself.
     Plugin,
