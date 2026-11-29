@@ -1052,8 +1052,22 @@ void Host::Shape(const std::wstring &themeId, UINT width, UINT *height) const {
 bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double time, bool motion,
                      std::vector<uint8_t> *bytes, std::wstring *bounds) {
     if (width < 16 || height < 16 || height > 2400) return false;
-    const auto key=id+L"/"+std::to_wstring(width)+L"x"+std::to_wstring(height);
     const auto signature=library_.Edited(id).wallpaper;
+    const WallpaperInfo *plugged = nullptr;
+    for (const WallpaperInfo &w : library_.wallpapers())
+        if (w.id == signature && w.kind == WallpaperKind::Plugin) plugged = &w;
+    // A plugin's program draws at one of a few widths, which the page scales to its own: one that
+    // loads its whole room is not started again for every size the window passes through.
+    if (plugged) {
+        static constexpr UINT kWidths[] = {640, 960, 1280, 1600, 1920, 2560};
+        UINT drawn = kWidths[std::size(kWidths) - 1];
+        for (UINT w : kWidths)
+            if (w >= width) { drawn = w; break; }
+        // In fours, so that the page's sizes of one shape, a pixel apart in height, come out the same.
+        height = std::max<UINT>(16, 4 * (UINT)std::lround((double)height * drawn / width / 4));
+        width = drawn;
+    }
+    const auto key=id+(plugged ? L"/plugin/" : L"/")+std::to_wstring(width)+L"x"+std::to_wstring(height);
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();++it) if (it->second.used < oldest->second.used) oldest=it;
@@ -1061,9 +1075,6 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double ti
     }
     auto &entry=scenePreviews_[key]; entry.used=GetTickCount64();
     std::wstring why;
-    const WallpaperInfo *plugged = nullptr;
-    for (const WallpaperInfo &w : library_.wallpapers())
-        if (w.id == signature && w.kind == WallpaperKind::Plugin) plugged = &w;
     if (plugged) return PluginFrame(id, *plugged, width, height, &entry, bytes, bounds);
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
