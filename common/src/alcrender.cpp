@@ -145,6 +145,15 @@ Value SystemTable(const Moment &m) {
         bytes(L"disk_free", k.diskFree);
         bytes(L"disk_total", k.diskTotal);
         share(L"gpu", k.gpu);
+        auto history = [&](const wchar_t *name, const std::vector<float> &values) {
+            if (values.empty()) return;
+            expr::Table list;
+            for (float v : values) list.list.push_back(Value::Number(std::round(std::clamp(v, 0.0f, 1.0f) * 100.0f) / 100.0));
+            Put(system, name, TableOf(std::move(list)));
+        };
+        history(L"cpu_history", k.cpuHistory);
+        history(L"memory_history", k.memoryHistory);
+        history(L"gpu_history", k.gpuHistory);
         // Whole seconds since Windows started, as of this evaluation.
         if (k.bootAt && m.utc >= k.bootAt) Put(system, L"uptime", Value::Number(std::floor((double)(m.utc - k.bootAt) / 1e7)));
         if (k.bootAt) Put(system, L"restart", Value::Boolean(k.restart));
@@ -650,11 +659,13 @@ private:
             return;
         }
         const bool text = n.name == L"text", slider = n.name == L"slider", bar = n.name == L"bar" || slider;
-        const bool spectrum = n.name == L"spectrum", image = n.name == L"image", shape = n.name == L"shape";
+        const bool spectrum = n.name == L"spectrum", image = n.name == L"image", chart = n.name == L"chart";
+        const bool shape = n.name == L"shape" || chart;
         if ((!text && !bar && !spectrum && !image && !shape) || line->texts.size() >= kMaxItems) return;
         skin::Text t;
         std::vector<skin::Motion> motions;
-        skin::Evaluated attributes = Attributes(n, scope, bar && !slider ? L"value" : nullptr, &motions);
+        skin::Evaluated attributes = Attributes(n, scope, bar && !slider ? L"value" : chart ? L"values" : nullptr, &motions);
+        if (chart) Series(n, scope, &attributes);
         if (slider) {
             Slider(n, scope, &attributes, &motions, &t);
         } else if (!buttons_.empty() && buttons_.back().index >= 0) {
@@ -701,6 +712,31 @@ private:
         }
         Live(n, scope, motions, n.name, &t.live);
         line->texts.push_back(std::move(t));
+    }
+
+    // A <chart>'s values as the words skin::ParseSeries reads: a list from an expression (its
+    // numbers, "-" for anything else, the newest skin::kMaxSeries kept), or words as written.
+    void Series(const Node &n, const expr::Scope &scope, skin::Evaluated *attributes) {
+        const Attribute *a = n.Find(L"values");
+        if (!a) return;
+        std::wstring words;
+        if (a->kind == Attribute::Kind::Expression) {
+            const Value v = Eval(a->expression, scope);
+            if (const expr::Table *list = v.table()) {
+                const size_t from = list->list.size() > skin::kMaxSeries ? list->list.size() - skin::kMaxSeries : 0;
+                for (size_t i = from; i < list->list.size(); ++i) {
+                    const Value &item = list->list[i];
+                    const bool number = item.type() == Value::Type::Number && std::isfinite(item.number()) && std::fabs(item.number()) <= 1e9;
+                    if (!words.empty()) words += L' ';
+                    words += number ? expr::ToText(Value::Number(std::round(item.number() * 1e4) / 1e4)) : L"-";
+                }
+            } else if (!Text(*a, scope, &words)) {
+                return;
+            }
+        } else if (!Text(*a, scope, &words)) {
+            return;
+        }
+        if (!words.empty()) attributes->emplace_back(L"values", std::move(words));
     }
 
     // A <slider>: a button of its own that sets the value it binds (alc::IsBindable), drawn as a bar
@@ -785,7 +821,8 @@ Reads ReadsOf(const Component &c) {
                 if (starts(path, name)) r.system = true;
             for (const wchar_t *name : {L"system.cpu", L"system.memory", L"system.memory_used", L"system.memory_total",
                                         L"system.disk", L"system.disk_free", L"system.disk_total", L"system.gpu",
-                                        L"system.uptime", L"system.restart"})
+                                        L"system.uptime", L"system.restart", L"system.cpu_history",
+                                        L"system.memory_history", L"system.gpu_history"})
                 if (starts(path, name)) r.machine = true;
             if (starts(path, L"network")) r.network = true;
             if (starts(path, L"keyboard")) r.keyboard = true;

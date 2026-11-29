@@ -189,6 +189,13 @@ Snapshot Sample(uint64_t now) {
     s.machine.diskFree = 195.0 * (1ull << 30);
     s.machine.disk = 0.62f;
     s.machine.gpu = 0.12f;
+    // A minute of readings that wander, the same in every preview.
+    for (size_t i = 0; i < kHistory; ++i) {
+        const double t = (double)i;
+        s.machine.cpuHistory.push_back((float)(std::round((0.23 + 0.14 * std::sin(t * 0.37) + 0.08 * std::sin(t * 1.3 + 1.0)) * 100.0) / 100.0));
+        s.machine.memoryHistory.push_back((float)(std::round((0.56 + 0.02 * std::sin(t * 0.11)) * 100.0) / 100.0));
+        s.machine.gpuHistory.push_back((float)(std::round(std::max(0.0, 0.12 + 0.1 * std::sin(t * 0.53 + 2.0)) * 100.0) / 100.0));
+    }
     // Up for three days, four hours and twelve minutes.
     s.machine.bootAt = now - (uint64_t)((3 * 24 + 4) * 3600 + 12 * 60) * 10000000ull;
     s.network.state = NetworkState::Internet;
@@ -216,7 +223,7 @@ unsigned Differences(const Snapshot &a, const Snapshot &b) {
     const Machine &c = a.machine, &d = b.machine;
     if (c.cpu != d.cpu || c.memory != d.memory || c.memoryUsed != d.memoryUsed || c.memoryTotal != d.memoryTotal ||
         c.disk != d.disk || c.diskFree != d.diskFree || c.diskTotal != d.diskTotal || c.gpu != d.gpu || c.bootAt != d.bootAt ||
-        c.restart != d.restart)
+        c.restart != d.restart || c.cpuHistory != d.cpuHistory || c.memoryHistory != d.memoryHistory || c.gpuHistory != d.gpuHistory)
         parts |= kMachinePart;
     const Network &e = a.network, &f = b.network;
     if (e.state != f.state || e.kind != f.kind || e.name != f.name || e.signal != f.signal) parts |= kNetworkPart;
