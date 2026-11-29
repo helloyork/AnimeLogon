@@ -18,6 +18,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -101,6 +102,20 @@ struct Keyboard {
     std::wstring language;  // the input language, as a locale name (en-US, zh-CN ...)
 };
 
+// A picture from the signed-in person's own session -- the cover of what plays, their account
+// picture -- as raw pixels: the agent decoded it as that person (livepicture.h), so nothing on the
+// logon screen decodes an image. Premultiplied BGRA rows top to bottom, each colour at most its
+// alpha, the longer side at most kMaxPictureSide.
+struct Picture {
+    int width = 0, height = 0;
+    std::shared_ptr<const std::vector<uint8_t>> bgra;  // width * height * 4 bytes; null: no picture
+    uint64_t id = 0;  // the pixels' hash (PictureId), which tells one picture from another
+    bool has() const { return bgra && width > 0 && height > 0; }
+};
+constexpr int kMaxPictureSide = 512;
+// A hash of a picture's size and pixels: two pictures with the same id are the same picture.
+uint64_t PictureId(int width, int height, const uint8_t *bgra, size_t bytes);
+
 struct Snapshot {
     Battery battery;
     Media media;
@@ -109,6 +124,10 @@ struct Snapshot {
     Machine machine;
     Network network;
     Keyboard keyboard;
+    // media.cover, the picture of what plays, while something plays and its app gives one.
+    Picture cover;
+    // user.picture, the signed-in person's account picture, on their own lock screen.
+    Picture picture;
 };
 
 // The parts of a snapshot, so that what changed can be told from what a component reads.
@@ -120,6 +139,8 @@ enum Part : unsigned {
     kMachinePart = 1u << 4,
     kNetworkPart = 1u << 5,
     kKeyboardPart = 1u << 6,
+    kCoverPart = 1u << 7,
+    kPicturePart = 1u << 8,
 };
 // Which parts of `a` and `b` differ, as Part bits.
 unsigned Differences(const Snapshot &a, const Snapshot &b);
@@ -127,9 +148,11 @@ unsigned Differences(const Snapshot &a, const Snapshot &b);
 // The battery as Windows reports it now.
 Battery ReadBattery();
 // What previews show in place of the real thing: a battery at 76% with 3:25 left, a song partway
-// through, read at `now` (UTC FILETIME ticks), the volume at 60%, the brightness at 80%, the
-// wallpaper's music at its full level, a machine a little busy and up for three days, a Wi-Fi
-// connection to the internet, and Caps Lock off.
+// through, read at `now` (UTC FILETIME ticks), with a cover, the volume at 60%, the brightness at
+// 80%, the wallpaper's music at its full level, a machine a little busy and up for three days, a
+// Wi-Fi connection to the internet, Caps Lock off, and an account picture. The two pictures are
+// drawn here, the same in every preview: a cover of soft colour bands and a record, and the outline
+// of a head and shoulders.
 Snapshot Sample(uint64_t now);
 
 struct Date {

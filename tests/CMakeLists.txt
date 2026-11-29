@@ -158,6 +158,10 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 
 # The settings app's pictures of themes: the wall of displays when spanning, and the components
 # alone as a layer, drawn by the logon screen's renderer.
+# Pictures from the signed-in person's session on their way to the lock screen, and what the settings
+# app lists of what a component coming in can do.
+target_sources(animelogon_tests PRIVATE userdata_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/agentpictures.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/stagedcapabilities.cpp)
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livespectrum.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)

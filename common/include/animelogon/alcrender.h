@@ -13,8 +13,10 @@
 //   power     source (none, battery, mains); status as words.
 //   media     state (none, playing, paused); title, artist, album, app; position and duration in
 //             seconds, progress (0..1); position_text, duration_text, glyph and status as words.
+//             cover, the picture of what plays (IsDataPicture), while its app gives one.
 //   session   state ("locked" while somebody signed in has locked the computer, else "startup");
 //             user, the signed-in person's name while locked.
+//   user      picture, their account picture (IsDataPicture), while locked and they have one.
 //   settings  the placement's values for the component's settings (alc::ValueOf).
 //   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   store, public, system   empty for now; service.ready is false.
@@ -72,7 +74,13 @@ struct Reads {
     // A slider on media.progress or a button or key with a media action (alc::MediaAction): `media`
     // too, since what it does depends on what plays.
     bool controlsMedia = false;
+    // media.cover (`media` too), and user.picture: pictures the signed-in person's agent sends only
+    // while a component of a theme in use reads them (IsDataPicture).
+    bool cover = false;
+    bool picture = false;
 };
+// What a component's markup reads, from the paths of its expressions and the elements it has.
+Reads ReadsOf(const Component &component);
 
 // The most one evaluation draws. What lies beyond is left out: these are limits against a
 // component that runs away, not part of what a component may say.

@@ -1,0 +1,98 @@
+#include "animelogon/capabilities.h"
+
+#include <algorithm>
+#include <functional>
+
+#include "animelogon/alcrender.h"
+
+namespace animelogon::alc {
+namespace {
+
+// What a component asks of the lock screen in so many words: the actions its buttons and keys name,
+// and the values its sliders set.
+struct Asks {
+    std::vector<std::wstring> actions;
+    std::vector<std::wstring> binds;
+    bool sounds = false;
+};
+
+Asks AsksOf(const Component &c) {
+    Asks asks;
+    std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
+        for (const Node &n : nodes) {
+            if (n.kind == Node::Kind::Element) {
+                if (n.name == L"sound") asks.sounds = true;
+                for (const Attribute &a : n.attributes) {
+                    if (a.kind != Attribute::Kind::Literal) continue;
+                    if (n.name == L"button" && (a.name == L"action" || a.name == L"longpress" || a.name == L"wheel-up" || a.name == L"wheel-down"))
+                        asks.actions.push_back(a.literal);
+                    if (n.name == L"button" && a.name == L"sound") asks.sounds = true;
+                }
+                for (const Directive &d : n.directives)
+                    if (d.kind == Directive::Kind::Bind && d.value.kind == Attribute::Kind::Expression && d.value.expression >= 0 &&
+                        (size_t)d.value.expression < c.expressions.size())
+                        for (const std::wstring &path : c.expressions[d.value.expression].paths()) asks.binds.push_back(path);
+            }
+            scan(n.children);
+            for (const auto &b : n.branches) scan(b);
+            scan(n.otherwise);
+        }
+    };
+    scan(c.markup);
+    for (const KeyTake &k : c.keys) asks.actions.push_back(k.action);
+    return asks;
+}
+
+bool Sets(const Asks &asks, std::initializer_list<SystemAction::What> what, const wchar_t *bind) {
+    for (const std::wstring &a : asks.actions) {
+        SystemAction s;
+        if (ParseSystemAction(a, &s) && std::find(what.begin(), what.end(), s.what) != what.end()) return true;
+    }
+    return std::find(asks.binds.begin(), asks.binds.end(), bind) != asks.binds.end();
+}
+
+using Details = std::vector<std::wstring>;
+
+// One row a capability: its id and whether the component has it. A new kind of thing to list --
+// the Feed's modules, the addresses the backend connects to, push channels -- is one more row, with
+// its words under capability.<id> in res/locales.
+struct Rule {
+    const char *id;
+    std::function<bool(const Component &, const Reads &, const Asks &, Details *)> has;
+};
+
+const Rule kRules[] = {
+    {"media", [](const Component &, const Reads &r, const Asks &, Details *) { return r.media; }},
+    {"cover", [](const Component &, const Reads &r, const Asks &, Details *) { return r.cover; }},
+    {"picture", [](const Component &, const Reads &r, const Asks &, Details *) { return r.picture; }},
+    {"media_control", [](const Component &, const Reads &r, const Asks &, Details *) { return r.controlsMedia; }},
+    {"volume",
+     [](const Component &, const Reads &, const Asks &a, Details *) {
+         return Sets(a, {SystemAction::What::Volume, SystemAction::What::Mute}, L"system.volume");
+     }},
+    {"brightness",
+     [](const Component &, const Reads &, const Asks &a, Details *) {
+         return Sets(a, {SystemAction::What::Brightness}, L"system.brightness");
+     }},
+    {"keys",
+     [](const Component &c, const Reads &, const Asks &, Details *d) {
+         for (const KeyTake &k : c.keys) d->push_back(k.key);
+         return !c.keys.empty();
+     }},
+    {"sounds", [](const Component &, const Reads &, const Asks &a, Details *) { return a.sounds; }},
+};
+
+}  // namespace
+
+std::vector<Capability> CapabilitiesOf(const Component &component) {
+    const Reads reads = ReadsOf(component);
+    const Asks asks = AsksOf(component);
+    std::vector<Capability> out;
+    for (const Rule &rule : kRules) {
+        Capability c{rule.id, {}};
+        if (rule.has(component, reads, asks, &c.details)) out.push_back(std::move(c));
+    }
+    return out;
+}
+
+}  // namespace animelogon::alc

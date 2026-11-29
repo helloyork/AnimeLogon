@@ -40,6 +40,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
+#include "animelogon/capabilities.h"
 #include "animelogon/componentimages.h"
 #include <iterator>
 #include <map>
@@ -728,9 +729,30 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.machine, L"how busy the machine is");
     add(reads.network, L"the network");
     add(reads.keyboard, L"the keyboard");
+    add(reads.cover, L"the cover of what is playing (media.cover)");
+    add(reads.picture, L"the signed-in person's account picture (user.picture)");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;
+    // What the AnimeLogon app lists before it is installed (capabilities.h), in English: one line each.
+    static const std::map<std::string, std::wstring> kListed = {
+        {"media", L"what is playing in the signed-in person's session"},
+        {"cover", L"the cover of what is playing"},
+        {"picture", L"the signed-in person's account picture"},
+        {"media_control", L"controls what is playing"},
+        {"volume", L"changes the system volume"},
+        {"brightness", L"changes the built-in display's brightness"},
+        {"keys", L"takes keys"},
+        {"sounds", L"plays sounds"},
+    };
+    std::wstring listed;
+    for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
+        const auto about = kListed.find(cap.id);
+        std::wstring line = about == kListed.end() ? FromUtf8(cap.id) : about->second;
+        for (size_t i = 0; i < cap.details.size(); ++i) line += (i ? L", " : L" ") + cap.details[i];
+        listed += (listed.empty() ? L"" : L"; ") + line;
+    }
+    if (!listed.empty()) notes->push_back(L"the install confirmation lists: " + listed);
     if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) notes->push_back(Format(L"it declares %zu Feed module(s)", c->feed.size()));

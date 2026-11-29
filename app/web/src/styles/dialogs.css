@@ -181,3 +181,26 @@
   transform: rotate(45deg);
 }
 .ack input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* What components coming in can do (dialogs/Capabilities.tsx): a box for each component, a line for
+   each thing it can do, with what it is about after its name and a line saying what it means. */
+.capabilities-lead { margin: 0; }
+.capabilities {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.capabilities h3 {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.capabilities ul { margin: 0; padding: 0; list-style: none; }
+.capabilities li { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) var(--s4); }
+.capabilities li + li { border-top: 1px solid var(--border); }
+.capability-name { font-size: 14px; line-height: 20px; }
+.capability-keys { margin-left: var(--s2); color: var(--text-2); }

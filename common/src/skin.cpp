@@ -2160,7 +2160,10 @@ bool operator==(const Resolved &a, const Resolved &b) {
     return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
         return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
                x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step && x.sound == y.sound;
-    }) && a.sounds == b.sounds;
+    }) && a.sounds == b.sounds &&
+           // A picture's value carries its id: the same values are the same pictures.
+           std::equal(a.pictures.begin(), a.pictures.end(), b.pictures.begin(), b.pictures.end(),
+                      [](const auto &x, const auto &y) { return x.first == y.first; });
 }
 
 bool Listens(const Resolved &skin) {
