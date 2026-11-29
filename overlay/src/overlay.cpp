@@ -1621,14 +1621,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         // The video's own clock stands still while the panel is dark, and while a component holds
         // the wallpaper still (wallpaper.pause) until the screen is woken. Its sound track pauses with
         // it; a music file, keeping its own time, only in the dark.
-        const bool held = g_overlay.wallpaperPaused && !g_overlay.woke;
-        const bool stopped = !draw || held;
+        const bool wallpaperHeld = g_overlay.wallpaperPaused && !g_overlay.woke;
+        const bool stopped = !draw || wallpaperHeld;
         if (stopped != wasStopped) {
             wasStopped = stopped;
             if (stopped) darkSince = screen::AwakeMs();
             else darkMs += screen::AwakeMs() - darkSince;
         }
-        const bool hushed = !draw || (held && !track.empty());
+        const bool hushed = !draw || (wallpaperHeld && !track.empty());
         if (hushed != wasHushed) {
             wasHushed = hushed;
             if (hushed) audio.Pause();
@@ -1763,7 +1763,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             const int sceneFps = animelogon::FrameRateNow(plan.render,
                 snapshot.battery.state == animelogon::data::BatteryState::Discharging, snapshot.battery.saver);
             // A scene held still stops where it is.
-            fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),held ? animelogon::kFpsStill : sceneFps) || fresh;
+            fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : sceneFps) || fresh;
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
             // A component that moves on its own (easing, transitions, <animate>, scrolling words)
             // is drawn again no more often than the frame rate cap allows; with `still` it moves

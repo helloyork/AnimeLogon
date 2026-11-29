@@ -58,6 +58,7 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
     view->Set(drawing, style, format);
+    if (data_) view->SetData(*data_);
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(1);
@@ -73,6 +74,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     view->SetSession(locked_, user_);
     const int pages = instance->component().pages;
     view->Set(std::move(instance), style, format);
+    if (data_) view->SetData(*data_);
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(std::max(1, pages));
@@ -127,6 +129,7 @@ void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
 }
 
 void ComponentLayer::SetData(const animelogon::data::Snapshot &snapshot) {
+    data_ = snapshot;
     for (auto &view : views_) view->SetData(snapshot);
 }
 

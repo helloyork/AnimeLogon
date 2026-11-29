@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,8 @@ public:
              const animelogon::RegionalFormat &format, size_t *index);
     size_t size() const { return views_.size(); }
 
-    // The battery and what is playing, for every instance.
+    // The battery, what is playing and the rest of the data, for every instance; an instance added
+    // later starts from the last snapshot given, not from nothing.
     void SetData(const animelogon::data::Snapshot &snapshot);
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
     void SetSession(bool locked, const std::wstring &user);
@@ -85,4 +87,5 @@ private:
     std::vector<int> pages_, page_;
     bool locked_ = false;
     std::wstring user_;
+    std::optional<animelogon::data::Snapshot> data_;
 };
