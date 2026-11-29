@@ -188,3 +188,21 @@ TEST(PressSliderNearTheBottomEdgeStillLetsASwipeWake) {
     CHECK(r.Move(Device::Touch, {200, 600}, std::nullopt) == kWake);
     CHECK(!r.Holding());
 }
+
+TEST(PressAbsolutePacketsPutThePointerWhereTheySay) {
+    // The primary display, 1920x1080: the corners, and points written as SendInput writes them.
+    const RECT primary{0, 0, 1920, 1080};
+    CHECK(press::AbsolutePoint(0, 0, primary).x == 0 && press::AbsolutePoint(0, 0, primary).y == 0);
+    CHECK(press::AbsolutePoint(65535, 65535, primary).x == 1919 && press::AbsolutePoint(65535, 65535, primary).y == 1079);
+    for (LONG x : {71L, 178L, 294L, 1000L}) {
+        const LONG ax = (LONG)((x * 65535LL) / 1919), ay = (LONG)((106 * 65535LL) / 1079);
+        const POINT p = press::AbsolutePoint(ax, ay, primary);
+        CHECK(p.x == x && p.y == 106);
+    }
+    // All the displays, one of them left of the primary.
+    const RECT all{-1280, 0, 1920, 1080};
+    CHECK(press::AbsolutePoint(0, 32768, all).x == -1280);
+    CHECK(press::AbsolutePoint(65535, 0, all).x == 1919);
+    // Out of range values stay on the screen.
+    CHECK(press::AbsolutePoint(70000, -5, primary).x == 1919 && press::AbsolutePoint(70000, -5, primary).y == 0);
+}
