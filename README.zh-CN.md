@@ -28,7 +28,7 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 
 ## 安装
 
-> 程序没有代码签名。
+> 1.0.0 及更早的版本没有代码签名，见[代码签名政策](#代码签名政策)。
 
 1. 从 [Releases](https://github.com/helloyork/AnimeLogon/releases) 下载安装程序 `AnimeLogon-<版本>-setup.exe`。x64 和 ARM64 电脑使用同一个安装程序，它会安装与电脑处理器对应的版本。访问 GitHub 慢的话，也可以从 [GitCode 镜像](https://gitcode.com/nominaawa/AnimeLogon/releases)下载同一个文件。
 2. 运行安装程序，按向导完成安装。向导第一页可以选择语言。如果 Windows 提示「Windows 已保护你的电脑」，选择 **更多信息 > 仍要运行**。
@@ -196,6 +196,21 @@ cmake --build --preset x64-release
 - CI 会为每个拉取请求构建 x64 和 ARM64 版本。
 - 请勿提交视频或图片文件，也不要引入许可证与 MPL 2.0 不兼容的代码。
 - 提交的贡献与其余代码一样，以 MPL 2.0 授权。
+
+## 代码签名政策
+
+Code signing policy: Free code signing provided by [SignPath.io](https://signpath.io), certificate
+by [SignPath Foundation](https://signpath.org).
+
+即由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发。1.0.0 之后的版本将以这种方式签名；
+1.0.0 及更早的版本没有签名。
+
+签名的程序由 GitHub Actions 从本仓库构建，每个版本签名前都要经人工批准。
+
+- 提交与审阅：[Nomen (helloyork)](https://github.com/helloyork)
+- 批准签名：[Nomen (helloyork)](https://github.com/helloyork)
+
+隐私：除非用户或安装、使用本程序的人明确要求，本程序不会向其他联网系统传输任何信息。
 
 ## 许可证
 
