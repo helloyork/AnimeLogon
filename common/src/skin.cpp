@@ -36,12 +36,13 @@ const wchar_t *const kLayouts[] = {L"flow", L"free"};
 const wchar_t *const kBlends[] = {L"normal", L"multiply", L"screen", L"overlay"};
 const wchar_t *const kResizes[] = {L"scale", L"none", L"free"};
 const wchar_t *const kPlaybacks[] = {L"normal", L"alternate"};
+const wchar_t *const kPlots[] = {L"line", L"area", L"bar"};
 const wchar_t *const kEasings[] = {L"linear", L"ease", L"ease-in", L"ease-out", L"ease-in-out"};
 enum class Type {
     Label, Anchor, Number, Align, Template, Font, Weight, Style, Color, Case, Bool, Condition, Date, Fraction, Enter,
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
-    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize
+    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -164,6 +165,7 @@ WordList WordsOf(Type type) {
     case Type::Blend: return Words(kBlends);
     case Type::Resize: return Words(kResizes);
     case Type::Playback: return Words(kPlaybacks);
+    case Type::Plot: return Words(kPlots);
     case Type::Easing: return Words(kEasings);
     default: return {nullptr, 0};
     }
@@ -256,6 +258,31 @@ bool ParseNumbers(const std::wstring &text, size_t count, bool positive, std::ve
     return true;
 }
 
+}  // namespace
+
+bool ParseSeries(const std::wstring &text, std::vector<float> *out) {
+    std::vector<float> values;
+    size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == L' ' || text[i] == L',')) ++i;
+        if (i >= text.size()) break;
+        size_t end = i;
+        while (end < text.size() && text[end] != L' ' && text[end] != L',') ++end;
+        const std::wstring word = text.substr(i, end - i);
+        double v = 0;
+        if (word == L"-") values.push_back(kChartGap);
+        else if (ParseNumber(word, &v) && std::fabs(v) <= 1e9) values.push_back((float)v);
+        else return false;
+        if (values.size() > kMaxSeries) return false;
+        i = end;
+    }
+    if (values.empty()) return false;
+    if (out) *out = std::move(values);
+    return true;
+}
+
+namespace {
+
 bool Check(const AttributeSpec &spec, const std::wstring &value) {
     double v = 0;
     switch (spec.type) {
@@ -266,7 +293,9 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Blend:
     case Type::Resize:
     case Type::Playback:
+    case Type::Plot:
     case Type::Easing: return IsWordOf(spec.type, value);
+    case Type::Series: return ParseSeries(value, nullptr);
     case Type::Path: {
         std::vector<PathStep> steps;
         return value.size() <= 8192 && ParsePath(value, &steps);
@@ -865,9 +894,36 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
     text->bar = element == L"bar" || text->slider;
     text->spectrum = element == L"spectrum";
     text->image = element == L"image";
-    text->shape = element == L"shape";
+    text->chart = element == L"chart";
+    text->shape = element == L"shape" || text->chart;
     text->shown = a.String(L"show", L"true") != L"false";
     ReadLive(a, &text->live);
+    if (text->chart) {
+        text->figure = L"chart";
+        text->plot = a.String(L"kind", L"line");
+        text->series.clear();
+        ParseSeries(a.String(L"values"), &text->series);
+        text->length = a.Number(L"width", 4.0f);
+        text->size = a.Number(L"height", 1.0f);
+        text->low = a.String(L"min").empty() ? kChartAuto : a.Number(L"min", 0.0f);
+        text->high = a.String(L"max").empty() ? kChartAuto : a.Number(L"max", 1.0f);
+        text->slots = (int)a.Number(L"count", 0.0f);
+        text->color = a.Color(L"color", text->color);
+        text->opacity = a.Number(L"opacity", 1.0f);
+        text->strokeWidth = a.Number(L"stroke-width", 0.06f);
+        text->fillOpacity = a.Number(L"fill-opacity", 0.3f);
+        text->gap = a.Number(L"gap", 0.2f);
+        text->radius = a.Number(L"radius", 0.0f);
+        text->smooth = a.String(L"smooth", L"false") == L"true";
+        text->space = a.Number(L"space", 0.0f);
+        std::vector<float> numbers;
+        text->dash.clear();
+        if (ParseNumbers(a.String(L"dash"), 0, true, &numbers)) text->dash = numbers;
+        text->fill.clear();
+        if (const std::wstring colors = a.String(L"colors"); !colors.empty() && !ParseStops(colors, &text->fill)) text->fill.clear();
+        text->angle = a.Number(L"angle", 90.0f);
+        return;
+    }
     if (text->image) {
         text->value = a.String(L"src");
         text->size = a.Number(L"size", 1.0f);
@@ -1009,6 +1065,17 @@ const AttributeSpec kShapeElement[] = {
     {L"space", Type::Number, 0, 4},           {L"d", Type::Path},
     {L"viewbox", Type::ViewBox},              {L"dash", Type::Dash},
     {L"colors", Type::Stops},                 {L"angle", Type::Number, -360, 360}};
+// A <chart>: its values and how they are drawn (skin::Text's chart).
+const AttributeSpec kChart[] = {
+    {L"values", Type::Series},                {L"kind", Type::Plot},
+    {L"width", Type::Number, 0.1, 40},        {L"height", Type::Number, 0.05, 40},
+    {L"min", Type::Number, -1e9, 1e9},        {L"max", Type::Number, -1e9, 1e9},
+    {L"count", Type::Count, 1, (double)kMaxSeries}, {L"color", Type::Color},
+    {L"opacity", Type::Number, 0, 1},         {L"colors", Type::Stops},
+    {L"angle", Type::Number, -360, 360},      {L"stroke-width", Type::Number, 0, 1},
+    {L"fill-opacity", Type::Number, 0, 1},    {L"gap", Type::Number, 0, 0.95},
+    {L"radius", Type::Number, 0, 4},          {L"smooth", Type::Bool},
+    {L"dash", Type::Dash},                    {L"space", Type::Number, 0, 4}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -1030,7 +1097,7 @@ const AttributeSpec *Among(const AttributeSpec (&specs)[N], const std::wstring &
 
 bool IsInlineElement(const std::wstring &element) {
     return element == L"text" || element == L"bar" || element == L"spectrum" || element == L"image" || element == L"shape" ||
-           element == L"slider";
+           element == L"slider" || element == L"chart";
 }
 
 const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring &attribute) {
@@ -1040,6 +1107,7 @@ const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring
     if (element == L"image") return Among(kImage, attribute);
     if (element == L"shape") return Among(kShapeElement, attribute);
     if (element == L"slider") return Among(kSlider, attribute);
+    if (element == L"chart") return Among(kChart, attribute);
     if (element == L"text")
         if (const AttributeSpec *s = Among(kText2, attribute)) return s;
     if (element == L"line")
@@ -1123,7 +1191,13 @@ void ReadBackdrop(const Evaluated &attributes, Panel *panel) {
 }
 
 const wchar_t *ElementOf(const Text &text) {
-    return text.slider ? L"slider" : text.bar ? L"bar" : text.spectrum ? L"spectrum" : text.image ? L"image" : text.shape ? L"shape" : L"text";
+    return text.slider    ? L"slider"
+           : text.bar      ? L"bar"
+           : text.spectrum ? L"spectrum"
+           : text.image    ? L"image"
+           : text.chart    ? L"chart"
+           : text.shape    ? L"shape"
+                           : L"text";
 }
 
 float *NumberOf(Text &t, const std::wstring &a) {
@@ -1981,7 +2055,9 @@ bool SameFormat2(const Text &a, const Text &b) {
            a.speed == b.speed && a.outline == b.outline && a.outlineOpacity == b.outlineOpacity &&
            a.outlineColor == b.outlineColor && a.glow == b.glow && a.glowOpacity == b.glowOpacity &&
            a.glowColor == b.glowColor && a.counts == b.counts && a.number == b.number && a.decimals == b.decimals &&
-           a.thickness == b.thickness && Same(a.live, b.live) && a.button == b.button;
+           a.thickness == b.thickness && Same(a.live, b.live) && a.button == b.button && a.chart == b.chart && a.plot == b.plot &&
+           a.series == b.series && a.low == b.low && a.high == b.high && a.slots == b.slots && a.gap == b.gap &&
+           a.fillOpacity == b.fillOpacity && a.smooth == b.smooth;
 }
 
 bool Same(const Text &a, const Text &b) {

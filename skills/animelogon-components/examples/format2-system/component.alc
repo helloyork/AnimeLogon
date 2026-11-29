@@ -1,9 +1,10 @@
 <meta format="2" name="Machine at a glance" author="AnimeLogon"/>
 
 <!-- How busy the machine is, its network and Caps Lock: a bar each for the processor, the memory,
-     the graphics and the drive, how long Windows has been up, and a line for the connection. Any
-     of them can be missing (no graphics counters, no network); a line without its reading is left
-     out rather than shown empty. Sizes in bytes are turned into gigabytes here, in the markup. -->
+     the graphics and the drive, the processor over the last minute as a chart, how long Windows
+     has been up, and a line for the connection. Any of them can be missing (no graphics counters,
+     no network); a line without its reading is left out rather than shown empty. Sizes in bytes
+     are turned into gigabytes here, in the markup. -->
 <settings>
   <color id="ink" label="Colour" default="#FFFFFF"/>
   <color id="fill" label="Bar colour" default="#7FD4FF"/>
@@ -23,6 +24,11 @@
   {#if system.memory_used and system.memory_total}
     <line gap="0.1">
       <text size="0.35" opacity="0.6" color={settings.ink}>{string.format("%.1f / %.1f GB", system.memory_used / 2^30, system.memory_total / 2^30)}</text>
+    </line>
+  {/if}
+  {#if system.cpu_history}
+    <line gap="0.4">
+      <chart kind="area" values={system.cpu_history} min="0" max="1" count="60" width="8.5" height="1" smooth="true" color={settings.fill}/>
     </line>
   {/if}
   {#if system.uptime}

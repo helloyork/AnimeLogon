@@ -64,7 +64,8 @@ struct Reads {
     // acts on the machine (alc::SystemAction).
     bool system = false;
     // How busy the machine is: system.cpu, .memory, .memory_used, .memory_total, .disk, .disk_free,
-    // .disk_total, .gpu, .uptime or .restart.
+    // .disk_total, .gpu, .uptime, .restart, or the histories .cpu_history, .memory_history and
+    // .gpu_history.
     bool machine = false;
     bool network = false;   // network.*
     bool keyboard = false;  // keyboard.*

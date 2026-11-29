@@ -359,6 +359,15 @@ void MachineFeed::Run() {
             m.cpu = cpu.Read();
             m.gpu = gpu ? gpu->Read() : -1.0f;
             ReadMemory(&m);
+            // A second's readings join the histories; one not known leaves them as they are.
+            auto keep = [](std::vector<float> *history, float v) {
+                if (v < 0.0f) return;
+                history->push_back(v);
+                if (history->size() > data::kHistory) history->erase(history->begin());
+            };
+            keep(&m.cpuHistory, m.cpu);
+            keep(&m.memoryHistory, m.memory);
+            keep(&m.gpuHistory, m.gpu);
             if (!driveAt || now - driveAt >= kDriveMs) {
                 driveAt = now;
                 ReadDrive(&m);

@@ -76,7 +76,11 @@ struct Machine {
     float gpu = -1.0f;
     uint64_t bootAt = 0;   // when Windows started, as UTC FILETIME ticks; 0 unknown
     bool restart = false;  // Windows waits for a restart to finish installing updates
+    // The last kHistory readings of cpu, memory and gpu, one a second, oldest first, kept since the
+    // screen came up.
+    std::vector<float> cpuHistory, memoryHistory, gpuHistory;
 };
+constexpr size_t kHistory = 60;
 
 // Whether the machine reaches anything: no network, only the local one, or the internet as
 // Windows' network list judges it.

@@ -40,6 +40,10 @@ constexpr size_t kMaxShadows = 4;                      // shadows of one panel, 
 constexpr size_t kMaxLabel = 40, kMaxDetail = 80;      // characters of a name or label; of a detail
 constexpr size_t kMaxTemplate = 256;                   // characters of a text's value
 constexpr size_t kMaxSettingId = 32;                   // characters of a setting id
+// Format 2's <chart>: the most values it draws (the newest are kept), and the markers for a range
+// it works out itself and for a missing value (a gap in a line).
+constexpr size_t kMaxSeries = 512;
+constexpr float kChartAuto = -3.0e38f, kChartGap = 3.0e38f;
 
 // Colors: a list of colours at places along a gradient (Stop, ParseStops).
 // Text: a line of words (a format 2 component's text or place setting).
@@ -305,6 +309,21 @@ struct Text {
     std::vector<Stop> fill;   // a gradient filling a shape in place of `color`, along `angle`
     float angle = 90.0f;      // degrees: 0 points up, 90 to the right
 
+    // A <chart> (`chart`, with `shape` set and figure "chart"): `series`, oldest first, drawn as a
+    // `plot` -- line, area or bar -- in its box, from `low` up to `high` (kChartAuto: the series'
+    // own smallest and largest). It has `slots` places (0: as many as the series has values), the
+    // series standing at the right so a history that is still filling grows from the right; a bar
+    // leaves `gap` of its place empty, rounded by `radius` em. `smooth` curves a line through its
+    // points; an area is filled at `fillOpacity` of its opacity under a line `strokeWidth` em wide.
+    // A value of kChartGap breaks a line.
+    bool chart = false;
+    std::wstring plot;
+    std::vector<float> series;
+    float low = kChartAuto, high = kChartAuto;
+    int slots = 0;
+    float gap = 0.2f, fillOpacity = 0.3f;
+    bool smooth = false;
+
     // Format 2 words: wrapped to `max` em on at most `lines` lines (the last cut short with an
     // ellipsis), or with `scroll` a single line wider than `max` scrolling round at `speed` em a
     // second. An outline `outline` em wide outside the letters, and a glow `glow` em around them.
@@ -445,6 +464,8 @@ void ReadPanel(const Evaluated &attributes, Panel *panel);  // the panel's own a
 void ReadLine(const Evaluated &attributes, Line *line);     // the line's own attributes only
 // A text, bar or spectrum (`element`), its value left to the caller.
 void ReadText(const std::wstring &element, const Evaluated &attributes, Text *text);
+// A <chart>'s values: numbers apart by spaces or commas, "-" for a missing one, one to kMaxSeries.
+bool ParseSeries(const std::wstring &text, std::vector<float> *out);
 void ReadShadow(const Evaluated &attributes, Shadow *shadow);
 void ReadBackdrop(const Evaluated &attributes, Panel *panel);
 // <animate>'s own attributes (`attribute`, `values` or `from` and `to`, `duration`, `delay`,

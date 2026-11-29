@@ -384,6 +384,10 @@ protected:
         };
         const float fade = t_.live.fade;
         const float w = box.right - box.left, h = box.bottom - box.top;
+        if (t_.chart) {
+            Chart(box, fade);
+            return;
+        }
         const ComPtr<ID2D1Brush> fill = Fill(box, t_.opacity * fade);
         const float strokeWidth = t_.strokeWidth * px_;
         const ComPtr<ID2D1SolidColorBrush> outline = strokeWidth > 0.0f ? brush(t_.stroke, t_.strokeOpacity * fade) : nullptr;
@@ -448,6 +452,109 @@ protected:
     }
 
 private:
+    // A <chart> (skin::Text's chart) in its box: bars from the baseline, or a line through the
+    // values with, for an area, the room between it and the baseline filled. The baseline is the
+    // bottom, or the level of zero when the range runs from below zero to above it.
+    void Chart(const D2D1_RECT_F &box, float fade) {
+        const std::vector<float> &values = t_.series;
+        if (values.empty() || box.right <= box.left || box.bottom <= box.top) return;
+        float low = t_.low, high = t_.high;
+        if (low == skin::kChartAuto || high == skin::kChartAuto) {
+            float least = FLT_MAX, most = -FLT_MAX;
+            for (float v : values)
+                if (v != skin::kChartGap) least = std::min(least, v), most = std::max(most, v);
+            if (least > most) return;  // nothing but gaps
+            if (low == skin::kChartAuto) low = least;
+            if (high == skin::kChartAuto) high = most;
+        }
+        if (high <= low) {  // one value throughout: a level line across the middle
+            const float mid = (low + high) / 2.0f;
+            low = mid - 0.5f, high = mid + 0.5f;
+        }
+        const bool bars = t_.plot == L"bar", area = t_.plot == L"area";
+        const size_t n = values.size(), slots = std::max(n, (size_t)std::max(t_.slots, 0));
+        const size_t offset = slots - n;  // the values stand at the right
+        // A line keeps half its width inside the box, so that nothing of it is cut off.
+        const float lineWidth = bars ? 0.0f : std::max(0.0f, t_.strokeWidth * px_);
+        const float inset = lineWidth / 2.0f;
+        const D2D1_RECT_F in = D2D1::RectF(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset);
+        if (in.right <= in.left || in.bottom <= in.top) return;
+        auto y = [&](float v) { return in.bottom - std::clamp((v - low) / (high - low), 0.0f, 1.0f) * (in.bottom - in.top); };
+        const float base = low < 0.0f && high > 0.0f ? y(0.0f) : high <= 0.0f ? in.top : in.bottom;
+        if (bars) {
+            const ComPtr<ID2D1Brush> brush = Fill(box, t_.opacity * fade);
+            if (!brush) return;
+            const float place = (in.right - in.left) / (float)slots, gap = place * std::clamp(t_.gap, 0.0f, 0.95f);
+            for (size_t i = 0; i < n; ++i) {
+                if (values[i] == skin::kChartGap) continue;
+                const float left = in.left + (float)(i + offset) * place + gap / 2.0f, right = left + place - gap;
+                const float top = std::min(base, y(values[i])), bottom = std::max(base, y(values[i]));
+                if (right <= left || bottom - top < 0.5f) continue;
+                const float r = std::min(t_.radius * px_, std::min(right - left, bottom - top) / 2.0f);
+                dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), r, r), brush.Get());
+            }
+            return;
+        }
+        auto x = [&](size_t i) {
+            return slots > 1 ? in.left + (float)(i + offset) * (in.right - in.left) / (float)(slots - 1) : (in.left + in.right) / 2.0f;
+        };
+        // Each run of values without a gap is one figure.
+        std::vector<std::vector<D2D1_POINT_2F>> runs(1);
+        for (size_t i = 0; i < n; ++i) {
+            if (values[i] == skin::kChartGap) {
+                if (!runs.back().empty()) runs.emplace_back();
+                continue;
+            }
+            runs.back().push_back(D2D1::Point2F(x(i), y(values[i])));
+        }
+        // Through the points: straight, or curved (Catmull-Rom as Béziers), the curve's handles kept
+        // within the box so that it never swings out of it.
+        auto trace = [&](ID2D1GeometrySink *sink, const std::vector<D2D1_POINT_2F> &p) {
+            for (size_t i = 1; i < p.size(); ++i) {
+                if (!t_.smooth) {
+                    sink->AddLine(p[i]);
+                    continue;
+                }
+                const D2D1_POINT_2F &a = p[i > 1 ? i - 2 : 0], &b = p[i - 1], &c = p[i], &d = p[i + 1 < p.size() ? i + 1 : i];
+                auto within = [&](float v) { return std::clamp(v, in.top, in.bottom); };
+                sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(b.x + (c.x - a.x) / 6.0f, within(b.y + (c.y - a.y) / 6.0f)),
+                                                    D2D1::Point2F(c.x - (d.x - b.x) / 6.0f, within(c.y - (d.y - b.y) / 6.0f)), c));
+            }
+        };
+        const ComPtr<ID2D1Brush> line = lineWidth > 0.0f ? Fill(box, t_.opacity * fade) : nullptr;
+        const ComPtr<ID2D1Brush> under = area ? Fill(box, t_.opacity * std::clamp(t_.fillOpacity, 0.0f, 1.0f) * fade) : nullptr;
+        const ComPtr<ID2D1StrokeStyle> style = line ? Stroke(lineWidth, true) : nullptr;
+        for (const std::vector<D2D1_POINT_2F> &p : runs) {
+            if (p.empty()) continue;
+            if (p.size() == 1) {  // a value alone between gaps: a dot
+                if (line) dc_->FillEllipse(D2D1::Ellipse(p[0], lineWidth / 2.0f, lineWidth / 2.0f), line.Get());
+                continue;
+            }
+            if (under) {
+                ComPtr<ID2D1PathGeometry> geometry;
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(factory_->CreatePathGeometry(&geometry)) && SUCCEEDED(geometry->Open(&sink))) {
+                    sink->BeginFigure(D2D1::Point2F(p.front().x, base), D2D1_FIGURE_BEGIN_FILLED);
+                    sink->AddLine(p.front());
+                    trace(sink.Get(), p);
+                    sink->AddLine(D2D1::Point2F(p.back().x, base));
+                    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+                    if (SUCCEEDED(sink->Close())) dc_->FillGeometry(geometry.Get(), under.Get());
+                }
+            }
+            if (line) {
+                ComPtr<ID2D1PathGeometry> geometry;
+                ComPtr<ID2D1GeometrySink> sink;
+                if (SUCCEEDED(factory_->CreatePathGeometry(&geometry)) && SUCCEEDED(geometry->Open(&sink))) {
+                    sink->BeginFigure(p.front(), D2D1_FIGURE_BEGIN_HOLLOW);
+                    trace(sink.Get(), p);
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    if (SUCCEEDED(sink->Close())) dc_->DrawGeometry(geometry.Get(), line.Get(), lineWidth, style.Get());
+                }
+            }
+        }
+    }
+
     ID2D1Factory *factory_;
     skin::Text t_;
 };
