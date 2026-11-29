@@ -11,6 +11,7 @@
 //   plugin.xml   the manifest, below
 //   plugin.sig   optional, and ignored: earlier plugins came signed; a signature is no reason to trust one
 //   engine/...   the program and anything it loads
+//   theme/...    optional: the theme it comes with, below
 //   ...          its own files, which only the program reads
 //
 // plugin.xml:
@@ -40,6 +41,15 @@
 // `when` is "$id", "!$id" or "$id=value" for a toggle or choice: the setting is shown only while
 // that holds. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
 // language (i18n.h); without one the label as written is shown. Setting ids are a-z, 0-9 and '-'.
+//
+// The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
+// "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
+// package carries them (theme/components/<name>.xml or .alcomponent), and nothing else under theme/.
+// A font value that is the SHA-256 of a font file the plugin lists names that file, so a plugin gives
+// its theme a face it already carries without a second copy. The first install makes the plugin's
+// theme from it -- its components installed, its fonts kept in the library -- instead of the theme
+// with the clock (staging::PluginTheme); an update leaves the theme as the person has it. The files
+// are listed and checked as every other file is, and only the settings app reads them.
 #pragma once
 
 #include <windows.h>
@@ -81,6 +91,10 @@ struct Setting {
     std::map<std::wstring, std::map<std::wstring, std::wstring>> options;  // language -> option value -> label
     std::map<std::wstring, std::wstring> groupTexts;                    // language -> the group's label
 };
+
+// Where the theme a plugin comes with is in its archive (above).
+constexpr const char *kThemeDir = "theme/";
+constexpr const char *kThemeFile = "theme/theme.xml";
 
 struct File {
     std::string path;    // as in the archive, '/' between directory and file

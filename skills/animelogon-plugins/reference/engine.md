@@ -68,6 +68,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `phase`, `mockCount`, `mock[8]` | Preview mode: 0 the lock screen, 1 the sign-in screen, and where the preview's stand-in sign-in controls are, in texture pixels (below). |
 | `pointerSequence`, `pointerX`, `pointerY`, `pointerDown` | Preview mode: the pointer over the preview in texture pixels (−1 outside), and whether its button is down. Written like `sequence`, once per event; read the newest once a frame. |
 | `valuesBytes`, `values` | The theme's values for the plugin's settings (below), at most 16384 bytes. |
+| `furniture` | Host mode: the handle value of the components texture (below), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -83,6 +84,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `tookOverTick` | Host mode: `GetTickCount64()` when you set state 2. |
 | `result`, `error` | An `HRESULT` and a sentence, for the log, when you fail. |
 | `room` | Printable ASCII, at most 63 characters: what is drawn now (host, preview) or next (prepare). It goes into AnimeLogon's log, and the still is named by its revision. |
+| `furniture` | Host mode: −1 (as AnimeLogon writes it) unless you draw the components handed to you at the wake. If you do, from the wake on: how much of them shows, in thousandths. Set it before state 2. |
 
 ## Frames
 
@@ -102,14 +104,27 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 
 1. **Cover.** AnimeLogon covers the screen with the still and starts the engine. The engine has 60
    seconds for its first frame (time with the display off does not count); then frames cross-fade
-   in over the still. Once frames come, two seconds without a new one while the display is on is a
-   failure. AnimeLogon's background music does not play with a plugin's theme: the plugin's sound is
-   its own.
+   in over the still. The theme's components come in with the first frame, as they would with any
+   wallpaper's picture, and at the latest two seconds after the screen came up. Once frames come,
+   two seconds without a new one while the display is on is a failure. AnimeLogon's background music
+   does not play with a plugin's theme: the plugin's sound is its own.
 2. **Wake.** When the person presses a key or clicks, AnimeLogon keeps that press and sets
    `Command::wake`. Show your own window, directly beneath `insertAfter`, set `wakeSeen` and
    `tookOverTick`, and set `state` to 2. You have 1.5 seconds; otherwise the engine is ended and the
    screen gives way as any theme's does. AnimeLogon's windows then fade out over yours as the theme's
-   wake transition says.
+   wake transition says -- unless you took its components (below), in which case its window on the
+   primary display goes at once.
+
+   **The components at the wake.** Just before it sets `wake`, AnimeLogon draws the theme's
+   components as they stand -- the clock and whatever else the theme places on the primary display --
+   into the components texture (`Command::furniture`): `B8G8R8A8_UNORM`, premultiplied, transparent
+   elsewhere, the size of the other two, shared with a keyed mutex. AnimeLogon takes key 0, draws,
+   releases key 1. An engine whose picture stays up for a while after the wake, and that wants the
+   components to stay with it and leave with it rather than fade out over a picture that has stopped,
+   takes them: `AcquireSync(1, …)` when it sees `wake`, copies the texture, `ReleaseSync(0)`, draws
+   the copy into its own picture from that frame on, sets `Status::furniture` to how much of it shows
+   (1000, then down to 0 as its picture leaves), and only then sets `state` to 2. Leave it alone and
+   leave `Status::furniture` at −1 otherwise.
 3. **Password screen.** From then on the password screen is the engine's: what it draws there and
    which input it takes. Windows' own sign-in controls are under its window. Keep `heartbeat`
    moving.

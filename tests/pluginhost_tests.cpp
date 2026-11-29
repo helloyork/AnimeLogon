@@ -100,10 +100,13 @@ TEST(PluginEngineHandsOverFramesAndTheScreen) {
     CHECK(e.room() == "room-a=on");
     const LONG beat = e.heartbeat();
     CHECK(Within(e, 2000, [&] { return e.heartbeat() > beat; }));
-    // Woken, it takes the screen over, then leaves by itself as the screen goes by.
+    // Woken, it takes the screen over, then leaves by itself as the screen goes by. It knows nothing
+    // of the components handed to it, so it does not say it draws them.
     CHECK(!e.TookOver());
+    CHECK(e.furniture() == -1);
     e.Wake();
     CHECK(Within(e, 2000, [&] { return e.TookOver(); }));
+    CHECK(!e.HasFurniture());
     DWORD code = 99;
     CHECK(Within(e, 5000, [&] { return e.Exited(&code); }));
     CHECK(code == pluginipc::kExitDismissed);
@@ -111,6 +114,47 @@ TEST(PluginEngineHandsOverFramesAndTheScreen) {
     // This one leaves 300 ms after the takeover, before a lock screen's half-second fade is over:
     // an end as it should be, not a failure.
     CHECK(plugin::LeftAsItMay(code));
+}
+
+// Woken, the host hands the engine its components on the furniture texture (pluginipc.h
+// Command::furniture), drawn just before the wake; an engine that draws them takes them and says so
+// before it takes over, so the lock screen can go at once.
+TEST(PluginEngineTakesTheComponentsAtTheWake) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    for (const bool drawn : {true, false}) {
+        plugin::Engine e;
+        std::wstring why;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"furnished"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 2; }));
+        struct Drew {
+            ID3D11Device *device;
+            UINT width = 0, height = 0;
+        } drew{device.Get()};
+        // The components, as the presenter would draw them: here a premultiplied grey, over the cleared texture.
+        auto draw = [](IDXGISurface *surface, UINT width, UINT height, void *context) {
+            auto *d = static_cast<Drew *>(context);
+            d->width = width;
+            d->height = height;
+            ComPtr<ID3D11Texture2D> t;
+            ComPtr<ID3D11RenderTargetView> rtv;
+            ComPtr<ID3D11DeviceContext> c;
+            if (FAILED(surface->QueryInterface(IID_PPV_ARGS(&t))) || FAILED(d->device->CreateRenderTargetView(t.Get(), nullptr, &rtv))) return;
+            d->device->GetImmediateContext(&c);
+            const float grey[4] = {0x30 / 255.f, 0x30 / 255.f, 0x30 / 255.f, 0x60 / 255.f};
+            c->ClearRenderTargetView(rtv.Get(), grey);
+        };
+        CHECK(e.furniture() == -1);
+        if (drawn) e.Wake(draw, &drew);
+        else e.Wake();
+        CHECK(Within(e, 3000, [&] { return e.TookOver(); }));
+        CHECK(e.HasFurniture() && e.furniture() == 1000);
+        CHECK(e.room() == (drawn ? "furniture=60303030" : "furniture=00000000"));
+        if (drawn) CHECK(drew.width == 64 && drew.height == 32);
+        DWORD code = 99;
+        CHECK(Within(e, 5000, [&] { return e.Exited(&code); }) && code == pluginipc::kExitDismissed);
+    }
 }
 
 TEST(PluginEngineExitCodesAfterATakeover) {

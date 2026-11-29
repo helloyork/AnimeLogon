@@ -16,8 +16,14 @@
 //   transition does not run. The engine puts its window beneath ours and says it took over; ours
 //   go at once. If it has not within kHandoverMs, it is ended and the screen gives way as any
 //   theme's does.
-// - The wake goes to the engine as ours begin to give way: once it took over, ours fade out over its
-//   window as the theme says, components and all.
+// - The wake goes to the engine as ours begin to give way, and with it the components on the primary
+//   display as they stand then (pluginipc.h Command::furniture). An engine that draws them into its own
+//   picture keeps them there while that picture stays and lets them leave with it, so once it took
+//   over, the primary display's window goes at once (Presenter::HidePrimary). With one that does not,
+//   ours fade out over its window as the theme says, components and all.
+// - The components come in with the engine's first frame rather than with the still before it, as
+//   they would with the picture the engine draws (FirstFrameDue); not later than kEntranceWaitMs
+//   after the screen came up, whatever the engine does.
 // - After a takeover the engine has the password screen until it exits (it does once the desktop
 //   is reached). It may also leave straight away, even before ours have faded out over its window:
 //   with exit code 3 or 0 that is an end as it should be, not a failure. The parked overlay watches it (Tend): no heartbeat for kHeartbeatMs ends it, and
@@ -52,6 +58,7 @@ public:
     // stopped: it leaves by itself as soon as its desktop is not the one on the glass.
     static constexpr ULONGLONG kAfterUseMs = 15000;
     static constexpr ULONGLONG kFadeMs = 400;
+    static constexpr ULONGLONG kEntranceWaitMs = 2000;
 
     Plugins() = default;
     ~Plugins();
@@ -70,8 +77,13 @@ public:
     // The engine is drawing on the primary display, so a wake goes to it.
     bool Drawing() const;
 
-    // Woken: tells the engine. False when there is none to take over.
-    bool Wake();
+    // Woken: tells the engine, handing it the components that `presenter` draws on the primary
+    // display. False when there is none to take over.
+    bool Wake(Presenter &presenter);
+    // After it took over: whether the engine has the components in its picture.
+    bool HasComponents() const;
+    // Its first frame is still to come, so the components wait for it.
+    bool FirstFrameDue() const;
     enum class Handover { Waiting, TookOver, Failed };
     // After Wake, once a tick.
     Handover Handing();

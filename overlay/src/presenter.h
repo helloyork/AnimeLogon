@@ -69,6 +69,13 @@ public:
     void SetComponentOpacity(float opacity) { componentOpacity_ = opacity; }
     // Draws the components on the target covering `monitor` alone. False if none covers it.
     bool MoveComponentsTo(const RECT &monitor);
+    // The primary window's components as Render draws them over its picture, onto `surface`
+    // (`width` x `height`, the primary display's pixels) instead: what a plugin's engine is handed
+    // when the screen is woken (plugins.h). False when that window shows none.
+    bool DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height);
+    // Takes the primary window off the screen and leaves the others: a plugin's engine has the
+    // primary display, with the components in its picture.
+    void HidePrimary();
     // The component button under `at`, in desktop pixels, on a target that shows its components
     // while they are not faded out; `display` is that target's display. None elsewhere.
     std::optional<press::Hit> PressableAt(POINT at, RECT *display) const;

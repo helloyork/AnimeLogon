@@ -281,13 +281,19 @@ Presenter::Picture Plugins::Picture(const plan::Wallpaper &w) const {
     return p;
 }
 
+bool Plugins::HasComponents() const { return tookOver_ && engine_.HasFurniture(); }
+
+bool Plugins::FirstFrameDue() const { return live_ && !failed_ && engine_.Started() && !fade_; }
+
 bool Plugins::Drawing() const { return live_ && !failed_ && chosen_ && chosen_->primary && fade_ && engine_.Started(); }
 
-bool Plugins::Wake() {
+bool Plugins::Wake(Presenter &presenter) {
     if (!Drawing() || woken_) return false;
     woken_ = true;
     wokeAt_ = GetTickCount64();
-    engine_.Wake();
+    engine_.Wake([](IDXGISurface *surface, UINT width, UINT height, void *context) {
+        static_cast<Presenter *>(context)->DrawPrimaryComponents(surface, width, height);
+    }, &presenter);
     ALOG(L"plugin: woken -- the engine takes the screen over");
     return true;
 }

@@ -25,6 +25,7 @@
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/i18n.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
@@ -2353,6 +2354,97 @@ void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<st
     ALOG(L"import: %zu plugin(s) wait for the warning to be confirmed", pendingPlugins_.size());
 }
 
+namespace {
+
+// `from`, a folder of a staging, moved to be an import directory of its own, which is what one
+// elevated command takes (store.h); added to `dirs`. Empty when it cannot be.
+std::wstring OwnImportDir(const std::wstring &from, std::vector<std::wstring> *dirs) {
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) return L"";
+    if (!RemoveDirectoryW(dir.c_str()) || !MoveFileExW(from.c_str(), dir.c_str(), 0)) {
+        ALOG(L"import: %s could not be moved to %s (%lu)", from.c_str(), dir.c_str(), GetLastError());
+        secure::RemoveTree(dir);
+        return L"";
+    }
+    dirs->push_back(dir);
+    return dir;
+}
+
+// The elevated commands that make a newly installed plugin's theme `themeId` from the one it comes
+// with (plugin.h, staging::PluginTheme): each of its components and font files, then the theme, with
+// the plugin as its wallpaper and the plugin's name. The import directories they read are added to
+// `dirs`, and `made` receives the theme's id. Empty when the plugin comes with no theme, or the one it
+// comes with does not stage, so that it gets the theme with the clock instead.
+std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Result &r, const std::wstring &themeId,
+                             std::vector<std::wstring> *dirs, std::wstring *made) {
+    const std::wstring stage = staging::NewImportDir();
+    if (stage.empty()) return L"";
+    dirs->push_back(stage);
+    bool has = false;
+    const staging::Result s = staging::PluginTheme(pluginDir + L"\\plugin.alplugin", stage, r.name, &has);
+    if (!has) return L"";
+    auto none = [&](const std::wstring &why) {
+        ALOG(L"import: plugin %s: the theme it comes with is not used (%s) -- it gets the clock", r.plugin.c_str(), why.c_str());
+        return std::wstring();
+    };
+    if (!s.ok) return none(s.error);
+    std::vector<uint8_t> bytes;
+    theme::Theme t;
+    std::wstring why;
+    if (!secure::ReadFileBytes(stage + L"\\theme.xml", &bytes, theme::kMaxBytes) ||
+        !theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Package, &t, &why))
+        return none(L"its staged theme.xml does not read: " + why);
+    std::wstring args;
+    std::map<std::wstring, std::wstring> ids;
+    for (const std::wstring &file : theme::PackageFiles(t)) {
+        if (!theme::IsPackageComponentRef(file) || ids.count(file)) continue;
+        const std::wstring leaf = file.substr(file.find(L'/') + 1), name = leaf.substr(0, leaf.rfind(L'.'));
+        std::wstring dir;
+        if (theme::IsPackageFormat2Ref(file)) {
+            dir = OwnImportDir(stage + L"\\components\\" + name, dirs);
+        } else {
+            dir = staging::NewImportDir();
+            if (!dir.empty()) {
+                dirs->push_back(dir);
+                if (!MoveFileExW((stage + L"\\components\\" + leaf).c_str(), (dir + L"\\component.xml").c_str(), 0)) dir.clear();
+            }
+        }
+        if (dir.empty()) return none(file + L" could not be staged apart");
+        ids[file] = NewComponentId();
+        args += L" --commit-component " + ids[file] + L" " + commit::Quote(dir);
+    }
+    size_t fonts = 0;
+    WIN32_FIND_DATAW found{};
+    const HANDLE h = FindFirstFileW((stage + L"\\fonts\\*").c_str(), &found);
+    if (h != INVALID_HANDLE_VALUE) {
+        std::vector<std::wstring> names;
+        do
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && files::IsFileId(found.cFileName)) names.push_back(found.cFileName);
+        while (FindNextFileW(h, &found));
+        FindClose(h);
+        for (const std::wstring &id : names) {
+            const std::wstring dir = OwnImportDir(stage + L"\\fonts\\" + id, dirs);
+            if (dir.empty()) return none(L"font " + id + L" could not be staged apart");
+            args += L" --commit-file " + commit::Quote(dir) + L" font";
+            ++fonts;
+        }
+    }
+    if (!theme::ToInstalled(&t, L"", ids, &why)) return none(why);
+    t.wallpaper = r.plugin;
+    t.name = r.name.substr(0, 40);
+    const std::string text = theme::Normalize(t);
+    theme::Theme check;
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) return none(L"no import directory");
+    dirs->push_back(dir);
+    if (!theme::Parse(text, theme::Form::Installed, &check, &why) || !WriteBytes(dir + L"\\theme.xml", text)) return none(why);
+    ALOG(L"import: plugin %s comes with a theme: %zu component(s), %zu font file(s)", r.plugin.c_str(), ids.size(), fonts);
+    *made = themeId;
+    return args + L" --commit-theme " + themeId + L" " + commit::Quote(dir);
+}
+
+}  // namespace
+
 void Host::ConfirmPlugins(bool accepted) {
     const std::vector<PendingPlugin> pending = std::move(pendingPlugins_);
     pendingPlugins_.clear();
@@ -2380,7 +2472,11 @@ void Host::ConfirmPlugins(bool accepted) {
         bool used = false;
         for (const ThemeEntry &e : library_.themes())
             if (library_.PluginOf(e.id) == r.plugin) used = true;
-        if (!used) {
+        // The theme the plugin comes with, when it brings one that stages; otherwise the clock.
+        const std::wstring own = used ? L"" : PluginThemeArgs(pending[k].dir, r, NewThemeId(), &themeDirs, &p.theme);
+        if (!own.empty()) {
+            args += own;
+        } else if (!used) {
             theme::Theme t;
             t.name = r.name.substr(0, 40);
             t.wallpaper = r.plugin;
