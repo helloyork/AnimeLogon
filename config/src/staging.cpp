@@ -33,6 +33,7 @@
 #include "fonts.h"
 #include "transcode.h"
 #include "sceneimport.h"
+#include "animelogon/scenehost.h"
 
 using namespace animelogon;
 
@@ -722,11 +723,23 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
         }
         if (!IsAsset(name)) continue;
         // The pixels the logon screen reads, decoded here, as the person, never there: an
-        // animated GIF's further frames beside its first, with how long each shows.
-        std::vector<image::Picture> frames;
-        std::vector<int> delays;
-        if (!animelogon::DecodeFrames(name, bytes, &frames, &delays, &why))
+        // animated image's further frames beside its first, with how long each shows and the parts
+        // it names. A Lottie animation is drawn into frames in the sandboxed scene renderer, as
+        // large as the component shows it.
+        animelogon::Animation decoded;
+        const animelogon::LottieBaker sandboxed = [](const std::vector<uint8_t> &json, int side, animelogon::Animation *out,
+                                                     std::wstring *problem) {
+            scene::LottieFrames f;
+            if (!scene::BakeLottie(json, side, &f, problem)) return false;
+            out->frames = std::move(f.frames);
+            out->delays = std::move(f.delays);
+            out->segments = std::move(f.segments);
+            return true;
+        };
+        const int side = animelogon::LottieSide(alc::ImageShare(parsed, name));
+        if (!animelogon::DecodeFrames(name, bytes, &decoded, &why, sandboxed, side))
             return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", name + L" " + why}}));
+        const std::vector<image::Picture> &frames = decoded.frames;
         const std::wstring stem = L"images/" + name.substr(7);
         for (size_t i = 0; i < frames.size(); ++i) {
             const image::Picture &picture = frames[i];
@@ -737,8 +750,13 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
                 return Error(animelogon::i18n::Tr("error.temp_file"));
         }
         if (frames.size() > 1) {
-            const std::string text = alc::WriteDelays(delays);
+            const std::string text = alc::WriteDelays(decoded.delays);
             if (!WriteNew(dir + L"\\" + Native(stem + L".frames"), text.data(), text.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
+        }
+        if (frames.size() > 1 && !decoded.segments.empty()) {
+            const std::string text = alc::WriteSegments(decoded.segments);
+            if (!WriteNew(dir + L"\\" + Native(stem + L".segments"), text.data(), text.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
         }
     }
     if (!WriteNew(dir + L"\\component.alc", alcBytes.data(), alcBytes.size())) return Error(animelogon::i18n::Tr("error.temp_file"));

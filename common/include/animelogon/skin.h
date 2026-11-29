@@ -298,9 +298,13 @@ struct Text {
     float strokeWidth = 0.0f, strokeOpacity = 1.0f;  // em; 0: no outline
     float start = 0.0f, sweep = 360.0f;
 
-    // An image: how it fills its box, and whether it is cut to the ellipse inside the box.
+    // An image: how it fills its box, and whether it is cut to the ellipse inside the box. An
+    // animated one plays `segment` (ParseSegment; empty: all of it) round and round, or with `loop`
+    // false once, holding its last frame; it starts again when the segment changes.
     Fit fit = Fit::Contain;
     bool ellipse = false;
+    std::wstring segment;
+    bool loop = true;
     // A path shape (figure "path"): SVG path data, drawn from `viewbox` (x, y, width, height; all
     // zero: the path's own bounds) fitted inside the box, its proportions kept.
     std::wstring path;
@@ -466,6 +470,19 @@ void ReadLine(const Evaluated &attributes, Line *line);     // the line's own at
 void ReadText(const std::wstring &element, const Evaluated &attributes, Text *text);
 // A <chart>'s values: numbers apart by spaces or commas, "-" for a missing one, one to kMaxSeries.
 bool ParseSeries(const std::wstring &text, std::vector<float> *out);
+// What part of an animated image an <image> plays (its `segment`): the whole of it (empty), a part
+// it names (a Lottie animation's marker), its frames `from` to `to` counted from 0 ("12-30", or
+// "4" for one), or the frames showing from `from` to `to` seconds into it ("0.5s-1.25s", or "2s").
+// A value that reads as frames or seconds is taken as such, never as a name.
+struct Segment {
+    enum class Kind { Whole, Name, Frames, Seconds } kind = Kind::Whole;
+    std::wstring name;
+    double from = 0.0, to = 0.0;
+};
+constexpr double kMaxSegmentFrame = 99999.0, kMaxSegmentSeconds = 3600.0;
+// False for a value that is none of these: a name must be alc::IsSegmentName, numbers within the
+// limits above, the second no less than the first.
+bool ParseSegment(const std::wstring &value, Segment *out);
 void ReadShadow(const Evaluated &attributes, Shadow *shadow);
 void ReadBackdrop(const Evaluated &attributes, Panel *panel);
 // <animate>'s own attributes (`attribute`, `values` or `from` and `to`, `duration`, `delay`,

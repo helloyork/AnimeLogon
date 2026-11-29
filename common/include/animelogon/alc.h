@@ -232,18 +232,26 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 // assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by '/',
 // never "." or "..", 200 characters at most -- an image (IsImagePath) or a sound (IsSoundPath).
 bool IsAssetPath(const std::wstring &path);
-// An image it may show: ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg.
+// An image it may show: ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg, or .json, a Lottie
+// animation (IsLottiePath).
 bool IsImagePath(const std::wstring &path);
+// A Lottie animation it may show: an image path ending .json. Its import draws it frame by frame in
+// the sandboxed renderer, so that what is kept is frames like an animated GIF's.
+bool IsLottiePath(const std::wstring &path);
 // A sound it may play: ending .wav, .mp3, .m4a, .aac, .flac or .wma -- whatever Windows decodes.
 bool IsSoundPath(const std::wstring &path);
 constexpr int kMaxImageSide = 2048;  // pixels, the longer side of a component's image once imported
 // Where the import keeps an asset's pixels in the component's folder, as a canonical bitmap with
 // its transparency (bitmap.h): images\<the path after assets/>.bmp.
 std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset);
-// An animated image (a GIF of more than one frame) keeps its first frame there and the others
-// beside it, images\<path>.<n>.bmp for frame n from 1, with how long each frame shows in
-// images\<path>.frames: one whole number of milliseconds per line, the first frame's first.
+// An animated image (a GIF, APNG or WebP of more than one frame, or a Lottie animation) keeps its
+// first frame there and the others beside it, images\<path>.<n>.bmp for frame n from 1, with how
+// long each frame shows in images\<path>.frames: one whole number of milliseconds per line, the
+// first frame's first.
 constexpr size_t kMaxFrames = 256;
+// The most pixels an animated image's frames may have together once decoded; the import makes its
+// frames smaller to fit.
+constexpr size_t kMaxAnimatedPixels = 24u * 1024 * 1024;
 std::wstring FrameFile(const std::wstring &componentDir, const std::wstring &asset, size_t index);
 std::wstring DelaysFile(const std::wstring &componentDir, const std::wstring &asset);
 constexpr size_t kMaxDelaysBytes = 4096;
@@ -251,10 +259,35 @@ constexpr size_t kMaxDelaysBytes = 4096;
 // alone, every line ending in '\n'; false for anything else.
 bool ParseDelays(std::string_view text, std::vector<int> *out);
 std::string WriteDelays(const std::vector<int> &delays);
+// The named parts of an animated image (a Lottie animation's markers) beside its frames, in
+// images\<path>.segments: one line per part, "<first> <last> <name>\n", the first and last of its
+// frames counted from 0 as the import keeps them.
+struct Segment {
+    std::wstring name;
+    size_t first = 0, last = 0;
+};
+constexpr size_t kMaxSegments = 64;
+constexpr size_t kMaxSegmentName = 64;  // characters
+constexpr size_t kMaxSegmentsBytes = 8192;
+std::wstring SegmentsFile(const std::wstring &componentDir, const std::wstring &asset);
+// Whether `name` may name a part: 1 to kMaxSegmentName characters, none of them a control character,
+// not starting or ending with a space.
+bool IsSegmentName(const std::wstring &name);
+// The parts as a SegmentsFile holds them: 1 to kMaxSegments lines, numbers in digits without a
+// leading zero, first <= last < `frames` (the image's frame count), names IsSegmentName and each
+// once, valid UTF-8, every line ending in '\n'; false for anything else.
+bool ParseSegments(std::string_view text, size_t frames, std::vector<Segment> *out);
+std::string WriteSegments(const std::vector<Segment> &segments);
 // Whether `name`, under a component's images\ folder with '/' between names, is one of the files
-// an import writes there: an image, a further frame, or the delays of an animated one.
-enum class ImagePart { None, Image, Frame, Delays };
+// an import writes there: an image, a further frame, the delays of an animated one, or its parts.
+enum class ImagePart { None, Image, Frame, Delays, Segments };
 ImagePart ImagePartOf(const std::wstring &name);
+// How large the markup draws the image `asset` at most, in percent of the display's height: an
+// <image>'s size (or width, when wider) in em times its panel's size, as written. An <image> whose
+// src is computed may show any asset and counts for each; a size that is computed counts as 1 em, a
+// panel size that is computed as 10. 0 when nothing shows it. Its import draws a Lottie animation
+// from this, as large as a 4K display needs.
+float ImageShare(const Component &component, const std::wstring &asset);
 // The longest a component's sound may play, in seconds.
 constexpr double kMaxSoundSeconds = 10.0;
 // Where the import keeps a sound asset's samples in the component's folder: sounds\<the path after

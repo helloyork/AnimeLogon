@@ -104,6 +104,8 @@ bool LivePreview::Ready() {
     if (device_) return true;
     if (failed_) return false;
     failed_ = !MakeDevice(&device_, &context_, &view_);
+    // Drawn when the page asks rather than on every frame: an animated image shows its poster.
+    view_.SetPosters(true);
     return !failed_;
 }
 
@@ -222,10 +224,22 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
     if (FAILED(device_->CreateTexture2D(&desc, &init, &target)) || FAILED(target.As(&surface)) ||
         FAILED(view_.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &bitmap)))
         return false;
+    view_.SetPosters(!moving_);
+    if (moving_) {
+        // What moves begins at the clock's 0 -- an animated image's segment, an <animate> -- and is
+        // drawn as it is `motion_` seconds later: drawn once at 0, the background put back, then again.
+        shown_ = 0.0;
+        view_.SetClock([this] { return shown_; });
+    }
     set(view_);
     view_.SetData(data ? *data : data::Snapshot{});
     view_.SettleAudio(audio ? *audio : spectrum::Sample());
     view_.Tick(now);
+    if (moving_) {
+        if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
+        context_->UpdateSubresource(target.Get(), 0, nullptr, background.bgra.data(), background.width * 4, 0);
+        shown_ = motion_;
+    }
     if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;
     if (bounds) *bounds = view_.Bounds(0);
 

@@ -882,6 +882,20 @@ public:
         return delays;
     }
 
+    std::vector<Segment> Segments(const std::wstring &asset) const override {
+        const std::wstring path = SegmentsFile(dir_, asset);
+        std::vector<uint8_t> bytes;
+        std::vector<Segment> segments;
+        std::wstring why;
+        // Parts only of the frames there are; the frames' count is read again for it.
+        const size_t frames = Delays(asset).size();
+        if (path.empty() || frames < 2 || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES ||
+            !secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, kMaxSegmentsBytes) ||
+            !ParseSegments(std::string_view((const char *)bytes.data(), bytes.size()), frames, &segments))
+            return {};
+        return segments;
+    }
+
     bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const override {
         return Read(FrameFile(dir_, asset, index), width, height, bgra);
     }

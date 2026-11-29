@@ -100,6 +100,8 @@ public:
     virtual bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const {
         return index == 0 && Load(asset, width, height, bgra);
     }
+    // An animated image's named parts (a Lottie animation's markers), by its frames; none for most.
+    virtual std::vector<Segment> Segments(const std::wstring &) const { return {}; }
     // Where the imported folder keeps the sound asset `asset` (alc::SoundFile), to play; empty where
     // none is kept, as for a component not imported.
     virtual std::wstring SoundPath(const std::wstring &) const { return {}; }

@@ -4,7 +4,7 @@
 //              [--hours auto|12|24] [--ampm on|off] [--date-style weekday|long|none] [--language ll-CC]
 //              [--component battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration"] [--audio <sound.wav>|silence [--at seconds]]
-//              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6]
+//              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the default clock. A component.alc (format 2) is drawn as
 // on a lock screen, or with --startup as on the start-up screen nobody is signed in to. --locale
@@ -19,7 +19,9 @@
 // background filling the display, and says what it measured and chose: by AnimeLogon's own rules
 // (white), or one of the others it was weighed against -- dark words over a light picture, or neutral
 // shadows instead of tinted ones -- with --light and --busy moving the thresholds. Values given on the
-// command line win over the chosen ones.
+// command line win over the chosen ones. An animated image shows its poster (the frame that covers
+// the most) unless --motion says how many seconds into the clock to draw what moves; a format 2
+// component's Lottie animations are drawn into frames here, as its import draws them.
 #include <windows.h>
 
 #include <fcntl.h>
@@ -42,6 +44,7 @@
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
+#include "animelogon/lottiebake.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/spectrum.h"
@@ -126,6 +129,8 @@ int wmain(int argc, wchar_t **argv) {
     bool withMedia = false;
     std::wstring sound;
     double soundAt = 30.0;
+    double motion = 0.0;
+    bool moving = false;
     bool pick = false;
     autocolor::Rules rules;
     for (int i = 3; i < argc; ++i) {
@@ -194,6 +199,9 @@ int wmain(int argc, wchar_t **argv) {
             sound = argv[++i];
         } else if (arg == L"--at" && more) {
             soundAt = std::wcstod(argv[++i], nullptr);
+        } else if (arg == L"--motion" && more) {
+            motion = std::wcstod(argv[++i], nullptr);
+            moving = true;
         } else if (arg == L"--pick") {
             pick = true;
             const std::wstring kind = more && argv[i + 1][0] != L'-' && !wcschr(argv[i + 1], L'=') ? argv[++i] : L"white";
@@ -254,6 +262,16 @@ int wmain(int argc, wchar_t **argv) {
         return 1;
     }
     SkinPreview preview;
+    if (moving) preview.SetMotion(motion);
+    // A Lottie animation drawn here, for the author, as the import draws it in the sandboxed renderer.
+    const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *why) {
+        scene::LottieFrames f;
+        if (!scene::DrawLottie(json, side, &f, why)) return false;
+        into->frames = std::move(f.frames);
+        into->delays = std::move(f.delays);
+        into->segments = std::move(f.segments);
+        return true;
+    };
     if (pick && !s.format2) {
         autocolor::Shape shape;
         shape.canvasW = (int)background.width, shape.canvasH = (int)background.height;
@@ -270,7 +288,7 @@ int wmain(int argc, wchar_t **argv) {
         }
     }
     const bool drawn =
-        s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values, SourceImages(folder)), locked, style,
+        s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values, SourceImages(folder, lottie)), locked, style,
                                    StandardFormat(locale), now, &out, nullptr, false, withData ? &snapshot : nullptr,
                                    sound.empty() ? nullptr : &audio)
                   : preview.Render(background, skin::Resolve(s, values), style, StandardFormat(locale), now, &out,

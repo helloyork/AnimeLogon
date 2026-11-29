@@ -1029,6 +1029,7 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
     });
     for (auto it = born_.begin(); it != born_.end();) it = keys.count(it->first) ? std::next(it) : born_.erase(it);
     for (auto it = arrived_.begin(); it != arrived_.end();) it = keys.count(it->first) ? std::next(it) : arrived_.erase(it);
+    for (auto it = playing_.begin(); it != playing_.end();) it = keys.count(it->first) ? std::next(it) : playing_.erase(it);
     for (auto it = eased_.begin(); it != eased_.end();)
         it = keys.count(it->first.substr(0, it->first.find(L'|'))) ? std::next(it) : eased_.erase(it);
     words_.clear();
@@ -1037,7 +1038,7 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
 }
 
 void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format) {
-    if (instance_ || skin.images != skin_.images) images_.clear();
+    if (instance_ || skin.images != skin_.images) images_.clear(), playing_.clear();
     instance_.reset();
     style_ = style;
     format_ = FormatFor(format, style.locale);
@@ -1053,6 +1054,7 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
     if (found != images_.end()) return &found->second;
     Frameset set;
     const alc::Images *source = instance_ ? instance_->images() : skin_.images.get();
+    std::vector<uint64_t> cover;
     auto make = [&](size_t index) {
         ComPtr<ID2D1Bitmap1> bitmap;
         int w = 0, h = 0;
@@ -1062,6 +1064,11 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
                 D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
             if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra.data(), (UINT32)w * 4, &props, &bitmap)))
                 bitmap.Reset();
+            if (bitmap && posters_) {
+                uint64_t sum = 0;
+                for (size_t at = 3; at < bgra.size(); at += 4) sum += bgra[at];
+                cover.push_back(sum);
+            }
         }
         return bitmap;
     };
@@ -1075,8 +1082,14 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
             if (!frame || frame->GetPixelSize().width != size.width || frame->GetPixelSize().height != size.height) break;
             set.frames.push_back(frame);
         }
-        if (set.frames.size() > 1) set.delays.assign(delays.begin(), delays.begin() + (ptrdiff_t)set.frames.size());
-        else set.frames.resize(1);
+        if (set.frames.size() > 1) {
+            set.delays.assign(delays.begin(), delays.begin() + (ptrdiff_t)set.frames.size());
+            for (const alc::Segment &s : source->Segments(asset))
+                if (s.last < set.frames.size()) set.segments.push_back(s);
+            if (cover.size() >= set.frames.size()) set.cover.assign(cover.begin(), cover.begin() + (ptrdiff_t)set.frames.size());
+        } else {
+            set.frames.resize(1);
+        }
     }
     // Remembered either way: a missing image is not looked for again every minute.
     return &(images_[asset] = std::move(set));
@@ -1087,20 +1100,75 @@ ComPtr<ID2D1Bitmap1> SkinView::Image(const std::wstring &asset) {
     return set && !set->frames.empty() ? set->frames.front() : nullptr;
 }
 
-size_t SkinView::FrameAt(const Frameset &set, double now) {
-    if (set.delays.size() < 2) return 0;
+std::pair<size_t, size_t> SkinView::SegmentOf(const Frameset &set, const std::wstring &segment) {
+    const size_t n = std::min(set.frames.size(), set.delays.size());
+    if (n < 2) return {0, 0};
+    skin::Segment s;
+    if (segment.empty() || !skin::ParseSegment(segment, &s)) return {0, n - 1};
+    // The frame showing `seconds` into the animation.
+    auto at = [&](double seconds) {
+        double into = std::max(0.0, seconds) * 1000.0;
+        for (size_t i = 0; i < n; ++i) {
+            if (into < set.delays[i]) return i;
+            into -= set.delays[i];
+        }
+        return n - 1;
+    };
+    switch (s.kind) {
+    case skin::Segment::Kind::Name:
+        for (const alc::Segment &part : set.segments)
+            if (part.name == s.name && part.last < n) return {part.first, part.last};
+        return {0, n - 1};
+    case skin::Segment::Kind::Frames: return {std::min((size_t)s.from, n - 1), std::min((size_t)s.to, n - 1)};
+    case skin::Segment::Kind::Seconds: {
+        // Up to the frame showing just before the end, so that "0s-1s" stops short of the frame at 1 s.
+        const size_t first = at(s.from);
+        return {first, s.to > s.from ? std::max(first, at(s.to - 0.0005)) : first};
+    }
+    default: return {0, n - 1};
+    }
+}
+
+size_t SkinView::MovieFrame(const skin::Text &text, const Frameset &set, double now) const {
+    const size_t n = std::min(set.frames.size(), set.delays.size());
+    if (n < 2) return 0;
+    const auto [first, last] = SegmentOf(set, text.segment);
+    if (posters_) {
+        size_t best = first;
+        if (set.cover.size() >= n)
+            for (size_t i = first; i <= last; ++i)
+                if (set.cover[i] > set.cover[best]) best = i;
+        return best;
+    }
+    // All of it round and round goes by the clock, as animated images always have; a segment, or
+    // playing once, from when it began.
+    double elapsed = now;
+    if (!text.segment.empty() || !text.loop) {
+        const auto p = playing_.find(text.live.key);
+        elapsed = p == playing_.end() ? 0.0 : now - p->second.since;
+    }
     double total = 0.0;
-    for (int d : set.delays) total += d;
-    double into = std::fmod(std::max(0.0, now) * 1000.0, std::max(1.0, total));
-    for (size_t i = 0; i < set.delays.size(); ++i) {
+    for (size_t i = first; i <= last; ++i) total += set.delays[i];
+    double into = std::max(0.0, elapsed) * 1000.0;
+    if (text.loop) into = std::fmod(into, std::max(1.0, total));
+    else if (into >= total) return last;
+    for (size_t i = first; i <= last; ++i) {
         if (into < set.delays[i]) return i;
         into -= set.delays[i];
     }
-    return set.delays.size() - 1;
+    return last;
+}
+
+void SkinView::SetPosters(bool posters) {
+    if (posters == posters_) return;
+    posters_ = posters;
+    // The frames are read again, with how much each covers.
+    images_.clear();
+    ++version_;
 }
 
 void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format) {
-    if (instance != instance_) images_.clear();
+    if (instance != instance_) images_.clear(), playing_.clear();
     instance_ = std::move(instance);
     style_ = style;
     format_ = FormatFor(format, style.locale);
@@ -1448,7 +1516,7 @@ bool SkinView::Animating() const {
             if (!b.tickers.empty()) return true;
             for (const Built::Movie &m : b.movies) {
                 const auto set = images_.find(m.asset);
-                if (set != images_.end() && FrameAt(set->second, Now()) != m.shown) return true;
+                if (set != images_.end() && MovieFrame(m.text, set->second, Now()) != m.shown) return true;
             }
         }
     if (!animated_) return false;
@@ -2804,7 +2872,13 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         for (Built::Movie &m : s.panels[i].movies) {
             const Frameset *set = Frames(m.asset);
             if (!set || set->frames.empty()) continue;
-            m.shown = FrameAt(*set, now);
+            // A segment begins when it is first drawn, and again whenever the element plays another.
+            if (!m.text.live.key.empty() && (!m.text.segment.empty() || !m.text.loop)) {
+                const auto p = playing_.find(m.text.live.key);
+                if (p == playing_.end() || p->second.segment != m.text.segment || p->second.loop != m.text.loop)
+                    playing_[m.text.live.key] = Playback{m.text.segment, m.text.loop, now};
+            }
+            m.shown = MovieFrame(m.text, *set, now);
             const skin::Text &t = m.text;
             const Turned turned(dc_.Get(), TurnOf(t.live, m.box, b.px));
             PaintImage(dc_.Get(), set->frames[std::min(m.shown, set->frames.size() - 1)].Get(), m.box, t.radius * b.px,

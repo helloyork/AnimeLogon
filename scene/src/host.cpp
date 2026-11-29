@@ -137,7 +137,9 @@ struct Host::State {
         if (station) CloseWindowStation(station);
         if (!profile.empty()) DeleteAppContainerProfile(profile.c_str());
     }
-    bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why) {
+    // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
+    // that needs fewer leaves out (a Lottie drawing has no shared textures).
+    bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0) {
         // Importing holds the package's pictures, their decoded pixels and the textures at once.
         const unsigned long long memoryLimit = (importing ? 2048ull : 1024ull) * 1024 * 1024;
         std::lock_guard<std::mutex> stationLock(stationMutex);
@@ -214,6 +216,7 @@ struct Host::State {
         const std::wstring exe = paths::ModuleDir() + L"\\scene.exe";
         std::wstring cmd = L"\"" + exe + L"\"";
         for (HANDLE h : handles) cmd += L" " + std::to_wstring(reinterpret_cast<uintptr_t>(h));
+        for (size_t i = 0; i < placeholders; ++i) cmd += L" 0";
         PROCESS_INFORMATION pi{};
         wchar_t system[MAX_PATH]{}; GetWindowsDirectoryW(system,MAX_PATH);
         std::wstring environment;
@@ -376,6 +379,97 @@ bool Host::UpdateVideo(const std::function<void(ID3D11Texture2D *)> &draw) {
     draw(s_->video.Get()); s_->context->Flush();
     InterlockedIncrement(&s_->command->videoSequence);
     return s_->videoMutex->ReleaseSync(1) == S_OK;
+}
+bool ReadLottieFiles(const Files &files, LottieFrames *out, std::wstring *why) {
+    LottieFrames f;
+    size_t count = 0;
+    while (count < alc::kMaxFrames && scenegraph::Find(files, L"frames/" + std::to_wstring(count) + L".bmp")) ++count;
+    const File *delays = scenegraph::Find(files, L"frames.txt"), *segments = scenegraph::Find(files, L"segments.txt");
+    if (!count || files.size() != count + (delays ? 1 : 0) + (segments ? 1 : 0) || (count > 1) != (delays != nullptr) ||
+        (segments && count < 2))
+        return Fail(why, L"the renderer gave back other files than a Lottie animation's frames");
+    for (size_t i = 0; i < count; ++i) {
+        const File *frame = scenegraph::Find(files, L"frames/" + std::to_wstring(i) + L".bmp");
+        int w = 0, h = 0;
+        if (!bitmap::ReadSize(frame->bytes.data(), frame->bytes.size(), frame->bytes.size(), &w, &h) || w > alc::kMaxImageSide ||
+            h > alc::kMaxImageSide || (i && (w != f.frames.front().width || h != f.frames.front().height)))
+            return Fail(why, L"the renderer gave back a Lottie frame that is not a canonical bitmap of the others' size");
+        image::Picture p;
+        p.width = w;
+        p.height = h;
+        p.bgra.assign(frame->bytes.begin() + bitmap::kHeaderBytes, frame->bytes.end());
+        // Held to premultiplied whatever the file says, as the logon screen holds it.
+        for (size_t at = 0; at + 3 < p.bgra.size(); at += 4)
+            for (int c = 0; c < 3; ++c) p.bgra[at + c] = std::min(p.bgra[at + c], p.bgra[at + 3]);
+        f.frames.push_back(std::move(p));
+    }
+    if (delays && (!alc::ParseDelays(std::string_view((const char *)delays->bytes.data(), delays->bytes.size()), &f.delays) ||
+                   f.delays.size() != count))
+        return Fail(why, L"the renderer gave back times that do not fit the Lottie frames");
+    if (segments && !alc::ParseSegments(std::string_view((const char *)segments->bytes.data(), segments->bytes.size()), count, &f.segments))
+        return Fail(why, L"the renderer gave back parts that do not fit the Lottie frames");
+    *out = std::move(f);
+    return true;
+}
+bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, std::wstring *why) {
+    *out = LottieFrames();
+    if (json.empty() || json.size() > scenegraph::kMaxLottieBytes || side < 1 || side > alc::kMaxImageSide)
+        return Fail(why, L"the Lottie file is empty or too large");
+    const auto input = scenegraph::Pack({{L"lottie.json", json}});
+    if (input.empty()) return Fail(why, L"the Lottie file is too large");
+    Host::State s;
+    s.importing = true;  // the larger memory limit: every frame is held at once
+    // Room for every pixel the frames may have, their bitmaps' headers, their times and parts.
+    s.capacity = sizeof(ipc::Status) + alc::kMaxAnimatedPixels * 4 + alc::kMaxFrames * (bitmap::kHeaderBytes + 64) + 64 * 1024;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(Access().c_str(), SDDL_REVISION_1, &sd, nullptr)) return Fail(why, L"cannot protect scene IPC");
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
+    s.commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(ipc::Command), nullptr);
+    s.inputMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)input.size(), nullptr);
+    s.statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)s.capacity, nullptr);
+    LocalFree(sd);
+    if (s.commandMap) s.command = static_cast<ipc::Command *>(MapViewOfFile(s.commandMap, FILE_MAP_WRITE, 0, 0, sizeof(ipc::Command)));
+    if (s.statusMap) s.status = static_cast<ipc::Status *>(MapViewOfFile(s.statusMap, FILE_MAP_ALL_ACCESS, 0, 0, s.capacity));
+    void *p = s.inputMap ? MapViewOfFile(s.inputMap, FILE_MAP_WRITE, 0, 0, input.size()) : nullptr;
+    if (!s.command || !s.status || !p) {
+        if (p) UnmapViewOfFile(p);
+        return Fail(why, L"cannot create scene IPC");
+    }
+    memcpy(p, input.data(), input.size());
+    UnmapViewOfFile(p);
+    *s.command = ipc::Command{};
+    *s.status = ipc::Status{};
+    s.command->width = s.command->height = (uint32_t)side;
+    s.command->inputBytes = (uint32_t)input.size();
+    s.command->outputBytes = (uint32_t)s.capacity;
+    s.command->importing = ipc::kBakeLottie;
+    HANDLE command = ReadOnly(s.commandMap), data = ReadOnly(s.inputMap);
+    std::wstring failure;
+    const bool spawned = command && data && s.Spawn({command, data, s.statusMap}, &failure, 2);
+    if (command) CloseHandle(command);
+    if (data) CloseHandle(data);
+    if (!spawned) return Fail(why, failure.empty() ? L"cannot create scene IPC" : failure);
+    // Until it says it is done or failed, or ends without saying.
+    const ULONGLONG deadline = GetTickCount64() + kBakeSeconds * 1000ull;
+    while (s.status->state == 0) {
+        if (WaitForSingleObject(s.process, 20) == WAIT_OBJECT_0 && s.status->state == 0) {
+            DWORD code = 0;
+            GetExitCodeProcess(s.process, &code);
+            return Fail(why, Format(L"the renderer ended while drawing the Lottie animation (0x%08X)", code));
+        }
+        if (GetTickCount64() > deadline) return Fail(why, L"the renderer took too long drawing the Lottie animation");
+    }
+    if (s.status->state < 0) {
+        const std::wstring error(s.status->error, wcsnlen_s(s.status->error, std::size(s.status->error)));
+        return Fail(why, error.empty() ? L"the renderer could not draw the Lottie animation" : error);
+    }
+    const size_t n = s.status->normalizedBytes;
+    if (n > s.capacity - sizeof(ipc::Status)) return Fail(why, L"renderer returned too many bytes");
+    // Copied before reading: an untrusted child must never race a bounds check on shared data.
+    const auto *at = reinterpret_cast<const uint8_t *>(s.status) + sizeof(ipc::Status);
+    const std::vector<uint8_t> snapshot(at, at + n);
+    Files files;
+    return scenegraph::Unpack(snapshot.data(), snapshot.size(), &files, why) && ReadLottieFiles(files, out, why);
 }
 bool Device(ComPtr<ID3D11Device> *out, std::wstring *why) {
     D3D_FEATURE_LEVEL level;

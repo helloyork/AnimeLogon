@@ -366,12 +366,13 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
     // sounds\<a sound's path after assets\>.wav, decoded whole, at most alc::kMaxSoundSeconds long
     if (alc::IsSoundFile(slashed))
         return *limit = kWavHeaderBytes + (size_t)(48000 * 4 * alc::kMaxSoundSeconds), true;
-    // images\<a path after assets\>.bmp, an animated image's further frames .<n>.bmp, and how long
-    // each of its frames shows, .frames
+    // images\<a path after assets\>.bmp, an animated image's further frames .<n>.bmp, how long
+    // each of its frames shows, .frames, and the parts it names, .segments
     switch (alc::ImagePartOf(slashed)) {
     case alc::ImagePart::Image:
     case alc::ImagePart::Frame: *limit = bitmap::kHeaderBytes + (size_t)alc::kMaxImageSide * alc::kMaxImageSide * 4; return true;
     case alc::ImagePart::Delays: *limit = alc::kMaxDelaysBytes; return true;
+    case alc::ImagePart::Segments: *limit = alc::kMaxSegmentsBytes; return true;
     default: return false;
     }
 }
@@ -421,6 +422,12 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
                     if (!alc::ParseDelays(std::string_view((const char *)bytes.data(), bytes.size()), &delays))
                         ok = Fail(why, child + L" does not say how long an animated image's frames show");
                     else out->files.emplace_back(child, std::move(bytes));
+                } else if (child.size() > 9 && child.compare(child.size() - 9, 9, L".segments") == 0) {
+                    // Checked against its frames' count once every file is read.
+                    std::vector<alc::Segment> segments;
+                    if (!alc::ParseSegments(std::string_view((const char *)bytes.data(), bytes.size()), 0, &segments))
+                        ok = Fail(why, child + L" does not name an animated image's parts");
+                    else out->files.emplace_back(child, std::move(bytes));
                 } else if (child.compare(0, 7, L"images\\") == 0 &&
                            !(bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &ht) && w <= alc::kMaxImageSide &&
                              ht <= alc::kMaxImageSide))
@@ -432,6 +439,18 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
         } while (ok && FindNextFileW(find, &fd));
         FindClose(find);
         if (!ok) return false;
+    }
+    // An image's parts name only frames it has: its .frames says how many.
+    for (const auto &[rel, bytes] : out->files) {
+        if (rel.size() <= 9 || rel.compare(rel.size() - 9, 9, L".segments") != 0) continue;
+        const std::wstring frames = rel.substr(0, rel.size() - 9) + L".frames";
+        const auto delays = std::find_if(out->files.begin(), out->files.end(), [&](const auto &f) { return f.first == frames; });
+        std::vector<int> times;
+        std::vector<alc::Segment> segments;
+        if (delays == out->files.end() ||
+            !alc::ParseDelays(std::string_view((const char *)delays->second.data(), delays->second.size()), &times) ||
+            !alc::ParseSegments(std::string_view((const char *)bytes.data(), bytes.size()), times.size(), &segments))
+            return Fail(why, rel + L" names frames its image does not have");
     }
     return true;
 }
