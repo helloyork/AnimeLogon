@@ -136,7 +136,12 @@ private:
         for (const auto &[name, value] : e.attributes) {
             if (name == L"ref") ref = &value;
             else if (name == L"fit") fit = &value;
-            else if (name == L"brightness") {
+            else if (name == L"focus") {
+                // Only in format 2, as a crossfade: an AnimeLogon that does not know it says the theme
+                // needs a newer one rather than that it is damaged.
+                if (!second) return Fail(e, L"focus on <wallpaper> needs format 2");
+                if (!ParseFocus(value, &theme_->focus)) return Fail(e, L"a bad focus " + value);
+            } else if (name == L"brightness") {
                 if (!ParseBrightness(value, &theme_->brightness)) return Fail(e, L"a bad brightness " + value);
             } else if (name == L"blur") {
                 if (!ParseBlur(value, &theme_->blur)) return Fail(e, L"a bad blur " + value);
@@ -355,6 +360,7 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
     Theme e = theme;
     if (overrides.wallpaper) e.wallpaper = *overrides.wallpaper;
     if (overrides.fit) e.fit = *overrides.fit;
+    if (overrides.focus) e.focus = *overrides.focus;
     if (overrides.wake) e.wake = *overrides.wake;
     if (overrides.wakeSeconds) e.wakeSeconds = *overrides.wakeSeconds;
     if (overrides.brightness) e.brightness = *overrides.brightness;
@@ -389,19 +395,23 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
 std::string Normalize(const Theme &theme) {
     xml::Element root;
     root.name = L"theme";
-    // A theme with music, a crossfade other than the default or more than 8 components says format 2, one without 1,
+    // A theme with music, a focal point, a crossfade other than the default or more than 8 components says format 2, one without 1,
     // which AnimeLogon before them reads too.
     // A crossfade counts where it is not the default, a cut included.
     const bool music = theme.music != kMusicVideo || theme.musicVolume != 1.0f || theme.musicCrossfade != kCrossfadeDefault;
     // So does one carrying a format 2 component, which AnimeLogon before them cannot show.
     const bool format2 = std::any_of(theme.components.begin(), theme.components.end(),
                                      [](const Instance &i) { return IsPackageFormat2Ref(i.ref); });
-    const bool second = music || theme.crossfade != kCrossfadeDefault || format2 || theme.components.size() > kMaxFormat1Instances;
+    // So does a focal point other than the middle.
+    const bool focused = FocusText(theme.focus) != FocusText(Focus{});
+    const bool second = music || focused || theme.crossfade != kCrossfadeDefault || format2 ||
+                        theme.components.size() > kMaxFormat1Instances;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     xml::Element wallpaper;
     wallpaper.name = L"wallpaper";
     wallpaper.attributes = {{L"ref", theme.wallpaper}, {L"fit", ToString(theme.fit)}};
+    if (focused) wallpaper.attributes.emplace_back(L"focus", FocusText(theme.focus));
     // Like <wake>, only when it is not the default.
     if (theme.brightness != kBrightness) wallpaper.attributes.emplace_back(L"brightness", Format(L"%g", theme.brightness));
     if (theme.blur > 0.0f) wallpaper.attributes.emplace_back(L"blur", Format(L"%g", theme.blur));

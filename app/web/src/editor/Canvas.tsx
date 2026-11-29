@@ -37,6 +37,7 @@ import type { Bound } from '../types';
 import { cx } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
+import { FocusMark } from './FocusMark';
 import {
   adjustment,
   boundOf,
@@ -473,7 +474,7 @@ export function Canvas() {
                 <SceneFrames theme={t.id} width={pv.width} height={pv.height} moving={motion() && !scene.static} refresh={pv.rev}
                   onBounds={rects => { pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper').concat(rects as Bound[]); redraw(); }} />
               )}
-              {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
+              {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
               {pv.url && <Picture url={pv.url} hidden={!!lifted} />}
               {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
               {pv.url && motion() && pv.spectra.length > 0 && (
@@ -512,6 +513,7 @@ export function Canvas() {
               </div>
             )}
             {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(selRect)}>{drag.readout}</div>}
+            {!picking && <FocusMark width={stage.width} height={stage.height} />}
             {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>
         )}

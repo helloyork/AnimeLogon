@@ -1087,7 +1087,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double ti
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
     if (entry.failed || tooSlow || wallpaper.sceneLegacy) {
-        Picture still; if (pictures_.Wallpaper(wallpaper.id,library_.Edited(id).fit,width,height,&still,id)) *bytes=Bmp(still);
+        Picture still; const auto look=library_.Edited(id); if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus)) *bytes=Bmp(still);
         return !bytes->empty();
     }
     scene::Inputs input;
@@ -1158,7 +1158,8 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     // What the logon screen shows when the program cannot draw: the theme's still.
     if (entry->failed) {
         Picture still;
-        if (pictures_.Wallpaper(w.id, library_.Edited(id).fit, width, height, &still, id)) *bytes = Bmp(still);
+        const theme::Theme look = library_.Edited(id);
+        if (pictures_.Wallpaper(w.id, look.fit, width, height, &still, id, look.focus)) *bytes = Bmp(still);
         return !bytes->empty();
     }
     if (!entry->plugin->Frame(bytes, &why)) return false;
@@ -1559,6 +1560,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"fit") {
         Scaling fit;
         Edited(Parse(m[L"value"].Str(), &fit) && library_.SetFit(fit), false, seq);
+    } else if (op == L"focus") {
+        Focus focus;
+        Edited(ParseFocus(m[L"value"].Str(), &focus) && library_.SetFocus(focus, gesture), live, seq);
     } else if (op == L"brightness") {
         Edited(library_.SetBrightness((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"blur") {

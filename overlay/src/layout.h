@@ -7,6 +7,7 @@
 #include <cmath>
 #include <vector>
 
+#include "animelogon/placement.h"
 #include "animelogon/settings.h"
 
 namespace layout {
@@ -17,8 +18,11 @@ struct Mapping {
 };
 
 // `canvas` is what the video is fitted to (one display, or the bounds of all of them for
-// spanning); `window` is the display this window covers. Both in desktop pixels.
-inline Mapping Map(int videoW, int videoH, const RECT &canvas, const RECT &window, animelogon::Scaling scaling) {
+// spanning); `window` is the display this window covers. Both in desktop pixels. Fill crops around
+// the theme's focal point `focus` (placement.h); in the middle, by the same arithmetic as before
+// there were focal points, so that a theme without one is drawn, and baked, exactly as it was.
+inline Mapping Map(int videoW, int videoH, const RECT &canvas, const RECT &window, animelogon::Scaling scaling,
+                   animelogon::Focus focus = {}) {
     Mapping m;
     const float cw = (float)(canvas.right - canvas.left), ch = (float)(canvas.bottom - canvas.top);
     if (videoW <= 0 || videoH <= 0 || cw <= 0 || ch <= 0) return m;
@@ -29,9 +33,10 @@ inline Mapping Map(int videoW, int videoH, const RECT &canvas, const RECT &windo
         w = (float)videoW * s;
         h = (float)videoH * s;
     }
+    const bool fill = scaling == animelogon::Scaling::Fill;
     // The video's top-left corner, relative to the window.
-    const float left = (float)(canvas.left - window.left) + (cw - w) * 0.5f;
-    const float top = (float)(canvas.top - window.top) + (ch - h) * 0.5f;
+    const float left = (float)(canvas.left - window.left) + animelogon::placement::Offset(cw, w, fill ? focus.x : 0.5f);
+    const float top = (float)(canvas.top - window.top) + animelogon::placement::Offset(ch, h, fill ? focus.y : 0.5f);
     m.scaleX = 1.0f / w;
     m.scaleY = 1.0f / h;
     m.offsetX = -left / w;

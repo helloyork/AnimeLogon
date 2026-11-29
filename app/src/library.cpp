@@ -63,10 +63,12 @@ bool Number(const std::wstring &text, double *out) {
 double Percents(float brightness) { return std::round(brightness * 100.0) / 100.0; }
 // A blur as the page shows it, in tenths.
 double Tenths(float blur) { return std::round(blur * 10.0) / 10.0; }
+// A focal point's coordinate as the page takes it, in thousandths.
+double Thousandths(float v) { return std::round(v * 1000.0) / 1000.0; }
 
 bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values.empty(); }
 bool Empty(const ThemeOverrides &o) {
-    return !o.wallpaper && !o.fit && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
+    return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
            !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
            o.wallpaperValues.empty() && o.instances.empty();
 }
@@ -262,7 +264,7 @@ theme::Theme Library::Edited(const std::wstring &id) const { return theme::Edite
 
 int Library::Modifications(const std::wstring &id) const {
     const ThemeOverrides &o = set_.OverridesFor(id);
-    int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
+    int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.focus ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
             (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
             (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
             (o.musicCrossfade ? 1 : 0) + (int)o.wallpaperValues.size();
@@ -785,8 +787,14 @@ int Library::CopyComponents(const std::vector<std::wstring> &targets) {
 bool Library::SetWallpaper(const std::wstring &ref) {
     if (open_.empty() || !IsWallpaperRef(ref) || (IsWallpaperId(ref) && !Wallpaper(ref))) return false;
     Step(0);
-    if (ref != Edited(open_).wallpaper) Overrides().wallpaperValues.clear();
-    if (ref == Own(open_).wallpaper) Overrides().wallpaper.reset();
+    const theme::Theme own = Own(open_);
+    if (ref != Edited(open_).wallpaper) {
+        Overrides().wallpaperValues.clear();
+        // The theme's focal point is a point of its own wallpaper; another one starts in the middle.
+        if (ref == own.wallpaper || own.focus == Focus{}) Overrides().focus.reset();
+        else Overrides().focus = Focus{};
+    }
+    if (ref == own.wallpaper) Overrides().wallpaper.reset();
     else Overrides().wallpaper = ref;
     Tidy();
     return true;
@@ -797,6 +805,18 @@ bool Library::SetFit(Scaling fit) {
     Step(0);
     if (fit == Own(open_).fit) Overrides().fit.reset();
     else Overrides().fit = fit;
+    Tidy();
+    return true;
+}
+
+bool Library::SetFocus(Focus focus, int gesture) {
+    if (open_.empty() || !(focus.x >= 0.0f && focus.x <= 1.0f && focus.y >= 0.0f && focus.y <= 1.0f)) return false;
+    Step(gesture);
+    // Kept to thousandths, as settings.ini writes it.
+    focus = {std::round(focus.x * 1000.0f) / 1000.0f, std::round(focus.y * 1000.0f) / 1000.0f};
+    const Focus own = Own(open_).focus;
+    if (std::fabs(focus.x - own.x) < 0.0005f && std::fabs(focus.y - own.y) < 0.0005f) Overrides().focus.reset();
+    else Overrides().focus = focus;
     Tidy();
     return true;
 }
@@ -1405,6 +1425,7 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
+        w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
         w.Member(L"crossfade", Tenths(edited.crossfade));
         w.Member(L"wake", ToString(edited.wake)).Member(L"wakeSeconds", (double)edited.wakeSeconds);
@@ -1454,6 +1475,8 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"ref", edited.wallpaper).Member(L"name", WallpaperName(edited.wallpaper));
     w.Member(L"kind", WallpaperKindName(*this, edited.wallpaper)).Member(L"meta", WallpaperMeta(edited.wallpaper));
     w.Member(L"modified", o.wallpaper.has_value()).Member(L"audio", wp && wp->hasAudio);
+    // Its own size in pixels, which the page places it by (the focal point's marker).
+    w.Member(L"width", wp ? wp->width : 0).Member(L"height", wp ? wp->height : 0);
     scenegraph::Document doc;
     if (LoadScene(open_,&doc)) {
         w.Key(L"scene").BeginObject().Member(L"id",L"wallpaper").Member(L"label",i18n::Tr("inspector.wallpaper"));
@@ -1554,6 +1577,9 @@ void Library::WriteOpen(json::Writer &w) const {
         w.EndObject();
     }
     w.Member(L"fit", ToString(edited.fit)).Member(L"fitModified", o.fit.has_value());
+    w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
+    w.Member(L"focusModified", o.focus.has_value());
+    w.Key(L"ownFocus").BeginArray().Number(Thousandths(own.focus.x)).Number(Thousandths(own.focus.y)).EndArray();
     // What the theme itself says, to put back.
     w.Member(L"ownWallpaper", own.wallpaper).Member(L"ownFit", ToString(own.fit));
     w.Member(L"brightness", Percents(edited.brightness)).Member(L"brightnessModified", o.brightness.has_value());

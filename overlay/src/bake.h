@@ -23,10 +23,10 @@ namespace bake {
 // true if it wrote. With `preview`, writes the image there instead, unconditionally.
 bool Refresh(const std::wstring &preview = {});
 
-// The first frame of `video` as the display `rect` shows it, fitted to `canvas` by `fit`, at
-// the display's size: what the background would be if that display were the primary. B G R,
-// 3 bytes a pixel, rows top to bottom. The caller has found the file administrators-only.
+// The first frame of `video` as the display `rect` shows it, fitted to `canvas` by `fit` around
+// `focus`, at the display's size: what the background would be if that display were the primary.
+// B G R, 3 bytes a pixel, rows top to bottom. The caller has found the file administrators-only.
 bool FirstFrameOn(const std::wstring &video, const RECT &canvas, const RECT &rect, animelogon::Scaling fit,
-                  std::vector<uint8_t> *bgr);
+                  std::vector<uint8_t> *bgr, animelogon::Focus focus = {});
 
 }  // namespace bake

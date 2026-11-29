@@ -2,7 +2,7 @@
 // theme.xml declares a theme in the strict XML subset components use (xml.h):
 //
 //   <theme format="2" name="Seaside" author="Nomen">
-//     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" brightness="0.7" blur="1.5" crossfade="1"/>
+//     <wallpaper ref="3f2a9c0d11e4b7a8" fit="fill" focus="0.3,0.4" brightness="0.7" blur="1.5" crossfade="1"/>
 //     <wake style="slide" duration="0.8"/>
 //     <music ref="9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" volume="0.6" crossfade="2"/>
 //     <component id="clock" ref="clock">
@@ -11,12 +11,14 @@
 //     </component>
 //   </theme>
 //
-// - <wallpaper ref fit brightness? blur? crossfade?>, exactly once. `fit` is fill, fit or stretch;
-//   `brightness`, from 0.1 to 1, how bright the wallpaper is drawn (settings.h kBrightness), 1
-//   without it; `blur`, from 0 to 5, how much it is blurred (a percentage of the display's height,
-//   blur.h), 0 without it; `crossfade`, from 0 to 5 seconds, how a video wallpaper goes back to its
-//   start (settings.h kCrossfadeMax), its sound track with it, 0 for a cut; 1 without it
-//   (kCrossfadeDefault). Only in format 2.
+// - <wallpaper ref fit focus? brightness? blur? crossfade?>, exactly once. `fit` is fill, fit or
+//   stretch; `focus`, "x,y" with each from 0 to 1, the point of the wallpaper that fill keeps in
+//   view (settings.h Focus, placement.h), its middle without it; only in format 2. `brightness`,
+//   from 0.1 to 1, how bright the wallpaper is drawn (settings.h kBrightness), 1 without it; `blur`,
+//   from 0 to 5, how much it is blurred (a percentage of the display's height, blur.h), 0 without
+//   it; `crossfade`, from 0 to 5 seconds, how a video wallpaper goes back to its start (settings.h
+//   kCrossfadeMax), its sound track with it, 0 for a cut; 1 without it (kCrossfadeDefault). Only in
+//   format 2.
 // - <wake style? duration?>, at most once: how the logon screen gives way to the sign-in screen
 //   when woken (settings.h WakeStyle: fade, zoom, slide or cut) and over how many seconds
 //   (0.1 to 2). Without it, a fade over 0.5 s.
@@ -32,7 +34,7 @@
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <music>, a wallpaper crossfade other than 1 or more than 8
+// - `format` is 1, or 2 for a theme with <music>, a focal point, a wallpaper crossfade other than 1 or more than 8
 //   components: a theme written with any of them says 2, so that an AnimeLogon from before them
 //   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
 //   40) are shown only in the settings app, never on the logon screen.
@@ -80,6 +82,7 @@ struct Theme {
     std::wstring name, author;
     std::wstring wallpaper = L"default";  // the wallpaper's ref
     Scaling fit = Scaling::Fill;
+    Focus focus;  // what fill keeps in view; the middle unless the theme says otherwise
     WakeStyle wake = WakeStyle::Fade;
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;
@@ -127,7 +130,7 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
                std::wstring *error, const std::wstring &musicFile = L"");
 
 // The theme with settings.ini's overrides for it applied, as the settings app shows and exports
-// it: the wallpaper, fit and music replaced; instances hidden, shown, added (an override with a `ref`
+// it: the wallpaper, fit, focal point and music replaced; instances hidden, shown, added (an override with a `ref`
 // for an instance the theme does not have) or given another component (whose sets then start
 // empty); override values placed over the sets. Values are not checked against the components
 // here (ResolveTheme does that), and the result may exceed kMaxSets: check it with Parse before

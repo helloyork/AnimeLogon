@@ -44,11 +44,12 @@ class Pictures {
 public:
     explicit Pictures(const Library &library) : library_(library) {}
 
-    // The wallpaper alone, filling a display of `width` x `height` as `fit` says. With `themeId`, a
-    // scene that theme gives values is shown as the logon screen shows it: from the still the lock
-    // screen drew with them (wallpaper.h SceneStillPath), once it has, and from still.bmp until then.
+    // The wallpaper alone, filling a display of `width` x `height` as `fit` says, a fill cropped
+    // around `focus` (placement.h). With `themeId`, a scene that theme gives values is shown as the
+    // logon screen shows it: from the still the lock screen drew with them (wallpaper.h
+    // SceneStillPath), once it has, and from still.bmp until then.
     bool Wallpaper(const std::wstring &ref, animelogon::Scaling fit, UINT width, UINT height, animelogon::Picture *out,
-                   const std::wstring &themeId = L"");
+                   const std::wstring &themeId = L"", animelogon::Focus focus = {});
     // The theme as a display of that size shows it. With `screens`, the picture is a wall of
     // displays, as spanning shows it: the wallpaper fitted to all of it, the components drawn on
     // each screen that shows them as on a display of that screen's size. `only`, as

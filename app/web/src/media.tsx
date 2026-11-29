@@ -1,10 +1,11 @@
 // Wallpapers that move play in the page: a video from the wallpaper store, or a scene's frames,
 // which the native side renders in its sandbox and hands over one at a time.
 import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { CENTRE, objectPosition } from './focus';
 import { calm } from './motion';
 import { ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
-import type { Bound, Fit } from './types';
+import type { Bound, Fit, Focus } from './types';
 
 const OBJECT_FIT: Record<Fit, CSSProperties['objectFit']> = { fill: 'cover', fit: 'contain', stretch: 'fill' };  // as the logon screen fits a wallpaper
 
@@ -21,7 +22,8 @@ const fill: CSSProperties = { position: 'absolute', inset: 0, width: '100%', hei
 // `crossfade`, seconds, as the logon screen loops it (overlay/src/looping.h): a second element of the
 // same video, waiting at its start, begins that long before the end and fades in over the first,
 // which then waits at the start in its turn. At most a third of the video crossfades.
-export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, crossfade = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; brightness?: number; blur?: number; crossfade?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
+// `focus`, the theme's focal point, which a fill crops around as the logon screen does (focus.ts).
+export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1, blur = 0, crossfade = 0, fade = true, onPlaying, style, slices = [] }: { wallpaper: string; fit: Fit; focus?: Focus; brightness?: number; blur?: number; crossfade?: number; fade?: boolean; onPlaying?: () => void; style?: CSSProperties; slices?: Slice[] }) {
   const ref = useRef<HTMLVideoElement>(null);
   const second = useRef<HTMLVideoElement>(null);
   const faded = useRef('');
@@ -72,17 +74,24 @@ export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, cross
     };
   }, [looping, crossfade, wallpaper]);
   const filterId = 'blur' + useId().replace(/[^a-zA-Z0-9]/g, '');
-  // The blur's standard deviation is a share of the height of the display the element stands for.
+  // The blur's standard deviation is a share of the height of the display the element stands for;
+  // a crop around a focal point other than the middle depends on the element's shape too.
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const focused = fit === 'fill' && (focus[0] !== 0.5 || focus[1] !== 0.5);
   useEffect(() => {
     const v = ref.current;
-    if (!v || !blur) return;
+    if (!v || (!blur && !focused)) return;
     const measure = () => setSize({ width: v.clientWidth, height: v.clientHeight });
     const watch = new ResizeObserver(measure);
     watch.observe(v);
     measure();
     return () => watch.disconnect();
-  }, [blur]);
+  }, [blur, focused]);
+  const [natural, setNatural] = useState({ width: 0, height: 0 });
+  const measured = (v: HTMLVideoElement) => {
+    if (v.videoWidth !== natural.width || v.videoHeight !== natural.height) setNatural({ width: v.videoWidth, height: v.videoHeight });
+  };
+  const position = objectPosition(fit, focus, natural.width, natural.height, size.width, size.height);
   const wall = slices.length > 1;
   const main = slices.find(s => s.primary) ?? slices[0];
   const sigma = blur > 0 ? (blur / 100) * size.height * (wall ? main.h : 1) : 0;
@@ -128,7 +137,7 @@ export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, cross
       </svg>
     )}
     {(() => {
-      const look: CSSProperties = { ...fill, objectFit: OBJECT_FIT[fit] || 'cover', ...(filters ? { filter: filters } : {}) };
+      const look: CSSProperties = { ...fill, objectFit: OBJECT_FIT[fit] || 'cover', ...position, ...(filters ? { filter: filters } : {}) };
       const video = (
         <video
           ref={ref}
@@ -139,6 +148,7 @@ export function WallpaperVideo({ wallpaper, fit, brightness = 1, blur = 0, cross
           preload="auto"
           aria-hidden="true"
           style={looping ? look : { ...look, ...style }}
+          onLoadedMetadata={e => measured(e.currentTarget)}
           onPlaying={e => {
             if (faded.current !== wallpaper) {
               faded.current = wallpaper;
