@@ -1,6 +1,6 @@
 // Wallpapers that move play in the page: a video from the wallpaper store, or a scene's frames,
 // which the native side renders in its sandbox and hands over one at a time.
-import { Fragment, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { calm } from './motion';
 import { ORIGIN, send, videoUrl } from './native';
 import { setState, type Slice } from './store';
@@ -219,9 +219,27 @@ export function SpectrumFrames({ theme, part, query, first }: { theme: string; p
   return <img ref={img} alt="" draggable={false} src={first?.url} style={at} />;
 }
 
+// Puts an image where a box says (X-Scene-Box: "x0,y0,x1,y1" in fractions of the frame), or over the
+// whole frame without one.
+function place(el: HTMLImageElement, box: string | null | undefined) {
+  const b = box?.split(',').map(Number);
+  const [x0, y0, x1, y1] = b && b.length === 4 && b.every(Number.isFinite) ? b : [0, 0, 1, 1];
+  Object.assign(el.style, { inset: 'auto', left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
+}
+
 // A scene's frames at `width` x `height` (0: the theme's own shape). With `moving`, frames follow
 // one another; otherwise one frame is shown, and fetched again whenever `refresh` changes.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, style }: {
+// A plugin's program draws them as well (host.cpp PluginFrame), which can say more:
+// - `front` is where its characters go again, alone, over the components: when a frame has them,
+//   their bitmap follows the frame's in the same response (X-Scene-Front: "<bytes> x0,y0,x1,y1",
+//   where it goes in fractions of the frame), so that the two always come from one frame;
+// - a frame of the sign-in screen is the characters over nothing, cut to where they are (X-Scene-Box);
+// - `lock` asks for the lock screen preview's own program, apart from the theme page's, with its
+//   sound when `audio`;
+// - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer.
+// `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
+// nothing shows until the first frame.
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, style, front, lock, audio, query, paused, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -230,36 +248,68 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   onBounds?: (bounds: Bound[]) => void;
   onFrame?: () => void;
   style?: CSSProperties;
+  front?: RefObject<HTMLImageElement | null>;
+  lock?: boolean;
+  audio?: boolean;
+  query?: () => string;
+  paused?: boolean;
+  still?: boolean;
 }) {
   const img = useRef<HTMLImageElement>(null);
   const kick = useRef<() => void>(() => {});
-  const callbacks = useRef({ onBounds, onFrame });
-  callbacks.current = { onBounds, onFrame };
+  const callbacks = useRef({ onBounds, onFrame, query, front });
+  callbacks.current = { onBounds, onFrame, query, front };
+  const hold = useRef(!!paused);
+  hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
+  const own = `${lock ? '&for=lock' : ''}${lock && audio ? '&audio=1' : ''}`;
 
   useEffect(() => {
-    let active = true, timer = 0, url = '', attempts = 0, serial = 0;
+    let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0;
     const started = performance.now();
     const next = async () => {
-      if (!active) return;
+      if (!active || hold.current) return;
       if (document.hidden) {
         timer = window.setTimeout(next, 500);
         return;
       }
       const ticket = ++serial, time = moving ? performance.now() - started : 0;
       try {
-        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}`, { cache: 'no-store' });
+        const more = callbacks.current.query?.() ?? '';
+        const response = await fetch(`${ORIGIN}scene/${theme}.bmp?${size}${own}&t=${time.toFixed(1)}&motion=${moving ? 1 : 0}${more}`, { cache: 'no-store' });
         if (!active || ticket !== serial) return;
         if (response.ok) {
           const blob = await response.blob();
           if (!active || ticket !== serial) return;
-          const fresh = URL.createObjectURL(blob), old = url;
-          url = fresh;
+          const said = response.headers.get('X-Scene-Front')?.split(' ');
+          const at = said ? Number(said[0]) : blob.size;
+          const fresh = [URL.createObjectURL(blob.slice(0, at, 'image/bmp'))];
+          if (said) fresh.push(URL.createObjectURL(blob.slice(at, blob.size, 'image/bmp')));
+          // Both are decoded before either shows, so that the characters over the components are
+          // those of the frame under them.
+          if (fresh.length > 1) await Promise.all(fresh.map(u => { const i = new Image(); i.src = u; return i.decode().catch(() => {}); }));
+          if (!active || ticket !== serial) {
+            fresh.forEach(u => URL.revokeObjectURL(u));
+            return;
+          }
+          const old = urls;
+          urls = fresh;
+          const box = response.headers.get('X-Scene-Box');
           if (img.current) {
-            img.current.src = fresh;
+            if (box || img.current.style.left) place(img.current, box);
+            img.current.style.visibility = '';
+            img.current.src = fresh[0];
             img.current.decode().then(() => callbacks.current.onFrame?.(), () => {});
           }
-          if (old) URL.revokeObjectURL(old);
+          const characters = callbacks.current.front?.current;
+          if (characters) {
+            if (said) {
+              characters.src = fresh[1];
+              place(characters, said[1]);
+            }
+            characters.style.display = said ? 'block' : 'none';
+          }
+          old.forEach(u => URL.revokeObjectURL(u));
           const rectangles = response.headers.get('X-Scene-Bounds');
           if (rectangles) callbacks.current.onBounds?.(JSON.parse(rectangles));
           attempts = 0;
@@ -278,14 +328,21 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
     return () => {
       active = false;
       clearTimeout(timer);
-      if (url) URL.revokeObjectURL(url);
-      send('sceneStop', { theme, width, height });
+      const characters = callbacks.current.front?.current;
+      if (characters) characters.style.display = 'none';
+      urls.forEach(u => URL.revokeObjectURL(u));
+      send('sceneStop', { theme, width, height, lock: !!lock, audio: !!(lock && audio) });
     };
-  }, [theme, size, moving]);
+  }, [theme, size, own, moving]);
 
   useEffect(() => {
     if (refresh) kick.current();
   }, [refresh]);
 
-  return <img ref={img} alt="" draggable={false} src={`${ORIGIN}lock/${theme}/still.bmp?${size}`} style={{ ...fill, ...style }} />;
+  useEffect(() => {
+    if (!paused) kick.current();
+  }, [paused]);
+
+  return <img ref={img} alt="" draggable={false} src={still ? `${ORIGIN}lock/${theme}/still.bmp?${size}` : undefined}
+    style={{ ...fill, ...(still ? {} : { visibility: 'hidden' }), ...style }} />;
 }

@@ -737,6 +737,8 @@
   "lock.hint.wake": "按任意键或单击以模拟唤醒",
   "lock.label": "锁屏预览",
   "lock.options": "登录选项",
+  "lock.sound.off": "关闭声音",
+  "lock.sound.on": "开启声音",
   "lock.user": "用户",
 
   "monitor.all": "所有屏幕",

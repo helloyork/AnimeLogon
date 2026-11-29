@@ -1066,25 +1066,40 @@ void Host::Shape(const std::wstring &themeId, UINT width, UINT *height) const {
     *height = PictureHeight(library_.settings(), monitors_, shown, width);
 }
 
-bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double time, bool motion,
-                     std::vector<uint8_t> *bytes, std::wstring *bounds) {
-    if (width < 16 || height < 16 || height > 2400) return false;
-    const auto signature=library_.Edited(id).wallpaper;
+std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin) {
+    const std::wstring signature = library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
     for (const WallpaperInfo &w : library_.wallpapers())
         if (w.id == signature && w.kind == WallpaperKind::Plugin) plugged = &w;
+    if (plugin) *plugin = plugged;
     // A plugin's program draws at one of a few widths, which the page scales to its own: one that
     // loads its whole room is not started again for every size the window passes through.
-    if (plugged) {
+    if (plugged && *width) {
         static constexpr UINT kWidths[] = {640, 960, 1280, 1600, 1920, 2560};
         UINT drawn = kWidths[std::size(kWidths) - 1];
         for (UINT w : kWidths)
-            if (w >= width) { drawn = w; break; }
+            if (w >= *width) { drawn = w; break; }
         // In fours, so that the page's sizes of one shape, a pixel apart in height, come out the same.
-        height = std::max<UINT>(16, 4 * (UINT)std::lround((double)height * drawn / width / 4));
-        width = drawn;
+        *height = std::max<UINT>(16, 4 * (UINT)std::lround((double)*height * drawn / *width / 4));
+        *width = drawn;
     }
-    const auto key=id+(plugged ? L"/plugin/" : L"/")+std::to_wstring(width)+L"x"+std::to_wstring(height);
+    // Only a plugin's program has a sign-in screen to show and sound to play.
+    lock = lock && plugged;
+    audio = audio && lock;
+    return id + (plugged ? L"/plugin/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
+           (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
+}
+
+bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
+                     std::wstring *bounds, std::wstring *headers, size_t *pictureBytes) {
+    if (width < 16 || height < 16 || height > 2400) return false;
+    const double time = wcstod(Param(query, L"t").c_str(), nullptr) / 1000;
+    if (!std::isfinite(time) || time < 0 || time > 86400) return false;
+    const bool motion = Param(query, L"motion") == L"1";
+    const bool audio = Param(query, L"audio") == L"1";
+    const auto signature=library_.Edited(id).wallpaper;
+    const WallpaperInfo *plugged = nullptr;
+    const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged);
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();++it) if (it->second.used < oldest->second.used) oldest=it;
@@ -1092,7 +1107,10 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double ti
     }
     auto &entry=scenePreviews_[key]; entry.used=GetTickCount64();
     std::wstring why;
-    if (plugged) return PluginFrame(id, *plugged, width, height, &entry, bytes, bounds);
+    if (plugged)
+        return PluginFrame(id, *plugged, width, height, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds, headers,
+                           pictureBytes);
+    *pictureBytes = 0;
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
         entry.plugin.reset();
@@ -1105,6 +1123,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double ti
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
     if (entry.failed || tooSlow || wallpaper.sceneLegacy) {
         Picture still; if (pictures_.Wallpaper(wallpaper.id,library_.Edited(id).fit,width,height,&still,id)) *bytes=Bmp(still);
+        *pictureBytes = bytes->size();
         return !bytes->empty();
     }
     scene::Inputs input;
@@ -1120,7 +1139,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, double ti
         return false;
     }
     // A scene has no parts to drag: its settings are all the user changes.
-    *bounds=L"[]"; return true;
+    *bounds=L"[]"; *pictureBytes = bytes->size(); return true;
 }
 
 namespace {
@@ -1138,10 +1157,32 @@ unsigned PreviewDpi(const std::vector<MonitorInfo> &monitors, UINT height) {
     return std::max(24u, (unsigned)std::lround(96.0 * height / 1080));
 }
 
+// Up to `most` comma-separated whole numbers from `text`, each held within -1 and 10000, as the page
+// writes them; how many there were.
+int Numbers(const std::wstring &text, int *out, int most) {
+    int n = 0;
+    const wchar_t *p = text.c_str();
+    while (n < most && *p) {
+        wchar_t *end = nullptr;
+        const long v = wcstol(p, &end, 10);
+        if (end == p) break;
+        out[n++] = (int)std::clamp<long>(v, -1, 10000);
+        p = end;
+        if (*p != L',') break;
+        ++p;
+    }
+    return n;
+}
+
+// A length in ten-thousandths of `whole` pixels, in pixels.
+int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths * whole / 10000); }
+
 }  // namespace
 
-bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, SceneEntry *entry,
-                       std::vector<uint8_t> *bytes, std::wstring *bounds) {
+bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query, bool audio,
+                       SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
+                       size_t *pictureBytes) {
+    *pictureBytes = 0;
     // Started again for another version of the plugin, which installs over the same wallpaper.
     const std::wstring signature = w.id + L"|" + w.pluginVersion;
     const skin::Values &given = library_.settings().OverridesFor(id).wallpaperValues;
@@ -1160,27 +1201,86 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         } else {
             const std::wstring log = paths::UserDataDir() + L"\\plugin-" + w.id + L"-preview.log";
             entry->failed = !entry->plugin->Open(w, (int)width, (int)height, PreviewDpi(monitors_, height),
-                                                 plugin::EngineValues(entry->manifest, given, nullptr, plugin::LibraryFilePath), log, &why);
+                                                 plugin::EngineValues(entry->manifest, given, nullptr, plugin::LibraryFilePath), log,
+                                                 audio, &why);
         }
         if (entry->failed) ALOG(L"preview: plugin %s %s could not start (%s)", w.id.c_str(), w.pluginVersion.c_str(), why.c_str());
-        else ALOG(L"preview: plugin %s %s draws %ux%u", w.id.c_str(), w.pluginVersion.c_str(), width, height);
+        else ALOG(L"preview: plugin %s %s draws %ux%u%s", w.id.c_str(), w.pluginVersion.c_str(), width, height, audio ? L" with sound" : L"");
     } else if (!entry->failed && entry->given != given) {
         entry->given = given;
         entry->plugin->SetValues(plugin::EngineValues(entry->manifest, given, nullptr, plugin::LibraryFilePath));
+    }
+    // What the page shows: the lock screen, or the sign-in screen with its stand-in controls where the
+    // page drew them (pluginipc.h kMock* in order, "x,y,w,h" apart by "_", in ten-thousandths of the
+    // frame); and the pointer over it ("x,y,down", x -1 when it is outside).
+    const bool credential = Param(query, L"phase") == L"credential";
+    const std::wstring mock = credential ? Param(query, L"mock") : std::wstring();
+    if (!entry->failed && (credential != entry->credential || mock != entry->mock)) {
+        if (credential != entry->credential)
+            ALOG(L"preview: plugin %s shows the %s", w.id.c_str(), credential ? L"sign-in screen" : L"lock screen");
+        entry->credential = credential;
+        entry->mock = mock;
+        pluginipc::Rect rects[pluginipc::kMockSlots]{};
+        uint32_t count = 0;
+        for (size_t at = 0; count < pluginipc::kMockSlots && at < mock.size(); ++count) {
+            size_t end = mock.find(L'_', at);
+            if (end == std::wstring::npos) end = mock.size();
+            int v[4] = {};
+            if (Numbers(mock.substr(at, end - at), v, 4) == 4 && v[0] >= 0 && v[1] >= 0 && v[2] > 0 && v[3] > 0)
+                rects[count] = {Part(v[0], width), Part(v[1], height), Part(v[2], width), Part(v[3], height)};
+            at = end + 1;
+        }
+        entry->plugin->SetPhase(credential ? pluginipc::Phase::Credential : pluginipc::Phase::Lock, rects, count);
+    }
+    const std::wstring point = Param(query, L"point");
+    if (!entry->failed && !point.empty() && point != entry->point) {
+        entry->point = point;
+        int v[3] = {-1, -1, 0};
+        Numbers(point, v, 3);
+        const bool in = v[0] >= 0 && v[1] >= 0;
+        entry->plugin->Point(in ? Part(v[0], width) : -1, in ? Part(v[1], height) : -1, v[2] != 0);
     }
     if (!entry->failed && entry->plugin->Failed(&why)) {
         entry->failed = true;
         ALOG(L"preview: plugin %s stopped (%s)", w.id.c_str(), why.c_str());
     }
-    // What the logon screen shows when the program cannot draw: the theme's still.
+    // What the logon screen shows when the program cannot draw: the theme's still. On the sign-in
+    // screen, the page's sketch alone, as Windows' own screen would show without the program.
     if (entry->failed) {
+        if (credential) return false;
         Picture still;
         if (pictures_.Wallpaper(w.id, library_.Edited(id).fit, width, height, &still, id)) *bytes = Bmp(still);
+        *pictureBytes = bytes->size();
         return !bytes->empty();
     }
-    if (!entry->plugin->Frame(bytes, &why)) return false;
+    // A frame drawn before the program was told what the page now shows is not shown in its place.
+    plugin::Layers f;
+    if (!entry->plugin->Frame(&f, &why) || !f.current || f.back.empty()) return false;
+    const UINT fw = (UINT)f.width, fh = (UINT)f.height;
+    const auto box = [&](const RECT &r) {
+        return Format(L"%.5f,%.5f,%.5f,%.5f", (double)r.left / fw, (double)r.top / fh, (double)r.right / fw, (double)r.bottom / fh);
+    };
+    if (credential) {
+        // The characters over nothing, cut to where they are, for the page to lay over its sketch.
+        const RECT r = Visible(f.back.data(), fw, fh);
+        *bytes = AlphaBmp(f.back.data(), fw, fh, r);
+        *headers = L"X-Scene-Box: " + box(r);
+    } else {
+        *bytes = bitmap::Build(f.width, f.height, f.back.data(), f.back.size());
+        *pictureBytes = bytes->size();
+        if (!f.front.empty()) {
+            // The characters again, alone, for the page to lay over the components: as dark as the
+            // theme's brightness makes the frame under them, and not blurred (presenter.cpp). After
+            // the frame in the same response, so that the two are always of one frame.
+            ApplyBrightness(f.front.data(), (size_t)fw * fh, 4, library_.Edited(id).brightness);
+            const RECT r = Visible(f.front.data(), fw, fh);
+            const std::vector<uint8_t> front = AlphaBmp(f.front.data(), fw, fh, r);
+            *headers = Format(L"X-Scene-Front: %zu ", bytes->size()) + box(r);
+            bytes->insert(bytes->end(), front.begin(), front.end());
+        }
+    }
     *bounds = L"[]";
-    return true;
+    return !bytes->empty();
 }
 
 data::Snapshot Host::LockData(bool *ready) {
@@ -1212,6 +1312,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     std::wstring streamed;  // a file sent as it is read, rather than read into `body` first
     std::wstring type;
     std::wstring sceneBounds;
+    std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
     std::wstring partBox;  // X-Part-Box: where a lone panel is, in fractions of the picture
     Picture p;
     if (WebFile(path, &body, &type)) {
@@ -1233,11 +1334,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             const UINT width=ParamSize(query,L"w",960,3840); UINT height=ParamSize(query,L"h",0,2400);
             const bool shaped = height == 0;
             if (shaped) Shape(id,width,&height);
-            const double time=wcstod(Param(query,L"t").c_str(),nullptr)/1000;
             int frameW = 0, frameH = 0;
-            if (std::isfinite(time) && time >= 0 && time <= 86400 &&
-                SceneFrame(id,width,height,time,Param(query,L"motion") == L"1",&body,&sceneBounds) &&
-                bitmap::ReadSize(body.data(), body.size(), body.size(), &frameW, &frameH)) {
+            size_t picture = 0;
+            if (SceneFrame(id, width, height, query, &body, &sceneBounds, &sceneHeaders, &picture) && picture <= body.size() &&
+                bitmap::ReadSize(body.data(), picture, picture, &frameW, &frameH)) {
                 // At the theme's brightness and blur, as the logon screen draws the scene, each display
                 // of a wall on its own; the frame's own size is the one its header gives.
                 const theme::Theme t = library_.Edited(id);
@@ -1472,6 +1572,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     ComPtr<ICoreWebView2WebResourceResponse> response;
     const std::wstring headers = L"Content-Type: " + type + L"\r\nCache-Control: no-store"+
         (sceneBounds.empty() ? L"" : L"\r\nX-Scene-Bounds: "+sceneBounds) +
+        (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
         (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox);
     if (!body.empty()) stream.Attach(SHCreateMemStream(body.data(), (UINT)body.size()));
     else if (!streamed.empty())
@@ -1483,12 +1584,13 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
 
 void Host::OnMessage(const json::Value &m) {
     if (m[L"op"].Str() == L"sceneStop") {
-        const auto id=m[L"theme"].Str(); const UINT width=(UINT)m[L"width"].Num(); UINT height=(UINT)m[L"height"].Num();
-        if (!height && width && library_.Entry(id)) Shape(id,width,&height);
-        const auto key=id+L"/"+std::to_wstring(width)+L"x"+std::to_wstring(height);
-        for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();) {
-            if (it->first == key) it=scenePreviews_.erase(it); else ++it;
-        }
+        // The entry the same page's frames came from, their size taken as OnResource takes it.
+        const auto id=m[L"theme"].Str();
+        if (!library_.Entry(id)) return;
+        UINT width = (UINT)m[L"width"].Num(), height = std::min<UINT>((UINT)m[L"height"].Num(), 2400);
+        width = width ? std::min<UINT>(width, 3840) : 960;
+        if (!height) Shape(id, width, &height);
+        scenePreviews_.erase(SceneKey(id, &width, &height, m[L"lock"].Bool(), m[L"audio"].Bool()));
         return;
     }
     const std::wstring op = m[L"op"].Str();

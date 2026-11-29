@@ -737,6 +737,8 @@
   "lock.hint.wake": "任意のキーを押すかクリックすると、復帰をシミュレートできます",
   "lock.label": "ロック画面のプレビュー",
   "lock.options": "サインイン オプション",
+  "lock.sound.off": "サウンドをオフにする",
+  "lock.sound.on": "サウンドをオンにする",
   "lock.user": "ユーザー",
 
   "monitor.all": "すべてのディスプレイ",

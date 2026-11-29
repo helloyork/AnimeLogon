@@ -27,10 +27,12 @@ struct Preview::State {
     Engine engine;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> staging;
-    std::vector<uint8_t> pixels, last;
+    ComPtr<ID3D11Texture2D> staging[2];  // back, front
+    Layers last;
+    bool any = false;  // a frame has been read back
     std::string values;
     ULONGLONG started = 0;
+    unsigned phaseFrom = 0;  // the first frame taken that the program drew after the newest SetPhase
     mutable std::wstring failure;
     int width = 0, height = 0;
 
@@ -44,19 +46,18 @@ struct Preview::State {
         } else if (engine.state() == pluginipc::kFailed) {
             const std::wstring said = engine.error();
             failure = L"it failed" + (said.empty() ? std::wstring() : L": " + said);
-        } else if (last.empty() && GetTickCount64() - started > kFirstFrameMs) {
+        } else if (!any && GetTickCount64() - started > kFirstFrameMs) {
             failure = Format(L"it drew nothing in %llu s", kFirstFrameMs / 1000);
         }
         return !failure.empty();
     }
 
-    // The frame just taken, read back from the GPU.
-    bool ReadBack() {
-        ID3D11ShaderResourceView *view = engine.Back();
+    // One of the frame's textures, read back from the GPU into `out`.
+    bool Read(ID3D11ShaderResourceView *view, ComPtr<ID3D11Texture2D> *stage, std::vector<uint8_t> *out) {
         if (!view) return false;
         ComPtr<ID3D11Resource> resource;
         view->GetResource(&resource);
-        if (!staging) {
+        if (!*stage) {
             D3D11_TEXTURE2D_DESC d{};
             d.Width = (UINT)width;
             d.Height = (UINT)height;
@@ -65,19 +66,31 @@ struct Preview::State {
             d.SampleDesc.Count = 1;
             d.Usage = D3D11_USAGE_STAGING;
             d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-            if (FAILED(device->CreateTexture2D(&d, nullptr, &staging))) return false;
+            if (FAILED(device->CreateTexture2D(&d, nullptr, &*stage))) return false;
         }
-        context->CopyResource(staging.Get(), resource.Get());
+        context->CopyResource(stage->Get(), resource.Get());
         D3D11_MAPPED_SUBRESOURCE m{};
-        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
+        if (FAILED(context->Map(stage->Get(), 0, D3D11_MAP_READ, 0, &m))) return false;
         const size_t row = (size_t)width * 4;
-        pixels.resize(row * height);
-        for (int y = 0; y < height; ++y) memcpy(pixels.data() + row * y, (const uint8_t *)m.pData + (size_t)m.RowPitch * y, row);
-        context->Unmap(staging.Get(), 0);
-        // The lock screen's picture is opaque, as the logon screen shows it.
-        std::vector<uint8_t> built = bitmap::Build(width, height, pixels.data(), pixels.size());
-        if (built.empty()) return false;
-        last = std::move(built);
+        out->resize(row * height);
+        for (int y = 0; y < height; ++y) memcpy(out->data() + row * y, (const uint8_t *)m.pData + (size_t)m.RowPitch * y, row);
+        context->Unmap(stage->Get(), 0);
+        return true;
+    }
+
+    // The frame just taken.
+    bool ReadBack() {
+        Layers f;
+        f.width = width;
+        f.height = height;
+        if (!Read(engine.Back(), &staging[0], &f.back)) return false;
+        // A front that cannot be read leaves the characters in the back alone, as on a screen
+        // where the program drew none.
+        if (engine.Front() && !Read(engine.Front(), &staging[1], &f.front)) f.front.clear();
+        // The keys are taken in order, so the frames taken count those the program drew.
+        f.current = engine.taken() >= phaseFrom;
+        last = std::move(f);
+        any = true;
         return true;
     }
 };
@@ -87,7 +100,7 @@ Preview::Preview() = default;
 Preview::~Preview() = default;
 
 bool Preview::Open(const WallpaperInfo &w, int width, int height, unsigned dpi, const std::string &values, const std::wstring &log,
-                   std::wstring *why) {
+                   bool audio, std::wstring *why) {
     s_.reset();
     if (w.kind != WallpaperKind::Plugin || w.pluginPath.empty()) return Fail(why, L"not a plugin");
     if (!bitmap::FitsLimits(width, height)) return Fail(why, Format(L"%dx%d is not a size a preview may have", width, height));
@@ -103,6 +116,7 @@ bool Preview::Open(const WallpaperInfo &w, int width, int height, unsigned dpi, 
     l.dpi = dpi ? dpi : 96;
     l.fps = 30;  // as often as the page asks for a frame
     l.values = values;
+    l.audio = audio;
     return Start(nullptr, l, why);
 }
 
@@ -133,7 +147,16 @@ void Preview::SetValues(const std::string &values) {
 }
 
 void Preview::SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock, uint32_t count) {
-    if (s_) s_->engine.SetPhase(phase, mock, count);
+    if (!s_) return;
+    s_->engine.SetPhase(phase, mock, count);
+    // The program reads the command as it begins a frame: the one it may be drawing now began
+    // before, and the next is the first drawn after.
+    s_->phaseFrom = s_->engine.taken() + 2;
+    s_->last.current = false;
+}
+
+void Preview::Point(int x, int y, bool down) {
+    if (s_) s_->engine.Point(x, y, down);
 }
 
 bool Preview::Failed(std::wstring *why) const {
@@ -143,12 +166,12 @@ bool Preview::Failed(std::wstring *why) const {
     return true;
 }
 
-bool Preview::Frame(std::vector<uint8_t> *bitmap, std::wstring *why) {
+bool Preview::Frame(Layers *frame, std::wstring *why) {
     if (Failed(why)) return false;
     State &s = *s_;
-    if (s.engine.Poll() && !s.ReadBack() && s.last.empty()) return Fail(why, L"its frame cannot be read back");
-    if (s.last.empty()) return Fail(why, L"no frame yet");
-    *bitmap = s.last;
+    if (s.engine.Poll() && !s.ReadBack() && !s.any) return Fail(why, L"its frame cannot be read back");
+    if (!s.any) return Fail(why, L"no frame yet");
+    *frame = s.last;
     return true;
 }
 

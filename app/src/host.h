@@ -206,8 +206,17 @@ private:
     // display when spanning, otherwise the display (the theme's own in per-monitor mode, else
     // the main one).
     void Shape(const std::wstring &themeId, UINT width, UINT *height) const;
-    bool SceneFrame(const std::wstring &id, UINT width, UINT height, double time, bool motion,
-                    std::vector<uint8_t> *bytes, std::wstring *bounds);
+    // A frame of theme `id`'s scene or plugin wallpaper for the page at `width` x `height`; `query`
+    // says the rest (scene/<id>.bmp in OnResource). `bytes` is BMP, of which the first
+    // `pictureBytes` are the picture the theme's brightness and blur go on (none: zero), and
+    // `headers` are further response headers.
+    bool SceneFrame(const std::wstring &id, UINT width, UINT height, const std::wstring &query, std::vector<uint8_t> *bytes,
+                    std::wstring *bounds, std::wstring *headers, size_t *pictureBytes);
+    // The scenePreviews_ entry that draws theme `id`'s frames for the page at `width` x `height`, and
+    // the size it draws them at: a plugin's program draws at one of a few widths. The lock screen
+    // preview's (`lock`) is apart from the theme page's, and one with sound (`audio`) from one without.
+    std::wstring SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio,
+                          const animelogon::WallpaperInfo **plugin = nullptr);
     // What the lock-screen preview draws components with, as this person's own lock screen would:
     // the battery now, and what is playing in this session if settings.ini's `media` allows it.
     // `ready` is false until what is playing has been read once (it is read on a thread of its own).
@@ -272,12 +281,17 @@ private:
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
+        // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
+        // page last gave them.
+        bool credential = false;
+        std::wstring mock, point;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
     // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
     // preview mode, or the theme's still where it cannot draw.
-    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, SceneEntry *entry,
-                     std::vector<uint8_t> *bytes, std::wstring *bounds);
+    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
+                     const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                     std::wstring *headers, size_t *pictureBytes);
     PreviewMedia previewMedia_;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker

@@ -52,6 +52,11 @@
   font-size: 13px;
   line-height: 20px;
 }
-/* Left of the window's own buttons, which stay over the preview (shell.css .winctl). */
-.lock-exit.btn { position: absolute; top: 12px; right: calc(3 * 46px + 16px); z-index: 3; background: rgba(20, 20, 22, .78); border-color: rgba(255, 255, 255, .14); color: #fff; backdrop-filter: blur(6px); }
-.lock-exit.btn:hover { background: rgba(40, 40, 44, .9); }
+/* Left of the window's own buttons, which stay over the preview (shell.css .winctl): the exit, and
+   before it, for a plugin's theme, its sound. */
+.lock-actions { position: absolute; top: 12px; right: calc(3 * 46px + 16px); z-index: 3; display: flex; gap: 8px; }
+.lock-actions .btn { background: rgba(20, 20, 22, .78); border-color: rgba(255, 255, 255, .14); color: #fff; backdrop-filter: blur(6px); }
+.lock-actions .btn:hover { background: rgba(40, 40, 44, .9); }
+/* A plugin's characters: over the components on the lock screen, placed with each frame (media.tsx
+   SceneFrames); on the sign-in screen, its whole layer over the sketch. */
+.lock-characters { position: absolute; display: none; pointer-events: none; }

@@ -3,7 +3,11 @@
 // that fades out over a sketch of the Windows sign-in screen (on a wall of displays, over the main
 // display, the others showing what follows the wake there). With `ratio`, it is shown as a display
 // of that shape would show it, with black bars around it.
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+// A plugin's theme is its program's preview (host.cpp PluginFrame): its characters come again over
+// the components; woken, it goes on to its sign-in screen over the sketch, clear of the sketch's
+// controls, and the pointer over it is the program's; its sound can be turned on.
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
@@ -200,9 +204,33 @@ function EnteringPart({ p, go, woke, leave }: { p: Entering; go: boolean; woke: 
   return <img className="lock-fill" src={p.url} style={style} alt="" />;
 }
 
+// A plugin's sound in its preview: off until it is turned on, then as it was left while the app is open.
+let soundOn = false;
+
+// Where the sketch's controls are in `frame`, for a plugin's program to keep clear of them as it
+// keeps clear of Windows' own (pluginipc.h kMock*, in order: the account picture, the name, the PIN
+// box, the links under it, the buttons in the corner), each a little larger than drawn: "x,y,w,h"
+// in ten-thousandths of the frame, apart by "_".
+function mocks(frame: HTMLElement | null): string {
+  const r = frame?.getBoundingClientRect();
+  const signIn = frame?.querySelector('.lock-signin');
+  if (!r || !r.width || !r.height || !signIn) return '';
+  const pad = r.height * 0.006;
+  return ['.lock-avatar', '.lock-name', '.lock-pin', '.lock-link', '.lock-tray'].map(sel => {
+    const boxes = [...signIn.querySelectorAll(sel)].map(e => e.getBoundingClientRect()).filter(b => b.width && b.height);
+    if (!boxes.length) return '0,0,0,0';
+    const x0 = Math.min(...boxes.map(b => b.left)) - pad, y0 = Math.min(...boxes.map(b => b.top)) - pad;
+    const x1 = Math.max(...boxes.map(b => b.right)) + pad, y1 = Math.max(...boxes.map(b => b.bottom)) + pad;
+    const at = (v: number, whole: number) => Math.max(0, Math.min(10000, Math.round((v / whole) * 10000)));
+    return [at(x0 - r.left, r.width), at(y0 - r.top, r.height), at(x1 - x0, r.width), at(y1 - y0, r.height)].join(',');
+  }).join('_');
+}
+
 export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: number }) {
   const s = useStore();
   const root = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const characters = useRef<HTMLImageElement>(null);
   const t = themeOf(id);
   const shape = shapeOf(id);
   const w = Math.min(2560, Math.round(screen.width * (window.devicePixelRatio || 1)));
@@ -212,8 +240,34 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
   const video = !!t && t.wallpaperKind === 'video' && motion();
   const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin');
+  const plugin = !!t && t.wallpaperKind === 'plugin';
+  // Its pointer and its sound only where things may move.
+  const live = plugin && motion();
   const [started, setStarted] = useState(!(video || scene));
   const [woke, setWoke] = useState(false);
+  const [sound, setSound] = useState(soundOn);
+  // The pointer over the frame as the program is to be told it, oldest first: "x,y,down" in
+  // ten-thousandths of the frame, x -1 outside it. Each frame's request takes one (SceneFrames
+  // `query`), so that a press and a release between two frames still both arrive; moves with the
+  // button as it was replace the last one waiting.
+  const pointer = useRef<string[]>([]);
+  const say = (at: string, down: boolean) => {
+    if (!live) return;
+    const q = pointer.current, said = `${at},${down ? 1 : 0}`;
+    if (q.length && q[q.length - 1].endsWith(down ? ',1' : ',0')) q[q.length - 1] = said;
+    else q.push(said);
+    if (q.length > 32) q.splice(0, q.length - 32);
+  };
+  const tell = (e: ReactPointerEvent, down: boolean) => {
+    const r = frame.current?.getBoundingClientRect();
+    if (!r || !r.width || !r.height) return;
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    say(x < 0 || y < 0 || x > 1 || y > 1 ? '-1,-1' : `${Math.round(x * 10000)},${Math.round(y * 10000)}`, down);
+  };
+  const point = () => {
+    const p = pointer.current.shift();
+    return p ? `&point=${p}` : '';
+  };
   const parts = useEntering(id, query, slices.length > 1);
   // As the logon screen does: the components start coming in once the wallpaper is up (moving,
   // for a video or a scene), each after its own delay. A frame later, so that each picture is
@@ -252,10 +306,21 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         ? { transform: 'scale(1.08)', opacity: 0, transition: `transform ${leave}s cubic-bezier(.33, 1, .68, 1), opacity ${leave}s ease-in-out` }
         : { opacity: 0, transition: wake === 'cut' ? 'none' : `opacity ${leave}s linear` };
   return (
-    <div ref={root} className="lock" role="dialog" aria-label={tr('lock.label')} tabIndex={-1} onPointerDown={() => setWoke(true)}>
-      <div className="lock-frame" style={{ width: `min(100vw, ${(100 * aspect).toFixed(2)}vh)`, height: `min(100vh, ${(100 / aspect).toFixed(2)}vw)` }}>
+    // The press that wakes it is not the program's; once woken, every press is, as on the logon screen.
+    <div ref={root} className="lock" role="dialog" aria-label={tr('lock.label')} tabIndex={-1}
+      onPointerDown={e => { if (woke) tell(e, true); setWoke(true); }}
+      onPointerMove={e => tell(e, woke && e.buttons !== 0)} onPointerUp={e => tell(e, false)}
+      onPointerLeave={() => say('-1,-1', false)}>
+      <div ref={frame} className="lock-frame" style={{ width: `min(100vw, ${(100 * aspect).toFixed(2)}vh)`, height: `min(100vh, ${(100 / aspect).toFixed(2)}vw)` }}>
         {slices.length > 1 ? <AfterWake still={lockUrl(id, 'still', query)} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
           : <SignIn still={lockUrl(id, 'still', query)} />}
+        {/* A plugin's program, woken: its sign-in screen over the sketch, as it draws over Windows'
+            own once it takes the screen over, under what the lock screen leaves behind. The same
+            program as the lock screen's frames, which stop where they were. */}
+        {plugin && woke && (
+          <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion()} lock audio={sound} still={false}
+            query={() => `&phase=credential&mock=${mocks(frame.current)}${point()}`} />
+        )}
 
         <div className="lock-fill" style={leaving}>
           <img className="lock-fill" src={lockUrl(id, 'still', query)} alt="" />
@@ -265,13 +330,24 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           )}
           {scene && (
             <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} />
+              style={fade(started, 0)} lock={plugin} audio={sound} paused={plugin && woke} front={plugin ? characters : undefined}
+              query={plugin ? point : undefined} />
           )}
           {parts?.map(p => <EnteringPart key={p.part} p={p} go={go} woke={false} leave={0} />)}
+          {plugin && <img ref={characters} className="lock-characters" alt="" style={fade(started, 0)} />}
         </div>
       </div>
       <div className="lock-hint">{woke ? tr('lock.hint.awake') : tr('lock.hint.wake')}</div>
-      <Button size="sm" className="lock-exit" onPointerDown={e => e.stopPropagation()} onClick={close}>{tr('lock.exit')}</Button>
+      <div className="lock-actions">
+        {/* Turning it on or off starts the program again: it can only be asked for at its start. */}
+        {live && (
+          <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
+            onPointerDown={e => e.stopPropagation()} onClick={() => { soundOn = !sound; setSound(soundOn); }}>
+            {tr(sound ? 'lock.sound.off' : 'lock.sound.on')}
+          </Button>
+        )}
+        <Button size="sm" className="lock-exit" onPointerDown={e => e.stopPropagation()} onClick={close}>{tr('lock.exit')}</Button>
+      </div>
     </div>
   );
 }

@@ -737,6 +737,8 @@
   "lock.hint.wake": "Press any key or click to wake it",
   "lock.label": "Lock screen preview",
   "lock.options": "Sign-in options",
+  "lock.sound.off": "Turn sound off",
+  "lock.sound.on": "Turn sound on",
   "lock.user": "User",
 
   "monitor.all": "All displays",

@@ -5,8 +5,9 @@
 //   program runs, and the program it starts is the one checked.
 // - The program writes nothing of AnimeLogon's: preview mode has no state directory, and the
 //   library it reads from is administrators-only. Its own log goes where it is told.
-// - It plays no sound unless asked.
-// - Values change while it runs (SetValues), as a scene preview's do (scenepreview.h).
+// - It plays no sound unless asked (Open's `audio`), which it can only be when it starts.
+// - Values change while it runs (SetValues), as a scene preview's do (scenepreview.h), and so do
+//   what it shows (SetPhase) and the pointer over it (Point).
 #pragma once
 
 #include <d3d11.h>
@@ -22,6 +23,16 @@ namespace animelogon::plugin {
 
 struct Launch;
 
+// One frame of the program's, read back: B G R A, premultiplied, rows top to bottom, no padding.
+struct Layers {
+    int width = 0, height = 0;
+    std::vector<uint8_t> back;   // the whole picture: opaque on the lock screen, the characters over nothing on the sign-in screen
+    std::vector<uint8_t> front;  // the characters alone, for the components to go under; empty when the frame has none
+    // Drawn once the program had been told the phase asked for last (SetPhase): a frame or two
+    // after a change still shows the phase before it.
+    bool current = true;
+};
+
 class Preview {
 public:
     // A program that has not drawn by then is taken as failed.
@@ -35,16 +46,18 @@ public:
     // Starts `wallpaper`'s program drawing `width` x `height` with `values` (EngineValues), as the
     // primary display would at `dpi`, writing its log to `log`.
     bool Open(const WallpaperInfo &wallpaper, int width, int height, unsigned dpi, const std::string &values,
-              const std::wstring &log, std::wstring *why);
+              const std::wstring &log, bool audio, std::wstring *why);
     // Starts `launch` (pluginhost.h) as it is, in preview mode, on `device` or else a hardware device
     // of its own: what Open does once the plugin is checked, and what a test does with a test engine.
     bool Start(ID3D11Device *device, const Launch &launch, std::wstring *why);
     void SetValues(const std::string &values);
     // What it shows: the lock screen, or the sign-in screen with stand-in controls (pluginipc.h).
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);
-    // The newest frame the program drew, as a canonical bitmap (bitmap.h): the one before when no
-    // new one has come since. False until the first, and once it has failed.
-    bool Frame(std::vector<uint8_t> *bitmap, std::wstring *why);
+    // The pointer over it, in its pixels ((-1, -1) when outside), and whether the button is down.
+    void Point(int x, int y, bool down);
+    // The newest frame the program drew: the one before when no new one has come since. False
+    // until the first, and once it has failed.
+    bool Frame(Layers *frame, std::wstring *why);
     bool Failed(std::wstring *why) const;
 
 private:

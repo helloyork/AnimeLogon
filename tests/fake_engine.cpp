@@ -3,6 +3,10 @@
 // and without a window.
 //   frames      frames into back alone; woken, takes over, then leaves with 3 a moment later
 //   front       the same, each frame with a front layer
+//   preview     as front on the lock screen; in the credential phase, its back is transparent but for
+//               the rectangle (16, 8)-(48, 24) of (0x20, 0x30, 0x40, 0x80) premultiplied, with no
+//               front, and its room says "phase=<phase> mocks=<count> mock0=<x>,<y>,<w>,<h>
+//               point=<x>,<y>,<down>"
 //   silent      beats, never draws
 //   nodevice    leaves with 2 at once
 //   notakeover  draws, and never answers a wake
@@ -156,10 +160,27 @@ int wmain(int argc, wchar_t **argv) {
             if (behave != L"idle") return (int)ipc::kExitDismissed;
             InterlockedExchange(&st->state, ipc::kIdle);
         }
+        const bool credential = behave == L"preview" && cmd->phase == (uint32_t)ipc::Phase::Credential;
+        if (behave == L"preview") {
+            char room[64] = {};
+            const ipc::Rect &m = cmd->mock[0];
+            snprintf(room, sizeof(room), "phase=%u mocks=%u mock0=%d,%d,%d,%d point=%d,%d,%u", cmd->phase, cmd->mockCount, m.x, m.y, m.w, m.h,
+                     cmd->pointerX, cmd->pointerY, cmd->pointerDown);
+            memcpy(st->room, room, sizeof(room));
+        }
         if (!woken && behave != L"silent" && backMutex->AcquireSync(0, 0) == S_OK) {
             const float b[4] = {0x80 / 255.f, 0x40 / 255.f, (frame & 255) / 255.f, 1.f};  // red, green, blue, alpha
-            context->ClearRenderTargetView(backRtv.Get(), b);
-            const bool withFront = behave == L"front" && frontMutex->AcquireSync(0, 0) == S_OK;
+            ComPtr<ID3D11DeviceContext1> c1;
+            if (credential && SUCCEEDED(context.As(&c1))) {
+                const float none[4] = {};
+                const float c[4] = {0x40 / 255.f, 0x30 / 255.f, 0x20 / 255.f, 0x80 / 255.f};
+                const D3D11_RECT r = {16, 8, 48, 24};
+                context->ClearRenderTargetView(backRtv.Get(), none);
+                c1->ClearView(backRtv.Get(), c, &r, 1);
+            } else {
+                context->ClearRenderTargetView(backRtv.Get(), b);
+            }
+            const bool withFront = (behave == L"front" || (behave == L"preview" && !credential)) && frontMutex->AcquireSync(0, 0) == S_OK;
             if (withFront) {
                 const float f[4] = {0x60 / 255.f, 0, 0, 0x80 / 255.f};
                 context->ClearRenderTargetView(frontRtv.Get(), f);

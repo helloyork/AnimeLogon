@@ -447,6 +447,66 @@ std::vector<uint8_t> Png(const Picture &premultiplied) {
     return out;
 }
 
+RECT Visible(const uint8_t *premultiplied, UINT width, UINT height) {
+    RECT box{(LONG)width, (LONG)height, 0, 0};
+    for (UINT y = 0; y < height; ++y) {
+        const uint8_t *row = premultiplied + (size_t)y * width * 4;
+        UINT first = width, last = 0;
+        for (UINT x = 0; x < width; ++x)
+            if (row[x * 4 + 3]) {
+                if (first == width) first = x;
+                last = x;
+            }
+        if (first == width) continue;
+        box.left = std::min(box.left, (LONG)first);
+        box.right = std::max(box.right, (LONG)last + 1);
+        box.top = std::min(box.top, (LONG)y);
+        box.bottom = (LONG)y + 1;
+    }
+    return box.right > box.left ? box : RECT{};
+}
+
+std::vector<uint8_t> AlphaBmp(const uint8_t *premultiplied, UINT width, UINT height, const RECT &box) {
+    static const uint8_t kNothing[4] = {};
+    const bool empty = box.right <= box.left || box.bottom <= box.top || box.left < 0 || box.top < 0 ||
+                       box.right > (LONG)width || box.bottom > (LONG)height;
+    const UINT w = empty ? 1 : (UINT)(box.right - box.left), h = empty ? 1 : (UINT)(box.bottom - box.top);
+    const uint32_t pixels = w * h * 4;
+    BITMAPFILEHEADER file{};
+    BITMAPV5HEADER info{};
+    file.bfType = 0x4D42;  // "BM"
+    file.bfOffBits = sizeof(file) + sizeof(info);
+    file.bfSize = file.bfOffBits + pixels;
+    info.bV5Size = sizeof(info);
+    info.bV5Width = (LONG)w;
+    info.bV5Height = -(LONG)h;  // rows top to bottom
+    info.bV5Planes = 1;
+    info.bV5BitCount = 32;
+    info.bV5Compression = BI_BITFIELDS;
+    info.bV5SizeImage = pixels;
+    info.bV5RedMask = 0x00ff0000;
+    info.bV5GreenMask = 0x0000ff00;
+    info.bV5BlueMask = 0x000000ff;
+    info.bV5AlphaMask = 0xff000000;
+    info.bV5CSType = LCS_sRGB;
+    info.bV5Intent = LCS_GM_IMAGES;
+    std::vector<uint8_t> out(file.bfSize);
+    memcpy(out.data(), &file, sizeof(file));
+    memcpy(out.data() + sizeof(file), &info, sizeof(info));
+    uint8_t *to = out.data() + file.bfOffBits;
+    for (UINT y = 0; y < h; ++y) {
+        const uint8_t *from = empty ? kNothing : premultiplied + (((size_t)box.top + y) * width + box.left) * 4;
+        memcpy(to, from, (size_t)w * 4);
+        // Straight colours, as a browser takes a bitmap's.
+        for (UINT x = 0; x < w; ++x, to += 4) {
+            const unsigned a = to[3];
+            if (!a || a == 255) continue;
+            for (int c = 0; c < 3; ++c) to[c] = (uint8_t)std::min(255u, (to[c] * 255u + a / 2) / a);
+        }
+    }
+    return out;
+}
+
 RegionalFormat UserFormat() {
     auto info = [](LCTYPE type) {
         wchar_t buf[128] = L"";

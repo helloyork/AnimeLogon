@@ -254,27 +254,24 @@ TEST(PluginEnginePreparesTheNextRoom) {
     secure::RemoveTree(dir);
 }
 
-// The settings app's preview (pluginpreview.h): the frames read back as canonical bitmaps, the newest
-// again while no new one has come, values while it runs, and a program that leaves seen as failed.
+// The settings app's preview (pluginpreview.h): the frames read back, the newest again while no new
+// one has come, values while it runs, and a program that leaves seen as failed.
 TEST(PluginPreviewReadsFramesBack) {
     ComPtr<ID3D11Device> device = Warp();
     CHECK(device != nullptr);
     if (!device) return;
     plugin::Preview preview;
     std::wstring why;
-    std::vector<uint8_t> bmp;
-    CHECK(!preview.Frame(&bmp, &why) && preview.Failed(&why));  // not open
+    plugin::Layers f;
+    CHECK(!preview.Frame(&f, &why) && preview.Failed(&why));  // not open
     CHECK(preview.Start(device.Get(), FakeLaunch(L"frames"), &why));
     bool got = false;
-    for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10)) got = preview.Frame(&bmp, &why);
-    CHECK(got && bmp.size() == bitmap::kHeaderBytes + 64 * 32 * 4);
-    CHECK(bitmap::IsCanonical(bmp.data(), bmp.size(), bmp.size()));
+    for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10)) got = preview.Frame(&f, &why);
+    CHECK(got && f.width == 64 && f.height == 32 && f.back.size() == 64 * 32 * 4 && f.front.empty() && f.current);
     // A pixel as the fake engine draws it: BGRA (frame, 0x40, 0x80, 255).
-    if (bmp.size() > bitmap::kHeaderBytes + 4) {
-        CHECK(bmp[bitmap::kHeaderBytes + 1] == 0x40 && bmp[bitmap::kHeaderBytes + 2] == 0x80 && bmp[bitmap::kHeaderBytes + 3] == 255);
-    }
-    std::vector<uint8_t> again;
-    CHECK(preview.Frame(&again, &why) && again.size() == bmp.size());
+    if (f.back.size() >= 4) CHECK(f.back[1] == 0x40 && f.back[2] == 0x80 && f.back[3] == 255);
+    plugin::Layers again;
+    CHECK(preview.Frame(&again, &why) && again.back.size() == f.back.size());
     preview.SetValues("room-a=off\nvolume=20\n");
     preview.SetPhase(pluginipc::Phase::Credential);
     CHECK(!preview.Failed(&why) && preview.Frame(&again, &why));
@@ -283,5 +280,66 @@ TEST(PluginPreviewReadsFramesBack) {
     CHECK(gone.Start(device.Get(), FakeLaunch(L"nodevice"), &why));
     bool failed = false;
     for (const ULONGLONG end = GetTickCount64() + 10000; !failed && GetTickCount64() < end; Sleep(10)) failed = gone.Failed(&why);
-    CHECK(failed && why.find(L"no graphics device") != std::wstring::npos && !gone.Frame(&bmp, &why));
+    CHECK(failed && why.find(L"no graphics device") != std::wstring::npos && !gone.Frame(&f, &why));
+}
+
+// The preview's two pictures: on the lock screen the characters come again alone in the front; on
+// the sign-in screen the back is the characters over nothing and there is no front, from the frames
+// drawn once the program was told.
+TEST(PluginPreviewShowsTheSignInScreen) {
+    ComPtr<ID3D11Device> device = Warp();
+    CHECK(device != nullptr);
+    if (!device) return;
+    plugin::Preview preview;
+    std::wstring why;
+    plugin::Layers f;
+    CHECK(preview.Start(device.Get(), FakeLaunch(L"preview"), &why));
+    bool got = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10))
+        got = preview.Frame(&f, &why) && !f.front.empty();
+    CHECK(got && f.front.size() == f.back.size() && f.current);
+    // The front as the fake engine draws it: (0, 0, 0x60, 0x80), premultiplied, over an opaque back.
+    if (got) CHECK(f.front[0] == 0 && f.front[1] == 0 && f.front[2] == 0x60 && f.front[3] == 0x80 && f.back[3] == 255);
+    const pluginipc::Rect mock[] = {{4, 5, 6, 7}};
+    preview.SetPhase(pluginipc::Phase::Credential, mock, 1);
+    // The frame shown when the phase changes was drawn before it.
+    CHECK(preview.Frame(&f, &why) && !f.current);
+    bool signIn = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !signIn && GetTickCount64() < end; Sleep(10))
+        signIn = preview.Frame(&f, &why) && f.current;
+    CHECK(signIn && f.front.empty());
+    const size_t inside = ((size_t)8 * 64 + 16) * 4;
+    if (signIn && f.back.size() > inside + 3) {
+        CHECK(f.back[0] == 0 && f.back[3] == 0);  // nothing at (0, 0)
+        CHECK(f.back[inside] == 0x20 && f.back[inside + 1] == 0x30 && f.back[inside + 2] == 0x40 && f.back[inside + 3] == 0x80);
+    }
+    // Back on the lock screen, the front comes back.
+    preview.SetPhase(pluginipc::Phase::Lock);
+    bool lock = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !lock && GetTickCount64() < end; Sleep(10))
+        lock = preview.Frame(&f, &why) && f.current && !f.front.empty() && f.back[3] == 255;
+    CHECK(lock);
+}
+
+// What a preview tells its program -- the phase, the stand-in controls and the pointer -- reaches it
+// as pluginipc.h says.
+TEST(PluginEngineTakesThePhaseAndThePointer) {
+    ComPtr<ID3D11Device> device = Warp();
+    CHECK(device != nullptr);
+    if (!device) return;
+    plugin::Engine e;
+    std::wstring why;
+    plugin::Launch l = FakeLaunch(L"preview");
+    l.mode = pluginipc::Mode::Preview;
+    CHECK(e.Start(device.Get(), l, &why));
+    CHECK(Within(e, 10000, [&] { return e.room().rfind("phase=0 mocks=0", 0) == 0; }));
+    const pluginipc::Rect mock[] = {{4, 5, 6, 7}, {1, 1, 2, 2}};
+    e.SetPhase(pluginipc::Phase::Credential, mock, 2);
+    e.Point(10, 11, true);
+    std::string said;
+    CHECK(Within(e, 10000, [&] { return (said = e.room()) == "phase=1 mocks=2 mock0=4,5,6,7 point=10,11,1"; }));
+    if (said != "phase=1 mocks=2 mock0=4,5,6,7 point=10,11,1") printf("    the engine says: %s\n", said.c_str());
+    e.Point(-1, -1, false);
+    CHECK(Within(e, 10000, [&] { return e.room() == "phase=1 mocks=2 mock0=4,5,6,7 point=-1,-1,0"; }));
+    e.Stop();
 }

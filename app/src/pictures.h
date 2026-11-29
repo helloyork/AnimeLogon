@@ -96,6 +96,14 @@ std::vector<uint8_t> Bmp(const animelogon::Picture &picture);
 // if it cannot be encoded.
 std::vector<uint8_t> Png(const animelogon::Picture &premultiplied);
 
+// The smallest rectangle holding every pixel of `premultiplied` (`width` x `height` pixels of B G R A,
+// no padding) that is not wholly transparent; an empty one when there is none.
+RECT Visible(const uint8_t *premultiplied, UINT width, UINT height);
+// The `box` of such a picture as a BMP file that browsers show with its alpha, made at once rather
+// than encoded: 32-bit, top-down, a BITMAPV5HEADER with an alpha mask, the colours straight. An
+// empty `box` is one transparent pixel.
+std::vector<uint8_t> AlphaBmp(const uint8_t *premultiplied, UINT width, UINT height, const RECT &box);
+
 // The signed-in person's regional format, as the logon screen will read it from their profile.
 animelogon::RegionalFormat UserFormat();
 
