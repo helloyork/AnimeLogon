@@ -126,7 +126,14 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     }
     plugin::Manifest m;
     std::wstring why;
-    if (!plugin::CheckInstalled(c.dir, &m, &why)) {
+    // How long the check of the installed plugin takes, which the screen waits for: logged below.
+    LARGE_INTEGER frequency{}, before{}, after{};
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&before);
+    const bool whole = plugin::CheckInstalled(c.dir, &m, &why);
+    QueryPerformanceCounter(&after);
+    const double checkMs = frequency.QuadPart ? (after.QuadPart - before.QuadPart) * 1000.0 / frequency.QuadPart : 0.0;
+    if (!whole) {
         ALOG(L"plugin: %s cannot be started (%s) -- its still shows", c.id.c_str(), why.c_str());
         failed_ = true;
         Record(L"refused", why);
@@ -171,9 +178,9 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     const std::wstring room = plugin::ReadRoom(c.id, c.theme, &queued)
                                   ? Format(L"room %S queued, revision %ld", queued.name.c_str(), queued.revision)
                                   : std::wstring(L"no room prepared yet");
-    ALOG(L"plugin: %s %s started for theme %s (engine %lu, %dx%d at %u dpi, frame rate cap %s; %s)", c.id.c_str(),
-         c.version.c_str(), c.theme.c_str(), engine_.pid(), c.width, c.height, l.dpi,
-         l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str());
+    ALOG(L"plugin: %s %s started for theme %s (engine %lu, %dx%d at %u dpi, frame rate cap %s; %s; checked in %.1f ms)",
+         c.id.c_str(), c.version.c_str(), c.theme.c_str(), engine_.pid(), c.width, c.height, l.dpi,
+         l.fps > 0 ? Format(L"%g", l.fps).c_str() : L"the display's", room.c_str(), checkMs);
 }
 
 void Plugins::Count() {
