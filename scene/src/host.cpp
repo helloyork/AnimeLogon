@@ -1,5 +1,6 @@
 #include "animelogon/scenehost.h"
 #include "protocol.h"
+#include <aclapi.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <sddl.h>
@@ -20,6 +21,46 @@
 using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
 namespace {
+// Whether `acl` has an entry allowing `sid` anything.
+bool Allows(PACL acl, PSID sid) {
+    for (DWORD i = 0; acl && i < acl->AceCount; ++i) {
+        void *ace = nullptr;
+        if (GetAce(acl, i, &ace) && static_cast<ACE_HEADER *>(ace)->AceType == ACCESS_ALLOWED_ACE_TYPE &&
+            EqualSid(&static_cast<ACCESS_ALLOWED_ACE *>(ace)->SidStart, sid))
+            return true;
+    }
+    return false;
+}
+// Gives what the processes of `token` create to its own account: an elevated administrator's
+// token gives those objects, the renderer's own process and thread among them, to the
+// Administrators group alone, which the renderer holds only to be denied, so it could not open
+// itself and Windows ended it with 0xC0000142 while it loaded. Such a token's account becomes the
+// owner and gains full access beside the rest of its default access list. A token whose default
+// access list already allows its account, as a standard user's and the system's do, is unchanged.
+bool OwnedByItsAccount(HANDLE token) {
+    DWORD n = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+    std::vector<BYTE> user(n);
+    if (!n || !GetTokenInformation(token, TokenUser, user.data(), n, &n)) return false;
+    PSID sid = reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid;
+    n = 0;
+    GetTokenInformation(token, TokenDefaultDacl, nullptr, 0, &n);
+    std::vector<BYTE> current(n);
+    if (!n || !GetTokenInformation(token, TokenDefaultDacl, current.data(), n, &n)) return false;
+    if (Allows(reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, sid)) return true;
+    TOKEN_OWNER owner{sid};
+    if (!SetTokenInformation(token, TokenOwner, &owner, sizeof(owner))) return false;
+    EXPLICIT_ACCESSW grant{};
+    grant.grfAccessPermissions = GENERIC_ALL; grant.grfAccessMode = GRANT_ACCESS; grant.grfInheritance = NO_INHERITANCE;
+    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID; grant.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+    PACL dacl = nullptr;
+    if (SetEntriesInAclW(1, &grant, reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, &dacl) != ERROR_SUCCESS) return false;
+    TOKEN_DEFAULT_DACL given{dacl};
+    const bool ok = SetTokenInformation(token, TokenDefaultDacl, &given, sizeof(given)) != FALSE;
+    LocalFree(dacl);
+    return ok;
+}
 std::atomic<unsigned> serial{0};
 std::mutex stationMutex;
 std::wstring Access() {
@@ -120,6 +161,7 @@ struct Host::State {
             ok = SetTokenInformation(token, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(low)) != FALSE;
         }
         if (low) LocalFree(low);
+        if (ok) ok = OwnedByItsAccount(token);
         record(ok, L"creating a restricted low-integrity token");
         const std::wstring unique = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++serial);
         profile = L"AnimeLogon.Scene." + unique;
