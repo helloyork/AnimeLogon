@@ -151,9 +151,13 @@ bool Scenes::Tick(const scene::Inputs &inputs, bool draw, float refresh, int fps
             e.everReady = true;
             if (live_ && !e.fade) { e.fade = now; changed = true; }
         }
+        // A running scene that shows no new frame for two seconds has stalled. Until it is ready its
+        // process is still starting, reading its textures and timing its trial, which a slow PC can
+        // take longer over while the static image covers the screen; that gets ten seconds.
         std::wstring why;
-        if (live_ && e.active && (e.host->Failed(&why) || (moving && now-e.last > 2000))) {
-            if (why.empty()) why = L"no new frame for two seconds";
+        const bool ready = e.host->Ready();
+        if (live_ && e.active && (e.host->Failed(&why) || (moving && now-e.last > (ready ? 2000u : 10000u)))) {
+            if (why.empty()) why = ready ? L"no new frame for two seconds" : L"not ready within ten seconds";
             Fail(e.id,why); changed = true;
         }
         if (!moving) e.last = now;
