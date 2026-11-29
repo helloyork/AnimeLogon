@@ -44,7 +44,8 @@ export interface State {
   screen: number;                   // spanning with components on every screen: which copy was clicked
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number } | null;
-  noVideo: boolean;                 // a video would not play here: stills from now on
+  diagnosing: boolean;              // the diagnostics are being written (settings page)
+  noVideo: boolean;                // a video would not play here: stills from now on
   tick: number;                     // the minute, so pictures with a clock are fetched again
   dialogs: Dialog[];
   lock: { theme: string; ratio?: number } | null;
@@ -70,6 +71,7 @@ let state: State = {
   screen: 0,
   hover: null,
   busy: null,
+  diagnosing: false,
   noVideo: false,
   tick: 0,
   dialogs: [],
@@ -92,12 +94,14 @@ const subscribe = (f: () => void) => {
 export const useStore = () => useSyncExternalStore(subscribe, getState);
 
 /* --- toasts: shown by the Toaster in App --- */
-const toastListeners = new Set<(text: string) => void>();
-export const onToast = (f: (text: string) => void) => {
+// A toast's button: its label, and the message it sends the native side.
+export interface ToastAction { label: string; op: string }
+const toastListeners = new Set<(text: string, action?: ToastAction) => void>();
+export const onToast = (f: (text: string, action?: ToastAction) => void) => {
   toastListeners.add(f);
   return () => { toastListeners.delete(f); };
 };
-export const toast = (text: string) => toastListeners.forEach(f => f(text));
+export const toast = (text: string, action?: ToastAction) => toastListeners.forEach(f => f(text, action));
 
 /* --- dialogs --- */
 let dialogSeq = 0;
@@ -467,7 +471,8 @@ function receive(m: FromNative) {
     }
     case 'preview': onPreview(m); break;
     case 'snapshot': void onSnapshot(m); break;
-    case 'toast': toast(m.text); break;
+    case 'toast': toast(m.text, m.action); break;
+    case 'diagnostics': setState({ diagnosing: m.busy }); break;
     case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;
     case 'added': setState({ sel: { inst: m.instance, part: null } }); break;

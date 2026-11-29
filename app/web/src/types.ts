@@ -346,7 +346,8 @@ export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
   | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[] }
-  | { type: 'toast'; text: string }
+  | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
+  | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }

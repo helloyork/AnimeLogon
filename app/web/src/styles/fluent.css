@@ -114,6 +114,9 @@
   box-shadow: var(--shadow-pop);
 }
 .toast .fui-ToastTitle { font-size: 13px; line-height: 20px; font-weight: 400; color: var(--text-1); }
+/* A path in a toast breaks anywhere rather than at its hyphens only. */
+.toast .fui-ToastTitle { overflow-wrap: anywhere; }
+.toast .fui-ToastFooter { padding-top: var(--s1); font-size: 13px; line-height: 20px; }
 
 /* --- the colour picker's layer --- */
 .pop.fui-PopoverSurface {

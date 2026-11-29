@@ -361,6 +361,10 @@ export function SettingsPage() {
           <Row title="AnimeLogon" description={t('settings.about.version', { version: s.env.version })}>
             {() => <Button size="sm" onClick={() => openLink('releases')}>{t('settings.about.updates')}</Button>}
           </Row>
+          {/* A .zip to attach to a problem report, saved where the person chooses. */}
+          <Row title={t('settings.diagnostics')} description={t('settings.diagnostics.detail')}>
+            {() => <Button size="sm" disabled={s.diagnosing} onClick={() => send('exportDiagnostics')}>{t('settings.diagnostics.export')}</Button>}
+          </Row>
           {/* Where the project is, where to say what is wrong, and the licences. */}
           <nav className="row links" aria-label={t('settings.about.links')}>
             <button type="button" className="link" onClick={() => openLink('home')}>{t('settings.about.home')}</button>
