@@ -11,7 +11,7 @@ import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, O
 
 export type Tab = 'mine' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
-export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound';
+export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound' | 'plugins';
 
 export interface Selection {
   inst: string | null;  // an instance id, or 'wallpaper' for a scene's layers
@@ -165,7 +165,7 @@ export function usedOn(id: string): string[] {
   return ms.length && ms.length === state.env.monitors.length ? [t('monitor.all')] : ms.map(displayName);
 }
 const KINDS: Record<string, Parameters<typeof t>[0]> = {
-  scene: 'kind.scene', video: 'kind.video', image: 'kind.image', builtin: 'kind.builtin', none: 'kind.none', missing: 'kind.missing',
+  scene: 'kind.scene', video: 'kind.video', image: 'kind.image', plugin: 'kind.plugin', builtin: 'kind.builtin', none: 'kind.none', missing: 'kind.missing',
 };
 export const kindName = (k: string) => (KINDS[k] ? t(KINDS[k]) : '');
 export function ratioLabel(w: number, h: number) {
@@ -484,14 +484,15 @@ function receive(m: FromNative) {
 // switch that turns AnimeLogon on and off, which needs an administrator, pointed out on the
 // settings page; or the lock-screen preview of what the main display shows. Or a theme package was
 // opened (a double click on an .altheme file), which is imported as from the library: the library.
+// Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
-function show(what: 'switch' | 'lock' | 'library') {
+function show(what: 'switch' | 'lock' | 'library' | 'plugins') {
   if (state.setup) return;
   if (what === 'library') {
     // A theme left open under the settings is closed too, or the library's tab would show its page.
     if (state.view === 'theme') leaveTheme();
     setState({ tab: 'mine', lock: null, hover: null });
-  } else if (what === 'switch') {
+  } else if (what === 'switch' || what === 'plugins') {
     setState({ tab: 'settings', lock: null, hover: null, reveal: { what } });
   } else if (what === 'lock' && state.lib) {
     const theme = state.lib.settings.monitorMode === 'per-monitor' ? screenTheme(mainMonitor().key) : state.lib.current;

@@ -338,6 +338,17 @@ export function SettingsPage() {
           )}
         </Group>
 
+        {/* Plugins are installed here, or by opening an .alplugin file; each then shows in the
+            library as a theme of its own. */}
+        <Group title={t('settings.plugins')}>
+          {s.lib!.plugins.map(p => (
+            <Row key={p.id} title={p.name} description={t('settings.plugins.version', { version: p.version, size: size(p.bytes) })} />
+          ))}
+          <Row title={t('settings.plugins.install')} description={t('settings.plugins.install.detail')} anchor="plugins">
+            {() => <Button size="sm" shield disabled={!!s.busy} onClick={() => send('installPlugin')}>{t('settings.plugins.install.button')}</Button>}
+          </Row>
+        </Group>
+
         <Group title={t('settings.system')}>
           {s.env.library.dir && <Row title={t('settings.library')} description={s.env.library.dir} />}
           <Row title={t('settings.logs')} description={t('settings.logs.detail')}>{() => <Button size="sm" onClick={() => send('logs')}>{t('settings.logs.open')}</Button>}</Row>

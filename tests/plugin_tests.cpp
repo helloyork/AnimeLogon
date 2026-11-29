@@ -503,15 +503,19 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     FakePlugin clash = p;
     clash.files["still.bmp"] = "mine";
     CHECK(store::CommitPlugin(t, Stage(scratch, Signed(clash, key)), &r, &trust) == commit::kFailed);
-    // So is one whose still is no picture; what is installed stays.
+    // So is one whose still is no picture; what is installed stays. (A newer version, since the
+    // same one is skipped before anything is read.)
     FakePlugin blank = p;
+    blank.version = "1.0.1";
     blank.files["still.png"] = "not a picture";
     CHECK(store::CommitPlugin(t, Stage(scratch, Signed(blank, key)), &r, &trust) == commit::kFailed);
     CHECK(Exists(dir + L"\\still.bmp") && !Exists(dir + L".new"));
 
-    // The same version again repairs it in place.
+    // The same version again is skipped: nothing is written, not even a file that went missing.
+    secure::RemoveTree(dir + L"\\assets");
     CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
-    CHECK(r.previousVersion == L"1.0.0");
+    CHECK(r.skipped && r.version == L"1.0.0" && r.previousVersion == L"1.0.0");
+    CHECK(!Exists(dir + L"\\assets\\room.bin") && !Exists(dir + L".new"));
 
     // A newer version replaces it whole: a file it no longer has is gone, nothing is left beside it.
     FakePlugin newer = p;

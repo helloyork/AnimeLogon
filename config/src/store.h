@@ -38,8 +38,8 @@
 //   --commit-plugin     plugin.alplugin, a signed plugin (plugin.h), checked in full here: the
 //                       signature against the keys built into this program, and every file against
 //                       the manifest. It is installed as the wallpaper of the plugin's own id; a newer
-//                       or the same version replaces an installed one whole, in place, and an older
-//                       one is refused.
+//                       version replaces an installed one whole, in place, the same version is
+//                       left as it is, and an older one is refused.
 //
 // Everything is written through a Target, so tests can run the same code against a plain
 // directory without elevation.
@@ -116,10 +116,12 @@ int RemoveFile(const Target &t, const std::wstring &id);
 struct PluginResult {
     std::wstring id;                // the plugin's, which is its wallpaper's
     std::wstring version;
-    std::wstring previousVersion;   // the version it replaced; empty for a new install
+    std::wstring previousVersion;   // the version it replaced, or found; empty for a new install
+    bool skipped = false;           // the same version was installed already: nothing was written
 };
 // Installs a staged signed plugin: a new install, or in place of an installed one with the same id
-// and an older or the same version, after ending its program if it is running. The new files are
+// and an older version, after ending its program if it is running. The same version installed
+// already is left alone, and kOk returned with `skipped` set. The new files are
 // written beside the old, which they replace only once complete. `trust` is plugin::Release() unless
 // a test gives its own keys.
 int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result = nullptr,

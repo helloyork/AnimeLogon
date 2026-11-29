@@ -95,11 +95,19 @@ private:
         // write time (for workshop.ini), and the theme it replaces when it is that theme's update.
         std::wstring item, replaces;
         long long updated = 0, fileTime = 0;
+        // A signed plugin (.alplugin) to install rather than a theme to import.
+        bool plugin = false;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
     // for the open theme.
     void Import(bool wallpaper, importable::Kind kind = importable::Kind::Any);
+    // A plugin the person picks on the settings page, installed as a double click on it installs it.
+    void PickPlugin();
+    // Installs the staged plugins `which` of importJobs_ (FinishImport) on one prompt: each plugin
+    // once, a newer version in place of the installed one, the same version skipped and an older
+    // one refused, both without a prompt. A plugin no theme uses yet comes with a theme of its own.
+    void InstallPlugins(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
     // One import or export at a time: while one runs, another is refused and the page told why.
     // True when refused. The page also disables its import and export commands while the busy bar
     // is up.

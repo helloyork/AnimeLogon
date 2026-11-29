@@ -18,6 +18,7 @@
 #include "animelogon/log.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
@@ -259,6 +260,29 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
     if (!r.ok) return r;
     if (progress) progress(1.0);
     r.name = name;
+    return r;
+}
+
+Result Plugin(const std::wstring &source, const std::wstring &dir) {
+    animelogon::plugin::Checked c;
+    std::wstring why;
+    if (!animelogon::plugin::CheckArchive(source, &c, &why)) {
+        ALOG(L"import: %s is not a plugin this program installs: %s", source.c_str(), why.c_str());
+        return Error(animelogon::i18n::Tr("plugin.error.invalid"));
+    }
+    // The archive as it is: the elevated helper reads nothing else, and checks it all again.
+    const std::wstring staged = dir + L"\\plugin.alplugin";
+    c.reader.reset();
+    if (!CopyFileW(source.c_str(), staged.c_str(), TRUE)) {
+        ALOG(L"import: %s could not be copied to %s (%lu)", source.c_str(), staged.c_str(), GetLastError());
+        return Error(animelogon::i18n::Tr("msg.import_failed"));
+    }
+    Result r;
+    r.ok = true;
+    r.name = c.manifest.Name(animelogon::i18n::Tag(animelogon::i18n::Current()));
+    if (r.name.empty()) r.name = c.manifest.id;
+    r.plugin = c.manifest.id;
+    r.version = c.manifest.version;
     return r;
 }
 

@@ -96,7 +96,7 @@ export interface Rotation {
   change: { at: number; list: number; theme: string };  // the next change of list (0 when none), and the theme it brings when known
 }
 
-export type WallpaperKind = 'scene' | 'video' | 'image' | 'builtin' | 'none' | 'missing';
+export type WallpaperKind = 'scene' | 'video' | 'image' | 'plugin' | 'builtin' | 'none' | 'missing';
 
 export interface ThemeEntry {
   id: string;
@@ -137,6 +137,9 @@ export interface Library {
   // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
   // `name` is the file it was imported as, `bytes` its size, `users` the themes that show it.
   fontFiles: { id: string; family: string; name: string; format: string; bytes: number; users: string[] }[];
+  // The installed plugins, each the wallpaper of its own id (common/include/animelogon/plugin.h):
+  // its name in the page's language, its version and the bytes it takes.
+  plugins: { id: string; name: string; version: string; bytes: number }[];
   settings: Settings;
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];

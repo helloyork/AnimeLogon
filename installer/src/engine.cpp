@@ -720,13 +720,19 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
         e = i18n::SetMachineChoice(options.language);
         if (e != ERROR_SUCCESS) ALOG(L"install: language not recorded (%lu)", e);
     }
-    // Theme packages open in the settings app, which imports them (assoc.h). Without it they are
-    // still imported from the library, so a failure is logged and the install goes on.
+    // Theme packages and plugins open in the settings app, which imports or installs them
+    // (assoc.h). Without it they are still imported from the library and installed from the
+    // settings page, so a failure is logged and the install goes on.
     {
         const std::unique_ptr<assoc::Classes> classes = assoc::MachineClasses();
-        e = assoc::Register(*classes, targetDir, Tr("install.file_type"));
-        if (e != ERROR_SUCCESS) ALOG(L"install: .altheme files not registered (%lu)", e);
-        else if (!assoc::IsDefault(*classes)) ALOG(L"install: another program opens .altheme files; AnimeLogon is offered under Open with");
+        const std::pair<assoc::Type, const char *> types[] = {{assoc::kTheme, "install.file_type"},
+                                                              {assoc::kPlugin, "install.file_type.plugin"}};
+        for (const auto &[type, name] : types) {
+            e = assoc::Register(*classes, targetDir, Tr(name), type);
+            if (e != ERROR_SUCCESS) ALOG(L"install: %s files not registered (%lu)", type.extension, e);
+            else if (!assoc::IsDefault(*classes, type))
+                ALOG(L"install: another program opens %s files; AnimeLogon is offered under Open with", type.extension);
+        }
         assoc::Notify();
     }
 
@@ -855,6 +861,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     if (e != ERROR_SUCCESS) problem("uninstall.problem.run", e);
     e = assoc::Unregister(*assoc::MachineClasses());
     if (e != ERROR_SUCCESS) problem("uninstall.problem.file_type", e);
+    e = assoc::Unregister(*assoc::MachineClasses(), assoc::kPlugin);
+    if (e != ERROR_SUCCESS) problem("uninstall.problem.file_type.plugin", e);
     assoc::Notify();
 
     // Only the service can write these back, so before it goes.
