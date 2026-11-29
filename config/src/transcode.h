@@ -72,6 +72,8 @@ Result Run(const Source &source, const std::wstring &outputDir, const std::wstri
 // process of its own lets the conversion give way to whatever the person is doing meanwhile. The
 // child is `program` started with kChildSwitch (this program when `program` is empty), shares this
 // process's log and language, and ends with it. Its result is Run's, read back from what it wrote.
+// A child that crashes -- a graphics card's driver can, inside its encoder -- is followed by a second
+// child that converts on the processor only, with `progress` starting again from 0.
 constexpr const wchar_t *kChildSwitch = L"--transcode";
 Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                 const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
