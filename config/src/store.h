@@ -74,6 +74,8 @@ public:
     // Creates `dir` if it is missing (and, on disk, makes it administrators-only).
     virtual DWORD MakeDirectory(const std::wstring &dir) const = 0;
     virtual DWORD WriteBytes(const std::wstring &file, const void *bytes, size_t size) const = 0;
+    // The same for a program users may run as well as read (on disk, secure::kProgramFileSddl).
+    virtual DWORD WriteProgram(const std::wstring &file, const void *bytes, size_t size) const { return WriteBytes(file, bytes, size); }
     // Copies the rest of `source`, from its current position, into a new `file`.
     virtual DWORD CopyInto(HANDLE source, const std::wstring &file) const = 0;
     virtual DWORD RemoveTree(const std::wstring &dir) const = 0;

@@ -60,7 +60,10 @@ export interface Settings {
   render: { quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string; videoMemory: number; particles: number };
   rotation: Rotation;
   clock: { hours: 'auto' | '12' | '24'; ampm: boolean; date: 'weekday' | 'long' | 'none'; language: string };
-  audio: { enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean; greeting: boolean; greetingVolume: number };
+  audio: {
+    enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean; greeting: boolean; greetingVolume: number;
+    components: boolean; componentsVolume: number;
+  };
 }
 
 // When a list of the rotation moves on: as its period begins, every `minutes`, or after each lock.
@@ -106,6 +109,9 @@ export interface ThemeEntry {
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
   wallpaperRef: string;
+  // Bound to the plugin it was made for (app/src/library.h PluginOf): not copied or exported, its
+  // wallpaper not changed, and deleting it uninstalls the plugin.
+  plugin: boolean;
   fit: Fit;
   brightness: number;       // how bright the wallpaper is drawn, 0.1 to 1
   blur: number;             // how much it is blurred, a percentage of the display's height, 0 to 5
@@ -158,8 +164,9 @@ export interface Option {
 // A setting of a component (or of a scene wallpaper), changed for the whole of it.
 export interface Setting {
   id: string;
-  // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text';
+  // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id;
+  // sound (a plugin's): a library sound file's id, or empty for the plugin's own
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound';
   label: string;
   detail: string;
   value: string;
@@ -178,6 +185,11 @@ export interface Setting {
   options: Option[];
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
+  // A plugin's file setting: only the library's files (a font: its font files, not the installed
+  // families); empty is the plugin's own file. A sound's chosen file by name, or missing.
+  files?: boolean;
+  fileName?: string;
+  missing?: boolean;
 }
 
 // One value of one part: p1.anchor, p1.l1.t1.size…
@@ -226,6 +238,7 @@ export interface SceneControls {
   panels: number;
   settings: Setting[];
   parts: Part[];
+  plugin?: boolean;  // the settings of a plugin wallpaper, which are shown as a scene's
 }
 
 export interface OpenTheme {
@@ -242,6 +255,7 @@ export interface OpenTheme {
   fitModified: boolean;
   ownWallpaper: string;
   ownFit: Fit;
+  plugin: boolean;  // a plugin's own theme (ThemeEntry.plugin)
   brightness: number;
   brightnessModified: boolean;
   ownBrightness: number;
@@ -335,7 +349,8 @@ export type FromNative =
   | ({ type: 'environment' } & Environment)
   | { type: 'state'; clock: string; library: Library; open: OpenTheme | null }
   | { type: 'preview'; rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[] }
-  | { type: 'toast'; text: string }
+  | { type: 'toast'; text: string; action?: { label: string; op: string } }  // with a button that sends `op`
+  | { type: 'diagnostics'; busy: boolean }  // the diagnostics being written, or done
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }

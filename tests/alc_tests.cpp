@@ -265,6 +265,41 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<panel><line><shadow/></line></panel>", L"<line> cannot hold <shadow>"));
 }
 
+TEST(alc_keys_name_a_key_and_an_action) {
+    alc::Component c;
+    std::wstring error;
+    CHECK(Read(L"<meta format=\"2\" name=\"Keys\" pages=\"2\"/>\n<keys take=\"space\" action=\"component.page.next\"/>\n"
+               L"<keys take=\"f5\" action=\"media.toggle\"/>\n<keys take=\"q\" action=\"system.volume.step:+5\"/>\n<panel/>",
+               &c, &error));
+    if (!error.empty()) std::printf("  %ls\n", error.c_str());
+    CHECK(c.keys.size() == 3);
+    if (c.keys.size() == 3) {
+        CHECK(c.keys[0].key == L"space" && c.keys[0].code == 0x20 && c.keys[0].action == L"component.page.next");
+        CHECK(c.keys[1].code == 0x74 && c.keys[2].code == 'Q');
+    }
+    CHECK(alc::KeyCode(L"a") == 'A' && alc::KeyCode(L"z") == 'Z' && alc::KeyCode(L"0") == '0' && alc::KeyCode(L"9") == '9');
+    CHECK(alc::KeyCode(L"enter") == 0x0D && alc::KeyCode(L"pagedown") == 0x22 && alc::KeyCode(L"down") == 0x28);
+    CHECK(alc::KeyCode(L"f1") == 0x70 && alc::KeyCode(L"f10") == 0x79 && alc::KeyCode(L"f12") == 0x7B && alc::KeyCode(L"f24") == 0x87);
+    // F11 always wakes the screen; nor are there keys beyond these names.
+    for (const wchar_t *no : {L"f11", L"f25", L"f0", L"f05", L"f1x", L"A", L"Space", L"esc", L"shift", L"volumeup", L"", L"aa"})
+        CHECK(alc::KeyCode(no) == 0);
+
+    CHECK(Fails(kMeta + L"<keys take=\"esc\" action=\"wake\"/>", L"always wake the lock screen"));
+    CHECK(Fails(kMeta + L"<keys take=\"escape\" action=\"wake\"/>", L"always wake the lock screen"));
+    CHECK(Fails(kMeta + L"<keys take=\"f11\" action=\"wake\"/>", L"always wake the lock screen"));
+    CHECK(Fails(kMeta + L"<keys take=\"fn\" action=\"wake\"/>", L"always wake the lock screen"));
+    CHECK(Fails(kMeta + L"<keys take=\"shift\" action=\"wake\"/>", L"<keys take> names a key"));
+    CHECK(Fails(kMeta + L"<keys take=\"Space\" action=\"wake\"/>", L"not Space"));
+    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"component.page.set:2\"/>", L"an action a <button> may name"));
+    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"service.go()\"/>", L"an action a <button> may name"));
+    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"wake\"/><keys take=\"space\" action=\"media.next\"/>", L"taken twice"));
+    CHECK(Fails(kMeta + L"<keys take=\"space\"/>", L"needs take and action"));
+    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"wake\" when=\"x\"/>", L"when"));
+    std::wstring many = kMeta;
+    for (wchar_t k = L'a'; k <= L'i'; ++k) many += L"<keys take=\"" + std::wstring(1, k) + L"\" action=\"wake\"/>";
+    CHECK(Fails(many, L"at most 8 keys"));
+}
+
 TEST(alc_reads_format_1_elements) {
     alc::Component c;
     CHECK(Read(kMeta + L"<panel anchor=\"bottom-left\" enter=\"rise\"><shadow blur=\"0.2\"/><backdrop opacity=\"0.3\" shape=\"plate\"/>"

@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -75,6 +76,11 @@ public:
     // FILETIME ticks, for playback positions; 0 reads the clock.
     bool Tick();
     bool Tick(const SYSTEMTIME &now, uint64_t utc = 0);
+    // The format 2 component's <sound>s that came into it since this was last asked (skin::Sound),
+    // in the order they came; none the first time it was evaluated, and none of format 1's.
+    std::vector<skin::Sound> TakeSounds();
+    // Where the sound asset `asset` is kept to play (alc::Images::SoundPath); empty for none.
+    std::wstring SoundPath(const std::wstring &asset) const;
 
     // Draws onto `target` as the skin appears on a display of that size. `slot` keeps one
     // cache per display.
@@ -335,6 +341,9 @@ private:
     // it has been.
     bool evaluated_ = false;
     SYSTEMTIME evaluatedAt_{};
+    // The <sound>s in the last evaluation, by key, and those that came in since TakeSounds.
+    std::set<std::wstring> soundKeys_;
+    std::vector<skin::Sound> cameIn_;
     unsigned dataEvaluated_ = 0, sessionEvaluated_ = 0;
     ClockStyle style_;
     RegionalFormat format_;  // in the style's language

@@ -55,6 +55,9 @@ public:
     DWORD WriteBytes(const std::wstring &file, const void *bytes, size_t size) const override {
         return secure::WriteBytes(file, bytes, size);
     }
+    DWORD WriteProgram(const std::wstring &file, const void *bytes, size_t size) const override {
+        return secure::WriteBytes(file, bytes, size, secure::kProgramFileSddl);
+    }
     DWORD CopyInto(HANDLE source, const std::wstring &file) const override { return secure::CopyInto(source, file); }
     DWORD RemoveTree(const std::wstring &dir) const override { return secure::RemoveTree(dir); }
 };
@@ -344,8 +347,8 @@ struct StagedFormat2 {
 constexpr size_t kMaxFormat2Files = 1024;
 constexpr uint64_t kMaxFormat2Bytes = 512ull * 1024 * 1024;
 
-// Whether `rel` (under assets\, images\ or lib\, '\\' between names) may be there, and how many
-// bytes it may have.
+// Whether `rel` (under assets\, images\, sounds\ or lib\, '\\' between names) may be there, and how
+// many bytes it may have.
 bool Format2File(const std::wstring &rel, size_t *limit) {
     std::wstring slashed = rel;
     std::replace(slashed.begin(), slashed.end(), L'\\', L'/');
@@ -360,6 +363,9 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
         if (package::Classify(narrow, &kind) && kind == package::Kind::Part) return *limit = package::kMaxLuaBytes, true;
         return false;
     }
+    // sounds\<a sound's path after assets\>.wav, decoded whole, at most alc::kMaxSoundSeconds long
+    if (alc::IsSoundFile(slashed))
+        return *limit = kWavHeaderBytes + (size_t)(48000 * 4 * alc::kMaxSoundSeconds), true;
     // images\<a path after assets\>.bmp, an animated image's further frames .<n>.bmp, and how long
     // each of its frames shows, .frames
     switch (alc::ImagePartOf(slashed)) {
@@ -372,7 +378,7 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
 
 bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring *why) {
     std::vector<std::wstring> dirs;
-    for (const wchar_t *d : {L"assets", L"images", L"lib"})
+    for (const wchar_t *d : {L"assets", L"images", L"sounds", L"lib"})
         if (Exists(dir + L"\\" + d)) dirs.push_back(d);
     if (!HoldsExactly(dir, {L"component.alc"}, dirs, why)) return false;
     {
@@ -419,6 +425,8 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
                            !(bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &ht) && w <= alc::kMaxImageSide &&
                              ht <= alc::kMaxImageSide))
                     ok = Fail(why, child + L" is not a canonical bitmap of a component's image");
+                else if (child.compare(0, 7, L"sounds\\") == 0 && !IsCanonicalWav(bytes.data(), bytes.size(), bytes.size()))
+                    ok = Fail(why, child + L" is not a 48 kHz 16-bit stereo WAV of a component's sound");
                 else out->files.emplace_back(child, std::move(bytes));
             }
         } while (ok && FindNextFileW(find, &fd));
@@ -429,11 +437,11 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
 }
 
 // A staged format 2 component's key (Format2Key): component.alc with its assets and modules; the
-// bitmaps decoded from the assets follow from them and are left out.
+// bitmaps and sounds decoded from the assets follow from them and are left out.
 std::string KeyOf(const StagedFormat2 &c) {
     std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
     for (const auto &[rel, bytes] : c.files) {
-        if (rel.compare(0, 7, L"images\\") == 0) continue;
+        if (rel.compare(0, 7, L"images\\") == 0 || rel.compare(0, 7, L"sounds\\") == 0) continue;
         std::wstring name = rel;
         std::replace(name.begin(), name.end(), L'\\', L'/');
         files.emplace_back(name, bytes);
@@ -843,8 +851,9 @@ DWORD Target::Move(const std::wstring &from, const std::wstring &to) const {
     return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) ? ERROR_SUCCESS : GetLastError();
 }
 
-// A component's value names a library file by its id: a font file, for a font (files.h). Any value
-// shaped like an id counts, so that a file is never taken away from under a setting.
+// A component's value names a library file by its id: a font file, for a font (files.h); so does a
+// plugin's file setting, a sound or a font (plugin.h). Any value shaped like an id counts, so that
+// a file is never taken away from under a setting.
 void FilesNamedBy(const skin::Values &values, std::set<std::wstring> *named) {
     for (const auto &[key, value] : values)
         if (files::IsFileId(value)) named->insert(value);
@@ -854,6 +863,7 @@ std::set<std::wstring> FilesNamedBy(const Settings &settings) {
     std::set<std::wstring> named;
     for (const auto &[theme, o] : settings.themeOverrides) {
         for (const auto &[instance, i] : o.instances) FilesNamedBy(i.values, &named);
+        FilesNamedBy(o.wallpaperValues, &named);
         if (o.greetingSounds)
             for (const std::wstring &ref : *o.greetingSounds)
                 if (files::IsFileId(ref)) named.insert(ref);
@@ -1084,7 +1094,11 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
         if (e == ERROR_SUCCESS && (!f || !c.reader->Read(entry, package::kMaxPluginFileBytes, &bytes, &why) ||
                                    Sha256Of(bytes.data(), bytes.size()) != f->sha256))
             e = ERROR_INVALID_DATA;
-        if (e == ERROR_SUCCESS) e = t.WriteBytes(path, bytes.data(), bytes.size());
+        // What is under engine/ the signed-in user may run too, for the settings app's preview
+        // (pluginpreview.h); everything else only read.
+        const bool program = entry.name.rfind("engine/", 0) == 0;
+        if (e == ERROR_SUCCESS)
+            e = program ? t.WriteProgram(path, bytes.data(), bytes.size()) : t.WriteBytes(path, bytes.data(), bytes.size());
         if (e != ERROR_SUCCESS) break;
         if (entry.name == m.still) still = bytes;
     }

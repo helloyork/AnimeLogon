@@ -65,8 +65,8 @@ std::vector<int16_t> Filled(const looping::Sound &s, const Counting &file, uint6
 
 TEST(ThemesSayHowTheirVideoLoops) {
     theme::Theme t;
-    // Nothing said: a cut, and nothing written back, so the theme stays format 1.
-    CHECK(Parses(ThemeText("1", kWallpaper + "/>"), &t) && t.crossfade == 0.0f);
+    // Nothing said: a crossfade of a second, and nothing written back, so the theme stays format 1.
+    CHECK(Parses(ThemeText("1", kWallpaper + "/>"), &t) && t.crossfade == kCrossfadeDefault && kCrossfadeDefault == 1.0f);
     CHECK(theme::Normalize(t).find("crossfade") == npos && theme::Normalize(t).find("format=\"1\"") != npos);
     // Only in format 2: an AnimeLogon from before it calls the theme one for a newer AnimeLogon.
     CHECK(!Parses(ThemeText("1", kWallpaper + " crossfade=\"1\"/>")));
@@ -75,7 +75,9 @@ TEST(ThemesSayHowTheirVideoLoops) {
     CHECK(text.find("format=\"2\"") != npos && text.find("crossfade=\"1.5\"") != npos);
     theme::Theme again;
     CHECK(Parses(text, &again) && again.crossfade == 1.5f && again.blur == 1.0f);
+    // A cut is said, and written back with format 2.
     CHECK(Parses(ThemeText("2", kWallpaper + " crossfade=\"0\"/>"), &t) && t.crossfade == 0.0f);
+    CHECK(theme::Normalize(t).find("crossfade=\"0\"") != npos && theme::Normalize(t).find("format=\"2\"") != npos);
     CHECK(Parses(ThemeText("2", kWallpaper + " crossfade=\"5\"/>"), &t) && t.crossfade == kCrossfadeMax);
     for (const char *bad : {"-1", "5.1", "soft", "", "1 "})
         CHECK(!Parses(ThemeText("2", kWallpaper + " crossfade=\"" + bad + "\"/>")));
@@ -85,8 +87,10 @@ TEST(ThemesSayHowTheirVideoLoops) {
     CHECK(theme::Normalize(t).find("<music ref=\"video\" crossfade=\"2\"") != npos);
     CHECK(!Parses(ThemeText("2", kWallpaper + "/><music ref=\"video\" crossfade=\"6\"/>")));
     theme::Theme plain;
-    CHECK(Parses(ThemeText("2", kWallpaper + "/>"), &plain) && plain.musicCrossfade == 0.0f);
+    CHECK(Parses(ThemeText("2", kWallpaper + "/>"), &plain) && plain.musicCrossfade == kCrossfadeDefault);
     CHECK(theme::Normalize(plain).find("<music") == npos);
+    CHECK(Parses(ThemeText("2", kWallpaper + "/><music ref=\"video\" crossfade=\"0\"/>"), &t) && t.musicCrossfade == 0.0f);
+    CHECK(theme::Normalize(t).find("<music ref=\"video\" crossfade=\"0\"") != npos);
 }
 
 TEST(SettingsSayHowAThemesVideoAndMusicLoop) {

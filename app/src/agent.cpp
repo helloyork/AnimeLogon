@@ -16,6 +16,7 @@
 #include <winrt/Windows.Media.Control.h>
 #pragma warning(pop)
 
+#include "animelogon/alc.h"
 #include "animelogon/instance.h"
 #include "animelogon/live.h"
 #include "animelogon/log.h"
@@ -36,6 +37,7 @@ using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionM
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 constexpr DWORD kTickMs = 1000;
+constexpr DWORD kListenMs = 100;  // how often, within a tick, the service is asked for an action
 constexpr ULONGLONG kThemeMs = 5000;  // how often the theme in use is looked at again
 constexpr double kDriftSeconds = 2.0;  // a position further than this from the expected one is sent
 
@@ -138,18 +140,34 @@ bool Differs(const data::Media &sent, const data::Media &next) {
     return std::fabs(PositionAt(sent, now) - PositionAt(next, now)) > kDriftSeconds;
 }
 
+// The agent's link to the service (live.h): what plays goes up, and what the lock screen asks of it
+// comes down, looked for without waiting.
 class Pipe {
 public:
     ~Pipe() { Close(); }
     bool Send(const std::string &message) {
-        if (h_ == INVALID_HANDLE_VALUE) {
-            h_ = CreateFileW(live::kPipeName, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-            if (h_ == INVALID_HANDLE_VALUE) return false;
-        }
+        if (!Open()) return false;
         DWORD wrote = 0;
         if (WriteFile(h_, message.data(), (DWORD)message.size(), &wrote, nullptr) && wrote == message.size()) return true;
         Close();
         return false;
+    }
+    // The action the service passed down, if one is waiting; empty otherwise.
+    std::wstring Take() {
+        if (h_ == INVALID_HANDLE_VALUE) return {};
+        DWORD waiting = 0;
+        if (!PeekNamedPipe(h_, nullptr, 0, nullptr, &waiting, nullptr)) {
+            Close();
+            return {};
+        }
+        if (!waiting) return {};
+        char buffer[live::kMaxActionBytes];
+        DWORD read = 0;
+        if (!ReadFile(h_, buffer, sizeof(buffer), &read, nullptr)) {
+            Close();  // longer than any action: not the service
+            return {};
+        }
+        return FromUtf8(std::string_view(buffer, read));
     }
     void Close() {
         if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
@@ -157,8 +175,45 @@ public:
     }
 
 private:
+    bool Open() {
+        if (h_ != INVALID_HANDLE_VALUE) return true;
+        h_ = CreateFileW(live::kPipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h_ == INVALID_HANDLE_VALUE) return false;
+        // Only the service, in session 0, serves it: a pipe of that name made by anything else is
+        // left alone.
+        ULONG server = 0;
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        if (!GetNamedPipeServerSessionId(h_, &server) || server != 0 || !SetNamedPipeHandleState(h_, &mode, nullptr, nullptr)) {
+            Close();
+            return false;
+        }
+        return true;
+    }
+
     HANDLE h_ = INVALID_HANDLE_VALUE;
 };
+
+// Carries out what the lock screen asked of what plays, with Windows' media controls: true when
+// the app playing took it.
+bool Carry(const GlobalSystemMediaTransportControlsSessionManager &manager, const alc::MediaAction &a) {
+    const GlobalSystemMediaTransportControlsSession session = manager.GetCurrentSession();
+    if (!session) return false;
+    using What = alc::MediaAction::What;
+    switch (a.what) {
+    case What::Toggle: return session.TryTogglePlayPauseAsync().get();
+    case What::Play: return session.TryPlayAsync().get();
+    case What::Pause: return session.TryPauseAsync().get();
+    case What::Next: return session.TrySkipNextAsync().get();
+    case What::Previous: return session.TrySkipPreviousAsync().get();
+    default: break;
+    }
+    // A position on the track's own timeline, which may not start at 0.
+    const data::Media now = Read(manager, false);
+    const double to = alc::SeekTo(a, PositionAt(now, NowTicks()), now.duration);
+    if (now.state == data::MediaState::None || to < 0.0) return false;
+    const int64_t start = session.GetTimelineProperties().StartTime().count();
+    return session.TryChangePlaybackPositionAsync(start + (int64_t)std::llround(to * 1e7)).get();
+}
 
 }  // namespace
 
@@ -246,7 +301,27 @@ int RunAgent() {
             connected = ok;
             if (ok) sent = next;
         }
-        Sleep(kTickMs);
+        // Until the next tick, what the lock screen asks: carried out, then what plays is read again
+        // at once, so the lock screen shows what it did.
+        for (DWORD waited = 0; waited < kTickMs; waited += kListenMs) {
+            const std::wstring asked = pipe.Take();
+            alc::MediaAction action;
+            if (asked.empty() || !alc::ParseMediaAction(asked, &action)) {
+                if (!asked.empty()) ALOG(L"agent: the service passed down something that is not an action -- left");
+                Sleep(kListenMs);
+                continue;
+            }
+            bool done = false;
+            try {
+                if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
+                done = Carry(manager, action);
+            } catch (const winrt::hresult_error &e) {
+                ALOG(L"agent: %s could not be carried out (0x%08X)", asked.c_str(), (unsigned)e.code());
+                manager = nullptr;
+            }
+            ALOG(L"agent: the lock screen asked for %s -- %s", asked.c_str(), done ? L"done" : L"nothing plays that takes it");
+            break;
+        }
     }
 }
 

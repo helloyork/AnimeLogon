@@ -92,13 +92,126 @@ bool ParseSystemAction(const std::wstring &action, SystemAction *out) {
     return true;
 }
 
-bool IsBindable(const std::wstring &path) { return path == L"system.volume" || path == L"system.brightness"; }
+bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out) {
+    WallpaperAction a;
+    if (action == L"wallpaper.mute.toggle") {
+        a.what = WallpaperAction::What::Mute;
+    } else if (action == L"wallpaper.toggle") {
+        a.what = WallpaperAction::What::Toggle;
+    } else if (action == L"wallpaper.play") {
+        a.what = WallpaperAction::What::Play;
+    } else if (action == L"wallpaper.pause") {
+        a.what = WallpaperAction::What::Pause;
+    } else if (action.compare(0, 17, L"wallpaper.volume.") == 0) {
+        const std::wstring rest = action.substr(17);
+        a.what = WallpaperAction::What::Volume;
+        if (rest.compare(0, 5, L"step:") == 0 && rest.size() > 6 && (rest[5] == L'+' || rest[5] == L'-')) {
+            const int n = Percent(rest.substr(6));
+            if (n < 1) return false;
+            a.amount = rest[5] == L'+' ? n : -n;
+        } else if (rest.compare(0, 4, L"set:") == 0) {
+            const int n = Percent(rest.substr(4));
+            if (n < 0) return false;
+            a.set = true;
+            a.amount = n;
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    if (out) *out = a;
+    return true;
+}
+
+bool ParseMediaAction(const std::wstring &action, MediaAction *out) {
+    static const struct {
+        const wchar_t *name;
+        MediaAction::What what;
+    } kPlain[] = {{L"media.toggle", MediaAction::What::Toggle}, {L"media.play", MediaAction::What::Play},
+                  {L"media.pause", MediaAction::What::Pause},   {L"media.next", MediaAction::What::Next},
+                  {L"media.previous", MediaAction::What::Previous}};
+    MediaAction a;
+    bool ok = false;
+    for (const auto &p : kPlain)
+        if (action == p.name) a.what = p.what, ok = true;
+    // A whole number from 1 to `most` after a sign, without leading zeros; 0 when it is not one.
+    auto signedNumber = [](const std::wstring &text, int most) {
+        if (text.size() < 2 || (text[0] != L'+' && text[0] != L'-') || text[1] == L'0' || text.size() > 5) return 0;
+        int n = 0;
+        for (size_t i = 1; i < text.size(); ++i) {
+            if (text[i] < L'0' || text[i] > L'9') return 0;
+            n = n * 10 + (text[i] - L'0');
+        }
+        return n <= most ? (text[0] == L'+' ? n : -n) : 0;
+    };
+    if (!ok && action.compare(0, 11, L"media.seek:") == 0) {
+        a.what = MediaAction::What::Seek;
+        a.amount = signedNumber(action.substr(11), 3600);
+        ok = a.amount != 0;
+    } else if (!ok && action.compare(0, 19, L"media.progress.set:") == 0) {
+        a.what = MediaAction::What::Progress;
+        a.amount = Percent(action.substr(19));
+        ok = a.amount >= 0;
+    } else if (!ok && action.compare(0, 20, L"media.progress.step:") == 0) {
+        a.what = MediaAction::What::Progress;
+        a.relative = true;
+        a.amount = signedNumber(action.substr(20), 100);
+        ok = a.amount != 0;
+    }
+    if (ok && out) *out = a;
+    return ok;
+}
+
+double SeekTo(const MediaAction &a, double position, double duration) {
+    position = std::max(0.0, position);
+    double to = -1.0;
+    if (a.what == MediaAction::What::Seek) to = position + a.amount;
+    else if (a.what == MediaAction::What::Progress && duration > 0.0)
+        to = a.relative ? position + duration * a.amount / 100.0 : duration * a.amount / 100.0;
+    if (to < 0.0 && a.what != MediaAction::What::Seek) return -1.0;
+    to = std::max(0.0, to);
+    return duration > 0.0 ? std::min(to, duration) : to;
+}
+
+bool IsBindable(const std::wstring &path) {
+    return path == L"system.volume" || path == L"system.brightness" || path == L"media.progress" || path == L"wallpaper.volume";
+}
 
 bool IsAction(const std::wstring &action, int pages) {
     if (action == L"wake" || action == L"component.page.next" || action == L"component.page.previous") return true;
-    if (ParseSystemAction(action, nullptr)) return true;
+    if (action == L"theme.next" || action == L"theme.previous") return true;
+    if (ParseSystemAction(action, nullptr) || ParseMediaAction(action, nullptr) || ParseWallpaperAction(action, nullptr))
+        return true;
     const std::wstring set = L"component.page.set:";
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
+}
+
+unsigned KeyCode(std::wstring_view name) {
+    // Windows virtual-key codes, written out: this file does not include windows.h.
+    if (name.size() == 1) {
+        if (name[0] >= L'a' && name[0] <= L'z') return 0x41 + (name[0] - L'a');
+        if (name[0] >= L'0' && name[0] <= L'9') return 0x30 + (name[0] - L'0');
+        return 0;
+    }
+    static const struct {
+        const wchar_t *name;
+        unsigned code;
+    } kNamed[] = {{L"space", 0x20},  {L"enter", 0x0D},    {L"tab", 0x09},      {L"backspace", 0x08}, {L"delete", 0x2E},
+                  {L"insert", 0x2D}, {L"home", 0x24},     {L"end", 0x23},      {L"pageup", 0x21},    {L"pagedown", 0x22},
+                  {L"left", 0x25},   {L"up", 0x26},       {L"right", 0x27},    {L"down", 0x28}};
+    for (const auto &k : kNamed)
+        if (name == k.name) return k.code;
+    // f1 to f24, without a leading zero; F11 always wakes the screen.
+    if ((name.size() == 2 || name.size() == 3) && name[0] == L'f' && name[1] != L'0') {
+        unsigned n = 0;
+        for (size_t i = 1; i < name.size(); ++i) {
+            if (name[i] < L'0' || name[i] > L'9') return 0;
+            n = n * 10 + (name[i] - L'0');
+        }
+        if (n >= 1 && n <= 24 && n != 11) return 0x70 + (n - 1);
+    }
+    return 0;
 }
 
 int PageAfter(const std::wstring &action, int page, int pages) {
@@ -145,7 +258,7 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 
 const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"time",     L"battery",  L"power", L"media",   L"session",
-                                                    L"system",   L"settings", L"store", L"service", L"component"};
+                                                    L"system",   L"wallpaper", L"settings", L"store", L"service", L"component"};
     return roots;
 }
 
@@ -191,31 +304,62 @@ bool IsSettingId(const std::wstring &id) {
     return true;
 }
 
-bool IsAssetPath(const std::wstring &path) {
-    if (path.size() > 200 || path.compare(0, 7, L"assets/") != 0) return false;
+namespace {
+
+// An asset's name, without its kind: the extension, lowercased, when `path` is one; empty when not.
+std::wstring AssetExtension(const std::wstring &path) {
+    if (path.size() > 200 || path.compare(0, 7, L"assets/") != 0) return {};
     size_t start = 7;
     while (true) {
         const size_t slash = path.find(L'/', start);
         const std::wstring name = path.substr(start, slash == std::wstring::npos ? std::wstring::npos : slash - start);
-        if (name.empty() || name.size() > 64 || name[0] == L'.') return false;
+        if (name.empty() || name.size() > 64 || name[0] == L'.') return {};
         for (wchar_t c : name)
             if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'.' ||
                   c == L'_' || c == L'-'))
-                return false;
+                return {};
         if (slash == std::wstring::npos) break;
         start = slash + 1;
     }
     const size_t dot = path.rfind(L'.');
-    if (dot == std::wstring::npos || dot < path.rfind(L'/')) return false;
+    if (dot == std::wstring::npos || dot < path.rfind(L'/')) return {};
     std::wstring ext = path.substr(dot + 1);
     for (wchar_t &c : ext) c = (wchar_t)towlower(c);
+    return ext;
+}
+
+}  // namespace
+
+bool IsImagePath(const std::wstring &path) {
+    const std::wstring ext = AssetExtension(path);
     for (const wchar_t *e : {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif", L"svg"})
         if (ext == e) return true;
     return false;
 }
 
+bool IsSoundPath(const std::wstring &path) {
+    const std::wstring ext = AssetExtension(path);
+    for (const wchar_t *e : {L"wav", L"mp3", L"m4a", L"aac", L"flac", L"wma"})
+        if (ext == e) return true;
+    return false;
+}
+
+bool IsAssetPath(const std::wstring &path) { return IsImagePath(path) || IsSoundPath(path); }
+
+std::wstring SoundFile(const std::wstring &componentDir, const std::wstring &asset) {
+    if (!IsSoundPath(asset)) return {};
+    std::wstring rest = asset.substr(7);
+    std::replace(rest.begin(), rest.end(), L'/', L'\\');
+    return componentDir + L"\\sounds\\" + rest + L".wav";
+}
+
+bool IsSoundFile(const std::wstring &name) {
+    return name.size() > 11 && name.compare(0, 7, L"sounds/") == 0 && name.compare(name.size() - 4, 4, L".wav") == 0 &&
+           IsSoundPath(L"assets/" + name.substr(7, name.size() - 11));
+}
+
 std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset) {
-    if (!IsAssetPath(asset)) return {};
+    if (!IsImagePath(asset)) return {};
     std::wstring rest = asset.substr(7);
     std::replace(rest.begin(), rest.end(), L'/', L'\\');
     return componentDir + L"\\images\\" + rest + L".bmp";
@@ -270,10 +414,10 @@ ImagePart ImagePartOf(const std::wstring &name) {
         const size_t n = wcslen(suffix);
         return rest.size() > n && rest.compare(rest.size() - n, n, suffix) == 0;
     };
-    if (ends(L".frames")) return IsAssetPath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
+    if (ends(L".frames")) return IsImagePath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
     if (!ends(L".bmp")) return ImagePart::None;
     const std::wstring stem = rest.substr(0, rest.size() - 4);
-    if (IsAssetPath(L"assets/" + stem)) return ImagePart::Image;
+    if (IsImagePath(L"assets/" + stem)) return ImagePart::Image;
     // <path>.<n>, n from 1 to kMaxFrames - 1 without a leading zero
     const size_t dot = stem.find_last_of(L'.');
     if (dot == std::wstring::npos || dot + 1 >= stem.size() || stem.size() - dot - 1 > 3 || stem[dot + 1] == L'0') return ImagePart::None;
@@ -282,7 +426,7 @@ ImagePart ImagePartOf(const std::wstring &name) {
         if (stem[k] < L'0' || stem[k] > L'9') return ImagePart::None;
         n = n * 10 + (stem[k] - L'0');
     }
-    return n < kMaxFrames && IsAssetPath(L"assets/" + stem.substr(0, dot)) ? ImagePart::Frame : ImagePart::None;
+    return n < kMaxFrames && IsImagePath(L"assets/" + stem.substr(0, dot)) ? ImagePart::Frame : ImagePart::None;
 }
 
 bool IsValue(const Setting &setting, const std::wstring &value) {
@@ -333,7 +477,7 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
 namespace {
 
 const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", L"shape", L"bar",    L"spectrum",
-                                    L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop"};
+                                    L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop", L"sound"};
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
 // which take its attributes, and images and shapes.
 const wchar_t *const kChecked[] = {L"panel",  L"line",     L"text",  L"bar",   L"spectrum", L"shadow",
@@ -357,8 +501,8 @@ bool OneOf(const std::wstring &name, const wchar_t *const (&list)[N]) {
 bool Holds(const std::wstring &parent, const std::wstring &child) {
     if (child == L"animate") return !parent.empty() && parent != L"animate";
     if (parent.empty()) return child == L"panel";
-    if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || OneOf(child, kInline);
-    if (parent == L"line") return OneOf(child, kInline);
+    if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || child == L"sound" || OneOf(child, kInline);
+    if (parent == L"line") return child == L"sound" || OneOf(child, kInline);
     if (parent == L"button") return OneOf(child, kInline) && child != L"button" && child != L"slider";
     if (parent == L"pages") return child == L"line" || OneOf(child, kInline);
     return false;
@@ -765,7 +909,19 @@ private:
         // keys
         if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
             return Fail(at, L"<keys> needs take and action");
-        out_->keys.push_back(std::move(e));
+        KeyTake take{Get(e, L"take"), 0, Get(e, L"action")};
+        if (take.key == L"esc" || take.key == L"escape" || take.key == L"f11" || take.key == L"fn")
+            return Fail(at, L"Esc, F11 and Fn always wake the lock screen: a component cannot take them");
+        take.code = KeyCode(take.key);
+        if (!take.code)
+            return Fail(at, L"<keys take> names a key: a to z, 0 to 9, space, enter, tab, backspace, delete, insert, home, end, "
+                            L"pageup, pagedown, up, down, left, right, or f1 to f24; not " + take.key);
+        if (!IsAction(take.action, out_->pages))
+            return Fail(at, L"<keys action> is an action a <button> may name, not " + take.action);
+        for (const KeyTake &k : out_->keys)
+            if (k.code == take.code) return Fail(at, L"the key " + take.key + L" is taken twice");
+        if (out_->keys.size() >= kMaxKeys) return Fail(at, L"a component takes at most 8 keys");
+        out_->keys.push_back(std::move(take));
         return true;
     }
 
@@ -1185,7 +1341,9 @@ private:
         }
         if (node.name == L"button" && !CheckButton(node, at)) return false;
         if (node.name == L"slider" && !CheckSlider(node, at)) return false;
-        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate" || node.name == L"slider") && !closed)
+        if (node.name == L"sound" && !CheckSound(node, at)) return false;
+        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate" || node.name == L"slider" ||
+             node.name == L"sound") && !closed)
             return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
             Stop stop;
@@ -1194,6 +1352,26 @@ private:
             if (node.name == L"text") TrimEnds(&node.children);
         }
         out->push_back(std::move(node));
+        return true;
+    }
+
+    // A <sound>: the sound in assets/ it plays as it comes into the component, written as words, and
+    // how loud, 0 to 1. It draws nothing, and nothing changes it on its way in or out.
+    bool CheckSound(const Node &node, size_t at) {
+        if (!node.directives.empty()) return Fail(at, L"a <sound> has no directives");
+        const Attribute *src = node.Find(L"src");
+        if (!src || src->kind != Attribute::Kind::Literal || !IsSoundPath(src->literal))
+            return Fail(at, L"a <sound> needs a src in assets/, written as words, such as assets/chime.wav");
+        for (const Attribute &a : node.attributes) {
+            if (a.name == L"src") continue;
+            if (a.name != L"volume") return Fail(at, L"<sound> has no attribute " + a.name);
+            if (a.kind == Attribute::Kind::Literal) {
+                wchar_t *end = nullptr;
+                const double v = std::wcstod(a.literal.c_str(), &end);
+                if (a.literal.empty() || *end || !(v >= 0.0 && v <= 1.0))
+                    return Fail(at, L"\"" + a.literal + L"\" is not a value for volume on <sound>: 0 to 1");
+            }
+        }
         return true;
     }
 
@@ -1211,6 +1389,9 @@ private:
             } else if (OneOf(a.name, kPlaces)) {
                 if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(L"line", a.name, a.literal))
                     return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <button>");
+            } else if (a.name == L"sound") {
+                if (a.kind != Attribute::Kind::Literal || !IsSoundPath(a.literal))
+                    return Fail(at, L"a button's sound is a sound in assets/, written as words, such as assets/click.wav");
             } else {
                 return Fail(at, L"<button> has no attribute " + a.name);
             }
@@ -1236,7 +1417,7 @@ private:
         std::wstring path;
         for (wchar_t c : out_->expressions[index].source())
             if (!IsSpace(c)) path += c;
-        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume or system.brightness, not " + path);
+        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, not " + path);
         return true;
     }
 

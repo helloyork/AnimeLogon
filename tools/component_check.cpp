@@ -636,10 +636,17 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     std::wstring why;
     if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why))
         return problems->push_back(L"component.alc: " + why);
-    size_t images = 0;
+    size_t images = 0, sounds = 0;
     for (const auto &[name, bytes] : files) {
         const std::wstring wide = FromUtf8(name);
-        if (!alc::IsAssetPath(wide)) continue;
+        // A sound is decoded as it is imported, by Windows' own decoders, and must last no longer than
+        // alc::kMaxSoundSeconds; here it is only counted.
+        if (alc::IsSoundPath(wide)) {
+            if (bytes.empty()) problems->push_back(wide + L" is empty");
+            ++sounds;
+            continue;
+        }
+        if (!alc::IsImagePath(wide)) continue;
         std::vector<image::Picture> frames;
         std::vector<int> delays;
         if (!DecodeFrames(wide, bytes, &frames, &delays, &why)) {
@@ -655,12 +662,20 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         }
     }
     // Images the markup names outright must be there; a name built from data is checked when drawn.
+    // Sounds are always named outright.
+    bool plays = false;
     std::function<void(const std::vector<alc::Node> &)> scan = [&](const std::vector<alc::Node> &nodes) {
         for (const alc::Node &n : nodes) {
             if (n.kind == alc::Node::Kind::Element && n.name == L"image")
                 if (const alc::Attribute *src = n.Find(L"src"); src && src->kind == alc::Attribute::Kind::Literal &&
                                                                  !files.count(ToUtf8(src->literal)))
                     problems->push_back(L"<image src=\"" + src->literal + L"\"> names an asset that is not there");
+            if (n.kind == alc::Node::Kind::Element && (n.name == L"sound" || n.name == L"button"))
+                if (const alc::Attribute *a = n.Find(n.name == L"sound" ? L"src" : L"sound"); a && a->kind == alc::Attribute::Kind::Literal) {
+                    plays = true;
+                    if (!files.count(ToUtf8(a->literal)))
+                        problems->push_back(L"<" + n.name + L" " + a->name + L"=\"" + a->literal + L"\"> names a sound that is not there");
+                }
             scan(n.children);
             for (const auto &b : n.branches) scan(b);
             scan(n.otherwise);
@@ -679,11 +694,21 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.audio, L"the sound playing");
     add(reads.system, L"the volume and brightness");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
+    if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;
     if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) notes->push_back(Format(L"it declares %zu Feed module(s)", c->feed.size()));
     if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
+    if (plays)
+        notes->push_back(L"it plays sounds, heard only where the AnimeLogon app lets components make sound (off until switched on); "
+                         L"each is decoded as it is imported and may last 10 seconds");
+    if (!c->keys.empty()) {
+        std::wstring keys;
+        for (const alc::KeyTake &k : c->keys) keys += (keys.empty() ? L"" : L", ") + k.key;
+        notes->push_back(L"it takes the key(s) " + keys +
+                         L" on the lock screen: one key press in all each time the screen comes up goes to a component");
+    }
     if (out) *out = c;
 }
 

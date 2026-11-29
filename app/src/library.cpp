@@ -249,6 +249,17 @@ std::wstring Library::Current() const {
     return Entry(shown) ? shown : std::wstring(kDefaultTheme);
 }
 
+bool Library::IsPlugin(const std::wstring &ref) const {
+    const WallpaperInfo *w = IsWallpaperId(ref) ? Wallpaper(ref) : nullptr;
+    return w && w->kind == WallpaperKind::Plugin;
+}
+
+std::wstring Library::PluginOf(const std::wstring &id) const {
+    if (id == kDefaultTheme || !Entry(id)) return L"";
+    const std::wstring ref = Own(id).wallpaper;
+    return IsPlugin(ref) ? ref : L"";
+}
+
 theme::Theme Library::Own(const std::wstring &id) const {
     const auto it = owns_.find(id);
     if (it != owns_.end()) return it->second;
@@ -295,6 +306,18 @@ bool Library::LoadScene(const std::wstring &id, scenegraph::Document *out) const
     return stores_.Store().LoadWallpaper(Edited(id).wallpaper,&info,nullptr) && info.kind == WallpaperKind::Scene &&
         !info.sceneLegacy && secure::ReadFileBytes(info.scenePath,&bytes,scenegraph::kMaxTextBytes) &&
         scenegraph::Parse(std::string_view((const char *)bytes.data(),bytes.size()),scenegraph::Mode::Stored,out,nullptr);
+}
+
+bool Library::LoadPlugin(const std::wstring &id, plugin::Manifest *out, WallpaperInfo *where) const {
+    WallpaperInfo info;
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    if (!stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr) || info.kind != WallpaperKind::Plugin ||
+        info.pluginPath.empty() || !secure::ReadFileBytes(info.pluginPath, &bytes, package::kMaxPluginManifestBytes) ||
+        !plugin::ParseManifest(std::string_view((const char *)bytes.data(), bytes.size()), out, &why))
+        return false;
+    if (where) *where = std::move(info);
+    return true;
 }
 
 // --- the library -----------------------------------------------------------------------
@@ -465,6 +488,9 @@ std::map<std::wstring, std::vector<std::wstring>> Library::FileUsers() const {
         for (const theme::Instance &i : Edited(e.id).components)
             for (const auto &[key, value] : i.sets)
                 if (files::IsFileId(value)) named.insert(value);
+        // A plugin's file setting (plugin.h), which only the user's value sets.
+        for (const auto &[key, value] : set_.OverridesFor(e.id).wallpaperValues)
+            if (files::IsFileId(value)) named.insert(value);
         for (const std::wstring &id : named) users[id].push_back(e.id);
     }
     return users;
@@ -494,6 +520,19 @@ int Library::ForgetFont(const std::wstring &id) {
                 else values[key] = L"";
             }
         }
+        // A plugin's font setting goes back to the plugin's own font, which is its default.
+        if (const auto o = set_.themeOverrides.find(e.id); o != set_.themeOverrides.end()) {
+            skin::Values &values = o->second.wallpaperValues;
+            for (auto it = values.begin(); it != values.end();) {
+                if (!SameValue(it->second, id)) {
+                    ++it;
+                    continue;
+                }
+                if (!touched && e.id == open_) Step(0);
+                touched = true;
+                it = values.erase(it);
+            }
+        }
         if (!touched) continue;
         Tidy(e.id);
         ++changed;
@@ -503,6 +542,28 @@ int Library::ForgetFont(const std::wstring &id) {
 
 bool Library::SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture) {
     if (open_.empty() || !IsTypedValueText(value)) return false;
+    if (plugin::Manifest m; instance == L"wallpaper" && LoadPlugin(open_, &m)) {
+        const plugin::Setting *s = m.FindSetting(key);
+        if (!s || !plugin::Accepts(*s, value)) return false;
+        // A file setting names one of the library's files of its kind, or none for the plugin's own.
+        if (files::File f; !s->file.empty() && !value.empty() &&
+                           !(s->file == L"audio" ? stores_.LoadFile(value, &f) : stores_.LoadFont(value, &f)))
+            return false;
+        // A value kept under the id an earlier version gave the setting goes too: this one is newer.
+        auto without = set_.OverridesFor(open_).wallpaperValues;
+        without.erase(key);
+        for (const auto &[from, to] : m.migrate)
+            if (to == key) without.erase(from);
+        const std::wstring was = plugin::ValueOf(m, without, key);
+        Step(gesture);
+        auto &values = Overrides().wallpaperValues;
+        for (const auto &[from, to] : m.migrate)
+            if (to == key) values.erase(from);
+        if (SameValue(was, value)) values.erase(key);
+        else values[key] = value;
+        Tidy();
+        return true;
+    }
     if (instance == L"wallpaper") {
         scenegraph::Document doc; if (!LoadScene(open_,&doc) || !scenegraph::Accepts(doc,key,value)) return false;
         // A picture setting takes the scene's own picture or one of the library's picture wallpapers.
@@ -552,6 +613,17 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
 
 bool Library::ClearValues(const std::wstring &instance, const std::vector<std::wstring> &keys, int gesture) {
     if (open_.empty()) return false;
+    if (plugin::Manifest m; instance == L"wallpaper" && LoadPlugin(open_, &m)) {
+        Step(gesture);
+        auto &values = Overrides().wallpaperValues;
+        for (const auto &key : keys) {
+            values.erase(key);
+            for (const auto &[from, to] : m.migrate)
+                if (to == key) values.erase(from);
+        }
+        Tidy();
+        return true;
+    }
     if (instance == L"wallpaper") {
         scenegraph::Document doc; if (!LoadScene(open_,&doc)) return false;
         Step(gesture); for (const auto &key : keys) Overrides().wallpaperValues.erase(key);
@@ -723,6 +795,8 @@ int Library::CopyComponents(const std::vector<std::wstring> &targets) {
 
 bool Library::SetWallpaper(const std::wstring &ref) {
     if (open_.empty() || !IsWallpaperRef(ref) || (IsWallpaperId(ref) && !Wallpaper(ref))) return false;
+    // A plugin's theme keeps its plugin, and no other theme takes one (PluginOf).
+    if (!PluginOf(open_).empty() || IsPlugin(ref)) return false;
     Step(0);
     if (ref != Edited(open_).wallpaper) Overrides().wallpaperValues.clear();
     if (ref == Own(open_).wallpaper) Overrides().wallpaper.reset();
@@ -1081,6 +1155,10 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.audio.greeting.enabled);
     } else if (key == L"audio.greetingVolume") {
         ok = percent(&set_.audio.greeting.volume);
+    } else if (key == L"audio.components") {
+        ok = flag(&set_.audio.components.enabled);
+    } else if (key == L"audio.componentsVolume") {
+        ok = percent(&set_.audio.components.volume);
     } else if (key == L"rotation.on") {
         // Off: what the list had got to stays on the logon screen. On again while a theme no list
         // holds is in use: the list in force takes over at once, from the theme it had got to.
@@ -1327,6 +1405,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"video", set_.audio.music.enabled).Member(L"videoVolume", set_.audio.music.volume);
     w.Member(L"videoYield", set_.audio.musicYields);
     w.Member(L"greeting", set_.audio.greeting.enabled).Member(L"greetingVolume", set_.audio.greeting.volume);
+    w.Member(L"components", set_.audio.components.enabled).Member(L"componentsVolume", set_.audio.components.volume);
     w.EndObject();
     w.EndObject();
 
@@ -1344,6 +1423,7 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
+        w.Member(L"plugin", !PluginOf(e.id).empty());
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
         w.Member(L"crossfade", Tenths(edited.crossfade));
         w.Member(L"wake", ToString(edited.wake)).Member(L"wakeSeconds", (double)edited.wakeSeconds);
@@ -1362,8 +1442,9 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"meta", WallpaperMeta(ref)).EndObject();
     };
     wallpaper(kDefaultWallpaper);
+    // A plugin is its own theme's wallpaper alone, so it is not offered to choose.
     for (const WallpaperInfo &info : wallpapers_)
-        if (!info.builtIn) wallpaper(info.id);
+        if (!info.builtIn && info.kind != WallpaperKind::Plugin) wallpaper(info.id);
     wallpaper(kNoWallpaper);
     w.EndArray();
 
@@ -1421,6 +1502,38 @@ void Library::WriteOpen(json::Writer &w) const {
         // Format 2 has no per-layer adjustments: everything a user changes is a setting.
         w.EndArray().Key(L"parts").BeginArray();
         w.EndArray().EndObject();
+    } else if (plugin::Manifest m; LoadPlugin(open_, &m)) {
+        // A plugin's settings (plugin.h) as a scene's are shown, in the window's language.
+        const std::wstring lang = i18n::Tag(i18n::Current());
+        const skin::Values &given = o.wallpaperValues;
+        const auto migrated = plugin::Migrated(m, given);
+        w.Key(L"scene").BeginObject().Member(L"id", L"wallpaper").Member(L"label", i18n::Tr("inspector.wallpaper"));
+        w.Member(L"static", false).Member(L"panels", 0).Member(L"plugin", true);
+        w.Key(L"settings").BeginArray();
+        for (const plugin::Setting &setting : m.settings) {
+            const skin::Setting &s = setting.base;
+            const plugin::Text text = plugin::TextOf(setting, lang);
+            const std::wstring value = plugin::ValueOf(m, given, s.id);
+            // A font file setting shows as a font that only the library's font files can be; a sound
+            // as the file chosen, or the plugin's own.
+            const wchar_t *kind = setting.file == L"audio" ? L"sound" : setting.file == L"font" ? L"font" : KindName(s.kind);
+            w.BeginObject().Member(L"id", s.id).Member(L"kind", kind).Member(L"label", text.label).Member(L"detail", text.detail);
+            w.Member(L"value", value).Member(L"modified", migrated.count(s.id) > 0);
+            w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
+            w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
+            if (!setting.file.empty()) w.Member(L"files", true);
+            if (setting.file == L"audio" && !value.empty()) {
+                files::File f;
+                const bool there = stores_.LoadFile(value, &f);
+                w.Member(L"fileName", there ? f.name : L"").Member(L"missing", !there);
+            }
+            w.Key(L"options").BeginArray();
+            for (const skin::Option &option : s.options)
+                w.BeginObject().Member(L"value", option.value).Member(L"label", plugin::OptionOf(setting, option, lang)).EndObject();
+            w.EndArray().EndObject();
+        }
+        w.EndArray().Key(L"parts").BeginArray();
+        w.EndArray().EndObject();
     }
     w.EndObject();
     // The greeting played at the desktop: what it is now, what the scene suggests, and the scene's
@@ -1463,6 +1576,7 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"fit", ToString(edited.fit)).Member(L"fitModified", o.fit.has_value());
     // What the theme itself says, to put back.
     w.Member(L"ownWallpaper", own.wallpaper).Member(L"ownFit", ToString(own.fit));
+    w.Member(L"plugin", !PluginOf(open_).empty());
     w.Member(L"brightness", Percents(edited.brightness)).Member(L"brightnessModified", o.brightness.has_value());
     w.Member(L"ownBrightness", Percents(own.brightness));
     w.Member(L"blur", Tenths(edited.blur)).Member(L"blurModified", o.blur.has_value()).Member(L"ownBlur", Tenths(own.blur));

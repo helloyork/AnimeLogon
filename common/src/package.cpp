@@ -196,10 +196,9 @@ bool ClassifyPlugin(std::string_view name, Kind *kind) {
     return true;
 }
 
-// Checks one name against everything before it, then against the list; both the reader
-// and the writer go through here. `plugin` reads it by the plugin archive's rules instead.
-bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind *kind, std::wstring *why,
-           bool plugin = false) {
+// Checks one name as a path in itself and against everything before it, which every archive asks of
+// its names.
+bool AdmitPath(std::string_view name, const std::vector<std::string> &earlier, std::wstring *why) {
     if (const wchar_t *p = NameProblem(name)) {
         *why = Shown(name) + p;
         return false;
@@ -210,6 +209,14 @@ bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind 
             return false;
         }
     }
+    return true;
+}
+
+// Checks one name as AdmitPath does, then against the list; both the reader and the writer go
+// through here. `plugin` reads it by the plugin archive's rules instead.
+bool Admit(std::string_view name, const std::vector<std::string> &earlier, Kind *kind, std::wstring *why,
+           bool plugin = false) {
+    if (!AdmitPath(name, earlier, why)) return false;
     if (plugin ? !ClassifyPlugin(name, kind) : !Classify(name, kind)) {
         *why = Shown(name) + (plugin ? L" is not a name a plugin package may use" : L" is not a file a theme package may hold");
         return false;
@@ -366,12 +373,17 @@ private:
     HANDLE file_;
 };
 
+// Which names the writer takes: a theme package's (and the other kinds the list allows), a plugin
+// archive's, or any name that is a plain relative path (WriteLoose).
+enum class Rules { Package, Plugin, Loose };
+
 struct Planned {
     const Item *item;
     Kind kind;
+    uint64_t cap;  // the most bytes the entry may have
 };
 
-bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstring *why, bool plugin) {
+bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstring *why, Rules rules) {
     if (items.size() > kMaxSceneEntries) {
         *why = Format(L"has %zu entries, more than %zu", items.size(), kMaxSceneEntries);
         return false;
@@ -379,13 +391,22 @@ bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstri
     std::vector<std::string> names;
     std::vector<Kind> kinds;
     for (const Item &item : items) {
+        if (rules == Rules::Loose) {
+            // Any file, as large as the archive allows; the kind is not used.
+            if (!AdmitPath(item.name, names, why)) return false;
+            names.push_back(item.name);
+            plan->push_back({&item, Kind::PluginFile, kMaxArchiveBytes});
+            continue;
+        }
         Kind kind = Kind::Theme;
-        if (!Admit(item.name, names, &kind, why, plugin)) return false;
+        if (!Admit(item.name, names, &kind, why, rules == Rules::Plugin)) return false;
         names.push_back(item.name);
         kinds.push_back(kind);
-        plan->push_back({&item, kind});
+        plan->push_back({&item, kind, CapFor(kind, ExtensionOf(item.name))});
     }
-    if (!CountsFit(kinds, why, plugin)) return false;
+    // Loose entries stay in the order given.
+    if (rules == Rules::Loose) return true;
+    if (!CountsFit(kinds, why, rules == Rules::Plugin)) return false;
     std::sort(plan->begin(), plan->end(), [](const Planned &a, const Planned &b) {
         return Rank(a.kind) != Rank(b.kind) ? Rank(a.kind) < Rank(b.kind) : a.item->name < b.item->name;
     });
@@ -397,7 +418,7 @@ bool Plan(const std::vector<Item> &items, std::vector<Planned> *plan, std::wstri
 bool WriteEntry(const Planned &p, Sink &sink, uint32_t *crcOut, uint32_t *sizeOut, std::wstring *why) {
     const Item &item = *p.item;
     const std::wstring who = Shown(item.name);
-    const uint64_t cap = CapFor(p.kind, ExtensionOf(item.name));
+    const uint64_t cap = p.cap;
     HANDLE source = INVALID_HANDLE_VALUE;
     uint64_t size = item.bytes.size();
     if (!item.file.empty()) {
@@ -465,9 +486,9 @@ bool WriteEntry(const Planned &p, Sink &sink, uint32_t *crcOut, uint32_t *sizeOu
     return ok;
 }
 
-bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why, bool plugin = false) {
+bool WriteArchive(const std::vector<Item> &items, Sink &sink, std::wstring *why, Rules rules = Rules::Package) {
     std::vector<Planned> plan;
-    if (!Plan(items, &plan, why, plugin)) return false;
+    if (!Plan(items, &plan, why, rules)) return false;
     std::vector<uint8_t> directory;
     for (const Planned &p : plan) {
         const uint32_t offset = (uint32_t)sink.Size();
@@ -984,7 +1005,9 @@ bool Reader::Extract(const Entry &entry, const std::wstring &file, std::wstring 
     return ok;
 }
 
-bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstring *why) {
+namespace {
+
+bool WriteFileAs(const std::vector<Item> &items, const std::wstring &path, std::wstring *why, Rules rules) {
     std::wstring local;
     if (!why) why = &local;
     std::wstring staging;
@@ -999,7 +1022,7 @@ bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstrin
         return false;
     }
     FileSink sink(h);
-    bool ok = WriteArchive(items, sink, why);
+    bool ok = WriteArchive(items, sink, why, rules);
     if (ok && !FlushFileBuffers(h)) {
         *why = Format(L"%s could not be written (%lu)", staging.c_str(), GetLastError());
         ok = false;
@@ -1013,22 +1036,35 @@ bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstrin
     return ok;
 }
 
-bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+bool WriteMemoryAs(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why, Rules rules) {
     std::wstring local;
     if (!why) why = &local;
     MemorySink sink(out);
-    if (WriteArchive(items, sink, why)) return true;
+    if (WriteArchive(items, sink, why, rules)) return true;
     out->clear();
     return false;
 }
 
+}  // namespace
+
+bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstring *why) {
+    return WriteFileAs(items, path, why, Rules::Package);
+}
+
+bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+    return WriteMemoryAs(items, out, why, Rules::Package);
+}
+
 bool WritePluginToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
-    std::wstring local;
-    if (!why) why = &local;
-    MemorySink sink(out);
-    if (WriteArchive(items, sink, why, true)) return true;
-    out->clear();
-    return false;
+    return WriteMemoryAs(items, out, why, Rules::Plugin);
+}
+
+bool WriteLoose(const std::vector<Item> &items, const std::wstring &path, std::wstring *why) {
+    return WriteFileAs(items, path, why, Rules::Loose);
+}
+
+bool WriteLooseToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why) {
+    return WriteMemoryAs(items, out, why, Rules::Loose);
 }
 
 }  // namespace animelogon::package

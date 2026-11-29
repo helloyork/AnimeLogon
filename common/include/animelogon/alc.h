@@ -128,6 +128,23 @@ struct PanelInfo {
     std::wstring label;  // its `label`, when written as words
 };
 
+// A key the component takes (<keys take="space" action="..."/>): pressed while the lock screen is
+// up, it does `action` instead of waking the screen, but only one key press each time the screen
+// comes up goes to any component; after that every key wakes it as before. `key` is as written: a
+// letter a to z, a digit 0 to 9 (the row above the letters), space, enter, tab, backspace, delete,
+// insert, home, end, pageup, pagedown, up, down, left, right, or f1 to f24 but f11. Esc, F11 and
+// Fn always wake the screen, and no component takes the volume and media keys.
+struct KeyTake {
+    std::wstring key;
+    unsigned code = 0;  // its Windows virtual-key code (KeyCode)
+    std::wstring action;
+};
+constexpr size_t kMaxKeys = 8;  // keys one component takes
+
+// The Windows virtual-key code of the key `name` names, as <keys take> writes it; 0 for a name that
+// is not one, or a key no component may take.
+unsigned KeyCode(std::wstring_view name);
+
 struct Component {
     int format = 2;
     std::wstring name, author;
@@ -138,8 +155,10 @@ struct Component {
     // How many pages component.page steps through (<meta pages>), from 1.
     int pages = 1;
     // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
-    // <channel> declarations, <sources> and <keys>.
-    std::vector<xml::Element> feed, network, channels, sources, keys;
+    // <channel> declarations and <sources>.
+    std::vector<xml::Element> feed, network, channels, sources;
+    // The keys it takes, in the order written.
+    std::vector<KeyTake> keys;
     std::optional<Script> backend, frontend;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;
@@ -148,8 +167,10 @@ struct Component {
 };
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
-// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); and the
-// system actions (SystemAction).
+// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); the
+// system actions (SystemAction); the media actions (MediaAction); the wallpaper actions
+// (WallpaperAction); and theme.next and theme.previous, which show another installed theme for as
+// long as the screen is up.
 bool IsAction(const std::wstring &action, int pages);
 
 // What the lock screen does to the machine for a component: system.volume.step:+N or -N and
@@ -162,8 +183,34 @@ struct SystemAction {
 };
 bool ParseSystemAction(const std::wstring &action, SystemAction *out);
 
-// A value a <slider> may set with bind:value: system.volume or system.brightness, each a level
-// from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
+// What the lock screen asks the signed-in person's own session to do with what plays there, while
+// their computer is locked: media.toggle, .play, .pause, .next and .previous; media.seek:+N or -N,
+// N seconds from 1 to 3600 back or on; and media.progress.set:N (to N percent of the track, 0 to
+// 100) and .step:+N or -N (by N percent, 1 to 100).
+struct MediaAction {
+    enum class What { Toggle, Play, Pause, Next, Previous, Seek, Progress } what = What::Toggle;
+    int amount = 0;         // Seek: seconds, never 0; Progress: percent
+    bool relative = false;  // Progress: a step rather than a place
+};
+bool ParseMediaAction(const std::wstring &action, MediaAction *out);
+// Where a seek or progress action takes playback that is at `position` seconds of a track
+// `duration` seconds long (0: not known), in seconds; -1 when it moves nothing: another action, or
+// a progress action on a track of no known length.
+double SeekTo(const MediaAction &action, double position, double duration);
+
+// What the lock screen does to its own wallpaper for a component, for as long as it is up:
+// wallpaper.volume.step:+N or -N and .set:N, the background music's level in percent of what the
+// theme and the settings give it; wallpaper.mute.toggle; and wallpaper.toggle, .play and .pause,
+// which hold a video or a scene still, and a video's sound track with it.
+struct WallpaperAction {
+    enum class What { Volume, Mute, Toggle, Play, Pause } what = What::Toggle;
+    bool set = false;  // Volume: a level to set rather than a step
+    int amount = 0;    // Volume: a step's -100..100, never 0; a level's 0..100
+};
+bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out);
+
+// A value a <slider> may set with bind:value: system.volume, system.brightness, media.progress or
+// wallpaper.volume, each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
 bool IsBindable(const std::wstring &path);
 // The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
 // and previous go round.
@@ -181,11 +228,14 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 
 // --- assets ---------------------------------------------------------------------------------
 
-// The images a component may show: files in its assets\ folder, named in markup by a path such
-// as assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by
-// '/', never "." or "..", ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg; 200 characters at
-// most.
+// The files a component brings: its assets\ folder, named in markup by a path such as
+// assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by '/',
+// never "." or "..", 200 characters at most -- an image (IsImagePath) or a sound (IsSoundPath).
 bool IsAssetPath(const std::wstring &path);
+// An image it may show: ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg.
+bool IsImagePath(const std::wstring &path);
+// A sound it may play: ending .wav, .mp3, .m4a, .aac, .flac or .wma -- whatever Windows decodes.
+bool IsSoundPath(const std::wstring &path);
 constexpr int kMaxImageSide = 2048;  // pixels, the longer side of a component's image once imported
 // Where the import keeps an asset's pixels in the component's folder, as a canonical bitmap with
 // its transparency (bitmap.h): images\<the path after assets/>.bmp.
@@ -205,6 +255,13 @@ std::string WriteDelays(const std::vector<int> &delays);
 // an import writes there: an image, a further frame, or the delays of an animated one.
 enum class ImagePart { None, Image, Frame, Delays };
 ImagePart ImagePartOf(const std::wstring &name);
+// The longest a component's sound may play, in seconds.
+constexpr double kMaxSoundSeconds = 10.0;
+// Where the import keeps a sound asset's samples in the component's folder: sounds\<the path after
+// assets/>.wav, decoded whole to 48 kHz 16-bit stereo (wallpaper.h CanonicalWav).
+std::wstring SoundFile(const std::wstring &componentDir, const std::wstring &asset);
+// Whether `name`, with '/' between names, is such a file: sounds/<a sound's path after assets/>.wav.
+bool IsSoundFile(const std::wstring &name);
 
 // The root names markup may read besides its own locals: data, settings, the store, and the
 // backend (service.ready; service.name(...) in handlers).

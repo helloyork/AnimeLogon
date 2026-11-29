@@ -109,15 +109,34 @@ bool ParseManifest(std::string_view utf8, Manifest *out, std::wstring *why);
 // Versions are dotted runs of up to four numbers. Compare: below zero when a is older than b.
 bool IsVersion(std::wstring_view version);
 int CompareVersions(std::wstring_view a, std::wstring_view b);
-// Whether `value` is one the setting takes.
+// Whether `value` is one the setting takes. A file setting takes a library file's id (files.h) or
+// nothing, which leaves the plugin's own file.
 bool Accepts(const Setting &setting, const std::wstring &value);
+// The theme's values as they stand for this version: a value under an id <migrate> renamed counts
+// for the new id, unless the theme has one under the new id too.
+std::map<std::wstring, std::wstring> Migrated(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme);
+// A setting's value in effect: the theme's where the setting takes it, its default otherwise.
+std::wstring ValueOf(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &settingId);
+// Whether a setting is offered with these values: its `when` holds ("$id": that toggle is on), or
+// it has none.
+bool Shown(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Setting &setting);
+// A setting's label and detail, its group's label and an option's label in `language` (an i18n.h
+// tag), from their <tr>, else as written.
+Text TextOf(const Setting &setting, std::wstring_view language);
+std::wstring GroupOf(const Setting &setting, std::wstring_view language);
+std::wstring OptionOf(const Setting &setting, const skin::Option &option, std::wstring_view language);
+// Where the library file a file setting names is, for the engine to read: empty when the file is
+// not there or cannot be trusted, and the plugin then uses its own.
+using FilePath = std::wstring (*)(const Setting &setting, const std::wstring &fileId, void *context);
+// The library file through files.h: LoadSound for audio, LoadFont for a font. `context` is unused.
+std::wstring LibraryFilePath(const Setting &setting, const std::wstring &fileId, void *context);
 // The `key=value` lines the engine reads its settings from (pluginipc.h Command::values), in the
-// manifest's order: every setting it offers, with the theme's value where the setting takes it and
-// its default otherwise. A theme's value under an id <migrate> renamed counts for the new id. File
-// settings are left out for now, so the plugin uses its own files. `dropped` gets the ids of the
+// manifest's order: every setting it offers, with ValueOf the Migrated values. A file setting goes
+// as the full path of the library file it names, which `path` finds, and is left out when it names
+// none or `path` finds nothing, so the plugin uses its own file. `dropped` gets the ids of the
 // theme's values that were not used.
 std::string EngineValues(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme,
-                         std::vector<std::wstring> *dropped = nullptr);
+                         std::vector<std::wstring> *dropped = nullptr, FilePath path = nullptr, void *context = nullptr);
 
 // --- signatures --------------------------------------------------------------------------------
 
@@ -188,8 +207,9 @@ std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId)
 
 // The room the engine has queued for a theme's next screen, as it last said in prepare mode
 // (pluginipc.h Status::roomRevision and room): the revision moves on whenever the room does, and
-// names the still drawn for it (wallpaper.h PluginStillPath). Kept beside the state directory as
-// <theme id>.room, written by the overlay only:
+// names the still drawn for it (wallpaper.h PluginStillPath). Kept beside that still, in the
+// library's stills\ as <theme id>-<plugin id>.room, where the settings app reads it too (the state
+// directory is administrators-only); written by the overlay only:
 //   revision=<0..2^31-1>
 //   room=<what the engine called it, printable ASCII, at most 63 characters>
 struct Room {
@@ -197,6 +217,7 @@ struct Room {
     std::string name;
 };
 std::wstring RoomPath(const std::wstring &pluginId, const std::wstring &themeId);
+constexpr const wchar_t *kRoomExtension = L".room";
 std::string SerializeRoom(const Room &room);
 bool ParseRoom(std::string_view text, Room *out);
 // False, leaving `out` alone, when there is none yet or it is not administrators-only.

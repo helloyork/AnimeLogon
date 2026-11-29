@@ -14,6 +14,7 @@
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallpaper.h"
 #include "animelogon/xml.h"
 
 namespace animelogon::plugin {
@@ -523,7 +524,7 @@ bool Accepts(const Setting &s, const std::wstring &value) {
     }
 }
 
-std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, std::vector<std::wstring> *dropped) {
+std::map<std::wstring, std::wstring> Migrated(const Manifest &m, const std::map<std::wstring, std::wstring> &theme) {
     std::map<std::wstring, std::wstring> values = theme;
     for (const auto &[from, to] : m.migrate) {
         const auto old = values.find(from);
@@ -531,16 +532,80 @@ std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::ws
         if (!values.count(to)) values[to] = old->second;
         values.erase(old);
     }
+    return values;
+}
+
+std::wstring ValueOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const std::wstring &settingId) {
+    const Setting *s = m.FindSetting(settingId);
+    if (!s) return L"";
+    const std::map<std::wstring, std::wstring> values = Migrated(m, theme);
+    const auto it = values.find(settingId);
+    return it != values.end() && Accepts(*s, it->second) ? it->second : s->base.fallback;
+}
+
+bool Shown(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Setting &s) {
+    if (s.when.empty()) return true;
+    std::wstring w = s.when;
+    const bool negated = w[0] == L'!';
+    if (negated) w.erase(0, 1);
+    if (w.size() < 2 || w[0] != L'$') return true;
+    const size_t eq = w.find(L'=');
+    const std::wstring id = w.substr(1, eq == std::wstring::npos ? std::wstring::npos : eq - 1);
+    const std::wstring value = ValueOf(m, theme, id);
+    // As a scene reads its own (scenegraph.h): "$id" holds while that value is "on".
+    const bool holds = eq == std::wstring::npos ? value == L"on" : value == w.substr(eq + 1);
+    return negated ? !holds : holds;
+}
+
+Text TextOf(const Setting &s, std::wstring_view language) {
+    Text t{s.base.label, s.base.detail};
+    const auto it = s.texts.find(std::wstring(language));
+    if (it == s.texts.end()) return t;
+    if (!it->second.label.empty()) t.label = it->second.label;
+    if (!it->second.detail.empty()) t.detail = it->second.detail;
+    return t;
+}
+
+std::wstring GroupOf(const Setting &s, std::wstring_view language) {
+    const auto it = s.groupTexts.find(std::wstring(language));
+    return it != s.groupTexts.end() && !it->second.empty() ? it->second : s.group;
+}
+
+std::wstring OptionOf(const Setting &s, const skin::Option &o, std::wstring_view language) {
+    const auto lang = s.options.find(std::wstring(language));
+    if (lang == s.options.end()) return o.label;
+    const auto it = lang->second.find(o.value);
+    return it != lang->second.end() && !it->second.empty() ? it->second : o.label;
+}
+
+std::wstring LibraryFilePath(const Setting &s, const std::wstring &fileId, void *) {
+    files::File f;
+    const bool there = s.file == L"audio" ? files::LoadSound(fileId, &f) : s.file == L"font" && files::LoadFont(fileId, &f);
+    return there ? f.path : L"";
+}
+
+std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, std::vector<std::wstring> *dropped,
+                         FilePath path, void *context) {
+    std::map<std::wstring, std::wstring> values = Migrated(m, theme);
     std::string text;
     for (const Setting &s : m.settings) {
         std::wstring value = s.base.fallback;
         const auto it = values.find(s.base.id);
         if (it != values.end()) {
-            if (s.file.empty() && Accepts(s, it->second)) value = it->second;
-            else if (s.file.empty() && dropped) dropped->push_back(s.base.id);
+            if (Accepts(s, it->second)) value = it->second;
+            else if (dropped) dropped->push_back(s.base.id);
             values.erase(it);
         }
-        if (s.file.empty()) text += ToUtf8(s.base.id) + "=" + ToUtf8(value) + "\n";
+        if (!s.file.empty()) {
+            // The plugin's own file, unless the theme names one of the library's that is there.
+            const std::wstring where = value.empty() || !path ? L"" : path(s, value, context);
+            if (where.empty()) {
+                if (!value.empty() && dropped) dropped->push_back(s.base.id);
+                continue;
+            }
+            value = where;
+        }
+        text += ToUtf8(s.base.id) + "=" + ToUtf8(value) + "\n";
     }
     if (dropped)
         for (const auto &[id, value] : values) dropped->push_back(id);
@@ -698,7 +763,7 @@ std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId)
 }
 
 std::wstring RoomPath(const std::wstring &pluginId, const std::wstring &themeId) {
-    return StateDir(pluginId, themeId) + L".room";
+    return StillsDir() + L"\\" + themeId + L"-" + pluginId + kRoomExtension;
 }
 
 std::string SerializeRoom(const Room &room) {

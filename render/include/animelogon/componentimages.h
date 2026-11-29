@@ -18,7 +18,7 @@ constexpr int kSvgSide = 512;
 // The most bytes an asset file may have.
 constexpr size_t kMaxAssetBytes = 32u * 1024 * 1024;
 
-// Decodes the bytes of the asset `asset` names (alc::IsAssetPath; its extension says whether it is
+// Decodes the bytes of the image `asset` names (alc::IsImagePath; its extension says whether it is
 // an SVG) into premultiplied pixels, the longer side at most alc::kMaxImageSide. Needs COM.
 bool DecodeAsset(const std::wstring &asset, const std::vector<uint8_t> &bytes, image::Picture *out, std::wstring *why);
 

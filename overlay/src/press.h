@@ -39,8 +39,12 @@ struct Outcome {
     bool wake = false;
     std::wstring action;
     size_t instance = 0;
+    // The button's sound (skin::Button::sound), played as the action is carried out; empty for none.
+    std::wstring sound;
 
-    bool operator==(const Outcome &o) const { return wake == o.wake && action == o.action && instance == o.instance; }
+    bool operator==(const Outcome &o) const {
+        return wake == o.wake && action == o.action && instance == o.instance && sound == o.sound;
+    }
 };
 
 constexpr double kLongPressSeconds = 0.6;
@@ -90,7 +94,7 @@ public:
         held_.reset();
         (void)at;
         if (!Same(hit, h.hit) || h.long_ || h.hit.button.action.empty() || !h.hit.button.binds.empty()) return {};
-        return Outcome{false, h.hit.button.action, h.hit.instance};
+        return Outcome{false, h.hit.button.action, h.hit.instance, h.hit.button.sound};
     }
 
     // Once a frame or so: a button with a long press, held down long enough, does it.
@@ -98,7 +102,7 @@ public:
         if (!held_ || held_->long_ || !held_->inside || held_->hit.button.longpress.empty()) return {};
         if (now - held_->since < kLongPressSeconds) return {};
         held_->long_ = true;
-        return Outcome{false, held_->hit.button.longpress, held_->hit.instance};
+        return Outcome{false, held_->hit.button.longpress, held_->hit.instance, held_->hit.button.sound};
     }
 
     // The wheel turned over `hit`: up (positive) or down. Elsewhere it does nothing.
@@ -110,7 +114,7 @@ public:
         }
         const std::wstring &action = delta > 0 ? hit->button.wheelUp : hit->button.wheelDown;
         if (action.empty()) return {};
-        return Outcome{false, action, hit->instance};
+        return Outcome{false, action, hit->instance, hit->button.sound};
     }
 
     // A press of another kind (the right button), a wake: nothing is held or hovered any more.

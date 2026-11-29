@@ -180,6 +180,7 @@ Snapshot Sample(uint64_t now) {
     s.system.volume = 0.6f;
     s.system.device = i18n::Tr("sample.device");
     s.system.brightness = 0.8f;
+    s.wallpaper.volume = 1.0f;
     return s;
 }
 

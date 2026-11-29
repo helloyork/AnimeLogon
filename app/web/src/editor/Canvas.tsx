@@ -450,7 +450,8 @@ export function Canvas() {
   }
 
   const wallpaper = t.wallpaper;
-  const scene = wallpaper.kind === 'scene' && wallpaper.scene;
+  // A plugin's program draws its frames as a scene's renderer does (its settings come as a scene's).
+  const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin') && wallpaper.scene;
   const video = wallpaper.kind === 'video' && pv.shownLayer && !scene;
   const m = screenOf(t.id);
   return (

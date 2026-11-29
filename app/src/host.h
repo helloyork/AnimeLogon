@@ -31,6 +31,7 @@
 #include "steam_workshop.h"
 #include "workshop.h"
 #include "agent.h"
+#include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
 
 namespace app {
@@ -63,6 +64,8 @@ private:
     // they are on screen, which the page cannot read back itself (videos come from another host).
     void Snapshot(int seq);
     void Toast(const std::wstring &text);
+    // A toast with a button, `label`, that sends the page message `op` back.
+    void Toast(const std::wstring &text, const std::wstring &label, const wchar_t *op);
     void Problem(const std::wstring &text);
     void Busy(const std::wstring &label, int percent);
     void OnMessage(const json::Value &m);
@@ -126,9 +129,10 @@ private:
     void FoundWorkshop();
     void ImportWorkshop(const json::Value &ids, bool wallpaper);
     void ImportComponent(bool add);
-    // A sound file the user picks, into the library's files\ and the open theme's greeting.
-    // A sound file of the person's own for the open theme: one of its greeting's sounds, or its music.
-    void ImportSound(bool music);
+    // A sound file of the person's own for the open theme, into the library's files\: one of its
+    // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
+    // wallpaper (plugin.h).
+    void ImportSound(bool music, const std::wstring &setting = L"");
     // A font file the user picks, into the library's files\ and as the value of `key` of the open
     // theme's `instance`, a font setting or adjustment; with no `instance`, only into the library
     // (the settings page's list of fonts).
@@ -143,6 +147,12 @@ private:
     // the busy bar up meanwhile; FinishExport says how it went.
     void ExportTheme(const std::wstring &id);
     void FinishExport();
+    // Asks where to save the diagnostics (diagnostics.h) and writes them on `diagnoser_`;
+    // FinishDiagnostics says how it went, offering to show the file in File Explorer.
+    void ExportDiagnostics();
+    void FinishDiagnostics();
+    void ShowDiagnostics();
+    void SendDiagnosing();
     void Switch(bool on);
     // Installs `theme` as a new theme (and runs `then` on the same command line); its new id, or empty.
     std::wstring CommitTheme(const animelogon::theme::Theme &theme, const std::wstring &then = L"");
@@ -252,14 +262,22 @@ private:
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
+    // A scene or a plugin wallpaper drawn for a preview of one theme at one size.
     struct SceneEntry {
         std::unique_ptr<animelogon::scene::Preview> preview;
+        std::unique_ptr<animelogon::plugin::Preview> plugin;
+        animelogon::plugin::Manifest manifest;  // a plugin's
+        animelogon::skin::Values given;         // the theme's values a plugin was last given
         std::wstring signature;
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
+    // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
+    // preview mode, or the theme's still where it cannot draw.
+    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, SceneEntry *entry,
+                     std::vector<uint8_t> *bytes, std::wstring *bounds);
     PreviewMedia previewMedia_;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker
@@ -282,6 +300,13 @@ private:
     std::atomic<bool> exportCancel_{false};
     std::atomic<bool> exportOk_{false};
     std::wstring exportPath_, exportError_;
+
+    // The diagnostics, written on `diagnoser_`. The worker writes only diagnosticsOk_ and
+    // diagnosticsError_ before it says it is done; diagnosticsPath_ is the file last written.
+    std::thread diagnoser_;
+    std::atomic<bool> diagnosing_{false};
+    std::atomic<bool> diagnosticsOk_{false};
+    std::wstring diagnosticsPath_, diagnosticsError_;
 
     // Wallpaper Engine's folders, each mapped to a host name before the page loads (WebView2
     // applies a mapping only to pages loaded after it is made), and the last look in them; the

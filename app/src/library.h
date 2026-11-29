@@ -11,6 +11,7 @@
 #include "animelogon/files.h"
 #include "animelogon/greeting.h"
 #include "animelogon/music.h"
+#include "animelogon/plugin.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
 #include "animelogon/settings.h"
@@ -70,6 +71,13 @@ public:
     // The theme as installed, and as shown: with settings.ini's overrides applied.
     animelogon::theme::Theme Own(const std::wstring &id) const;
     animelogon::theme::Theme Edited(const std::wstring &id) const;
+    // The plugin a theme is bound to: the id of the plugin its theme.xml names as its wallpaper, or
+    // empty. Each plugin has exactly one theme, made when it is installed: that theme keeps the
+    // plugin as its wallpaper, is not copied or exported, no other theme takes the plugin, and
+    // deleting the theme uninstalls the plugin (OnlyUsedBy).
+    std::wstring PluginOf(const std::wstring &id) const;
+    // Whether `ref` names an installed plugin.
+    bool IsPlugin(const std::wstring &ref) const;
     // How many overrides settings.ini holds for the theme.
     int Modifications(const std::wstring &id) const;
     // Changes whenever anything a picture of the theme depends on changes.
@@ -78,6 +86,10 @@ public:
     // The theme's scene wallpaper as the library stores it; false for anything else, and for a scene
     // in the first format, which has no settings any more.
     bool LoadScene(const std::wstring &theme, animelogon::scenegraph::Document *out) const;
+    // The theme's plugin wallpaper (plugin.h): its manifest as installed, and its wallpaper. False
+    // for anything else. Only shown and checked against here; whatever starts the plugin's program
+    // checks the whole plugin again.
+    bool LoadPlugin(const std::wstring &theme, animelogon::plugin::Manifest *out, animelogon::WallpaperInfo *info = nullptr) const;
 
     // Writes settings.ini. False when it could not; the edits stay in memory.
     bool Save();

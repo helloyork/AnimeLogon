@@ -4,11 +4,11 @@
 // switch saves at once.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlphaSlider, ColorArea, ColorPicker, ColorSlider, Popover, PopoverSurface, PopoverTrigger, Tooltip } from '@fluentui/react-components';
-import { endGesture, importFont, liveSet, newGesture, setValue } from '../preview';
+import { endGesture, importFont, importSound, liveSet, newGesture, setValue } from '../preview';
 import { t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
-import { Add16Regular, Delete16Regular, Eyedropper16Regular } from '@fluentui/react-icons';
+import { Add16Regular, Delete16Regular, Eyedropper16Regular, FolderOpen16Regular } from '@fluentui/react-icons';
 import { fontUrl } from '../native';
 import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
 import { cancelPick, startPick, useEyedropper } from './eyedropper';
@@ -216,7 +216,9 @@ export function useFileFaces(files: { id: string }[]) {
 
 // Fonts installed for every user, as the logon screen runs as the system and sees no others, and the
 // font files imported into the library, which it reads from there. The list's first entry imports one.
-export function FontField({ id, label, detail, value, modified, write, onReset, onImport }: Common & { value: string; write: (v: string) => void; onImport?: () => void }) {
+// A plugin's font (`filesOnly`) is one of the font files alone, which its program reads by path, or
+// the plugin's own.
+export function FontField({ id, label, detail, value, modified, write, onReset, onImport, filesOnly }: Common & { value: string; write: (v: string) => void; onImport?: () => void; filesOnly?: boolean }) {
   const { env, lib } = useStore();
   const fontFiles = useMemo(() => lib?.fontFiles ?? [], [lib]);
   useFileFaces(fontFiles);
@@ -225,16 +227,16 @@ export function FontField({ id, label, detail, value, modified, write, onReset, 
   const missing = isFileId(value) && !fontFiles.some(f => f.id === value);
   const options = useMemo<Choice[]>(
     () => [
-      { value: '', label: t('font.default') },
-      ...(missing ? [{ value, label: t('font.missing') }] : []),
+      { value: '', label: t(filesOnly ? 'inspector.plugin_file.own_font' : 'font.default') },
+      ...(missing ? [{ value, label: t(filesOnly ? 'inspector.plugin_file.missing_font' : 'font.missing') }] : []),
       ...fontFiles.map(f => ({ value: f.id, label: f.family, hint: t('font.imported') })),
-      ...env.fonts.map(f => ({ value: f.stored, label: f.name })),
+      ...(filesOnly ? [] : env.fonts.map(f => ({ value: f.stored, label: f.name }))),
     ],
-    [env.fonts, fontFiles, env.lang, missing, value],
+    [env.fonts, fontFiles, env.lang, missing, value, filesOnly],
   );
   const action = onImport && { label: t('font.import'), icon: <Add16Regular />, run: onImport };
   return (
-    <Prop id={id} label={label} detail={detail ?? t('font.detail')} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail ?? t(filesOnly ? 'font.detail.files' : 'font.detail')} modified={modified} onReset={onReset}>
       <SearchSelect id={id} label={label} options={options} value={value} onChange={write} placeholder={t('font.search')}
         render={o => ({ fontFamily: fontStack(o.value) })} action={action} />
     </Prop>
@@ -594,7 +596,9 @@ export function SettingField({ instId, setting: s, onReset }: { instId: string; 
     case 'colors':
       return <GradientField {...common} value={s.value} write={write} />;
     case 'font':
-      return <FontField {...common} value={s.value} write={write} onImport={() => importFont(instId, s.id)} />;
+      return <FontField {...common} value={s.value} write={write} onImport={() => importFont(instId, s.id)} filesOnly={s.files} />;
+    case 'sound':
+      return <SoundField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} write={write} onImport={() => importSound(instId, s.id)} />;
     case 'date':
       return <DateField {...common} value={s.value} write={write} />;
     case 'text':
@@ -602,4 +606,26 @@ export function SettingField({ instId, setting: s, onReset }: { instId: string; 
     default:
       return <ChoiceField {...common} options={s.options} value={s.value} write={write} />;
   }
+}
+
+/* --- a plugin's sound file --- */
+// The plugin's own sound, or one the person chose, which is kept in the library; the button beside
+// it picks another file.
+function SoundField({ id, label, detail, value, fileName, missing, modified, write, onReset, onImport }: Common & {
+  value: string;
+  fileName: string;
+  missing: boolean;
+  write: (v: string) => void;
+  onImport: () => void;
+}) {
+  const options: Choice[] = [
+    { value: '', label: t('inspector.plugin_file.own_sound') },
+    ...(value ? [{ value, label: missing ? t('inspector.plugin_file.missing') : fileName || value }] : []),
+  ];
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+      <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />
+      <IconButton size="sm" label={t('inspector.music.choose')} icon={<FolderOpen16Regular />} onClick={onImport} />
+    </Prop>
+  );
 }

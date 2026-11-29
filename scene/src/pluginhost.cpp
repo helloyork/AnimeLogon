@@ -124,6 +124,7 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     c.adapter = ad.AdapterLuid;
     c.fps = l.fps >= 0 && l.fps < 1000 ? l.fps : 60;
     c.quality = l.quality;
+    c.audio = l.audio ? 1 : 0;
     c.insertAfter = l.insertAfter;
     c.advance = l.advance ? 1 : 0;
     c.valuesBytes = (uint32_t)l.values.size();
@@ -285,6 +286,31 @@ void Engine::SetValues(const std::string &values) {
     memcpy(c.values, values.data(), values.size());
     MemoryBarrier();
     InterlockedIncrement(&c.sequence);
+}
+
+void Engine::SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock, uint32_t count) {
+    if (!s_) return;
+    pluginipc::Command &c = *s_->command;
+    count = std::min<uint32_t>(mock ? count : 0, pluginipc::kMockSlots);
+    InterlockedIncrement(&c.sequence);  // odd: being written
+    MemoryBarrier();
+    c.phase = (uint32_t)phase;
+    c.mockCount = count;
+    for (uint32_t i = 0; i < pluginipc::kMockSlots; ++i) c.mock[i] = i < count ? mock[i] : pluginipc::Rect{};
+    MemoryBarrier();
+    InterlockedIncrement(&c.sequence);
+}
+
+void Engine::Point(int x, int y, bool down) {
+    if (!s_) return;
+    pluginipc::Command &c = *s_->command;
+    InterlockedIncrement(&c.pointerSequence);  // odd: being written
+    MemoryBarrier();
+    c.pointerX = x;
+    c.pointerY = y;
+    c.pointerDown = down ? 1 : 0;
+    MemoryBarrier();
+    InterlockedIncrement(&c.pointerSequence);
 }
 
 std::wstring DescribeExit(DWORD code) {

@@ -10,7 +10,9 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/bitmap.h"
 #include "animelogon/pluginhost.h"
+#include "animelogon/pluginpreview.h"
 #include "animelogon/secure.h"
 
 using Microsoft::WRL::ComPtr;
@@ -250,4 +252,36 @@ TEST(PluginEnginePreparesTheNextRoom) {
     CHECK(r.code == 0 && r.bytes == 54 + 32 * 32 * 4);
     DeleteFileW((dir + L"\\still.bmp").c_str());
     secure::RemoveTree(dir);
+}
+
+// The settings app's preview (pluginpreview.h): the frames read back as canonical bitmaps, the newest
+// again while no new one has come, values while it runs, and a program that leaves seen as failed.
+TEST(PluginPreviewReadsFramesBack) {
+    ComPtr<ID3D11Device> device = Warp();
+    CHECK(device != nullptr);
+    if (!device) return;
+    plugin::Preview preview;
+    std::wstring why;
+    std::vector<uint8_t> bmp;
+    CHECK(!preview.Frame(&bmp, &why) && preview.Failed(&why));  // not open
+    CHECK(preview.Start(device.Get(), FakeLaunch(L"frames"), &why));
+    bool got = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10)) got = preview.Frame(&bmp, &why);
+    CHECK(got && bmp.size() == bitmap::kHeaderBytes + 64 * 32 * 4);
+    CHECK(bitmap::IsCanonical(bmp.data(), bmp.size(), bmp.size()));
+    // A pixel as the fake engine draws it: BGRA (frame, 0x40, 0x80, 255).
+    if (bmp.size() > bitmap::kHeaderBytes + 4) {
+        CHECK(bmp[bitmap::kHeaderBytes + 1] == 0x40 && bmp[bitmap::kHeaderBytes + 2] == 0x80 && bmp[bitmap::kHeaderBytes + 3] == 255);
+    }
+    std::vector<uint8_t> again;
+    CHECK(preview.Frame(&again, &why) && again.size() == bmp.size());
+    preview.SetValues("room-a=off\nvolume=20\n");
+    preview.SetPhase(pluginipc::Phase::Credential);
+    CHECK(!preview.Failed(&why) && preview.Frame(&again, &why));
+    // A program that cannot draw is failed, and the exit says why.
+    plugin::Preview gone;
+    CHECK(gone.Start(device.Get(), FakeLaunch(L"nodevice"), &why));
+    bool failed = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !failed && GetTickCount64() < end; Sleep(10)) failed = gone.Failed(&why);
+    CHECK(failed && why.find(L"no graphics device") != std::wstring::npos && !gone.Frame(&bmp, &why));
 }

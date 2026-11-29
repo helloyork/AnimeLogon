@@ -237,6 +237,19 @@ TEST(GreetingVolumeIsTheProductOfTheVolumes) {
     CHECK(GreetingGain(a, 1.0) == 0.0f);
 }
 
+TEST(ComponentSoundSettingsKeysRoundTrip) {
+    // Off until switched on; then at their own volume, under the audio system's.
+    std::vector<std::wstring> problems;
+    const Settings none = ParseSettings(L"theme = default\r\n", &problems);
+    CHECK(problems.empty() && !none.audio.components.enabled && none.audio.components.volume == 100);
+    const Settings s = ParseSettings(L"theme = default\r\ncomponent_audio = true\r\ncomponent_audio_volume = 40\r\n", &problems);
+    CHECK(problems.empty() && s.audio.components.enabled && s.audio.components.volume == 40);
+    const Settings back = ParseSettings(SerializeSettings(s), &problems);
+    CHECK(problems.empty() && back.audio.components.enabled && back.audio.components.volume == 40);
+    ParseSettings(L"theme = default\r\ncomponent_audio = loud\r\ncomponent_audio_volume = 140\r\n", &problems);
+    CHECK(problems.size() == 2);
+}
+
 TEST(GreetingSettingsKeysRoundTrip) {
     const std::wstring t = L"0123456789abcdef";
     std::vector<std::wstring> problems;

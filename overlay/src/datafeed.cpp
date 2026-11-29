@@ -18,7 +18,8 @@ bool Same(const data::Snapshot &a, const data::Snapshot &b) {
     const data::Battery &x = a.battery, &y = b.battery;
     const data::Media &m = a.media, &n = b.media;
     const data::System &s = a.system, &t = b.system;
-    return s.volume == t.volume && s.mute == t.mute && s.device == t.device && s.brightness == t.brightness &&
+    const data::Wallpaper &w = a.wallpaper, &v = b.wallpaper;
+    return w.volume == v.volume && w.mute == v.mute && w.paused == v.paused && s.volume == t.volume && s.mute == t.mute && s.device == t.device && s.brightness == t.brightness &&
            x.state == y.state && x.percent == y.percent && x.secondsLeft == y.secondsLeft && x.mains == y.mains &&
            m.state == n.state &&
            m.title == n.title && m.artist == n.artist && m.album == n.album && m.app == n.app &&
@@ -69,9 +70,16 @@ bool DataFeed::Poll(data::Snapshot *out) {
         }
     }
     if (system_) system_->Read(&next.system);
-    const bool differs = first_ || !Same(next, now_);
-    first_ = false;
+    next.wallpaper = wallpaper_;
     now_ = next;
-    if (differs) *out = now_;
+    if (control_) {
+        FILETIME utc{};
+        GetSystemTimeAsFileTime(&utc);
+        next.media = control_->Shown(next.media, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+    }
+    const bool differs = first_ || !Same(next, shown_);
+    first_ = false;
+    shown_ = next;
+    if (differs) *out = shown_;
     return differs;
 }

@@ -1268,6 +1268,69 @@ TEST(ImportFormat2Component) {
     secure::RemoveTree(scratch);
 }
 
+namespace {
+
+// A WAV of a tone: `rate` samples a second, `channels` of them, 16-bit, `seconds` long.
+std::vector<uint8_t> Tone(uint32_t rate, uint16_t channels, double seconds) {
+    const uint32_t frames = (uint32_t)(rate * seconds), bytes = frames * channels * 2;
+    std::vector<uint8_t> w(44 + bytes, 0);
+    auto put32 = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) w[at + i] = (uint8_t)(v >> (8 * i)); };
+    auto put16 = [&](size_t at, uint16_t v) { w[at] = (uint8_t)v, w[at + 1] = (uint8_t)(v >> 8); };
+    memcpy(w.data(), "RIFF", 4), put32(4, 36 + bytes), memcpy(w.data() + 8, "WAVEfmt ", 8), put32(16, 16), put16(20, 1);
+    put16(22, channels), put32(24, rate), put32(28, rate * channels * 2), put16(32, (uint16_t)(channels * 2)), put16(34, 16);
+    memcpy(w.data() + 36, "data", 4), put32(40, bytes);
+    for (uint32_t f = 0; f < frames; ++f)
+        for (uint16_t c = 0; c < channels; ++c)
+            put16(44 + ((size_t)f * channels + c) * 2, (uint16_t)(int16_t)(8000 * std::sin(f * 2 * 3.14159265 * 440 / rate)));
+    return w;
+}
+
+}  // namespace
+
+TEST(ImportFormat2Sound) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src + L"\\assets\\bells");
+    WriteAll(src + L"\\component.alc",
+             std::string("<meta format=\"2\" name=\"Chime\"/>\n<panel><line><button action=\"wake\" sound=\"assets/click.wav\">"
+                         "<text>a</text></button></line>{#if time.minute == 0}<sound src=\"assets/bells/hour.wav\"/>{/if}</panel>\n"));
+    const std::vector<uint8_t> click = Tone(44100, 1, 0.1), hour = Tone(48000, 2, 1.0);
+    WriteAll(src + L"\\assets\\click.wav", click.data(), click.size());
+    WriteAll(src + L"\\assets\\bells\\hour.wav", hour.data(), hour.size());
+    // Each sound is decoded whole as it is imported, to what the logon screen plays.
+    const std::wstring staged = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", staged).ok);
+    const std::vector<uint8_t> decoded = ReadAll(staged + L"\\sounds\\click.wav.wav");
+    CHECK(IsCanonicalWav(decoded.data(), decoded.size(), decoded.size()));
+    CHECK(decoded.size() > 44 + 48000 * 4 / 20 && decoded.size() < 44 + 48000 * 4 / 5);  // about a tenth of a second
+    CHECK(Exists(staged + L"\\sounds\\bells\\hour.wav.wav") && Exists(staged + L"\\assets\\click.wav"));
+    // The elevated helper reads it all again.
+    CHECK(store::CommitComponent(t, kIdA, staged) == commit::kOk);
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+    CHECK(ReadAll(installed + L"\\sounds\\click.wav.wav") == decoded && Exists(installed + L"\\assets\\bells\\hour.wav"));
+    CHECK(alc::SoundFile(installed, L"assets/bells/hour.wav") == installed + L"\\sounds\\bells\\hour.wav.wav");
+    // Where a decoded sound belongs, anything but one is refused; so is a file of no sound of its own.
+    const std::wstring fake = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", fake).ok);
+    DeleteFileW((fake + L"\\sounds\\click.wav.wav").c_str());
+    WriteAll(fake + L"\\sounds\\click.wav.wav", click.data(), click.size());  // 44.1 kHz mono
+    CHECK(store::CommitComponent(t, kIdB, fake) == commit::kFailed && !Exists(store::In(t, ComponentDir(kIdB))));
+    const std::wstring stray = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", stray).ok);
+    WriteAll(stray + L"\\sounds\\other.wav", hour.data(), hour.size());
+    CHECK(store::CommitComponent(t, kIdB, stray) == commit::kFailed);
+    // A sound longer than ten seconds, or one Windows cannot decode, is not imported.
+    const std::vector<uint8_t> tooLong = Tone(8000, 1, 11.0);
+    WriteAll(src + L"\\assets\\click.wav", tooLong.data(), tooLong.size());
+    staging::Result r = staging::Component(src + L"\\component.alc", ImportDir(scratch));
+    CHECK(!r.ok && r.error.find(L"longer than 10 seconds") != std::wstring::npos);
+    WriteAll(src + L"\\assets\\click.wav", std::string("not a sound at all"));
+    r = staging::Component(src + L"\\component.alc", ImportDir(scratch));
+    CHECK(!r.ok && r.error.find(L"no sound") != std::wstring::npos);
+    secure::RemoveTree(scratch);
+}
+
 TEST(ImportFormat2AnimatedImage) {
     const std::wstring scratch = ScratchDir();
     PlainTarget t(scratch + L"\\data");

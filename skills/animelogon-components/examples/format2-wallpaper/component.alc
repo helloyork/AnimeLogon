@@ -1,0 +1,30 @@
+<meta format="2" name="Wallpaper controls" author="AnimeLogon"/>
+
+<!-- Another theme, the wallpaper held still, its music quieter: for as long as the lock screen is
+     up. Nothing is saved; the next time the screen comes up it shows what the AnimeLogon app says.
+     The music's mute button and level show only when the theme has music to play. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<panel anchor="top-right" size="3.5" margin="5">
+  <backdrop shape="plate" opacity="0.25" blur="0.3"/>
+  <line>
+    <button action="theme.previous" hover:opacity="1" pressed:scale="0.85">
+      <text font="Segoe Fluent Icons" size="0.5" opacity="0.7" color={settings.ink}>&#xE76B;</text>
+    </button>
+    <button action="wallpaper.toggle" hover:opacity="1" pressed:scale="0.85">
+      <text font="Segoe Fluent Icons" size="0.5" space="0.4" opacity="0.7" color={settings.ink}>{wallpaper.paused and "\u{E768}" or "\u{E769}"}</text>
+    </button>
+    <button action="theme.next" hover:opacity="1" pressed:scale="0.85">
+      <text font="Segoe Fluent Icons" size="0.5" space="0.4" opacity="0.7" color={settings.ink}>&#xE76C;</text>
+    </button>
+    {#if wallpaper.volume}
+      <button action="wallpaper.mute.toggle" pressed:scale="0.85">
+        <text font="Segoe Fluent Icons" size="0.5" space="0.8" opacity="0.7" color={settings.ink}>{wallpaper.mute and "\u{E74F}" or "\u{E767}"}</text>
+      </button>
+      <slider bind:value={wallpaper.volume} length="3" thickness="0.08" thumb="0.28" space="0.3" color={settings.ink}
+              opacity={wallpaper.mute and 0.4 or 1} hover:thumb="0.36"/>
+    {/if}
+  </line>
+</panel>
