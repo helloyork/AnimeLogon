@@ -60,10 +60,11 @@ struct Reads {
     bool media = false;
     bool session = false;
     bool audio = false;  // it has a spectrum
-    // system.*, a slider that sets one, or a button that acts on the machine (alc::SystemAction).
+    // system.*, a slider that sets one, or a button or key that acts on the machine
+    // (alc::SystemAction).
     bool system = false;
-    // A slider on media.progress or a button with a media action (alc::MediaAction): `media` too,
-    // since what it does depends on what plays.
+    // A slider on media.progress or a button or key with a media action (alc::MediaAction): `media`
+    // too, since what it does depends on what plays.
     bool controlsMedia = false;
 };
 

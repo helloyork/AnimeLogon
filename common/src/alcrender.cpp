@@ -724,6 +724,10 @@ Reads ReadsOf(const Component &c) {
         }
     };
     scan(c.markup);
+    for (const KeyTake &k : c.keys) {
+        if (ParseSystemAction(k.action, nullptr)) r.system = true;
+        if (ParseMediaAction(k.action, nullptr)) r.controlsMedia = true;
+    }
     if (r.controlsMedia) r.media = true;
     return r;
 }

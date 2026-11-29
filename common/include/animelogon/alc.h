@@ -128,6 +128,23 @@ struct PanelInfo {
     std::wstring label;  // its `label`, when written as words
 };
 
+// A key the component takes (<keys take="space" action="..."/>): pressed while the lock screen is
+// up, it does `action` instead of waking the screen, but only one key press each time the screen
+// comes up goes to any component; after that every key wakes it as before. `key` is as written: a
+// letter a to z, a digit 0 to 9 (the row above the letters), space, enter, tab, backspace, delete,
+// insert, home, end, pageup, pagedown, up, down, left, right, or f1 to f24 but f11. Esc, F11 and
+// Fn always wake the screen, and no component takes the volume and media keys.
+struct KeyTake {
+    std::wstring key;
+    unsigned code = 0;  // its Windows virtual-key code (KeyCode)
+    std::wstring action;
+};
+constexpr size_t kMaxKeys = 8;  // keys one component takes
+
+// The Windows virtual-key code of the key `name` names, as <keys take> writes it; 0 for a name that
+// is not one, or a key no component may take.
+unsigned KeyCode(std::wstring_view name);
+
 struct Component {
     int format = 2;
     std::wstring name, author;
@@ -138,8 +155,10 @@ struct Component {
     // How many pages component.page steps through (<meta pages>), from 1.
     int pages = 1;
     // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
-    // <channel> declarations, <sources> and <keys>.
-    std::vector<xml::Element> feed, network, channels, sources, keys;
+    // <channel> declarations and <sources>.
+    std::vector<xml::Element> feed, network, channels, sources;
+    // The keys it takes, in the order written.
+    std::vector<KeyTake> keys;
     std::optional<Script> backend, frontend;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;
