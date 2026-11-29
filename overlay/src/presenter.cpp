@@ -518,6 +518,17 @@ void Presenter::Hide() {
     visible_ = false;
 }
 
+bool Presenter::DrawPrimaryComponents(IDXGISurface *surface, UINT width, UINT height) {
+    if (windows_.empty() || !components_ || componentsFailed_ || componentOpacity_ <= 0.0f || componentsPerTarget_.empty() ||
+        componentsPerTarget_[0].empty() || windows_[0].shows >= targets_.size() || !targets_[windows_[0].shows].showComponents)
+        return false;
+    return components_->Draw(surface, width, height, 0, componentsPerTarget_[0], componentOpacity_, true);
+}
+
+void Presenter::HidePrimary() {
+    if (!windows_.empty()) ShowWindow(windows_.front().hwnd, SW_HIDE);
+}
+
 void Presenter::KeepOnTop() {
     if (!visible_) return;
     for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) {

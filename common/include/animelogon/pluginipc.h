@@ -17,6 +17,10 @@
 //
 // Back is the whole picture; front is only the characters, for the components to go between the
 // two (Status::front says whether this frame has one).
+//
+// Host mode has a third texture, the furniture (Command::furniture), going the other way: AnimeLogon
+// draws its components into it when the screen is woken, and the engine draws them into its own
+// picture from then on, so that they stay while the plugin's picture does and leave with it.
 #pragma once
 
 #include <windows.h>
@@ -91,7 +95,16 @@ struct Command {
     uint32_t pointerDown = 0;
     uint32_t valuesBytes = 0;
     char values[kValuesMax]{};  // UTF-8 `key=value` lines: the theme's values for the plugin's settings
+    // Host: the furniture, the components as they stand at the wake. The value of an inheritable
+    // texture handle -- B8G8R8A8_UNORM premultiplied, Command::width x height, SHARED_NTHANDLE |
+    // SHARED_KEYEDMUTEX -- passed in the handle list but not on the command line; 0 for none.
+    // AnimeLogon takes key 0, draws the components, releases key 1, then writes `wake`. An engine
+    // that draws them takes key 1 when it sees the wake, copies them, releases key 0, draws them into
+    // its picture from that frame on, and says so in Status::furniture before kTookOver. Added at the
+    // end, so `size` tells an engine whether it is there.
+    uint64_t furniture = 0;
 };
+static_assert(sizeof(Command) == 16624 && offsetof(Command, furniture) == 16616, "the contract's Command layout");
 
 // Engine -> AnimeLogon.
 struct Status {
@@ -107,7 +120,16 @@ struct Status {
     HRESULT result = S_OK;
     char room[64]{};                 // what is drawn now (host, preview) or next (prepare)
     wchar_t error[512]{};
+    // Host: -1 unless the engine draws the furniture (Command::furniture) into its picture. From the
+    // wake on, when it does, how much of them shows, in thousandths: 1000 while its picture is up,
+    // falling to 0 as that picture leaves. Set before kTookOver, so that AnimeLogon, seeing kTookOver
+    // with this at 0 or more, knows its components are on the engine's window already and goes at
+    // once instead of fading them out over the frame it has. AnimeLogon writes -1 when it makes the
+    // mapping; it fits where the structure had padding, so `size` does not change and the -1 is
+    // what tells an engine that knows nothing of it.
+    volatile LONG furniture = -1;
 };
+static_assert(sizeof(Status) == 1136 && offsetof(Status, furniture) == 1132, "the contract's Status layout");
 
 // How an engine ends.
 constexpr DWORD kExitNotWoken = 0;    // nobody woke the screen: told to stop, or the device was lost

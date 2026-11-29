@@ -1432,7 +1432,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // --- frame loop --------------------------------------------------------------------
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     const ULONGLONG start = GetTickCount64();
-    const double entranceStart = PreciseSeconds();  // what the components' entrances count from
+    double entranceStart = PreciseSeconds();  // what the components' entrances count from
+    // A plugin's components come in with the picture its engine draws, its first frame, not with the
+    // still before it; within Plugins::kEntranceWaitMs whatever the engine does (plugins.h).
+    bool entranceHeld = withComponents && plugins.FirstFrameDue();
     bool componentsFading = withComponents;
     ULONGLONG componentFrameAt = 0;  // when a component moving on its own was last drawn
     // The video's clock stands still while the panel is dark or the machine sleeps.
@@ -1727,14 +1730,23 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
 
         if (g_overlay.woke && handing == Handing::NotYet) {
             handing = Handing::Over;
-            if (plugins.Wake()) {
+            if (plugins.Wake(presenter)) {
                 handing = Handing::Waiting;
                 g_overlay.holdFade = true;
             }
         }
         if (handing == Handing::Waiting) {
             const Plugins::Handover h = plugins.Handing();
-            if (h == Plugins::Handover::TookOver) {
+            if (h == Plugins::Handover::TookOver && plugins.HasComponents()) {
+                // Its window is beneath ours, playing its own wake with our components in its picture
+                // (pluginipc.h Command::furniture), where they stay while that picture does and leave
+                // with it: the primary display's window goes at once, the others as the theme says.
+                handing = Handing::Over;
+                g_overlay.holdFade = false;
+                g_overlay.fadeStart = PreciseSeconds();
+                presenter.HidePrimary();
+                ALOG(L"wake: the plugin took the screen over with our components in its picture -- ours go");
+            } else if (h == Plugins::Handover::TookOver) {
                 // Its window is beneath ours, playing its own wake: ours give way over it as the theme
                 // says, components and all, from the frame it drew last.
                 handing = Handing::Over;
@@ -1811,11 +1823,17 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 fresh = true;
             }
             if (!track.empty() && scenes.Static(track)) { audio.FadeOut(.2f); track.clear(); }
+            if (entranceHeld && (!plugins.FirstFrameDue() || shownAt - entranceStart >= Plugins::kEntranceWaitMs / 1000.0)) {
+                ALOG(L"overlay: the components come in %.0f ms after the screen, with %s", (shownAt - entranceStart) * 1000.0,
+                     plugins.FirstFrameDue() ? L"the plugin's first frame still to come" : L"its picture");
+                entranceHeld = false;
+                entranceStart = shownAt;
+            }
             if (componentsFading) {
                 // Each panel comes in as its component says (enter, enter-delay, enter-duration),
-                // counted from the first tick with the wallpaper up.
-                layer.SetEntrance((float)(shownAt - entranceStart));
-                componentsFading = layer.Entering();
+                // counted from the first tick with the wallpaper up -- a plugin's picture, when it has one.
+                layer.SetEntrance(entranceHeld ? 0.0f : (float)(shownAt - entranceStart));
+                componentsFading = entranceHeld || layer.Entering();
                 presenter.SetComponentOpacity(1.0f);
             }
             bool ready = true, changed = false, firstFresh = false;

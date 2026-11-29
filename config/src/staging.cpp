@@ -405,6 +405,14 @@ Result Plugin(const std::wstring &source, const std::wstring &dir) {
     return r;
 }
 
+namespace {
+
+// What Package stages, from a theme package already open: `source` names it in the log.
+Result PackageOf(const package::Reader &reader, const std::wstring &source, const std::wstring &dir,
+                 const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &title);
+
+}  // namespace
+
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &title) {
     package::Reader reader;
@@ -415,7 +423,82 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
             return Error(animelogon::i18n::Tr("package.error.compressed"));
         return Error(animelogon::i18n::Tr("package.error.invalid"));
     }
+    return PackageOf(reader, source, dir, cancel, progress, title);
+}
 
+Result PluginTheme(const std::wstring &source, const std::wstring &dir, const std::wstring &title, bool *has) {
+    if (has) *has = false;
+    animelogon::plugin::Checked c;
+    std::wstring why;
+    if (!animelogon::plugin::CheckArchive(source, &c, &why)) {
+        ALOG(L"import: %s is not a plugin this program installs: %s", source.c_str(), why.c_str());
+        return Error(animelogon::i18n::Tr("plugin.error.invalid"));
+    }
+    const package::Entry *xml = c.reader->Find(animelogon::plugin::kThemeFile);
+    if (!xml) return Result{};
+    if (has) *has = true;
+    const std::wstring shown = source + L" (theme/)";
+    auto refused = [&](const std::wstring &problem) {
+        ALOG(L"import: %s %s", shown.c_str(), problem.c_str());
+        return Error(animelogon::i18n::Tr("package.error.theme_xml", {{L"why", problem}}));
+    };
+
+    std::vector<uint8_t> bytes;
+    theme::Theme t;
+    if (!c.reader->Read(*xml, package::kMaxXmlBytes, &bytes, &why) ||
+        !theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Package, &t, &why))
+        return refused(why);
+    // The plugin is the theme's wallpaper; what theme.xml names in its place is a stand-in.
+    if (t.wallpaper != L"none") return refused(L"names a wallpaper of its own: a plugin's theme names \"none\"");
+    if (theme::IsPackageMusicRef(t.music)) return refused(L"names a music file: a plugin's theme carries none");
+
+    // A theme package of its own, in memory: theme.xml, the component files it names (under theme/ in
+    // the plugin), and each font a value names by the SHA-256 of a file the plugin lists.
+    std::vector<package::Item> items;
+    items.push_back({"theme.xml", L"", std::move(bytes)});
+    std::set<std::string> taken;
+    for (const std::wstring &file : theme::PackageFiles(t)) {
+        if (!theme::IsPackageComponentRef(file)) continue;
+        const std::string inPlugin = std::string(animelogon::plugin::kThemeDir) + ToUtf8(file);
+        const package::Entry *e = c.reader->Find(inPlugin);
+        if (!e) return refused(L"names " + file + L", which the plugin does not carry under theme/");
+        std::vector<uint8_t> component;
+        if (!c.reader->Read(*e, package::kMaxPackedComponentBytes, &component, &why)) return refused(why);
+        items.push_back({ToUtf8(file), L"", std::move(component)});
+        taken.insert(inPlugin);
+    }
+    for (const package::Entry &e : c.reader->Entries())
+        if (e.name.rfind(animelogon::plugin::kThemeDir, 0) == 0 && e.name != animelogon::plugin::kThemeFile &&
+            !taken.count(e.name))
+            return refused(L"the plugin carries " + FromUtf8(e.name) + L", which theme.xml does not name");
+    std::set<std::wstring> fonts;
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (files::IsFileId(value)) fonts.insert(value);
+    for (const std::wstring &id : fonts)
+        for (const animelogon::plugin::File &f : c.manifest.files) {
+            const size_t dot = f.path.rfind('.');
+            const std::string ext = dot == std::string::npos ? "" : f.path.substr(dot + 1);
+            if (f.sha256 != id || (ext != "ttf" && ext != "otf" && ext != "ttc") || f.bytes > files::kMaxFontBytes) continue;
+            const package::Entry *e = c.reader->Find(f.path);
+            std::vector<uint8_t> font;
+            if (!e || !c.reader->Read(*e, (size_t)files::kMaxFontBytes, &font, &why)) return refused(why);
+            items.push_back({"fonts/" + ToUtf8(id) + "." + ext, L"", std::move(font)});
+            break;
+        }
+
+    std::vector<uint8_t> zip;
+    package::Reader reader;
+    if (!package::WriteToMemory(items, &zip, &why) || !reader.OpenBytes(std::move(zip), &why)) return refused(why);
+    static const std::atomic<bool> kNoCancel{false};
+    return PackageOf(reader, shown, dir, kNoCancel, nullptr, title);
+}
+
+namespace {
+
+Result PackageOf(const package::Reader &reader, const std::wstring &source, const std::wstring &dir,
+                 const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &title) {
+    std::wstring why;
     std::vector<uint8_t> bytes;
     theme::Theme t;
     bool newer = false;
@@ -579,8 +662,6 @@ Result Package(const std::wstring &source, const std::wstring &dir, const std::a
     r.name = t.name;
     return r;
 }
-
-namespace {
 
 constexpr size_t kMaxComponentFiles = 512;
 constexpr uint64_t kMaxComponentTotal = 256ull * 1024 * 1024;
