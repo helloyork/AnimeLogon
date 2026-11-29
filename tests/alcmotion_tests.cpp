@@ -768,7 +768,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     CHECK(Fails(L"<panel><button action=\"component.page.set:2\"><text>a</text></button></panel>", L"is not an action"));
     CHECK(Fails(L"<panel><button action=\"wake\" color=\"#FFFFFF\"><text>a</text></button></panel>", L"<button> has no attribute color"));
     // States belong to buttons, and change what can ease.
-    CHECK(Fails(L"<panel><text hover:opacity=\"1\">a</text></panel>", L"hover: works on a <button> and what it holds"));
+    CHECK(Fails(L"<panel><text hover:opacity=\"1\">a</text></panel>", L"hover: works on a <button>, what it holds, and a <slider>"));
     CHECK(Fails(L"<panel><button action=\"wake\" pressed:color=\"#FFFFFF\"><text>a</text></button></panel>",
                 L"is not an attribute that can change on <button>"));
     CHECK(Fails(L"<panel><button action=\"wake\"><text pressed:opacity=\"2\">a</text></button></panel>", L"is not a value for opacity"));
@@ -852,4 +852,97 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     placed.Draw();
     const skin::Resolved &now = placed.view.Drawn();
     CHECK(!now.panels.empty() && !now.panels[0].lines.empty() && Near(now.panels[0].lines[0].texts[0].live.scale, 0.5f, 0.01f));
+}
+
+TEST(alcmotion_sliders_set_what_they_bind) {
+    // A slider sets a value AnimeLogon can set, named alone; it holds nothing and sits where an
+    // inline element does, though not in a button.
+    CHECK(Fails(L"<panel><slider/></panel>", L"a <slider> needs bind:value"));
+    CHECK(Fails(L"<panel><slider bind:value={battery.level}/></panel>", L"a <slider> sets system.volume or system.brightness"));
+    CHECK(Fails(L"<panel><slider bind:value={system.volume * 2}/></panel>", L"a <slider> sets system.volume"));
+    CHECK(Fails(L"<panel><slider bind:value={system.volume}></slider></panel>", L"<slider> holds nothing"));
+    CHECK(Fails(L"<panel><button action=\"wake\"><slider bind:value={system.volume}/></button></panel>", L"<button> cannot hold <slider>"));
+    CHECK(Fails(L"<panel><slider bind:value={system.volume} value=\"0.5\"/></panel>", L"<slider> has no attribute value"));
+    CHECK(Fails(L"<panel><slider bind:value={system.volume} thumb=\"3\"/></panel>", L"is not a value for thumb"));
+    CHECK(Fails(L"<panel><slider bind:value={system.volume} hover:color=\"#FF0000\" pressed:step=\"0.1\"/></panel>",
+                L"pressed:step is not an attribute that can change on <slider>"));
+    CHECK(Compile(L"<panel><line><slider bind:value={ system.brightness } thumb=\"0.4\" hover:thumb=\"0.5\"/></line></panel>") != nullptr);
+
+    // The system actions, written as words.
+    alc::SystemAction a;
+    CHECK(alc::ParseSystemAction(L"system.volume.step:+5", &a) && a.what == alc::SystemAction::What::Volume &&
+          a.how == alc::SystemAction::How::Step && a.amount == 5);
+    CHECK(alc::ParseSystemAction(L"system.brightness.step:-10", &a) && a.what == alc::SystemAction::What::Brightness && a.amount == -10);
+    CHECK(alc::ParseSystemAction(L"system.volume.set:0", &a) && a.how == alc::SystemAction::How::Set && a.amount == 0);
+    CHECK(alc::ParseSystemAction(L"system.brightness.set:100", &a) && a.amount == 100);
+    CHECK(alc::ParseSystemAction(L"system.mute.toggle", &a) && a.what == alc::SystemAction::What::Mute);
+    CHECK(alc::ParseSystemAction(L"display.off", &a) && a.what == alc::SystemAction::What::Display);
+    for (const wchar_t *bad : {L"system.volume.step:5", L"system.volume.step:+0", L"system.volume.step:+101", L"system.volume.set:101",
+                               L"system.volume.set:05", L"system.volume.set:-1", L"system.volume.set:", L"system.mute.on",
+                               L"system.brightness", L"display.on", L"system.volume.step:+5 "})
+        CHECK(!alc::ParseSystemAction(bad, nullptr) && !alc::IsAction(bad, 1));
+    CHECK(alc::IsAction(L"display.off", 1) && alc::IsAction(L"system.volume.step:-2", 1));
+    CHECK(Compile(L"<panel><line><button action=\"system.mute.toggle\" wheel-up=\"system.volume.step:+2\" "
+                  L"wheel-down=\"system.volume.step:-2\" longpress=\"display.off\"><text>a</text></button></line></panel>") != nullptr);
+
+    // Evaluated: drawn as a bar filled to the value, a button of its own that sets it.
+    data::Snapshot d;
+    d.system.volume = 0.4f;
+    d.system.mute = true;
+    d.system.device = L"Speakers";
+    d.system.brightness = 0.75f;
+    auto c = std::make_shared<alc::Component>();
+    CHECK(alc::Parse(ToUtf8(kMeta + L"<panel><line><text>{system.volume} {system.mute} {system.device} {system.brightness}</text>"
+                                    L"<slider bind:value={system.volume} length=\"4\" thumb=\"0.3\" step=\"0.1\" hover:thumb=\"0.5\" "
+                                    L"pressed:thickness=\"0.3\"/></line></panel>"),
+                     c.get(), nullptr));
+    CHECK(alc::Instance(c, {}).reads().system);
+    alc::Moment m = At(&d);
+    const skin::Resolved r = alc::Instance(c, {}).Render(m);
+    CHECK(r.panels.size() == 1 && r.buttons.size() == 1);
+    if (r.panels.size() != 1 || r.buttons.size() != 1) return;
+    const skin::Line &line = r.panels[0].lines[0];
+    CHECK(line.texts.size() == 2 && line.texts[0].value == L"0.4 true Speakers 0.75");
+    const skin::Text &s = line.texts[1];
+    CHECK(s.slider && s.bar && s.button == 0 && Near(s.fraction, 0.4f, 0.001f) && s.length == 4.0f && s.thumb == 0.3f);
+    CHECK(r.buttons[0].binds == L"system.volume" && r.buttons[0].step == 0.1f && r.buttons[0].action.empty());
+    // Hovered and held, its own hover: and pressed: change it.
+    m.hovered = m.pressed = r.buttons[0].key;
+    const skin::Text &held = alc::Instance(c, {}).Render(m).panels[0].lines[0].texts[1];
+    CHECK(held.thumb == 0.5f && held.thickness == 0.3f);
+    // With nothing known it is empty, and system.* has nothing to say.
+    const skin::Resolved unknown = alc::Instance(c, {}).Render(At());
+    CHECK(unknown.panels.size() == 1 && unknown.panels[0].lines[0].texts[1].fraction == 0.0f &&
+          unknown.panels[0].lines[0].texts[0].value == L"   ");
+    CHECK(!alc::Instance(Compile(L"<panel><text>a</text></panel>"), {}).reads().system);
+    CHECK(alc::Instance(Compile(L"<panel><button action=\"display.off\"><text>a</text></button></panel>"), {}).reads().system);
+
+    // Drawn: pressed along its track, at least kGrip em tall, its ends where the track's are.
+    Canvas flow;
+    CHECK(flow.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
+                    L"<slider bind:value={system.volume} length=\"4\" thickness=\"0.1\" space=\"1\" color=\"#FF0000\"/></line></panel>"));
+    flow.Draw();
+    const float em = Canvas::kHeight * 0.2f;
+    const std::vector<SkinView::Region> regions = flow.view.Regions(0);
+    const D2D1_RECT_F bar = flow.BoundOf(L"p1.l1.r1");
+    CHECK(regions.size() == 1);
+    if (regions.size() == 1) {
+        const SkinView::Region &g = regions[0];
+        CHECK(g.button.binds == L"system.volume");
+        CHECK(Near(g.to.x - g.from.x, 4 * em, 1.5f) && Near(g.from.y, g.to.y, 0.5f) && Near(g.to.x, bar.right, 1.5f));
+        CHECK(g.rect.bottom - g.rect.top >= SkinView::kGrip * em - 1.0f && g.rect.left < g.from.x && g.rect.right > g.to.x);
+    }
+    // Turned upright in a free panel, empty at the bottom: its ends are one above the other.
+    Canvas upright;
+    CHECK(upright.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
+                       L"<slider x=\"2\" y=\"2\" rotate=\"-90\" bind:value={system.volume} length=\"3\" thumb=\"0.4\"/></panel>"));
+    upright.Draw();
+    const std::vector<SkinView::Region> standing = upright.view.Regions(0);
+    CHECK(standing.size() == 1);
+    if (standing.size() == 1) {
+        const SkinView::Region &g = standing[0];
+        CHECK(Near(g.from.x, g.to.x, 1.0f) && Near(g.from.y - g.to.y, 3 * em, 1.5f));
+        CHECK(Near((g.from.x + g.to.x) / 2, 2 * em, 1.5f) && Near((g.from.y + g.to.y) / 2, 2 * em, 1.5f));
+        CHECK(g.rect.bottom - g.rect.top > 3 * em && g.rect.right - g.rect.left >= SkinView::kGrip * em - 1.0f);
+    }
 }

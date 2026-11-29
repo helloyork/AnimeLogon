@@ -302,11 +302,12 @@ bool Refresh(const std::wstring &preview) {
     const bool plain = !darker && !blurred;
     // A scene drawn with its theme's values is another picture than its own still.bmp; a scene that
     // is not keeps the key it always had.
-    const bool own = wallpaper.source == plan::Source::Scene && !wallpaper.ownStill.empty() &&
-                     wallpaper.path == wallpaper.ownStill;
-    std::wstring drawn = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
-    // A plugin's still is its version's: a newer version is baked again.
-    if (wallpaper.source == plan::Source::Plugin) drawn = L" plugin " + wallpaper.pluginVersion;
+    const bool own = !wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill;
+    const std::wstring file = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
+    std::wstring drawn = wallpaper.source == plan::Source::Scene ? file : std::wstring();
+    // A plugin's still is its version's, and the room its engine queued (pluginstills.h): a newer
+    // version, or another room, is baked again.
+    if (wallpaper.source == plan::Source::Plugin) drawn = L" plugin " + wallpaper.pluginVersion + file;
     // A video's key is what it was before themes, so the same video keeps the same background.
     const std::wstring key =
         (video ? animelogon::Format(L"%s|%s|%s", kVersion, wallpaper.id.c_str(), placed.c_str())

@@ -51,6 +51,12 @@ const plan::Wallpaper *StillToDraw(const plan::Plan &plan, const std::set<std::w
     return nullptr;
 }
 
+void KeepOnlyStill(const std::wstring &path) {
+    const std::wstring name = path.substr(path.find_last_of(L'\\') + 1), theme = ThemeOf(name);
+    if (theme.empty()) return;
+    Delete([&](const std::wstring &other) { return ThemeOf(other) == theme && _wcsicmp(other.c_str(), name.c_str()) != 0; });
+}
+
 SceneStills::SceneStills() = default;
 SceneStills::~SceneStills() = default;
 
@@ -134,8 +140,8 @@ bool SceneStills::Tick(bool allowed) {
         return false;
     }
     // A theme keeps one still: the one for its values now.
-    const std::wstring name = path_.substr(path_.find_last_of(L'\\') + 1), theme = ThemeOf(name);
-    Delete([&](const std::wstring &other) { return ThemeOf(other) == theme && _wcsicmp(other.c_str(), name.c_str()) != 0; });
+    const std::wstring name = path_.substr(path_.find_last_of(L'\\') + 1);
+    KeepOnlyStill(path_);
     ALOG(L"scene: %s drawn with its theme's settings as %s in %llu ms", id_.c_str(), name.c_str(),
          GetTickCount64() - started_);
     host_.reset();

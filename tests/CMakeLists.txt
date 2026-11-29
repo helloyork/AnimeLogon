@@ -58,6 +58,11 @@ target_sources(animelogon_tests PRIVATE loop_tests.cpp)
 target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
 # Font files in theme packages: their entries, importing them into the library, exporting them when asked.
 target_sources(animelogon_tests PRIVATE package_font_tests.cpp)
+# What the logon screen sets for components: the volume, mute and brightness, read back without
+# changing anything (overlay/src/systemcontrol.cpp, with the output device the sound would use).
+target_sources(animelogon_tests PRIVATE systemcontrol_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/systemcontrol.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/audio.cpp)
+target_link_libraries(animelogon_tests PRIVATE mmdevapi)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)

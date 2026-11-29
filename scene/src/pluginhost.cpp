@@ -88,20 +88,24 @@ Engine::~Engine() = default;
 
 bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     s_.reset();
-    if (!device) return Fail(why, L"no graphics device");
+    const bool draws = l.mode != pluginipc::Mode::Prepare;
+    if (!device && draws) return Fail(why, L"no graphics device");
     if (l.width <= 0 || l.height <= 0 || l.width > 16384 || l.height > 16384) return Fail(why, L"invalid texture size");
     if (l.values.size() > pluginipc::kValuesMax) return Fail(why, L"the values are too long");
     auto s = std::make_unique<State>();
     s->device = device;
-    device->GetImmediateContext(&s->context);
+    if (device) device->GetImmediateContext(&s->context);
     s->width = l.width;
     s->height = l.height;
 
-    ComPtr<IDXGIDevice> dxgi;
-    ComPtr<IDXGIAdapter> adapter;
+    // Prepare mode without a device leaves the adapter zero: the default one.
     DXGI_ADAPTER_DESC ad{};
-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad)))
-        return Fail(why, L"the graphics adapter cannot be identified");
+    if (device) {
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&ad)))
+            return Fail(why, L"the graphics adapter cannot be identified");
+    }
 
     s->commandMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(pluginipc::Command), nullptr);
     s->statusMap = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(pluginipc::Status), nullptr);
@@ -121,10 +125,10 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     c.fps = l.fps >= 0 && l.fps < 1000 ? l.fps : 60;
     c.quality = l.quality;
     c.insertAfter = l.insertAfter;
+    c.advance = l.advance ? 1 : 0;
     c.valuesBytes = (uint32_t)l.values.size();
     memcpy(c.values, l.values.data(), l.values.size());
 
-    const bool draws = l.mode != pluginipc::Mode::Prepare;
     if (draws && (!s->Texture(s->back, s->backMutex, &s->backHandle, s->backCopy, s->backView) ||
                   !s->Texture(s->front, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
         return Fail(why, L"the shared textures cannot be made");
@@ -149,6 +153,7 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     std::wstring line = Quoted(l.exe) + L" " + mode + Format(L" --contract %u", pluginipc::kContract) + L" --package " + Quoted(l.package);
     if (!l.state.empty()) line += L" --state " + Quoted(l.state);
     if (!l.log.empty()) line += L" --log " + Quoted(l.log);
+    if (!l.stillOut.empty()) line += L" --still-out " + Quoted(l.stillOut);
     if (!l.extra.empty()) line += L" " + l.extra;
     line += L" --ipc";
     for (HANDLE h : handles) line += Format(L" %llu", (unsigned long long)(uintptr_t)h);
@@ -264,6 +269,8 @@ std::string Engine::room() const {
         if ((unsigned char)ch < 0x20 || (unsigned char)ch > 0x7e) ch = '?';
     return room;
 }
+
+LONG Engine::roomRevision() const { return s_ ? s_->status->roomRevision : 0; }
 
 void Engine::Wake() {
     if (s_) InterlockedExchange(&s_->command->wake, 1);

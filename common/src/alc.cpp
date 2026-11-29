@@ -44,8 +44,59 @@ int PageNumber(const std::wstring &text, int most) {
 
 }  // namespace
 
+// N in a system action: a whole number from 0 to 100 without leading zeros, -1 when it is not one.
+int Percent(const std::wstring &text) {
+    if (text.empty() || text.size() > 3 || (text.size() > 1 && text[0] == L'0')) return -1;
+    int n = 0;
+    for (wchar_t c : text) {
+        if (c < L'0' || c > L'9') return -1;
+        n = n * 10 + (c - L'0');
+    }
+    return n <= 100 ? n : -1;
+}
+
+bool ParseSystemAction(const std::wstring &action, SystemAction *out) {
+    SystemAction a;
+    if (action == L"system.mute.toggle") {
+        a.what = SystemAction::What::Mute;
+        a.how = SystemAction::How::Toggle;
+    } else if (action == L"display.off") {
+        a.what = SystemAction::What::Display;
+        a.how = SystemAction::How::Off;
+    } else {
+        std::wstring rest;
+        if (action.compare(0, 14, L"system.volume.") == 0) {
+            a.what = SystemAction::What::Volume;
+            rest = action.substr(14);
+        } else if (action.compare(0, 18, L"system.brightness.") == 0) {
+            a.what = SystemAction::What::Brightness;
+            rest = action.substr(18);
+        } else {
+            return false;
+        }
+        if (rest.compare(0, 5, L"step:") == 0 && rest.size() > 6 && (rest[5] == L'+' || rest[5] == L'-')) {
+            const int n = Percent(rest.substr(6));
+            if (n < 1) return false;
+            a.how = SystemAction::How::Step;
+            a.amount = rest[5] == L'+' ? n : -n;
+        } else if (rest.compare(0, 4, L"set:") == 0) {
+            const int n = Percent(rest.substr(4));
+            if (n < 0) return false;
+            a.how = SystemAction::How::Set;
+            a.amount = n;
+        } else {
+            return false;
+        }
+    }
+    if (out) *out = a;
+    return true;
+}
+
+bool IsBindable(const std::wstring &path) { return path == L"system.volume" || path == L"system.brightness"; }
+
 bool IsAction(const std::wstring &action, int pages) {
     if (action == L"wake" || action == L"component.page.next" || action == L"component.page.previous") return true;
+    if (ParseSystemAction(action, nullptr)) return true;
     const std::wstring set = L"component.page.set:";
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
 }
@@ -285,8 +336,8 @@ const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", 
                                     L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop"};
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
 // which take its attributes, and images and shapes.
-const wchar_t *const kChecked[] = {L"panel", L"line",  L"text",     L"bar",    L"spectrum",
-                                   L"shadow", L"backdrop", L"image", L"shape", L"animate"};
+const wchar_t *const kChecked[] = {L"panel",  L"line",     L"text",  L"bar",   L"spectrum", L"shadow",
+                                   L"backdrop", L"image", L"shape", L"animate", L"slider"};
 // The transitions transition:, in: and out: may name.
 const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
@@ -308,7 +359,7 @@ bool Holds(const std::wstring &parent, const std::wstring &child) {
     if (parent.empty()) return child == L"panel";
     if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || OneOf(child, kInline);
     if (parent == L"line") return OneOf(child, kInline);
-    if (parent == L"button") return OneOf(child, kInline) && child != L"button";
+    if (parent == L"button") return OneOf(child, kInline) && child != L"button" && child != L"slider";
     if (parent == L"pages") return child == L"line" || OneOf(child, kInline);
     return false;
 }
@@ -1133,7 +1184,8 @@ private:
             }
         }
         if (node.name == L"button" && !CheckButton(node, at)) return false;
-        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate") && !closed)
+        if (node.name == L"slider" && !CheckSlider(node, at)) return false;
+        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate" || node.name == L"slider") && !closed)
             return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
             Stop stop;
@@ -1170,6 +1222,24 @@ private:
         return true;
     }
 
+    // A <slider> sets the value its bind:value names, one AnimeLogon can set (IsBindable), so the
+    // value is written as that name alone. Without a frontend script nothing else can be bound.
+    bool CheckSlider(const Node &node, size_t at) {
+        const Directive *bind = nullptr;
+        for (const Directive &d : node.directives) {
+            if (d.kind == Directive::Kind::Bind && d.value.name == L"value") bind = &d;
+            else if (d.kind == Directive::Kind::Bind) return Fail(at, L"a <slider> binds its value: bind:value={...}");
+        }
+        if (!bind) return Fail(at, L"a <slider> needs bind:value={system.volume} or another value it sets");
+        const int index = bind->value.expression;
+        if (index < 0 || (size_t)index >= out_->expressions.size()) return Fail(at, L"bind:value binds to {a value}");
+        std::wstring path;
+        for (wchar_t c : out_->expressions[index].source())
+            if (!IsSpace(c)) path += c;
+        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume or system.brightness, not " + path);
+        return true;
+    }
+
     // hover: and pressed: change attributes of a <button> and of what it holds while it is
     // hovered or pressed: on the button, its elements' opacity and how they are turned and moved;
     // on an element in it, anything of that element that can ease (skin::Animatable).
@@ -1177,12 +1247,12 @@ private:
         static const wchar_t *const kButtonStates[] = {L"opacity", L"scale", L"rotate", L"dx", L"dy"};
         for (const Node &node : nodes) {
             if (node.kind == Node::Kind::Element) {
-                const bool button = node.name == L"button";
+                const bool button = node.name == L"button", slider = node.name == L"slider";
                 for (const Directive &d : node.directives) {
                     if (d.kind != Directive::Kind::Hover && d.kind != Directive::Kind::Pressed) continue;
                     const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
                     const std::wstring prefix = d.kind == Directive::Kind::Hover ? L"hover:" : L"pressed:";
-                    if (!button && !inButton) return Fail(at, prefix + L" works on a <button> and what it holds");
+                    if (!button && !inButton && !slider) return Fail(at, prefix + L" works on a <button>, what it holds, and a <slider>");
                     const std::wstring &name = d.value.name;
                     if (button ? !OneOf(name, kButtonStates) : !skin::Animatable(node.name, name))
                         return Fail(at, prefix + name + L" is not an attribute that can change on <" + node.name + L">");

@@ -11,10 +11,12 @@
 //   ...          its own files, which only the program reads
 //
 // plugin.xml:
-//   <plugin id="<16 lowercase hex digits>" version="1.2.3" contract="1" key="1" arch="x64|arm64">
+//   <plugin id="<16 lowercase hex digits>" version="1.2.3" contract="1" key="1">
 //     <name lang="zh-Hans">...</name> ...          its name, by language; at least one
 //     <scene width height still thumb/>            its size, and a still picture and a thumbnail (PNG files)
-//     <engine exe="engine/....exe"/>
+//     <engine arch="x64|arm64" exe="engine/....exe"/> ...  the program, once for each architecture it runs
+//                                                    on; this build starts its own and refuses a plugin
+//                                                    without one
 //     <timing prepare_after_desktop_ms/>           how long after reaching the desktop it picks the next screen
 //     <settings> ... </settings>                   the settings a theme gives it, below
 //     <migrate> <key from to/> ... </migrate>      setting ids renamed since an earlier version
@@ -56,7 +58,7 @@ constexpr size_t kMaxSettings = 32;
 constexpr size_t kMaxLabel = 48, kMaxDetail = 120;  // characters
 constexpr size_t kMaxName = 64;                     // characters of a name
 
-// The architecture this build runs as, as plugin.xml's arch writes it: "x64" or "arm64".
+// The architecture this build runs as, as an <engine>'s arch writes it: "x64" or "arm64".
 const wchar_t *Architecture();
 
 // A label and detail in one language.
@@ -82,11 +84,13 @@ struct File {
 };
 
 struct Manifest {
-    std::wstring id, version, arch;
+    std::wstring id, version;
     int contract = 0, key = 0;
     std::map<std::wstring, std::wstring> names;  // by language
     int width = 0, height = 0;
-    std::string still, thumb, engine;            // archive paths
+    std::string still, thumb;                    // archive paths
+    std::map<std::wstring, std::string> engines;  // the program's archive path, by architecture
+    std::string engine;                          // the one for this build's Architecture(); empty when none
     unsigned prepareAfterDesktopMs = 0;
     std::vector<Setting> settings;
     std::vector<std::pair<std::wstring, std::wstring>> migrate;  // old id, new id
@@ -173,5 +177,29 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why, c
 // Ends every process whose program lies under `dir`, waiting up to `waitMs` for them to go: a
 // plugin's engine, before its directory is replaced or removed. False when one could not be ended.
 bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000);
+
+// --- what the logon screen keeps for a plugin, per theme ---------------------------------------
+
+// What an engine remembers between screens of one theme (its --state): %ProgramData%\AnimeLogon\
+// plugins\<plugin id>\<theme id>, kept out of the plugin's own directory, which a newer version
+// replaces whole. The engine writes there as it likes; nothing of AnimeLogon's is inside.
+std::wstring StatesDir();  // plugins\, which holds a directory for each plugin
+std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId);
+
+// The room the engine has queued for a theme's next screen, as it last said in prepare mode
+// (pluginipc.h Status::roomRevision and room): the revision moves on whenever the room does, and
+// names the still drawn for it (wallpaper.h PluginStillPath). Kept beside the state directory as
+// <theme id>.room, written by the overlay only:
+//   revision=<0..2^31-1>
+//   room=<what the engine called it, printable ASCII, at most 63 characters>
+struct Room {
+    long revision = 0;
+    std::string name;
+};
+std::wstring RoomPath(const std::wstring &pluginId, const std::wstring &themeId);
+std::string SerializeRoom(const Room &room);
+bool ParseRoom(std::string_view text, Room *out);
+// False, leaving `out` alone, when there is none yet or it is not administrators-only.
+bool ReadRoom(const std::wstring &pluginId, const std::wstring &themeId, Room *out);
 
 }  // namespace animelogon::plugin

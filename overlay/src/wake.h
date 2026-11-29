@@ -4,6 +4,9 @@
 // keys are held is erased the moment presence is established. Nothing is logged by key and
 // nothing is forwarded. The one key that wakes the screen is withheld from the password box
 // behind the video; every other key reaches Windows untouched.
+//
+// The volume, mute and media keys neither wake the screen nor are withheld: Windows does what
+// they say while the screen stays up.
 #pragma once
 
 #include <windows.h>
@@ -14,6 +17,9 @@
 namespace wake {
 
 using Keys = std::array<bool, 256>;
+
+// Volume down, up and mute, and next, previous, stop and play/pause.
+inline bool IsSoundKey(DWORD vk) { return vk >= VK_VOLUME_MUTE && vk <= VK_MEDIA_PLAY_PAUSE; }
 
 // Fallback for when raw input cannot be registered.
 inline Keys CaptureKeys() {
@@ -61,6 +67,7 @@ public:
             if (key == VK_SHIFT && kb.MakeCode != 0) key = kb.MakeCode == 0x36 ? VK_RSHIFT : VK_LSHIFT;
             else if (key == VK_CONTROL) key = (kb.Flags & RI_KEY_E0) ? VK_RCONTROL : VK_LCONTROL;
             else if (key == VK_MENU) key = (kb.Flags & RI_KEY_E0) ? VK_RMENU : VK_LMENU;
+            if (IsSoundKey(key)) return false;
             if (kb.Flags & RI_KEY_BREAK) {
                 held_[key] = false;
                 return false;
@@ -104,7 +111,7 @@ public:
         if (!active()) return false;
         bool pressed = false;
         for (size_t key = 1; key < 255; ++key) {
-            if (key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU) continue;
+            if (key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || IsSoundKey((DWORD)key)) continue;
             pressed = (keys[key] && !polled_[key]) || pressed;
         }
         polled_ = keys;
@@ -127,9 +134,9 @@ private:
 };
 
 // A key that would type into, or submit, the password box. Chords, modifiers, locks,
-// function keys, Escape and Tab are left to Windows.
+// function keys, Escape, Tab and the sound keys are left to Windows.
 inline bool IsWakeKey(DWORD vk, bool ctrl, bool alt, bool win) {
-    if (ctrl || alt || win) return false;
+    if (ctrl || alt || win || IsSoundKey(vk)) return false;
     switch (vk) {
     case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
     case VK_MENU: case VK_LMENU: case VK_RMENU:

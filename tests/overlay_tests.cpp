@@ -62,6 +62,14 @@ public:
         if (id == kClockComponent) return ::animelogon::LoadComponent(id, component, why);
         return *why = L"no such component", false;
     }
+    // A plugin's queued room for a theme, by "<plugin id> <theme id>".
+    std::map<std::wstring, long> rooms;
+    bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override {
+        const auto it = rooms.find(pluginId + L" " + themeId);
+        if (it == rooms.end()) return false;
+        *revision = it->second;
+        return true;
+    }
 };
 
 WallpaperInfo Video(const std::wstring &id, bool sound) {
@@ -518,6 +526,22 @@ TEST(PlanShowsAPluginByItsStill) {
     // its still is what stays.
     std::vector<plan::Wallpaper> wallpapers{shown};
     CHECK(plan::ShowBuiltInInstead(&wallpapers, id).empty() && wallpapers[0].source == plan::Source::Plugin);
+    // The still its engine draws for the room it queued is named before it is there, and shown once it
+    // is; another room is another name.
+    const Settings settings = ParseSettings(L"theme = " + kThemeT + L"\ntheme." + kThemeT + L".wallpaper.room-a = off\n");
+    CHECK(shown.ownStill == PluginStillPath(kThemeT, id, L"1.8.0", 0, shown.values));
+    store.rooms[id + L" " + kThemeT] = 4;
+    struct Drawn : FakeStore {
+        std::wstring there;
+        bool HasPicture(const std::wstring &p) const override { return p == there; }
+    } drawn;
+    static_cast<FakeStore &>(drawn) = store;
+    drawn.there = PluginStillPath(kThemeT, id, L"1.8.0", 4, shown.values);
+    const plan::Wallpaper own = plan::Build(settings, Monitors(1), drawn).displays[0].wallpaper;
+    CHECK(own.ownStill == drawn.there && own.path == drawn.there);
+    drawn.rooms[id + L" " + kThemeT] = 5;
+    const plan::Wallpaper next = plan::Build(settings, Monitors(1), drawn).displays[0].wallpaper;
+    CHECK(next.ownStill != drawn.there && next.path == w.imagePath);
 }
 
 // A theme's brightness reaches the display it is on, from theme.xml or from settings.ini.

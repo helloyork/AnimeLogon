@@ -7,14 +7,23 @@
 //   nodevice    leaves with 2 at once
 //   notakeover  draws, and never answers a wake
 //   hang        draws; woken, takes over and its frame thread stops (no heartbeat), alive
+//   idle        draws; woken, takes over, and a moment later is back at its idle picture (kIdle),
+//               beating until it is stopped, then leaves with 0
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
 // The first line of Command::values is copied into Status::room.
+//
+// With --prepare it keeps a revision in --state's "revision" file, moved on by an advance (and by the
+// first call), names the room "room-<revision>", and writes the still to --still-out as a 32-bit
+// top-down BMP of BGRA (revision & 255, 0x40, 0x80, 255) with biSizeImage 0, as the real engine does.
+//   badstill    the still is half as wide as asked
+//   unprepared  exits 0 without saying it prepared
 #include <windows.h>
 #include <d3d11_1.h>
 #include <dxgi1_4.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -44,10 +53,14 @@ bool Open(ID3D11Device *device, HANDLE h, ComPtr<ID3D11Texture2D> *t, ComPtr<IDX
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
-    std::wstring behave = L"frames";
+    std::wstring behave = L"frames", state, stillOut;
+    bool prepare = false;
     std::vector<HANDLE> handles;
     for (int i = 1; i < argc; ++i) {
         if (!wcscmp(argv[i], L"--behave") && i + 1 < argc) behave = argv[++i];
+        else if (!wcscmp(argv[i], L"--prepare")) prepare = true;
+        else if (!wcscmp(argv[i], L"--state") && i + 1 < argc) state = argv[++i];
+        else if (!wcscmp(argv[i], L"--still-out") && i + 1 < argc) stillOut = argv[++i];
         else if (!wcscmp(argv[i], L"--ipc"))
             while (i + 1 < argc) handles.push_back((HANDLE)(uintptr_t)_wcstoui64(argv[++i], nullptr, 10));
     }
@@ -62,6 +75,55 @@ int wmain(int argc, wchar_t **argv) {
         const std::string values(cmd->values, std::min<size_t>(cmd->valuesBytes, sizeof(cmd->values)));
         const std::string first = values.substr(0, values.find('\n'));
         memcpy(st->room, first.data(), std::min(first.size(), sizeof(st->room) - 1));
+    }
+    if (prepare) {
+        if (stillOut.empty() || state.empty() || !cmd->width || !cmd->height || cmd->mode != (uint32_t)ipc::Mode::Prepare)
+            return (int)ipc::kExitBadCall;
+        CreateDirectoryW(state.c_str(), nullptr);
+        const std::wstring revisionPath = state + L"\\revision";
+        LONG revision = 0;
+        FILE *f = nullptr;
+        if (!_wfopen_s(&f, revisionPath.c_str(), L"rb") && f) {
+            fscanf_s(f, "%ld", &revision);
+            fclose(f);
+        }
+        if (cmd->advance || revision == 0) {
+            ++revision;
+            if (!_wfopen_s(&f, revisionPath.c_str(), L"wb") && f) {
+                fprintf(f, "%ld", revision);
+                fclose(f);
+            }
+        }
+        const std::string room = "room-" + std::to_string(revision);
+        memset(st->room, 0, sizeof(st->room));
+        memcpy(st->room, room.data(), room.size());
+        st->roomRevision = revision;
+        const UINT w = behave == L"badstill" ? cmd->width / 2 : cmd->width, h = cmd->height;
+        std::vector<BYTE> px((size_t)w * h * 4);
+        for (size_t i = 0; i < px.size(); i += 4) {
+            px[i] = (BYTE)(revision & 255);
+            px[i + 1] = 0x40;
+            px[i + 2] = 0x80;
+            px[i + 3] = 255;
+        }
+        BITMAPFILEHEADER fh{};
+        BITMAPINFOHEADER ih{};
+        ih.biSize = sizeof(ih);
+        ih.biWidth = (LONG)w;
+        ih.biHeight = -(LONG)h;
+        ih.biPlanes = 1;
+        ih.biBitCount = 32;
+        ih.biCompression = BI_RGB;
+        fh.bfType = 0x4D42;
+        fh.bfOffBits = sizeof(fh) + sizeof(ih);
+        fh.bfSize = fh.bfOffBits + (DWORD)px.size();
+        if (_wfopen_s(&f, stillOut.c_str(), L"wb") || !f) return 1;
+        fwrite(&fh, sizeof(fh), 1, f);
+        fwrite(&ih, sizeof(ih), 1, f);
+        fwrite(px.data(), 1, px.size(), f);
+        fclose(f);
+        if (behave != L"unprepared") InterlockedExchange(&st->state, ipc::kPrepared);
+        return 0;
     }
     if (behave == L"nodevice") return (int)ipc::kExitNoDevice;
 
@@ -90,7 +152,10 @@ int wmain(int argc, wchar_t **argv) {
             InterlockedExchange(&st->state, ipc::kTookOver);
             if (behave == L"hang") Sleep(INFINITE);
         }
-        if (woken && GetTickCount64() - tookOverAt > 300) return (int)ipc::kExitDismissed;
+        if (woken && GetTickCount64() - tookOverAt > 300) {
+            if (behave != L"idle") return (int)ipc::kExitDismissed;
+            InterlockedExchange(&st->state, ipc::kIdle);
+        }
         if (!woken && behave != L"silent" && backMutex->AcquireSync(0, 0) == S_OK) {
             const float b[4] = {0x80 / 255.f, 0x40 / 255.f, (frame & 255) / 255.f, 1.f};  // red, green, blue, alpha
             context->ClearRenderTargetView(backRtv.Get(), b);
@@ -110,5 +175,6 @@ int wmain(int argc, wchar_t **argv) {
         }
         Sleep(16);
     }
+    if (behave == L"idle") return (int)ipc::kExitNotWoken;
     return (int)(woken ? ipc::kExitDismissed : ipc::kExitNotWoken);
 }

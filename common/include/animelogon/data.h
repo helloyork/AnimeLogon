@@ -4,7 +4,9 @@
 //   battery.*  the logon screen reads the battery itself;
 //   until.*    a date the component gives (its panel's `until`), counted from today;
 //   media.*    what is playing in the signed-in person's session, which only that session can
-//              read: its agent reports it, the service checks and keeps it (live.h).
+//              read: its agent reports it, the service checks and keeps it (live.h);
+//   system.*   the output device's volume and the built-in screen's brightness, read by the logon
+//              screen for format 2 components.
 //
 // A component names data in three ways: a text's value ("{battery.percent}%"), a bar's value
 // ("{media.progress}", a fraction from 0 to 1), and a condition ("media.state=playing"). Nothing
@@ -43,15 +45,24 @@ struct Media {
     uint64_t at = 0;                         // when `position` was read, as UTC FILETIME ticks
 };
 
+// The machine's sound and screen as the logon screen has them.
+struct System {
+    float volume = -1.0f;      // the output device's level, 0..1; -1 when there is no device
+    bool mute = false;
+    std::wstring device;       // that device's name, as Windows shows it (CleanText)
+    float brightness = -1.0f;  // the built-in screen's, 0..1; -1 when there is none it can set
+};
+
 struct Snapshot {
     Battery battery;
     Media media;
+    System system;
 };
 
 // The battery as Windows reports it now.
 Battery ReadBattery();
-// What previews show in place of the real thing: a battery at 76% with 3:25 left, and a song
-// partway through, read at `now` (UTC FILETIME ticks).
+// What previews show in place of the real thing: a battery at 76% with 3:25 left, a song partway
+// through, read at `now` (UTC FILETIME ticks), the volume at 60% and the brightness at 80%.
 Snapshot Sample(uint64_t now);
 
 struct Date {
