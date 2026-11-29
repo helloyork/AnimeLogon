@@ -5,7 +5,7 @@ A format 2 component is a folder:
 ```text
 my-component/
   component.alc     the component: settings, markup, expressions
-  assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg
+  assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg, and Lottie animations: .json
                     and sounds: .wav .mp3 .m4a .aac .flac .wma
   lib/              Lua modules its scripts require (scripts are not run yet)
 ```
@@ -85,7 +85,7 @@ elements. Words go only inside `<text>`.
 | `<text>` | words and `{expressions}`, `<animate>` | as format 1's text; and `strike`, `lines`, `overflow`, `scroll-speed`, `outline`, `outline-color`, `outline-opacity`, `glow`, `glow-color`, `glow-opacity` |
 | `<bar>` | `<animate>` | `value`, a number from 0 to 1 (required); as format 1's bar otherwise |
 | `<spectrum>` | | as format 1's spectrum |
-| `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask` |
+| `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask`, `segment`, `loop`: see [Animated images](#animated-images) |
 | `<shape>` | `<animate>` | `kind`, `width`, `height`, `color`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `radius`, `start`, `sweep`, `thickness`, `space`, `d`, `viewbox`, `dash`, `colors`, `angle` |
 | `<chart/>` | | `values` (required), `kind`, `width`, `height`, `min`, `max`, `count`, `color`, `opacity`, `colors`, `angle`, `stroke-width`, `fill-opacity`, `gap`, `radius`, `smooth`, `dash`, `space`: see [Charts](#charts) |
 | `<shadow/>` | | as format 1's |
@@ -109,9 +109,8 @@ sides) or `fill` (stretched). `radius` rounds its corners (em); `mask="ellipse"`
 ellipse inside the box instead, so a square box with `fit="cover" mask="ellipse"` gives a round
 cover picture. An SVG is drawn at 512 pixels on its longer side; any image is kept at 2048 at most.
 
-An animated GIF plays round and round on the lock screen. Its frames are decoded when the
-component is imported, at most 256 of them, made smaller if all of them together would pass 24
-million pixels. APNG and animated WebP show their first frame.
+An animated GIF, APNG or WebP, or a Lottie animation (`.json`), plays: see
+[Animated images](#animated-images).
 
 **Shapes.** `kind` is `rect` (the default), `ellipse`, `ring`, `arc`, `line` or `path`, drawn in a
 box `width` em wide and `height` em tall. `color` and `opacity` fill it, or `colors` (stops, as a
@@ -132,6 +131,47 @@ bounds.
 ```
 
 Images, shapes, charts and bars sit on the line centred on its words.
+
+### Animated images
+
+An animated GIF, APNG or WebP, or a Lottie animation, plays round and round on the lock screen.
+Each is turned into frames when the component is imported, at most 256 of them, made smaller if
+all of them together would pass 24 million pixels. GIF, APNG and WebP frames are drawn as a browser
+draws them, each for as long as the file says (a frame of 10 ms or less shows for 100 ms). WebP
+needs Windows' WebP Image Extension, as a still WebP does.
+
+A Lottie animation is a `.json` file as Bodymovin, LottieFiles and other tools export it, without
+expressions, text layers or images outside the file (embed them as PNG or JPEG). `.lottie` files are
+not read: export plain JSON. It is drawn at its own frame rate, at most 60 frames a second (30 when
+that keeps it sharper, fewer for one longer than 256 frames allow, down to 10 a second; what does not
+fit is left out), and as large as the component draws it on a 4K display, half again for a panel
+the person makes larger: an `<image size="1">` in a panel of `size="4"` is drawn 130 pixels tall.
+Its markers become parts the `<image>` can play by name.
+
+`segment` chooses the part that plays:
+
+| Value | Plays |
+|---|---|
+| none, or `""` | all of it, round and round with the lock screen's clock |
+| a name: `"playing"` | the Lottie marker of that name (a name it does not have plays all of it) |
+| frames: `"12-30"`, `"4"` | those frames, counted from 0 as the file has them; one number is one frame, still |
+| seconds: `"0.5s-1.25s"`, `"2s"` | the frames showing from the first time to the second; one time is the frame showing then |
+
+A value that reads as frames or seconds is never a name. For a Lottie animation, count in seconds
+or name its markers: its frames are the ones drawn at import, not the ones in the file.
+
+`loop="false"` plays the part once and holds its last frame. A part starts from its first frame when
+the image appears, and again whenever `segment` (or `loop`) gives another value, so one image can
+show states:
+
+```svelte
+<image src="assets/equalizer.json" size="1.2"
+       segment={media.state == "playing" and "playing" or "paused"}/>
+<image src="assets/bell.json" segment={time.minute == 0 and "ring" or "rest"} loop="false"/>
+```
+
+Previews in the AnimeLogon app show an animated image still, at the frame of its part that covers
+the most of its box.
 
 ### Charts
 
@@ -524,7 +564,9 @@ network and keyboard are read only while a component on the screen reads them.
 ## Checking and looking
 
 - `component_check component.alc` (or the folder's `.alcomponent`) reads it as the importer does,
-  decodes every asset (saying how an animated GIF plays), and says what it reads.
+  decodes every asset (saying how an animated image plays and which parts a Lottie animation
+  names), and says what it reads. A `segment` naming a part the image does not have is an error.
 - `skin_preview picture.png out.png --skin component.alc [--startup] [--data sample]
-  [--time 21:05:30] [setting=value ...]` draws it over a picture, as on a lock screen or, with
-  `--startup`, on the start-up screen.
+  [--time 21:05:30] [--motion 0.5] [setting=value ...]` draws it over a picture, as on a lock screen
+  or, with `--startup`, on the start-up screen. Animated images show their poster, as the app's
+  previews do, unless `--motion` says how many seconds after the component came up to draw it.
