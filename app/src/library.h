@@ -11,6 +11,7 @@
 #include "animelogon/files.h"
 #include "animelogon/greeting.h"
 #include "animelogon/music.h"
+#include "animelogon/plugin.h"
 #include "animelogon/resolve.h"
 #include "animelogon/rotation.h"
 #include "animelogon/settings.h"
@@ -78,6 +79,10 @@ public:
     // The theme's scene wallpaper as the library stores it; false for anything else, and for a scene
     // in the first format, which has no settings any more.
     bool LoadScene(const std::wstring &theme, animelogon::scenegraph::Document *out) const;
+    // The theme's plugin wallpaper (plugin.h): its manifest as installed, and its wallpaper. False
+    // for anything else. Only shown and checked against here; whatever starts the plugin's program
+    // checks the whole plugin again.
+    bool LoadPlugin(const std::wstring &theme, animelogon::plugin::Manifest *out, animelogon::WallpaperInfo *info = nullptr) const;
 
     // Writes settings.ini. False when it could not; the edits stay in memory.
     bool Save();

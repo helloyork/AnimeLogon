@@ -31,6 +31,7 @@
 #include "steam_workshop.h"
 #include "workshop.h"
 #include "agent.h"
+#include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
 
 namespace app {
@@ -126,9 +127,10 @@ private:
     void FoundWorkshop();
     void ImportWorkshop(const json::Value &ids, bool wallpaper);
     void ImportComponent(bool add);
-    // A sound file the user picks, into the library's files\ and the open theme's greeting.
-    // A sound file of the person's own for the open theme: one of its greeting's sounds, or its music.
-    void ImportSound(bool music);
+    // A sound file of the person's own for the open theme, into the library's files\: one of its
+    // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
+    // wallpaper (plugin.h).
+    void ImportSound(bool music, const std::wstring &setting = L"");
     // A font file the user picks, into the library's files\ and as the value of `key` of the open
     // theme's `instance`, a font setting or adjustment; with no `instance`, only into the library
     // (the settings page's list of fonts).
@@ -252,14 +254,22 @@ private:
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
+    // A scene or a plugin wallpaper drawn for a preview of one theme at one size.
     struct SceneEntry {
         std::unique_ptr<animelogon::scene::Preview> preview;
+        std::unique_ptr<animelogon::plugin::Preview> plugin;
+        animelogon::plugin::Manifest manifest;  // a plugin's
+        animelogon::skin::Values given;         // the theme's values a plugin was last given
         std::wstring signature;
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
+    // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
+    // preview mode, or the theme's still where it cannot draw.
+    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, SceneEntry *entry,
+                     std::vector<uint8_t> *bytes, std::wstring *bounds);
     PreviewMedia previewMedia_;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker

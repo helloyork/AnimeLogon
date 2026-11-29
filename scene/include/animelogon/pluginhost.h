@@ -33,6 +33,7 @@ struct Launch {
     uint32_t quality = 0;        // RenderQuality
     uint64_t insertAfter = 0;    // host: the window it puts its own beneath when it takes over
     bool advance = false;        // prepare: queue another room for the next screen, not keep the one queued
+    bool audio = false;          // preview: let its voice and music play
     std::wstring stillOut;       // prepare: where it writes the still of the room queued
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
     std::wstring extra;          // further arguments, for a test engine
@@ -79,6 +80,10 @@ public:
     bool TookOver() const { return state() == pluginipc::kTookOver; }
     // Replaces the values it draws with.
     void SetValues(const std::string &values);
+    // Preview mode: what it shows (the lock screen, or the sign-in screen with stand-in controls at
+    // `mock`, pluginipc.h kMock* slots, in texture pixels), and the pointer over the preview.
+    void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);
+    void Point(int x, int y, bool down);
 
 private:
     struct State;

@@ -158,8 +158,9 @@ export interface Option {
 // A setting of a component (or of a scene wallpaper), changed for the whole of it.
 export interface Setting {
   id: string;
-  // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text';
+  // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id;
+  // sound (a plugin's): a library sound file's id, or empty for the plugin's own
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound';
   label: string;
   detail: string;
   value: string;
@@ -178,6 +179,11 @@ export interface Setting {
   options: Option[];
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
+  // A plugin's file setting: only the library's files (a font: its font files, not the installed
+  // families); empty is the plugin's own file. A sound's chosen file by name, or missing.
+  files?: boolean;
+  fileName?: string;
+  missing?: boolean;
 }
 
 // One value of one part: p1.anchor, p1.l1.t1.size…
@@ -226,6 +232,7 @@ export interface SceneControls {
   panels: number;
   settings: Setting[];
   parts: Part[];
+  plugin?: boolean;  // the settings of a plugin wallpaper, which are shown as a scene's
 }
 
 export interface OpenTheme {

@@ -225,11 +225,23 @@ const Picture *Pictures::Still(const std::wstring &id) {
 
 const Picture *Pictures::OwnStill(const std::wstring &themeId, const std::wstring &ref) {
     const skin::Values &given = library_.settings().OverridesFor(themeId).wallpaperValues;
-    if (given.empty() || !IsWallpaperId(ref) || library_.Edited(themeId).wallpaper != ref) return nullptr;
-    scenegraph::Document scene;
-    if (!library_.LoadScene(themeId, &scene)) return nullptr;
-    // Named as the lock screen names it, from the same values (resolve.cpp).
-    const std::wstring path = SceneStillPath(themeId, ref, scenegraph::Changed(scene, given));
+    if (!IsWallpaperId(ref) || library_.Edited(themeId).wallpaper != ref) return nullptr;
+    std::wstring path;
+    plugin::Manifest m;
+    WallpaperInfo info;
+    if (library_.LoadPlugin(themeId, &m, &info)) {
+        // A plugin's: the room its program has queued for the theme's next screen, drawn with the
+        // theme's values, which the lock screen draws while somebody is at the desktop
+        // (overlay/src/pluginstills.h) and names as below. Until it has, the plugin's own still.
+        plugin::Room room;
+        plugin::ReadRoom(ref, themeId, &room);
+        path = PluginStillPath(themeId, ref, info.pluginVersion, room.revision, given);
+    } else {
+        scenegraph::Document scene;
+        if (given.empty() || !library_.LoadScene(themeId, &scene)) return nullptr;
+        // Named as the lock screen names it, from the same values (resolve.cpp).
+        path = SceneStillPath(themeId, ref, scenegraph::Changed(scene, given));
+    }
     if (path.empty()) return nullptr;
     const auto cached = stills_.find(path);
     if (cached != stills_.end()) return &cached->second;

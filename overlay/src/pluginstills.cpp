@@ -101,14 +101,24 @@ void PluginStills::Prune() {
             ALOG(L"plugin: deleted what an engine kept for %s, which is not installed (%lu)", id.c_str(), e);
             continue;
         }
+        // A file here is a room record of the earlier layout, which the library's stills\ keeps now.
         for (const auto &[name, sub] : Entries(at)) {
-            const bool room = !sub && name.size() > 5 && EqualsNoCase(std::wstring_view(name).substr(name.size() - 5), L".room");
-            const std::wstring theme = room ? name.substr(0, name.size() - 5) : name;
-            if ((sub || room) && ThemeInstalled(theme)) continue;
+            if (sub && ThemeInstalled(name)) continue;
             if (sub) secure::RemoveTree(at + L"\\" + name);
             else DeleteFileW((at + L"\\" + name).c_str());
             ALOG(L"plugin: deleted %s's %s, which no installed theme uses", id.c_str(), name.c_str());
         }
+    }
+    // The room records of themes or plugins no longer installed: <theme id>-<plugin id>.room.
+    const std::wstring stills = StillsDir();
+    const size_t ext = wcslen(plugin::kRoomExtension);
+    for (const auto &[name, sub] : Entries(stills)) {
+        if (sub || name.size() <= ext || !EqualsNoCase(std::wstring_view(name).substr(name.size() - ext), plugin::kRoomExtension)) continue;
+        const std::wstring stem = name.substr(0, name.size() - ext);
+        const size_t dash = stem.find(L'-');
+        if (dash != std::wstring::npos && ThemeInstalled(stem.substr(0, dash)) && PluginInstalled(stem.substr(dash + 1))) continue;
+        DeleteFileW((stills + L"\\" + name).c_str());
+        ALOG(L"plugin: deleted the room record %s, whose theme or plugin is not installed", name.c_str());
     }
 }
 
@@ -158,7 +168,7 @@ bool PluginStills::Start(const Job &job) {
     l.mode = pluginipc::Mode::Prepare;
     l.width = m.width;
     l.height = m.height;
-    l.values = plugin::EngineValues(m, w.values);
+    l.values = plugin::EngineValues(m, w.values, nullptr, plugin::LibraryFilePath);
     l.advance = job.advance;
     l.stillOut = out_ = l.state + L"\\still.bmp";
     if (!paths::CreateDirectories(l.state)) {

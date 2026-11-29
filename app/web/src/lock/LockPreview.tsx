@@ -211,7 +211,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const slices = ratio ? [] : wallSlices();
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
   const video = !!t && t.wallpaperKind === 'video' && motion();
-  const scene = !!t && t.wallpaperKind === 'scene';
+  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin');
   const [started, setStarted] = useState(!(video || scene));
   const [woke, setWoke] = useState(false);
   const parts = useEntering(id, query, slices.length > 1);

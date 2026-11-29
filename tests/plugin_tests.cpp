@@ -417,9 +417,9 @@ TEST(PluginStillIsNamedByItsRoom) {
     // Unlike a scene's, it has a name without values too: the room is still the engine's choice.
     CHECK(!PluginStillPath(theme, id, L"1.8.0", 0, {}).empty() && SceneStillPath(theme, id, {}).empty());
     CHECK(PluginStillPath(L"nope", id, L"1.8.0", 3, values).empty() && PluginStillPath(theme, L"nope", L"1.8.0", 3, values).empty());
-    // Where the engine keeps a theme's state, and the room's record beside it.
+    // Where the engine keeps a theme's state, and the room's record beside the still.
     CHECK(plugin::StateDir(id, theme) == plugin::StatesDir() + L"\\" + id + L"\\" + theme);
-    CHECK(plugin::RoomPath(id, theme) == plugin::StateDir(id, theme) + L".room");
+    CHECK(plugin::RoomPath(id, theme) == StillsDir() + L"\\" + theme + L"-" + id + L".room");
 }
 
 TEST(PluginRoomRecordRoundTrips) {
@@ -448,9 +448,67 @@ TEST(PluginEngineValues) {
     const std::string got = plugin::EngineValues(
         m, {{L"room-b", L"off"}, {L"old-volume", L"80"}, {L"lang", L"fr"}, {L"music", L"x"}, {L"nobody", L"1"}}, &dropped);
     CHECK(got == "room-a=on\nroom-b=off\nvoice=off\nvolume=80\nlang=zh\n");
-    CHECK((dropped == std::vector<std::wstring>{L"lang", L"nobody"}));
+    CHECK((dropped == std::vector<std::wstring>{L"lang", L"music", L"nobody"}));
     // The new id wins over the old.
     CHECK(plugin::EngineValues(m, {{L"old-volume", L"80"}, {L"volume", L"20"}}).find("volume=20\n") != std::string::npos);
+}
+
+TEST(PluginSettingsAsTheThemePageShowsThem) {
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(FakePlugin().Manifest(), &m, &why));
+    const plugin::Setting *a = m.FindSetting(L"room-a"), *voice = m.FindSetting(L"voice"), *volume = m.FindSetting(L"volume"),
+                          *lang = m.FindSetting(L"lang"), *music = m.FindSetting(L"music"), *font = m.FindSetting(L"font");
+    CHECK(a && voice && volume && lang && music && font);
+    if (!a || !voice || !volume || !lang || !music || !font) return;
+    // The value in effect: the theme's where the setting takes it, an earlier id's for the new one
+    // unless the new one has its own, the default otherwise.
+    CHECK(plugin::ValueOf(m, {}, L"volume") == L"50" && plugin::ValueOf(m, {{L"volume", L"200"}}, L"volume") == L"50");
+    CHECK(plugin::ValueOf(m, {{L"old-volume", L"80"}}, L"volume") == L"80");
+    CHECK(plugin::ValueOf(m, {{L"old-volume", L"80"}, {L"volume", L"20"}}, L"volume") == L"20");
+    CHECK(plugin::ValueOf(m, {}, L"music").empty() && plugin::ValueOf(m, {}, L"nobody").empty());
+    CHECK(plugin::ValueOf(m, {{L"music", std::wstring(64, L'a')}}, L"music") == std::wstring(64, L'a'));
+    // `when`: "$voice" while it is on, "!$voice" while it is off, "$lang=en" while English is chosen.
+    CHECK(plugin::Shown(m, {}, *a) && plugin::Shown(m, {}, *voice));
+    CHECK(!plugin::Shown(m, {}, *volume) && plugin::Shown(m, {{L"voice", L"on"}}, *volume));
+    CHECK(plugin::Shown(m, {}, *music) && !plugin::Shown(m, {{L"voice", L"on"}}, *music));
+    CHECK(!plugin::Shown(m, {{L"voice", L"on"}}, *font) && plugin::Shown(m, {{L"voice", L"on"}, {L"lang", L"en"}}, *font));
+    // Texts in a language from their <tr>, else as written.
+    CHECK(plugin::TextOf(*a, L"en").label == L"Room A" && plugin::TextOf(*a, L"ja").label == L"A");
+    CHECK(plugin::TextOf(*voice, L"en").label == L"Voice" && plugin::TextOf(*voice, L"en").detail == L"Greetings and replies");
+    CHECK(plugin::GroupOf(*a, L"ja") == L"Heya" && plugin::GroupOf(*a, L"en") == L"Rooms" && plugin::GroupOf(*voice, L"ja").empty());
+    CHECK(plugin::OptionOf(*lang, lang->base.options[0], L"ja") == L"Chugokugo");
+    CHECK(plugin::OptionOf(*lang, lang->base.options[0], L"en") == L"Chinese" && plugin::OptionOf(*lang, lang->base.options[1], L"ja") == L"English");
+}
+
+TEST(PluginEngineValuesNameLibraryFiles) {
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(FakePlugin().Manifest(), &m, &why));
+    const std::wstring sound(64, L'a'), font(64, L'b'), gone(64, L'c');
+    // Where the caller finds a library file of a kind, here from a list.
+    std::map<std::wstring, std::wstring> known{{L"audio " + sound, L"D:\\library\\files\\" + sound + L".wav"},
+                                               {L"font " + font, L"D:\\library\\files\\" + font + L".ttf"}};
+    const plugin::FilePath find = [](const plugin::Setting &s, const std::wstring &id, void *context) -> std::wstring {
+        const auto *list = static_cast<const std::map<std::wstring, std::wstring> *>(context);
+        const auto it = list->find(s.file + L" " + id);
+        return it == list->end() ? L"" : it->second;
+    };
+    // A file setting goes as the full path of the file it names.
+    std::vector<std::wstring> dropped;
+    const std::string got = plugin::EngineValues(m, {{L"music", sound}, {L"font", font}}, &dropped, find, &known);
+    CHECK(got.find("music=D:\\library\\files\\" + std::string(64, 'a') + ".wav\n") != std::string::npos);
+    CHECK(got.find("font=D:\\library\\files\\" + std::string(64, 'b') + ".ttf\n") != std::string::npos && dropped.empty());
+    // A sound named for a font, or a file the library does not have, leaves the plugin its own, and is said.
+    std::vector<std::wstring> own;
+    const std::string mine = plugin::EngineValues(m, {{L"music", font}, {L"font", gone}}, &own, find, &known);
+    CHECK(mine.find("music=") == std::string::npos && mine.find("font=") == std::string::npos);
+    CHECK((own == std::vector<std::wstring>{L"music", L"font"}));
+    // Nothing names a file: nothing goes, and nothing is said.
+    std::vector<std::wstring> none;
+    CHECK(plugin::EngineValues(m, {}, &none, find, &known).find("music=") == std::string::npos && none.empty());
+    // Without a way to find files, none goes.
+    CHECK(plugin::EngineValues(m, {{L"music", sound}}).find("music=") == std::string::npos);
 }
 
 TEST(PluginCommandLine) {

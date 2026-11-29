@@ -7,6 +7,8 @@
 #include <string>
 
 #include "animelogon/components.h"
+#include "animelogon/i18n.h"
+#include "animelogon/plugin.h"
 #include "animelogon/settings.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
@@ -63,10 +65,17 @@ public:
     mutable int writes = 0;
     rotation::State rotationState;
     std::map<std::wstring, files::File> files;  // the library's sound files
+    std::map<std::wstring, files::File> fonts;  // the library's font files, looked up by id only
 
     bool LoadFile(const std::wstring &id, files::File *out) const override {
         const auto it = files.find(id);
         if (it == files.end()) return false;
+        *out = it->second;
+        return true;
+    }
+    bool LoadFont(const std::wstring &id, files::File *out) const override {
+        const auto it = fonts.find(id);
+        if (it == fonts.end()) return false;
         *out = it->second;
         return true;
     }
@@ -233,6 +242,85 @@ TEST(AppScenePictureSettingsTakeLibraryPictures) {
     for (size_t i = 0; i < hero[L"options"].size(); ++i) offered = offered || hero[L"options"][i][L"value"].Str() == kWallpaperY;
     CHECK(offered);
     CHECK(library.SetValue(L"wallpaper",L"hero",L"pic") && library.settings().OverridesFor(kThemeT).wallpaperValues.empty());
+}
+
+// A plugin wallpaper's settings (plugin.h) are offered as a scene's, in the window's language, and
+// take what the plugin takes: its file settings a library file of their kind, or none for its own.
+TEST(AppOffersAPluginsSettings) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"plugin-settings-" + RandomHex(6) + L".xml";
+    const std::string hash(64, '0');
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"1111111111111111\" version=\"1.0.0\" contract=\"1\" key=\"1\">"
+        "<name lang=\"en\" text=\"P\"/><scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>"
+        "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/><timing prepare_after_desktop_ms=\"15000\"/>"
+        "<settings><group label=\"Fangjian\"><tr lang=\"en\" label=\"Rooms\"/>"
+        "<toggle id=\"room-a\" label=\"Jia\" default=\"on\"><tr lang=\"en\" label=\"Room A\"/></toggle></group>"
+        "<toggle id=\"voice\" label=\"Yuyin\" default=\"off\"><tr lang=\"en\" label=\"Voice\" detail=\"Greetings\"/></toggle>"
+        "<number id=\"volume\" label=\"Yinliang\" min=\"0\" max=\"100\" step=\"1\" default=\"50\" when=\"$voice\"/>"
+        "<file id=\"music\" kind=\"audio\" label=\"Qumu\"/><file id=\"font\" kind=\"font\" label=\"Ziti\"/></settings>"
+        "<migrate><key from=\"old-volume\" to=\"volume\"/></migrate><files>"
+        "<file path=\"engine/engine.exe\" bytes=\"1\" sha256=\"" + hash + "\"/><file path=\"still.png\" bytes=\"1\" sha256=\"" + hash +
+        "\"/><file path=\"thumb.png\" bytes=\"1\" sha256=\"" + hash + "\"/></files></plugin>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+    auto stores = Stores();
+    auto &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Plugin;
+    wp.pluginPath = path;
+    wp.pluginVersion = L"1.0.0";
+    const std::wstring sound(64, L'a'), font(64, L'b');
+    stores.files[sound] = files::File{sound, files::Kind::Audio, L"song.mp3", 30};
+    stores.fonts[font] = files::File{font, files::Kind::Font, L"hand.ttf", 0, L"Hand", L"ttf"};
+    // A value kept under the id an earlier version gave the setting.
+    stores.settings += L"theme." + kThemeT + L".wallpaper.old-volume = 80\r\n";
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    const auto values = [&] { return library.settings().OverridesFor(kThemeT).wallpaperValues; };
+
+    // Values the settings take, and nothing else.
+    CHECK(library.SetValue(L"wallpaper", L"voice", L"on"));
+    CHECK(!library.SetValue(L"wallpaper", L"volume", L"200") && !library.SetValue(L"wallpaper", L"nobody", L"1"));
+    CHECK(!library.SetValue(L"wallpaper", L"p1.size", L"25"));
+    // A file setting names a library file of its kind.
+    CHECK(library.SetValue(L"wallpaper", L"music", sound) && !library.SetValue(L"wallpaper", L"music", font));
+    CHECK(library.SetValue(L"wallpaper", L"font", font) && !library.SetValue(L"wallpaper", L"font", sound));
+    CHECK(!library.SetValue(L"wallpaper", L"music", std::wstring(64, L'c')) && !library.SetValue(L"wallpaper", L"music", L"x"));
+
+    i18n::UseText(i18n::Lang::En, "{}", "{}");
+    json::Writer writer;
+    library.WriteOpen(writer);
+    i18n::Use(i18n::Lang::ZhHans);
+    json::Value opened;
+    CHECK(json::Parse(writer.text(), &opened));
+    CHECK(opened[L"wallpaper"][L"kind"].Str() == L"plugin" && opened[L"wallpaper"][L"scene"][L"plugin"].Bool());
+    const auto &settings = opened[L"wallpaper"][L"scene"][L"settings"];
+    CHECK(settings.size() == 5);
+    // In the window's language where the plugin has one; the old id's value counts for the new one.
+    CHECK(settings[0][L"label"].Str() == L"Room A" && settings[0][L"group"].Str() == L"Rooms" && settings[0][L"value"].Str() == L"on");
+    CHECK(settings[1][L"label"].Str() == L"Voice" && settings[1][L"detail"].Str() == L"Greetings" && settings[1][L"modified"].Bool());
+    CHECK(settings[2][L"value"].Str() == L"80" && settings[2][L"modified"].Bool() && settings[2][L"shown"].Bool());
+    CHECK(settings[2][L"label"].Str() == L"Yinliang");
+    CHECK(settings[3][L"kind"].Str() == L"sound" && settings[3][L"files"].Bool() && settings[3][L"fileName"].Str() == L"song.mp3");
+    CHECK(settings[4][L"kind"].Str() == L"font" && settings[4][L"files"].Bool() && settings[4][L"value"].Str() == font);
+
+    // Setting the default keeps no value, under either id.
+    CHECK(library.SetValue(L"wallpaper", L"volume", L"50") && !values().count(L"volume") && !values().count(L"old-volume"));
+    CHECK(library.SetValue(L"wallpaper", L"music", L"") && !values().count(L"music"));
+    // The fonts list knows the theme shows the font file; once the file is gone, the plugin's own.
+    const auto users = library.FileUsers();
+    CHECK(users.count(font) && users.at(font) == std::vector<std::wstring>{kThemeT});
+    CHECK(library.ForgetFont(font) == 1 && !values().count(L"font"));
+    CHECK(library.ClearValues(L"wallpaper", {L"voice"}) && library.Modifications(kThemeT) == 0);
 }
 
 TEST(AppJsonReadsMessages) {

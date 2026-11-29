@@ -130,8 +130,10 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     }
     std::vector<std::wstring> dropped;
     plugin::Launch l;
-    l.values = plugin::EngineValues(m, c.values, &dropped);
-    for (const std::wstring &key : dropped) ALOG(L"plugin: %s: the theme's value for %s is not one it takes -- dropped", c.id.c_str(), key.c_str());
+    l.values = plugin::EngineValues(m, c.values, &dropped, plugin::LibraryFilePath);
+    for (const std::wstring &key : dropped)
+        ALOG(L"plugin: %s: the theme's value for %s is not one it takes, or names a file the library does not have -- dropped",
+             c.id.c_str(), key.c_str());
     l.exe = plugin::LocalPath(c.dir, m.engine);
     l.package = c.dir;
     l.state = plugin::StateDir(c.id, c.theme);  // with the room prepare mode queued (pluginstills.h)

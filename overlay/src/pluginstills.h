@@ -15,7 +15,7 @@
 //   state directory.
 // - The engine writes the still into the theme's state directory. It is checked, made canonical
 //   (bitmap.h) and written into the library (wallpaper.h PluginStillPath), then the room's revision
-//   beside the state directory (plugin.h ReadRoom), from which the plan names the still. A theme
+//   beside it (plugin.h ReadRoom), from which the plan and the settings app name the still. A theme
 //   keeps one still.
 // - What the engine remembers of themes and plugins no longer installed is deleted.
 #pragma once

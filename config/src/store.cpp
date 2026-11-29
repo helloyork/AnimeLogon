@@ -843,8 +843,9 @@ DWORD Target::Move(const std::wstring &from, const std::wstring &to) const {
     return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_WRITE_THROUGH) ? ERROR_SUCCESS : GetLastError();
 }
 
-// A component's value names a library file by its id: a font file, for a font (files.h). Any value
-// shaped like an id counts, so that a file is never taken away from under a setting.
+// A component's value names a library file by its id: a font file, for a font (files.h); so does a
+// plugin's file setting, a sound or a font (plugin.h). Any value shaped like an id counts, so that
+// a file is never taken away from under a setting.
 void FilesNamedBy(const skin::Values &values, std::set<std::wstring> *named) {
     for (const auto &[key, value] : values)
         if (files::IsFileId(value)) named->insert(value);
@@ -854,6 +855,7 @@ std::set<std::wstring> FilesNamedBy(const Settings &settings) {
     std::set<std::wstring> named;
     for (const auto &[theme, o] : settings.themeOverrides) {
         for (const auto &[instance, i] : o.instances) FilesNamedBy(i.values, &named);
+        FilesNamedBy(o.wallpaperValues, &named);
         if (o.greetingSounds)
             for (const std::wstring &ref : *o.greetingSounds)
                 if (files::IsFileId(ref)) named.insert(ref);
