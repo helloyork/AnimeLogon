@@ -1,9 +1,10 @@
-// A signed plugin's engine (plugin.h) as a child process: started with the wire of pluginipc.h,
+// A plugin's engine (plugin.h) as a child process: started with the wire of pluginipc.h,
 // its frames taken from the two shared textures into textures it cannot reach, and stopped.
 //
-// Unlike the scene renderer (scenehost.h) the engine is the owner's signed program, not a stranger's
-// file: it runs with the starting process's own token on its own desktop, because in host mode it
-// takes the logon screen over and draws the password screen itself. What still holds:
+// Unlike the scene renderer (scenehost.h) the engine is not sandboxed: it is a program an
+// administrator chose to install, warned that it gets the whole computer, and it runs with the
+// starting process's own token on its own desktop, because in host mode it takes the logon screen
+// over and draws the password screen itself. What still holds:
 // - it is in a job that ends it when this side goes, so it never outlives the process watching it;
 // - it inherits exactly the handles it is given, and opens nothing of AnimeLogon's by name;
 // - everything it writes into the shared memory is read as untrusted numbers and copied text.

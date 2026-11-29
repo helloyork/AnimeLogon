@@ -651,7 +651,6 @@ bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *
         }
     } else if (w.kind == WallpaperKind::Plugin) {
         payload.push_back(WallpaperDir(id) + L"\\" + plugin::kManifestName);
-        payload.push_back(WallpaperDir(id) + L"\\" + plugin::kSignatureName);
     } else if (w.kind == WallpaperKind::Image) payload.push_back(WallpaperImagePath(id));
     else payload.push_back(WallpaperVideoPath(id));
     if (w.hasAudio) payload.push_back(WallpaperAudioPath(id));
@@ -1034,7 +1033,7 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
     return t.RemoveTree(In(t, WallpaperDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
 }
 
-int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result, const plugin::Trust *trust) {
+int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result) {
     if (!IsImportDir(dir)) return commit::kBadArgs;
     constexpr const wchar_t *kArchiveName = L"plugin.alplugin";
     std::wstring why;
@@ -1044,8 +1043,7 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
     // reads it through that one handle. Whatever the staged name led to, nothing is written unless
     // all of it verifies.
     plugin::Checked c;
-    if (!plugin::CheckArchive(dir + L"\\" + kArchiveName, &c, &why, trust ? *trust : plugin::Release()))
-        return Refused(L"plugin: refused", why);
+    if (!plugin::CheckArchive(dir + L"\\" + kArchiveName, &c, &why)) return Refused(L"plugin: refused", why);
     const plugin::Manifest &m = c.manifest;
     if (!IsWallpaperId(m.id) || m.id == kBundledWallpaper) return Refused(L"plugin: refused", L"its id is not one a wallpaper may have");
     for (const wchar_t *kept : {kInfoName, plugin::kStillName})
@@ -1102,8 +1100,8 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
         if (e != ERROR_SUCCESS) break;
         if (entry.name == m.still) still = bytes;
     }
-    // The still as the logon screen reads pictures. These bytes are the signed plugin's, checked
-    // against plugin.xml above, which is why this one picture is decoded here rather than as the
+    // The still as the logon screen reads pictures. Its bytes come from the plugin, whose program
+    // is about to run as SYSTEM anyway, so this one picture is decoded here rather than as the
     // signed-in user, as every picture from anywhere else is (image.h).
     if (e == ERROR_SUCCESS) {
         image::Picture picture;
@@ -1116,7 +1114,6 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
         e = bmp.empty() ? ERROR_INVALID_DATA : t.WriteBytes(incoming + L"\\" + plugin::kStillName, bmp.data(), bmp.size());
     }
     if (e == ERROR_SUCCESS) e = t.WriteBytes(incoming + L"\\" + plugin::kManifestName, c.xml.data(), c.xml.size());
-    if (e == ERROR_SUCCESS) e = t.WriteBytes(incoming + L"\\" + plugin::kSignatureName, c.signature.data(), c.signature.size());
     if (e == ERROR_SUCCESS) {
         WallpaperInfo info;
         info.kind = WallpaperKind::Plugin;
@@ -1125,6 +1122,7 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
         info.height = m.height;
         info.pluginVersion = m.version;
         info.pluginContract = m.contract;
+        // What the plugin is held to each time before its program starts (plugin::CheckInstalled).
         info.sha256 = c.sha256;
         SYSTEMTIME st;
         GetLocalTime(&st);

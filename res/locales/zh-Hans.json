@@ -22,7 +22,7 @@
   "busy.previewing": "正在制作「{name}」的预览",
   "busy.processing": "正在处理「{name}」",
   "busy.reading": "正在读取「{name}」",
-  "busy.checking_plugin": "正在验证「{name}」",
+  "busy.checking_plugin": "正在检查「{name}」",
   "busy.transcoding": "正在转码「{name}」",
 
   "button.back": "上一步",
@@ -838,7 +838,7 @@
   "package.error.compressed": "这个主题包经过了压缩，无法导入。.altheme 必须是不压缩（存储）的 zip 文件。可以在 7-Zip 中选择 zip 格式、压缩等级“仅存储”重新打包，或者在命令提示符中运行 tar -c --format zip --options zip:compression=store -f 主题.altheme 加上包内的文件。",
   "package.error.font": "主题包里的字体文件 {name} 无法使用：不是可用的字体文件，或内容与文件名中的哈希不符。",
   "package.error.invalid": "这个文件不是有效的主题包（.altheme）。",
-  "plugin.error.invalid": "这个文件不是有效的 AnimeLogon 插件（.alplugin），或其签名无法验证。",
+  "plugin.error.invalid": "此文件不是有效的 AnimeLogon 插件（.alplugin），或不适用于此版本的 AnimeLogon。",
   "package.error.newer": "这个主题需要新版 AnimeLogon。",
   "package.error.no_component": "主题包里缺少 theme.xml 指定的组件文件 {name}。",
   "package.error.no_wallpaper": "主题包里缺少 theme.xml 指定的壁纸文件 {name}。",

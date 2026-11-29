@@ -15,7 +15,7 @@
 // preview is made, and the battery, what is playing, the volume and the like are the samples the
 // theme page shows (data::Sample). A format 2 component sees a locked screen whose user has no name.
 //
-// Neither is drawn for a scene, which this release does not offer, or a signed plugin, whose engine
+// Neither is drawn for a scene, which this release does not offer, or a plugin, whose engine
 // draws its frames live.
 #pragma once
 
@@ -49,7 +49,7 @@ enum class Refusal {
     None,
     Missing,  // the theme is not installed
     Scene,    // its wallpaper is a scene
-    Plugin,   // its wallpaper is a signed plugin
+    Plugin,   // its wallpaper is a plugin
 };
 Refusal RefusalFor(const animelogon::Settings &settings, const std::wstring &themeId, const animelogon::ThemeStore &store);
 

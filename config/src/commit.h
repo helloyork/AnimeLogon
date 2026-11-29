@@ -11,7 +11,7 @@
 //   --commit-package <dir>           install a staged theme package under new ids
 //   --commit-file <dir> audio|font   keep a staged sound or font file in the library's files\ (files.h)
 //   --remove-file <id>               remove a file from files\ (its id is 64 lowercase hex digits)
-//   --commit-plugin <dir>            install a staged signed plugin as wallpapers\<its id> (plugin.h);
+//   --commit-plugin <dir>            install a staged plugin as wallpapers\<its id> (plugin.h);
 //                                    a plugin is removed with --remove-wallpaper
 //   --switch-on, --switch-off        turn the logon screen overlay on or off
 //

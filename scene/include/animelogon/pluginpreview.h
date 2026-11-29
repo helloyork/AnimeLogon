@@ -1,4 +1,4 @@
-// A signed plugin wallpaper (plugin.h) as the settings app shows it: its program in preview mode,
+// A plugin wallpaper (plugin.h) as the settings app shows it: its program in preview mode,
 // started as the person using the app, its frames read back into bitmaps for the page.
 //
 // - The installed plugin is checked as the logon screen checks it (CheckInstalled) before its

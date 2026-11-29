@@ -68,11 +68,10 @@ bool LoadStored(const std::wstring &id, WallpaperInfo *info, std::wstring *why) 
     if (!ParseWallpaperInfo(FromUtf8(bytes), &w, &reason)) return *why = L"wallpaper.ini " + reason, false;
     w.id = id;
     if (w.kind == WallpaperKind::Plugin) {
-        // Its manifest and signature, and the size of what the manifest lists. Before anything starts
-        // the plugin, plugin::CheckInstalled verifies the signature again and hashes its program.
+        // Its manifest, and the size of what the manifest lists. Before anything starts the plugin,
+        // plugin::CheckInstalled holds plugin.xml to the hash recorded here and hashes its program.
         w.pluginPath = WallpaperDir(id) + L"\\" + plugin::kManifestName;
         if (!TrustedPayload(w.pluginPath, &w.bytes, why) ||
-            !TrustedPayload(WallpaperDir(id) + L"\\" + plugin::kSignatureName, &w.bytes, why) ||
             !secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes))
             return false;
         plugin::Manifest m;

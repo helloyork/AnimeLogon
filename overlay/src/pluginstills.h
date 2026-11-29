@@ -1,4 +1,4 @@
-// A signed plugin's still for a theme's next screen (animelogon/plugin.h, prepare mode of contract 1).
+// A plugin's still for a theme's next screen (animelogon/plugin.h, prepare mode of contract 1).
 // The engine picks the room that screen will show and draws it, so that what comes before its first
 // frame -- the still that covers the screen, the sign-in background baked from it (bake.h), the other
 // displays -- is the room the engine then draws.

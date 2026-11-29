@@ -35,10 +35,12 @@
 //                       file the package carried, which a value of theme.xml's components names and
 //                       whose bytes are what the folder's name says; kept in files\ as --commit-file
 //                       keeps one.
-//   --commit-plugin     plugin.alplugin, a signed plugin (plugin.h), checked in full here: the
-//                       signature against the keys built into this program, and every file against
-//                       the manifest. It is installed as the wallpaper of the plugin's own id; a newer
-//                       version replaces an installed one whole, in place, the same version is
+//   --commit-plugin     plugin.alplugin, a plugin (plugin.h), checked in full here: its contract and
+//                       architecture, and every file against the manifest. Nothing says who made it:
+//                       the settings app has warned the person and asked them to confirm before this
+//                       runs. It is installed as the wallpaper of the plugin's own id, with the SHA-256
+//                       of its plugin.xml in wallpaper.ini, which it is held to before each start; a
+//                       newer version replaces an installed one whole, in place, the same version is
 //                       left as it is, and an older one is refused.
 //
 // Everything is written through a Target, so tests can run the same code against a plain
@@ -54,9 +56,6 @@
 
 #include "animelogon/settings.h"
 
-namespace animelogon::plugin {
-struct Trust;
-}
 
 namespace store {
 
@@ -121,13 +120,11 @@ struct PluginResult {
     std::wstring previousVersion;   // the version it replaced, or found; empty for a new install
     bool skipped = false;           // the same version was installed already: nothing was written
 };
-// Installs a staged signed plugin: a new install, or in place of an installed one with the same id
-// and an older version, after ending its program if it is running. The same version installed
-// already is left alone, and kOk returned with `skipped` set. The new files are
-// written beside the old, which they replace only once complete. `trust` is plugin::Release() unless
-// a test gives its own keys.
-int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result = nullptr,
-                 const animelogon::plugin::Trust *trust = nullptr);
+// Installs a staged plugin: a new install, or in place of an installed one with the same id and an
+// older version, after ending its program if it is running. The same version installed already is
+// left alone, and kOk returned with `skipped` set. The new files are written beside the old, which
+// they replace only once complete.
+int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result = nullptr);
 
 // The library files settings.ini names: every theme's greeting sounds and music that are files (files.h).
 std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);

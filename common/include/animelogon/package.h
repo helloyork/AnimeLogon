@@ -37,10 +37,11 @@
 //   preview.png                     optional
 // with at most kMaxComponentEntries entries. Neither kind of archive may hold the other's files.
 //
-// .alplugin, a signed plugin (plugin.h), is read only through OpenPlugin, and no other archive
-// may hold any of its files:
+// .alplugin, a plugin (plugin.h), is read only through OpenPlugin, and no other archive may hold
+// any of its files:
 //   plugin.xml                      exactly one; at most kMaxPluginManifestBytes
-//   plugin.sig                      exactly one; kPluginSignatureBytes
+//   plugin.sig                      at most one, at most kPluginSignatureBytes; earlier plugins came
+//                                   signed, and nothing reads it now
 //   anything else                   the files plugin.xml lists, each at most kMaxPluginFileBytes;
 //                                   names of printable ASCII without spaces, at most 64 bytes
 // with at most kMaxPluginEntries entries. Every other kind of archive refuses a program or
@@ -199,7 +200,8 @@ struct Item {
 bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstring *why);
 // The same into memory.
 bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
-// A plugin archive into memory, by the plugin's rules: plugin.xml, plugin.sig, then the rest by name.
+// A plugin archive into memory, by the plugin's rules: plugin.xml, plugin.sig if given, then the rest
+// by name.
 bool WritePluginToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
 // A stored zip for a person to open with any zip tool, which no reader here accepts: the settings
 // app's diagnostics. Any name is taken that is a plain relative path -- no absolute path, "..",

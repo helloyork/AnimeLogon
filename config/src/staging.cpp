@@ -401,6 +401,7 @@ Result Plugin(const std::wstring &source, const std::wstring &dir) {
     if (r.name.empty()) r.name = c.manifest.id;
     r.plugin = c.manifest.id;
     r.version = c.manifest.version;
+    r.author = c.manifest.author;
     return r;
 }
 

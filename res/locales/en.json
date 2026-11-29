@@ -22,7 +22,7 @@
   "busy.previewing": "Making a preview of “{name}”",
   "busy.processing": "Processing “{name}”",
   "busy.reading": "Reading “{name}”",
-  "busy.checking_plugin": "Verifying “{name}”",
+  "busy.checking_plugin": "Checking “{name}”",
   "busy.transcoding": "Converting “{name}”",
 
   "button.back": "Back",
@@ -838,7 +838,7 @@
   "package.error.compressed": "This theme package is compressed and can't be imported. An .altheme file must be an uncompressed (stored) zip file. Repack it in 7-Zip as a zip with the compression level “Store”, or run tar -c --format zip --options zip:compression=store -f theme.altheme followed by the package's files in Command Prompt.",
   "package.error.font": "The package's font file {name} can't be used: it isn't a font file that can be used, or its contents don't match the hash in its name.",
   "package.error.invalid": "This file isn't a valid theme package (.altheme).",
-  "plugin.error.invalid": "This file isn't a valid AnimeLogon plug-in (.alplugin), or its signature can't be verified.",
+  "plugin.error.invalid": "This file isn't a valid AnimeLogon plug-in (.alplugin), or it isn't made for this version of AnimeLogon.",
   "package.error.newer": "This theme needs a newer version of AnimeLogon.",
   "package.error.no_component": "The package lacks the component file {name} that theme.xml names.",
   "package.error.no_wallpaper": "The package lacks the wallpaper file {name} that theme.xml names.",

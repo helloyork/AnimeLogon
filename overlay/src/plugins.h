@@ -1,4 +1,4 @@
-// A signed plugin's engine on the logon screen (animelogon/plugin.h, animelogon/pluginhost.h, host
+// A plugin's engine on the logon screen (animelogon/plugin.h, animelogon/pluginhost.h, host
 // mode of contract 1). One engine per appearance at most: the primary display's plugin, else the
 // first display's.
 //

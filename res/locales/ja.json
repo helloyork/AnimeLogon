@@ -22,7 +22,7 @@
   "busy.previewing": "「{name}」のプレビューを作成しています",
   "busy.processing": "「{name}」を処理しています",
   "busy.reading": "「{name}」を読み込んでいます",
-  "busy.checking_plugin": "「{name}」を検証しています",
+  "busy.checking_plugin": "「{name}」を確認しています",
   "busy.transcoding": "「{name}」を変換しています",
 
   "button.back": "戻る",
@@ -838,7 +838,7 @@
   "package.error.compressed": "このテーマ パッケージは圧縮されているため、インポートできません。.altheme は非圧縮 (格納) の zip ファイルである必要があります。7-Zip で zip 形式と圧縮レベル「無圧縮」を選んで再パッケージ化するか、コマンド プロンプトで tar -c --format zip --options zip:compression=store -f テーマ.altheme に続けてパッケージ内のファイルを指定して実行してください。",
   "package.error.font": "テーマ パッケージ内のフォント ファイル {name} は使用できません。使用できるフォント ファイルではないか、内容がファイル名のハッシュと一致しません。",
   "package.error.invalid": "このファイルは有効なテーマ パッケージ (.altheme) ではありません。",
-  "plugin.error.invalid": "このファイルは有効な AnimeLogon プラグイン (.alplugin) ではないか、署名を検証できません。",
+  "plugin.error.invalid": "このファイルは有効な AnimeLogon プラグイン (.alplugin) ではないか、このバージョンの AnimeLogon 用ではありません。",
   "package.error.newer": "このテーマには新しいバージョンの AnimeLogon が必要です。",
   "package.error.no_component": "theme.xml で指定されたコンポーネント ファイル {name} がテーマ パッケージにありません。",
   "package.error.no_wallpaper": "theme.xml で指定された壁紙ファイル {name} がテーマ パッケージにありません。",

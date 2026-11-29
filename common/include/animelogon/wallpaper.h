@@ -13,8 +13,8 @@
 // entry, loaded and trusted like any other; while it is missing, the default theme shows the
 // built-in "default" in its place.
 //
-// A signed plugin (plugin.h) is installed as the wallpaper whose id is the plugin's own, holding
-// wallpaper.ini, plugin.xml, plugin.sig and the files plugin.xml lists. A newer version of the same
+// A plugin (plugin.h) is installed as the wallpaper whose id is the plugin's own, holding
+// wallpaper.ini, plugin.xml, still.bmp and the files plugin.xml lists. A newer version of the same
 // plugin replaces that directory whole, so its id, and everything naming it, stays.
 #pragma once
 
@@ -49,7 +49,9 @@ struct WallpaperInfo {
     int pluginContract = 0;
     // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp, or
     // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml. The elevated
-    // helper fills it in and uses it to find a wallpaper that is already installed. Empty when unknown.
+    // helper fills it in and uses it to find a wallpaper that is already installed. A plugin's is
+    // also what plugin::CheckInstalled holds its plugin.xml to before the program starts. Empty when
+    // unknown.
     std::wstring sha256;
 
     // Filled in by LoadWallpaper; never stored in wallpaper.ini.
@@ -91,7 +93,7 @@ std::wstring WallpaperImagePath(const std::wstring &id);  // image.bmp
 std::wstring StillsDir();
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
                             const std::map<std::wstring, std::wstring> &values);
-// A signed plugin's still for a theme's next screen, which its engine draws for the room it has queued
+// A plugin's still for a theme's next screen, which its engine draws for the room it has queued
 // (plugin.h ReadRoom): named as a scene's is, the digits from a hash of the plugin, its version, the
 // room's revision and the theme's values, so that another room, version or values name another file
 // -- and the sign-in background baked from it follows. Written by the overlay (overlay/src/

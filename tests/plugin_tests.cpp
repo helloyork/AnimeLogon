@@ -1,14 +1,15 @@
-// Signed plugins (plugin.h): the manifest, signatures and withdrawals, the plugin archive and the
-// other archives' refusal of programs (package.h), and the elevated helper's install, in-place
-// upgrade and removal (store.h), against a key made for each run. Nothing here is signed with a key
-// a release build accepts.
+// Plugins (plugin.h): the manifest, the plugin archive and the other archives' refusal of programs
+// (package.h), the elevated helper's install, in-place upgrade and removal (store.h), and the check
+// an installed plugin passes before its program starts. Plugins are not signed: a plugin.sig that
+// earlier plugins carry is taken and ignored.
 #include "check.h"
 
 #include <windows.h>
-#include <bcrypt.h>
 #include <sddl.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <string>
@@ -31,45 +32,6 @@
 using namespace animelogon;
 
 namespace {
-
-// An ECDSA P-256 key pair made for this run.
-class TestKey {
-public:
-    explicit TestKey(int number) {
-        pub_.number = number;
-        uint8_t blob[sizeof(BCRYPT_ECCKEY_BLOB) + 64] = {};
-        ULONG n = 0;
-        ok_ = BCryptOpenAlgorithmProvider(&alg_, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0) == 0 &&
-              BCryptGenerateKeyPair(alg_, &key_, 256, 0) == 0 && BCryptFinalizeKeyPair(key_, 0) == 0 &&
-              BCryptExportKey(key_, nullptr, BCRYPT_ECCPUBLIC_BLOB, blob, sizeof(blob), &n, 0) == 0 && n == sizeof(blob);
-        memcpy(pub_.x, blob + sizeof(BCRYPT_ECCKEY_BLOB), 32);
-        memcpy(pub_.y, blob + sizeof(BCRYPT_ECCKEY_BLOB) + 32, 32);
-    }
-    ~TestKey() {
-        if (key_) BCryptDestroyKey(key_);
-        if (alg_) BCryptCloseAlgorithmProvider(alg_, 0);
-    }
-    bool ok() const { return ok_; }
-    const plugin::Key &pub() const { return pub_; }
-    std::vector<uint8_t> Sign(const std::string &message) const {
-        uint8_t digest[32] = {};
-        BCRYPT_ALG_HANDLE sha = nullptr;
-        std::vector<uint8_t> sig(64);
-        ULONG n = 0;
-        if (BCryptOpenAlgorithmProvider(&sha, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0) {
-            BCryptHash(sha, nullptr, 0, (PUCHAR)message.data(), (ULONG)message.size(), digest, 32);
-            BCryptCloseAlgorithmProvider(sha, 0);
-        }
-        BCryptSignHash(key_, nullptr, digest, 32, sig.data(), 64, &n, 0);
-        return sig;
-    }
-
-private:
-    BCRYPT_ALG_HANDLE alg_ = nullptr;
-    BCRYPT_KEY_HANDLE key_ = nullptr;
-    plugin::Key pub_;
-    bool ok_ = false;
-};
 
 const char *kSettings =
     "  <settings>\n"
@@ -102,7 +64,9 @@ std::string StillPng() {
 
 struct FakePlugin {
     std::string id = "0123456789abcdef", version = "1.0.0";
-    int contract = plugin::kContract, key = 7;
+    int contract = plugin::kContract;
+    // `key`, which earlier plugins carry and which is ignored; empty leaves it out.
+    std::string key, author = "Someone";
     // The program for each architecture, as <engine arch exe>.
     std::map<std::string, std::string> engines = {{ToUtf8(plugin::Architecture()), "engine/engine.exe"}};
     std::map<std::string, std::string> files = {
@@ -114,8 +78,9 @@ struct FakePlugin {
 
     std::string Manifest() const {
         std::string x = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"" + id + "\" version=\"" + version +
-                        "\" contract=\"" + std::to_string(contract) + "\" key=\"" + std::to_string(key) + "\">\n";
+                        "\" contract=\"" + std::to_string(contract) + "\"" + (key.empty() ? "" : " key=\"" + key + "\"") + ">\n";
         x += "  <name lang=\"en\" text=\"A test plugin\"/>\n  <name lang=\"zh-Hans\" text=\"Test\"/>\n";
+        if (!author.empty()) x += "  <author text=\"" + author + "\"/>\n";
         x += "  <scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>\n";
         for (const auto &[arch, exe] : engines) x += "  <engine arch=\"" + arch + "\" exe=\"" + exe + "\"/>\n";
         x += "  <timing prepare_after_desktop_ms=\"15000\"/>\n";
@@ -139,23 +104,13 @@ std::vector<uint8_t> Pack(const std::string &xml, const std::vector<uint8_t> *si
     return out;
 }
 
-// The plugin's archive, signed by `key`.
-std::vector<uint8_t> Signed(const FakePlugin &p, const TestKey &key) {
-    const std::string xml = p.Manifest();
-    const std::vector<uint8_t> sig = key.Sign(xml);
-    return Pack(xml, &sig, p.files);
-}
+// The plugin's archive, as plugins are made now: no plugin.sig.
+std::vector<uint8_t> Packed(const FakePlugin &p) { return Pack(p.Manifest(), nullptr, p.files); }
 
-plugin::Trust TrustOf(const TestKey &key) {
-    plugin::Trust t;
-    t.keys.push_back(key.pub());
-    return t;
-}
-
-bool Checks(std::vector<uint8_t> archive, const plugin::Trust &trust, std::wstring *why = nullptr) {
+bool Checks(std::vector<uint8_t> archive, std::wstring *why = nullptr) {
     plugin::Checked c;
     std::wstring local;
-    return plugin::CheckArchiveBytes(std::move(archive), &c, why ? why : &local, trust);
+    return plugin::CheckArchiveBytes(std::move(archive), &c, why ? why : &local);
 }
 
 bool Contains(const std::wstring &text, const wchar_t *part) { return text.find(part) != std::wstring::npos; }
@@ -187,7 +142,7 @@ TEST(PluginManifestReads) {
     std::wstring why;
     const FakePlugin p;
     CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
-    CHECK(m.id == L"0123456789abcdef" && m.version == L"1.0.0" && m.contract == plugin::kContract && m.key == 7);
+    CHECK(m.id == L"0123456789abcdef" && m.version == L"1.0.0" && m.contract == plugin::kContract && m.author == L"Someone");
     CHECK(m.engines.size() == 1 && m.engines.at(plugin::Architecture()) == "engine/engine.exe");
     CHECK(m.width == 3840 && m.height == 2160 && m.prepareAfterDesktopMs == 15000);
     CHECK(m.engine == "engine/engine.exe" && m.still == "still.png" && m.thumb == "thumb.png" && m.files.size() == 4);
@@ -224,7 +179,12 @@ TEST(PluginManifestRefuses) {
     CHECK(refuses("arch=\"", "arch=\"x86\" x=\""));
     CHECK(refuses("arch=\"", "arch=\"x86\" exe=\"engine/x86.exe\"/>\n  <engine arch=\""));
     // Each <engine> names its architecture, once; <plugin> no longer does.
-    CHECK(refuses("key=\"7\">", "key=\"7\" arch=\"x64\">"));
+    CHECK(refuses("contract=\"1\">", "contract=\"1\" arch=\"x64\">"));
+    // <author> once, with only its text, of 1 to 64 printable characters.
+    CHECK(refuses("<author text=\"Someone\"/>", "<author text=\"Someone\"/><author text=\"Else\"/>"));
+    CHECK(refuses("<author text=\"Someone\"/>", "<author text=\"\"/>"));
+    CHECK(refuses("<author text=\"Someone\"/>", "<author text=\"" + std::string(65, 'a') + "\"/>"));
+    CHECK(refuses("<author text=\"Someone\"/>", "<author text=\"Someone\" url=\"x\"/>"));
     CHECK(refuses("<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" ", "<engine "));
     CHECK(refuses("<timing ", "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>\n  <timing "));
     CHECK(refuses("<plugin ", "<plugins "));
@@ -261,80 +221,52 @@ TEST(PluginVersions) {
     CHECK(plugin::CompareVersions(L"2.0.0", L"1.99.99") > 0 && plugin::CompareVersions(L"1.8.0", L"1.8.0.1") < 0);
 }
 
-TEST(PluginArchiveVerifies) {
-    TestKey key(7);
-    CHECK(key.ok());
+TEST(PluginArchiveNeedsNoSignature) {
     const FakePlugin p;
-    const plugin::Trust trust = TrustOf(key);
     std::wstring why;
     plugin::Checked c;
-    CHECK(plugin::CheckArchiveBytes(Signed(p, key), &c, &why, trust));
-    CHECK(c.manifest.id == L"0123456789abcdef" && c.signature.size() == 64);
-    CHECK(c.sha256 == Sha256Of(c.xml.data(), c.xml.size()));
-    // A release build has no key for it.
-    CHECK(!Checks(Signed(p, key), plugin::Release(), &why) && Contains(why, L"key 7"));
+    // As plugins are made now: nothing but plugin.xml and its files.
+    CHECK(plugin::CheckArchiveBytes(Packed(p), &c, &why));
+    CHECK(c.manifest.id == L"0123456789abcdef" && c.sha256 == Sha256Of(c.xml.data(), c.xml.size()));
+    // As earlier plugins were made: a key number in plugin.xml and a plugin.sig beside it, whatever
+    // it holds, are taken and ignored.
+    FakePlugin legacy = p;
+    legacy.key = "1";
+    const std::string xml = legacy.Manifest();
+    const std::vector<uint8_t> sig(64, 0x5a), shortSig(3, 1);
+    CHECK(Checks(Pack(xml, &sig, p.files), &why));
+    CHECK(Checks(Pack(xml, &shortSig, p.files), &why));
+    // Without <author>, too.
+    FakePlugin anonymous = p;
+    anonymous.author.clear();
+    CHECK(plugin::CheckArchiveBytes(Packed(anonymous), &c, &why) && c.manifest.author.empty());
 }
 
-TEST(PluginReleaseKeys) {
-    const plugin::Trust &t = plugin::Release();
-    CHECK(!t.keys.empty() && t.keys.front().number == 1);
-    // Each loads as a point on the curve -- a made-up signature is refused as not matching, not as a
-    // key that does not load -- and no number appears twice.
-    const uint8_t madeUp[64] = {1, 2, 3};
-    std::set<int> numbers;
-    for (const plugin::Key &k : t.keys) {
-        std::wstring why;
-        CHECK(!plugin::Verify("plugin.xml", 10, madeUp, sizeof(madeUp), k.number, t, &why));
-        CHECK(Contains(why, L"not signed"));
-        CHECK(numbers.insert(k.number).second);
-    }
-}
-
-TEST(PluginArchiveRefusesWhatDoesNotVerify) {
-    TestKey key(7), other(7), second(8);
+TEST(PluginArchiveRefusesWhatIsNotWhole) {
     const FakePlugin p;
-    const plugin::Trust trust = TrustOf(key);
     std::wstring why;
     const std::string xml = p.Manifest();
-    const std::vector<uint8_t> sig = key.Sign(xml);
-
-    // Signed by another key with the same number, or not signed at all.
-    CHECK(!Checks(Signed(p, other), trust, &why) && Contains(why, L"not signed"));
-    CHECK(Pack(xml, nullptr, p.files).empty());
-    std::vector<uint8_t> shortSig(sig.begin(), sig.begin() + 63);
-    CHECK(!Checks(Pack(xml, &shortSig, p.files), trust, &why));
-    // A manifest changed after signing.
-    std::string changed = xml;
-    changed.replace(changed.find("1.0.0"), 5, "1.0.1");
-    CHECK(!Checks(Pack(changed, &sig, p.files), trust, &why) && Contains(why, L"not signed"));
-    // A file changed, missing or added after signing.
+    // A file changed, missing or added after plugin.xml was written.
     auto files = p.files;
     files["assets/room.bin"] = "the rooM";
-    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"hash"));
+    CHECK(!Checks(Pack(xml, nullptr, files), &why) && Contains(why, L"hash"));
     files = p.files;
     files["assets/room.bin"] = "the room, longer";
-    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"size"));
+    CHECK(!Checks(Pack(xml, nullptr, files), &why) && Contains(why, L"size"));
     files = p.files;
     files.erase("assets/room.bin");
-    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"missing"));
+    CHECK(!Checks(Pack(xml, nullptr, files), &why) && Contains(why, L"missing"));
     files = p.files;
     files["engine/helper.dll"] = "MZ";
-    CHECK(!Checks(Pack(xml, &sig, files), trust, &why) && Contains(why, L"not listed"));
-    // Signed with a key this build does not have, or one withdrawn; a withdrawn manifest.
-    FakePlugin eight = p;
-    eight.key = 8;
-    CHECK(!Checks(Signed(eight, second), trust, &why) && Contains(why, L"key 8"));
-    plugin::Trust withdrawn = trust;
-    withdrawn.revokedKeys.push_back(7);
-    CHECK(!Checks(Signed(p, key), withdrawn, &why) && Contains(why, L"withdrawn"));
-    withdrawn = trust;
-    withdrawn.revokedManifests.push_back(Sha256Of(xml.data(), xml.size()));
-    CHECK(!Checks(Pack(xml, &sig, p.files), withdrawn, &why) && Contains(why, L"withdrawn"));
-    // Made for another architecture or contract, though properly signed.
+    CHECK(!Checks(Pack(xml, nullptr, files), &why) && Contains(why, L"not listed"));
+    // A plugin.sig larger than any signature was is not one.
+    const std::vector<uint8_t> longSig(65, 1);
+    CHECK(!Checks(Pack(xml, &longSig, p.files), &why));
+    // Made for another architecture or contract.
     const std::string mine = ToUtf8(plugin::Architecture()), theirs = mine == "x64" ? "arm64" : "x64";
     FakePlugin arm = p;
     arm.engines = {{theirs, "engine/engine.exe"}};
-    CHECK(!Checks(Signed(arm, key), trust, &why) && Contains(why, L"runs as"));
+    CHECK(!Checks(Packed(arm), &why) && Contains(why, L"runs as"));
     // One package for both: each architecture starts its own program, and both are checked.
     FakePlugin both = p;
     both.engines = {{mine, "engine/" + mine + "/engine.exe"}, {theirs, "engine/" + theirs + "/engine.exe"}};
@@ -342,23 +274,21 @@ TEST(PluginArchiveRefusesWhatDoesNotVerify) {
     both.files["engine/" + mine + "/engine.exe"] = "MZ this one";
     both.files["engine/" + theirs + "/engine.exe"] = "MZ the other";
     plugin::Checked checked;
-    CHECK(plugin::CheckArchiveBytes(Signed(both, key), &checked, &why, trust));
+    CHECK(plugin::CheckArchiveBytes(Packed(both), &checked, &why));
     CHECK(checked.manifest.engines.size() == 2 && checked.manifest.engine == "engine/" + mine + "/engine.exe");
     files = both.files;
     files["engine/" + theirs + "/engine.exe"] = "MZ the othe!";
-    const std::string bothXml = both.Manifest();
-    const std::vector<uint8_t> bothSig = key.Sign(bothXml);
-    CHECK(!Checks(Pack(bothXml, &bothSig, files), trust, &why) && Contains(why, L"hash"));
+    CHECK(!Checks(Pack(both.Manifest(), nullptr, files), &why) && Contains(why, L"hash"));
     FakePlugin later = p;
     later.contract = plugin::kContract + 1;
-    CHECK(!Checks(Signed(later, key), trust, &why) && Contains(why, L"contract"));
+    CHECK(!Checks(Packed(later), &why) && Contains(why, L"contract"));
     // A damaged archive: one byte of a file flipped behind the archive's back.
-    std::vector<uint8_t> bytes = Signed(p, key);
+    std::vector<uint8_t> bytes = Packed(p);
     const std::string needle = "the room";
     const auto at = std::search(bytes.begin(), bytes.end(), needle.begin(), needle.end());
     CHECK(at != bytes.end());
     if (at != bytes.end()) *at ^= 1;
-    CHECK(!Checks(bytes, trust, &why));
+    CHECK(!Checks(bytes, &why));
 }
 
 TEST(PluginFilesStayOutOfOtherArchives) {
@@ -366,17 +296,16 @@ TEST(PluginFilesStayOutOfOtherArchives) {
     for (const char *name : {"plugin.xml", "plugin.sig", "engine/engine.exe", "engine.exe", "a.dll", "driver.sys", "assets/x.dll",
                              "assets/engine.exe", "lib/x.dll"})
         CHECK(!package::Classify(name, nullptr));
-    TestKey key(7);
-    const std::vector<uint8_t> archive = Signed(FakePlugin(), key);
+    const std::vector<uint8_t> archive = Packed(FakePlugin());
     package::Reader r;
     std::wstring why;
     CHECK(!r.OpenBytes(archive, &why));
     CHECK(r.OpenPluginBytes(archive, &why));
-    // And a plugin archive holds a manifest and a signature, whatever else it has.
+    // And a plugin archive holds a manifest, whatever else it has, and names a plugin may use.
     std::vector<uint8_t> out;
     CHECK(!package::WritePluginToMemory({{"engine/engine.exe", L"", {'M', 'Z'}}}, &out, &why));
-    CHECK(!package::WritePluginToMemory({{"plugin.xml", L"", {'<'}}, {"has space.txt", L"", {'x'}}, {"plugin.sig", L"", {'s'}}},
-                                        &out, &why));
+    CHECK(!package::WritePluginToMemory({{"plugin.xml", L"", {'<'}}, {"has space.txt", L"", {'x'}}}, &out, &why));
+    CHECK(package::WritePluginToMemory({{"plugin.xml", L"", {'<'}}, {"engine/engine.exe", L"", {'M', 'Z'}}}, &out, &why));
 }
 
 TEST(PluginWallpaperInfoRoundTrips) {
@@ -524,21 +453,17 @@ TEST(PluginCommandLine) {
 TEST(PluginInstallsUpgradesAndRefusesOlder) {
     const std::wstring scratch = ScratchDir();
     scratch::PlainTarget t(scratch + L"\\data");
-    TestKey key(7);
-    const plugin::Trust trust = TrustOf(key);
     FakePlugin p;
     const std::wstring id = L"0123456789abcdef";
     const std::wstring dir = store::In(t, WallpaperDir(id));
     store::PluginResult r;
 
-    // Without the key, nothing is written.
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r) == commit::kFailed);
-    CHECK(!Exists(dir));
-
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
+    // Unsigned, as anyone's plugin is: installed. A plugin.sig it came with is not kept.
+    const std::vector<uint8_t> sig(64, 7);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Pack(p.Manifest(), &sig, p.files)), &r) == commit::kOk);
     CHECK(r.id == id && r.version == L"1.0.0" && r.previousVersion.empty());
     CHECK(Exists(dir + L"\\engine\\engine.exe") && Exists(dir + L"\\assets\\room.bin") && Exists(dir + L"\\still.png"));
-    CHECK(Exists(dir + L"\\plugin.xml") && Exists(dir + L"\\plugin.sig") && Exists(dir + L"\\wallpaper.ini"));
+    CHECK(Exists(dir + L"\\plugin.xml") && !Exists(dir + L"\\plugin.sig") && Exists(dir + L"\\wallpaper.ini"));
     CHECK(scratch::ReadText(dir + L"\\assets\\room.bin", 1024) == "the room");
     const std::string xml = p.Manifest();
     CHECK(scratch::ReadText(dir + L"\\plugin.xml", 1 << 20) == xml);
@@ -561,18 +486,18 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     // A plugin that lists a file of a name kept beside its own is refused.
     FakePlugin clash = p;
     clash.files["still.bmp"] = "mine";
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(clash, key)), &r, &trust) == commit::kFailed);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(clash)), &r) == commit::kFailed);
     // So is one whose still is no picture; what is installed stays. (A newer version, since the
     // same one is skipped before anything is read.)
     FakePlugin blank = p;
     blank.version = "1.0.1";
     blank.files["still.png"] = "not a picture";
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(blank, key)), &r, &trust) == commit::kFailed);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(blank)), &r) == commit::kFailed);
     CHECK(Exists(dir + L"\\still.bmp") && !Exists(dir + L".new"));
 
     // The same version again is skipped: nothing is written, not even a file that went missing.
     secure::RemoveTree(dir + L"\\assets");
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kOk);
     CHECK(r.skipped && r.version == L"1.0.0" && r.previousVersion == L"1.0.0");
     CHECK(!Exists(dir + L"\\assets\\room.bin") && !Exists(dir + L".new"));
 
@@ -581,19 +506,19 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     newer.version = "1.1.0";
     newer.files.erase("assets/room.bin");
     newer.files["assets/sub/new.bin"] = "a new room";
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(newer, key)), &r, &trust) == commit::kOk);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(newer)), &r) == commit::kOk);
     CHECK(r.version == L"1.1.0" && r.previousVersion == L"1.0.0");
     CHECK(!Exists(dir + L"\\assets\\room.bin") && Exists(dir + L"\\assets\\sub\\new.bin"));
     CHECK(!Exists(dir + L".new") && !Exists(dir + L".old"));
 
     // An older version is refused, and what is installed stays.
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kFailed);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kFailed);
     CHECK(Exists(dir + L"\\assets\\sub\\new.bin"));
 
     // A staging directory with anything else in it is refused.
-    const std::wstring extra = Stage(scratch, Signed(newer, key));
+    const std::wstring extra = Stage(scratch, Packed(newer));
     scratch::WriteFileBytes(extra + L"\\notes.txt", "x", 1);
-    CHECK(store::CommitPlugin(t, extra, &r, &trust) == commit::kFailed);
+    CHECK(store::CommitPlugin(t, extra, &r) == commit::kFailed);
 
     // An id that belongs to another kind of wallpaper is not taken over.
     FakePlugin squatter = p;
@@ -602,7 +527,7 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     paths::CreateDirectories(taken);
     const std::string image = "type = image\r\nwidth = 4\r\nheight = 4\r\n";
     scratch::WriteFileBytes(taken + L"\\wallpaper.ini", image.data(), image.size());
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(squatter, key)), &r, &trust) == commit::kFailed);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(squatter)), &r) == commit::kFailed);
     CHECK(scratch::ReadText(taken + L"\\wallpaper.ini", 1024) == image);
 
     // Removed like any wallpaper.
@@ -625,12 +550,10 @@ TEST(PluginEngineIsWrittenAsAProgram) {
     };
     const std::wstring scratch = ScratchDir();
     Recording t(scratch + L"\\data");
-    TestKey key(7);
-    const plugin::Trust trust = TrustOf(key);
     FakePlugin p;
     p.files["engine/helper.dll"] = "MZ a library it loads";
     store::PluginResult r;
-    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kOk);
     std::sort(t.programs.begin(), t.programs.end());
     CHECK((t.programs == std::vector<std::wstring>{L"engine.exe", L"helper.dll"}));
     CHECK(Exists(store::In(t, WallpaperDir(L"0123456789abcdef")) + L"\\assets\\room.bin"));
@@ -657,4 +580,88 @@ TEST(PluginEngineIsWrittenAsAProgram) {
     CHECK(users == 1);
     if (sd) LocalFree(sd);
     secure::RemoveTree(scratch);
+}
+
+// Before its program starts, an installed plugin is held to what was installed: the plugin.xml whose
+// SHA-256 the elevated helper recorded in wallpaper.ini, and the program files that plugin.xml lists.
+// Here the files count as administrators-only because they are in a sandbox (paths.h), as they are
+// for a settings window started with --sandbox.
+TEST(PluginInstalledIsHeldToWhatWasInstalled) {
+    const std::wstring scratch = ScratchDir();
+    paths::UseSandbox(scratch + L"\\");
+    struct Leave {
+        std::wstring dir;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(dir);
+        }
+    } leave{scratch};
+    scratch::PlainTarget t(scratch + L"\\data");
+    FakePlugin p;
+    const std::wstring id = L"0123456789abcdef";
+    store::PluginResult r;
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kOk);
+    const std::wstring dir = store::In(t, WallpaperDir(id));
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::CheckInstalled(dir, &m, &why) && m.id == id && m.version == L"1.0.0");
+
+    // The program changed after it was installed: refused, and put back, taken again.
+    const std::string program = p.files.at("engine/engine.exe");
+    scratch::WriteFileBytes(dir + L"\\engine\\engine.exe", "MZ something else", 17);
+    CHECK(!plugin::CheckInstalled(dir, &m, &why) && Contains(why, L"engine/engine.exe"));
+    scratch::WriteFileBytes(dir + L"\\engine\\engine.exe", program.data(), program.size());
+    CHECK(plugin::CheckInstalled(dir, &m, &why));
+
+    // plugin.xml rewritten to list another program, and that program put beside it: whole in itself,
+    // but not what was installed.
+    FakePlugin other = p;
+    other.files["engine/engine.exe"] = "MZ another program";
+    const std::string xml = other.Manifest();
+    scratch::WriteFileBytes(dir + L"\\plugin.xml", xml.data(), xml.size());
+    scratch::WriteFileBytes(dir + L"\\engine\\engine.exe", other.files["engine/engine.exe"].data(), other.files["engine/engine.exe"].size());
+    CHECK(!plugin::CheckInstalled(dir, &m, &why) && Contains(why, L"plugin.xml"));
+
+    // Installed again, and its record of what was installed lost: refused until it is installed again.
+    secure::RemoveTree(dir);
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kOk && !r.skipped);
+    CHECK(plugin::CheckInstalled(dir, &m, &why));
+    WallpaperInfo info;
+    CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(dir + L"\\wallpaper.ini", 1 << 16)), &info, &why));
+    info.sha256.clear();
+    const std::string ini = ToUtf8(SerializeWallpaperInfo(info));
+    scratch::WriteFileBytes(dir + L"\\wallpaper.ini", ini.data(), ini.size());
+    CHECK(!plugin::CheckInstalled(dir, &m, &why) && Contains(why, L"install it again"));
+}
+
+// How long the check takes before an engine starts, which the logon screen waits for: printed, for
+// a program of 64 MB under engine/ -- larger than an engine and the libraries it loads usually are.
+TEST(PluginInstalledCheckIsQuick) {
+    const std::wstring scratch = ScratchDir();
+    paths::UseSandbox(scratch + L"\\");
+    struct Leave {
+        std::wstring dir;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(dir);
+        }
+    } leave{scratch};
+    scratch::PlainTarget t(scratch + L"\\data");
+    FakePlugin p;
+    std::string program(64 << 20, '\0');
+    for (size_t i = 0; i < program.size(); i += 4096) program[i] = (char)(i * 2654435761u >> 24);
+    p.files["engine/engine.exe"] = program;
+    store::PluginResult r;
+    CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kOk);
+    const std::wstring dir = store::In(t, WallpaperDir(L"0123456789abcdef"));
+    plugin::Manifest m;
+    std::wstring why;
+    double fastest = 1e9;
+    for (int i = 0; i < 3; ++i) {
+        const auto start = std::chrono::steady_clock::now();
+        CHECK(plugin::CheckInstalled(dir, &m, &why));
+        fastest = std::min(fastest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::printf("  checking an installed plugin with a 64 MB program takes %.1f ms\n", fastest);
+    CHECK(fastest < 2000);
 }

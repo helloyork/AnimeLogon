@@ -20,8 +20,9 @@ struct Result {
     bool ok = false;
     std::wstring error;  // one sentence for the person
     std::wstring name;   // the theme's or component's name, for the message after the import
-    // A plugin's (Plugin): its id, which is its wallpaper's, and its version.
-    std::wstring plugin, version;
+    // A plugin's (Plugin): its id, which is its wallpaper's, its version, and who it says made it
+    // (empty when it does not say).
+    std::wstring plugin, version, author;
 };
 
 using Progress = std::function<void(double)>;
@@ -77,10 +78,11 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
 
-// A signed plugin (.alplugin), staged for --commit-plugin as dir\plugin.alplugin, a copy of the file,
-// once it checks in full as the elevated helper checks it again (plugin::CheckArchive): signed with
-// a key built into this program, and every file as its manifest lists it. `name` receives its name
-// in the current language, `plugin` and `version` its id and version.
+// A plugin (.alplugin), staged for --commit-plugin as dir\plugin.alplugin, a copy of the file, once it
+// checks in full as the elevated helper checks it again (plugin::CheckArchive): made for this
+// contract and architecture, and every file as its manifest lists it. `name` receives its name in
+// the current language, `plugin`, `version` and `author` what its manifest says. None of it is
+// verified: anyone may write any of it.
 Result Plugin(const std::wstring &source, const std::wstring &dir);
 
 // A component file (.xml), staged for --commit-component as dir\component.xml, normalised. A

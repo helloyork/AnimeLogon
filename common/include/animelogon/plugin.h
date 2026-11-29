@@ -1,18 +1,23 @@
-// Signed plugins: a scene drawn by a program of its own. AnimeLogon's owner signs each plugin;
-// AnimeLogon installs one only when the signature verifies against a key built into it, and never
-// accepts a program from anywhere else (theme packages, scene packages and the Workshop refuse them,
-// package.h). This interface is not stable: it carries a contract version, and a plugin built for
-// another contract is refused.
+// Plugins: a scene drawn by a program of its own. Anyone may make one, and nothing vouches for it:
+// a plugin's program runs as SYSTEM on the logon screen and may keep the password screen, so
+// installing one is trusting whoever made it with the whole computer. The settings app says so
+// before every install or update, and only an administrator's elevated helper installs one
+// (store.h --commit-plugin). A program never comes in any other way: theme packages, scene packages
+// and the Workshop refuse them (package.h). The interface carries a contract version, and a plugin
+// built for another contract is refused. It is documented for plugin makers in
+// skills/animelogon-plugins.
 //
 // A plugin is an .alplugin archive (package.h, OpenPlugin) holding:
 //   plugin.xml   the manifest, below
-//   plugin.sig   the signature of plugin.xml's exact bytes: ECDSA P-256 over SHA-256, 64 bytes, r then s
+//   plugin.sig   optional, and ignored: earlier plugins came signed; a signature is no reason to trust one
 //   engine/...   the program and anything it loads
 //   ...          its own files, which only the program reads
 //
 // plugin.xml:
-//   <plugin id="<16 lowercase hex digits>" version="1.2.3" contract="1" key="1">
-//     <name lang="zh-Hans">...</name> ...          its name, by language; at least one
+//   <plugin id="<16 lowercase hex digits>" version="1.2.3" contract="1">
+//                                                  `key`, which earlier plugins carry, is ignored
+//     <name lang text/> ...                        its name, by language; at least one
+//     <author text/>                               optional: who says they made it, as they say it
 //     <scene width height still thumb/>            its size, and a still picture and a thumbnail (PNG files)
 //     <engine arch="x64|arm64" exe="engine/....exe"/> ...  the program, once for each architecture it runs
 //                                                    on; this build starts its own and refuses a plugin
@@ -85,8 +90,9 @@ struct File {
 
 struct Manifest {
     std::wstring id, version;
-    int contract = 0, key = 0;
+    int contract = 0;
     std::map<std::wstring, std::wstring> names;  // by language
+    std::wstring author;                         // as the plugin states it; empty when it does not
     int width = 0, height = 0;
     std::string still, thumb;                    // archive paths
     std::map<std::wstring, std::string> engines;  // the program's archive path, by architecture
@@ -138,60 +144,39 @@ std::wstring LibraryFilePath(const Setting &setting, const std::wstring &fileId,
 std::string EngineValues(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme,
                          std::vector<std::wstring> *dropped = nullptr, FilePath path = nullptr, void *context = nullptr);
 
-// --- signatures --------------------------------------------------------------------------------
-
-// A public key: the curve point of an ECDSA P-256 key, by the number plugin.xml's key names.
-struct Key {
-    int number = 0;
-    uint8_t x[32] = {}, y[32] = {};
-};
-// What a build believes: the keys it accepts, and what has been withdrawn since -- key numbers,
-// and plugin.xml files by their SHA-256. A withdrawn plugin is refused, and one already installed
-// is no longer started.
-struct Trust {
-    std::vector<Key> keys;
-    std::vector<int> revokedKeys;
-    std::vector<std::wstring> revokedManifests;
-};
-// The keys and withdrawals built into this program.
-const Trust &Release();
-
-// Whether `signature` (64 bytes, r then s) signs `message` under the key numbered `key`.
-bool Verify(const void *message, size_t size, const uint8_t *signature, size_t signatureBytes, int key,
-            const Trust &trust, std::wstring *why);
-// Whether the manifest, or the key it is signed with, has been withdrawn.
-bool Revoked(const Manifest &manifest, const std::wstring &manifestSha256, const Trust &trust, std::wstring *why);
-
 // --- archives and installed plugins -----------------------------------------------------------
 
-// An .alplugin that has passed every check: the archive's own (package.h), the signature, the
-// withdrawals, the contract, the architecture, and every file against the manifest -- the same set
-// of names, sizes and SHA-256 hashes. The archive stays open, so no one can change it.
+// An .alplugin that has passed every check: the archive's own (package.h), the contract, the
+// architecture, and every file against the manifest -- the same set of names, sizes and SHA-256
+// hashes. A plugin.sig in it is not read. The archive stays open, so no one can change it. None of
+// this says who made the plugin or whether it is safe: only that it is whole.
 struct Checked {
     std::unique_ptr<package::Reader> reader;
     Manifest manifest;
-    std::vector<uint8_t> xml, signature;  // plugin.xml and plugin.sig
-    std::wstring sha256;                  // of plugin.xml
+    std::vector<uint8_t> xml;  // plugin.xml
+    std::wstring sha256;       // of plugin.xml
 };
-bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why, const Trust &trust = Release());
-bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why, const Trust &trust = Release());
+bool CheckArchive(const std::wstring &path, Checked *out, std::wstring *why);
+bool CheckArchiveBytes(std::vector<uint8_t> bytes, Checked *out, std::wstring *why);
 
-// The files an installed plugin keeps beside its own: plugin.xml and plugin.sig as they came, and
-// its still picture as a canonical bitmap (bitmap.h), made from the manifest's still when it is
-// installed. That bitmap is what the logon screen covers the screen with before the engine draws,
-// and what the sign-in background and the other displays are made from: the logon screen reads no
-// other picture format. A plugin may not list a file of either name at the top of its archive.
+// The files an installed plugin keeps beside its own: plugin.xml as it came, and its still picture
+// as a canonical bitmap (bitmap.h), made from the manifest's still when it is installed. That bitmap
+// is what the logon screen covers the screen with before the engine draws, and what the sign-in
+// background and the other displays are made from: the logon screen reads no other picture format.
+// A plugin may not list a file of either name, or plugin.sig, at the top of its archive. A plugin
+// installed by an earlier AnimeLogon may still have a plugin.sig beside them; nothing reads it.
 constexpr const wchar_t *kManifestName = L"plugin.xml";
 constexpr const wchar_t *kSignatureName = L"plugin.sig";
 constexpr const wchar_t *kStillName = L"still.bmp";
 // An archive path as a path under an installed plugin's directory.
 std::wstring LocalPath(const std::wstring &dir, std::string_view path);
 
-// An installed plugin as it is about to be started: plugin.xml and plugin.sig verify again and are
-// not withdrawn, and every file under engine/ hashes to what plugin.xml says. Its other files were
-// checked when it was installed and are administrators-only since (secure.h); every file read here
-// must be too. `dir` is the plugin's wallpaper directory.
-bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why, const Trust &trust = Release());
+// An installed plugin as it is about to be started: it is the plugin that was installed. plugin.xml
+// hashes to the SHA-256 the elevated helper recorded in the plugin's wallpaper.ini when it installed
+// it (wallpaper.h WallpaperInfo::sha256), and every file under engine/ hashes to what that plugin.xml
+// says. Its other files were checked when it was installed and are administrators-only since
+// (secure.h); every file read here must be too. `dir` is the plugin's wallpaper directory.
+bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why);
 
 // Ends every process whose program lies under `dir`, waiting up to `waitMs` for them to go: a
 // plugin's engine, before its directory is replaced or removed. False when one could not be ended.

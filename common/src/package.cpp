@@ -229,7 +229,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         const auto count = [&](Kind k) { return (size_t)std::count(kinds.begin(), kinds.end(), k); };
         if (kinds.size() > kMaxPluginEntries) *why = Format(L"has %zu entries, more than %zu", kinds.size(), kMaxPluginEntries);
         else if (count(Kind::PluginManifest) != 1) *why = L"has no plugin.xml";
-        else if (count(Kind::PluginSignature) != 1) *why = L"has no plugin.sig";
+        else if (count(Kind::PluginSignature) > 1) *why = L"has more than one plugin.sig";
         else return true;
         return false;
     }
