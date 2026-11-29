@@ -113,18 +113,21 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 3. **Password screen.** From then on the password screen is the engine's: what it draws there and
    which input it takes. Windows' own sign-in controls are under its window. Keep `heartbeat`
    moving.
-4. **Leaving.** Once the desktop is reached, leave with exit code 3. If nobody signs in and you go
+4. **Leaving.** Once the desktop is reached, leave with exit code 3. You may also leave with exit
+   code 3 at any moment after you took over, even while AnimeLogon's windows are still fading out
+   over yours: an engine that only plays its own wake and leaves the password screen to Windows does
+   that. Windows' own sign-in is then what is beneath. If nobody signs in and you go
    back to the picture you showed before the wake, set `state` to 5 (idle), watch no input of your
    own, and wait for `stop` (exit code 0): AnimeLogon covers the screen again and starts a new engine,
    as for a new lock screen. An engine still running 15 seconds after the session is in use is
    stopped.
 
-A run fails when the engine leaves while it is not meant to, sets state 3, stops giving frames,
-does not take over in time, or stops its heartbeat on the password screen. The lock screen then
-shows the still for the rest of that screen. Three failed screens in a row and the engine is not
-started again until another version is installed. A first frame that does not come within 60
-seconds ends the engine too, but is not counted. How each run ended is shown in the settings app's
-list of plugins.
+A run fails when the engine leaves before it took over (whatever the exit code) or afterwards with
+a code other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
+its heartbeat on the password screen. The lock screen then shows the still for the rest of that
+screen. Three failed screens in a row and the engine is not started again until another version is
+installed. A first frame that does not come within 60 seconds ends the engine too, but is not
+counted. How each run ended is shown in the settings app's list of plugins.
 
 Exit codes:
 
@@ -132,7 +135,7 @@ Exit codes:
 |---|---|
 | 0 | Told to stop before any wake, or idle and told to stop; in prepare mode, the still is written. |
 | 2 | No Direct3D device. |
-| 3 | Woken, and the screen has gone by. |
+| 3 | Woken, and the screen has gone by; or left by choice at any moment after the takeover. |
 | 4 | The command line or the shared memory is unusable (contract, size). |
 | Any other | An abnormal end, counted as a failure. |
 

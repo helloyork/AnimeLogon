@@ -323,4 +323,6 @@ std::wstring DescribeExit(DWORD code) {
     }
 }
 
+bool LeftAsItMay(DWORD code) { return code == pluginipc::kExitDismissed || code == pluginipc::kExitNotWoken; }
+
 }  // namespace animelogon::plugin
