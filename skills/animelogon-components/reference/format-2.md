@@ -87,13 +87,14 @@ elements. Words go only inside `<text>`.
 | `<spectrum>` | | as format 1's spectrum |
 | `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask` |
 | `<shape>` | `<animate>` | `kind`, `width`, `height`, `color`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `radius`, `start`, `sweep`, `thickness`, `space`, `d`, `viewbox`, `dash`, `colors`, `angle` |
+| `<chart/>` | | `values` (required), `kind`, `width`, `height`, `min`, `max`, `count`, `color`, `opacity`, `colors`, `angle`, `stroke-width`, `fill-opacity`, `gap`, `radius`, `smooth`, `dash`, `space`: see [Charts](#charts) |
 | `<shadow/>` | | as format 1's |
 | `<backdrop/>` | | as format 1's, and `blur` |
 | `<animate/>` | | `attribute`, `values` or `from` and `to`, `duration`, `delay`, `repeat`, `direction`, `easing`: see [Motion](#motion) |
 | `<button>` | inline elements | `action`, `longpress`, `wheel-up`, `wheel-down`; in a free panel the [placing](#turning-and-placing) attributes: see [Buttons](#buttons) |
 | `<slider/>` | | `bind:value` (required), `length`, `thickness`, `radius`, `color`, `opacity`, `track`, `track-opacity`, `space`, `thumb`, `step`, and the [placing](#turning-and-placing) attributes: see [Sliders](#sliders) |
 
-Inline elements (`<text>`, `<bar>`, `<spectrum>`, `<image>`, `<shape>`) and lines also take the
+Inline elements (`<text>`, `<bar>`, `<spectrum>`, `<image>`, `<shape>`, `<chart>`) and lines also take the
 placing attributes `rotate`, `scale`, `dx`, `dy`, `origin`, `x` and `y`.
 
 Format 1's attributes keep their values, defaults and ranges ([attributes.md](attributes.md)), but
@@ -130,7 +131,30 @@ bounds.
        d="M12 2 L15 9 L22 9 L16.5 13.5 L18.5 21 L12 16.5 L5.5 21 L7.5 13.5 L2 9 L9 9 Z"/>
 ```
 
-Images, shapes and bars sit on the line centred on its words.
+Images, shapes, charts and bars sit on the line centred on its words.
+
+### Charts
+
+A `<chart/>` draws a list of numbers in a box `width` em wide (4 by default) and `height` em tall
+(1): `kind="line"` (the default) through them, `kind="area"` with the room under the line filled,
+or `kind="bar"`, a bar each. `values` is a list from an expression (`values={system.cpu_history}`)
+or numbers written out (`values="3 1 4 1 5"`); anything in the list that is not a number, or a `-`
+written out, breaks a line there. At most 512 values are drawn, the newest.
+
+The chart runs from `min` at the bottom to `max` at the top; either left out is the values' own
+smallest or largest. Bars and areas stand on the bottom, or on zero when the range runs from below
+zero to above it. `count` gives the chart that many places, the values standing at the right, so a
+history that is still filling grows in from the right instead of stretching.
+
+`color` and `opacity` draw it, or `colors` and `angle` with a gradient across its box, as a shape's.
+A line is `stroke-width` em wide (0.06; 0 draws no line, only an area's fill), with round ends and
+joins, `dash` breaking it into dashes; `smooth="true"` curves it through the values. An area is filled
+at `fill-opacity` (0.3) of the chart's opacity. A bar leaves `gap` of its place empty (0.2, a share
+from 0 to 0.95), its corners rounded by `radius` em.
+
+```svelte
+<chart kind="area" values={system.cpu_history} min="0" max="1" count="60" width="5" smooth="true"/>
+```
 
 **Words.** Besides format 1's attributes, a `<text>` may be struck through (`strike`). With `max`
 (em) and `lines` (1 to 20) its words wrap onto that many lines at most, the last cut short with an
@@ -482,7 +506,7 @@ evaluation may do.
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
 | `settings` | this placement's settings |
 | `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
-| `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates) |
+| `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates); `cpu_history`, `memory_history` and `gpu_history`, lists of the last 60 readings, one a second, oldest first, kept since the screen came up, for a [chart](#charts) |
 | `network` | `state`: `none`, `local` (a network, but not the internet), `internet`; `kind`, what carries the connection to the internet: `none`, `wifi`, `ethernet`, `cellular`, `other`; `name`, the Wi-Fi network's name, else the network's as Windows names it; `signal` (0 to 1) of a Wi-Fi connection |
 | `keyboard` | `caps`, whether Caps Lock is on; `language`, the input language the password box would take, as a locale name (`en-US`, `zh-CN`) |
 | `wallpaper` | `paused`, while a component holds the wallpaper still; `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |

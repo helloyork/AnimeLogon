@@ -358,3 +358,29 @@ TEST(DescribedAttributesAreTheOnesTheReaderTakes) {
     }
     for (const auto &[element, path] : paths) CHECK(!ParsesSkin(component(element, L"nonsense", L"1")));
 }
+
+TEST(SkinChartSeriesAndLook) {
+    std::vector<float> v;
+    CHECK(skin::ParseSeries(L"1 2.5,-3  - 4", &v));
+    CHECK(v.size() == 5 && v[0] == 1.0f && v[1] == 2.5f && v[2] == -3.0f && v[3] == skin::kChartGap && v[4] == 4.0f);
+    CHECK(!skin::ParseSeries(L"", &v) && !skin::ParseSeries(L"1 x", &v) && !skin::ParseSeries(L"1 2e12", &v));
+    std::wstring many;
+    for (size_t i = 0; i <= skin::kMaxSeries; ++i) many += L"1 ";
+    CHECK(!skin::ParseSeries(many, &v));
+    skin::Text t;
+    skin::ReadText(L"chart", {{L"values", L"0 0.5 1"}, {L"kind", L"bar"}, {L"min", L"0"}, {L"count", L"10"}, {L"gap", L"0.4"},
+                              {L"width", L"3"}, {L"height", L"0.5"}, {L"smooth", L"true"}, {L"colors", L"#FF0000 0%, #0000FF 100%"}},
+                   &t);
+    CHECK(t.chart && t.shape && t.figure == L"chart" && t.plot == L"bar" && t.series.size() == 3 && t.low == 0.0f &&
+          t.high == skin::kChartAuto && t.slots == 10 && t.gap == 0.4f && t.length == 3.0f && t.size == 0.5f && t.smooth &&
+          t.fill.size() == 2);
+    CHECK(std::wstring(skin::ElementOf(t)) == L"chart");
+    skin::Text plain;
+    skin::ReadText(L"chart", {{L"values", L"1 2"}}, &plain);
+    CHECK(plain.plot == L"line" && plain.low == skin::kChartAuto && plain.slots == 0 && plain.strokeWidth == 0.06f &&
+          plain.fillOpacity == 0.3f && !plain.smooth && plain.length == 4.0f && plain.size == 1.0f);
+    // A bad value for one attribute leaves that attribute at its default.
+    skin::Text bad;
+    skin::ReadText(L"chart", {{L"values", L"1 2"}, {L"kind", L"pie"}, {L"gap", L"2"}}, &bad);
+    CHECK(bad.plot == L"line" && bad.gap == 0.2f);
+}

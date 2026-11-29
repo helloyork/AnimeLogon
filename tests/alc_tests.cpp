@@ -319,3 +319,14 @@ TEST(alc_locals_follow_blocks) {
     CHECK(Read(kMeta + L"<panel>{@const w = 1}<line><text>{w}</text></line></panel>", &c));
     CHECK(Read(kMeta + L"<panel>{#each store.tasks as t, i}<line><text>{i}. {t.title}</text></line>{/each}</panel>", &c));
 }
+
+TEST(alc_chart_needs_values_it_can_read) {
+    CHECK(Fails(kMeta + L"<panel><line><chart kind=\"bar\"/></line></panel>", L"a <chart> needs its values"));
+    CHECK(Fails(kMeta + L"<panel><line><chart values=\"1 two 3\"/></line></panel>", L"is not a value for values"));
+    CHECK(Fails(kMeta + L"<panel><line><chart values=\"1 2\" kind=\"pie\"/></line></panel>", L"is not a value for kind"));
+    CHECK(Fails(kMeta + L"<panel><line><chart values=\"1 2\" bars=\"3\"/></line></panel>", L"has no attribute bars"));
+    alc::Component c;
+    CHECK(Read(kMeta + L"<panel><line><chart values=\"1, 2 - 4\" kind=\"area\" smooth=\"true\" count=\"60\" min=\"0\" max=\"5\"/>"
+                       L"<chart values={system.cpu_history}/></line></panel>",
+               &c));
+}

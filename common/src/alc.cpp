@@ -481,8 +481,8 @@ const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", 
                                     L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop", L"sound"};
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
 // which take its attributes, and images and shapes.
-const wchar_t *const kChecked[] = {L"panel",  L"line",     L"text",  L"bar",   L"spectrum", L"shadow",
-                                   L"backdrop", L"image", L"shape", L"animate", L"slider"};
+const wchar_t *const kChecked[] = {L"panel",    L"line",  L"text",  L"bar",     L"spectrum", L"shadow",
+                                   L"backdrop", L"image", L"shape", L"animate", L"slider",   L"chart"};
 // The transitions transition:, in: and out: may name.
 const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
@@ -1327,6 +1327,7 @@ private:
                     return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <" + node.name + L">");
             }
             if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
+            if (node.name == L"chart" && !node.Find(L"values")) return Fail(at, L"a <chart> needs its values");
             if (node.name == L"image" && !node.Find(L"src")) return Fail(at, L"an <image> needs a src in assets/");
             if (node.name == L"animate" && !CheckAnimate(node, parent, at)) return false;
             // The theme page reads how a panel may be resized without evaluating anything, and

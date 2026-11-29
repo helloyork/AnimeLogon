@@ -353,3 +353,59 @@ TEST(alcrender_shows_the_machine_network_and_keyboard) {
                        At(&none))) == L"///none///");
     CHECK(Words(Render(L"<panel><text>{network.state} {network.kind}</text></panel>", At(nullptr))) == L"none none");
 }
+
+TEST(alcrender_charts_take_a_list_or_words) {
+    data::Snapshot s;
+    s.machine.cpuHistory = {0.1f, 0.25f, 0.5f};
+    s.machine.bootAt = 1;
+    skin::Resolved r = Render(L"<panel><line><chart values={system.cpu_history} kind=\"area\" min=\"0\" max=\"1\" count=\"60\"/>"
+                              L"<chart values={ {1, true, 3.123456} }/><chart values=\"4 - 5\"/>"
+                              L"<chart values={system.memory_history}/></line></panel>",
+                              At(&s));
+    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 1);
+    const auto &texts = r.panels[0].lines[0].texts;
+    // No memory history yet: that chart keeps its room and draws nothing, as a bar with no value.
+    CHECK(texts.size() == 4);
+    if (texts.size() < 4) return;
+    CHECK(texts[3].chart && texts[3].series.empty());
+    CHECK(texts[0].chart && texts[0].plot == L"area" && texts[0].series == std::vector<float>({0.1f, 0.25f, 0.5f}) &&
+          texts[0].low == 0.0f && texts[0].high == 1.0f && texts[0].slots == 60);
+    CHECK(texts[1].series.size() == 3 && texts[1].series[1] == skin::kChartGap && std::fabs(texts[1].series[2] - 3.1235f) < 1e-4f);
+    CHECK(texts[2].series == std::vector<float>({4.0f, skin::kChartGap, 5.0f}));
+    // A list longer than a chart draws keeps its newest values.
+    std::wstring list = L"{ {";
+    for (size_t i = 0; i < skin::kMaxSeries + 10; ++i) list += std::to_wstring(i) + L",";
+    list += L"} }";
+    r = Render(L"<panel><line><chart values=" + list + L"/></line></panel>");
+    CHECK(!r.panels.empty() && !r.panels[0].lines.empty() && r.panels[0].lines[0].texts.size() == 1);
+    if (!r.panels.empty() && !r.panels[0].lines.empty() && !r.panels[0].lines[0].texts.empty()) {
+        const std::vector<float> &kept = r.panels[0].lines[0].texts[0].series;
+        CHECK(kept.size() == skin::kMaxSeries && kept.front() == 10.0f && kept.back() == (float)(skin::kMaxSeries + 9));
+    }
+    auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
+    CHECK(reads(L"<panel><line><chart values={system.gpu_history}/></line></panel>").machine);
+}
+
+TEST(alcrender_draws_a_chart) {
+    // Two bars: nothing at 0, all the way up at 1, so all the green is in the right half.
+    const auto c = Compile(kMeta + L"<panel anchor=\"center\" size=\"10\"><line>"
+                                   L"<chart kind=\"bar\" values=\"0 1\" min=\"0\" max=\"1\" gap=\"0\" width=\"4\" color=\"#00FF00\"/>"
+                                   L"</line></panel>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    Picture out;
+    SkinPreview preview;
+    CHECK(preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true,
+                         ClockStyle{}, kUs, Friday(), &out, nullptr));
+    int left = 0, right = 0;
+    for (size_t i = 0; i + 3 < out.bgra.size(); i += 4) {
+        if (!(out.bgra[i + 1] > 180 && out.bgra[i + 2] < 60)) continue;
+        ((i / 4) % 640 < 320 ? left : right)++;
+    }
+    CHECK(right > 500);
+    CHECK(left == 0);
+}
