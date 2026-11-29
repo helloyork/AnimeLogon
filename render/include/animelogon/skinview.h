@@ -334,6 +334,8 @@ private:
     std::function<double()> clock_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
     std::map<std::wstring, Frameset> images_;  // by asset, as Frames made them
+    // The pictures from data skin_ shows (alc::IsDataPicture), by value, which Frames makes bitmaps of.
+    std::map<std::wstring, data::Picture> pictures_;
     bool locked_ = false;
     std::wstring user_;
     // SetPointer's; a change counts as a change of session (sessionVersion_), so the next Tick

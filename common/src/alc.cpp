@@ -259,8 +259,26 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"time",      L"battery",  L"power",    L"media", L"session",
                                                     L"system",    L"network",  L"keyboard", L"wallpaper",
-                                                    L"settings",  L"store",    L"service",  L"component"};
+                                                    L"settings",  L"store",    L"service",  L"component",
+                                                    L"user"};
     return roots;
+}
+
+bool IsDataPicture(const std::wstring &value, std::wstring *name) {
+    const size_t hash = value.find(L'#');
+    if (hash == std::wstring::npos || value.size() != hash + 17) return false;
+    const std::wstring before = value.substr(0, hash);
+    if (before != L"media.cover" && before != L"user.picture") return false;
+    for (size_t i = hash + 1; i < value.size(); ++i)
+        if (!((value[i] >= L'0' && value[i] <= L'9') || (value[i] >= L'a' && value[i] <= L'f'))) return false;
+    if (name) *name = before;
+    return true;
+}
+
+std::wstring DataPictureValue(const std::wstring &name, uint64_t id) {
+    wchar_t hex[17];
+    swprintf_s(hex, L"%016llx", (unsigned long long)id);
+    return name + L"#" + hex;
 }
 
 // --- settings -------------------------------------------------------------------------------

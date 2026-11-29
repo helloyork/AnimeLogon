@@ -1166,6 +1166,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                     machine->Want(c.format2->reads().machine, c.format2->reads().network);
                 }
                 if (it->second != kNone && c.format2 && c.format2->reads().keyboard) feed.ReadKeyboard();
+                if (it->second != kNone && c.format2) feed.ReadPictures(c.format2->reads().cover, c.format2->reads().picture);
             }
         }
         withComponents = layer.size() > 0;

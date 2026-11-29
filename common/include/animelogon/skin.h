@@ -430,6 +430,8 @@ struct Resolved {
     std::vector<Sound> sounds;
     // A format 2 component's images (alcrender.h), for the images its panels show.
     std::shared_ptr<const alc::Images> images;
+    // The pictures from data its images show (alc::IsDataPicture), by the value their src has.
+    std::map<std::wstring, data::Picture> pictures;
 };
 
 Resolved Resolve(const Skin &skin, const Values &values);

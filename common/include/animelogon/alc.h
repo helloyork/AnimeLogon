@@ -263,6 +263,16 @@ std::wstring SoundFile(const std::wstring &componentDir, const std::wstring &ass
 // Whether `name`, with '/' between names, is such a file: sounds/<a sound's path after assets/>.wav.
 bool IsSoundFile(const std::wstring &name);
 
+// The data that are pictures: media.cover, the cover of what plays, and user.picture, the signed-in
+// person's account picture. Expressions read each as "<name>#<16 hex digits>" -- the name and the
+// picture's id (data::Picture::id) -- while there is such a picture, and as nil otherwise, so that
+// `{#if media.cover}` and `src={media.cover or "assets/note.svg"}` work. An <image>'s src takes
+// that value as it takes an asset path, and the renderer draws the pixels the data carries; written
+// out in the markup it is refused, as any src that is not an asset is.
+bool IsDataPicture(const std::wstring &value, std::wstring *name = nullptr);
+// The value a data picture is read as, for `name` (media.cover, user.picture) and the picture's id.
+std::wstring DataPictureValue(const std::wstring &name, uint64_t id);
+
 // The root names markup may read besides its own locals: data, settings, the store, and the
 // backend (service.ready; service.name(...) in handlers).
 const std::vector<std::wstring> &DataRoots();

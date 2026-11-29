@@ -1031,6 +1031,17 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
     for (auto it = arrived_.begin(); it != arrived_.end();) it = keys.count(it->first) ? std::next(it) : arrived_.erase(it);
     for (auto it = eased_.begin(); it != eased_.end();)
         it = keys.count(it->first.substr(0, it->first.find(L'|'))) ? std::next(it) : eased_.erase(it);
+    // The pictures from data it shows, elements going out included, and only those: the bitmaps of
+    // pictures it no longer shows are let go.
+    for (const auto &[value, picture] : skin.pictures) pictures_[value] = picture;
+    std::set<std::wstring> shows;
+    for (const skin::Panel &p : skin_.panels)
+        for (const skin::Line &l : p.lines)
+            for (const skin::Text &t : l.texts)
+                if (t.image && alc::IsDataPicture(t.value)) shows.insert(t.value);
+    for (auto it = pictures_.begin(); it != pictures_.end();) it = shows.count(it->first) ? std::next(it) : pictures_.erase(it);
+    for (auto it = images_.begin(); it != images_.end();)
+        it = alc::IsDataPicture(it->first) && !shows.count(it->first) ? images_.erase(it) : std::next(it);
     words_.clear();
     ++version_;
     if (animated_) Animate(now);
@@ -1053,11 +1064,25 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
     if (found != images_.end()) return &found->second;
     Frameset set;
     const alc::Images *source = instance_ ? instance_->images() : skin_.images.get();
+    // A picture from data (alc::IsDataPicture) is the pixels the evaluation carried with it.
+    const auto picture = pictures_.find(asset);
     auto make = [&](size_t index) {
         ComPtr<ID2D1Bitmap1> bitmap;
         int w = 0, h = 0;
         std::vector<uint8_t> bgra;
-        if (source && dc_ && source->LoadFrame(asset, index, &w, &h, &bgra) && w > 0 && h > 0 && bgra.size() == (size_t)w * h * 4) {
+        if (picture != pictures_.end()) {
+            const data::Picture &p = picture->second;
+            if (index == 0 && p.has() && p.width <= data::kMaxPictureSide && p.height <= data::kMaxPictureSide) {
+                w = p.width;
+                h = p.height;
+                bgra = *p.bgra;
+            }
+        } else if (alc::IsDataPicture(asset)) {
+            // One the data no longer has.
+        } else if (source && dc_) {
+            source->LoadFrame(asset, index, &w, &h, &bgra);
+        }
+        if (dc_ && w > 0 && h > 0 && bgra.size() == (size_t)w * h * 4) {
             const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
                 D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
             if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra.data(), (UINT32)w * 4, &props, &bitmap)))
@@ -1408,8 +1433,9 @@ void SkinView::SetData(const data::Snapshot &snapshot) {
 }
 
 unsigned SkinView::PartsRead() const {
-    // A format 1 component never reads the machine, the network or the keyboard.
-    if (!instance_) return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart);
+    // A format 1 component never reads the machine, the network, the keyboard or a picture.
+    if (!instance_)
+        return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart | data::kPicturePart);
     const alc::Reads &r = instance_->reads();
     // wallpaper.* is not told apart from the rest: it changes only when a component acts on it.
     unsigned parts = data::kWallpaperPart;
@@ -1419,6 +1445,8 @@ unsigned SkinView::PartsRead() const {
     if (r.machine) parts |= data::kMachinePart;
     if (r.network) parts |= data::kNetworkPart;
     if (r.keyboard) parts |= data::kKeyboardPart;
+    if (r.cover) parts |= data::kCoverPart;
+    if (r.picture) parts |= data::kPicturePart;
     return parts;
 }
 

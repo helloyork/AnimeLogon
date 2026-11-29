@@ -16,6 +16,82 @@ const wchar_t kChargingGlyphs[] = {0xE85A, 0xE85B, 0xE85C, 0xE85D, 0xE85E, 0xE85
 // Solid play and pause: an outline reads as a button rather than as what is happening.
 constexpr wchar_t kPlayGlyph = 0xF5B0, kPauseGlyph = 0xF8AE;
 
+// The previews' pictures (Sample), drawn here pixel by pixel so that they are nobody's artwork.
+constexpr int kSampleSide = 256;
+
+struct Rgb {
+    double r, g, b;
+};
+
+Rgb Mix(const Rgb &a, const Rgb &b, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t};
+}
+
+// How much of the pixel centred at a signed distance `d` from an edge (negative inside) is inside.
+double Inside(double d) { return std::clamp(0.5 - d, 0.0, 1.0); }
+
+Picture MakePicture(const std::vector<uint8_t> &bgra) {
+    Picture p;
+    p.width = p.height = kSampleSide;
+    p.id = PictureId(kSampleSide, kSampleSide, bgra.data(), bgra.size());
+    p.bgra = std::make_shared<const std::vector<uint8_t>>(bgra);
+    return p;
+}
+
+void Put(std::vector<uint8_t> *bgra, int x, int y, const Rgb &c) {
+    uint8_t *px = bgra->data() + ((size_t)y * kSampleSide + x) * 4;
+    px[0] = (uint8_t)std::lround(std::clamp(c.b, 0.0, 255.0));
+    px[1] = (uint8_t)std::lround(std::clamp(c.g, 0.0, 255.0));
+    px[2] = (uint8_t)std::lround(std::clamp(c.r, 0.0, 255.0));
+    px[3] = 255;
+}
+
+// A cover: coral to violet across, softly banded, a record in the middle with a few grooves and a
+// light label -- a record whether the cover is shown square or cut to a circle.
+const Picture &SampleCover() {
+    static const Picture cover = [] {
+        std::vector<uint8_t> bgra((size_t)kSampleSide * kSampleSide * 4);
+        const Rgb coral{242, 140, 107}, violet{107, 91, 214}, disc{28, 26, 40}, groove{58, 54, 80}, label{250, 236, 214};
+        for (int y = 0; y < kSampleSide; ++y)
+            for (int x = 0; x < kSampleSide; ++x) {
+                const double u = (x + 0.5) / kSampleSide, v = (y + 0.5) / kSampleSide;
+                Rgb c = Mix(coral, violet, (u + v) / 2.0);
+                c = Mix(c, Rgb{255, 255, 255}, 0.06 * (0.5 + 0.5 * std::sin(v * 18.0)));
+                const double r = std::hypot(x + 0.5 - 128.0, y + 0.5 - 128.0);
+                c = Mix(c, disc, Inside(r - 92.0));
+                for (double g : {50.0, 64.0, 78.0}) c = Mix(c, groove, Inside(std::fabs(r - g) - 0.6) * 0.7);
+                c = Mix(c, Mix(label, coral, 0.25 * u), Inside(r - 30.0));
+                c = Mix(c, disc, Inside(r - 3.5));
+                Put(&bgra, x, y, c);
+            }
+        return MakePicture(bgra);
+    }();
+    return cover;
+}
+
+// An account picture: the outline of a head and shoulders, light on blue grey.
+const Picture &SamplePicture() {
+    static const Picture picture = [] {
+        std::vector<uint8_t> bgra((size_t)kSampleSide * kSampleSide * 4);
+        const Rgb top{127, 167, 181}, bottom{86, 124, 140}, figure{232, 238, 241};
+        for (int y = 0; y < kSampleSide; ++y)
+            for (int x = 0; x < kSampleSide; ++x) {
+                const double px = x + 0.5, py = y + 0.5;
+                Rgb c = Mix(top, bottom, py / kSampleSide);
+                const double head = std::hypot(px - 128.0, py - 102.0) - 46.0;
+                // The shoulders: an ellipse 92 wide and 70 tall about (128, 238), its distance
+                // estimated by scaling it to a circle.
+                const double ex = (px - 128.0) / 92.0, ey = (py - 238.0) / 70.0;
+                const double shoulders = (std::sqrt(ex * ex + ey * ey) - 1.0) * 70.0;
+                c = Mix(c, figure, std::max(Inside(head), Inside(shoulders)));
+                Put(&bgra, x, y, c);
+            }
+        return MakePicture(bgra);
+    }();
+    return picture;
+}
+
 const std::vector<Variable> kVariables = {
     {L"time", Kind::Text, Source::Clock, {}, L"时间"},
     {L"ampm", Kind::Text, Source::Clock, {}, L"上午/下午"},
@@ -204,7 +280,22 @@ Snapshot Sample(uint64_t now) {
     s.network.signal = 0.8f;
     s.keyboard.caps = 0;
     s.keyboard.language = L"en-US";
+    s.cover = SampleCover();
+    s.picture = SamplePicture();
     return s;
+}
+
+uint64_t PictureId(int width, int height, const uint8_t *bgra, size_t bytes) {
+    // FNV-1a over the size and the pixels.
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint8_t b) {
+        h ^= b;
+        h *= 1099511628211ull;
+    };
+    for (int shift = 0; shift < 32; shift += 8) mix((uint8_t)((uint32_t)width >> shift));
+    for (int shift = 0; shift < 32; shift += 8) mix((uint8_t)((uint32_t)height >> shift));
+    for (size_t i = 0; bgra && i < bytes; ++i) mix(bgra[i]);
+    return h;
 }
 
 unsigned Differences(const Snapshot &a, const Snapshot &b) {
@@ -228,6 +319,9 @@ unsigned Differences(const Snapshot &a, const Snapshot &b) {
     const Network &e = a.network, &f = b.network;
     if (e.state != f.state || e.kind != f.kind || e.name != f.name || e.signal != f.signal) parts |= kNetworkPart;
     if (a.keyboard.caps != b.keyboard.caps || a.keyboard.language != b.keyboard.language) parts |= kKeyboardPart;
+    auto differ = [](const Picture &p, const Picture &q) { return p.has() != q.has() || (p.has() && p.id != q.id); };
+    if (differ(a.cover, b.cover)) parts |= kCoverPart;
+    if (differ(a.picture, b.picture)) parts |= kPicturePart;
     return parts;
 }
 

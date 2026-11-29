@@ -109,6 +109,24 @@ sides) or `fill` (stretched). `radius` rounds its corners (em); `mask="ellipse"`
 ellipse inside the box instead, so a square box with `fit="cover" mask="ellipse"` gives a round
 cover picture. An SVG is drawn at 512 pixels on its longer side; any image is kept at 2048 at most.
 
+`src` may also be a picture from [data](#data): `src={media.cover}`, the cover of what plays, and
+`src={user.picture}`, the account picture of the person who locked the computer. Each is at most 512
+pixels on its longer side and takes `fit`, `mask` and `radius` as an asset does. While there is no
+such picture the value is `nil`, as any data without a value is, and the image draws nothing: give it
+a fallback with `{#if media.cover}` or `src={media.cover or "assets/note.svg"}`. Both come from the
+person's own session, so they are there only on their own lock screen: never on the start-up screen,
+and the cover only while something plays and its app gives one. A picture from data is a value, not
+a path, so it is never written out in the markup.
+
+```svelte
+{#if media.cover}
+  <image src={media.cover} size="2" width="2" fit="cover" mask="ellipse"/>
+{:else}
+  <shape kind="ellipse" width="2" height="2" opacity="0.15"/>
+{/if}
+<image src={user.picture} size="1.4" width="1.4" fit="cover" radius="0.25"/>
+```
+
 An animated GIF plays round and round on the lock screen. Its frames are decoded when the
 component is imported, at most 256 of them, made smaller if all of them together would pass 24
 million pixels. APNG and animated WebP show their first frame.
@@ -502,8 +520,9 @@ evaluation may do.
 | `time` | `hour`, `minute`, `second`, `year`, `month`, `day`, `weekday` (1 Monday to 7 Sunday); `text`, `ampm`, `date`, `long`, `dayname`, `monthname`: words in the clock's style and language, as format 1's `{time}`, `{ampm}`, `{date}`, `{date.long}`, `{weekday}` and `{month}` |
 | `battery` | `percent` (0 to 100), `level` (0 to 1), `seconds_left`, `saver`; `state`: `none`, `charging`, `discharging`, `plugged`; `remaining`, `remaining_long`, `status`, `glyph` as words |
 | `power` | `source`: `none`, `battery`, `mains`; `status` as words |
-| `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words |
+| `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words; `cover`, the picture of what plays for an `<image>`'s `src`, while its app gives one ([Images](#markup)) |
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
+| `user` | `picture`, the account picture of the person who locked the computer, for an `<image>`'s `src`, while locked and they have one ([Images](#markup)) |
 | `settings` | this placement's settings |
 | `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
 | `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates); `cpu_history`, `memory_history` and `gpu_history`, lists of the last 60 readings, one a second, oldest first, kept since the screen came up, for a [chart](#charts) |
@@ -519,7 +538,28 @@ plays if it reads where playback is, and when the battery, the music, the volume
 the wallpaper, the network or the keyboard changes, or (for `system.cpu` and the rest of how busy the
 machine is) when the reading moves, at most each second. `system.uptime` is as of each evaluation:
 it moves each minute, or each second for a component that reads `time.second` too. The machine,
-network and keyboard are read only while a component on the screen reads them.
+network and keyboard are read only while a component on the screen reads them. The cover and the
+account picture change the component when they change; the person's session prepares them only while
+a component of a theme in use reads them.
+
+## Before it is installed
+
+Before a component comes in, and before a theme that brings components comes in, the AnimeLogon app
+lists what each of them can do beyond showing things, as worked out from the component itself, and
+nothing is installed unless the person goes on. A component that does none of these shows nothing:
+
+| Listed | When the component |
+|---|---|
+| What's playing | reads `media` |
+| Album cover | reads `media.cover` |
+| Account picture | reads `user.picture` |
+| Media control | has a media action or a slider on `media.progress` |
+| System volume | has a `system.volume` or `system.mute` action, or a slider on `system.volume` |
+| Screen brightness | has a `system.brightness` action, or a slider on `system.brightness` |
+| Keys | takes keys with `<keys>`, each named |
+| Sounds | has a `<sound>` or a button's `sound` |
+
+`component_check` prints the same list.
 
 ## Checking and looking
 

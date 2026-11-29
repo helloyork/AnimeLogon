@@ -4,8 +4,10 @@
 #include <userenv.h>
 #include <wtsapi32.h>
 
+#include "pipemessage.h"
 #include "animelogon/alc.h"
 #include "animelogon/live.h"
+#include "animelogon/livepicture.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -65,6 +67,13 @@ std::vector<unsigned char> SidOf(HANDLE token) {
     return {bytes, bytes + length};
 }
 
+// The pictures kept for the lock screen (livepicture.h), whichever session's: they go with live.ini.
+bool DeletePictures() {
+    bool any = false;
+    for (const std::wstring &file : live::PictureFiles()) any = DeleteFileW(file.c_str()) || any;
+    return any;
+}
+
 }  // namespace
 
 bool LiveData::Start() {
@@ -83,6 +92,7 @@ bool LiveData::Start() {
     }
     // Nothing from before the service started belongs to anybody now.
     DeleteFileW(live::Path().c_str());
+    DeletePictures();
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     pipe_ = pipe;
     thread_ = std::thread([this] { Serve(); });
@@ -119,6 +129,7 @@ void LiveData::Forget(const wchar_t *why) {
     allowed_ = kNoSession;
     userSid_.clear();
     if (DeleteFileW(live::Path().c_str()) && why) ALOG(L"live: live.ini deleted -- %s", why);
+    if (DeletePictures() && why) ALOG(L"live: the pictures from the agent deleted -- %s", why);
 }
 
 void LiveData::EndAgent() {
@@ -247,7 +258,30 @@ bool LiveData::Trusted(HANDLE pipe, DWORD *session) {
     return ok;
 }
 
+void LiveData::WritePicture(const std::string &message, DWORD session) {
+    live::PictureKind kind = live::PictureKind::Cover;
+    std::string_view file;
+    std::wstring why;
+    if (!live::ParsePictureMessage(message, &kind, &file, &why)) {
+        ALOG(L"live: a picture was refused -- %s", why.c_str());
+        return;
+    }
+    std::lock_guard<std::mutex> hold(lock_);
+    if (allowed_ != session) return;  // the console has changed hands since
+    const std::wstring path = live::PicturePath(kind, session);
+    if (file.empty()) {
+        if (DeleteFileW(path.c_str())) ALOG(L"live: %s from the agent: none now", live::PictureName(kind));
+        return;
+    }
+    int w = 0, h = 0;
+    bitmap::ReadSize((const uint8_t *)file.data(), file.size(), file.size(), &w, &h);
+    const DWORD e = secure::WriteBytes(path, file.data(), file.size(), secure::kPrivateFileSddl);
+    if (e != ERROR_SUCCESS) ALOG(L"live: cannot keep %s (%lu)", live::PictureName(kind), e);
+    else ALOG(L"live: kept %s from the agent, %dx%d", live::PictureName(kind), w, h);
+}
+
 void LiveData::Write(const std::string &message, DWORD session) {
+    if (live::IsPictureMessage(message)) return WritePicture(message, session);
     live::Live l;
     std::wstring why;
     if (!live::Parse(message, &l, &why)) {
@@ -266,7 +300,6 @@ void LiveData::Serve() {
     HANDLE pipe = pipe_;
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-    std::vector<char> buffer(live::kMaxBytes);
     // Waits for the overlapped call in progress; false when the service is stopping.
     auto wait = [&] {
         HANDLE both[] = {ov.hEvent, stop_};
@@ -305,25 +338,23 @@ void LiveData::Serve() {
         ULONGLONG wrote = 0;
         bool stopping = false;
         for (;;) {
-            ResetEvent(ov.hEvent);
-            ok = ReadFile(pipe, buffer.data(), (DWORD)buffer.size(), &done, &ov);
-            e = ok ? ERROR_SUCCESS : GetLastError();
-            if (e == ERROR_IO_PENDING) {
-                if (!wait()) {
-                    stopping = true;
-                    break;
-                }
-                ok = GetOverlappedResult(pipe, &ov, &done, FALSE);
-                e = ok ? ERROR_SUCCESS : GetLastError();
+            // A text, or a picture (livepicture.h), which is read on past a text's length.
+            std::string message;
+            const pipemessage::Result read = pipemessage::Read(pipe, ov, wait, &message);
+            if (read == pipemessage::Result::Stopping) {
+                stopping = true;
+                break;
             }
-            if (e == ERROR_MORE_DATA) ALOG(L"live: a message longer than %zu bytes was refused", live::kMaxBytes);
-            if (e != ERROR_SUCCESS) break;  // the agent went away, or broke the rules
+            if (read == pipemessage::Result::TooLong)
+                ALOG(L"live: a message longer than %zu bytes was refused",
+                     live::IsPictureMessage(message) ? live::kMaxPictureMessageBytes : live::kMaxBytes);
+            if (read != pipemessage::Result::Message) break;  // the agent went away, or broke the rules
             const ULONGLONG since = GetTickCount64() - wrote;
             if (wrote && since < kWriteMs && WaitForSingleObject(stop_, (DWORD)(kWriteMs - since)) == WAIT_OBJECT_0) {
                 stopping = true;
                 break;
             }
-            Write(std::string(buffer.data(), done), session);
+            Write(message, session);
             wrote = GetTickCount64();
         }
         {
@@ -336,6 +367,7 @@ void LiveData::Serve() {
         {
             std::lock_guard<std::mutex> hold(lock_);
             DeleteFileW(live::Path().c_str());
+            DeletePictures();
         }
         if (stopping) break;
     }
