@@ -193,8 +193,8 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000);
 // next run; the lines of plugins no longer installed are dropped as it is written.
 struct Run {
     std::wstring version, when;
-    // ended         it ran, and it ended as it should: it left after the sign-in, or was stopped
-    //               with the logon screen
+    // ended         it ran, and it ended as it should: it left after taking the screen over (exit
+    //               code 3 or 0), or was stopped with the logon screen
     // exited        its program ended by itself while it was not meant to
     // failed        its program said it failed, or could not be started
     // stalled       it stopped giving frames while the screen was on

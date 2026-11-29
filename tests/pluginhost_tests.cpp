@@ -108,6 +108,18 @@ TEST(PluginEngineHandsOverFramesAndTheScreen) {
     CHECK(Within(e, 5000, [&] { return e.Exited(&code); }));
     CHECK(code == pluginipc::kExitDismissed);
     CHECK(plugin::DescribeExit(code) == L"3, woken and gone by");
+    // This one leaves 300 ms after the takeover, before a lock screen's half-second fade is over:
+    // an end as it should be, not a failure.
+    CHECK(plugin::LeftAsItMay(code));
+}
+
+TEST(PluginEngineExitCodesAfterATakeover) {
+    CHECK(plugin::LeftAsItMay(pluginipc::kExitDismissed));
+    CHECK(plugin::LeftAsItMay(pluginipc::kExitNotWoken));
+    CHECK(!plugin::LeftAsItMay(pluginipc::kExitNoDevice));
+    CHECK(!plugin::LeftAsItMay(pluginipc::kExitBadCall));
+    CHECK(!plugin::LeftAsItMay(1));
+    CHECK(!plugin::LeftAsItMay(0xC0000005u));
 }
 
 TEST(PluginEngineWithoutAFrontLayer) {

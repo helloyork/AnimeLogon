@@ -231,6 +231,10 @@ bool Plugins::Tick(bool displayOn) {
     if (fade_ && now - fade_ < kFadeMs) changed = true;
     DWORD code = 0;
     if (engine_.Exited(&code)) {
+        // Once it has taken the screen over the engine may leave whenever it likes, even while ours are
+        // still fading out over its window: End deals with that, and the frame it gave last stays under
+        // the fade until then. (Handing has not always seen the takeover yet within the same tick.)
+        if (tookOver_ || (woken_ && engine_.TookOver())) return changed;
         Fail(L"exited", L"the engine exited, " + plugin::DescribeExit(code), true);
         return true;
     }
@@ -307,7 +311,17 @@ void Plugins::End() {
     if (!live_) return;
     live_ = false;
     if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
-    if (tookOver_ && !failed_ && engine_.Started()) {
+    // A lock it drew without failing ends the run of failures. An engine that took the screen over and
+    // then ends badly counts once more as it goes (Left).
+    if (chosen_ && !failed_ && frames_ && failures_) {
+        failures_ = 0;
+        Save();
+    }
+    DWORD code = 0;
+    if (tookOver_ && !failed_ && engine_.Exited(&code)) {
+        // It took the screen over and left again before ours had faded out over its window.
+        Left(code, L"as the lock screen faded out");
+    } else if (tookOver_ && !failed_ && engine_.Started()) {
         watching_ = true;
         idle_ = false;
         beat_ = engine_.heartbeat();
@@ -316,14 +330,19 @@ void Plugins::End() {
         ALOG(L"plugin: the engine has the password screen -- watching its heartbeat");
     } else if (engine_.Started()) {
         engine_.Stop(1000);
+        // Stopped with the logon screen, as it should be.
+        if (chosen_ && !failed_ && frames_) Record(L"ended", L"stopped with the logon screen");
     }
-    // A lock it drew without failing ends the run of failures.
-    if (chosen_ && !failed_ && frames_ && failures_) {
-        failures_ = 0;
-        Save();
-    }
-    // Stopped with the logon screen, as it should be.
-    if (chosen_ && !failed_ && !watching_ && frames_) Record(L"ended", L"stopped with the logon screen");
+}
+
+void Plugins::Left(DWORD code, const wchar_t *where) {
+    const bool may = plugin::LeftAsItMay(code);
+    ALOG(L"plugin: the engine left %s (exit %s)%s", where, plugin::DescribeExit(code).c_str(),
+         may ? L"" : L" -- counted as a failed lock");
+    if (!may) Count();
+    engine_.Stop(0);
+    watching_ = false;
+    Record(may ? L"ended" : L"exited", std::wstring(L"left ") + where + L", " + plugin::DescribeExit(code));
 }
 
 void Plugins::Tend(bool used) {
@@ -334,12 +353,7 @@ void Plugins::Tend(bool used) {
     tendAt_ = now;
     DWORD code = 0;
     if (engine_.Exited(&code)) {
-        ALOG(L"plugin: the engine left the password screen (exit %s)", plugin::DescribeExit(code).c_str());
-        const bool normal = code == pluginipc::kExitDismissed || code == pluginipc::kExitNotWoken;
-        if (!normal) Count();
-        engine_.Stop(0);
-        watching_ = false;
-        Record(normal ? L"ended" : L"exited", L"left the password screen, " + plugin::DescribeExit(code));
+        Left(code, L"the password screen");
         return;
     }
     const LONG beat = engine_.heartbeat();

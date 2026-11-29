@@ -93,5 +93,9 @@ private:
 
 // One line for a log: what an engine's exit code means.
 std::wstring DescribeExit(DWORD code);
+// Whether an engine that has taken the screen over left as it may: woken and gone by (3), or told to
+// stop (0). It may leave at any moment after the takeover, even while the lock screen is still fading
+// out over its window. Before a takeover any exit is a failure, whatever its code.
+bool LeftAsItMay(DWORD code);
 
 }  // namespace animelogon::plugin

@@ -19,7 +19,8 @@
 // - The wake goes to the engine as ours begin to give way: once it took over, ours fade out over its
 //   window as the theme says, components and all.
 // - After a takeover the engine has the password screen until it exits (it does once the desktop
-//   is reached). The parked overlay watches it (Tend): no heartbeat for kHeartbeatMs ends it, and
+//   is reached). It may also leave straight away, even before ours have faded out over its window:
+//   with exit code 3 or 0 that is an end as it should be, not a failure. The parked overlay watches it (Tend): no heartbeat for kHeartbeatMs ends it, and
 //   Windows' own screen shows, counted as dismissed as any abnormal ending is. An engine back at its
 //   idle picture with nobody there (Idle) has the screen covered again, as a new logon screen is;
 //   it is replaced by a fresh one then.
@@ -97,6 +98,9 @@ private:
     // `how` is a plugin::Run's; empty records nothing, for an end that is not the plugin's doing.
     void Fail(const wchar_t *how, const std::wstring &why, bool counted);
     void Record(const wchar_t *how, const std::wstring &what);
+    // The engine that took the screen over has gone, `where` for the log: as it may
+    // (plugin::LeftAsItMay), which ends its run as it should, or otherwise, a failed lock.
+    void Left(DWORD code, const wchar_t *where);
     void Count();
     void Load();
     void Save();
