@@ -2,7 +2,8 @@
 // settings: the name and a line about it on the left, the control on the right. A setting's
 // sub-settings follow it in the same card, indented.
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { Add16Regular, Delete16Regular } from '@fluentui/react-icons';
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { Add16Regular, Delete16Regular, MoreHorizontal16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { LANGUAGES, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
@@ -10,7 +11,8 @@ import { send } from '../native';
 import { DisplaySketch } from '../displays';
 import { fontStack, useFileFaces } from '../editor/fields';
 import { size } from '../steam/format';
-import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, removeFontFlow, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
+import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, removeFontFlow, removePluginFlow, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
+import type { PluginEntry } from '../types';
 import { Button, cx, IconButton, Select, Slider, Switch, type Choice } from '../ui/controls';
 
 // The control in a row is named by the row's title. `anchor` is what the icon in the system tray
@@ -160,6 +162,68 @@ function Fonts() {
           </div>
         );
       })}
+    </Group>
+  );
+}
+
+// A time the native side gives as 2026-11-28T09:30:00, to the minute.
+const when = (iso: string) => iso.replace('T', ' ').slice(0, 16);
+
+// What the list says of how a plugin's program last ran on the logon screen, and the detail the log
+// gave when it did not end as it should. Turned off, it says that instead: nothing of it runs then.
+function runLine(p: PluginEntry): { text: string; bad: boolean; detail?: string } {
+  if (p.disabled) return { text: t('settings.plugins.disabled'), bad: false };
+  const r = p.run;
+  if (!r) return { text: t('settings.plugins.run.none'), bad: false };
+  if (r.failures >= 3) return { text: t('settings.plugins.suspended', { when: when(r.when) }), bad: true, detail: r.what || undefined };
+  const bad = r.how !== 'ended';
+  return { text: t(`settings.plugins.run.${r.how}` as Key, { when: when(r.when) }), bad, detail: bad && r.what ? r.what : undefined };
+}
+
+// The installed plugins: what each says of itself -- its name, version and author, none of it
+// verified --, its size, when it was installed, the theme bound to it and how its program last ran
+// on the logon screen. Its switch keeps its program from running; its menu opens its log, updates it
+// from a newer file (with the warning again) and uninstalls it. Installing one is the row after them.
+function Plugins() {
+  const s = useStore();
+  const plugins = s.lib!.plugins;
+  return (
+    <Group title={t('settings.plugins')}>
+      {plugins.map(p => {
+        const theme = p.themes.map(id => themeOf(id)?.name).find(Boolean);
+        const run = runLine(p);
+        return (
+          <div key={p.id} className="row plugin" data-plugin={p.id}>
+            <div className="lbl">
+              <div className="selectable">{p.name}</div>
+              <div className="t-cap selectable">{t('settings.plugins.meta', { version: p.version, size: size(p.bytes), date: when(p.installed) })}</div>
+              <div className="t-cap selectable">{p.author ? t('settings.plugins.author', { author: p.author }) : t('settings.plugins.author_none')}</div>
+              <div className="t-cap">{theme ? t('settings.plugins.theme', { name: theme }) : t('settings.plugins.no_theme')}</div>
+              <div className={cx('t-cap', run.bad && 'warn')}>{run.text}</div>
+              {run.detail && <div className="t-cap detail selectable">{run.detail}</div>}
+            </div>
+            <div className="ctl">
+              <Switch label={t('settings.plugins.enabled', { name: p.name })} checked={!p.disabled} onChange={v => global('plugin.' + p.id, v)} />
+              <Menu positioning={{ position: 'below', align: 'end', offset: 4 }}>
+                <MenuTrigger disableButtonEnhancement>
+                  <IconButton size="sm" variant="secondary" label={t('settings.plugins.more', { name: p.name })} tip={t('common.more')} icon={<MoreHorizontal16Regular />} />
+                </MenuTrigger>
+                <MenuPopover className="menu">
+                  <MenuList hasIcons>
+                    <MenuItem onClick={() => send('pluginLog', { id: p.id })}>{t('settings.plugins.log')}</MenuItem>
+                    <MenuItem icon={<UacShield />} disabled={!!s.busy} onClick={() => send('updatePlugin', { id: p.id })}>{t('settings.plugins.update')}</MenuItem>
+                    <MenuDivider />
+                    <MenuItem icon={<UacShield />} onClick={() => removePluginFlow(p.id)}>{t('settings.plugins.remove')}</MenuItem>
+                  </MenuList>
+                </MenuPopover>
+              </Menu>
+            </div>
+          </div>
+        );
+      })}
+      <Row title={t('settings.plugins.install')} description={t('settings.plugins.install.detail')} anchor="plugins">
+        {() => <Button size="sm" shield disabled={!!s.busy} onClick={() => send('installPlugin')}>{t('settings.plugins.install.button')}</Button>}
+      </Row>
     </Group>
   );
 }
@@ -344,16 +408,9 @@ export function SettingsPage() {
           )}
         </Group>
 
-        {/* Plugins are installed here, or by opening an .alplugin file; each then shows in the
-            library as a theme of its own. */}
-        <Group title={t('settings.plugins')}>
-          {s.lib!.plugins.map(p => (
-            <Row key={p.id} title={p.name} description={t('settings.plugins.version', { version: p.version, size: size(p.bytes) })} />
-          ))}
-          <Row title={t('settings.plugins.install')} description={t('settings.plugins.install.detail')} anchor="plugins">
-            {() => <Button size="sm" shield disabled={!!s.busy} onClick={() => send('installPlugin')}>{t('settings.plugins.install.button')}</Button>}
-          </Row>
-        </Group>
+        {/* Plugins are installed and managed here, or installed by opening an .alplugin file; each then
+            shows in the library as a theme of its own. */}
+        <Plugins />
 
         <Group title={t('settings.system')}>
           {s.env.library.dir && <Row title={t('settings.library')} description={s.env.library.dir} />}

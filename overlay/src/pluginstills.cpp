@@ -1,5 +1,6 @@
 #include "pluginstills.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "animelogon/plugin.h"
 #include "animelogon/resolve.h"
 #include "animelogon/secure.h"
+#include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
@@ -127,9 +129,13 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
     if (busy) return false;
     if (!pruned_) Prune();
     const ULONGLONG now = GetTickCount64();
+    // A plugin turned off in the settings app's list of plugins runs nothing, and its themes keep the
+    // stills they have; turned on again, it carries on from there.
+    const std::vector<std::wstring> off = animelogon::LoadSettings(false).disabledPlugins;
+    const auto disabled = [&](const std::wstring &id) { return std::find(off.begin(), off.end(), id) != off.end(); };
     // A theme that was shown moves on once the desktop has been in use long enough.
     for (auto it = due_.begin(); it != due_.end(); ++it) {
-        if (!deskSince_ || now - deskSince_ < WaitFor(it->second)) continue;
+        if (!deskSince_ || now - deskSince_ < WaitFor(it->second) || disabled(it->second.id)) continue;
         const Job job{it->first, it->second, true};
         due_.erase(it);
         return Start(job);
@@ -137,7 +143,9 @@ bool PluginStills::Want(const plan::Plan &plan, bool busy) {
     // A theme whose still for its room, values and version is not there yet.
     for (const plan::Display &d : plan.displays) {
         const plan::Wallpaper &w = d.wallpaper;
-        if (w.source != plan::Source::Plugin || w.ownStill.empty() || w.path == w.ownStill || failed_.count(w.ownStill)) continue;
+        if (w.source != plan::Source::Plugin || w.ownStill.empty() || w.path == w.ownStill || failed_.count(w.ownStill) ||
+            disabled(w.id))
+            continue;
         return Start({d.themeId, w, false});
     }
     return false;

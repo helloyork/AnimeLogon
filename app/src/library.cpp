@@ -257,6 +257,13 @@ bool Library::IsPlugin(const std::wstring &ref) const {
     return w && w->kind == WallpaperKind::Plugin;
 }
 
+bool Library::DropRemovedPlugins() {
+    auto &off = set_.disabledPlugins;
+    const size_t before = off.size();
+    off.erase(std::remove_if(off.begin(), off.end(), [&](const std::wstring &id) { return !IsPlugin(id); }), off.end());
+    return off.size() != before;
+}
+
 std::wstring Library::PluginOf(const std::wstring &id) const {
     if (id == kDefaultTheme || !Entry(id)) return L"";
     const std::wstring ref = Own(id).wallpaper;
@@ -1170,6 +1177,17 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
             if (!on && at != f.end()) f.erase(at);
             else if (on && at == f.end()) f.push_back(id);
         }
+    } else if (key.rfind(L"plugin.", 0) == 0) {
+        // plugin.<id>: false keeps an installed plugin's program from being started, true lets it run
+        // again (settings.h `disabled_plugins`).
+        const std::wstring id = key.substr(7);
+        auto &off = set_.disabledPlugins;
+        const auto at = std::find(off.begin(), off.end(), id);
+        bool on = true;
+        if ((ok = flag(&on) && IsPlugin(id) && (on || at != off.end() || off.size() < kDisabledPluginsMax))) {
+            if (on && at != off.end()) off.erase(at);
+            else if (!on && at == off.end()) off.push_back(id);
+        }
     } else if (key == L"tray") {
         ok = flag(&set_.tray);
     } else if (key == L"trayRecent") {
@@ -1288,14 +1306,19 @@ const WallpaperInfo *Library::Wallpaper(const std::wstring &id) const {
     return nullptr;
 }
 
+// An installed plugin's manifest, as its plugin.xml says. False when it cannot be read.
+static bool PluginManifest(const WallpaperInfo &w, plugin::Manifest *m) {
+    std::vector<uint8_t> raw;
+    std::wstring why;
+    return !w.pluginPath.empty() && secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes) &&
+           plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), m, &why);
+}
+
 // A plugin's name in the window's language, as its plugin.xml gives it; wallpaper.ini keeps one name
 // only, which is what is shown when the manifest cannot be read.
 static std::wstring PluginName(const WallpaperInfo &w) {
-    std::vector<uint8_t> raw;
     plugin::Manifest m;
-    std::wstring why;
-    if (!w.pluginPath.empty() && secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes) &&
-        plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, &why)) {
+    if (PluginManifest(w, &m)) {
         const std::wstring name = m.Name(i18n::Tag(i18n::Current()));
         if (!name.empty()) return name;
     }
@@ -1378,12 +1401,31 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.EndArray().EndObject();
     }
     w.EndArray();
-    // The installed plugins (plugin.h), each the wallpaper of its own id, for the settings page.
+    // The installed plugins (plugin.h), each the wallpaper of its own id, for the settings page's list:
+    // what each says of itself (none of it verified), when it was installed, the theme that is bound
+    // to it (PluginOf), whether it is turned off, and how its program last ended on the logon screen
+    // when that was this version.
+    const std::map<std::wstring, plugin::Run> runs = stores_.PluginRuns();
     w.Key(L"plugins").BeginArray();
     for (const WallpaperInfo &info : wallpapers_)
         if (info.kind == WallpaperKind::Plugin) {
+            plugin::Manifest m;
+            const bool read = PluginManifest(info, &m);
             w.BeginObject().Member(L"id", info.id).Member(L"name", WallpaperName(info.id)).Member(L"version", info.pluginVersion);
+            w.Member(L"author", read ? m.author : std::wstring()).Member(L"installed", info.importedAt);
             w.Key(L"bytes").Number((double)info.bytes);
+            w.Key(L"themes").BeginArray();
+            for (const ThemeEntry &e : themes_)
+                if (PluginOf(e.id) == info.id) w.String(e.id);
+            w.EndArray();
+            const auto &off = set_.disabledPlugins;
+            w.Member(L"disabled", std::find(off.begin(), off.end(), info.id) != off.end());
+            const auto run = runs.find(info.id);
+            if (run != runs.end() && run->second.version == info.pluginVersion) {
+                const plugin::Run &r = run->second;
+                w.Key(L"run").BeginObject().Member(L"when", r.when).Member(L"how", r.how).Member(L"what", r.what);
+                w.Member(L"failures", r.failures).EndObject();
+            }
             w.EndObject();
         }
     w.EndArray();

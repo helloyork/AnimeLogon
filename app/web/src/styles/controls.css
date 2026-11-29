@@ -232,3 +232,9 @@
   /* Still: the whole bar, fainter, says it is under way. */
   .progress.indeterminate > i { width: 100%; opacity: .5; animation: none; }
 }
+
+/* The one button that does something that cannot be taken back and puts the computer at risk: the
+   danger colour as its fill (the plugin warning). */
+.btn.primary.danger { background: var(--danger); color: #fff; }
+.btn.primary.danger:hover { background: color-mix(in srgb, var(--danger) 88%, #fff); }
+.btn.primary.danger:active { background: color-mix(in srgb, var(--danger) 88%, #000); }

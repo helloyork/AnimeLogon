@@ -134,3 +134,50 @@
 @media (prefers-reduced-motion: reduce) {
   .pick .tick { transition: none; }
 }
+
+/* A dialog about a danger to the whole computer (dialogs/PluginWarning.tsx): a band of the danger
+   colour along its top, the title in it with its icon, what will happen in a tinted box, what the
+   thing says of itself, and a box to tick before the button that goes ahead is offered. */
+.danger-dialog.fui-DialogSurface { border-top: 4px solid var(--danger); }
+.danger-title { display: flex; align-items: center; gap: var(--s2); color: var(--danger); }
+.danger-title svg { flex: none; width: 24px; height: 24px; }
+.danger-box {
+  padding: var(--s3) var(--s4);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.danger-box p { margin: 0; }
+.danger-box .danger-lead { font-weight: 600; }
+.danger-box ul { margin: var(--s2) 0; padding-left: var(--s5); }
+.danger-box li + li { margin-top: var(--s1); }
+.stated h3 { margin: 0 0 var(--s1); font-weight: 400; color: var(--text-2); }
+.stated dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--s4); margin: 0; }
+.stated dt { color: var(--text-2); }
+.stated dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.ack { display: flex; align-items: flex-start; gap: var(--s2); cursor: pointer; }
+.ack input {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  border: 1px solid var(--text-3);
+  border-radius: var(--r-xs);
+  background: var(--field);
+  cursor: pointer;
+}
+.ack input:hover { border-color: var(--text-2); }
+.ack input:checked { background: var(--danger); border-color: var(--danger); }
+.ack input:checked::after {
+  content: "";
+  width: 5px;
+  height: 10px;
+  margin-top: -2px;
+  border: solid #fff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.ack input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -693,6 +693,106 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
     return ok;
 }
 
+std::wstring RunsPath() { return paths::DataDir() + L"\\plugin-runs.ini"; }
+
+namespace {
+
+bool IsHow(std::wstring_view how) {
+    for (const wchar_t *word : {L"ended", L"exited", L"failed", L"stalled", L"handover", L"unresponsive", L"refused"})
+        if (how == word) return true;
+    return false;
+}
+
+// One line of printable text, at most `limit` characters.
+std::wstring Line(std::wstring_view text, size_t limit) {
+    std::wstring out;
+    for (wchar_t c : text) {
+        if (out.size() >= limit) break;
+        out += c < 0x20 || c == 0x7F ? L' ' : c;
+    }
+    return out;
+}
+
+bool IsWhen(std::wstring_view when) {
+    // 2026-11-28T09:30:00
+    if (when.size() != 19) return false;
+    for (size_t i = 0; i < when.size(); ++i) {
+        const wchar_t c = when[i];
+        const bool sep = i == 4 || i == 7 ? c == L'-' : i == 10 ? c == L'T' : i == 13 || i == 16 ? c == L':' : c >= L'0' && c <= L'9';
+        if (!sep) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+std::wstring SerializeRuns(const std::map<std::wstring, Run> &runs) {
+    std::wstring out;
+    size_t n = 0;
+    for (const auto &[id, r] : runs) {
+        if (++n > kMaxRuns) break;
+        out += id + L" = " + r.version + L"," + r.when + L"," + r.how + L"," + std::to_wstring(r.failures) + L"," +
+               Line(r.what, 240) + L"\r\n";
+    }
+    return out;
+}
+
+std::map<std::wstring, Run> ParseRuns(std::string_view utf8) {
+    std::map<std::wstring, Run> runs;
+    const std::wstring text = FromUtf8(utf8);
+    size_t start = 0;
+    while (start < text.size() && runs.size() < kMaxRuns) {
+        size_t end = text.find(L'\n', start);
+        if (end == std::wstring::npos) end = text.size();
+        const std::wstring_view line = Trim(std::wstring_view(text).substr(start, end - start));
+        start = end + 1;
+        const size_t eq = line.find(L'=');
+        if (eq == std::wstring_view::npos) continue;
+        const std::wstring id(Trim(line.substr(0, eq)));
+        std::wstring_view rest = Trim(line.substr(eq + 1));
+        std::wstring_view fields[4];
+        bool whole = true;
+        for (std::wstring_view &f : fields) {
+            const size_t comma = rest.find(L',');
+            if (comma == std::wstring_view::npos) {
+                whole = false;
+                break;
+            }
+            f = rest.substr(0, comma);
+            rest.remove_prefix(comma + 1);
+        }
+        long long failures = 0;
+        if (!whole || !IsLowerHex(id, 16) || !IsVersion(fields[0]) || !IsWhen(fields[1]) || !IsHow(fields[2]) ||
+            !ParseInt(fields[3], &failures) || failures < 0 || failures > 3)
+            continue;
+        runs[id] = {std::wstring(fields[0]), std::wstring(fields[1]), std::wstring(fields[2]), (int)failures, Line(rest, 240)};
+    }
+    return runs;
+}
+
+std::map<std::wstring, Run> ReadRuns() {
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!secure::IsTrusted(RunsPath(), &why) || !secure::ReadFileBytes(RunsPath(), &bytes, 64 * 1024)) return {};
+    return ParseRuns(std::string_view((const char *)bytes.data(), bytes.size()));
+}
+
+bool RecordRun(const std::wstring &id, Run run) {
+    std::wstring why;
+    if (!IsLowerHex(id, 16) || !IsHow(run.how) || !secure::IsTrustedDirectory(paths::DataDir(), &why)) return false;
+    std::map<std::wstring, Run> runs = ReadRuns();
+    for (auto it = runs.begin(); it != runs.end();)
+        it = GetFileAttributesW(WallpaperDir(it->first).c_str()) == INVALID_FILE_ATTRIBUTES ? runs.erase(it) : std::next(it);
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    run.when = Format(L"%04u-%02u-%02uT%02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    run.failures = std::clamp(run.failures, 0, 3);
+    run.what = Line(run.what, 240);
+    runs[id] = std::move(run);
+    const std::string text = ToUtf8(SerializeRuns(runs));
+    return secure::WriteBytes(RunsPath(), text.data(), text.size()) == ERROR_SUCCESS;
+}
+
 std::wstring StatesDir() { return paths::DataDir() + L"\\plugins"; }
 
 std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId) {

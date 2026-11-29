@@ -365,6 +365,28 @@ TEST(PluginRoomRecordRoundTrips) {
     CHECK(!plugin::ReadRoom(L"..", L"aaaaaaaaaaaaaaaa", &back) && !plugin::ReadRoom(L"5555555555555555", L"..\\x", &back));
 }
 
+// What the logon screen writes after each run of a plugin's program, which the settings app lists.
+TEST(PluginRunsRoundTrip) {
+    std::map<std::wstring, plugin::Run> runs;
+    runs[L"0123456789abcdef"] = {L"1.2.0", L"2026-11-28T09:30:00", L"unresponsive", 2, L"no heartbeat for 10 s, on the password screen"};
+    runs[L"00000000c0ffee01"] = {L"1.0", L"2026-11-27T23:59:59", L"ended", 0, L""};
+    const std::map<std::wstring, plugin::Run> back = plugin::ParseRuns(ToUtf8(plugin::SerializeRuns(runs)));
+    CHECK(back.size() == 2);
+    const plugin::Run &r = back.at(L"0123456789abcdef");
+    CHECK(r.version == L"1.2.0" && r.when == L"2026-11-28T09:30:00" && r.how == L"unresponsive" && r.failures == 2);
+    CHECK(r.what == L"no heartbeat for 10 s, on the password screen");
+    CHECK(back.at(L"00000000c0ffee01").how == L"ended" && back.at(L"00000000c0ffee01").what.empty());
+    // Lines that do not read are left out; the others stay.
+    const std::map<std::wstring, plugin::Run> some = plugin::ParseRuns(
+        "0123456789abcdef = 1.0,2026-11-28T09:30:00,exploded,0,x\r\n"
+        "0123456789abcde = 1.0,2026-11-28T09:30:00,ended,0,x\r\n"
+        "00000000c0ffee01 = 1.0,2026-11-28 09:30:00,ended,0,x\r\n"
+        "00000000c0ffee02 = 1.0,2026-11-28T09:30:00,failed,4,x\r\n"
+        "00000000c0ffee03 = 1.0,2026-11-28T09:30:00,failed\r\n"
+        "00000000c0ffee04 = 2.0,2026-11-28T09:30:00,refused,3,plugin.xml is not the one that was installed\r\n");
+    CHECK(some.size() == 1 && some.at(L"00000000c0ffee04").how == L"refused" && some.at(L"00000000c0ffee04").failures == 3);
+}
+
 TEST(PluginEngineValues) {
     plugin::Manifest m;
     std::wstring why;

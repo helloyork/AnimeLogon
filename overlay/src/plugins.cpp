@@ -9,6 +9,7 @@
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
 #include "animelogon/secure.h"
+#include "animelogon/settings.h"
 #include "animelogon/text.h"
 
 using namespace animelogon;
@@ -116,16 +117,25 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
         failed_ = true;
         return;
     }
+    // Turned off in the settings app's list of plugins: nothing of it runs.
+    const std::vector<std::wstring> off = animelogon::LoadSettings(false).disabledPlugins;
+    if (std::find(off.begin(), off.end(), c.id) != off.end()) {
+        ALOG(L"plugin: %s is disabled -- its still shows", c.id.c_str());
+        failed_ = true;
+        return;
+    }
     plugin::Manifest m;
     std::wstring why;
     if (!plugin::CheckInstalled(c.dir, &m, &why)) {
         ALOG(L"plugin: %s cannot be started (%s) -- its still shows", c.id.c_str(), why.c_str());
         failed_ = true;
+        Record(L"refused", why);
         return;
     }
     if (m.id != c.id || m.version != c.version) {
         ALOG(L"plugin: %s changed under the theme (now %s %s) -- its still shows", c.id.c_str(), m.id.c_str(), m.version.c_str());
         failed_ = true;
+        Record(L"refused", L"changed under the theme, now " + m.id + L" " + m.version);
         return;
     }
     std::vector<std::wstring> dropped;
@@ -152,7 +162,7 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     }
     startedAt_ = lastTick_ = GetTickCount64();
     if (!engine_.Start(device, l, &why)) {
-        Fail(why, true);
+        Fail(L"failed", why, true);
         return;
     }
     // The room prepare mode queued for this theme, which the still shows (pluginstills.h): the first
@@ -171,16 +181,29 @@ void Plugins::Count() {
     Save();
 }
 
-void Plugins::Fail(const std::wstring &why, bool counted) {
+void Plugins::Fail(const wchar_t *how, const std::wstring &why, bool counted) {
     if (failed_ || !chosen_) return;
     failed_ = true;
     if (engine_.Started()) engine_.Stop(200);
     if (counted) Count();
     ALOG(L"plugin: %s stopped (%s) -- its still for the rest of this lock%s", chosen_->id.c_str(), why.c_str(),
          counted ? Format(L"; failed locks in a row %d", failures_).c_str() : L"; not counted");
+    if (*how) Record(how, why);
 }
 
-void Plugins::FailAll(const std::wstring &why) { Fail(why, true); }
+void Plugins::Record(const wchar_t *how, const std::wstring &what) {
+    if (!chosen_) return;
+    plugin::Run run;
+    run.version = chosen_->version;
+    run.how = how;
+    run.failures = failures_;
+    run.what = what;
+    // A development overlay is not elevated and cannot change the real store.
+    if (!plugin::RecordRun(chosen_->id, run)) ALOG(L"plugin: how %s's run ended could not be recorded", chosen_->id.c_str());
+}
+
+// The graphics device going is not the plugin's doing: counted, as before, but not recorded as its end.
+void Plugins::FailAll(const std::wstring &why) { Fail(L"", why, true); }
 
 bool Plugins::Tick(bool displayOn) {
     if (!live_ || failed_ || !engine_.Started()) return false;
@@ -201,12 +224,12 @@ bool Plugins::Tick(bool displayOn) {
     if (fade_ && now - fade_ < kFadeMs) changed = true;
     DWORD code = 0;
     if (engine_.Exited(&code)) {
-        Fail(L"the engine exited, " + plugin::DescribeExit(code), true);
+        Fail(L"exited", L"the engine exited, " + plugin::DescribeExit(code), true);
         return true;
     }
     if (engine_.state() == pluginipc::kFailed) {
         const std::wstring error = engine_.error();
-        Fail(L"the engine failed: " + (error.empty() ? std::wstring(L"no reason given") : error), true);
+        Fail(L"failed", L"the engine failed: " + (error.empty() ? std::wstring(L"no reason given") : error), true);
         return true;
     }
     // Woken, the engine draws into its own window, not the textures: Handing() watches it then.
@@ -216,11 +239,11 @@ bool Plugins::Tick(bool displayOn) {
         return changed;
     }
     if (!fade_ && now - startedAt_ > kFirstFrameMs) {
-        Fail(Format(L"no first frame within %llu s", kFirstFrameMs / 1000), false);
+        Fail(L"stalled", Format(L"no first frame within %llu s", kFirstFrameMs / 1000), false);
         return true;
     }
     if (fade_ && now - lastFrame_ > kStallMs) {
-        Fail(Format(L"no new frame for %llu s", kStallMs / 1000), true);
+        Fail(L"stalled", Format(L"no new frame for %llu s", kStallMs / 1000), true);
         return true;
     }
     return changed;
@@ -259,15 +282,15 @@ Plugins::Handover Plugins::Handing() {
     DWORD code = 0;
     if (failed_ || !engine_.Started()) return Handover::Failed;
     if (engine_.Exited(&code)) {
-        Fail(L"the engine exited before taking the screen over, " + plugin::DescribeExit(code), true);
+        Fail(L"exited", L"the engine exited before taking the screen over, " + plugin::DescribeExit(code), true);
         return Handover::Failed;
     }
     if (engine_.state() == pluginipc::kFailed) {
-        Fail(L"the engine failed at the wake: " + engine_.error(), true);
+        Fail(L"failed", L"the engine failed at the wake: " + engine_.error(), true);
         return Handover::Failed;
     }
     if (GetTickCount64() - wokeAt_ > kHandoverMs) {
-        Fail(Format(L"the engine did not take the screen over within %llu ms", kHandoverMs), true);
+        Fail(L"handover", Format(L"the engine did not take the screen over within %llu ms", kHandoverMs), true);
         return Handover::Failed;
     }
     return Handover::Waiting;
@@ -292,6 +315,8 @@ void Plugins::End() {
         failures_ = 0;
         Save();
     }
+    // Stopped with the logon screen, as it should be.
+    if (chosen_ && !failed_ && !watching_ && frames_) Record(L"ended", L"stopped with the logon screen");
 }
 
 void Plugins::Tend(bool used) {
@@ -303,9 +328,11 @@ void Plugins::Tend(bool used) {
     DWORD code = 0;
     if (engine_.Exited(&code)) {
         ALOG(L"plugin: the engine left the password screen (exit %s)", plugin::DescribeExit(code).c_str());
-        if (code != pluginipc::kExitDismissed && code != pluginipc::kExitNotWoken) Count();
+        const bool normal = code == pluginipc::kExitDismissed || code == pluginipc::kExitNotWoken;
+        if (!normal) Count();
         engine_.Stop(0);
         watching_ = false;
+        Record(normal ? L"ended" : L"exited", L"left the password screen, " + plugin::DescribeExit(code));
         return;
     }
     const LONG beat = engine_.heartbeat();
@@ -317,6 +344,7 @@ void Plugins::Tend(bool used) {
         engine_.Kill();
         Count();
         watching_ = false;
+        Record(L"unresponsive", Format(L"no heartbeat for %llu s on the password screen", kHeartbeatMs / 1000));
         return;
     }
     if (!idle_ && !used && engine_.state() == pluginipc::kIdle) {
@@ -331,5 +359,6 @@ void Plugins::Tend(bool used) {
         ALOG(L"plugin: the engine is still running %llu s after the screen was used -- stopping it", kAfterUseMs / 1000);
         engine_.Stop(1000);
         watching_ = false;
+        Record(L"ended", Format(L"still running %llu s after the sign-in, stopped", kAfterUseMs / 1000));
     }
 }

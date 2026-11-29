@@ -182,6 +182,42 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why);
 // plugin's engine, before its directory is replaced or removed. False when one could not be ended.
 bool EndProcessesIn(const std::wstring &dir, DWORD waitMs = 5000);
 
+// --- how each plugin's program last ended on the logon screen ----------------------------------
+
+// What the logon screen writes after each of a plugin's runs there, for the settings app's list of
+// plugins: %ProgramData%\AnimeLogon\plugin-runs.ini, a line for each plugin, written by the overlay
+// only, which the signed-in user may read:
+//   <plugin id> = <version>,<when>,<how>,<failed locks in a row>,<what>
+// `when` is local time as 2026-11-28T09:30:00; `how` one of the words below; `what` the detail the
+// log gives, on one line, possibly empty and possibly with commas. A plugin's line is replaced by its
+// next run; the lines of plugins no longer installed are dropped as it is written.
+struct Run {
+    std::wstring version, when;
+    // ended         it ran, and it ended as it should: it left after the sign-in, or was stopped
+    //               with the logon screen
+    // exited        its program ended by itself while it was not meant to
+    // failed        its program said it failed, or could not be started
+    // stalled       it stopped giving frames while the screen was on
+    // handover      woken, it did not take the screen over in time
+    // unresponsive  it had the password screen and stopped saying it was alive: it was ended, and
+    //               Windows' own screen shown
+    // refused       it was not started: it is not the plugin that was installed (CheckInstalled)
+    std::wstring how;
+    int failures = 0;  // locks in a row it failed, as the logon screen counts them; at 3 it is no longer started
+    std::wstring what;
+};
+constexpr size_t kMaxRuns = 64;
+std::wstring RunsPath();
+std::wstring SerializeRuns(const std::map<std::wstring, Run> &runs);
+// Lines that do not read are left out.
+std::map<std::wstring, Run> ParseRuns(std::string_view text);
+// Empty when there is no file, or it is not administrators-only.
+std::map<std::wstring, Run> ReadRuns();
+// The overlay's: replaces `id`'s line with `run`, stamped with the time now, and drops the lines of
+// plugins whose directory is gone. False when the file cannot be written (an overlay that is not
+// elevated, as in development, cannot).
+bool RecordRun(const std::wstring &id, Run run);
+
 // --- what the logon screen keeps for a plugin, per theme ---------------------------------------
 
 // What an engine remembers between screens of one theme (its --state): %ProgramData%\AnimeLogon\

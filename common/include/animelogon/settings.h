@@ -94,6 +94,10 @@ constexpr size_t kRecentMax = kTrayRecentMax;
 // remembers up to kFavoritesMax of them.
 constexpr size_t kFavoritesMax = 1024;
 
+// The plugins (plugin.h) whose program is not to be started; settings.ini remembers up to
+// kDisabledPluginsMax of them.
+constexpr size_t kDisabledPluginsMax = 256;
+
 // The logon screen can move through a list of themes (rotation.h). When it moves on:
 enum class RotationTrigger {
     Interval,  // every `rotation_minutes`, counted while somebody is signed in
@@ -286,6 +290,11 @@ struct Settings {
     // `favorites`: the themes marked as favourites, comma-separated, in the order they were marked,
     // at most kFavoritesMax. Only the settings app reads it.
     std::vector<std::wstring> favorites;
+    // `disabled_plugins`: the installed plugins whose program is not started, by their ids,
+    // comma-separated, at most kDisabledPluginsMax. A theme of one shows the plugin's still picture,
+    // with its components, and gives way when woken as any theme does; nothing of the plugin's runs,
+    // on the logon screen, before it or in the settings app's preview.
+    std::vector<std::wstring> disabledPlugins;
     // `rotation`: whether the logon screen moves through `rotation_themes` (comma-separated theme
     // ids, at most kRotationMax) instead of always showing `theme`; `rotation_trigger` (interval or
     // lock), `rotation_minutes` and `rotation_order` (sequential or shuffle) say how. `theme` is then

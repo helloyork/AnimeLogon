@@ -7,7 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
-import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
+import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
 export type Tab = 'mine' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
@@ -30,6 +30,7 @@ export type Dialog = { id: number } & (
   | { kind: 'rotation'; list: number }  // themes to add to one of the rotation's lists (0 the main list, n the n-th period)
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
+  | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
 );
 
 export interface State {
@@ -389,6 +390,19 @@ export function deleteFlow(id: string) {
     },
   });
 }
+// Uninstalling a plugin from the settings page's list. Bound to a theme, it goes with that theme, as
+// deleting the theme takes it, and that is what is asked; one without a theme is asked about alone.
+export function removePluginFlow(id: string) {
+  const plugin = state.lib?.plugins.find(p => p.id === id);
+  if (!plugin) return;
+  const theme = plugin.themes.find(th => themeOf(th));
+  if (theme) return deleteFlow(theme);
+  openDialog({
+    kind: 'confirm', title: t('dialog.remove_plugin.title', { name: plugin.name }), action: t('dialog.remove_plugin.action'), elevated: true,
+    body: [t('dialog.remove_plugin.body')],
+    run: () => send('removePlugin', { id }),
+  });
+}
 // Removing a font file from the library. One that themes show is said first, with the themes that
 // show it, as they will show the default font instead; one that no theme shows goes at once, after
 // the administrator's prompt.
@@ -478,6 +492,7 @@ function receive(m: FromNative) {
     case 'added': setState({ sel: { inst: m.instance, part: null } }); break;
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } }); break;
     case 'show': show(m.what); break;
+    case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });

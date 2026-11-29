@@ -12,6 +12,7 @@ import { addToList, apply, closeDialog, favoritesFirst, importFlow, listShown, p
 import { Button, cx, TextInput } from '../ui/controls';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
+import { PluginWarningDialog } from './PluginWarning';
 
 export function Dialogs() {
   const { dialogs } = useStore();
@@ -74,6 +75,8 @@ function One({ d }: { d: DialogState }) {
       return <WorkshopDialog d={d} />;
     case 'import':
       return <ImportDialog d={d} />;
+    case 'pluginWarning':
+      return <PluginWarningDialog d={d} />;
   }
 }
 

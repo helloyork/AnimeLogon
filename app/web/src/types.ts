@@ -139,14 +139,39 @@ export interface ComponentEntry {
   builtIn: boolean;
 }
 
+// An installed plugin (app/src/library.cpp WriteLibrary). Its name, version and author are what it
+// says of itself, which nothing has verified.
+export interface PluginEntry {
+  id: string;
+  name: string;      // in the page's language
+  version: string;
+  author: string;    // empty when it does not say
+  installed: string; // local time, as 2026-11-28T09:30:00
+  bytes: number;
+  themes: string[];  // the theme bound to it, if there is one (app/src/library.h PluginOf)
+  disabled: boolean; // turned off: its program is not started (settings.ini `disabled_plugins`)
+  // How its program last ended on the logon screen, when that was this version (plugin.h Run).
+  run?: { when: string; how: PluginRunEnd; what: string; failures: number };
+}
+export type PluginRunEnd = 'ended' | 'exited' | 'failed' | 'stalled' | 'handover' | 'unresponsive' | 'refused';
+
+// What a plugin about to be installed or updated says of itself, for the warning before it is
+// (app/src/host.cpp InstallPlugins). `previous` is the version it replaces; empty for a new install.
+export interface PluginArriving {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  previous: string;
+}
+
 export interface Library {
   current: string;
   // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
   // `name` is the file it was imported as, `bytes` its size, `users` the themes that show it.
   fontFiles: { id: string; family: string; name: string; format: string; bytes: number; users: string[] }[];
-  // The installed plugins, each the wallpaper of its own id (common/include/animelogon/plugin.h):
-  // its name in the page's language, its version and the bytes it takes.
-  plugins: { id: string; name: string; version: string; bytes: number }[];
+  // The installed plugins, each the wallpaper of its own id (common/include/animelogon/plugin.h).
+  plugins: PluginEntry[];
   settings: Settings;
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];
@@ -362,7 +387,8 @@ export type FromNative =
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
   | { type: 'navigate'; theme: string }
-  | { type: 'show'; what: 'switch' | 'lock' | 'library' }
+  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' }
+  | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   | ({ type: 'workshop' } & Workshop)
   | ({ type: 'frame' } & WindowFrame)
   | { type: 'snapshot'; seq: number; ok: boolean };  // the window captured for the eyedropper (editor/eyedropper.ts)

@@ -24,6 +24,9 @@
 //   idle picture with nobody there (Idle) has the screen covered again, as a new logon screen is;
 //   it is replaced by a fresh one then.
 // - Its own sound is its own: AnimeLogon's background music does not play with it (plan.h).
+// - A plugin the settings app has disabled (settings.h `disabled_plugins`) is not started: its theme
+//   keeps the still, and wakes as any theme does.
+// - How each run ended goes into plugin-runs.ini (plugin.h RecordRun), which the settings app lists.
 #pragma once
 
 #include <windows.h>
@@ -91,7 +94,9 @@ private:
         bool primary = false;
         int width = 0, height = 0;
     };
-    void Fail(const std::wstring &why, bool counted);
+    // `how` is a plugin::Run's; empty records nothing, for an end that is not the plugin's doing.
+    void Fail(const wchar_t *how, const std::wstring &why, bool counted);
+    void Record(const wchar_t *how, const std::wstring &what);
     void Count();
     void Load();
     void Save();

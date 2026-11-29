@@ -66,6 +66,9 @@ public:
     rotation::State rotationState;
     std::map<std::wstring, files::File> files;  // the library's sound files
     std::map<std::wstring, files::File> fonts;  // the library's font files, looked up by id only
+    std::map<std::wstring, plugin::Run> runs;   // how each plugin's program last ended (plugin-runs.ini)
+
+    std::map<std::wstring, plugin::Run> PluginRuns() const override { return runs; }
 
     bool LoadFile(const std::wstring &id, files::File *out) const override {
         const auto it = files.find(id);
@@ -812,6 +815,50 @@ TEST(AppLibraryBindsEachPluginToItsOneTheme) {
     for (const json::Value &wp : v[L"wallpapers"].Items())
         if (wp[L"id"].Str() == kWallpaperX) offered = true;
     CHECK(tPlugin && !uPlugin && !offered);
+}
+
+// The settings page's list of plugins: what each says of itself, the theme bound to it, how its
+// program last ended when that was this version, and the switch that keeps its program from running.
+TEST(AppLibraryListsAndTurnsOffPlugins) {
+    FakeStores s = Stores();
+    WallpaperInfo &x = s.store.wallpapers[kWallpaperX];
+    x.kind = WallpaperKind::Plugin;
+    x.pluginVersion = L"1.1.0";
+    x.importedAt = L"2026-11-28T09:30:00";
+    x.bytes = 12345;
+    s.runs[kWallpaperX] = {L"1.1.0", L"2026-11-28T10:00:00", L"exited", 1, L"the engine exited, code 5"};
+    // A plugin turned off before, and another no longer installed.
+    s.settings += L"disabled_plugins = " + kWallpaperX + L",cccccccccccccccc\r\n";
+    app::Library l(s);
+    using List = std::vector<std::wstring>;
+    CHECK(l.settings().disabledPlugins == (List{kWallpaperX, L"cccccccccccccccc"}));
+    // The one no longer installed is dropped, once.
+    CHECK(l.DropRemovedPlugins() && !l.DropRemovedPlugins() && l.settings().disabledPlugins == List{kWallpaperX});
+    const auto listed = [&]() {
+        json::Writer w;
+        w.BeginObject();
+        l.WriteLibrary(w);
+        w.EndObject();
+        json::Value v;
+        CHECK(json::Parse(w.text(), &v));
+        CHECK(v[L"plugins"].size() == 1);
+        return v[L"plugins"][0];
+    };
+    json::Value p = listed();
+    CHECK(p[L"id"].Str() == kWallpaperX && p[L"version"].Str() == L"1.1.0" && p[L"installed"].Str() == L"2026-11-28T09:30:00");
+    CHECK(p[L"bytes"].Num() == 12345 && p[L"author"].Str().empty() && p[L"disabled"].Bool());
+    CHECK(p[L"themes"].size() == 1 && p[L"themes"][0].Str() == kThemeT);
+    CHECK(p[L"run"][L"how"].Str() == L"exited" && p[L"run"][L"failures"].Num() == 1 && p[L"run"][L"what"].Str() == L"the engine exited, code 5");
+    // Turned on and off again; only an installed plugin, and only true or false.
+    CHECK(l.SetGlobal(L"plugin." + kWallpaperX, L"true") && l.settings().disabledPlugins.empty() && !listed()[L"disabled"].Bool());
+    CHECK(!l.SetGlobal(L"plugin." + kWallpaperY, L"false") && !l.SetGlobal(L"plugin.cccccccccccccccc", L"false"));
+    CHECK(!l.SetGlobal(L"plugin." + kWallpaperX, L"off"));
+    CHECK(l.SetGlobal(L"plugin." + kWallpaperX, L"false") && l.SetGlobal(L"plugin." + kWallpaperX, L"false"));
+    CHECK(l.settings().disabledPlugins == List{kWallpaperX});
+    CHECK(l.Save() && s.written.find(L"\r\ndisabled_plugins = " + kWallpaperX + L"\r\n") != std::wstring::npos);
+    // A run of another version says nothing of this one.
+    s.runs[kWallpaperX].version = L"1.0.0";
+    CHECK(listed()[L"run"].IsNull());
 }
 
 TEST(AppLibraryDescribesTheOpenTheme) {

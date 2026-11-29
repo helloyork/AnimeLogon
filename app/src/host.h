@@ -99,19 +99,30 @@ private:
         // write time (for workshop.ini), and the theme it replaces when it is that theme's update.
         std::wstring item, replaces;
         long long updated = 0, fileTime = 0;
-        // A signed plugin (.alplugin) to install rather than a theme to import.
+        // A plugin (.alplugin) to install rather than a theme to import.
         bool plugin = false;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
     // for the open theme.
     void Import(bool wallpaper, importable::Kind kind = importable::Kind::Any);
-    // A plugin the person picks on the settings page, installed as a double click on it installs it.
-    void PickPlugin();
-    // Installs the staged plugins `which` of importJobs_ (FinishImport) on one prompt: each plugin
-    // once, a newer version in place of the installed one, the same version skipped and an older
-    // one refused, both without a prompt. A plugin no theme uses yet comes with a theme of its own.
+    // A plugin the person picks on the settings page, installed as a double click on it installs it;
+    // with `expect`, as the update of that installed plugin, so that a file of another is refused.
+    void PickPlugin(const std::wstring &expect = L"");
+    // Goes through the staged plugins `which` of importJobs_ (FinishImport): each plugin once, a newer
+    // version in place of the installed one, the same version skipped and an older one refused, both
+    // without a prompt. Whatever would bring a plugin's program in -- a new install or an update --
+    // then waits, still staged, while the page shows the warning that its program will run as SYSTEM
+    // (`pluginWarning`); nothing is installed unless the person confirms it (ConfirmPlugins).
     void InstallPlugins(const std::vector<size_t> &which, const std::vector<staging::Result> &results);
+    // The person's answer to the warning: installs what waits on one administrator's prompt, or drops
+    // it. A plugin no theme uses yet comes with a theme of its own.
+    void ConfirmPlugins(bool accepted);
+    // Uninstalls a plugin from the settings page's list of plugins: with the theme bound to it, as
+    // deleting that theme does (RemoveTheme), or alone when it has none.
+    void RemovePlugin(const std::wstring &id);
+    // Opens the log a plugin's program writes on the logon screen, if it has written one.
+    void ShowPluginLog(const std::wstring &id);
     // One import or export at a time: while one runs, another is refused and the page told why.
     // True when refused. The page also disables its import and export commands while the busy bar
     // is up.
@@ -332,6 +343,15 @@ private:
     std::atomic<int> importPermille_{0};
     std::atomic<int> importIndex_{0};
     std::vector<ImportJob> importJobs_;
+    // Plugins staged and checked, waiting for the person to confirm the warning (InstallPlugins).
+    struct PendingPlugin {
+        std::wstring dir;       // its staging directory, kept until it is installed or dropped
+        staging::Result result;
+        std::wstring previous;  // the version it replaces; empty for a new install
+    };
+    std::vector<PendingPlugin> pendingPlugins_;
+    bool pendingAlone_ = false;  // brought in alone, as the one file of its import
+    std::wstring expectPlugin_;  // the installed plugin whose update was picked; empty for any
     std::vector<staging::Result> importResults_;
     bool importWallpaper_ = false;
     bool askingToClose_ = false;  // CloseCancels's question is up

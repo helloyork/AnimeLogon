@@ -43,6 +43,8 @@ public:
     // A font file of the library, and every one it keeps (files.h).
     virtual bool LoadFont(const std::wstring &id, animelogon::files::File *out) const { return animelogon::files::LoadFont(id, out); }
     virtual std::vector<animelogon::files::File> Fonts() const { return animelogon::files::Fonts(); }
+    // How each plugin's program last ended on the logon screen (plugin.h ReadRuns).
+    virtual std::map<std::wstring, animelogon::plugin::Run> PluginRuns() const { return animelogon::plugin::ReadRuns(); }
 };
 const Stores &DiskStores();
 
@@ -89,6 +91,9 @@ public:
     std::wstring PluginOf(const std::wstring &id) const;
     // Whether `ref` names an installed plugin.
     bool IsPlugin(const std::wstring &ref) const;
+    // Takes the plugins no longer installed off the list of those turned off (settings.h
+    // `disabled_plugins`). True when it changed, and settings.ini is to be saved.
+    bool DropRemovedPlugins();
     // How many overrides settings.ini holds for the theme.
     int Modifications(const std::wstring &id) const;
     // Changes whenever anything a picture of the theme depends on changes.
@@ -212,6 +217,9 @@ public:
     void WriteLibrary(json::Writer &w) const;
     // The open theme in detail, or null.
     void WriteOpen(json::Writer &w) const;
+    // A wallpaper's name as the page shows it, in the window's language: a plugin's as its plugin.xml
+    // gives it.
+    std::wstring WallpaperName(const std::wstring &ref) const;
 
 private:
     animelogon::ThemeOverrides &Overrides();  // the open theme's
@@ -225,7 +233,6 @@ private:
     animelogon::ThemeOverrides ComponentsFor(const std::wstring &target,
                                              const std::vector<animelogon::theme::Instance> &want) const;
     std::wstring InstanceLabel(const animelogon::theme::Theme &edited, const animelogon::theme::Instance &i) const;
-    std::wstring WallpaperName(const std::wstring &ref) const;
     std::wstring WallpaperMeta(const std::wstring &ref) const;
     const animelogon::WallpaperInfo *Wallpaper(const std::wstring &id) const;
 

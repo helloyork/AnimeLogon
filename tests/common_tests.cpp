@@ -55,9 +55,14 @@ TEST(SettingsRoundTrip) {
     s.audio.music.volume = 30;
     s.audio.musicYields = false;
     s.componentInput = false;
+    s.disabledPlugins = {L"00000000c0ffee01", L"00000000c0ffee02"};
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
+    CHECK(t.disabledPlugins == s.disabledPlugins && Settings{}.disabledPlugins.empty());
+    // Only plugin ids, each once.
+    const Settings u = ParseSettings(L"disabled_plugins = 00000000c0ffee01, nope,00000000c0ffee01\r\n", &problems);
+    CHECK(u.disabledPlugins == std::vector<std::wstring>{L"00000000c0ffee01"} && !problems.empty());
     CHECK(t.monitorMode == MonitorMode::PerMonitor);
     CHECK(!t.componentInput && Settings{}.componentInput);
     CHECK(t.theme == s.theme);

@@ -451,6 +451,24 @@ bool ParseThemeList(std::wstring_view value, size_t max, std::vector<std::wstrin
     return ok;
 }
 
+// A comma-separated list of plugin ids (wallpaper ids), at most `max`, each once.
+bool ParsePluginList(std::wstring_view value, size_t max, std::vector<std::wstring> *out) {
+    bool ok = true;
+    out->clear();
+    for (size_t at = 0; at <= value.size() && !value.empty();) {
+        size_t comma = value.find(L',', at);
+        if (comma == std::wstring_view::npos) comma = value.size();
+        const std::wstring id(Trim(value.substr(at, comma - at)));
+        at = comma + 1;
+        if (!IsWallpaperId(id)) {
+            ok = false;
+            continue;
+        }
+        if (out->size() < max && std::find(out->begin(), out->end(), id) == out->end()) out->push_back(id);
+    }
+    return ok;
+}
+
 std::wstring JoinThemeList(const std::vector<std::wstring> &ids, size_t max) {
     std::wstring joined;
     for (size_t i = 0; i < ids.size() && i < max; ++i) joined += (i ? L"," : L"") + ids[i];
@@ -571,6 +589,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseThemeList(value, kRecentMax, &s.recent);
         } else if (key == L"favorites") {
             ok = ParseThemeList(value, kFavoritesMax, &s.favorites);
+        } else if (key == L"disabled_plugins") {
+            ok = ParsePluginList(value, kDisabledPluginsMax, &s.disabledPlugins);
         } else if (key == L"rotation") {
             ok = ParseBool(value, &s.rotation);
         } else if (key == L"rotation_themes") {
@@ -708,6 +728,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"tray_recent = " + std::to_wstring(s.trayRecent) + L"\r\n";
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";
     out += L"favorites = " + JoinThemeList(s.favorites, kFavoritesMax) + L"\r\n";
+    out += L"disabled_plugins = " + JoinThemeList(s.disabledPlugins, kDisabledPluginsMax) + L"\r\n";
     out += L"rotation = " + std::wstring(s.rotation ? L"true" : L"false") + L"\r\n";
     out += L"rotation_themes = " + JoinThemeList(s.rotationThemes, kRotationMax) + L"\r\n";
     out += L"rotation_trigger = " + std::wstring(ToString(s.rotationTrigger)) + L"\r\n";

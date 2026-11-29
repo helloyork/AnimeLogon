@@ -35,3 +35,10 @@
   .row .ctl { width: 100%; }
   .row .ctl .select, .row .range { flex: 1; width: auto; }
 }
+
+/* An installed plugin: its name, then what it says of itself, its theme and how its program last
+   ended, a line each; the switch that turns it off and its menu on the right. */
+.row.plugin { align-items: flex-start; }
+.row.plugin .ctl { margin-top: 2px; }
+.row.plugin .warn { color: var(--danger); }
+.row.plugin .detail { color: var(--text-3); overflow-wrap: anywhere; }
