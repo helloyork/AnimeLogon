@@ -45,7 +45,7 @@ export interface State {
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number } | null;
   diagnosing: boolean;              // the diagnostics are being written (settings page)
-  noVideo: boolean;                // a video would not play here: stills from now on
+  noVideo: boolean;                 // a video would not play here: stills from now on
   tick: number;                     // the minute, so pictures with a clock are fetched again
   dialogs: Dialog[];
   lock: { theme: string; ratio?: number } | null;
