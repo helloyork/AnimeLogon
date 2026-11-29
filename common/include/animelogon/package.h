@@ -31,7 +31,7 @@
 // .alcomponent, a format 2 component packed for sharing (alc.h), is the same kind of archive
 // holding instead:
 //   component.alc                   exactly one; at most alc::kMaxBytes
-//   assets/...                      its images (alc::IsAssetPath); each at most kMaxPartBytes
+//   assets/...                      its images and sounds (alc::IsAssetPath); each at most kMaxPartBytes
 //   lib/<name>.lua                  modules its scripts require, <name> matching [a-z0-9_]{1,32};
 //                                   each at most kMaxLuaBytes
 //   preview.png                     optional
@@ -201,5 +201,11 @@ bool Write(const std::vector<Item> &items, const std::wstring &path, std::wstrin
 bool WriteToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
 // A plugin archive into memory, by the plugin's rules: plugin.xml, plugin.sig, then the rest by name.
 bool WritePluginToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
+// A stored zip for a person to open with any zip tool, which no reader here accepts: the settings
+// app's diagnostics. Any name is taken that is a plain relative path -- no absolute path, "..",
+// backslash, control character or directory entry -- and not a duplicate of another (compared
+// case-insensitively); entries go in the order given. Otherwise as Write.
+bool WriteLoose(const std::vector<Item> &items, const std::wstring &path, std::wstring *why);
+bool WriteLooseToMemory(const std::vector<Item> &items, std::vector<uint8_t> *out, std::wstring *why);
 
 }  // namespace animelogon::package

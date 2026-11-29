@@ -31,6 +31,23 @@ Outcome Does(const wchar_t *action, size_t instance = 1) { return Outcome{false,
 
 }  // namespace
 
+TEST(PressCarriesTheButtonsSound) {
+    // A button's sound goes with each action it does: a press, a long press and the wheel.
+    Router r;
+    Hit h = Button(1, L"e1", L"wake", L"component.page.next");
+    h.button.sound = L"assets/click.wav";
+    CHECK(r.Down(Device::Mouse, {10, 10}, h, kDisplay, 0.0) == kNothing);
+    const Outcome up = r.Up(Device::Mouse, {10, 10}, h);
+    CHECK(up.action == L"wake" && up.sound == L"assets/click.wav");
+    r.Down(Device::Mouse, {10, 10}, h, kDisplay, 0.0);
+    const Outcome held = r.Tick(press::kLongPressSeconds + 0.1);
+    CHECK(held.action == L"component.page.next" && held.sound == L"assets/click.wav");
+    r.Up(Device::Mouse, {10, 10}, h);
+    CHECK(r.Wheel(h, 120).sound == L"assets/click.wav");
+    // A button without one, none.
+    CHECK(r.Wheel(Button(1, L"e2", L"wake"), -120).sound.empty());
+}
+
 TEST(PressOutsideButtonsWakes) {
     Router r;
     CHECK(r.Down(Device::Mouse, {10, 10}, std::nullopt, kDisplay, 0.0) == kWake);

@@ -6,14 +6,15 @@ A format 2 component is a folder:
 my-component/
   component.alc     the component: settings, markup, expressions
   assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg
+                    and sounds: .wav .mp3 .m4a .aac .flac .wma
   lib/              Lua modules its scripts require (scripts are not run yet)
 ```
 
 Pack it into an `.alcomponent` (a zip of stored entries) with
 `component_check --pack-component my-component my-component.alcomponent`, or import the folder
 itself: in the AnimeLogon app, import a component and pick its `component.alc`. AnimeLogon reads
-everything when it is imported. Images are decoded then, as the signed-in user, into plain bitmaps;
-the lock screen never decodes a file.
+everything when it is imported. Images are decoded then, as the signed-in user, into plain bitmaps,
+and sounds into plain samples; the lock screen never decodes a file.
 
 Format 1 (`component.xml`, [component-format.md](component-format.md)) keeps working. Use format 2
 when a component needs a value computed from data, a list, a choice between layouts, an image or a
@@ -222,6 +223,10 @@ A button needs at least one of them. Each names an action, as words:
 | `media.next`, `media.previous` | skips to the next or previous track |
 | `media.seek:+N`, `media.seek:-N` | moves on or back N seconds (1 to 3600) in the track |
 | `media.progress.set:N`, `media.progress.step:+N`, `media.progress.step:-N` | moves to N percent of the track (0 to 100), or on or back by N percent |
+| `wallpaper.volume.step:+N`, `wallpaper.volume.step:-N`, `wallpaper.volume.set:N` | turns the theme's background music up or down by N percent, or sets it to N percent (0 to 100) of what the theme and the AnimeLogon app give it, unmuting it |
+| `wallpaper.mute.toggle` | mutes the background music, or unmutes it |
+| `wallpaper.toggle`, `wallpaper.pause`, `wallpaper.play` | holds a video or scene wallpaper still, a video's sound track with it, or lets it play on |
+| `theme.next`, `theme.previous` | shows the next or previous installed theme: the favourites first, then the rest as the library lists them, going round |
 
 The volume is that of the output device the signed-in person uses (when nobody is signed in, the
 one they used last). The brightness is the built-in screen's: a computer without one, such as a
@@ -233,9 +238,19 @@ only while the AnimeLogon app shows what is playing; on the start-up screen, whe
 signed in, they do nothing. What the component shows changes at once to what was asked, playing or
 paused, the new place in the track, until what plays answers a moment later.
 
+The wallpaper and theme actions last as long as the lock screen is up: nothing is saved, and the
+next time it comes up it shows what the AnimeLogon app says. The music's level is a share of what
+the theme and the app give it, so it never plays louder than that. Waking the screen lets a wallpaper
+held still play again for the fade. `theme.next` and `theme.previous` pass over themes whose
+wallpaper is a scene or a plugin, and do nothing while one is shown; nor is a plugin's wallpaper
+held still.
+
 The pages are this placement's own and start at 1 each time the screen comes up: `<meta pages="3">`
 says how many there are (1 to 20, 1 when not written), and the markup reads `component.page` and
 `component.pages` to show each.
+
+`sound="assets/click.m4a"` on a button plays that sound each time it does one of its actions
+([Sounds](#sounds)).
 
 A press anywhere else wakes the lock screen, as it always has; the right and middle buttons always
 do. A pen or finger that swipes up from near the bottom edge wakes it even when it starts on a
@@ -274,6 +289,7 @@ where it is drawn: `rotate="-90"` stands it up, empty at the bottom.
 | `{system.volume}` | the volume, unmuting it |
 | `{system.brightness}` | the built-in screen's brightness |
 | `{media.progress}` | where the track is: dragged, it moves there once the drag rests; empty for a track of no known length |
+| `{wallpaper.volume}` | the theme's background music, for as long as the screen is up, unmuting it; empty when there is none |
 
 Its value is empty while it is not known. `step` is a share of its length, 0.02 when not written.
 `hover:` and `pressed:` change its own attributes that can ease, `thumb` and `thickness` among them.
@@ -293,6 +309,39 @@ up, and a component reading `system.volume` shows the change.
     </button>
     <slider bind:value={system.volume} length="5" thickness="0.1" thumb="0.32" space="0.35"
             opacity={system.mute and 0.4 or 1} hover:thumb="0.4"/>
+  </line>
+</panel>
+```
+
+## Sounds
+
+A component can play short sounds: a click when a button is pressed, a chime on the hour, a
+reminder. They are heard only where the AnimeLogon app lets components make sound (Sound, Component
+sounds, in its settings), which is off until the person switches it on, and never while the screen
+is off or once it has been woken.
+
+- `sound="assets/click.m4a"` on a `<button>` plays each time the button does one of its actions.
+- `<sound src="assets/chime.m4a"/>`, in a panel or a line, plays as it comes into the component:
+  inside an `{#if}` it plays each time the condition turns true. One already there when the screen
+  comes up does not play.
+
+A sound is a file in `assets/` ending `.wav`, `.mp3`, `.m4a`, `.aac`, `.flac` or `.wma`, named
+outright, 10 seconds long at most. The import decodes it with Windows' own decoders and refuses one
+it cannot decode. `volume` (on `<sound>`) is 0 to 1, 1 when not written, under the volume the person
+gives component sounds. Sounds play over the background music; at most four at once, and the same
+sound does not start again within 80 milliseconds of its start.
+
+```svelte
+<meta format="2" name="Chime" pages="2"/>
+
+<panel anchor="bottom-left" size="7" margin="6">
+  {#if time.minute == 0}
+    <sound src="assets/chime.m4a" volume="0.8"/>
+  {/if}
+  <line>
+    <button action="component.page.next" sound="assets/click.m4a">
+      <text>{component.page == 1 and time.text or time.date}</text>
+    </button>
   </line>
 </panel>
 ```
@@ -434,13 +483,14 @@ evaluation may do.
 | `settings` | this placement's settings |
 | `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
 | `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)) |
+| `wallpaper` | `paused`, while a component holds the wallpaper still; `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music
-plays if it reads where playback is, and when the battery, the music, the volume or the brightness
-changes.
+plays if it reads where playback is, and when the battery, the music, the volume, the brightness or
+the wallpaper changes.
 
 ## Checking and looking
 

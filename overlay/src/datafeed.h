@@ -1,7 +1,8 @@
 // The data the components show besides the clock, as the logon screen may see it: the
 // battery, read here, what is playing, from live.ini (animelogon/live.h) -- the service's
 // copy of what the signed-in person's own session reported -- and the volume and brightness,
-// from SystemControl when a component reads or sets them.
+// from SystemControl when a component reads or sets them -- and the wallpaper as components have
+// changed it, from the screen itself.
 #pragma once
 
 #include <windows.h>
@@ -22,6 +23,8 @@ public:
     void SetSystem(SystemControl *system) { system_ = system; }
     // What was asked of what plays, shown until it answers (MediaControl::Shown); null: nothing.
     void SetMediaControl(MediaControl *control) { control_ = control; }
+    // The wallpaper as it is now (data::Wallpaper), for the next Poll.
+    void SetWallpaper(const animelogon::data::Wallpaper &wallpaper) { wallpaper_ = wallpaper; }
 
 private:
     animelogon::data::Media ReadMedia();
@@ -30,6 +33,7 @@ private:
     bool media_;
     SystemControl *system_ = nullptr;
     MediaControl *control_ = nullptr;
+    animelogon::data::Wallpaper wallpaper_;
     ULONGLONG batteryAt_ = 0, liveAt_ = 0;
     FILETIME liveWritten_{};
     bool liveSeen_ = false;

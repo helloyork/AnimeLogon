@@ -1,5 +1,5 @@
 import { Component, useEffect, type ReactNode } from 'react';
-import { FluentProvider, Toast, Toaster, ToastTitle, useId, useToastController } from '@fluentui/react-components';
+import { FluentProvider, Toast, Toaster, ToastFooter, ToastTitle, useId, useToastController } from '@fluentui/react-components';
 import { Dialogs } from './dialogs/Dialogs';
 import { EditorPage } from './editor/EditorPage';
 import { WindowButtons, WindowTitle } from './frame';
@@ -135,22 +135,31 @@ function BusyBar() {
 }
 
 // Over the library, above the rotation's bar at the window's foot (56 px).
+let toastSeq = 0;
 function Toasts() {
   const s = useStore();
   const docked = !s.setup && !!s.lib && pageOf(s) === 'library';
   const toasterId = useId('toaster');
-  const { dispatchToast } = useToastController(toasterId);
+  const { dispatchToast, dismissToast } = useToastController(toasterId);
   useEffect(
     () =>
-      onToast(text =>
+      // One with a button, under its text, stays longer and while the pointer is over it; the
+      // button closes it.
+      onToast((text, action) => {
+        const toastId = action ? `toast-${++toastSeq}` : undefined;
         dispatchToast(
           <Toast className="toast">
             <ToastTitle>{text}</ToastTitle>
+            {action && (
+              <ToastFooter>
+                <button type="button" className="link" onClick={() => { send(action.op); if (toastId) dismissToast(toastId); }}>{action.label}</button>
+              </ToastFooter>
+            )}
           </Toast>,
-          { timeout: 3000 },
-        ),
-      ),
-    [dispatchToast],
+          { timeout: action ? 8000 : 3000, pauseOnHover: !!action, toastId },
+        );
+      }),
+    [dispatchToast, dismissToast],
   );
   return <Toaster toasterId={toasterId} position="bottom" offset={{ vertical: docked ? 80 : 24 }} />;
 }

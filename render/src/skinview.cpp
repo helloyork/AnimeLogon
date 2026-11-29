@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cwchar>
 #include <set>
+#include <utility>
 
 #include "animelogon/files.h"
 #include "animelogon/log.h"
@@ -1098,6 +1099,13 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.hovered = hovered_;
     moment.pressed = pressed_;
     skin::Resolved drawn = instance_->Render(moment);
+    // A sound plays as it comes in: one there the first time is part of how the component starts.
+    std::set<std::wstring> sounds;
+    for (const skin::Sound &sound : drawn.sounds) {
+        if (!first && !soundKeys_.count(sound.key) && cameIn_.size() < skin::kMaxSounds) cameIn_.push_back(sound);
+        sounds.insert(sound.key);
+    }
+    soundKeys_ = std::move(sounds);
     if (!first) Carry(&drawn, Now());
     if (drawn == skin_) return false;
     Apply(drawn, true);
@@ -1334,6 +1342,12 @@ bool SkinView::Animating() const {
             if (born == born_.end() || Playing(a, now - born->second)) moving = true;
     });
     return moving;
+}
+
+std::vector<skin::Sound> SkinView::TakeSounds() { return std::exchange(cameIn_, {}); }
+
+std::wstring SkinView::SoundPath(const std::wstring &asset) const {
+    return instance_ && instance_->images() ? instance_->images()->SoundPath(asset) : std::wstring();
 }
 
 bool SkinView::Tick() {

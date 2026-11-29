@@ -213,6 +213,17 @@ TEST(alcrender_asset_paths) {
     CHECK(!alc::IsAssetPath(L"assets\\sun.png"));
     CHECK(!alc::IsAssetPath(L"C:/assets/sun.png"));
     CHECK(alc::ImageFile(L"D:\\c", L"assets/icons/sun.png") == L"D:\\c\\images\\icons\\sun.png.bmp");
+    // Sounds are assets too, but not images; they are kept decoded under sounds\.
+    CHECK(alc::IsAssetPath(L"assets/click.wav") && alc::IsSoundPath(L"assets/bells/Hour.MP3") && !alc::IsImagePath(L"assets/click.wav"));
+    CHECK(alc::IsImagePath(L"assets/sun.png") && !alc::IsSoundPath(L"assets/sun.png"));
+    for (const wchar_t *e : {L"wav", L"mp3", L"m4a", L"aac", L"flac", L"wma"}) CHECK(alc::IsSoundPath(std::wstring(L"assets/a.") + e));
+    CHECK(!alc::IsSoundPath(L"assets/a.ogg") && !alc::IsSoundPath(L"assets/../a.wav") && !alc::IsSoundPath(L"sounds/a.wav"));
+    CHECK(alc::ImageFile(L"D:\\c", L"assets/click.wav").empty());
+    CHECK(alc::SoundFile(L"D:\\c", L"assets/bells/hour.mp3") == L"D:\\c\\sounds\\bells\\hour.mp3.wav");
+    CHECK(alc::SoundFile(L"D:\\c", L"assets/sun.png").empty());
+    CHECK(alc::IsSoundFile(L"sounds/bells/hour.mp3.wav") && alc::IsSoundFile(L"sounds/click.wav.wav"));
+    CHECK(!alc::IsSoundFile(L"sounds/click.wav") && !alc::IsSoundFile(L"sounds/sun.png.wav") && !alc::IsSoundFile(L"images/a.wav.wav"));
+    CHECK(alc::ImagePartOf(L"images/click.wav.bmp") == alc::ImagePart::None);
     CHECK(alc::ImageFile(L"D:\\c", L"assets/../x.png").empty());
 }
 

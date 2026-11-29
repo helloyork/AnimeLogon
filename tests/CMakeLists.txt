@@ -66,6 +66,8 @@ target_link_libraries(animelogon_tests PRIVATE mmdevapi)
 # Asking things of what plays from the lock screen: the actions, where a seek lands, and what is shown
 # before what plays answers (header-only).
 target_sources(animelogon_tests PRIVATE mediaexpect_tests.cpp)
+# Which installed theme a component's theme.next and theme.previous show (header-only).
+target_sources(animelogon_tests PRIVATE themestep_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
@@ -142,6 +144,8 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
 # Finding Wallpaper Engine's video wallpapers, in folders the test lays out as Steam does.
 target_sources(animelogon_tests PRIVATE workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop.cpp)
+# The diagnostics' handling of text, and the zip they are written in.
+target_sources(animelogon_tests PRIVATE diagnostics_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/diagnostics_text.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 
 # The settings app's pictures of themes: the wall of displays when spanning, and the components

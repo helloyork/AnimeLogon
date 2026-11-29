@@ -65,6 +65,8 @@ private:
     // they are on screen, which the page cannot read back itself (videos come from another host).
     void Snapshot(int seq);
     void Toast(const std::wstring &text);
+    // A toast with a button, `label`, that sends the page message `op` back.
+    void Toast(const std::wstring &text, const std::wstring &label, const wchar_t *op);
     void Problem(const std::wstring &text);
     void Busy(const std::wstring &label, int percent);
     void OnMessage(const json::Value &m);
@@ -153,6 +155,12 @@ private:
     void ExportPreview(const std::wstring &id);
     void FinishPreview();
     std::wstring PreviewLabel() const;
+    // Asks where to save the diagnostics (diagnostics.h) and writes them on `diagnoser_`;
+    // FinishDiagnostics says how it went, offering to show the file in File Explorer.
+    void ExportDiagnostics();
+    void FinishDiagnostics();
+    void ShowDiagnostics();
+    void SendDiagnosing();
     void Switch(bool on);
     // Installs `theme` as a new theme (and runs `then` on the same command line); its new id, or empty.
     std::wstring CommitTheme(const animelogon::theme::Theme &theme, const std::wstring &then = L"");
@@ -308,6 +316,13 @@ private:
     std::atomic<int> previewPermille_{0};
     std::wstring previewName_, previewFolder_, previewCover_, previewClip_;
     themepreview::Made previewMade_;
+
+    // The diagnostics, written on `diagnoser_`. The worker writes only diagnosticsOk_ and
+    // diagnosticsError_ before it says it is done; diagnosticsPath_ is the file last written.
+    std::thread diagnoser_;
+    std::atomic<bool> diagnosing_{false};
+    std::atomic<bool> diagnosticsOk_{false};
+    std::wstring diagnosticsPath_, diagnosticsError_;
 
     // Wallpaper Engine's folders, each mapped to a host name before the page loads (WebView2
     // applies a mapping only to pages loaded after it is made), and the last look in them; the
