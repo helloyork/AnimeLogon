@@ -161,9 +161,10 @@ export function WallpaperVideo({ wallpaper, fit, focus = CENTRE, brightness = 1,
       );
       if (!looping) return video;
       // The two stand in one box, which takes what the caller gives the video; their own opacity is
-      // the crossfade's.
+      // the crossfade's. The box keeps their stacking to itself: the one fading in is raised over the
+      // other, and would otherwise rise over whatever the page lays over the video, its components.
       return (
-        <div style={{ ...fill, ...style }}>
+        <div style={{ ...fill, isolation: 'isolate', ...style }}>
           {video}
           <video ref={second} src={videoUrl(wallpaper)} muted playsInline preload="auto" aria-hidden="true" style={{ ...look, opacity: 0 }} />
         </div>
