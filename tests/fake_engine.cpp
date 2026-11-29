@@ -14,7 +14,8 @@
 //   idle        draws; woken, takes over, and a moment later is back at its idle picture (kIdle),
 //               beating until it is stopped, then leaves with 0
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
-// The first line of Command::values is copied into Status::room.
+// The first line of Command::values is copied into Status::room. Without --behave, a `behave=<word>`
+// line among the values says it: a test plugin's setting, for trying the lock screen in a VM.
 //
 // With --prepare it keeps a revision in --state's "revision" file, moved on by an advance (and by the
 // first call), names the room "room-<revision>", and writes the still to --still-out as a 32-bit
@@ -58,10 +59,10 @@ bool Open(ID3D11Device *device, HANDLE h, ComPtr<ID3D11Texture2D> *t, ComPtr<IDX
 
 int wmain(int argc, wchar_t **argv) {
     std::wstring behave = L"frames", state, stillOut;
-    bool prepare = false;
+    bool prepare = false, told = false;
     std::vector<HANDLE> handles;
     for (int i = 1; i < argc; ++i) {
-        if (!wcscmp(argv[i], L"--behave") && i + 1 < argc) behave = argv[++i];
+        if (!wcscmp(argv[i], L"--behave") && i + 1 < argc) behave = argv[++i], told = true;
         else if (!wcscmp(argv[i], L"--prepare")) prepare = true;
         else if (!wcscmp(argv[i], L"--state") && i + 1 < argc) state = argv[++i];
         else if (!wcscmp(argv[i], L"--still-out") && i + 1 < argc) stillOut = argv[++i];
@@ -79,6 +80,12 @@ int wmain(int argc, wchar_t **argv) {
         const std::string values(cmd->values, std::min<size_t>(cmd->valuesBytes, sizeof(cmd->values)));
         const std::string first = values.substr(0, values.find('\n'));
         memcpy(st->room, first.data(), std::min(first.size(), sizeof(st->room) - 1));
+        const size_t at = values.rfind("behave=", 0) == 0 ? 0 : values.find("\nbehave=");
+        if (!told && at != std::string::npos) {
+            const size_t from = values.find('=', at) + 1;
+            const std::string word = values.substr(from, values.find('\n', from) - from);
+            behave.assign(word.begin(), word.end());
+        }
     }
     if (prepare) {
         if (stillOut.empty() || state.empty() || !cmd->width || !cmd->height || cmd->mode != (uint32_t)ipc::Mode::Prepare)

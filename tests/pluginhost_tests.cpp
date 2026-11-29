@@ -152,6 +152,17 @@ TEST(PluginEngineFailuresAreSeen) {
         CHECK(code == pluginipc::kExitNoDevice && !e.Back());
     }
     {
+        // The same, said by a setting instead of --behave: how a test plugin picks it in a VM.
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(L"frames");
+        l.extra.clear();
+        l.values = "room-a=on\nbehave=nodevice\n";
+        CHECK(e.Start(device.Get(), l, &why));
+        DWORD code = 99;
+        CHECK(Within(e, 10000, [&] { return e.Exited(&code); }));
+        CHECK(code == pluginipc::kExitNoDevice);
+    }
+    {
         // Alive and beating, but no frame.
         plugin::Engine e;
         CHECK(e.Start(device.Get(), FakeLaunch(L"silent"), &why));

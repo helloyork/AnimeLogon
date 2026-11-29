@@ -124,9 +124,10 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 
 A run fails when the engine leaves before it took over (whatever the exit code) or afterwards with
 a code other than 0 or 3, sets state 3, stops giving frames, does not take over in time, or stops
-its heartbeat on the password screen. The lock screen then shows the still for the rest of that
-screen. Three failed screens in a row and the engine is not started again until another version is
-installed. A first frame that does not come within 60 seconds ends the engine too, but is not
+its heartbeat on the password screen. Before the wake, the lock screen then shows the still for the
+rest of that screen; on the password screen, Windows' own sign-in shows. Either way the screen counts
+as failed, and three failed screens in a row and the engine is not started again until another
+version is installed. A first frame that does not come within 60 seconds ends the engine too, but is not
 counted. How each run ended is shown in the settings app's list of plugins.
 
 Exit codes:

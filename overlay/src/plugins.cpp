@@ -98,10 +98,13 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     failed_ = woken_ = tookOver_ = false;
     fade_ = lastFrame_ = wokeAt_ = 0;
     frames_ = 0;
-    // An engine still watched from the screen before -- locked again before it left -- goes first.
+    // An engine still watched from the screen before -- back at its idle picture, or locked again
+    // before it left -- goes first. It had the password screen without failing there: that lock went
+    // well. (Prepare has already reset the count if this screen shows another plugin or version.)
     if (engine_.Started()) {
         ALOG(L"plugin: the engine from the screen before is still there%s -- stopping it", idle_ ? L", at its idle picture" : L"");
         engine_.Stop(1000);
+        if (watching_) Clear();
     }
     watching_ = idle_ = false;
     if (!chosen_) return;
@@ -185,6 +188,12 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
 
 void Plugins::Count() {
     failures_ = std::min(3, failures_ + 1);
+    Save();
+}
+
+void Plugins::Clear() {
+    if (!failures_) return;
+    failures_ = 0;
     Save();
 }
 
@@ -311,12 +320,8 @@ void Plugins::End() {
     if (!live_) return;
     live_ = false;
     if (chosen_ && frames_) ALOG(L"plugin: %s drew %u frames this lock", chosen_->id.c_str(), frames_);
-    // A lock it drew without failing ends the run of failures. An engine that took the screen over and
-    // then ends badly counts once more as it goes (Left).
-    if (chosen_ && !failed_ && frames_ && failures_) {
-        failures_ = 0;
-        Save();
-    }
+    // Whether this lock ends the run of failures or adds to it: once the engine has stopped (here), or
+    // left the password screen (Left, Tend). Failing there counts as failing before the wake does.
     DWORD code = 0;
     if (tookOver_ && !failed_ && engine_.Exited(&code)) {
         // It took the screen over and left again before ours had faded out over its window.
@@ -331,15 +336,18 @@ void Plugins::End() {
     } else if (engine_.Started()) {
         engine_.Stop(1000);
         // Stopped with the logon screen, as it should be.
-        if (chosen_ && !failed_ && frames_) Record(L"ended", L"stopped with the logon screen");
+        if (chosen_ && !failed_ && frames_) {
+            Clear();
+            Record(L"ended", L"stopped with the logon screen");
+        }
     }
 }
 
 void Plugins::Left(DWORD code, const wchar_t *where) {
     const bool may = plugin::LeftAsItMay(code);
+    if (may) Clear(); else Count();
     ALOG(L"plugin: the engine left %s (exit %s)%s", where, plugin::DescribeExit(code).c_str(),
-         may ? L"" : L" -- counted as a failed lock");
-    if (!may) Count();
+         may ? L"" : Format(L" -- counted as a failed lock; failed locks in a row %d", failures_).c_str());
     engine_.Stop(0);
     watching_ = false;
     Record(may ? L"ended" : L"exited", std::wstring(L"left ") + where + L", " + plugin::DescribeExit(code));
@@ -361,9 +369,10 @@ void Plugins::Tend(bool used) {
         beat_ = beat;
         beatAt_ = now;
     } else if (now - beatAt_ > kHeartbeatMs) {
-        ALOG(L"plugin: no heartbeat from the engine for %llu s -- ending it, so Windows' own sign-in shows", kHeartbeatMs / 1000);
         engine_.Kill();
         Count();
+        ALOG(L"plugin: no heartbeat from the engine for %llu s -- ending it, so Windows' own sign-in shows; failed locks in a row %d",
+             kHeartbeatMs / 1000, failures_);
         watching_ = false;
         Record(L"unresponsive", Format(L"no heartbeat for %llu s on the password screen", kHeartbeatMs / 1000));
         return;
@@ -380,6 +389,7 @@ void Plugins::Tend(bool used) {
         ALOG(L"plugin: the engine is still running %llu s after the screen was used -- stopping it", kAfterUseMs / 1000);
         engine_.Stop(1000);
         watching_ = false;
+        Clear();
         Record(L"ended", Format(L"still running %llu s after the sign-in, stopped", kAfterUseMs / 1000));
     }
 }
