@@ -701,7 +701,45 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (!what.empty()) *summary += L"; reads " + what;
     if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
-    if (!c->feed.empty()) notes->push_back(Format(L"it declares %zu Feed module(s)", c->feed.size()));
+    if (!c->feed.empty()) {
+        // What the person fills in on the Feed page, as the page lists it.
+        static const wchar_t *const kKinds[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time", L"place", L"status", L"note"};
+        std::wstring modules;
+        size_t notesOnly = 0;
+        for (const alc::FeedModule &m : c->feed) {
+            if (m.kind == alc::ModuleKind::Note) {
+                ++notesOnly;
+                continue;
+            }
+            std::wstring one = m.id + L" (" + kKinds[(int)m.kind];
+            if (m.kind == alc::ModuleKind::List) {
+                std::wstring fields;
+                for (const alc::FeedModule &f : m.fields) fields += (fields.empty() ? L"" : L", ") + f.id;
+                one += L" of " + fields;
+            }
+            if (m.readonly || m.kind == alc::ModuleKind::Status) one += L", the component's to fill";
+            modules += (modules.empty() ? L"" : L"; ") + one + L")";
+        }
+        notes->push_back(L"its data on the Feed page: " + (modules.empty() ? std::wstring(L"notes only") : modules) +
+                         (notesOnly ? Format(L"; %zu note(s)", notesOnly) : L"") +
+                         L". What is filled in there is shared by every person on the computer and shows on the start-up screen too");
+    }
+    // Keys the markup reads from the store that nothing here writes: a Feed module, a backend, a push
+    // channel (into). Written only by something to come, they read as nil.
+    {
+        std::set<std::wstring> read;
+        for (const expr::Expression &e : c->expressions)
+            for (const std::wstring &path : e.paths())
+                if (path.compare(0, 6, L"store.") == 0) read.insert(path.substr(6, path.find(L'.', 6) - 6));
+        for (const alc::Setting &s : c->settings)
+            if (!s.from.empty()) read.insert(s.from.substr(6, s.from.find(L'.', 6) - 6));
+        for (const xml::Element &ch : c->channels)
+            if (const std::wstring *into = ch.Find(L"into")) read.erase(*into);
+        for (const alc::FeedModule &m : c->feed) read.erase(m.id);
+        if (!c->backend)
+            for (const std::wstring &key : read)
+                notes->push_back(L"the markup reads store." + key + L", which no Feed module, backend or push channel writes: it is always nil");
+    }
     if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
     if (plays)
         notes->push_back(L"it plays sounds, heard only where the AnimeLogon app lets components make sound (off until switched on); "

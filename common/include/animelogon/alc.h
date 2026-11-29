@@ -54,17 +54,89 @@ struct Setting {
     std::vector<Option> options;               // Choice
     double min = 0, max = 100, step = 1;       // Number
     size_t length = 128;                       // Text: the most characters, 128 at most (settings.ini's)
+    // Choice: where more options come from, the component's own data (its store), as written:
+    // store.<key> for a list of words, each an option, or store.<key>.<field> for a list of tables,
+    // each item's <field> an option (OptionsFrom). Empty for none.
+    std::wstring from;
 };
 
 // Whether `value` is one this setting can take, written as settings.ini keeps it: a number,
-// "true"/"false", an option's value, #RRGGBB[AA], text, a font family, or "lat,lon".
+// "true"/"false", an option's value, #RRGGBB[AA], text, a font family, or "lat,lon". A choice with
+// options from the store takes any short word as well (FromStoreValue), since its options come and
+// go with the store, and "" (none chosen) too.
 bool IsValue(const Setting &setting, const std::wstring &value);
+// The most characters of an option's value, and how many options one choice offers from the store.
+constexpr size_t kMaxOptionValue = 64;
+constexpr size_t kMaxStoreOptions = 64;
 // The shape of a setting's (or a Feed module's) id: a lowercase letter, then lowercase letters,
 // digits and _, 32 at most. Expressions read it as settings.<id>, so it is a Lua name.
 bool IsSettingId(const std::wstring &id);
 // The setting's value as expressions read it: a number, a boolean, a string, or for a place a
-// table {lat, lon, id}. `stored` is the value kept for the placement, if any and usable.
+// table {lat, lon, id}. `stored` is the value kept for the placement, if any and usable. A choice
+// from the store with none chosen is nil.
 expr::Value ValueOf(const Setting &setting, const std::wstring *stored);
+// The options a choice with `from` offers from `store` (the component's store block, a table), after
+// its own: each word of the list at store.<key>, or each item's <field> of a list of tables -- words,
+// or numbers written as words -- the first time it appears, up to kMaxStoreOptions, each value and
+// its label the same. Values that are empty, too long or hold control characters are passed over.
+std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store);
+
+// --- the Feed: data the person keeps for the component (<feed>) -------------------------------
+//
+// Each module is a part of the component's store (componentdata.h) the AnimeLogon app's Feed page
+// lets the person fill in, by its id: store.<id>. Whoever writes a module's key -- the Feed page, the
+// component's backend, a push channel -- the value is checked against the module's rules.
+
+enum class ModuleKind {
+    List,    // a list of items, each a table of the module's fields (scalar modules)
+    Text,    // a string
+    Number,  // a number
+    Toggle,  // true or false
+    Choice,  // one of its options' values
+    Date,    // "YYYY-MM-DD"
+    Time,    // "HH:MM", 00:00 to 23:59
+    Place,   // a table {lat, lon, name}
+    Status,  // a string the backend writes; the Feed page shows it and does not change it
+    Note,    // words of the author's on the page, with links in them; no value
+};
+
+struct FeedModule {
+    ModuleKind kind = ModuleKind::Text;
+    std::wstring id;             // all but a note
+    std::wstring label, detail;  // a note may have no label
+    std::wstring text;           // Note: its words; http:// and https:// addresses in them are links
+    // Its value comes from the component's backend or a push channel: the Feed page shows it and
+    // does not change it. Never on a list's fields.
+    bool readonly = false;
+    // Never empty once written: a list with an item, a text with a character, any other value there.
+    bool required = false;
+    bool multiline = false;  // Text: may hold line breaks
+    size_t length = 1000;    // Text: the most characters
+    size_t items = 100;      // List: the most items
+    std::wstring pattern;    // Text: what a text that is not empty must match (pattern.h)
+    // Number: its range, and when step is above 0 the steps from `min` (from 0 without a min) it
+    // takes. Date and Time: `from` and `to`, the earliest and latest it takes, as written ("" none).
+    double min = -1e15, max = 1e15, step = 0;
+    bool hasMin = false;
+    std::wstring from, to;
+    std::vector<Option> options;     // Choice
+    std::vector<FeedModule> fields;  // List: its items' fields
+};
+
+constexpr size_t kMaxFeedModules = 32;  // modules of one component, notes included
+constexpr size_t kMaxListFields = 16;   // fields of one list's items
+constexpr size_t kMaxFeedText = 16384;  // the most characters a text module may take (its `max`)
+constexpr size_t kMaxListItems = 1000;  // the most items a list module may take (its `max`)
+constexpr size_t kMaxStatus = 1000;     // characters of a status
+constexpr size_t kMaxNote = 1000;       // characters of a note
+constexpr size_t kMaxPlaceName = 128;   // characters of a place's name
+
+// Whether `value` is one `module` takes: the shape and every rule it declares. A list's items may
+// carry fields it does not declare (a backend keeps a remote id there); those are not checked here.
+// `why` says what is wrong, naming the module.
+bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstring *why);
+// The module of `feed` whose id is `id`; null for none (a note has none).
+const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_view id);
 
 // --- markup ---------------------------------------------------------------------------------
 
@@ -154,9 +226,11 @@ struct Component {
     std::vector<PanelInfo> panels;
     // How many pages component.page steps through (<meta pages>), from 1.
     int pages = 1;
-    // The sections later stages read, as elements: <feed>'s modules, <network>'s entries,
-    // <channel> declarations and <sources>.
-    std::vector<xml::Element> feed, network, channels, sources;
+    // Its Feed modules (<feed>), in the order written.
+    std::vector<FeedModule> feed;
+    // The sections later stages read, as elements: <network>'s entries, <channel> declarations and
+    // <sources>.
+    std::vector<xml::Element> network, channels, sources;
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;
     std::optional<Script> backend, frontend;

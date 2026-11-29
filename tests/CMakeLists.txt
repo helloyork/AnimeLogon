@@ -3,6 +3,8 @@ add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp 
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.
 target_sources(animelogon_tests PRIVATE expr_tests.cpp alc_tests.cpp alcrender_tests.cpp alcmotion_tests.cpp)
+# Their own data: the store, its strict form, the Feed's modules and the write path the service takes.
+target_sources(animelogon_tests PRIVATE componentdata_tests.cpp)
 # The theme list the logon screen moves through, and the sign-in picture handed to the agent.
 target_sources(animelogon_tests PRIVATE rotation_tests.cpp)
 # The wallpaper blur on the graphics card against the same blur on the processor, on WARP.

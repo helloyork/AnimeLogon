@@ -19,6 +19,7 @@
 #include "animelogon/machine.h"
 #include "animelogon/paths.h"
 
+#include "componentdata.h"
 #include "events.h"
 #include "livedata.h"
 #include "overlayexit.h"
@@ -228,6 +229,9 @@ void Supervise() {
     // What the signed-in person's session reports for the components: what is playing.
     LiveData live;
     live.Start();
+    // The components' own data: the one place that writes it, for the Feed page and later the rest.
+    ComponentData componentData;
+    componentData.Start();
 
     // Winlogon's word that the machine is going down (winlogonwatch.h).
     winlogonwatch::Watch winlogon;
@@ -377,6 +381,7 @@ void Supervise() {
         WaitForSingleObject(g_stopEvent, 100);
     }
     live.Stop();
+    componentData.Stop();
     winlogon.Stop();
     if (sessionWinlogon) CloseHandle(sessionWinlogon);
 

@@ -215,7 +215,7 @@ public:
         roots_[L"media"] = MediaTable(m);
         roots_[L"session"] = SessionTable(m);
         roots_[L"settings"] = settings;
-        roots_[L"store"] = TableOf({});
+        roots_[L"store"] = m.store && m.store->table() ? *m.store : TableOf({});
         roots_[L"system"] = SystemTable(m);
         roots_[L"network"] = NetworkTable(m);
         roots_[L"keyboard"] = KeyboardTable(m);
@@ -826,6 +826,7 @@ Reads ReadsOf(const Component &c) {
                 if (starts(path, name)) r.machine = true;
             if (starts(path, L"network")) r.network = true;
             if (starts(path, L"keyboard")) r.keyboard = true;
+            if (starts(path, L"store")) r.store = true;
         }
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {

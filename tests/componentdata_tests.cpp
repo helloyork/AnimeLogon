@@ -1,0 +1,426 @@
+// A format 2 component's own data: the patterns a Feed text may carry, the <feed> section and its
+// modules' rules, the store's strict binary form and limits, the write path the service takes, the
+// pipe's messages, and what markup and settings read from the store.
+#include <cmath>
+#include <limits>
+#include <string>
+
+#include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
+#include "animelogon/componentdata.h"
+#include "animelogon/pattern.h"
+#include "animelogon/skin.h"
+#include "animelogon/text.h"
+#include "check.h"
+
+using namespace animelogon;
+using expr::Value;
+
+namespace {
+
+bool Matches(const wchar_t *pattern, const wchar_t *text) {
+    pattern::Pattern p;
+    std::wstring why;
+    if (!p.Compile(pattern, &why)) {
+        std::printf("  %ls: %ls\n", pattern, why.c_str());
+        return false;
+    }
+    return p.Matches(text);
+}
+
+std::wstring PatternError(const std::wstring &text) {
+    pattern::Pattern p;
+    std::wstring why;
+    return p.Compile(text, &why) ? std::wstring() : why;
+}
+
+const std::wstring kMeta = L"<meta format=\"2\" name=\"t\"/>\n";
+
+std::wstring ReadError(const std::wstring &text, alc::Component *out = nullptr) {
+    alc::Component c;
+    std::wstring error;
+    const bool ok = alc::Parse(ToUtf8(text), out ? out : &c, &error);
+    return ok ? std::wstring() : error;
+}
+
+bool Refused(const std::wstring &text, const wchar_t *expected) {
+    const std::wstring error = ReadError(text);
+    if (error.find(expected) != std::wstring::npos && !error.empty()) return true;
+    std::printf("  expected \"%ls\", got \"%ls\"\n", expected, error.c_str());
+    return false;
+}
+
+Value Str(const std::wstring &s) { return Value::String(s); }
+Value Num(double n) { return Value::Number(n); }
+Value Bool(bool b) { return Value::Boolean(b); }
+Value List(std::vector<Value> items) {
+    expr::Table t;
+    t.list = std::move(items);
+    return Value::Of(std::make_shared<const expr::Table>(std::move(t)));
+}
+Value Map(std::map<std::wstring, Value, std::less<>> fields) {
+    expr::Table t;
+    t.fields = std::move(fields);
+    return Value::Of(std::make_shared<const expr::Table>(std::move(t)));
+}
+
+const wchar_t *const kTodo = LR"(<meta format="2" name="Todo"/>
+<settings>
+  <number id="rows" label="Rows" default="6" min="1" max="20"/>
+  <choice id="list" label="List" from="store.lists.name"/>
+</settings>
+<feed>
+  <note label="How" text="Write today's tasks. More at https://example.com/help."/>
+  <list id="tasks" label="Tasks" max="3">
+    <text id="title" label="Task" max="20" required="true"/>
+    <toggle id="done" label="Done"/>
+    <date id="due" label="Due" min="2026-01-01"/>
+  </list>
+  <list id="lists" label="Lists">
+    <text id="name" label="Name" max="20"/>
+  </list>
+  <text id="code" label="Code" pattern="[A-Z]{2}\d{2,3}"/>
+  <number id="count" label="Count" min="0" max="10" step="0.5"/>
+  <choice id="mode" label="Mode" required="true">
+    <option value="a" label="A"/>
+    <option value="b" label="B"/>
+  </choice>
+  <time id="at" label="At" min="06:00" max="22:00"/>
+  <place id="home" label="Home"/>
+  <status id="sync" label="Last sync"/>
+  <text id="mirror" label="Mirror" readonly="true"/>
+</feed>
+<panel>
+  {#each store.tasks as t, i}
+    <line><text>{i}. {t.title}</text></line>
+  {:else}
+    <line><text>nothing</text></line>
+  {/each}
+</panel>
+)";
+
+alc::Component Todo() {
+    alc::Component c;
+    const std::wstring error = ReadError(kTodo, &c);
+    if (!error.empty()) std::printf("  %ls\n", error.c_str());
+    return c;
+}
+
+componentdata::Change Set(const std::wstring &key, Value v) { return {key, false, std::move(v)}; }
+componentdata::Change Remove(const std::wstring &key) { return {key, true, {}}; }
+
+// Applies `changes` from `source` to `current`; the reason it was refused, or empty when it was taken.
+std::wstring Applied(const alc::Component &c, const Value &current, std::vector<componentdata::Change> changes, Value *next,
+                     componentdata::Source source = componentdata::Source::Feed,
+                     componentdata::Block block = componentdata::Block::Store) {
+    componentdata::Write w;
+    w.source = source;
+    w.block = block;
+    w.changes = std::move(changes);
+    std::wstring why;
+    Value out;
+    return componentdata::Apply(c.feed, current, w, next ? next : &out, nullptr, &why) ? std::wstring() : why;
+}
+
+}  // namespace
+
+TEST(PatternsMatchTheWholeTextAsJavaScriptWould) {
+    CHECK(Matches(L"[A-Z]{2}\\d{2,3}", L"AB12"));
+    CHECK(Matches(L"[A-Z]{2}\\d{2,3}", L"AB123"));
+    CHECK(!Matches(L"[A-Z]{2}\\d{2,3}", L"AB1234"));
+    CHECK(!Matches(L"[A-Z]{2}\\d{2,3}", L"xAB12"));  // the whole text, always
+    CHECK(Matches(L"^abc$", L"abc"));
+    CHECK(Matches(L"a|bc|d", L"bc"));
+    CHECK(!Matches(L"a|bc|d", L"b"));
+    CHECK(Matches(L"(ab)+c?", L"ababc"));
+    CHECK(Matches(L"(?:ab)*", L""));
+    CHECK(Matches(L"[^,]+(,[^,]+)*", L"a,bb,c"));
+    CHECK(!Matches(L"[^,]+(,[^,]+)*", L"a,,c"));
+    CHECK(Matches(L"\\w+@\\w+\\.\\w{2,}", L"me@site.org"));
+    CHECK(Matches(L"\\s*\\S+\\s*", L"  x  "));
+    CHECK(Matches(L"\\$\\d+\\.\\d\\d", L"$3.50"));
+    CHECK(Matches(L"[a-c-]+", L"a-b-c"));
+    CHECK(Matches(L".", L"\U0001F600"));  // one character beyond the Basic Multilingual Plane
+    CHECK(Matches(L"\u4e00{2}", L"\u4e00\u4e00"));
+    CHECK(Matches(L"a{0}", L""));
+    CHECK(Matches(L"x*?y", L"xxy"));  // lazy changes nothing for the whole text
+    // Ill-formed or beyond what is taken.
+    CHECK(!PatternError(L"(ab").empty());
+    CHECK(!PatternError(L"ab)").empty());
+    CHECK(!PatternError(L"*a").empty());
+    CHECK(!PatternError(L"a**").empty());
+    CHECK(!PatternError(L"[z-a]").empty());
+    CHECK(!PatternError(L"a{101}").empty());
+    CHECK(!PatternError(L"a{3,2}").empty());
+    CHECK(!PatternError(L"\\1").empty());
+    CHECK(!PatternError(L"(?=a)").empty());
+    CHECK(!PatternError(L"a^b").empty());
+    CHECK(!PatternError(L"a}").empty());
+    CHECK(!PatternError(std::wstring(201, L'a')).empty());
+    CHECK(PatternError(L"(a{100}){100}").find(L"too large") != std::wstring::npos);
+}
+
+TEST(PatternsTakeTimeInProportionToTheText) {
+    // What makes a backtracking matcher run for ever is matched here at once.
+    pattern::Pattern p;
+    CHECK(p.Compile(L"(a*)*b", nullptr));
+    CHECK(!p.Matches(std::wstring(5000, L'a')));
+    CHECK(p.Compile(L"(a|aa)+$", nullptr));
+    CHECK(p.Matches(std::wstring(4000, L'a')));
+}
+
+TEST(FeedSectionReadsItsModules) {
+    const alc::Component c = Todo();
+    CHECK(c.feed.size() == 10);
+    CHECK(c.feed[0].kind == alc::ModuleKind::Note && c.feed[0].id.empty() && c.feed[0].text.find(L"https://") != std::wstring::npos);
+    const alc::FeedModule *tasks = alc::FindModule(c.feed, L"tasks");
+    CHECK(tasks && tasks->kind == alc::ModuleKind::List && tasks->items == 3 && tasks->fields.size() == 3);
+    CHECK(tasks && tasks->fields[0].required && tasks->fields[0].length == 20 && tasks->fields[2].from == L"2026-01-01");
+    const alc::FeedModule *count = alc::FindModule(c.feed, L"count");
+    CHECK(count && count->hasMin && count->min == 0 && count->max == 10 && count->step == 0.5);
+    CHECK(alc::FindModule(c.feed, L"mirror")->readonly);
+    CHECK(c.settings[1].from == L"store.lists.name" && c.settings[1].fallback.empty());
+}
+
+TEST(FeedSectionRefusesWhatItDoesNotTake) {
+    CHECK(Refused(kMeta + L"<feed><secret id=\"t\" label=\"t\"/></feed>", L"belongs to backends"));
+    CHECK(Refused(kMeta + L"<feed><host id=\"h\" label=\"h\"/></feed>", L"belongs to backends"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\"/></list></feed>", L"belongs to backends"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><list id=\"m\" label=\"m\"><text id=\"t\" label=\"t\"/></list></list></feed>", L"a list's items hold"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><status id=\"s\" label=\"s\"/></list></feed>", L"a list's items hold"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"/></feed>", L"needs fields"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><text id=\"t\" label=\"t\" readonly=\"true\"/></list></feed>", L"the list itself may be readonly"));
+    CHECK(Refused(kMeta + L"<feed><widget id=\"w\" label=\"w\"/></feed>", L"unknown Feed module <widget>"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"t\"/></feed>", L"needs a label"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"T\" label=\"t\"/></feed>", L"an id of lowercase"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"t\" label=\"t\"/><toggle id=\"t\" label=\"u\"/></feed>", L"declared twice"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"t\" label=\"t\" max=\"0\"/></feed>", L"whole number from 1 to 16384"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"t\" label=\"t\" pattern=\"(a\"/></feed>", L"the pattern of t"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"t\" label=\"t\" step=\"1\"/></feed>", L"has no attribute step"));
+    CHECK(Refused(kMeta + L"<feed><toggle id=\"t\" label=\"t\" required=\"true\"/></feed>", L"has no attribute required"));
+    CHECK(Refused(kMeta + L"<feed><number id=\"n\" label=\"n\" min=\"5\" max=\"1\"/></feed>", L"not a range"));
+    CHECK(Refused(kMeta + L"<feed><date id=\"d\" label=\"d\" min=\"2026-13-01\"/></feed>", L"are dates"));
+    CHECK(Refused(kMeta + L"<feed><time id=\"d\" label=\"d\" max=\"24:00\"/></feed>", L"are times"));
+    CHECK(Refused(kMeta + L"<feed><choice id=\"c\" label=\"c\"/></feed>", L"needs options"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"t\" label=\"t\" required=\"yes\"/></feed>", L"true or false"));
+    CHECK(Refused(kMeta + L"<feed><note label=\"n\"/></feed>", L"needs a text"));
+    CHECK(Refused(kMeta + L"<feed><note id=\"n\" text=\"n\"/></feed>", L"has no attribute id"));
+    // One id is a placement's setting or the component's data, never both.
+    CHECK(Refused(kMeta + L"<settings><text id=\"x\" label=\"x\"/></settings><feed><text id=\"x\" label=\"x\"/></feed>", L"both a setting and a Feed module"));
+    CHECK(Refused(kMeta + L"<feed><text id=\"x\" label=\"x\"/></feed><settings><text id=\"x\" label=\"x\"/></settings>", L"both a setting and a Feed module"));
+    // A choice from the store names it.
+    CHECK(Refused(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"lists\"/></settings>", L"from names the store"));
+    CHECK(Refused(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"store.a.b.c\"/></settings>", L"from names the store"));
+    CHECK(Refused(kMeta + L"<settings><number id=\"c\" label=\"c\" from=\"store.a\"/></settings>", L"only a choice"));
+    CHECK(ReadError(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"store.tags\"/></settings>").empty());
+}
+
+TEST(FeedModulesCheckTheirValues) {
+    const alc::Component c = Todo();
+    auto ok = [&](const wchar_t *id, const Value &v) { return alc::IsModuleValue(*alc::FindModule(c.feed, id), v, nullptr); };
+    CHECK(ok(L"code", Str(L"AB12")) && ok(L"code", Str(L"")) && !ok(L"code", Str(L"ab12")) && !ok(L"code", Num(12)));
+    CHECK(ok(L"count", Num(2.5)) && !ok(L"count", Num(2.25)) && !ok(L"count", Num(11)) && !ok(L"count", Str(L"2")));
+    CHECK(ok(L"mode", Str(L"b")) && !ok(L"mode", Str(L"c")) && !ok(L"mode", Str(L"")));
+    CHECK(ok(L"at", Str(L"06:00")) && !ok(L"at", Str(L"05:59")) && !ok(L"at", Str(L"6:00")) && !ok(L"at", Str(L"12:60")));
+    CHECK(ok(L"home", Map({{L"lat", Num(31.2)}, {L"lon", Num(121.5)}, {L"name", Str(L"Shanghai")}})));
+    CHECK(ok(L"home", Map({{L"lat", Num(31.2)}, {L"lon", Num(121.5)}})));
+    CHECK(!ok(L"home", Map({{L"lat", Num(91)}, {L"lon", Num(0)}})));
+    CHECK(!ok(L"home", Map({{L"lat", Num(1)}, {L"lon", Num(0)}, {L"zoom", Num(3)}})));
+    CHECK(ok(L"sync", Str(L"10:32\nok")) && !ok(L"sync", Num(1)));
+    // A list: its length, each item a table, each field by its own rules; fields it does not declare
+    // are the backend's to keep.
+    const Value item = Map({{L"title", Str(L"Milk")}, {L"done", Bool(false)}, {L"remote", Num(77)}});
+    CHECK(ok(L"tasks", List({item, item, item})));
+    CHECK(!ok(L"tasks", List({item, item, item, item})));
+    CHECK(!ok(L"tasks", List({Map({{L"done", Bool(true)}})})));  // the title is required
+    CHECK(!ok(L"tasks", List({Map({{L"title", Str(L"")}})})));
+    CHECK(!ok(L"tasks", List({Map({{L"title", Str(L"x")}, {L"due", Str(L"2025-12-31")}})})));
+    CHECK(!ok(L"tasks", List({Str(L"Milk")})));
+    CHECK(!ok(L"tasks", Map({{L"title", Str(L"x")}})));
+    CHECK(ok(L"tasks", List({})));
+    std::wstring why;
+    alc::IsModuleValue(*alc::FindModule(c.feed, L"tasks"), List({Map({{L"title", Str(std::wstring(21, L'x'))}})}), &why);
+    CHECK(why.find(L"item 1 of tasks") != std::wstring::npos);
+}
+
+TEST(StoreBlocksRoundTripInTheirStrictForm) {
+    const Value block = Map({{L"tasks", List({Map({{L"title", Str(L"牛奶 \U0001F95B")}, {L"done", Bool(true)}}), Map({})})},
+                             {L"n", Num(-2.5)},
+                             {L"zero", Num(-0.0)},
+                             {L"empty", Str(L"")}});
+    const std::string bytes = componentdata::Serialize(block);
+    CHECK(!bytes.empty() && bytes.compare(0, 4, "ALS1") == 0);
+    Value back;
+    std::wstring why;
+    CHECK(componentdata::Deserialize(bytes, &back, &why));
+    CHECK(componentdata::Serialize(back) == bytes);
+    const expr::Table *t = back.table();
+    CHECK(t && t->Field(L"tasks").table()->list[0].table()->Field(L"title").string() == L"牛奶 \U0001F95B");
+    CHECK(t && t->Field(L"n").number() == -2.5 && !std::signbit(t->Field(L"zero").number()));
+    // The empty block, and a file that is not one.
+    CHECK(componentdata::Deserialize(componentdata::Serialize(componentdata::EmptyBlock()), &back, nullptr));
+    CHECK(!componentdata::Deserialize("ALS1", &back, nullptr));
+    CHECK(!componentdata::Deserialize(bytes + "x", &back, &why) && why.find(L"goes on") != std::wstring::npos);
+    CHECK(!componentdata::Deserialize("XLS1" + bytes.substr(4), &back, nullptr));
+    CHECK(!componentdata::Deserialize(bytes.substr(0, bytes.size() - 1), &back, nullptr));
+    // A list as a block, keys out of order or twice, a count not in its shortest form, an unknown kind.
+    CHECK(!componentdata::Deserialize(std::string("ALS1L\x01T", 7), &back, nullptr));
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x02\x01" "bT\x01" "aT", 12), &back, nullptr));
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x02\x01" "aT\x01" "aT", 12), &back, nullptr));
+    CHECK(componentdata::Deserialize(std::string("ALS1M\x02\x01" "aT\x01" "bF", 12), &back, nullptr));
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x81\x00\x01" "aT", 10), &back, nullptr));
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x01\x01" "aX", 9), &back, nullptr));
+    // Not finite, not UTF-8, a null character.
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x01\x01" "aN\x00\x00\x00\x00\x00\x00\xF0\x7F", 17), &back, nullptr));
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x01\x01" "aS\x01\xFF", 11), &back, nullptr));
+    CHECK(!componentdata::Deserialize(std::string("ALS1M\x01\x01" "aS\x01\x00", 11), &back, nullptr));
+}
+
+TEST(StoreBlocksKeepToTheirLimits) {
+    CHECK(!componentdata::IsValue(Value()));
+    CHECK(!componentdata::IsValue(Num(std::numeric_limits<double>::infinity())));
+    CHECK(componentdata::IsValue(Str(std::wstring(componentdata::kMaxString, L'a'))));
+    CHECK(!componentdata::IsValue(Str(std::wstring(componentdata::kMaxString + 1, L'a'))));
+    CHECK(!componentdata::IsValue(Str(L"\u4e00" + std::wstring(componentdata::kMaxString / 3, L'\u4e00'))));  // bytes, in UTF-8
+    CHECK(!componentdata::IsValue(Str(std::wstring(L"a\0b", 3))));
+    CHECK(!componentdata::IsValue(Map({{L"", Num(1)}})));
+    CHECK(!componentdata::IsValue(Map({{std::wstring(129, L'k'), Num(1)}})));
+    CHECK(!componentdata::IsValue(Map({{L"a\nb", Num(1)}})));
+    expr::Table both;
+    both.list.push_back(Num(1));
+    both.fields[L"a"] = Num(2);
+    CHECK(!componentdata::IsValue(Value::Of(std::make_shared<const expr::Table>(both))));
+    Value deep = Num(1);
+    for (int i = 0; i < componentdata::kMaxDepth; ++i) deep = List({deep});
+    CHECK(componentdata::IsValue(deep));  // 16 lists inside one another
+    CHECK(!componentdata::IsValue(List({deep})));
+    std::vector<Value> many(componentdata::kMaxItems + 1, Num(1));
+    CHECK(!componentdata::IsValue(List(many)));
+    // A block written larger than 1 MB is no block.
+    std::vector<Value> big(40, Str(std::wstring(30000, L'x')));
+    CHECK(componentdata::Serialize(Map({{L"big", List(big)}})).empty());
+}
+
+TEST(TheFeedWritesOnlyItsOwnModules) {
+    const alc::Component c = Todo();
+    const Value empty = componentdata::EmptyBlock();
+    Value next;
+    CHECK(Applied(c, empty, {Set(L"code", Str(L"AB12")), Set(L"count", Num(3))}, &next).empty());
+    CHECK(next.table()->Field(L"code").string() == L"AB12" && next.table()->Field(L"count").number() == 3);
+    CHECK(Applied(c, empty, {Set(L"left", Num(3))}, nullptr).find(L"not one of the component's Feed modules") != std::wstring::npos);
+    CHECK(Applied(c, empty, {Set(L"sync", Str(L"now"))}, nullptr).find(L"filled in by the component") != std::wstring::npos);
+    CHECK(Applied(c, empty, {Set(L"mirror", Str(L"x"))}, nullptr).find(L"filled in by the component") != std::wstring::npos);
+    CHECK(!Applied(c, empty, {Set(L"code", Str(L"nope"))}, nullptr).empty());
+    CHECK(Applied(c, empty, {Remove(L"mode")}, nullptr).find(L"cannot be empty") != std::wstring::npos);
+    CHECK(!Applied(c, empty, {Set(L"code", Str(L"AB12")), Set(L"code", Str(L"CD34"))}, nullptr).empty());
+    // None of a write is taken unless all of it is.
+    CHECK(!Applied(c, empty, {Set(L"code", Str(L"AB12")), Set(L"count", Num(99))}, &next).empty());
+    // The Feed never writes a component's private data.
+    CHECK(Applied(c, empty, {Set(L"code", Str(L"AB12"))}, nullptr, componentdata::Source::Feed, componentdata::Block::Private)
+              .find(L"only the component's backend") != std::wstring::npos);
+}
+
+TEST(EveryWriterKeepsToTheModulesRules) {
+    const alc::Component c = Todo();
+    const Value empty = componentdata::EmptyBlock();
+    Value next;
+    using componentdata::Source;
+    using componentdata::Block;
+    // The backend writes keys of its own and what the Feed page only shows, by the same rules.
+    CHECK(Applied(c, empty, {Set(L"left", Num(3)), Set(L"sync", Str(L"10:32")), Set(L"mirror", Str(L"x"))}, &next, Source::Backend).empty());
+    CHECK(next.table()->Field(L"left").number() == 3);
+    CHECK(!Applied(c, empty, {Set(L"count", Num(99))}, nullptr, Source::Backend).empty());
+    CHECK(!Applied(c, empty, {Set(L"tasks", List({Str(L"x")}))}, nullptr, Source::Push).empty());
+    CHECK(Applied(c, empty, {Set(L"tasks", List({Map({{L"title", Str(L"x")}})}))}, nullptr, Source::Push).empty());
+    CHECK(!Applied(c, empty, {Set(L"x", Num(1))}, nullptr, Source::Push, Block::Private).empty());
+    // Its private block has no modules to keep to.
+    CHECK(Applied(c, empty, {Set(L"count", Str(L"cursor-77"))}, &next, Source::Backend, Block::Private).empty());
+}
+
+TEST(AWriteSaysWhatItChanged) {
+    const alc::Component c = Todo();
+    componentdata::Write w;
+    w.changes = {Set(L"code", Str(L"AB12")), Set(L"count", Num(1))};
+    Value one, two;
+    std::vector<std::wstring> changed;
+    CHECK(componentdata::Apply(c.feed, componentdata::EmptyBlock(), w, &one, &changed, nullptr) && changed.size() == 2);
+    w.changes = {Set(L"code", Str(L"AB12")), Remove(L"count"), Remove(L"at")};
+    CHECK(componentdata::Apply(c.feed, one, w, &two, &changed, nullptr));
+    CHECK(changed.size() == 1 && changed[0] == L"count");
+    CHECK(two.table()->fields.size() == 1);
+}
+
+TEST(ThePipesMessagesAreReadAsStrictlyAsTheFiles) {
+    componentdata::Request q;
+    q.op = componentdata::Request::Op::Write;
+    q.component = L"0123456789abcdef";
+    q.changes = {Set(L"tasks", List({Map({{L"title", Str(L"x")}})})), Remove(L"code")};
+    const std::string bytes = componentdata::EncodeRequest(q);
+    componentdata::Request back;
+    std::wstring why;
+    CHECK(componentdata::DecodeRequest(bytes, &back, &why));
+    CHECK(back.op == q.op && back.component == q.component && back.changes.size() == 2 && back.changes[1].remove);
+    CHECK(!componentdata::DecodeRequest(bytes + "x", &back, nullptr));
+    CHECK(!componentdata::DecodeRequest(bytes.substr(0, bytes.size() - 1), &back, nullptr));
+    q.component = L"clock";  // a built-in component keeps no data
+    CHECK(!componentdata::DecodeRequest(componentdata::EncodeRequest(q), &back, nullptr));
+    q.component = L"..\\x";
+    CHECK(!componentdata::DecodeRequest(componentdata::EncodeRequest(q), &back, nullptr));
+    componentdata::Request list;
+    list.op = componentdata::Request::Op::List;
+    CHECK(componentdata::DecodeRequest(componentdata::EncodeRequest(list), &back, nullptr) && back.op == componentdata::Request::Op::List);
+
+    componentdata::Answer a;
+    a.ok = true;
+    a.block = Map({{L"code", Str(L"AB12")}});
+    componentdata::Answer got;
+    CHECK(componentdata::DecodeAnswer(componentdata::EncodeAnswer(componentdata::Request::Op::Read, a), componentdata::Request::Op::Read, &got, nullptr));
+    CHECK(got.ok && got.block.table()->Field(L"code").string() == L"AB12");
+    a.components = {L"0123456789abcdef"};
+    CHECK(componentdata::DecodeAnswer(componentdata::EncodeAnswer(componentdata::Request::Op::List, a), componentdata::Request::Op::List, &got, nullptr));
+    CHECK(got.components.size() == 1);
+    componentdata::Answer no;
+    no.why = L"refused";
+    CHECK(componentdata::DecodeAnswer(componentdata::EncodeAnswer(componentdata::Request::Op::Write, no), componentdata::Request::Op::Write, &got, nullptr));
+    CHECK(!got.ok && got.why == L"refused");
+}
+
+TEST(MarkupReadsTheStore) {
+    const auto c = std::make_shared<const alc::Component>(Todo());
+    const alc::Instance instance(c, {});
+    CHECK(instance.reads().store);
+    alc::Moment m;
+    // No store yet: the component's own fallback.
+    skin::Resolved r = instance.Render(m);
+    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 1 && r.panels[0].lines[0].texts[0].value == L"nothing");
+    const Value store = Map({{L"tasks", List({Map({{L"title", Str(L"Milk")}}), Map({{L"title", Str(L"Bread")}})})}});
+    m.store = &store;
+    r = instance.Render(m);
+    CHECK(r.panels[0].lines.size() == 2 && r.panels[0].lines[1].texts[0].value == L"2. Bread");
+}
+
+TEST(AChoiceTakesItsOptionsFromTheStore) {
+    const alc::Component c = Todo();
+    const alc::Setting &list = c.settings[1];
+    CHECK(alc::IsValue(list, L"") && alc::IsValue(list, L"Home") && !alc::IsValue(list, std::wstring(65, L'x')));
+    CHECK(alc::ValueOf(list, nullptr).nil());
+    const std::wstring home = L"Home";
+    CHECK(alc::ValueOf(list, &home).string() == L"Home");
+    const Value store = Map({{L"lists", List({Map({{L"name", Str(L"Home")}}), Map({{L"name", Str(L"Work")}}), Map({{L"name", Str(L"Home")}}),
+                                              Map({{L"name", Str(L"")}}), Map({{L"other", Str(L"x")}}), Map({{L"name", Num(7)}})})}});
+    const std::vector<alc::Option> options = alc::OptionsFrom(list, store);
+    CHECK(options.size() == 3 && options[0].value == L"Home" && options[1].value == L"Work" && options[2].value == L"7");
+    alc::Setting words = list;
+    words.from = L"store.tags";
+    CHECK(alc::OptionsFrom(words, Map({{L"tags", List({Str(L"a"), Str(L"b")})}})).size() == 2);
+    CHECK(alc::OptionsFrom(words, componentdata::EmptyBlock()).empty());
+    // The settings app's preview finds the store where it is given one.
+    skin::UsePreviewStores([&](const std::wstring &folder) {
+        return folder == L"X:\\todo" ? std::make_shared<const Value>(store) : nullptr;
+    });
+    const skin::Skin s = skin::FromFormat2(std::make_shared<const alc::Component>(c), L"X:\\todo");
+    const skin::Setting *offered = s.Find(L"list");
+    CHECK(offered && offered->options.size() == 3);
+    skin::UsePreviewStores(nullptr);
+    CHECK(skin::FromFormat2(std::make_shared<const alc::Component>(c), L"X:\\todo").Find(L"list")->options.empty());
+}

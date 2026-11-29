@@ -1,0 +1,589 @@
+#include "animelogon/componentdata.h"
+
+#include <cmath>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <set>
+
+#include "animelogon/components.h"
+#include "animelogon/secure.h"
+#include "animelogon/skin.h"
+#include "animelogon/text.h"
+
+namespace animelogon::componentdata {
+namespace {
+
+using expr::Value;
+using T = Value::Type;
+
+bool Refuse(std::wstring *why, const std::wstring &what) {
+    if (why) *why = what;
+    return false;
+}
+
+Value TableOf(expr::Table t) { return Value::Of(std::make_shared<const expr::Table>(std::move(t))); }
+
+// UTF-8, or false for a string with a lone surrogate or a null character.
+bool Utf8Of(const std::wstring &s, std::string *out) {
+    out->clear();
+    if (s.empty()) return true;
+    if (s.find(L'\0') != std::wstring::npos) return false;
+    const int n = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s.data(), (int)s.size(), nullptr, 0, nullptr, nullptr);
+    if (n <= 0) return false;
+    out->resize((size_t)n);
+    WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, s.data(), (int)s.size(), out->data(), n, nullptr, nullptr);
+    return true;
+}
+
+bool IsKey(const std::wstring &key) {
+    if (key.empty() || key.size() > kMaxKey) return false;
+    for (wchar_t c : key)
+        if (c < 0x20 || c == 0x7F) return false;
+    std::string utf8;
+    return Utf8Of(key, &utf8);
+}
+
+bool Check(const Value &v, int depth, size_t *count, std::wstring *why) {
+    if (++*count > kMaxValues) return Refuse(why, L"the data holds too many values");
+    switch (v.type()) {
+    case T::Nil: return Refuse(why, L"a value cannot be nil");
+    case T::Boolean: return true;
+    case T::Number: return std::isfinite(v.number()) ? true : Refuse(why, L"a number must be finite");
+    case T::String: {
+        std::string utf8;
+        if (!Utf8Of(v.string(), &utf8)) return Refuse(why, L"a string holds a null character or a lone surrogate");
+        return utf8.size() <= kMaxString ? true : Refuse(why, L"a string is longer than 64 KB");
+    }
+    case T::Table: {
+        if (depth >= kMaxDepth) return Refuse(why, L"lists and tables nest more than 16 deep");
+        const expr::Table &t = *v.table();
+        if (!t.list.empty() && !t.fields.empty()) return Refuse(why, L"a table holds a list or keys, not both");
+        if (t.list.size() > kMaxItems || t.fields.size() > kMaxItems) return Refuse(why, L"a list or table holds more than 10000 values");
+        for (const Value &item : t.list)
+            if (!Check(item, depth + 1, count, why)) return false;
+        for (const auto &[key, item] : t.fields) {
+            if (!IsKey(key)) return Refuse(why, L"a key is 1 to 128 characters without control characters");
+            if (!Check(item, depth + 1, count, why)) return false;
+        }
+        return true;
+    }
+    }
+    return false;
+}
+
+// Two values alike all the way down.
+bool Same(const Value &a, const Value &b) {
+    if (a.type() != b.type()) return false;
+    switch (a.type()) {
+    case T::Nil: return true;
+    case T::Boolean: return a.boolean() == b.boolean();
+    case T::Number: return a.number() == b.number();
+    case T::String: return a.string() == b.string();
+    case T::Table: {
+        if (a.table() == b.table()) return true;
+        const expr::Table &x = *a.table(), &y = *b.table();
+        if (x.list.size() != y.list.size() || x.fields.size() != y.fields.size()) return false;
+        for (size_t i = 0; i < x.list.size(); ++i)
+            if (!Same(x.list[i], y.list[i])) return false;
+        for (auto i = x.fields.begin(), j = y.fields.begin(); i != x.fields.end(); ++i, ++j)
+            if (i->first != j->first || !Same(i->second, j->second)) return false;
+        return true;
+    }
+    }
+    return false;
+}
+
+// --- the binary form ----------------------------------------------------------------------
+
+constexpr char kFileMagic[] = "ALS1";
+constexpr char kRequestMagic[] = "ALCD";
+
+class Writer {
+public:
+    void Byte(char c) { out_.push_back(c); }
+    void Count(uint64_t n) {
+        do {
+            uint8_t b = n & 0x7F;
+            n >>= 7;
+            if (n) b |= 0x80;
+            out_.push_back((char)b);
+        } while (n);
+    }
+    void Text(const std::wstring &s) {
+        std::string utf8;
+        Utf8Of(s, &utf8);
+        Count(utf8.size());
+        out_ += utf8;
+    }
+    void Raw(const char *s, size_t n) { out_.append(s, n); }
+    void Put(const Value &v) {
+        switch (v.type()) {
+        case T::Boolean: Byte(v.boolean() ? 'T' : 'F'); break;
+        case T::Number: {
+            Byte('N');
+            double d = v.number();
+            if (d == 0) d = 0;  // -0 is written as 0
+            uint64_t bits;
+            std::memcpy(&bits, &d, 8);
+            for (int i = 0; i < 8; ++i) out_.push_back((char)((bits >> (8 * i)) & 0xFF));
+            break;
+        }
+        case T::String:
+            Byte('S');
+            Text(v.string());
+            break;
+        case T::Table: {
+            const expr::Table &t = *v.table();
+            if (!t.fields.empty()) {
+                Byte('M');
+                Count(t.fields.size());
+                for (const auto &[key, item] : t.fields) {
+                    Text(key);
+                    Put(item);
+                }
+            } else {
+                Byte('L');
+                Count(t.list.size());
+                for (const Value &item : t.list) Put(item);
+            }
+            break;
+        }
+        default: break;
+        }
+    }
+    std::string &out() { return out_; }
+
+private:
+    std::string out_;
+};
+
+class Reader {
+public:
+    explicit Reader(std::string_view bytes) : s_(bytes) {}
+
+    bool Fail(const wchar_t *what) {
+        if (why_.empty()) why_ = what;
+        return false;
+    }
+    const std::wstring &why() const { return why_; }
+    bool AtEnd() const { return pos_ == s_.size(); }
+
+    bool Byte(char *out) {
+        if (pos_ >= s_.size()) return Fail(L"the data ends early");
+        *out = s_[pos_++];
+        return true;
+    }
+    bool Magic(const char *magic) {
+        if (s_.size() - pos_ < 4 || std::memcmp(s_.data() + pos_, magic, 4) != 0) return Fail(L"the data does not start as it should");
+        pos_ += 4;
+        return true;
+    }
+    bool Count(uint64_t *out, uint64_t most) {
+        uint64_t n = 0;
+        for (int shift = 0; shift < 35; shift += 7) {
+            char c;
+            if (!Byte(&c)) return false;
+            const uint8_t b = (uint8_t)c;
+            n |= (uint64_t)(b & 0x7F) << shift;
+            if (!(b & 0x80)) {
+                // The shortest form: no last byte of 0 after the first.
+                if (shift && !b) return Fail(L"a count is not written in its shortest form");
+                if (n > most) return Fail(L"a count is beyond the limits");
+                *out = n;
+                return true;
+            }
+        }
+        return Fail(L"a count is too long");
+    }
+    bool Text(std::wstring *out, size_t most) {
+        uint64_t n = 0;
+        if (!Count(&n, most)) return false;
+        if (s_.size() - pos_ < n) return Fail(L"the data ends early");
+        out->clear();
+        if (n) {
+            const int w = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s_.data() + pos_, (int)n, nullptr, 0);
+            if (w <= 0) return Fail(L"a string is not UTF-8");
+            out->resize((size_t)w);
+            MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s_.data() + pos_, (int)n, out->data(), w);
+            if (out->find(L'\0') != std::wstring::npos) return Fail(L"a string holds a null character");
+        }
+        pos_ += (size_t)n;
+        return true;
+    }
+    bool Get(Value *out, int depth = 0) {
+        if (++values_ > kMaxValues) return Fail(L"the data holds too many values");
+        char tag;
+        if (!Byte(&tag)) return false;
+        switch (tag) {
+        case 'T': *out = Value::Boolean(true); return true;
+        case 'F': *out = Value::Boolean(false); return true;
+        case 'N': {
+            if (s_.size() - pos_ < 8) return Fail(L"the data ends early");
+            uint64_t bits = 0;
+            for (int i = 0; i < 8; ++i) bits |= (uint64_t)(uint8_t)s_[pos_ + i] << (8 * i);
+            pos_ += 8;
+            double d;
+            std::memcpy(&d, &bits, 8);
+            if (!std::isfinite(d)) return Fail(L"a number is not finite");
+            if (d == 0 && std::signbit(d)) return Fail(L"a number is written as -0");
+            *out = Value::Number(d);
+            return true;
+        }
+        case 'S': {
+            std::wstring s;
+            if (!Text(&s, kMaxString)) return false;
+            *out = Value::String(std::move(s));
+            return true;
+        }
+        case 'L':
+        case 'M': {
+            if (depth >= kMaxDepth) return Fail(L"lists and tables nest too deeply");
+            uint64_t n = 0;
+            if (!Count(&n, kMaxItems)) return false;
+            expr::Table t;
+            if (tag == 'L') {
+                t.list.reserve((size_t)n);
+                for (uint64_t i = 0; i < n; ++i) {
+                    Value item;
+                    if (!Get(&item, depth + 1)) return false;
+                    t.list.push_back(std::move(item));
+                }
+            } else {
+                if (!n) return Fail(L"an empty table is written as a list");
+                std::wstring last;
+                for (uint64_t i = 0; i < n; ++i) {
+                    std::wstring key;
+                    if (!Text(&key, kMaxKey * 4)) return false;
+                    if (!IsKey(key)) return Fail(L"a key is 1 to 128 characters without control characters");
+                    if (i && !(last < key)) return Fail(L"keys are not in order, or one is written twice");
+                    Value item;
+                    if (!Get(&item, depth + 1)) return false;
+                    last = key;
+                    t.fields.emplace_hint(t.fields.end(), std::move(key), std::move(item));
+                }
+            }
+            *out = TableOf(std::move(t));
+            return true;
+        }
+        default: return Fail(L"a value of an unknown kind");
+        }
+    }
+
+private:
+    std::string_view s_;
+    size_t pos_ = 0;
+    size_t values_ = 0;
+    std::wstring why_;
+};
+
+const wchar_t *SourceName(Source s) { return s == Source::Feed ? L"the Feed page" : s == Source::Backend ? L"the backend" : L"a push channel"; }
+
+}  // namespace
+
+Value EmptyBlock() { return TableOf({}); }
+
+bool IsValue(const Value &v, std::wstring *why) {
+    size_t count = 0;
+    return Check(v, 0, &count, why);
+}
+
+std::string Serialize(const Value &block) {
+    size_t count = 0;
+    if (!block.table() || !block.table()->list.empty() || !Check(block, 0, &count, nullptr)) return {};
+    Writer w;
+    w.Raw(kFileMagic, 4);
+    w.Put(block);
+    if (w.out().size() > kMaxBlockBytes) return {};
+    return std::move(w.out());
+}
+
+bool Deserialize(std::string_view bytes, Value *out, std::wstring *why) {
+    if (bytes.size() > kMaxBlockBytes) return Refuse(why, L"the data is larger than 1 MB");
+    Reader r(bytes);
+    Value v;
+    if (!r.Magic(kFileMagic) || !r.Get(&v)) return Refuse(why, r.why());
+    if (!r.AtEnd()) return Refuse(why, L"the data goes on after its block");
+    if (!v.table() || !v.table()->list.empty()) return Refuse(why, L"a block is a table of keys");
+    *out = std::move(v);
+    return true;
+}
+
+bool Apply(const std::vector<alc::FeedModule> &feed, const Value &current, const Write &write, Value *next,
+           std::vector<std::wstring> *changed, std::wstring *why) {
+    if (write.block == Block::Private && write.source != Source::Backend)
+        return Refuse(why, L"only the component's backend writes its private data");
+    const bool store = write.block == Block::Store;
+    std::set<std::wstring> keys;
+    for (const Change &c : write.changes) {
+        if (!IsKey(c.key)) return Refuse(why, L"a key is 1 to 128 characters without control characters");
+        if (!keys.insert(c.key).second) return Refuse(why, L"the key " + c.key + L" is written twice in one change");
+        const alc::FeedModule *module = store ? alc::FindModule(feed, c.key) : nullptr;
+        if (write.source == Source::Feed) {
+            if (!module) return Refuse(why, c.key + L" is not one of the component's Feed modules");
+            if (module->kind == alc::ModuleKind::Status || module->readonly)
+                return Refuse(why, c.key + L" is filled in by the component, not on the Feed page");
+        }
+        if (c.remove) {
+            if (module && module->required) return Refuse(why, c.key + L" cannot be empty");
+            continue;
+        }
+        std::wstring inner;
+        if (!IsValue(c.value, &inner)) return Refuse(why, c.key + L": " + inner);
+        if (module && !alc::IsModuleValue(*module, c.value, why)) return false;
+    }
+    expr::Table t;
+    if (current.table()) t.fields = current.table()->fields;
+    std::vector<std::wstring> moved;
+    for (const Change &c : write.changes) {
+        const auto it = t.fields.find(c.key);
+        if (c.remove) {
+            if (it == t.fields.end()) continue;
+            t.fields.erase(it);
+        } else {
+            if (it != t.fields.end() && Same(it->second, c.value)) continue;
+            t.fields[c.key] = c.value;
+        }
+        moved.push_back(c.key);
+    }
+    Value result = TableOf(std::move(t));
+    size_t count = 0;
+    if (!Check(result, 0, &count, why)) return false;
+    if (Serialize(result).empty())
+        return Refuse(why, Format(L"the data %s writes would be larger than 1 MB", SourceName(write.source)));
+    *next = std::move(result);
+    if (changed) *changed = std::move(moved);
+    return true;
+}
+
+std::wstring StorePath(const std::wstring &component) { return ComponentDir(component) + L"\\store.data"; }
+std::wstring PrivatePath(const std::wstring &component) { return ComponentDir(component) + L"\\private.data"; }
+
+bool ReadBlock(const std::wstring &file, Value *out, std::wstring *why) {
+    if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) {
+            *out = EmptyBlock();
+            return true;
+        }
+        return Refuse(why, Format(L"its data cannot be read (%lu)", e));
+    }
+    std::wstring trust;
+    if (!secure::IsTrusted(file, &trust)) return Refuse(why, L"its data is not administrators' alone: " + trust);
+    std::vector<uint8_t> bytes;
+    if (!secure::ReadFileBytes(file, &bytes, kMaxBlockBytes)) return Refuse(why, L"its data cannot be read");
+    std::wstring bad;
+    if (!Deserialize(std::string_view((const char *)bytes.data(), bytes.size()), out, &bad)) return Refuse(why, L"its data is damaged: " + bad);
+    return true;
+}
+
+DWORD WriteBlock(const std::wstring &file, const Value &block, bool systemOnly) {
+    if (block.table() && block.table()->fields.empty() && block.table()->list.empty()) {
+        if (DeleteFileW(file.c_str())) return ERROR_SUCCESS;
+        const DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ERROR_SUCCESS : e;
+    }
+    const std::string bytes = Serialize(block);
+    if (bytes.empty()) return ERROR_INVALID_DATA;
+    if (systemOnly) {
+        // The lock screen may be reading the file the moment it is replaced; it lets go at once.
+        DWORD e = ERROR_SUCCESS;
+        for (int attempt = 0; attempt < 10; ++attempt) {
+            e = secure::WriteBytes(file, bytes.data(), bytes.size(), kFileSddl);
+            if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+            Sleep(30);
+        }
+        return e;
+    }
+    // A sandbox's or a test's: through a file beside it, renamed over it.
+    const std::wstring temporary = file + L".new";
+    HANDLE h = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
+    const DWORD e = ok ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(h);
+    if (!ok) {
+        DeleteFileW(temporary.c_str());
+        return e;
+    }
+    if (!MoveFileExW(temporary.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD m = GetLastError();
+        DeleteFileW(temporary.c_str());
+        return m;
+    }
+    return ERROR_SUCCESS;
+}
+
+namespace {
+
+// The Feed modules of the installed format 2 component `id`.
+bool ModulesOf(const std::wstring &id, std::vector<alc::FeedModule> *out, std::wstring *why) {
+    if (IsBuiltInComponent(id) || !IsComponentId(id)) return Refuse(why, L"there is no such component");
+    skin::Skin s;
+    std::wstring reason;
+    if (!LoadComponent(id, &s, &reason)) return Refuse(why, L"the component cannot be read: " + reason);
+    if (!s.format2) return Refuse(why, L"only format 2 components keep data");
+    *out = s.format2->feed;
+    return true;
+}
+
+}  // namespace
+
+bool Commit(const std::wstring &component, const Write &write, bool systemOnly, Value *after, std::wstring *why) {
+    std::vector<alc::FeedModule> feed;
+    if (!ModulesOf(component, &feed, why)) return false;
+    const std::wstring file = write.block == Block::Store ? StorePath(component) : PrivatePath(component);
+    Value current;
+    if (!ReadBlock(file, &current, why)) return false;
+    Value next;
+    std::vector<std::wstring> changed;
+    if (!Apply(feed, current, write, &next, &changed, why)) return false;
+    if (!changed.empty()) {
+        const DWORD e = WriteBlock(file, next, systemOnly);
+        if (e != ERROR_SUCCESS) return Refuse(why, Format(L"the data could not be kept (%lu)", e));
+    }
+    if (after) *after = std::move(next);
+    return true;
+}
+
+std::string EncodeRequest(const Request &request) {
+    Writer w;
+    w.Raw(kRequestMagic, 4);
+    switch (request.op) {
+    case Request::Op::Read:
+        w.Byte('R');
+        w.Text(request.component);
+        break;
+    case Request::Op::Write:
+        w.Byte('W');
+        w.Text(request.component);
+        w.Count(request.changes.size());
+        for (const Change &c : request.changes) {
+            w.Text(c.key);
+            w.Byte(c.remove ? 1 : 0);
+            if (!c.remove) w.Put(c.value);
+        }
+        break;
+    case Request::Op::List: w.Byte('L'); break;
+    }
+    return std::move(w.out());
+}
+
+bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why) {
+    if (bytes.size() > kMaxMessage) return Refuse(why, L"the request is too large");
+    Reader r(bytes);
+    char op;
+    if (!r.Magic(kRequestMagic) || !r.Byte(&op)) return Refuse(why, r.why());
+    Request q;
+    if (op == 'L') {
+        q.op = Request::Op::List;
+    } else if (op == 'R' || op == 'W') {
+        q.op = op == 'R' ? Request::Op::Read : Request::Op::Write;
+        if (!r.Text(&q.component, 64)) return Refuse(why, r.why());
+        if (!IsComponentId(q.component) || IsBuiltInComponent(q.component)) return Refuse(why, L"the request names no component");
+        if (op == 'W') {
+            uint64_t n = 0;
+            if (!r.Count(&n, 256)) return Refuse(why, r.why());
+            for (uint64_t i = 0; i < n; ++i) {
+                Change c;
+                char remove;
+                if (!r.Text(&c.key, kMaxKey * 4) || !r.Byte(&remove)) return Refuse(why, r.why());
+                if (remove != 0 && remove != 1) return Refuse(why, L"a change neither sets nor removes");
+                c.remove = remove == 1;
+                if (!c.remove && !r.Get(&c.value)) return Refuse(why, r.why());
+                q.changes.push_back(std::move(c));
+            }
+        }
+    } else {
+        return Refuse(why, L"the request asks for nothing known");
+    }
+    if (!r.AtEnd()) return Refuse(why, L"the request goes on after its end");
+    *out = std::move(q);
+    return true;
+}
+
+std::string EncodeAnswer(Request::Op op, const Answer &answer) {
+    Writer w;
+    if (!answer.ok) {
+        w.Byte('E');
+        w.Text(answer.why.substr(0, 1000));
+        return std::move(w.out());
+    }
+    w.Byte('K');
+    if (op == Request::Op::List) {
+        w.Count(answer.components.size());
+        for (const std::wstring &c : answer.components) w.Text(c);
+    } else {
+        w.Put(answer.block.table() ? answer.block : EmptyBlock());
+    }
+    return std::move(w.out());
+}
+
+bool DecodeAnswer(std::string_view bytes, Request::Op op, Answer *out, std::wstring *why) {
+    if (bytes.size() > kMaxMessage) return Refuse(why, L"the answer is too large");
+    Reader r(bytes);
+    char tag;
+    if (!r.Byte(&tag)) return Refuse(why, r.why());
+    Answer a;
+    if (tag == 'E') {
+        if (!r.Text(&a.why, 4000)) return Refuse(why, r.why());
+    } else if (tag == 'K') {
+        a.ok = true;
+        if (op == Request::Op::List) {
+            uint64_t n = 0;
+            if (!r.Count(&n, 100000)) return Refuse(why, r.why());
+            for (uint64_t i = 0; i < n; ++i) {
+                std::wstring id;
+                if (!r.Text(&id, 64)) return Refuse(why, r.why());
+                a.components.push_back(std::move(id));
+            }
+        } else {
+            if (!r.Get(&a.block)) return Refuse(why, r.why());
+            if (!a.block.table() || !a.block.table()->list.empty()) return Refuse(why, L"a block is a table of keys");
+        }
+    } else {
+        return Refuse(why, L"the answer is neither yes nor no");
+    }
+    if (!r.AtEnd()) return Refuse(why, L"the answer goes on after its end");
+    *out = std::move(a);
+    return true;
+}
+
+Answer Serve(const Request &request, bool systemOnly) {
+    Answer a;
+    switch (request.op) {
+    case Request::Op::Read: {
+        std::vector<alc::FeedModule> feed;
+        a.ok = ModulesOf(request.component, &feed, &a.why) && ReadBlock(StorePath(request.component), &a.block, &a.why);
+        break;
+    }
+    case Request::Op::Write: {
+        Write w;
+        w.source = Source::Feed;
+        w.block = Block::Store;
+        w.changes = request.changes;
+        a.ok = Commit(request.component, w, systemOnly, &a.block, &a.why);
+        break;
+    }
+    case Request::Op::List: {
+        a.ok = true;
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);
+        if (find == INVALID_HANDLE_VALUE) break;
+        do {
+            const std::wstring id = fd.cFileName;
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+                !IsComponentId(id) || IsBuiltInComponent(id))
+                continue;
+            if (GetFileAttributesW(StorePath(id).c_str()) != INVALID_FILE_ATTRIBUTES) a.components.push_back(id);
+        } while (FindNextFileW(find, &fd) && a.components.size() < 100000);
+        FindClose(find);
+        break;
+    }
+    }
+    if (!a.ok) a.block = Value();
+    return a;
+}
+
+}  // namespace animelogon::componentdata
