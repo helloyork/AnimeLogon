@@ -117,3 +117,57 @@ TEST(PressWheelAndOtherPointers) {
     r.Cancel();
     CHECK(!r.Showing() && r.Up(Device::Mouse, {100, 100}, list) == kNothing);
 }
+
+namespace {
+
+// A slider along x from 100 to 300 at y 50, setting the volume.
+Hit Slider(size_t instance = 1) {
+    Hit h;
+    h.instance = instance;
+    h.button.key = L"e5";
+    h.button.binds = L"system.volume";
+    h.button.step = 0.05f;
+    h.fromX = 100.0f, h.fromY = 50.0f, h.toX = 300.0f, h.toY = 50.0f;
+    return h;
+}
+
+}  // namespace
+
+TEST(PressSliderSetsWhereThePointerIsAlongIt) {
+    const Hit s = Slider();
+    Router r;
+    // Pressed a quarter of the way along: that much, at once.
+    CHECK(r.Down(Device::Mouse, {150, 52}, s, kDisplay, 0.0) == Does(L"system.volume.set:25"));
+    CHECK(r.Pressed(1) == L"e5");
+    // Dragged: each new whole percent, once; past its ends, its ends; off it, still held.
+    CHECK(r.Move(Device::Mouse, {150, 70}, s) == kNothing);
+    CHECK(r.Move(Device::Mouse, {201, 50}, s) == Does(L"system.volume.set:51"));
+    CHECK(r.Move(Device::Mouse, {900, 400}, std::nullopt) == Does(L"system.volume.set:100"));
+    CHECK(r.Pressed(1) == L"e5");
+    CHECK(r.Move(Device::Mouse, {0, 50}, std::nullopt) == Does(L"system.volume.set:0"));
+    // Let go anywhere: nothing more, and nothing like a press.
+    CHECK(r.Up(Device::Mouse, {0, 50}, std::nullopt) == kNothing);
+    CHECK(r.Down(Device::Mouse, {300, 50}, s, kDisplay, 1.0) == Does(L"system.volume.set:100"));
+    CHECK(r.Up(Device::Mouse, {300, 50}, s) == kNothing);
+    CHECK(r.Tick(5.0) == kNothing);
+
+    // The wheel steps it by its step, in percent.
+    CHECK(r.Wheel(s, 120) == Does(L"system.volume.step:+5") && r.Wheel(s, -120) == Does(L"system.volume.step:-5"));
+
+    // Turned to stand upright (empty at the bottom): along it is up.
+    Hit up = s;
+    up.fromX = up.toX = 50.0f, up.fromY = 300.0f, up.toY = 100.0f;
+    CHECK(r.Down(Device::Pen, {48, 250}, up, kDisplay, 2.0) == Does(L"system.volume.set:25"));
+    CHECK(r.Move(Device::Pen, {60, 150}, std::nullopt) == Does(L"system.volume.set:75"));
+    CHECK(r.Up(Device::Pen, {60, 150}, std::nullopt) == kNothing);
+}
+
+TEST(PressSliderNearTheBottomEdgeStillLetsASwipeWake) {
+    Hit s = Slider();
+    s.fromY = s.toY = 780.0f;
+    Router r;
+    CHECK(r.Down(Device::Touch, {200, 780}, s, kDisplay, 0.0) == Does(L"system.volume.set:50"));
+    CHECK(r.Move(Device::Touch, {200, 700}, s) == kNothing);
+    CHECK(r.Move(Device::Touch, {200, 600}, std::nullopt) == kWake);
+    CHECK(!r.Holding());
+}

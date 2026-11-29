@@ -60,6 +60,8 @@ struct Reads {
     bool media = false;
     bool session = false;
     bool audio = false;  // it has a spectrum
+    // system.*, a slider that sets one, or a button that acts on the machine (alc::SystemAction).
+    bool system = false;
 };
 
 // The most one evaluation draws. What lies beyond is left out: these are limits against a

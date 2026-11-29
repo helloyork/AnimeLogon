@@ -177,6 +177,9 @@ Snapshot Sample(uint64_t now) {
     s.media.position = 83.0;
     s.media.duration = 214.0;
     s.media.at = now;
+    s.system.volume = 0.6f;
+    s.system.device = i18n::Tr("sample.device");
+    s.system.brightness = 0.8f;
     return s;
 }
 

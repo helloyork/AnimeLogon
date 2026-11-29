@@ -1,11 +1,13 @@
 // The data the components show besides the clock, as the logon screen may see it: the
-// battery, read here, and what is playing, from live.ini (animelogon/live.h) -- the service's
-// copy of what the signed-in person's own session reported.
+// battery, read here, what is playing, from live.ini (animelogon/live.h) -- the service's
+// copy of what the signed-in person's own session reported -- and the volume and brightness,
+// from SystemControl when a component reads or sets them.
 #pragma once
 
 #include <windows.h>
 
 #include "animelogon/data.h"
+#include "systemcontrol.h"
 
 class DataFeed {
 public:
@@ -15,12 +17,15 @@ public:
     // Reads what is due -- the battery each second, live.ini when it changed -- and returns true
     // when the snapshot differs from the last one returned.
     bool Poll(animelogon::data::Snapshot *out);
+    // Where the volume and brightness come from; null (the default) leaves them unknown.
+    void SetSystem(SystemControl *system) { system_ = system; }
 
 private:
     animelogon::data::Media ReadMedia();
 
     DWORD session_;
     bool media_;
+    SystemControl *system_ = nullptr;
     ULONGLONG batteryAt_ = 0, liveAt_ = 0;
     FILETIME liveWritten_{};
     bool liveSeen_ = false;

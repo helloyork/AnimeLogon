@@ -84,7 +84,7 @@ std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y,
         const std::vector<animelogon::SkinView::Region> regions = views_[*it]->Regions(slot);
         for (auto r = regions.rbegin(); r != regions.rend(); ++r)
             if (x >= r->rect.left && x < r->rect.right && y >= r->rect.top && y < r->rect.bottom)
-                return press::Hit{*it, r->button};
+                return press::Hit{*it, r->button, r->from.x, r->from.y, r->to.x, r->to.y};
     }
     return std::nullopt;
 }

@@ -17,7 +17,9 @@ constexpr ULONGLONG kBatteryMs = 1000, kLiveMs = 500;
 bool Same(const data::Snapshot &a, const data::Snapshot &b) {
     const data::Battery &x = a.battery, &y = b.battery;
     const data::Media &m = a.media, &n = b.media;
-    return x.state == y.state && x.percent == y.percent && x.secondsLeft == y.secondsLeft && x.mains == y.mains &&
+    const data::System &s = a.system, &t = b.system;
+    return s.volume == t.volume && s.mute == t.mute && s.device == t.device && s.brightness == t.brightness &&
+           x.state == y.state && x.percent == y.percent && x.secondsLeft == y.secondsLeft && x.mains == y.mains &&
            m.state == n.state &&
            m.title == n.title && m.artist == n.artist && m.album == n.album && m.app == n.app &&
            m.position == n.position && m.duration == n.duration && m.rate == n.rate && m.at == n.at;
@@ -66,6 +68,7 @@ bool DataFeed::Poll(data::Snapshot *out) {
             next.media = exists ? ReadMedia() : data::Media{};
         }
     }
+    if (system_) system_->Read(&next.system);
     const bool differs = first_ || !Same(next, now_);
     first_ = false;
     now_ = next;
