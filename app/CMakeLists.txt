@@ -47,6 +47,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/frame.cpp
         src/greeting.cpp
         src/host.cpp
+        src/host_preview.cpp
         src/host_steam.cpp
         src/library.cpp
         src/livespectrum.cpp
@@ -57,6 +58,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/steam_client.cpp
         src/steam_library.cpp
         src/steam_workshop.cpp
+        src/themepreview.cpp
         src/tray.cpp
         src/traymenu.cpp
         src/workshop.cpp
@@ -78,6 +80,9 @@ animelogon_add_executable(app WIN32 LOCALES
          dwmapi delayimp windowsapp shcore dxgi)
 # steam/src for the app id the Steam helper is started with (appid.h), the only file of it used here.
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)
+# A theme's preview loops a video and its sound, and reads decoded frames, as the logon screen does:
+# with the overlay's own header-only pieces of it (looping.h, soundloop.h, nv12.h).
+set_source_files_properties(src/themepreview.cpp PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 add_dependencies(app app_web)
 # The agent reads Windows' media controls through C++/WinRT, which needs C++20's <coroutine>:
 # under C++17 it falls back to <experimental/coroutine>, which newer MSVC refuses to compile.

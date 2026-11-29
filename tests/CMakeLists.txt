@@ -153,6 +153,9 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livespectrum.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)
+# A theme's preview: the cover the Steam Workshop takes, and the clip with the wallpaper's video and
+# sound, drawn by the same renderer and encoded on the processor.
+target_sources(animelogon_tests PRIVATE themepreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/themepreview.cpp)
 
 # Finding an app's files and Workshop downloads in Steam's libraries (workshop.cpp uses it too).
 target_sources(animelogon_tests PRIVATE steam_library_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/steam_library.cpp)
@@ -196,3 +199,10 @@ target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/in
                                         ${PROJECT_SOURCE_DIR}/app/src/arguments.cpp)
 # Which scene still the overlay draws with a theme's values next.
 target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenestills.cpp)
+# A theme's focal point: the rule every picture of a wallpaper is placed by, the logon screen's
+# mapping, the settings app's pictures and the theme page's edit.
+target_sources(animelogon_tests PRIVATE focus_tests.cpp)
+target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
+# The colours a new theme's components start with, chosen from its wallpaper, and those that follow
+# when a theme's wallpaper is changed.
+target_sources(animelogon_tests PRIVATE autocolor_tests.cpp)

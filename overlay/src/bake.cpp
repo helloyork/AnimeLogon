@@ -256,11 +256,11 @@ bool HandOver(const std::wstring &key, const std::wstring &theme, const std::vec
 }  // namespace
 
 bool FirstFrameOn(const std::wstring &video, const RECT &canvas, const RECT &rect, animelogon::Scaling fit,
-                  std::vector<uint8_t> *bgr) {
+                  std::vector<uint8_t> *bgr, animelogon::Focus focus) {
     const int w = rect.right - rect.left, h = rect.bottom - rect.top;
     Frame f;
     if (w <= 0 || h <= 0 || !FirstFrame(video, &f)) return false;
-    *bgr = Compose(f, layout::Map(f.displayW, f.displayH, canvas, rect, fit), w, h, w, h);
+    *bgr = Compose(f, layout::Map(f.displayW, f.displayH, canvas, rect, fit, focus), w, h, w, h);
     return true;
 }
 
@@ -282,9 +282,13 @@ bool Refresh(const std::wstring &preview) {
     const bool video = wallpaper.source == plan::Source::Video;
     const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene ||
                        wallpaper.source == plan::Source::Plugin;
-    // Where the wallpaper sits on the primary display, as it is drawn there.
+    // Where the wallpaper sits on the primary display, as it is drawn there. A fill around a focal
+    // point other than the middle says so; one around the middle keeps the key it always had.
+    const bool focused = wallpaper.fit == animelogon::Scaling::Fill && wallpaper.focus != animelogon::Focus{};
+    const std::wstring fitted = std::wstring(animelogon::ToString(wallpaper.fit)) +
+                                (focused ? L" focus " + animelogon::FocusText(wallpaper.focus) : std::wstring());
     const std::wstring placed =
-        animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", animelogon::ToString(wallpaper.fit),
+        animelogon::Format(L"%s|%ld,%ld,%ld,%ld|%dx%d", fitted.c_str(),
                            primary.canvas.left - primary.rect.left, primary.canvas.top - primary.rect.top,
                            primary.canvas.right - primary.rect.left, primary.canvas.bottom - primary.rect.top, windowW,
                            windowH);
@@ -336,7 +340,7 @@ bool Refresh(const std::wstring &preview) {
             ALOG(L"bake: the first frame of %s could not be decoded", wallpaper.id.c_str());
             return false;
         }
-        const layout::Mapping m = layout::Map(f.displayW, f.displayH, primary.canvas, primary.rect, wallpaper.fit);
+        const layout::Mapping m = layout::Map(f.displayW, f.displayH, primary.canvas, primary.rect, wallpaper.fit, wallpaper.focus);
         std::vector<uint8_t> bgr = Compose(f, m, windowW, windowH, width, height);
         Look(&bgr, width, height, wallpaper);
         if (!EncodePng(bgr, width, height, &png)) {
@@ -351,7 +355,7 @@ bool Refresh(const std::wstring &preview) {
             ALOG(L"bake: image %s could not be read: %s", wallpaper.id.c_str(), why.c_str());
             return false;
         }
-        const layout::Mapping m = layout::Map(pixels.width, pixels.height, primary.canvas, primary.rect, wallpaper.fit);
+        const layout::Mapping m = layout::Map(pixels.width, pixels.height, primary.canvas, primary.rect, wallpaper.fit, wallpaper.focus);
         std::vector<uint8_t> bgr = picture::Compose(pixels, m, windowW, windowH, width, height);
         Look(&bgr, width, height, wallpaper);
         if (!EncodePng(bgr, width, height, &png)) {

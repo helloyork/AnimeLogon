@@ -9,7 +9,7 @@ music and font files, for sharing. AnimeLogon exports and imports them; you can 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <theme format="2" name="Evening" author="Your name">
-  <wallpaper ref="wallpaper.mp4" fit="fill" brightness="0.8" blur="0" crossfade="0"/>
+  <wallpaper ref="wallpaper.mp4" fit="fill" focus="0.3,0.4" brightness="0.8" blur="0" crossfade="0"/>
   <wake style="slide" duration="0.6"/>
   <music ref="music.m4a" volume="0.7" crossfade="2"/>
   <component id="clock" ref="clock">
@@ -21,14 +21,19 @@ music and font files, for sharing. AnimeLogon exports and imports them; you can 
 </theme>
 ```
 
-- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, a wallpaper
+- `<theme format name author?>`: `format` is `2` for a theme with `<music>`, a wallpaper `focus`, a wallpaper
   `crossfade` other than the default or more than 8 components, otherwise `1`; AnimeLogon versions from before them read only format 1 and say that a
   format 2 theme needs a newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
-- `<wallpaper ref fit brightness? blur? crossfade?>`, exactly once.
+- `<wallpaper ref fit focus? brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
     `default` for AnimeLogon's built-in wallpaper; `none` for black.
   - `fit`: `fill` (cover the display, cropping), `fit` (whole wallpaper, with bars) or `stretch`.
+  - `focus`, format 2 only: the focal point, `x,y`, each from 0 to 1 measured from the wallpaper's
+    top-left corner, with no spaces; default `0.5,0.5`, the middle. Where `fill` crops the wallpaper
+    to a display of another shape, the crop keeps this point in view and brings it as near the
+    middle of the display as the wallpaper allows; spanning, the middle of all the displays
+    together. `fit` and `stretch` ignore it.
   - `brightness`: 0.1 to 1, default 1. `blur`: 0 to 5 percent of the display's height, default 0.
   - `crossfade`, format 2 only: 0 to 5 seconds, default 1. How a video wallpaper gets back to its
     start: over this long its end fades out while its start fades in, its audio crossfading with

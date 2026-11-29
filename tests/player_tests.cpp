@@ -1206,6 +1206,41 @@ TEST(ConversionRunsApartAtBelowNormalPriority) {
     animelogon::secure::RemoveTree(scratch);
 }
 
+// A graphics card's driver can end the child inside its encoder (an AMD driver divides by zero when
+// the session has no display), where the child cannot fall back to the processor itself: a second
+// child converts on the processor, and the import still succeeds.
+TEST(ConversionThatCrashesIsDoneAgainOnTheProcessor) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    if (!media.mf) return Skipped("no Media Foundation");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\source.mp4";
+    if (!MakeClip(clip, 640, 360, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    wchar_t self[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const std::wstring out = scratch + L"\\out";
+    transcode::Source source;
+    source.path = clip;
+    std::atomic<bool> cancel{false};
+    std::vector<double> seen;
+    SetEnvironmentVariableW(L"ANIMELOGON_TEST_CHILD_CRASHES", L"1");
+    const transcode::Result r =
+        transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) { seen.push_back(f); }, self);
+    SetEnvironmentVariableW(L"ANIMELOGON_TEST_CHILD_CRASHES", nullptr);
+    CHECK(r.ok);
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    // Encoded on the processor: the second child never copies, nor uses the graphics card.
+    CHECK(!r.copied && !r.hardware);
+    CHECK(r.info.width == 640 && r.info.height == 360 && r.info.name == L"Quadrants");
+    CHECK(!seen.empty() && seen.front() == 0.0 && seen.back() == 1.0);
+    CHECK(GetFileAttributesW((out + L"\\video.mp4").c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW((out + L"\\video.mp4.encoded.mp4").c_str()) == INVALID_FILE_ATTRIBUTES);
+    animelogon::secure::RemoveTree(scratch);
+}
+
 // A cancel during the conversion ends it on either path with nothing left in the output directory
 // but what was there.
 TEST(TranscoderStopsWhenCancelled) {

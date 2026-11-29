@@ -89,7 +89,7 @@ bool Compose(const Still &still, std::vector<uint8_t> *bgr, std::wstring *why) {
         // A scene's or a plugin's still.bmp is read as an image wallpaper's image.bmp is.
         picture::Image image;
         if (!picture::ReadImage(still.wallpaper.path, &image, why)) return false;
-        const layout::Mapping m = layout::Map(image.width, image.height, still.canvas, still.rect, still.wallpaper.fit);
+        const layout::Mapping m = layout::Map(image.width, image.height, still.canvas, still.rect, still.wallpaper.fit, still.wallpaper.focus);
         *bgr = picture::Compose(image, m, w, h, w, h);
         return true;
     }

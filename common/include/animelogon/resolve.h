@@ -43,6 +43,7 @@ struct ResolvedTheme {
     std::wstring themeId;  // the theme shown: the one named, or "default" in its place
     std::optional<WallpaperInfo> wallpaper;  // with its file paths; none: nothing behind the components
     Scaling fit = Scaling::Fill;
+    Focus focus;  // what fill keeps in view (placement.h)
     WakeStyle wake = WakeStyle::Fade;
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;  // how bright the wallpaper is drawn

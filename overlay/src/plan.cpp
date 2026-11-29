@@ -14,6 +14,7 @@ using animelogon::ResolvedTheme;
 Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &store) {
     Wallpaper w;
     w.fit = theme.fit;
+    w.focus = theme.focus;
     w.brightness = theme.brightness;
     w.blur = theme.blur;
     if (!theme.wallpaper) return w;
@@ -164,6 +165,8 @@ std::wstring Describe(const Display &d) {
     std::wstring brightness = d.wallpaper.brightness < animelogon::kBrightness
                                   ? animelogon::Format(L" at %g brightness", d.wallpaper.brightness)
                                   : std::wstring();
+    if (d.wallpaper.fit == animelogon::Scaling::Fill && d.wallpaper.focus != animelogon::Focus{})
+        brightness = L" around " + animelogon::FocusText(d.wallpaper.focus) + brightness;
     if (d.wallpaper.blur > 0.0f) brightness += animelogon::Format(L", blurred by %g%%", d.wallpaper.blur);
     if (d.wallpaper.crossfade > 0.0f)
         brightness += animelogon::Format(L", looping with a %g s crossfade", d.wallpaper.crossfade);
@@ -183,6 +186,7 @@ std::vector<size_t> ShowBuiltInInstead(std::vector<Wallpaper> *shown, const std:
         builtIn.source = Source::Gradient;
         builtIn.id = animelogon::kDefaultWallpaper;
         builtIn.fit = w.fit;
+        builtIn.focus = w.focus;
         builtIn.brightness = w.brightness;
         builtIn.blur = w.blur;
         builtIn.blurHeight = w.blurHeight;

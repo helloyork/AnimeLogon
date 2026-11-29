@@ -113,6 +113,12 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         s->themeOverrides[themeId].fit = fit;
         return true;
     }
+    if (what == L"focus") {
+        Focus focus;
+        if (!ParseFocus(value, &focus)) return false;
+        s->themeOverrides[themeId].focus = focus;
+        return true;
+    }
     if (what == L"wake") {
         WakeStyle wake = WakeStyle::Fade;
         if (!Parse(value, &wake)) return false;
@@ -283,6 +289,24 @@ static bool ParseBoundedFloat(std::wstring_view text, float low, float high, flo
     if (!(f >= low && f <= high)) return false;
     *out = f;
     return true;
+}
+
+bool ParseFocus(std::wstring_view text, Focus *out) {
+    // Two plain decimals: no spaces, signs or exponents.
+    for (wchar_t c : text)
+        if (!((c >= L'0' && c <= L'9') || c == L'.' || c == L',')) return false;
+    const size_t comma = text.find(L',');
+    if (comma == std::wstring_view::npos) return false;
+    Focus f;
+    if (!ParseBoundedFloat(text.substr(0, comma), 0.0f, 1.0f, &f.x) || !ParseBoundedFloat(text.substr(comma + 1), 0.0f, 1.0f, &f.y))
+        return false;
+    *out = f;
+    return true;
+}
+
+std::wstring FocusText(Focus focus) {
+    auto thousandths = [](float v) { return std::round(std::clamp(v, 0.0f, 1.0f) * 1000.0f) / 1000.0f; };
+    return Format(L"%g,%g", thousandths(focus.x), thousandths(focus.y));
 }
 
 bool ParseWakeSeconds(std::wstring_view text, float *out) {
@@ -611,6 +635,7 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         const std::wstring prefix = kThemePrefix + themeId + L".";
         if (o.wallpaper) *out += prefix + L"wallpaper = " + *o.wallpaper + L"\r\n";
         if (o.fit) *out += prefix + L"fit = " + ToString(*o.fit) + L"\r\n";
+        if (o.focus) *out += prefix + L"focus = " + FocusText(*o.focus) + L"\r\n";
         if (o.wake) *out += prefix + L"wake = " + ToString(*o.wake) + L"\r\n";
         if (o.wakeSeconds) *out += prefix + L"wake-duration = " + Format(L"%g", *o.wakeSeconds) + L"\r\n";
         if (o.brightness) *out += prefix + L"brightness = " + Format(L"%g", *o.brightness) + L"\r\n";

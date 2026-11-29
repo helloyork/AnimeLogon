@@ -9,9 +9,11 @@
 //   copied        the picture was copied as it is
 //   ok            done; outputDir holds what Run writes
 //   e <message>   failed, with what the person is to read
-// A child that ends without "ok" or "e" (it crashed, or was ended) has failed. The child is in a
-// job object that ends it when the parent's handle to the job closes, so it never outlives the
-// settings app.
+// A child that ends without "ok" or "e" has crashed, or was ended. A graphics card's driver can take
+// the whole process down inside its encoder, where the conversion can no longer fall back to the
+// processor itself, so the parent then starts a second child that converts on the processor only.
+// The child is in a job object that ends it when the parent's handle to the job closes, so it never
+// outlives the settings app.
 #include "transcode.h"
 
 #include <windows.h>
@@ -98,12 +100,12 @@ Result Failed(const std::wstring &why) {
     return r;
 }
 
-}  // namespace
-
-Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
-                const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
-                const std::wstring &program) {
-    const std::wstring exe = program.empty() ? ThisProgram() : program;
+// One child, converting the way `path` says. `ended` is set when it ended without a result and
+// was not cancelled: it crashed, or something other than this process ended it.
+Result Attempt(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
+               const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
+               const std::wstring &exe, Path path, bool *ended) {
+    *ended = false;
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     HANDLE readEnd = nullptr, writeEnd = nullptr;
     if (exe.empty() || !CreatePipe(&readEnd, &writeEnd, &inherit, 0)) {
@@ -139,7 +141,8 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
          {std::wstring(i18n::Tag(i18n::Current())), log::Path(), outputDir, displayName,
           !source.name.empty() ? source.name : source.path.substr(source.path.find_last_of(L"\\/") + 1), source.path,
           file.h ? HandleText(file.h) : std::wstring(L"0"), std::to_wstring(inPlace ? source.offset : 0),
-          std::to_wstring(inPlace ? source.size : 0), HandleText(stop.h)})
+          std::to_wstring(inPlace ? source.size : 0), HandleText(stop.h),
+          std::wstring(path == Path::Cpu ? L"cpu" : L"auto")})
         command += L" " + Quote(a.empty() ? L"-" : a);
 
     STARTUPINFOEXW si{};
@@ -226,6 +229,7 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
     if (cancel.load()) return Failed(i18n::Tr("error.cancelled"));
     if (!answered) {
         ALOG(L"transcode: the child ended (exit code 0x%08lX) without a result", code);
+        *ended = true;
         return Failed(L"");
     }
     if (!r.ok) return Failed(r.error);
@@ -238,8 +242,28 @@ Result RunApart(const Source &source, const std::wstring &outputDir, const std::
     return r;
 }
 
+}  // namespace
+
+Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
+                const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
+                const std::wstring &program) {
+    const std::wstring exe = program.empty() ? ThisProgram() : program;
+    bool ended = false;
+    Result r = Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Auto, &ended);
+    if (!ended) return r;
+    // Whatever the first child left half written goes; outputDir holds only what Run writes.
+    for (const wchar_t *name : {L"video.mp4", L"video.mp4.encoded.mp4", L"audio.wav", L"wallpaper.ini"})
+        DeleteFileW((outputDir + L"\\" + name).c_str());
+    ALOG(L"transcode: converting again on the processor, in a new child");
+    if (progress) progress(0.0);
+    return Attempt(source, outputDir, displayName, cancel, progress, exe, Path::Cpu, &ended);
+}
+
 int RunChild(const std::vector<std::wstring> &args) {
-    if (args.size() != 10) return 2;
+    if (args.size() != 11 || (args[10] != L"auto" && args[10] != L"cpu")) return 2;
+    // A crash in a codec or driver ends this child quietly, without Windows' "stopped working"
+    // window; the settings app converts again or tells the person itself.
+    SetErrorMode(SetErrorMode(0) | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     auto value = [&](size_t i) { return args[i] == L"-" ? std::wstring() : args[i]; };
     i18n::Lang lang;
     if (i18n::FromTag(args[0], &lang)) i18n::Use(lang);
@@ -268,12 +292,14 @@ int RunChild(const std::vector<std::wstring> &args) {
             }
     });
     int last = -1;
+    Options options;
+    if (args[10] == L"cpu") options.path = Path::Cpu;
     const Result r = Run(source, value(2), value(3), cancel, [&](double f) {
         const int permille = (int)(std::clamp(f, 0.0, 1.0) * 1000);
         if (permille == last) return;
         last = permille;
         Say(out, "p " + std::to_string(permille));
-    }, Options{});
+    }, options);
     done = true;
     watcher.join();
     if (r.hardware) Say(out, "hw");
