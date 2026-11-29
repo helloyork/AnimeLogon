@@ -138,6 +138,13 @@ private:
     // Removes a font file from the library, then shows the default font wherever a theme showed it.
     void RemoveFont(const std::wstring &id);
     void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
+    // The pictures the colours of components over wallpaper `ref` are chosen by
+    // (staging::WallpaperFrames): its own picture, a video's few frames, the built-in wallpaper drawn.
+    // None for no wallpaper, which is black. The last few are kept.
+    const std::vector<animelogon::Picture> &FramesOf(const std::wstring &ref);
+    // The open theme's components' colours, chosen for the wallpaper it has and for `ref`
+    // (Library::SetWallpaper).
+    Rechosen Rechoose(const std::wstring &ref);
     void CopyTheme(const std::wstring &id, const std::wstring &name);
     void RenameTheme(const std::wstring &id, const std::wstring &name);
     void RemoveTheme(const std::wstring &id);
@@ -236,6 +243,8 @@ private:
 
     Library library_;
     Pictures pictures_;
+    // FramesOf's pictures, by wallpaper, the latest last.
+    std::vector<std::pair<std::wstring, std::vector<animelogon::Picture>>> frames_;
     // The spectra the page draws moving over the pictures, and which panels the open theme's picture
     // left out for it ("<instance>.p<n>").
     LiveSpectrum spectra_{library_};

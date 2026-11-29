@@ -7,6 +7,12 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <vector>
+
+// animelogon/skinpreview.h: not included here, as what it brings in defines `small`.
+namespace animelogon {
+struct Picture;
+}
 
 namespace staging {
 
@@ -38,10 +44,18 @@ void ConvertVideosApart();
 // Whether `path` is taken for a picture rather than a video, by its extension.
 bool LooksLikePicture(const std::wstring &path);
 
+// The pictures a wallpaper's colours are chosen by (render autocolor.h): an image wallpaper's
+// pixels, or a few frames of a video -- its first, and a third and two thirds of the way through, so
+// that one that fades in from black is not judged by its first frame alone. At most 960 pixels wide,
+// which is plenty to measure by. Empty when the file cannot be read. Needs COM.
+std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVideo, bool video);
+
 // A video or a picture as a new theme, staged for --commit-package: the wallpaper normalised
 // into dir\wallpaper\ (a video transcoded, a picture decoded to image.bmp), and a theme.xml
 // that places it and the clock, named `name` (cut to a theme name's length) or, without one,
-// after the file. Videos need COM on the calling thread.
+// after the file. The clock starts with colours, a shadow and a shade chosen for what of the
+// wallpaper lies under it on the primary display (autocolor.h). Videos need COM on the calling
+// thread.
 Result Media(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
              const Progress &progress, const std::wstring &name = L"");
 

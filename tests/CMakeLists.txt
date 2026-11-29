@@ -196,3 +196,6 @@ target_sources(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src/scenes
 # mapping, the settings app's pictures and the theme page's edit.
 target_sources(animelogon_tests PRIVATE focus_tests.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
+# The colours a new theme's components start with, chosen from its wallpaper, and those that follow
+# when a theme's wallpaper is changed.
+target_sources(animelogon_tests PRIVATE autocolor_tests.cpp)

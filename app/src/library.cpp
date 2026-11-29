@@ -7,6 +7,7 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/autocolor.h"
 #include "animelogon/clock.h"
 #include "animelogon/i18n.h"
 #include "animelogon/paths.h"
@@ -784,11 +785,47 @@ int Library::CopyComponents(const std::vector<std::wstring> &targets) {
     return (int)changed.size();
 }
 
-bool Library::SetWallpaper(const std::wstring &ref) {
+bool Library::SetWallpaper(const std::wstring &ref, const Rechosen *rechosen) {
     if (open_.empty() || !IsWallpaperRef(ref) || (IsWallpaperId(ref) && !Wallpaper(ref))) return false;
     Step(0);
     const theme::Theme own = Own(open_);
-    if (ref != Edited(open_).wallpaper) {
+    // The values chosen for the old wallpaper that the person has not changed follow the new one: a
+    // value the person never set, or set to just what was chosen (as an earlier change of wallpaper
+    // sets it). One the new wallpaper wants nothing for goes back to what the component shows with
+    // nothing chosen. A value the theme's author gave -- one its theme.xml has other than would be
+    // chosen for its own wallpaper -- stays as it is.
+    const theme::Theme before = Edited(open_);
+    if (rechosen)
+        for (const auto &[instance, picks] : rechosen->instances) {
+            const theme::Instance *base = own.Find(instance);
+            const theme::Instance *shown = before.Find(instance);
+            skin::Skin skin;
+            if (!shown || !LoadSkin(shown->ref, &skin)) continue;
+            // Another component in its place: the theme's values were for the one it replaced.
+            const skin::Values none;
+            const skin::Values &theirs = base && base->ref == shown->ref ? base->sets : none;
+            std::set<std::wstring> keys;
+            for (const auto &[key, value] : picks.was) keys.insert(key);
+            for (const auto &[key, value] : picks.now) keys.insert(key);
+            auto chosen = [](const skin::Values &v, const std::wstring &key) {
+                const auto it = v.find(key);
+                return it == v.end() ? std::wstring() : it->second;
+            };
+            for (const std::wstring &key : keys) {
+                const std::wstring themeGives = ValueFor(skin, theirs, key);
+                const std::wstring nothing = ValueFor(skin, autocolor::Untouched(skin, theirs), key);
+                const auto written = theirs.find(key);
+                const std::wstring ownPick = chosen(picks.own, key), was = chosen(picks.was, key), now = chosen(picks.now, key);
+                if (written != theirs.end() && (ownPick.empty() || !SameValue(written->second, ownPick))) continue;
+                skin::Values &mine = Overrides().instances[instance].values;
+                const auto given = mine.find(key);
+                if (given != mine.end() && !SameValue(given->second, !was.empty() ? was : nothing)) continue;
+                const std::wstring wanted = !now.empty() ? now : nothing;
+                if (wanted.empty() || SameValue(wanted, themeGives)) mine.erase(key);
+                else mine[key] = wanted;
+            }
+        }
+    if (ref != before.wallpaper) {
         Overrides().wallpaperValues.clear();
         // The theme's focal point is a point of its own wallpaper; another one starts in the middle.
         if (ref == own.wallpaper || own.focus == Focus{}) Overrides().focus.reset();

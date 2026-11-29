@@ -4,6 +4,7 @@
 //              [--hours auto|12|24] [--ampm on|off] [--date-style weekday|long|none] [--language ll-CC]
 //              [--component battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration"] [--audio <sound.wav>|silence [--at seconds]]
+//              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the default clock. A component.alc (format 2) is drawn as
 // on a lock screen, or with --startup as on the start-up screen nobody is signed in to. --locale
@@ -13,7 +14,12 @@
 // charging and plugged, a battery on mains power, charging or full. --media says what is playing
 // instead of the sample: its title, artist, and how far in and how long it is, in seconds (the last
 // three may be left out). Spectra show a made-up sound unless --audio gives a WAV file (PCM or
-// float, any rate) and where in it, or silence.
+// float, any rate) and where in it, or silence. --pick chooses the component's colours, shadow and
+// shade from the background as a new theme made from it as a wallpaper does (autocolor.h), the
+// background filling the display, and says what it measured and chose: by AnimeLogon's own rules
+// (white), or one of the others it was weighed against -- dark words over a light picture, or neutral
+// shadows instead of tinted ones -- with --light and --busy moving the thresholds. Values given on the
+// command line win over the chosen ones.
 #include <windows.h>
 
 #include <fcntl.h>
@@ -31,6 +37,7 @@
 #include <vector>
 
 #include "animelogon/alcrender.h"
+#include "animelogon/autocolor.h"
 #include "animelogon/clock.h"
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
@@ -119,6 +126,8 @@ int wmain(int argc, wchar_t **argv) {
     bool withMedia = false;
     std::wstring sound;
     double soundAt = 30.0;
+    bool pick = false;
+    autocolor::Rules rules;
     for (int i = 3; i < argc; ++i) {
         const std::wstring arg = argv[i];
         const bool more = i + 1 < argc;
@@ -185,6 +194,15 @@ int wmain(int argc, wchar_t **argv) {
             sound = argv[++i];
         } else if (arg == L"--at" && more) {
             soundAt = std::wcstod(argv[++i], nullptr);
+        } else if (arg == L"--pick") {
+            pick = true;
+            const std::wstring kind = more && argv[i + 1][0] != L'-' && !wcschr(argv[i + 1], L'=') ? argv[++i] : L"white";
+            rules.darkWords = kind == L"dark-words";
+            rules.tinted = kind != L"neutral";
+        } else if (arg == L"--light" && more) {
+            rules.light = (float)std::wcstod(argv[++i], nullptr);
+        } else if (arg == L"--busy" && more) {
+            rules.busy = (float)std::wcstod(argv[++i], nullptr);
         } else if (arg.find(L'=') != std::wstring::npos) {
             const size_t eq = arg.find(L'=');
             values[arg.substr(0, eq)] = arg.substr(eq + 1);
@@ -236,6 +254,21 @@ int wmain(int argc, wchar_t **argv) {
         return 1;
     }
     SkinPreview preview;
+    if (pick && !s.format2) {
+        autocolor::Shape shape;
+        shape.canvasW = (int)background.width, shape.canvasH = (int)background.height;
+        shape.display = {0, 0, (LONG)background.width, (LONG)background.height};
+        std::vector<autocolor::Region> under;
+        const skin::Values chosen = autocolor::ForComponent(preview, s, values, {background}, shape, Scaling::Fill, {}, rules, &under);
+        for (size_t p = 0; p < under.size(); ++p)
+            if (under[p].measured)
+                std::wprintf(L"p%zu: level %.3f detail %.2f Lab %.1f %.1f %.1f\n", p + 1, under[p].level, under[p].detail, under[p].L,
+                             under[p].a, under[p].b);
+        for (const auto &[key, value] : chosen) {
+            std::wprintf(L"chosen %s=%s\n", key.c_str(), value.c_str());
+            values.emplace(key, value);
+        }
+    }
     const bool drawn =
         s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values, SourceImages(folder)), locked, style,
                                    StandardFormat(locale), now, &out, nullptr, false, withData ? &snapshot : nullptr,
