@@ -65,6 +65,28 @@ Affine Inverse(const Affine &m) {
 using Size = sg::Size;
 
 bool Fail(std::wstring *why, const std::wstring &s) { if (why) *why = s; return false; }
+// One frame's timing queries: the graphics card's timestamps around its work, and an event for
+// when the work is finished. Any of them may be missing on a card that does not give it.
+struct Timing {
+    ComPtr<ID3D11Query> disjoint, begin, end, done;
+    bool issued = false;
+};
+// The graphics card's time for a frame it has finished, in milliseconds. S_FALSE while the card
+// is still at it (or never answers); S_OK with `*ms` when it is known; E_FAIL when the frame
+// finished but cannot be timed: no timestamps, or the card's clock changed while it drew, as
+// power management on laptops and integrated cards does.
+HRESULT GpuTime(ID3D11DeviceContext *context, const Timing &t, UINT flags, float *ms) {
+    if (!t.disjoint || !t.begin || !t.end) return E_FAIL;
+    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT clock{};
+    const HRESULT hr = context->GetData(t.disjoint.Get(), &clock, sizeof(clock), flags);
+    if (hr != S_OK) return hr == S_FALSE ? S_FALSE : E_FAIL;
+    UINT64 begin = 0, end = 0;
+    if (clock.Disjoint || !clock.Frequency || context->GetData(t.begin.Get(), &begin, sizeof(begin), flags) != S_OK ||
+        context->GetData(t.end.Get(), &end, sizeof(end), flags) != S_OK || end < begin)
+        return E_FAIL;
+    *ms = (float)((end - begin) * 1000.0 / clock.Frequency);
+    return S_OK;
+}
 std::array<float, 4> At(const std::map<std::wstring, std::array<float, 4>> &values, const wchar_t *key) {
     const auto it = values.find(key);
     return it == values.end() ? std::array<float, 4>{} : it->second;
@@ -138,7 +160,11 @@ struct Renderer::State {
     uint64_t textureBytes = 0;
     uint32_t reduced = 0;
     std::string lastKey;
-    ComPtr<ID3D11Query> disjoint, begin, end;
+    // Frames are timed in turn through a few sets of queries, so the main loop reads a frame's
+    // time back a few frames later instead of waiting for the card.
+    std::array<Timing, 4> timings;
+    size_t timing = 0;  // the set the next frame uses; the oldest one issued
+    float gpuMs = 0;    // the card's time for the newest frame read back
     const Inputs *in = nullptr;
 
     bool Make(Texture *t, int w, int h) {
@@ -740,18 +766,40 @@ bool Renderer::Open(ID3D11Device *device, const Files &files, int width, int hei
     rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
     if (FAILED(device->CreateRasterizerState(&rd, &s->raster))) return Fail(why, L"cannot create the scene rasterizer state");
     s->layers.resize(sg::kMaxNesting + 2);
-    D3D11_QUERY_DESC query{D3D11_QUERY_TIMESTAMP_DISJOINT, 0};
-    if (FAILED(device->CreateQuery(&query, &s->disjoint))) return Fail(why, L"GPU timing is unavailable");
-    query.Query = D3D11_QUERY_TIMESTAMP;
-    if (FAILED(device->CreateQuery(&query, &s->begin)) || FAILED(device->CreateQuery(&query, &s->end))) return Fail(why, L"GPU timing is unavailable");
+    // Timing is a measure, not a need: a card that cannot make these queries still draws.
+    for (Timing &t : s->timings) {
+        const D3D11_QUERY_DESC clock{D3D11_QUERY_TIMESTAMP_DISJOINT, 0}, stamp{D3D11_QUERY_TIMESTAMP, 0}, event{D3D11_QUERY_EVENT, 0};
+        ComPtr<ID3D11Query> disjoint, begin, end;
+        if (SUCCEEDED(device->CreateQuery(&clock, &disjoint)) && SUCCEEDED(device->CreateQuery(&stamp, &begin)) &&
+            SUCCEEDED(device->CreateQuery(&stamp, &end))) {
+            t.disjoint = disjoint; t.begin = begin; t.end = end;
+        }
+        device->CreateQuery(&event, &t.done);
+    }
     s_ = std::move(s);
     return true;
 }
 
-bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why) {
+bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *output, float scale, float *ms, std::wstring *why,
+                    bool wait) {
     if (!s_) return Fail(why, L"the scene is not open");
     auto &s = *s_;
     const auto start = std::chrono::steady_clock::now();
+    // Read back what earlier frames took, oldest first, without waiting: the card finishes frames
+    // in order, so the first one still at work ends the reading.
+    for (size_t i = 0; i < s.timings.size(); ++i) {
+        Timing &t = s.timings[(s.timing + i) % s.timings.size()];
+        if (!t.issued) continue;
+        float gpu = 0;
+        const HRESULT hr = GpuTime(s.context.Get(), t, D3D11_ASYNC_GETDATA_DONOTFLUSH, &gpu);
+        if (hr == S_FALSE) break;
+        t.issued = false;
+        if (hr == S_OK) s.gpuMs = gpu;
+    }
+    // A set still at work is issued again; its frame goes untimed.
+    Timing &timing = s.timings[s.timing];
+    s.timing = (s.timing + 1) % s.timings.size();
+    const bool stamps = timing.disjoint && timing.begin && timing.end;
     s.in = &in;
     if (video != s.videoTexture.Get()) {
         s.videoTexture = video;
@@ -777,8 +825,10 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     default: s.soft = scale >= 1 ? 2 : 4; break;
     }
     s.density = s.particlePercent / 100.0 * (s.quality == RenderQuality::Low ? .5 : 1);
-    s.context->Begin(s.disjoint.Get());
-    s.context->End(s.begin.Get());
+    if (stamps) {
+        s.context->Begin(timing.disjoint.Get());
+        s.context->End(timing.begin.Get());
+    }
     const sg::Frame frame = sg::Evaluate(s.d, in.values, in.data);
     std::string key;
     key.append((const char *)&cw, sizeof(cw)); key.append((const char *)&ch, sizeof(ch));
@@ -828,18 +878,32 @@ bool Renderer::Draw(const Inputs &in, ID3D11Texture2D *video, ID3D11Texture2D *o
     }
     ID3D11RenderTargetView *none = nullptr;
     s.context->OMSetRenderTargets(1, &none, nullptr);
-    s.context->End(s.end.Get());
-    s.context->End(s.disjoint.Get());
+    if (stamps) {
+        s.context->End(timing.end.Get());
+        s.context->End(timing.disjoint.Get());
+    }
+    if (timing.done) s.context->End(timing.done.Get());
+    timing.issued = stamps;
     s.context->Flush();
-    const float cpu = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
-    D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
-    UINT64 begin = 0, end = 0;
-    const ULONGLONG deadline = GetTickCount64() + 1500;
-    while (s.context->GetData(s.disjoint.Get(), &disjoint, sizeof(disjoint), 0) == S_FALSE && GetTickCount64() < deadline) Sleep(1);
-    if (s.context->GetData(s.disjoint.Get(), &disjoint, sizeof(disjoint), 0) != S_OK || disjoint.Disjoint || !disjoint.Frequency ||
-        s.context->GetData(s.begin.Get(), &begin, sizeof(begin), 0) != S_OK || s.context->GetData(s.end.Get(), &end, sizeof(end), 0) != S_OK)
-        return Fail(why, L"GPU frame timing failed");
-    *ms = std::max(cpu, (float)((end - begin) * 1000.0 / disjoint.Frequency));
+    auto since = [&] { return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count(); };
+    const float cpu = since();
+    float measured = cpu;
+    if (wait && timing.done) {
+        // Until the card has finished this frame, within a second and a half. The time until then
+        // bounds the frame's cost from above, for a card whose timestamps cannot tell it.
+        const ULONGLONG deadline = GetTickCount64() + 1500;
+        HRESULT hr;
+        while ((hr = s.context->GetData(timing.done.Get(), nullptr, 0, 0)) == S_FALSE && GetTickCount64() < deadline) Sleep(0);
+        if (hr == S_OK) {
+            measured = since();
+            float gpu = 0;
+            if (stamps && GpuTime(s.context.Get(), timing, 0, &gpu) == S_OK) { measured = gpu; s.gpuMs = gpu; }
+            timing.issued = false;
+        }
+    } else if (!wait) {
+        measured = s.gpuMs;
+    }
+    *ms = std::max(cpu, measured);
     return true;
 }
 }  // namespace animelogon::scene

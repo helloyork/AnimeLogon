@@ -148,7 +148,7 @@ int wmain(int argc, wchar_t **argv) {
     // consuming that frame, just as in the main loop, rather than returning the imported poster.
     hr = readVideo(first, 1500);
     if (hr != S_OK) { mutex->ReleaseSync(0); return fail(L"cannot read the first video input", hr); }
-    if (!renderer.Draw(first, videoCopy.Get(), output.Get(), scale, &cost, &why)) { mutex->ReleaseSync(1); return fail(why); }
+    if (!renderer.Draw(first, videoCopy.Get(), output.Get(), scale, &cost, &why, true)) { mutex->ReleaseSync(1); return fail(why); }
     status->sequence = first.sequence;
     context->Flush(); mutex->ReleaseSync(1); InterlockedIncrement(&status->frames);
     // Measure actual GPU completion and CPU work, independently of the parent and refresh timer.
@@ -159,7 +159,7 @@ int wmain(int argc, wchar_t **argv) {
     const bool measure = adapts && !command->calibrated;
     for (int i = 0; measure && i < 32 && !command->stop; ++i) {
         Inputs in; in.values = first.values; in.data.time = renderer.TrialSeconds()*i/32;
-        if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why)) return fail(why);
+        if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true)) return fail(why);
         samples.push_back(cost);
     }
     if (measure && samples.empty()) return 0;
@@ -170,7 +170,7 @@ int wmain(int argc, wchar_t **argv) {
         samples.clear();
         for (int i = 0; i < 16 && !command->stop; ++i) {
             Inputs in; in.values = first.values; in.data.time = renderer.TrialSeconds()*i/16;
-            if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why)) return fail(why);
+            if (!renderer.Draw(in, nullptr, trial.Get(), scale, &cost, &why, true)) return fail(why);
             samples.push_back(cost);
         }
         if (samples.empty()) return 0;

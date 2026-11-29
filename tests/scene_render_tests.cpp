@@ -642,3 +642,21 @@ TEST(SceneParticlesWearACutPictureAsTheWholeOne) {
     const Picture a = cut.Draw(10), b = whole.Draw(10);
     CHECK(Same(a, b, 2) && Near(a.At(100, 50), 0, 0, 255, 8));
 }
+
+// Frames are timed without failing and, in the main loop, without waiting for the graphics card:
+// a frame waited for is timed itself, and frames that are not carry the card's time for the
+// newest earlier frame it has finished.
+TEST(SceneFramesAreTimedWithoutWaitingForTheCard) {
+    Stage s;
+    CHECK(s.Open({{L"scene.xml", Bytes(Scene("<fill color=\"#204060\"/>"))}}, 640, 360));
+    scene::Inputs in;
+    float waited = -1, ms = -1;
+    CHECK(s.renderer.Draw(in, nullptr, s.output.Get(), 1, &waited, &s.why, true) && waited > 0);
+    bool timed = false;
+    for (int i = 0; i < 40; ++i) {
+        in.data.time = i / 30.0;
+        CHECK(s.renderer.Draw(in, nullptr, s.output.Get(), 1, &ms, &s.why) && ms >= 0);
+        if (ms > 0) timed = true;
+    }
+    CHECK(timed);
+}
