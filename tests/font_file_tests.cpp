@@ -116,4 +116,18 @@ TEST(TheRendererDrawsWithAFontFileTheLibraryKeeps) {
     CHECK(!installed.empty() && installed == file);
     CHECK(!plain.empty() && plain != installed);
     CHECK(missing == plain);
+
+    // A view that has drawn with the file does not keep it from being removed (store::RemoveFile, in
+    // the elevated helper, while the settings app still shows a preview).
+    {
+        Picture background, out;
+        background.width = 320;
+        background.height = 180;
+        background.bgra.assign((size_t)320 * 180 * 4, 0);
+        SkinPreview held;
+        CHECK(held.Render(background, skin::Resolve(skin::Default(), {{L"font", id}}), ClockStyle{}, us, now, &out));
+        CHECK(DeleteFileW(files::FontPath(id, L"ttf").c_str()));
+        CHECK(DeleteFileW(files::InfoPath(id).c_str()));
+        CHECK(!files::LoadFont(id, &loaded) && files::Fonts().empty());
+    }
 }

@@ -251,6 +251,9 @@ TEST(CommitCommandLineIsChecked) {
     CHECK(commit::Parse(Args({L"--commit-component", kIdA, dir}), &c) == commit::kOk);
     CHECK(commit::Parse(Args({L"--commit-theme", kIdA, dir}), &c) == commit::kOk);
     CHECK(commit::Parse(Args({L"--switch-on"}), &c) == commit::kOk && c.size() == 1);
+    CHECK(commit::Parse(Args({L"--remove-file", std::wstring(64, L'a')}), &c) == commit::kOk && c.size() == 1);
+    CHECK(commit::Parse(Args({L"--remove-file", std::wstring(64, L'A')}), &c) == commit::kBadArgs);
+    CHECK(commit::Parse(Args({L"--remove-file", L"settings.ini"}), &c) == commit::kBadArgs);
     // Several commands in one prompt, all checked before any runs.
     CHECK(commit::Parse(Args({L"--remove-theme", kIdA, L"--remove-wallpaper", kIdB, L"--remove-component", kIdA}), &c) ==
               commit::kOk &&
@@ -1078,7 +1081,7 @@ TEST(CommitFileKeepsASoundOnceAndTidiesUnnamedOnes) {
 // bytes, once however often it comes, with its format and family worked out by the elevated side
 // whatever file.ini says; a file that is no font DirectWrite reads is refused; and a font a
 // component's value names is kept when files nothing names are removed.
-TEST(CommitFileKeepsAFontOnceAndTidiesUnnamedOnes) {
+TEST(CommitFileKeepsAFontUntilItIsRemoved) {
     wchar_t windows[MAX_PATH]{};
     GetWindowsDirectoryW(windows, MAX_PATH);
     const std::vector<uint8_t> arial = ReadAll(std::wstring(windows) + L"\\Fonts\\arial.ttf");
@@ -1116,7 +1119,7 @@ TEST(CommitFileKeepsAFontOnceAndTidiesUnnamedOnes) {
     CHECK(WriteAll(dir + L"\\file.ini", files::Serialize(f)) && store::CommitFile(target, dir, L"audio") == commit::kFailed);
     CHECK(WriteAll(dir + L"\\extra.txt", std::string("x")) && store::CommitFile(target, dir, L"font") == commit::kFailed);
     DeleteFileW((dir + L"\\extra.txt").c_str());
-    // An old font a theme's clock names stays; once nothing names it, it goes.
+    // An old font stays whether a theme names it or not, until it is removed by its id.
     auto age = [&](const std::wstring &path) {
         HANDLE h = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         FILETIME old{};
@@ -1132,7 +1135,10 @@ TEST(CommitFileKeepsAFontOnceAndTidiesUnnamedOnes) {
     CHECK(Exists(kept) && Exists(info));
     CHECK(WriteAll(root + L"\\store\\settings.ini", std::string("theme = default\r\n")));
     store::RemoveUnnamedFiles(target);
-    CHECK(!Exists(kept) && !Exists(info));
+    CHECK(Exists(kept) && Exists(info));
+    CHECK(store::RemoveFile(target, id) == commit::kOk && !Exists(kept) && !Exists(info));
+    CHECK(store::RemoveFile(target, id) == commit::kOk);
+    CHECK(store::RemoveFile(target, L"..\\settings") == commit::kBadArgs);
     secure::RemoveTree(root);
 }
 

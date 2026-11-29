@@ -2,13 +2,16 @@
 // settings: the name and a line about it on the left, the control on the right. A setting's
 // sub-settings follow it in the same card, indented.
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Add16Regular, Delete16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { LANGUAGES, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
 import { send } from '../native';
 import { DisplaySketch } from '../displays';
-import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
-import { Button, cx, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { fontStack, useFileFaces } from '../editor/fields';
+import { size } from '../steam/format';
+import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, removeFontFlow, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
+import { Button, cx, IconButton, Select, Slider, Switch, type Choice } from '../ui/controls';
 
 // The control in a row is named by the row's title. `anchor` is what the icon in the system tray
 // may ask to have pointed out (store.ts `reveal`).
@@ -123,6 +126,44 @@ function Performance() {
   );
 }
 
+// The font files the library keeps, which every theme's font settings offer: imported here or from a
+// font setting's list, or brought by a theme package. Each with a sample in its own face, the file it
+// came as and its size, and the themes that show it; removing one that themes show asks first.
+function Fonts() {
+  const fonts = useStore().lib!.fontFiles;
+  useFileFaces(fonts);
+  const sorted = [...fonts].sort((a, b) => a.family.localeCompare(b.family) || a.name.localeCompare(b.name));
+  return (
+    <Group title={t('settings.fonts')}>
+      <Row title={t('settings.fonts.imported')} description={t('settings.fonts.detail')}>
+        {() => <Button size="sm" icon={<Add16Regular />} onClick={() => send('importFont', { instance: '', key: '' })}>{t('font.import')}</Button>}
+      </Row>
+      {!sorted.length && <Row sub title={t('settings.fonts.none')} />}
+      {sorted.map(f => {
+        const users = f.users.map(u => themeOf(u)?.name).filter((n): n is string => !!n);
+        const names = list(users.slice(0, 3));
+        return (
+          <div key={f.id} className="row font-file">
+            <span className="sample" style={{ fontFamily: fontStack(f.id) }} aria-hidden="true">Aa</span>
+            <div className="lbl">
+              <div className="selectable">{f.family}</div>
+              <div className="t-cap selectable">{[f.name, f.format.toUpperCase(), size(f.bytes)].filter(Boolean).join(' · ')}</div>
+              <div className="t-cap">
+                {!users.length ? t('settings.fonts.unused')
+                  : users.length > 3 ? t('settings.fonts.used_more', { n: users.length, names })
+                  : t('settings.fonts.used', { names })}
+              </div>
+            </div>
+            <div className="ctl">
+              <IconButton label={t('settings.fonts.remove', { name: f.family })} icon={<Delete16Regular />} onClick={() => removeFontFlow(f.id)} />
+            </div>
+          </div>
+        );
+      })}
+    </Group>
+  );
+}
+
 export function SettingsPage() {
   const s = useStore();
   const set = s.lib!.settings, c = set.clock;
@@ -207,6 +248,8 @@ export function SettingsPage() {
             {() => <Switch label={t('settings.component_input')} checked={set.componentInput} onChange={v => global('componentInput', v)} />}
           </Row>
         </Group>
+
+        <Fonts />
 
         <Group title={t('settings.displays')}>
           <Row title={t('settings.monitors')} dim={!several} description={tn('settings.monitors.count', s.env.monitors.length)}>

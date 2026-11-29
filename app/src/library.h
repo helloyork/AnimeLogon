@@ -97,6 +97,13 @@ public:
     // The imported wallpapers and components no theme but `id` uses.
     void OnlyUsedBy(const std::wstring &id, std::vector<std::wstring> *wallpapers,
                     std::vector<std::wstring> *components) const;
+    // For each library file (files.h) a component value names, the installed themes that name it as
+    // they are shown: with the theme's own value or the user's, in the order of the theme list.
+    std::map<std::wstring, std::vector<std::wstring>> FileUsers() const;
+    // After a font file is removed: every component value that showed it shows the default font
+    // instead (the empty value), as the user's value. Returns how many themes changed; on the open
+    // theme it is a step to undo.
+    int ForgetFont(const std::wstring &id);
 
     // --- the theme open on its page ----------------------------------------------------------
     bool Open(const std::wstring &id);
@@ -182,6 +189,7 @@ private:
     std::vector<std::wstring> InUse() const;  // the themes the logon screen shows
     void Step(int gesture);
     void Tidy();
+    void Tidy(const std::wstring &id);  // drops the theme's overrides that are left empty
     void Touched(const std::wstring &id);
     // The overrides that give theme `target` the instances `want`, keeping the rest of its own.
     animelogon::ThemeOverrides ComponentsFor(const std::wstring &target,

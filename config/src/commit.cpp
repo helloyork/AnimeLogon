@@ -4,6 +4,7 @@
 #include <shellapi.h>
 #include <tlhelp32.h>
 
+#include "animelogon/files.h"
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
 #include "animelogon/others.h"
@@ -18,7 +19,7 @@ using namespace animelogon;
 namespace commit {
 namespace {
 
-enum class Arg { WallpaperId, ImportedId, Dir, FileKind };
+enum class Arg { WallpaperId, ImportedId, Dir, FileKind, FileId };
 
 struct Spec {
     const wchar_t *name;
@@ -34,6 +35,7 @@ const Spec kSpecs[] = {
     {L"--remove-theme", {Arg::ImportedId}},
     {L"--commit-package", {Arg::Dir}},
     {L"--commit-file", {Arg::Dir, Arg::FileKind}},
+    {L"--remove-file", {Arg::FileId}},
     {L"--commit-plugin", {Arg::Dir}},
     {L"--switch-on", {}},
     {L"--switch-off", {}},
@@ -48,6 +50,7 @@ bool Fits(Arg kind, const std::wstring &value) {
     case Arg::ImportedId: return IsImportedId(value);
     case Arg::Dir: return store::IsImportDir(value);
     case Arg::FileKind: return value == L"audio" || value == L"font";
+    case Arg::FileId: return files::IsFileId(value);
     }
     return false;
 }
@@ -109,6 +112,7 @@ int Execute(const Command &c, const store::Target &t) {
     if (n == L"--remove-theme") return store::RemoveTheme(t, c.args.at(0));
     if (n == L"--commit-package") return store::CommitPackage(t, c.args.at(0));
     if (n == L"--commit-file") return store::CommitFile(t, c.args.at(0), c.args.at(1));
+    if (n == L"--remove-file") return store::RemoveFile(t, c.args.at(0));
     if (n == L"--commit-plugin") return store::CommitPlugin(t, c.args.at(0));
     if (n == L"--switch-on") return SwitchOn();
     if (n == L"--switch-off") return SwitchOff();

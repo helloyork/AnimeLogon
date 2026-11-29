@@ -194,13 +194,13 @@ export function TextField({ id, label, detail, value, modified, write, onReset }
 // draws it as a face of its own, loaded from the settings app.
 const isFileId = (v: string) => /^[0-9a-f]{64}$/.test(v);
 const fileFace = (id: string) => `al-file-${id}`;
-const fontStack = (stored: string) =>
+export const fontStack = (stored: string) =>
   !stored ? 'var(--font-display)' : `"${isFileId(stored) ? fileFace(stored) : stored}", var(--font)`;
 
 // The library's font files as faces the page can draw with, one rule each, kept up to date.
 // Every state the settings app sends lists them again, so the rules are written only when the list
 // itself changes, and faces already loaded are not loaded again.
-function useFileFaces(files: { id: string }[]) {
+export function useFileFaces(files: { id: string }[]) {
   const ids = files.map(f => f.id).join(' ');
   useEffect(() => {
     let sheet = document.getElementById('font-files');

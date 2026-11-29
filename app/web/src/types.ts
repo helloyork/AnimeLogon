@@ -135,7 +135,8 @@ export interface ComponentEntry {
 export interface Library {
   current: string;
   // The font files the library keeps: a font setting names one by its id (common/include/animelogon/files.h).
-  fontFiles: { id: string; family: string; name: string }[];
+  // `name` is the file it was imported as, `bytes` its size, `users` the themes that show it.
+  fontFiles: { id: string; family: string; name: string; format: string; bytes: number; users: string[] }[];
   settings: Settings;
   themes: ThemeEntry[];
   wallpapers: WallpaperEntry[];

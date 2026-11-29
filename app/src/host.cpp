@@ -1503,6 +1503,8 @@ void Host::OnMessage(const json::Value &m) {
         ImportSound(true);
     } else if (op == L"importFont") {
         ImportFont(instance, m[L"key"].Str());
+    } else if (op == L"removeFont") {
+        RemoveFont(m[L"id"].Str());
     } else if (op == L"reset") {
         Edited(library_.Reset(), false, seq);
     } else if (op == L"undo") {
@@ -2004,7 +2006,7 @@ void Host::ImportSound(bool music) {
 }
 
 void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
-    if (RefuseWhileBusy() || library_.open().empty()) return;
+    if (RefuseWhileBusy() || (!instance.empty() && library_.open().empty())) return;
     const std::wstring path =
         PickFile(hwnd_, Filters({{i18n::Tr("filter.fonts"), L"*.ttf;*.otf;*.ttc"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(),
                  nullptr, false, L"");
@@ -2029,11 +2031,36 @@ void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
     if (code == commit::kOk) {
         Toast(i18n::Tr("msg.font_set", {{L"name", family}}));
         // The state that follows lists the new font beside the value that names it.
-        Edited(library_.SetValue(instance, key, id, 0), false, 0);
+        if (instance.empty()) SendState();
+        else Edited(library_.SetValue(instance, key, id, 0), false, 0);
         return;
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
     else Problem(i18n::Tr("msg.import_write.font"));
+    SendState();
+}
+
+void Host::RemoveFont(const std::wstring &id) {
+    files::File font;
+    if (RefuseWhileBusy() || !library_.stores().LoadFont(id, &font)) return;
+    // The file goes first: were the prompt declined, nothing would have changed. The previews let go
+    // of the font they drew with, so that the file is not held open while it is removed.
+    pictures_.Forget();
+    const int code = commit::RunElevated(hwnd_, L"--remove-file " + id);
+    files::File left;
+    if (code == commit::kDeclined) {
+        Toast(i18n::Tr("msg.cancelled"));
+    } else if (library_.stores().LoadFont(id, &left)) {
+        Problem(i18n::Tr("msg.font_remove_failed", {{L"name", font.family}}));
+    } else {
+        // Gone, whatever the code said: the themes that showed it show the default font now.
+        if (library_.ForgetFont(id) > 0) Save();
+        Toast(i18n::Tr("msg.font_removed", {{L"name", font.family}}));
+        if (!library_.open().empty()) {
+            RenderPreview(false);
+            SendPreview(0);
+        }
+    }
     SendState();
 }
 

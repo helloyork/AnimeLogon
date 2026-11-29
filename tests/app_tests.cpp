@@ -402,6 +402,35 @@ TEST(AppLibraryKeepsOnlyRealChanges) {
     CHECK(Own(l, kThemeT, L"clock").empty());
 }
 
+// A font file the user removes: every theme that showed it shows the default font, the theme's own
+// value covered by an empty one of the user's and the user's own value dropped, and the list of the
+// themes each font file is shown by follows.
+TEST(AppLibraryForgetsARemovedFont) {
+    const std::wstring font(64, L'c');
+    FakeStores s = Stores();
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"clock\" ref=\"clock\"><set key=\"font\" value=\"" + ToUtf8(font) +
+                              "\"/></component></theme>";
+    s.settings += L"theme." + kThemeT + L".clock.font = " + font + L"\r\n";
+    app::Library l(s);
+    std::map<std::wstring, std::vector<std::wstring>> users = l.FileUsers();
+    CHECK(users.size() == 1 && users[font] == std::vector<std::wstring>({kThemeT, kThemeU}));
+    CHECK(l.Open(kThemeT));
+    CHECK(l.ForgetFont(std::wstring(64, L'd')) == 0);
+    CHECK(l.ForgetFont(font) == 2);
+    CHECK(!Own(l, kThemeT, L"clock").count(L"font"));
+    CHECK(Own(l, kThemeU, L"clock").at(L"font").empty());
+    CHECK(l.Edited(kThemeU).Find(L"clock")->sets.at(L"font").empty());
+    CHECK(l.FileUsers().empty());
+    // Written so, and read back so.
+    CHECK(l.Save());
+    std::vector<std::wstring> problems;
+    const Settings back = ParseSettings(s.written, &problems);
+    CHECK(problems.empty() && back.OverridesFor(kThemeU).instances.at(L"clock").values.at(L"font").empty());
+    // On the open theme it is a step to undo, which shows the missing font again.
+    CHECK(l.Undo() && Own(l, kThemeT, L"clock").at(L"font") == font);
+}
+
 TEST(AppLibraryRefusesWhatTheComponentDoesNotTake) {
     FakeStores s = Stores();
     app::Library l(s);

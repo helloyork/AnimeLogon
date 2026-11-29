@@ -3,7 +3,7 @@
 // here change it.
 import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
-import { list, setLang, t, type Key } from './i18n';
+import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
@@ -382,6 +382,21 @@ export function deleteFlow(id: string) {
       if (state.view === 'theme' && state.open?.id === id) setState({ view: 'library' });
       send('remove', { theme: id });
     },
+  });
+}
+// Removing a font file from the library. One that themes show is said first, with the themes that
+// show it, as they will show the default font instead; one that no theme shows goes at once, after
+// the administrator's prompt.
+export function removeFontFlow(id: string) {
+  const font = state.lib?.fontFiles.find(f => f.id === id);
+  if (!font) return;
+  const remove = () => send('removeFont', { id });
+  const users = font.users.map(u => themeOf(u)?.name).filter((n): n is string => !!n);
+  if (!users.length) return remove();
+  openDialog({
+    kind: 'confirm', title: t('dialog.remove_font.title', { name: font.family }), action: t('dialog.delete.action'), elevated: true,
+    body: [tn('dialog.remove_font.body', users.length, { names: list(users) }), t('dialog.remove_font.detail')],
+    run: remove,
   });
 }
 export const global = (key: string, value: string | number | boolean) => send('global', { key, value: String(value) });

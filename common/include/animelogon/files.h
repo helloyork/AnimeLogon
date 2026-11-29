@@ -17,7 +17,9 @@
 // A component's font setting names a kept font file by its id where it would name a family.
 // The settings app turns the user's file into this form as the user; the elevated helper checks it
 // again and writes it (`--commit-file`, config/src/commit.h). Nothing that runs as SYSTEM ever reads
-// the user's own file. A file no theme names any more is removed by a later commit or theme removal.
+// the user's own file. A sound file no theme names any more is removed by a later commit or theme
+// removal; a font file stays, for any theme to use, until it is removed (`--remove-file`), which the
+// settings page's list of fonts does.
 #pragma once
 
 #include <cstdint>
@@ -43,6 +45,7 @@ struct File {
     std::wstring family;  // a font's
     std::wstring format;  // a font's: ttf, otf or ttc
     std::wstring path;    // the .wav or the font file, filled in when loaded
+    uint64_t bytes = 0;   // that file's size, filled in when loaded
 };
 
 bool IsFileId(std::wstring_view id);

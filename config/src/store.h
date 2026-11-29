@@ -102,11 +102,15 @@ int RemoveWallpaper(const Target &t, const std::wstring &id);
 int CommitComponent(const Target &t, const std::wstring &id, const std::wstring &dir);
 int RemoveComponent(const Target &t, const std::wstring &id);
 int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir);
-// Also removes the library files no theme names any more (RemoveUnnamedFiles).
+// Also removes the sound files no theme names any more (RemoveUnnamedFiles).
 int RemoveTheme(const Target &t, const std::wstring &id);
 // A staged sound or font file into the library's files\ (`kind` is "audio" or "font"). Its id is
 // the SHA-256 of sound.wav or font.bin, which the settings app works out as well; `id` receives it.
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
+// Removes the library file with this id, the file and its .ini, whatever names it: the settings app
+// has put the settings that named it back first (`--remove-file`). kOk when nothing of it is left,
+// also when there was nothing to remove.
+int RemoveFile(const Target &t, const std::wstring &id);
 
 // What --commit-plugin did.
 struct PluginResult {
@@ -126,10 +130,11 @@ std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);
 // Adds the library files the installed themes name (their music) to `named`; false when a theme
 // cannot be read, which might have named one.
 bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named);
-// Removes the library files that neither settings.ini (Target::ReadSettings) nor an installed theme
+// Removes the sound files that neither settings.ini (Target::ReadSettings) nor an installed theme
 // names, except `keep` and files written in the last ten minutes -- a file just committed that the
 // settings app has yet to name. Does nothing when settings.ini or a theme could not be read without a
-// problem: what could not be read might have named a file.
+// problem: what could not be read might have named a file. Font files stay until RemoveFile: the user
+// keeps them to choose from.
 void RemoveUnnamedFiles(const Target &t, const std::wstring &keep = {});
 
 // What --commit-package did.

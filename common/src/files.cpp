@@ -145,6 +145,9 @@ bool Load(const std::wstring &id, Kind kind, File *out, std::wstring *why) {
         if (why) *why = L"file " + id + L" " + reason;
         return false;
     }
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data))
+        f.bytes = ((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow;
     f.id = id;
     f.path = path;
     *out = std::move(f);

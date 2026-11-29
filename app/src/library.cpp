@@ -445,14 +445,59 @@ void Library::Step(int gesture) {
     redo_.clear();
 }
 
-void Library::Tidy() {
-    const auto it = set_.themeOverrides.find(open_);
+void Library::Tidy() { Tidy(open_); }
+
+void Library::Tidy(const std::wstring &id) {
+    const auto it = set_.themeOverrides.find(id);
     if (it != set_.themeOverrides.end()) {
         auto &instances = it->second.instances;
         for (auto i = instances.begin(); i != instances.end();) i = Empty(i->second) ? instances.erase(i) : std::next(i);
         if (Empty(it->second)) set_.themeOverrides.erase(it);
     }
-    Touched(open_);
+    Touched(id);
+}
+
+std::map<std::wstring, std::vector<std::wstring>> Library::FileUsers() const {
+    std::map<std::wstring, std::vector<std::wstring>> users;
+    for (const ThemeEntry &e : themes_) {
+        std::set<std::wstring> named;
+        for (const theme::Instance &i : Edited(e.id).components)
+            for (const auto &[key, value] : i.sets)
+                if (files::IsFileId(value)) named.insert(value);
+        for (const std::wstring &id : named) users[id].push_back(e.id);
+    }
+    return users;
+}
+
+int Library::ForgetFont(const std::wstring &id) {
+    if (!files::IsFileId(id)) return 0;
+    int changed = 0;
+    for (const ThemeEntry &e : themes_) {
+        const theme::Theme edited = Edited(e.id);
+        bool touched = false;
+        for (const theme::Instance &i : edited.components) {
+            for (const auto &[key, value] : i.sets) {
+                if (value != id) continue;
+                // What the value would be without the user's: the theme's own, or the component's
+                // default. Where that is already the default font, the user's value just goes.
+                ThemeOverrides without = set_.OverridesFor(e.id);
+                without.instances[i.id].values.erase(key);
+                const theme::Theme base = theme::Edited(Own(e.id), without);
+                const theme::Instance *bi = base.Find(i.id);
+                skin::Skin skin;
+                const std::wstring was = LoadSkin(i.ref, &skin) ? ValueFor(skin, bi ? bi->sets : skin::Values{}, key) : id;
+                if (!touched && e.id == open_) Step(0);
+                touched = true;
+                skin::Values &values = set_.themeOverrides[e.id].instances[i.id].values;
+                if (SameValue(was, L"")) values.erase(key);
+                else values[key] = L"";
+            }
+        }
+        if (!touched) continue;
+        Tidy(e.id);
+        ++changed;
+    }
+    return changed;
 }
 
 bool Library::SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture) {
@@ -1160,11 +1205,19 @@ std::wstring Library::InstanceLabel(const theme::Theme &edited, const theme::Ins
 
 void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"current", Current());
-    // The font files the library keeps, which a font setting names by their id (files.h). They come
-    // with a theme package and go when no theme names them, so they are listed afresh each time.
+    // The font files the library keeps, which a font setting names by their id (files.h), each with
+    // the themes that show it. They come with a theme package as well as one at a time and go when
+    // the user removes them, so they are listed afresh each time.
+    const std::map<std::wstring, std::vector<std::wstring>> users = FileUsers();
     w.Key(L"fontFiles").BeginArray();
-    for (const files::File &f : stores_.Fonts())
-        w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name).EndObject();
+    for (const files::File &f : stores_.Fonts()) {
+        w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name);
+        w.Member(L"format", f.format).Member(L"bytes", (double)f.bytes);
+        w.Key(L"users").BeginArray();
+        if (const auto it = users.find(f.id); it != users.end())
+            for (const std::wstring &theme : it->second) w.String(theme);
+        w.EndArray().EndObject();
+    }
     w.EndArray();
 
     w.Key(L"settings").BeginObject();

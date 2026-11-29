@@ -521,7 +521,8 @@ bool KeepSound(const Target &t, StagedSound &s, bool *wrote, std::wstring *why) 
     return true;
 }
 
-void RemoveFile(const Target &t, const std::wstring &id) {
+// Takes back a sound file a package import wrote, when the import fails after it.
+void RemoveSound(const Target &t, const std::wstring &id) {
     t.RemoveTree(In(t, files::SoundPath(id)));
     t.RemoveTree(In(t, files::InfoPath(id)));
 }
@@ -896,21 +897,64 @@ void RemoveUnnamedFiles(const Target &t, const std::wstring &keep) {
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
     if (find == INVALID_HANDLE_VALUE) return;
-    std::vector<std::wstring> gone;
+    struct Seen {
+        std::wstring name, id;
+        uint64_t written;
+    };
+    std::vector<Seen> seen;
+    std::set<std::wstring> fonts;  // ids with a font file, whose .ini goes nowhere either
     do {
         const std::wstring name = fd.cFileName;
         const size_t dot = name.find(L'.');
         if (dot == std::wstring::npos || (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) continue;
-        const std::wstring id = name.substr(0, dot);
-        const uint64_t written = ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime;
-        if (!files::IsFileId(id) || id == keep || named.count(id) || written + kYoung > nowTicks) continue;
-        gone.push_back(name);
+        const std::wstring id = name.substr(0, dot), ext = name.substr(dot + 1);
+        if (!files::IsFileId(id)) continue;
+        // A font file stays until it is removed by name (RemoveFile): the user keeps fonts to choose
+        // from, whether a theme names them yet or not.
+        if (EqualsNoCase(ext, L"ttf") || EqualsNoCase(ext, L"otf") || EqualsNoCase(ext, L"ttc")) fonts.insert(id);
+        seen.push_back({name, id, ((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime});
     } while (FindNextFileW(find, &fd));
     FindClose(find);
+    std::vector<std::wstring> gone;
+    for (const Seen &s : seen)
+        if (s.id != keep && !named.count(s.id) && !fonts.count(s.id) && s.written + kYoung <= nowTicks) gone.push_back(s.name);
     for (const std::wstring &name : gone) {
         const DWORD e = t.RemoveTree(dir + L"\\" + name);
         ALOG(L"file: %s, which no theme names, %s", name.c_str(), e == ERROR_SUCCESS ? L"is removed" : L"could not be removed");
     }
+}
+
+int RemoveFile(const Target &t, const std::wstring &id) {
+    if (!files::IsFileId(id)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"file: data directory", why);
+    const std::wstring dir = In(t, files::Dir());
+    // The file itself first and its .ini last, so that what is left of a removal that stops halfway
+    // is never listed: a file is listed by its .ini and only with the file beside it (files::Load).
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW((dir + L"\\" + id + L".*").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = fd.cFileName;
+            if (name.size() > id.size() + 1 && name.compare(0, id.size() + 1, id + L".") == 0 &&
+                !(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+                names.push_back(name);
+        } while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    std::stable_partition(names.begin(), names.end(), [](const std::wstring &n) {
+        return !(n.size() > 4 && EqualsNoCase(std::wstring_view(n).substr(n.size() - 4), L".ini"));
+    });
+    for (const std::wstring &name : names) {
+        const DWORD e = t.RemoveTree(dir + L"\\" + name);
+        if (e != ERROR_SUCCESS) {
+            ALOG(L"file: %s could not be removed (%lu)", name.c_str(), e);
+            return commit::kFailed;
+        }
+        ALOG(L"file: %s is removed", name.c_str());
+    }
+    return commit::kOk;
 }
 
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *idOut) {
@@ -1263,7 +1307,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     std::vector<const files::File *> fontsWritten;
     auto undo = [&](const std::wstring &what) {
         for (auto it = written.rbegin(); it != written.rend(); ++it) t.RemoveTree(*it);
-        if (musicWritten) RemoveFile(t, r.musicId);
+        if (musicWritten) RemoveSound(t, r.musicId);
         for (const files::File *f : fontsWritten) RemoveFont(t, *f);
         return Refused(L"package", what);
     };
