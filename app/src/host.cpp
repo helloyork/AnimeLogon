@@ -3,11 +3,13 @@
 
 #include <commctrl.h>
 #include <commdlg.h>
+#include <mfapi.h>
 #include <sddl.h>
 #define SECURITY_WIN32
 #include <security.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl.h>
 
@@ -36,6 +38,7 @@
 
 #include "commit.h"
 #include "devices.h"
+#include "diagnostics.h"
 #include "exporter.h"
 #include "fonts.h"
 #include "lockscreen.h"
@@ -67,6 +70,7 @@ constexpr UINT kReveal = WM_APP + 14;  // the icon asked: the window comes forwa
 constexpr UINT kReread = WM_APP + 15;  // the icon changed settings.ini
 constexpr UINT kExportDone = WM_APP + 17;
 constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to import a theme package
+constexpr UINT kDiagnosticsDone = WM_APP + 22;
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -393,6 +397,8 @@ Host::~Host() {
         exporter_.join();
         if (exportOk_) DeleteFileW(exportPath_.c_str());
     }
+    // Closed while the diagnostics are written: they are finished, which takes moments.
+    if (diagnoser_.joinable()) diagnoser_.join();
     if (scanner_.joinable()) scanner_.join();
 }
 
@@ -564,6 +570,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kExportDone:
         FinishExport();
+        return 0;
+    case kDiagnosticsDone:
+        FinishDiagnostics();
         return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));
@@ -957,6 +966,14 @@ void Host::SendPreview(int seq) {
 void Host::Toast(const std::wstring &text) {
     json::Writer w;
     w.BeginObject().Member(L"type", L"toast").Member(L"text", text).EndObject();
+    Send(w);
+}
+
+void Host::Toast(const std::wstring &text, const std::wstring &label, const wchar_t *op) {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"toast").Member(L"text", text);
+    w.Key(L"action").BeginObject().Member(L"label", label).Member(L"op", op).EndObject();
+    w.EndObject();
     Send(w);
 }
 
@@ -1646,6 +1663,10 @@ void Host::OnMessage(const json::Value &m) {
         Switch(m[L"on"].Bool());
     } else if (op == L"logs") {
         ShellExecuteW(hwnd_, L"open", paths::LogDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (op == L"exportDiagnostics") {
+        ExportDiagnostics();
+    } else if (op == L"showDiagnostics") {
+        ShowDiagnostics();
     } else if (op == L"language") {
         // The person's own choice, or none to follow Windows again; everything is said again in it.
         const std::wstring tag = m[L"tag"].Str();
@@ -2446,6 +2467,84 @@ void Host::FinishExport() {
     } else {
         Problem(exportError_.empty() ? i18n::Tr("export.error.failed") : exportError_);
     }
+}
+
+void Host::ExportDiagnostics() {
+    if (diagnosing_) return;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    const std::wstring suggested = Format(L"AnimeLogon-diagnostics-%04u%02u%02u-%02u%02u%02u.zip", now.wYear, now.wMonth, now.wDay,
+                                          now.wHour, now.wMinute, now.wSecond);
+    const std::wstring path = PickFile(hwnd_, Filters({{i18n::Tr("filter.zip"), L"*.zip"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(),
+                                       L"zip", true, suggested);
+    if (path.empty() || diagnosing_) return;
+    // What the page shows, as it is now: each theme with the person's changes, and which are on the
+    // logon screen. The worker reads everything else itself.
+    diagnostics::Inputs inputs;
+    const Settings &set = library_.settings();
+    const std::wstring current = library_.Current();
+    for (const ThemeEntry &e : library_.themes()) {
+        diagnostics::ThemeRow row;
+        row.id = e.id;
+        row.builtIn = e.builtIn;
+        row.plugin = !library_.PluginOf(e.id).empty();
+        row.inUse = e.id == current;
+        if (set.monitorMode == MonitorMode::PerMonitor)
+            for (const auto &[monitor, theme] : set.screens) row.inUse = row.inUse || theme == e.id;
+        const theme::Theme shown = library_.Edited(e.id);
+        row.wallpaper = shown.wallpaper;
+        row.components = (size_t)std::count_if(shown.components.begin(), shown.components.end(),
+                                               [](const theme::Instance &i) { return i.visible; });
+        inputs.themes.push_back(std::move(row));
+    }
+    inputs.wallpapers = library_.wallpapers();
+    if (diagnoser_.joinable()) diagnoser_.join();
+    diagnosticsPath_ = path;
+    diagnosticsError_.clear();
+    diagnosticsOk_ = false;
+    diagnosing_ = true;
+    SendDiagnosing();
+    ALOG(L"diagnostics: to %s", path.c_str());
+    diagnoser_ = std::thread([this, path, inputs = std::move(inputs)] {
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const bool mf = SUCCEEDED(MFStartup(MF_VERSION, MFSTARTUP_LITE));
+        std::wstring why;
+        const bool ok = diagnostics::Write(inputs, path, &why);
+        if (mf) MFShutdown();
+        if (SUCCEEDED(co)) CoUninitialize();
+        diagnosticsError_ = why;
+        diagnosticsOk_ = ok;
+        PostMessageW(hwnd_, kDiagnosticsDone, 0, 0);
+    });
+}
+
+void Host::FinishDiagnostics() {
+    if (diagnoser_.joinable()) diagnoser_.join();
+    diagnosing_ = false;
+    SendDiagnosing();
+    if (diagnosticsOk_) {
+        ALOG(L"diagnostics: written");
+        Toast(i18n::Tr("msg.diagnostics_saved", {{L"path", diagnosticsPath_}}), i18n::Tr("msg.diagnostics_show"), L"showDiagnostics");
+    } else {
+        ALOG(L"diagnostics: not written: %s", diagnosticsError_.c_str());
+        Problem(i18n::Tr("msg.diagnostics_failed", {{L"path", diagnosticsPath_}}));
+    }
+}
+
+// File Explorer, open at the diagnostics last written with the file selected.
+void Host::ShowDiagnostics() {
+    if (diagnosticsPath_.empty() || GetFileAttributesW(diagnosticsPath_.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    PIDLIST_ABSOLUTE item = ILCreateFromPathW(diagnosticsPath_.c_str());
+    if (!item) return;
+    const HRESULT hr = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+    if (FAILED(hr)) ALOG(L"diagnostics: File Explorer did not open (0x%08lX)", (unsigned long)hr);
+    ILFree(item);
+}
+
+void Host::SendDiagnosing() {
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"diagnostics").Member(L"busy", diagnosing_.load()).EndObject();
+    Send(w);
 }
 
 void Host::Switch(bool on) {

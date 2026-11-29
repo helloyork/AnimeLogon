@@ -144,6 +144,8 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
 # Finding Wallpaper Engine's video wallpapers, in folders the test lays out as Steam does.
 target_sources(animelogon_tests PRIVATE workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop.cpp)
+# The diagnostics' handling of text, and the zip they are written in.
+target_sources(animelogon_tests PRIVATE diagnostics_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/diagnostics_text.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 
 # The settings app's pictures of themes: the wall of displays when spanning, and the components
