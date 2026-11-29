@@ -377,7 +377,8 @@ export function deleteFlow(id: string) {
   if (!th) return;
   openDialog({
     kind: 'confirm', title: t('dialog.delete.title', { name: th.name }), action: t('dialog.delete.action'), elevated: true,
-    body: [t('dialog.delete.body'), ...(usedOn(id).length ? [t('dialog.delete.in_use')] : [])],
+    // A plugin's theme takes its plugin with it.
+    body: [th.plugin ? t('dialog.delete.body.plugin', { plugin: th.wallpaper }) : t('dialog.delete.body'), ...(usedOn(id).length ? [t('dialog.delete.in_use')] : [])],
     run: () => {
       if (state.view === 'theme' && state.open?.id === id) setState({ view: 'library' });
       send('remove', { theme: id });

@@ -106,6 +106,9 @@ export interface ThemeEntry {
   wallpaper: string;        // its name
   wallpaperKind: WallpaperKind;
   wallpaperRef: string;
+  // Bound to the plugin it was made for (app/src/library.h PluginOf): not copied or exported, its
+  // wallpaper not changed, and deleting it uninstalls the plugin.
+  plugin: boolean;
   fit: Fit;
   brightness: number;       // how bright the wallpaper is drawn, 0.1 to 1
   blur: number;             // how much it is blurred, a percentage of the display's height, 0 to 5
@@ -249,6 +252,7 @@ export interface OpenTheme {
   fitModified: boolean;
   ownWallpaper: string;
   ownFit: Fit;
+  plugin: boolean;  // a plugin's own theme (ThemeEntry.plugin)
   brightness: number;
   brightnessModified: boolean;
   ownBrightness: number;

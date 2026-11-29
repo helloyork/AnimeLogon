@@ -2034,7 +2034,7 @@ void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<st
         // A theme to put it to use, unless one does already (an update keeps the person's themes).
         bool used = false;
         for (const ThemeEntry &e : library_.themes())
-            if (!e.builtIn && library_.Edited(e.id).wallpaper == r.plugin) used = true;
+            if (library_.PluginOf(e.id) == r.plugin) used = true;
         if (!used) {
             theme::Theme t;
             t.name = r.name.substr(0, 40);
@@ -2309,7 +2309,8 @@ std::wstring Host::CommitTheme(const theme::Theme &t, const std::wstring &then) 
 void Host::NewTheme(const std::wstring &name, const std::wstring &wallpaper) {
     theme::Theme t;
     t.name = name;
-    t.wallpaper = IsWallpaperRef(wallpaper) ? wallpaper : std::wstring(kDefaultWallpaper);
+    // A plugin belongs to the theme it came with (Library::PluginOf).
+    t.wallpaper = IsWallpaperRef(wallpaper) && !library_.IsPlugin(wallpaper) ? wallpaper : std::wstring(kDefaultWallpaper);
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
     const std::wstring id = CommitTheme(t);
     if (id.empty()) return;
@@ -2324,7 +2325,8 @@ void Host::NewTheme(const std::wstring &name, const std::wstring &wallpaper) {
 }
 
 void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {
-    if (!library_.Entry(id)) return;
+    // A plugin's theme is the plugin's one theme (Library::PluginOf).
+    if (!library_.Entry(id) || !library_.PluginOf(id).empty()) return;
     // The copy is the theme as it shows now, with its edits made part of it.
     theme::Theme t = library_.Edited(id);
     t.name = name;
@@ -2382,7 +2384,8 @@ void Host::RemoveTheme(const std::wstring &id) {
 void Host::ExportTheme(const std::wstring &id) {
     if (RefuseWhileBusy()) return;
     const ThemeEntry *e = library_.Entry(id);
-    if (!e) return;
+    // A package cannot carry a plugin, which comes only as the signed file it was installed from.
+    if (!e || !library_.PluginOf(id).empty()) return;
     const std::wstring name = e->builtIn ? i18n::Label(e->name) : e->name;
     const std::wstring path = PickFile(hwnd_, Filters({{i18n::Tr("filter.theme_export"), L"*.altheme"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(), L"altheme",
                                        true, FileNameFor(name) + L".altheme");

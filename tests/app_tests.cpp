@@ -778,6 +778,42 @@ TEST(AppLibraryFindsWhatOnlyOneThemeUses) {
     CHECK(components == std::vector<std::wstring>{kBattery});
 }
 
+TEST(AppLibraryBindsEachPluginToItsOneTheme) {
+    // Theme T is wallpaper X's, and X is a plugin: T is that plugin's theme.
+    FakeStores s = Stores();
+    s.store.wallpapers[kWallpaperX].kind = WallpaperKind::Plugin;
+    s.store.wallpapers[kWallpaperX].pluginVersion = L"1.0.0";
+    app::Library l(s);
+    CHECK(l.PluginOf(kThemeT) == kWallpaperX && l.PluginOf(kThemeU).empty() && l.PluginOf(L"default").empty());
+    CHECK(l.IsPlugin(kWallpaperX) && !l.IsPlugin(kWallpaperY) && !l.IsPlugin(kNoWallpaper));
+    // Its wallpaper stays the plugin.
+    CHECK(l.Open(kThemeT));
+    CHECK(!l.SetWallpaper(kWallpaperY) && !l.SetWallpaper(kNoWallpaper) && l.Edited(kThemeT).wallpaper == kWallpaperX);
+    // No other theme takes the plugin.
+    CHECK(l.Open(kThemeU));
+    CHECK(!l.SetWallpaper(kWallpaperX) && l.Edited(kThemeU).wallpaper == kWallpaperY);
+    CHECK(l.SetWallpaper(kNoWallpaper));
+    // Deleting the theme uninstalls the plugin, which no other theme names.
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(wallpapers == std::vector<std::wstring>{kWallpaperX});
+    // The page is told which theme is a plugin's, and the plugin is not among the wallpapers offered.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    bool tPlugin = false, uPlugin = true, offered = false;
+    for (const json::Value &t : v[L"themes"].Items()) {
+        if (t[L"id"].Str() == kThemeT) tPlugin = t[L"plugin"].Bool();
+        if (t[L"id"].Str() == kThemeU) uPlugin = t[L"plugin"].Bool();
+    }
+    for (const json::Value &wp : v[L"wallpapers"].Items())
+        if (wp[L"id"].Str() == kWallpaperX) offered = true;
+    CHECK(tPlugin && !uPlugin && !offered);
+}
+
 TEST(AppLibraryDescribesTheOpenTheme) {
     FakeStores s = Stores();
     app::Library l(s);
