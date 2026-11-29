@@ -21,9 +21,11 @@
 // - After a takeover the engine has the password screen until it exits (it does once the desktop
 //   is reached). It may also leave straight away, even before ours have faded out over its window:
 //   with exit code 3 or 0 that is an end as it should be, not a failure. The parked overlay watches it (Tend): no heartbeat for kHeartbeatMs ends it, and
-//   Windows' own screen shows, counted as dismissed as any abnormal ending is. An engine back at its
-//   idle picture with nobody there (Idle) has the screen covered again, as a new logon screen is;
-//   it is replaced by a fresh one then.
+//   Windows' own screen shows, counted as dismissed as any abnormal ending is. Failing on the password
+//   screen -- no heartbeat, or an exit code other than 3 or 0 -- counts towards the three locks in a
+//   row as failing before the wake does: a lock ends the run of failures only once its engine is gone
+//   without failing. An engine back at its idle picture with nobody there (Idle) has the screen
+//   covered again, as a new logon screen is; it is replaced by a fresh one then.
 // - Its own sound is its own: AnimeLogon's background music does not play with it (plan.h).
 // - A plugin the settings app has disabled (settings.h `disabled_plugins`) is not started: its theme
 //   keeps the still, and wakes as any theme does.
@@ -102,6 +104,8 @@ private:
     // (plugin::LeftAsItMay), which ends its run as it should, or otherwise, a failed lock.
     void Left(DWORD code, const wchar_t *where);
     void Count();
+    // A lock that went well ends the run of failures.
+    void Clear();
     void Load();
     void Save();
 
