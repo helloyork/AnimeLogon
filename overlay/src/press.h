@@ -7,10 +7,16 @@
 // long press does that instead, at once. A press anywhere that is not a button wakes the screen,
 // as every press did before. A pen or finger that presses a button near the bottom edge and
 // swipes up wakes the screen all the same: nothing a component does keeps that from working.
+//
+// A slider (Button::binds) is held from the press to the release wherever the pointer goes, and
+// sets its value from how far along its track the pointer is: at the press and each time that
+// comes to another whole percent. The wheel over it steps the value.
 #pragma once
 
 #include <windows.h>
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 
@@ -24,6 +30,8 @@ enum class Device { Mouse, Pen, Touch };
 struct Hit {
     size_t instance = 0;
     animelogon::skin::Button button;
+    // A slider's track, where it is empty and where full, in the same pixels as the points.
+    float fromX = 0.0f, fromY = 0.0f, toX = 0.0f, toY = 0.0f;
 };
 
 // What to do about an input: wake the screen, or carry out an instance's action (alc::IsAction).
@@ -58,7 +66,7 @@ public:
         h.swipe = device != Device::Mouse && height > 0 && at.y >= display.bottom - (LONG)(kSwipeStarts * height);
         held_ = h;
         if (device == Device::Mouse) hovered_ = hit;
-        return {};
+        return Sliding() ? Slide(at) : Outcome{};
     }
 
     // The pointer moved to `at`. The mouse hovers buttons whether or not it is held down; a held
@@ -66,12 +74,12 @@ public:
     Outcome Move(Device device, POINT at, const std::optional<Hit> &hit) {
         if (device == Device::Mouse) hovered_ = hit;
         if (!held_ || held_->device != device) return {};
-        held_->inside = Same(hit, held_->hit);
+        held_->inside = Sliding() || Same(hit, held_->hit);
         if (held_->swipe && held_->start.y - at.y >= (LONG)(kSwipeRises * held_->display)) {
             held_.reset();
             return Outcome{true, {}, 0};
         }
-        return {};
+        return Sliding() ? Slide(at) : Outcome{};
     }
 
     // The pointer that pressed is released at `at`.
@@ -81,7 +89,7 @@ public:
         const Held h = *held_;
         held_.reset();
         (void)at;
-        if (!Same(hit, h.hit) || h.long_ || h.hit.button.action.empty()) return {};
+        if (!Same(hit, h.hit) || h.long_ || h.hit.button.action.empty() || !h.hit.button.binds.empty()) return {};
         return Outcome{false, h.hit.button.action, h.hit.instance};
     }
 
@@ -96,6 +104,10 @@ public:
     // The wheel turned over `hit`: up (positive) or down. Elsewhere it does nothing.
     Outcome Wheel(const std::optional<Hit> &hit, int delta) {
         if (!hit || delta == 0) return {};
+        if (!hit->button.binds.empty()) {
+            const int step = std::clamp((int)std::lround(hit->button.step * 100.0f), 1, 100);
+            return Outcome{false, hit->button.binds + (delta > 0 ? L".step:+" : L".step:-") + std::to_wstring(step), hit->instance};
+        }
         const std::wstring &action = delta > 0 ? hit->button.wheelUp : hit->button.wheelDown;
         if (action.empty()) return {};
         return Outcome{false, action, hit->instance};
@@ -129,7 +141,22 @@ private:
         bool swipe = false;   // started near the bottom edge, by pen or finger
         bool inside = true;   // the pointer is over the button
         bool long_ = false;   // its long press was done
+        int level = -1;       // a slider: the percent it last set
     };
+
+    bool Sliding() const { return held_ && !held_->hit.button.binds.empty(); }
+
+    // How far along the held slider's track `at` is, as its value's .set:N; nothing when that is
+    // what it last set.
+    Outcome Slide(POINT at) {
+        const Hit &k = held_->hit;
+        const double dx = (double)k.toX - k.fromX, dy = (double)k.toY - k.fromY, length = dx * dx + dy * dy;
+        const double along = length > 0.0 ? ((at.x - k.fromX) * dx + (at.y - k.fromY) * dy) / length : 0.0;
+        const int n = (int)std::lround(std::clamp(along, 0.0, 1.0) * 100.0);
+        if (n == held_->level) return {};
+        held_->level = n;
+        return Outcome{false, k.button.binds + L".set:" + std::to_wstring(n), k.instance};
+    }
 
     static bool Same(const std::optional<Hit> &a, const Hit &b) {
         return a && a->instance == b.instance && a->button.key == b.button.key;

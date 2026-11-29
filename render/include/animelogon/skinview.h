@@ -107,10 +107,21 @@ public:
     };
     std::vector<Bound> Bounds(size_t slot) const;
     // Where each button of a format 2 component was last drawn in `slot`, in the target's
-    // pixels: what it holds there, as laid out. A button drawn in two panels has two.
+    // pixels: what it holds there, as laid out. A button drawn in two panels has two. A slider's
+    // is a box around its track at least kGrip em tall, and `from` and `to` are its track's ends,
+    // where it is empty and full, turned as it is drawn; a button's are both zero.
     struct Region {
         skin::Button button;
         D2D1_RECT_F rect{};
+        D2D1_POINT_2F from{}, to{};
+    };
+    static constexpr float kGrip = 0.6f;
+    // Where a slider was drawn in its panel's bitmap, once it has been: its track's ends and the
+    // corners of the box it is pressed in, turned as it was drawn.
+    struct Track {
+        D2D1_POINT_2F from{}, to{};
+        D2D1_POINT_2F corners[4]{};
+        bool drawn = false;
     };
     std::vector<Region> Regions(size_t slot) const;
     // Everything the panels last drawn in `slot` can touch -- their ink, shadows and backdrops --
@@ -196,6 +207,12 @@ private:
             bool movie = false;  // an animated image's
         };
         std::vector<Room> rooms;
+        // Its sliders, by their index in the line, and where each was drawn.
+        struct Slid {
+            size_t text;
+            std::shared_ptr<Track> at;
+        };
+        std::vector<Slid> tracks;
         // How far what the line draws may reach past its ink: texts and shapes turned, glows and
         // outlines. The panel's bitmap is made that much larger.
         float spill = 0.0f;
@@ -239,6 +256,8 @@ private:
     // Adds `box` to where `button` can be pressed; then puts each button found in `built`.
     static void Press(std::map<int, D2D1_RECT_F> *pressable, int button, const D2D1_RECT_F &box);
     void Pressable(Built &built, const std::map<int, D2D1_RECT_F> &pressable) const;
+    // Puts each slider of `lines`, as it was drawn, in `built` as a region of its own.
+    void Slide(Built &built, const skin::Panel &panel, const std::vector<Line> &lines) const;
     // The bitmap a panel's lines are drawn into, `size` pixels; the spectra and scrolling words of
     // its lines (drawn at `origins`) found and a bitmap made for them.
     bool Rooms(Built &built, size_t panel, std::vector<Line> &lines, D2D1_SIZE_U size, float px);

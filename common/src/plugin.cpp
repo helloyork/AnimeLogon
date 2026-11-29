@@ -9,9 +9,11 @@
 #include <set>
 
 #include "animelogon/files.h"
+#include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "animelogon/theme.h"
 #include "animelogon/xml.h"
 
 namespace animelogon::plugin {
@@ -86,13 +88,13 @@ public:
 
     bool Read(const xml::Element &root) {
         if (root.name != L"plugin") return Fail(root, L"the root element must be <plugin>");
-        const std::wstring *id = nullptr, *version = nullptr, *contract = nullptr, *key = nullptr, *arch = nullptr;
+        const std::wstring *id = nullptr, *version = nullptr, *contract = nullptr, *key = nullptr;
         for (const auto &[name, value] : root.attributes) {
             if (name == L"id") id = &value;
             else if (name == L"version") version = &value;
             else if (name == L"contract") contract = &value;
             else if (name == L"key") key = &value;
-            else if (name == L"arch") arch = &value;
+            else if (name == L"arch") return Fail(root, L"arch belongs on each <engine>, not on <plugin>");
             else return Fail(root, L"unknown attribute " + name);
         }
         long long n = 0;
@@ -102,21 +104,22 @@ public:
         m_.contract = (int)n;
         if (!key || !ParsePositive(*key, 1000000, &n) || !n) return Fail(root, L"key must be a positive number");
         m_.key = (int)n;
-        if (!arch || (*arch != L"x64" && *arch != L"arm64")) return Fail(root, L"arch must be x64 or arm64");
-        m_.id = *id, m_.version = *version, m_.arch = *arch;
+        m_.id = *id, m_.version = *version;
 
         std::set<std::wstring> once;
         const xml::Element *settings = nullptr, *migrate = nullptr;
         for (const xml::Element &e : root.children) {
-            if (e.name != L"name" && !once.insert(e.name).second) return Fail(e, L"<" + e.name + L"> may appear once");
+            if (e.name != L"name" && e.name != L"engine" && !once.insert(e.name).second)
+                return Fail(e, L"<" + e.name + L"> may appear once");
             if (e.name == L"name") {
                 if (!Name(e)) return false;
             } else if (e.name == L"scene") {
                 if (!Scene(e)) return false;
             } else if (e.name == L"engine") {
-                const std::wstring *exe = e.Find(L"exe");
-                if (e.attributes.size() != 1 || !exe || !e.children.empty()) return Fail(e, L"<engine> has only exe");
-                m_.engine = ToUtf8(*exe);
+                const std::wstring *exe = e.Find(L"exe"), *arch = e.Find(L"arch");
+                if (e.attributes.size() != 2 || !exe || !arch || !e.children.empty()) return Fail(e, L"<engine> has arch and exe");
+                if (*arch != L"x64" && *arch != L"arm64") return Fail(e, L"an engine's arch is x64 or arm64");
+                if (!m_.engines.emplace(*arch, ToUtf8(*exe)).second) return Fail(e, L"one <engine> for each architecture");
             } else if (e.name == L"timing") {
                 const std::wstring *ms = e.Find(L"prepare_after_desktop_ms");
                 if (e.attributes.size() != 1 || !ms || !e.children.empty() || !ParsePositive(*ms, 3600000, &n))
@@ -133,12 +136,19 @@ public:
             }
         }
         if (m_.names.empty()) return Fail(root, L"a plugin needs a <name>");
-        if (!once.count(L"scene") || !once.count(L"engine") || !once.count(L"files"))
+        if (!once.count(L"scene") || m_.engines.empty() || !once.count(L"files"))
             return Fail(root, L"a plugin needs <scene>, <engine> and <files>");
         if (!m_.Find(m_.still) || !m_.Find(m_.thumb)) return Fail(root, L"the still and thumbnail must be listed files");
-        if (m_.engine.compare(0, 7, "engine/") != 0 || m_.engine.size() < 12 ||
-            !SameNoCase(m_.engine.substr(m_.engine.size() - 4), ".exe") || !m_.Find(m_.engine))
-            return Fail(root, L"the engine must be a listed .exe under engine/");
+        std::set<std::string> programs;
+        for (const auto &[arch, exe] : m_.engines) {
+            if (exe.compare(0, 7, "engine/") != 0 || exe.size() < 12 || !SameNoCase(exe.substr(exe.size() - 4), ".exe") ||
+                !m_.Find(exe))
+                return Fail(root, L"each engine must be a listed .exe under engine/");
+            if (!programs.insert(exe).second) return Fail(root, L"each architecture's engine is a program of its own");
+        }
+        // The one this build starts; none, and the plugin is refused (CheckArchive, CheckInstalled).
+        const auto mine = m_.engines.find(Architecture());
+        if (mine != m_.engines.end()) m_.engine = mine->second;
         if (settings && !Settings(*settings)) return false;
         if (migrate && !Migrate(*migrate)) return false;
         return true;
@@ -401,8 +411,11 @@ bool CheckOpened(Checked *c, std::wstring *why, const Trust &trust) {
     if (!Verify(c->xml.data(), c->xml.size(), c->signature.data(), c->signature.size(), m.key, trust, why)) return false;
     c->sha256 = Sha256Of(c->xml.data(), c->xml.size());
     if (Revoked(m, c->sha256, trust, why)) return false;
-    if (m.arch != Architecture())
-        return Fail(why, Format(L"is made for %s, and this AnimeLogon runs as %s", m.arch.c_str(), Architecture()));
+    if (m.engine.empty()) {
+        std::wstring made;
+        for (const auto &[arch, exe] : m.engines) made += (made.empty() ? L"" : L" and ") + arch;
+        return Fail(why, Format(L"is made for %s, and this AnimeLogon runs as %s", made.c_str(), Architecture()));
+    }
     size_t files = 0;
     std::vector<uint8_t> bytes;
     for (const package::Entry &e : r.Entries()) {
@@ -628,7 +641,7 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why, c
     if (m.contract != kContract) return Fail(why, Format(L"is made for contract %d", m.contract));
     if (!Verify(xml.data(), xml.size(), sig.data(), sig.size(), m.key, trust, why)) return false;
     if (Revoked(m, Sha256Of(xml.data(), xml.size()), trust, why)) return false;
-    if (m.arch != Architecture()) return Fail(why, L"is made for " + m.arch);
+    if (m.engine.empty()) return Fail(why, std::wstring(L"has no engine for ") + Architecture());
     for (const File &f : m.files) {
         if (f.path.compare(0, 7, "engine/") != 0) continue;
         const std::wstring path = LocalPath(dir, f.path);
@@ -676,6 +689,65 @@ bool EndProcessesIn(const std::wstring &dir, DWORD waitMs) {
         CloseHandle(h);
     }
     return ok;
+}
+
+std::wstring StatesDir() { return paths::DataDir() + L"\\plugins"; }
+
+std::wstring StateDir(const std::wstring &pluginId, const std::wstring &themeId) {
+    return StatesDir() + L"\\" + pluginId + L"\\" + themeId;
+}
+
+std::wstring RoomPath(const std::wstring &pluginId, const std::wstring &themeId) {
+    return StateDir(pluginId, themeId) + L".room";
+}
+
+std::string SerializeRoom(const Room &room) {
+    return "revision=" + std::to_string(room.revision) + "\r\nroom=" + room.name + "\r\n";
+}
+
+bool ParseRoom(std::string_view text, Room *out) {
+    Room r;
+    bool haveRevision = false;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) end = text.size();
+        std::string_view line = text.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string_view::npos) return false;
+        const std::string_view key = line.substr(0, eq), value = line.substr(eq + 1);
+        if (key == "revision") {
+            if (haveRevision || value.empty() || value.size() > 10) return false;
+            long long n = 0;
+            for (char c : value) {
+                if (c < '0' || c > '9') return false;
+                n = n * 10 + (c - '0');
+            }
+            if (n > 0x7FFFFFFF) return false;
+            r.revision = (long)n;
+            haveRevision = true;
+        } else if (key == "room") {
+            if (value.size() > 63) return false;
+            for (char c : value)
+                if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7E) return false;
+            r.name = std::string(value);
+        }
+    }
+    if (!haveRevision) return false;
+    *out = std::move(r);
+    return true;
+}
+
+bool ReadRoom(const std::wstring &pluginId, const std::wstring &themeId, Room *out) {
+    if (!IsLowerHex(pluginId, 16) || !::animelogon::IsThemeId(themeId)) return false;
+    const std::wstring path = RoomPath(pluginId, themeId);
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, 1024)) return false;
+    return ParseRoom(std::string_view((const char *)bytes.data(), bytes.size()), out);
 }
 
 }  // namespace animelogon::plugin

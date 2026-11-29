@@ -82,9 +82,12 @@ bool HasFamily(IDWriteFactory *write, const std::wstring &family) {
 // the panel's bitmap while the line is drawn. `lead` is the space before it.
 class Bar : public IDWriteInlineObject {
 public:
-    Bar(ID2D1DeviceContext *dc, const skin::Text &t, float px, float lead, float axis, float fraction)
+    // A slider's `track` is told where it was drawn.
+    Bar(ID2D1DeviceContext *dc, const skin::Text &t, float px, float lead, float axis, float fraction,
+        std::shared_ptr<SkinView::Track> track = nullptr)
         : dc_(dc), t_(t), lead_(lead), length_(t.length * px), height_(std::max(1.0f, t.thickness * px)),
-          axis_(axis), fraction_(fraction), px_(px) {}
+          knob_(t.slider ? std::max(0.0f, t.thumb * px) : 0.0f), box_(std::max(height_, knob_)), axis_(axis),
+          fraction_(fraction), px_(px), track_(std::move(track)) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         if (id == __uuidof(IUnknown) || id == __uuidof(IDWriteInlineObject)) {
@@ -103,7 +106,8 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Draw(void *, IDWriteTextRenderer *, FLOAT x, FLOAT y, BOOL, BOOL, IUnknown *) override {
-        const float left = std::round(x + lead_), top = std::round(y);
+        // The track in the middle of its box, which a knob larger than it fills.
+        const float left = std::round(x + lead_), top = std::round(y + (box_ - height_) / 2.0f);
         const float radius = std::min(t_.radius, 0.5f) * height_;
         const Turned turned(dc_, TurnOf(t_.live, D2D1::RectF(left, top, left + length_, top + height_), px_));
         auto fill = [&](float width, uint32_t color, float opacity) {
@@ -117,11 +121,32 @@ public:
         };
         fill(length_, t_.track, t_.trackOpacity);
         fill(length_ * fraction_, t_.color, t_.opacity);
+        const float middle = top + height_ / 2.0f;
+        if (knob_ > 0.0f && t_.opacity * t_.live.fade > 0.0f) {
+            ComPtr<ID2D1SolidColorBrush> brush;
+            if (SUCCEEDED(dc_->CreateSolidColorBrush(ColorOf(t_.color, t_.opacity * t_.live.fade), &brush)))
+                dc_->FillEllipse(D2D1::Ellipse(D2D1::Point2F(left + length_ * fraction_, middle), knob_ / 2.0f, knob_ / 2.0f),
+                                 brush.Get());
+        }
+        if (track_) {
+            // As far as the context turns it, the line's turn and its own: where a press lands on it.
+            D2D1_MATRIX_3X2_F m{};
+            dc_->GetTransform(&m);
+            auto at = [&](float u, float v) { return D2D1::Point2F(u * m._11 + v * m._21 + m._31, u * m._12 + v * m._22 + m._32); };
+            const float grip = std::max(box_, SkinView::kGrip * px_) / 2.0f, ends = std::max(knob_ / 2.0f, 0.1f * px_);
+            track_->from = at(left, middle);
+            track_->to = at(left + length_, middle);
+            track_->corners[0] = at(left - ends, middle - grip);
+            track_->corners[1] = at(left + length_ + ends, middle - grip);
+            track_->corners[2] = at(left + length_ + ends, middle + grip);
+            track_->corners[3] = at(left - ends, middle + grip);
+            track_->drawn = true;
+        }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetMetrics(DWRITE_INLINE_OBJECT_METRICS *m) override {
         // Centred `axis` above the line's baseline.
-        *m = {lead_ + length_, height_, axis_ + height_ / 2.0f, FALSE};
+        *m = {lead_ + length_, box_, axis_ + box_ / 2.0f, FALSE};
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetOverhangMetrics(DWRITE_OVERHANG_METRICS *o) override {
@@ -138,7 +163,8 @@ private:
     std::atomic<ULONG> refs_{1};
     ID2D1DeviceContext *dc_;
     skin::Text t_;
-    float lead_, length_, height_, axis_, fraction_, px_;
+    float lead_, length_, height_, knob_, box_, axis_, fraction_, px_;
+    std::shared_ptr<SkinView::Track> track_;
 };
 
 // What an image or a shape shares with a bar: DirectWrite lays it out like a character, centred on
@@ -1523,6 +1549,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
     line.layout.Reset();
     line.runs.clear();
     line.rooms.clear();
+    line.tracks.clear();
     line.spill = 0.0f;
     line.below = 0.0f;
     line.words = false;
@@ -1605,11 +1632,18 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
             const float fraction = std::clamp((float)std::wcstod(words[index].c_str(), nullptr) / 10000.0f, 0.0f, 1.0f);
             // About the middle of the figures beside it.
             const float axis = 0.35f * px * (largest > 0.0f ? largest : 1.0f);
+            std::shared_ptr<Track> track;
+            if (t.slider && t.button >= 0) {
+                track = std::make_shared<Track>();
+                line.tracks.push_back({index, track});
+            }
             ComPtr<IDWriteInlineObject> bar;
-            bar.Attach(new Bar(dc_.Get(), t, px, r.lead, axis, fraction));
+            bar.Attach(new Bar(dc_.Get(), t, px, r.lead, axis, fraction, track));
             line.layout->SetInlineObject(bar.Get(), range);
-            const D2D1_RECT_F box = D2D1::RectF(0, 0, t.length * px, std::max(1.0f, t.thickness * px));
-            line.spill = std::max(line.spill, SpillOf(TurnOf(t.live, box, px), box));
+            // A knob at either end reaches half its width past the track.
+            const float knob = t.slider ? std::max(0.0f, t.thumb * px) : 0.0f;
+            const D2D1_RECT_F box = D2D1::RectF(0, 0, t.length * px, std::max({1.0f, t.thickness * px, knob}));
+            line.spill = std::max(line.spill, SpillOf(TurnOf(t.live, box, px), box) + std::ceil(knob / 2.0f));
             continue;
         }
         ComPtr<ID2D1SolidColorBrush> brush;
@@ -2026,10 +2060,11 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
                 box = D2D1::RectF(x, y, x + hit.width, y + hit.height);
             }
             built.bounds.push_back({pk + L".l" + std::to_wstring(i + 1) + L"." + item.name, box});
-            if (item.button >= 0 && item.live.leaving < 0.0) Press(&pressable, item.button, box);
+            if (item.button >= 0 && item.live.leaving < 0.0 && !item.slider) Press(&pressable, item.button, box);
         }
     }
     Pressable(built, pressable);
+    Slide(built, panel, lines);
     Backdrop(built, panel, built.at.x + refX - before, built.at.y + originY + top, built.at.x + refX + after,
              built.at.y + originY + bottom, px);
     return true;
@@ -2140,11 +2175,13 @@ bool SkinView::BuildFree(Built &built, size_t index, UINT width, UINT height) {
         // is taken as the whole line, whose own parts are not measured apart here.
         int button = source.live.leaving < 0.0 ? source.button : -1;
         if (button < 0 && source.live.leaving < 0.0 && !source.texts.empty() && source.texts.front().button >= 0 &&
+            !source.texts.front().slider &&
             std::all_of(source.texts.begin(), source.texts.end(), [&](const skin::Text &t) { return t.button == source.texts.front().button; }))
             button = source.texts.front().button;
         if (button >= 0) Press(&pressable, button, box);
     }
     Pressable(built, pressable);
+    Slide(built, panel, lines);
     Backdrop(built, panel, built.at.x + ox + left, built.at.y + oy + upper, built.at.x + ox + right, built.at.y + oy + lower, px);
     return true;
 }
@@ -2162,6 +2199,26 @@ void SkinView::Press(std::map<int, D2D1_RECT_F> *pressable, int button, const D2
 void SkinView::Pressable(Built &built, const std::map<int, D2D1_RECT_F> &pressable) const {
     for (const auto &[button, rect] : pressable)
         if (button >= 0 && (size_t)button < drawn_.buttons.size()) built.regions.push_back({drawn_.buttons[button], rect});
+}
+
+void SkinView::Slide(Built &built, const skin::Panel &panel, const std::vector<Line> &lines) const {
+    for (size_t i = 0; i < lines.size() && i < panel.lines.size(); ++i)
+        for (const Line::Slid &s : lines[i].tracks) {
+            if (!s.at || !s.at->drawn || s.text >= panel.lines[i].texts.size()) continue;
+            const skin::Text &t = panel.lines[i].texts[s.text];
+            if (t.button < 0 || (size_t)t.button >= drawn_.buttons.size() || t.live.leaving >= 0.0) continue;
+            // The bitmap's top left is at built.at in the target.
+            Region r;
+            r.button = drawn_.buttons[t.button];
+            r.rect = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+            for (const D2D1_POINT_2F &c : s.at->corners) {
+                r.rect.left = std::min(r.rect.left, built.at.x + c.x), r.rect.top = std::min(r.rect.top, built.at.y + c.y);
+                r.rect.right = std::max(r.rect.right, built.at.x + c.x), r.rect.bottom = std::max(r.rect.bottom, built.at.y + c.y);
+            }
+            r.from = D2D1::Point2F(built.at.x + s.at->from.x, built.at.y + s.at->from.y);
+            r.to = D2D1::Point2F(built.at.x + s.at->to.x, built.at.y + s.at->to.y);
+            built.regions.push_back(std::move(r));
+        }
 }
 
 bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {

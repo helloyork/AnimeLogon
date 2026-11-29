@@ -52,11 +52,13 @@
 #include "plan.h"
 #include "player.h"
 #include "plugins.h"
+#include "pluginstills.h"
 #include "presenter.h"
 #include "scenes.h"
 #include "scenestills.h"
 #include "staticcover.h"
 #include "screen.h"
+#include "systemcontrol.h"
 #include "wake.h"
 #include "watchdog.h"
 
@@ -135,6 +137,7 @@ Overlay g_overlay;
 OtherDisplays g_otherDisplays;
 // Scenes' stills with their themes' settings, drawn while parked at the desktop.
 SceneStills g_sceneStills;
+PluginStills g_pluginStills;
 const GUID kConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 // The background music (audio.h). It outlives an appearance: after a wake it plays on through the
@@ -224,6 +227,8 @@ ComponentLayer *g_pressLayer = nullptr;
 // The pen or finger holding a button down, and what it is.
 UINT32 g_pressPointer = 0;
 press::Device g_pressDevice = press::Device::Mouse;
+// What sets the volume and brightness for them, while a component reads or sets those.
+SystemControl *g_pressSystem = nullptr;
 
 bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
 
@@ -237,10 +242,20 @@ void Act(const press::Outcome &o, const wchar_t *what) {
         g_press.Cancel();
         Wake(what);
     } else if (!o.action.empty() && g_pressLayer) {
-        ALOG(L"components: a button -- %s", o.action.c_str());
+        animelogon::alc::SystemAction system;
+        const bool isSystem = animelogon::alc::ParseSystemAction(o.action, &system);
+        // A slider sets its value at each whole percent it is dragged through: not logged one by one.
+        if (!isSystem || system.how != animelogon::alc::SystemAction::How::Set)
+            ALOG(L"components: a button -- %s", o.action.c_str());
         if (o.action == L"wake") {
             g_press.Cancel();
             Wake(L"a component's button");
+        } else if (isSystem && system.what == animelogon::alc::SystemAction::What::Display) {
+            // The window's default handling turns the displays off; the next input lights them.
+            g_press.Cancel();
+            PostMessageW(g_overlay.inputWindow, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        } else if (isSystem) {
+            if (g_pressSystem) g_pressSystem->Do(system);
         } else {
             g_pressLayer->Turn(o.instance, o.action);
         }
@@ -605,25 +620,36 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
 
         // The theme list moves, and the sign-in background is baked, only while somebody is using
         // the session at the console. A scene whose theme gives its settings values has its still
-        // drawn with them first (scenestills.h), and the background waits for it.
+        // drawn with them first (scenestills.h), and a plugin's engine draws the room its theme's next
+        // screen shows (pluginstills.h); the background waits for them.
         if (atDesktop && GetTickCount64() - bakedAt > kBakeCheckMs) {
             TurnRotation();
             const plan::Plan shown = plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(),
                                                  animelogon::DiskStore());
-            if (!g_sceneStills.Want(shown, presenter.device())) {
+            const bool scene = g_sceneStills.Want(shown, presenter.device());
+            const bool plugin = g_pluginStills.Want(shown, plugins.Watching());
+            if (!scene && !plugin) {
                 bake::Refresh();
                 LoadStill(presenter);
             }
             bakedAt = GetTickCount64();
         }
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
+        if (g_pluginStills.Tick(atDesktop)) bakedAt = 0;
 
         // The screen is used: somebody is at their desktop, or the logon desktop is gone. The music a
         // wake left playing goes on until then (or until Windows shuts down), and fades out there.
         const bool used = !secure || (s.signedIn && !s.locked && !g_overlay.lockNotified);
         TendMusic(used || goingDown);
-        // A plugin's engine that took the screen over at the wake has the password screen now.
+        // A plugin's engine that took the screen over at the wake has the password screen now. Back
+        // at its idle picture with nobody there, it has the screen covered again as a new logon
+        // screen is (plugins.h).
         plugins.Tend(used);
+        if (*dismissed && !used && plugins.Idle()) {
+            ALOG(L"overlay: the plugin's engine went back to its idle picture -- the logon screen is covered again");
+            *dismissed = false;
+            PublishDismissed(false);
+        }
 
         // A dismissed appearance stays dismissed until the screen is used again.
         if (*dismissed) {
@@ -757,6 +783,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     if (opt.windowed) plan = WindowedPlan(std::move(plan));
     scenes.Prepare(presenter,plan);
     plugins.Prepare(plan);
+    g_pluginStills.Shown(plan);  // its next screen shows another room
     // However this returns, an engine that did not take the screen over does not stay.
     struct EndPlugins {
         Plugins &plugins;
@@ -983,6 +1010,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // are set up after the cover and fade in once the wallpaper is up, so the cover never waits
     // for them. Instances drawn alike on several displays share one view, with a cache per window.
     ComponentLayer layer;
+    // Started once a component reads or sets the volume or brightness; it outlives the feed.
+    std::unique_ptr<SystemControl> system;
     DataFeed feed(g_overlay.session, settings.media);
     animelogon::data::Snapshot snapshot;
     bool withComponents = false;
@@ -1017,10 +1046,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                     it = byKey.emplace(c.key, index).first;
                 }
                 if (it->second != kNone) perTarget[i].push_back(it->second);
+                if (it->second != kNone && c.format2 && c.format2->reads().system && !system) {
+                    system = std::make_unique<SystemControl>();
+                    system->Start();
+                    feed.SetSystem(system.get());
+                }
             }
         }
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
+        g_pressSystem = system.get();
     };
     Beat();
     setUpComponents();
@@ -1031,6 +1066,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             g_pressPresenter = nullptr;
             g_pressLayer = nullptr;
             g_pressPointer = 0;
+            g_pressSystem = nullptr;
             g_press.Cancel();
         }
     } pressScope;
@@ -1473,12 +1509,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (handing == Handing::Waiting) {
             const Plugins::Handover h = plugins.Handing();
             if (h == Plugins::Handover::TookOver) {
-                // Its window is beneath ours, showing the frame ours show: ours go at once.
-                if (!opt.windowed) g_otherDisplays.Live(true, 1.0f);
-                end = LiveEnd::Dismissed;
-                wokeAway = true;
-                done = true;
-                break;
+                // Its window is beneath ours, playing its own wake: ours give way over it as the theme
+                // says, components and all, from the frame it drew last.
+                handing = Handing::Over;
+                g_overlay.holdFade = false;
+                g_overlay.fadeStart = PreciseSeconds();
+                ALOG(L"wake: the plugin took the screen over -- ours give way over its window as the theme says");
             }
             if (h == Plugins::Handover::Failed) {
                 handing = Handing::Over;

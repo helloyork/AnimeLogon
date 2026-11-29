@@ -34,8 +34,9 @@ enum class Source {
     Image,     // image.bmp, read once
     Scene,     // its still (still.bmp, or the theme's own), then isolated scene frames
     Gradient,  // the built-in wallpaper, drawn by AnimeLogon itself
-    // A signed plugin (animelogon/plugin.h): its still (still.bmp), then its engine's frames
-    // (plugins.h). Woken, the engine takes the primary display over itself.
+    // A signed plugin (animelogon/plugin.h): its still (still.bmp, or the one its engine drew for the
+    // room it queued), then its engine's frames (plugins.h). Woken, the engine takes the primary
+    // display over itself.
     Plugin,
 };
 
@@ -52,7 +53,9 @@ struct Wallpaper {
     int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
     std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
-    // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes.
+    // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A
+    // plugin's: the still its engine draws for the room it has queued for the theme's next screen
+    // (PluginStillPath), which pluginstills.h has drawn.
     std::wstring ownStill;
     animelogon::Scaling fit = animelogon::Scaling::Fill;
     // How bright it is drawn (settings.h kBrightness): the theme's, whatever stands in for it.

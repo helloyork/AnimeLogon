@@ -16,9 +16,13 @@
 //   transition does not run. The engine puts its window beneath ours and says it took over; ours
 //   go at once. If it has not within kHandoverMs, it is ended and the screen gives way as any
 //   theme's does.
+// - The wake goes to the engine as ours begin to give way: once it took over, ours fade out over its
+//   window as the theme says, components and all.
 // - After a takeover the engine has the password screen until it exits (it does once the desktop
 //   is reached). The parked overlay watches it (Tend): no heartbeat for kHeartbeatMs ends it, and
-//   Windows' own screen shows, counted as dismissed as any abnormal ending is.
+//   Windows' own screen shows, counted as dismissed as any abnormal ending is. An engine back at its
+//   idle picture with nobody there (Idle) has the screen covered again, as a new logon screen is;
+//   it is replaced by a fresh one then.
 // - Its own sound is its own: AnimeLogon's background music does not play with it (plan.h).
 #pragma once
 
@@ -76,10 +80,13 @@ public:
     // the session is in use again.
     void Tend(bool used);
     bool Watching() const { return watching_; }
+    // The engine watched went back to its idle picture with nobody at the password screen: the screen
+    // is to be covered again.
+    bool Idle() const { return watching_ && idle_; }
 
 private:
     struct Chosen {
-        std::wstring id, version, dir;
+        std::wstring id, version, dir, theme;
         animelogon::skin::Values values;
         bool primary = false;
         int width = 0, height = 0;
@@ -91,7 +98,7 @@ private:
 
     std::optional<Chosen> chosen_;
     animelogon::plugin::Engine engine_;
-    bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false;
+    bool live_ = false, failed_ = false, woken_ = false, tookOver_ = false, watching_ = false, idle_ = false;
     ULONGLONG startedAt_ = 0, lastTick_ = 0, lastFrame_ = 0, fade_ = 0, wokeAt_ = 0;
     unsigned frames_ = 0;
     // Watching after a takeover.

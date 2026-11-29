@@ -163,6 +163,24 @@ TEST(PluginEngineFailuresAreSeen) {
         if (h) CloseHandle(h);
     }
     {
+        // Taken over, and back at its idle picture with nobody there: it says so, beats on, and leaves
+        // with 0 once stopped.
+        plugin::Engine e;
+        CHECK(e.Start(device.Get(), FakeLaunch(L"idle"), &why));
+        CHECK(Within(e, 15000, [&] { return e.taken() >= 1; }));
+        e.Wake();
+        CHECK(Within(e, 2000, [&] { return e.TookOver(); }));
+        CHECK(Within(e, 3000, [&] { return e.state() == pluginipc::kIdle; }));
+        const LONG beat = e.heartbeat();
+        CHECK(Within(e, 2000, [&] { return e.heartbeat() > beat + 3; }) && !e.Exited());
+        const DWORD pid = e.pid();
+        HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        e.Stop(2000);
+        DWORD code = 99;
+        CHECK(h && WaitForSingleObject(h, 2000) == WAIT_OBJECT_0 && GetExitCodeProcess(h, &code) && code == pluginipc::kExitNotWoken);
+        if (h) CloseHandle(h);
+    }
+    {
         // A program that is not there is not started.
         plugin::Engine e;
         plugin::Launch l = FakeLaunch(L"frames");
@@ -176,4 +194,60 @@ TEST(PluginEngineFailuresAreSeen) {
         l.width = 0;
         CHECK(!e.Start(device.Get(), l, &why));
     }
+}
+
+// Prepare mode (overlay/src/pluginstills.h): no device and no textures. The still's size, whether to
+// move on to another room and where the still goes reach the engine; it says the room queued and its
+// revision, which moves on only with an advance.
+TEST(PluginEnginePreparesTheNextRoom) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring dir = std::wstring(temp) + L"animelogon-prepare-" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(dir.c_str(), nullptr);
+    struct Result {
+        bool started = false, exited = false;
+        DWORD code = 99;
+        LONG state = -1, revision = -1;
+        std::string room;
+        uint64_t bytes = 0;
+    };
+    auto prepare = [&](bool advance, const wchar_t *behave) {
+        Result r;
+        plugin::Engine e;
+        plugin::Launch l = FakeLaunch(behave);
+        l.mode = pluginipc::Mode::Prepare;
+        l.state = dir + L"\\state";
+        l.stillOut = dir + L"\\still.bmp";
+        l.advance = advance;
+        DeleteFileW(l.stillOut.c_str());
+        std::wstring why;
+        r.started = e.Start(nullptr, l, &why);
+        r.exited = r.started && Within(e, 10000, [&] { return e.Exited(&r.code); });
+        r.state = e.state();
+        r.revision = e.roomRevision();
+        r.room = e.room();
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (GetFileAttributesExW(l.stillOut.c_str(), GetFileExInfoStandard, &a))
+            r.bytes = (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
+        CHECK(!e.Back() && !e.Front());
+        return r;
+    };
+    const uint64_t full = 54 + 64 * 32 * 4;
+    // The first call queues a room even without an advance.
+    Result r = prepare(false, L"frames");
+    CHECK(r.started && r.exited && r.code == 0 && r.state == pluginipc::kPrepared);
+    CHECK(r.revision == 1 && r.room == "room-1" && r.bytes == full);
+    // Keep: the same room.
+    r = prepare(false, L"frames");
+    CHECK(r.code == 0 && r.revision == 1 && r.room == "room-1" && r.bytes == full);
+    // Advance: another.
+    r = prepare(true, L"frames");
+    CHECK(r.code == 0 && r.state == pluginipc::kPrepared && r.revision == 2 && r.room == "room-2" && r.bytes == full);
+    // An engine that leaves without saying it prepared, or writes another size, is seen as such.
+    r = prepare(false, L"unprepared");
+    CHECK(r.exited && r.code == 0 && r.state != pluginipc::kPrepared);
+    r = prepare(false, L"badstill");
+    CHECK(r.code == 0 && r.bytes == 54 + 32 * 32 * 4);
+    DeleteFileW((dir + L"\\still.bmp").c_str());
+    secure::RemoveTree(dir);
 }

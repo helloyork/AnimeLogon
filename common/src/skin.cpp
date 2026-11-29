@@ -861,7 +861,8 @@ void ReadLineOwn(Applied &a, Line *line) {
 // A text, bar or spectrum's attributes but its name, condition and value: format 1 names data
 // in a value, format 2 evaluates it.
 void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
-    text->bar = element == L"bar";
+    text->slider = element == L"slider";
+    text->bar = element == L"bar" || text->slider;
     text->spectrum = element == L"spectrum";
     text->image = element == L"image";
     text->shape = element == L"shape";
@@ -917,6 +918,7 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
         text->track = a.Color(L"track", text->track);
         text->trackOpacity = a.Number(L"track-opacity", text->trackOpacity);
         text->space = a.Number(L"space", 0.0f);
+        text->thumb = text->slider ? a.Number(L"thumb", 0.0f) : 0.0f;
         return;
     }
     text->font = a.String(L"font");
@@ -1007,6 +1009,12 @@ const AttributeSpec kShapeElement[] = {
     {L"space", Type::Number, 0, 4},           {L"d", Type::Path},
     {L"viewbox", Type::ViewBox},              {L"dash", Type::Dash},
     {L"colors", Type::Stops},                 {L"angle", Type::Number, -360, 360}};
+// A <slider>: a bar's look, its knob, and how far the wheel moves it.
+const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
+                                 {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
+                                 {L"opacity", Type::Number, 0, 1},     {L"track", Type::Color},
+                                 {L"track-opacity", Type::Number, 0, 1}, {L"space", Type::Number, 0, 4},
+                                 {L"thumb", Type::Number, 0, 2},       {L"step", Type::Number, 0.005, 0.5}};
 const AttributeSpec kAnimate[] = {{L"attribute", Type::Name},      {L"from", Type::Values},
                                   {L"to", Type::Values},           {L"values", Type::Values},
                                   {L"duration", Type::Number, 0.01, 3600}, {L"delay", Type::Number, 0, 3600},
@@ -1021,7 +1029,8 @@ const AttributeSpec *Among(const AttributeSpec (&specs)[N], const std::wstring &
 }
 
 bool IsInlineElement(const std::wstring &element) {
-    return element == L"text" || element == L"bar" || element == L"spectrum" || element == L"image" || element == L"shape";
+    return element == L"text" || element == L"bar" || element == L"spectrum" || element == L"image" || element == L"shape" ||
+           element == L"slider";
 }
 
 const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring &attribute) {
@@ -1030,6 +1039,7 @@ const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring
         if (const AttributeSpec *s = Among(kTransform, attribute)) return s;
     if (element == L"image") return Among(kImage, attribute);
     if (element == L"shape") return Among(kShapeElement, attribute);
+    if (element == L"slider") return Among(kSlider, attribute);
     if (element == L"text")
         if (const AttributeSpec *s = Among(kText2, attribute)) return s;
     if (element == L"line")
@@ -1113,7 +1123,7 @@ void ReadBackdrop(const Evaluated &attributes, Panel *panel) {
 }
 
 const wchar_t *ElementOf(const Text &text) {
-    return text.bar ? L"bar" : text.spectrum ? L"spectrum" : text.image ? L"image" : text.shape ? L"shape" : L"text";
+    return text.slider ? L"slider" : text.bar ? L"bar" : text.spectrum ? L"spectrum" : text.image ? L"image" : text.shape ? L"shape" : L"text";
 }
 
 float *NumberOf(Text &t, const std::wstring &a) {
@@ -1130,6 +1140,7 @@ float *NumberOf(Text &t, const std::wstring &a) {
         if (a == L"thickness") return &t.thickness;
         if (a == L"radius") return &t.radius;
         if (a == L"track-opacity") return &t.trackOpacity;
+        if (a == L"thumb" && t.slider) return &t.thumb;
         if (a == L"value") return &t.fraction;
         return nullptr;
     }
@@ -1227,7 +1238,8 @@ int Animatable(const std::wstring &element, const std::wstring &attribute) {
     }
     if (!IsInlineElement(element)) return 0;
     Text t;
-    t.bar = element == L"bar";
+    t.slider = element == L"slider";
+    t.bar = element == L"bar" || t.slider;
     t.spectrum = element == L"spectrum";
     t.image = element == L"image";
     t.shape = element == L"shape";
@@ -1978,7 +1990,8 @@ bool Same(const Text &a, const Text &b) {
            a.trackOpacity == b.trackOpacity && a.spectrum == b.spectrum && (!a.spectrum || Same(a.audio, b.audio)) &&
            a.literal == b.literal && a.fraction == b.fraction && a.strike == b.strike && a.image == b.image &&
            a.shape == b.shape && a.figure == b.figure && a.stroke == b.stroke && a.strokeWidth == b.strokeWidth &&
-           a.strokeOpacity == b.strokeOpacity && a.start == b.start && a.sweep == b.sweep;
+           a.strokeOpacity == b.strokeOpacity && a.start == b.start && a.sweep == b.sweep && a.slider == b.slider &&
+           a.thumb == b.thumb;
 }
 
 bool Same(const Panel &a, const Panel &b) {
@@ -2016,7 +2029,7 @@ bool operator==(const Resolved &a, const Resolved &b) {
         if (!Same(a.panels[p], b.panels[p])) return false;
     return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
         return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
-               x.wheelDown == y.wheelDown;
+               x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step;
     });
 }
 

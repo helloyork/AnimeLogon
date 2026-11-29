@@ -18,10 +18,12 @@ animelogon_add_executable(overlay
         src/scenes.cpp
         src/plugins.cpp
         src/scenestills.cpp
+        src/pluginstills.cpp
         src/staticcover.cpp
         src/stills.cpp
         src/otherdisplays.cpp
         src/gpublur.cpp
+        src/systemcontrol.cpp
     DESCRIPTION "AnimeLogon Lock Screen"
     LIBS animelogon_render animelogon_scene_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
          wtsapi32 shcore runtimeobject)

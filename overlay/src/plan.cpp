@@ -51,6 +51,12 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         w.pluginVersion = info.pluginVersion;
         w.sceneWidth = info.width;
         w.sceneHeight = info.height;
+        // Its engine draws the room it has queued for the theme's next screen (pluginstills.h); until
+        // it has, still.bmp shows its first room.
+        long revision = 0;
+        store.PluginRoom(info.id, theme.themeId, &revision);
+        w.ownStill = animelogon::PluginStillPath(theme.themeId, info.id, info.pluginVersion, revision, w.values);
+        if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
     } else {
         w.source = Source::Video;
         w.path = info.videoPath;

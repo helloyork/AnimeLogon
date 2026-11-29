@@ -100,8 +100,10 @@ std::string StillPng() {
 }
 
 struct FakePlugin {
-    std::string id = "0123456789abcdef", version = "1.0.0", arch = ToUtf8(plugin::Architecture());
+    std::string id = "0123456789abcdef", version = "1.0.0";
     int contract = plugin::kContract, key = 7;
+    // The program for each architecture, as <engine arch exe>.
+    std::map<std::string, std::string> engines = {{ToUtf8(plugin::Architecture()), "engine/engine.exe"}};
     std::map<std::string, std::string> files = {
         {"engine/engine.exe", "MZ not really a program"},
         {"assets/room.bin", "the room"},
@@ -111,10 +113,11 @@ struct FakePlugin {
 
     std::string Manifest() const {
         std::string x = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<plugin id=\"" + id + "\" version=\"" + version +
-                        "\" contract=\"" + std::to_string(contract) + "\" key=\"" + std::to_string(key) + "\" arch=\"" + arch + "\">\n";
+                        "\" contract=\"" + std::to_string(contract) + "\" key=\"" + std::to_string(key) + "\">\n";
         x += "  <name lang=\"en\" text=\"A test plugin\"/>\n  <name lang=\"zh-Hans\" text=\"Test\"/>\n";
         x += "  <scene width=\"3840\" height=\"2160\" still=\"still.png\" thumb=\"thumb.png\"/>\n";
-        x += "  <engine exe=\"engine/engine.exe\"/>\n  <timing prepare_after_desktop_ms=\"15000\"/>\n";
+        for (const auto &[arch, exe] : engines) x += "  <engine arch=\"" + arch + "\" exe=\"" + exe + "\"/>\n";
+        x += "  <timing prepare_after_desktop_ms=\"15000\"/>\n";
         x += kSettings;
         x += "  <files>\n";
         for (const auto &[path, bytes] : files)
@@ -184,7 +187,8 @@ TEST(PluginManifestReads) {
     const FakePlugin p;
     CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
     CHECK(m.id == L"0123456789abcdef" && m.version == L"1.0.0" && m.contract == plugin::kContract && m.key == 7);
-    CHECK(m.arch == plugin::Architecture() && m.width == 3840 && m.height == 2160 && m.prepareAfterDesktopMs == 15000);
+    CHECK(m.engines.size() == 1 && m.engines.at(plugin::Architecture()) == "engine/engine.exe");
+    CHECK(m.width == 3840 && m.height == 2160 && m.prepareAfterDesktopMs == 15000);
     CHECK(m.engine == "engine/engine.exe" && m.still == "still.png" && m.thumb == "thumb.png" && m.files.size() == 4);
     CHECK(m.Name(L"en") == L"A test plugin" && m.Name(L"ja") == L"Test");
     CHECK(m.settings.size() == 7);
@@ -217,10 +221,15 @@ TEST(PluginManifestRefuses) {
     CHECK(refuses("<plugin id=\"0123456789abcdef\"", "<plugin id=\"0123456789ABCDEF\""));
     CHECK(refuses("version=\"1.0.0\"", "version=\"1.0.0-beta\""));
     CHECK(refuses("arch=\"", "arch=\"x86\" x=\""));
+    CHECK(refuses("arch=\"", "arch=\"x86\" exe=\"engine/x86.exe\"/>\n  <engine arch=\""));
+    // Each <engine> names its architecture, once; <plugin> no longer does.
+    CHECK(refuses("key=\"7\">", "key=\"7\" arch=\"x64\">"));
+    CHECK(refuses("<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" ", "<engine "));
+    CHECK(refuses("<timing ", "<engine arch=\"" + ToUtf8(plugin::Architecture()) + "\" exe=\"engine/engine.exe\"/>\n  <timing "));
     CHECK(refuses("<plugin ", "<plugins "));
     CHECK(refuses("<timing ", "<extra/>\n  <timing "));
     CHECK(refuses("  <name lang=\"en\" text=\"A test plugin\"/>\n", "  <name lang=\"fr\" text=\"Un test\"/>\n"));
-    CHECK(refuses("<engine exe=\"engine/engine.exe\"/>", "<engine exe=\"assets/room.bin\"/>"));
+    CHECK(refuses("exe=\"engine/engine.exe\"/>", "exe=\"assets/room.bin\"/>"));
     CHECK(refuses("still=\"still.png\"", "still=\"missing.png\""));
     CHECK(refuses("<scene width=\"3840\"", "<scene width=\"0\""));
     CHECK(refuses("<file path=\"assets/room.bin\"", "<file path=\"../room.bin\""));
@@ -321,9 +330,24 @@ TEST(PluginArchiveRefusesWhatDoesNotVerify) {
     withdrawn.revokedManifests.push_back(Sha256Of(xml.data(), xml.size()));
     CHECK(!Checks(Pack(xml, &sig, p.files), withdrawn, &why) && Contains(why, L"withdrawn"));
     // Made for another architecture or contract, though properly signed.
+    const std::string mine = ToUtf8(plugin::Architecture()), theirs = mine == "x64" ? "arm64" : "x64";
     FakePlugin arm = p;
-    arm.arch = arm.arch == "x64" ? "arm64" : "x64";
+    arm.engines = {{theirs, "engine/engine.exe"}};
     CHECK(!Checks(Signed(arm, key), trust, &why) && Contains(why, L"runs as"));
+    // One package for both: each architecture starts its own program, and both are checked.
+    FakePlugin both = p;
+    both.engines = {{mine, "engine/" + mine + "/engine.exe"}, {theirs, "engine/" + theirs + "/engine.exe"}};
+    both.files.erase("engine/engine.exe");
+    both.files["engine/" + mine + "/engine.exe"] = "MZ this one";
+    both.files["engine/" + theirs + "/engine.exe"] = "MZ the other";
+    plugin::Checked checked;
+    CHECK(plugin::CheckArchiveBytes(Signed(both, key), &checked, &why, trust));
+    CHECK(checked.manifest.engines.size() == 2 && checked.manifest.engine == "engine/" + mine + "/engine.exe");
+    files = both.files;
+    files["engine/" + theirs + "/engine.exe"] = "MZ the othe!";
+    const std::string bothXml = both.Manifest();
+    const std::vector<uint8_t> bothSig = key.Sign(bothXml);
+    CHECK(!Checks(Pack(bothXml, &bothSig, files), trust, &why) && Contains(why, L"hash"));
     FakePlugin later = p;
     later.contract = plugin::kContract + 1;
     CHECK(!Checks(Signed(later, key), trust, &why) && Contains(why, L"contract"));
@@ -375,6 +399,40 @@ TEST(PluginWallpaperInfoRoundTrips) {
     CHECK(ParseWallpaperInfo(L"type = video\r\nwidth = 10\r\nheight = 10\r\nframe_rate = 30/1\r\nduration_ms = 1000\r\nplugin_version = 1.0\r\ncontract = 1\r\n",
                              &back, &why));
     CHECK(back.kind == WallpaperKind::Video && back.pluginVersion.empty() && back.pluginContract == 0);
+}
+
+// The still a theme's next screen starts with is named by the room its engine queued, its version and
+// the theme's values (contract 1, prepare mode): any of them changing names another file, in the
+// theme's name, beside the scenes' stills.
+TEST(PluginStillIsNamedByItsRoom) {
+    const std::wstring theme = L"aaaaaaaaaaaaaaaa", id = L"5555555555555555";
+    const std::map<std::wstring, std::wstring> values{{L"room-a", L"off"}};
+    const std::wstring path = PluginStillPath(theme, id, L"1.8.0", 3, values);
+    CHECK(!path.empty() && path == PluginStillPath(theme, id, L"1.8.0", 3, values));
+    CHECK(path.rfind(StillsDir() + L"\\" + theme + L"-", 0) == 0 && path.size() == StillsDir().size() + 1 + 16 + 1 + 16 + 4);
+    CHECK(path != PluginStillPath(theme, id, L"1.8.0", 4, values));
+    CHECK(path != PluginStillPath(theme, id, L"1.8.1", 3, values));
+    CHECK(path != PluginStillPath(theme, id, L"1.8.0", 3, {}));
+    CHECK(path != PluginStillPath(theme, L"6666666666666666", L"1.8.0", 3, values));
+    // Unlike a scene's, it has a name without values too: the room is still the engine's choice.
+    CHECK(!PluginStillPath(theme, id, L"1.8.0", 0, {}).empty() && SceneStillPath(theme, id, {}).empty());
+    CHECK(PluginStillPath(L"nope", id, L"1.8.0", 3, values).empty() && PluginStillPath(theme, L"nope", L"1.8.0", 3, values).empty());
+    // Where the engine keeps a theme's state, and the room's record beside it.
+    CHECK(plugin::StateDir(id, theme) == plugin::StatesDir() + L"\\" + id + L"\\" + theme);
+    CHECK(plugin::RoomPath(id, theme) == plugin::StateDir(id, theme) + L".room");
+}
+
+TEST(PluginRoomRecordRoundTrips) {
+    plugin::Room r{42, "night_3"}, back;
+    CHECK(plugin::ParseRoom(plugin::SerializeRoom(r), &back) && back.revision == 42 && back.name == "night_3");
+    CHECK(plugin::ParseRoom("revision=7\n", &back) && back.revision == 7 && back.name.empty());
+    CHECK(plugin::ParseRoom("room=x\r\nrevision=2147483647\r\nlater=1\r\n", &back) && back.revision == 2147483647 && back.name == "x");
+    for (const char *bad : {"", "room=x\n", "revision=\n", "revision=-1\n", "revision=2147483648\n", "revision=1x\n",
+                            "revision=1\nrevision=2\n", "revision=1\nroom=\x01\n", "revision 1\n"})
+        CHECK(!plugin::ParseRoom(bad, &back));
+    CHECK(!plugin::ParseRoom("revision=1\nroom=" + std::string(64, 'a') + "\n", &back));
+    // Nothing is read for ids that are not ones.
+    CHECK(!plugin::ReadRoom(L"..", L"aaaaaaaaaaaaaaaa", &back) && !plugin::ReadRoom(L"5555555555555555", L"..\\x", &back));
 }
 
 TEST(PluginEngineValues) {

@@ -91,6 +91,13 @@ std::wstring WallpaperImagePath(const std::wstring &id);  // image.bmp
 std::wstring StillsDir();
 std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
                             const std::map<std::wstring, std::wstring> &values);
+// A signed plugin's still for a theme's next screen, which its engine draws for the room it has queued
+// (plugin.h ReadRoom): named as a scene's is, the digits from a hash of the plugin, its version, the
+// room's revision and the theme's values, so that another room, version or values name another file
+// -- and the sign-in background baked from it follows. Written by the overlay (overlay/src/
+// pluginstills.h). Empty when an id is not one.
+std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
+                             long revision, const std::map<std::wstring, std::wstring> &values);
 
 // wallpaper.ini: one `key = value` per line, unknown keys ignored. `type`, `width` and `height`
 // are required, and for a video also `frame_rate` and `duration_ms`. `why` says what was wrong.
