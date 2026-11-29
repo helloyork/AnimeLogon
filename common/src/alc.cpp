@@ -257,8 +257,9 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 }
 
 const std::vector<std::wstring> &DataRoots() {
-    static const std::vector<std::wstring> roots = {L"time",     L"battery",  L"power", L"media",   L"session",
-                                                    L"system",   L"wallpaper", L"settings", L"store", L"service", L"component"};
+    static const std::vector<std::wstring> roots = {L"time",      L"battery",  L"power",    L"media", L"session",
+                                                    L"system",    L"network",  L"keyboard", L"wallpaper",
+                                                    L"settings",  L"store",    L"service",  L"component"};
     return roots;
 }
 

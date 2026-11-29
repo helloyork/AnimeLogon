@@ -25,9 +25,11 @@ animelogon_add_executable(overlay
         src/gpublur.cpp
         src/systemcontrol.cpp
         src/mediacontrol.cpp
+        src/machinefeed.cpp
+        src/readings.cpp
     DESCRIPTION "AnimeLogon Lock Screen"
     LIBS animelogon_render animelogon_scene_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
-         wtsapi32 shcore runtimeobject)
+         wtsapi32 shcore runtimeobject pdh iphlpapi ws2_32)
 
 animelogon_compile_shader(overlay ${CMAKE_CURRENT_SOURCE_DIR}/shaders/video.hlsl
     VS vs_5_0 g_vs video_vs.h)

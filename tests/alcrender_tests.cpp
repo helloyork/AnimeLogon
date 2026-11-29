@@ -307,3 +307,49 @@ TEST(alcrender_draws_images_from_its_folder) {
     secure::RemoveTree(dir);
     if (SUCCEEDED(co)) CoUninitialize();
 }
+
+TEST(alcrender_reads_the_machine_network_and_keyboard_apart) {
+    auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
+    alc::Reads r = reads(L"<panel><text>{system.cpu} {system.uptime}</text></panel>");
+    CHECK(r.machine && !r.system && !r.network && !r.keyboard);
+    r = reads(L"<panel><text>{system.volume}</text></panel>");
+    CHECK(r.system && !r.machine);
+    r = reads(L"<panel>{@const s = system}<text>{s.gpu}</text></panel>");
+    CHECK(r.system && r.machine);
+    r = reads(L"<panel><text>{network.name} {keyboard.caps}</text></panel>");
+    CHECK(r.network && r.keyboard && !r.machine && !r.system);
+}
+
+TEST(alcrender_shows_the_machine_network_and_keyboard) {
+    data::Snapshot s;
+    s.machine.cpu = 0.234f;
+    s.machine.memory = 0.58f;
+    s.machine.memoryUsed = 9.0 * (1ull << 30);
+    s.machine.memoryTotal = 16.0 * (1ull << 30);
+    s.machine.disk = 0.62f;
+    s.machine.diskFree = 1000.7;
+    s.machine.diskTotal = 4000.0;
+    s.machine.bootAt = 1000ull * 10000000ull;
+    s.machine.restart = true;
+    s.network.state = data::NetworkState::Internet;
+    s.network.kind = data::NetworkKind::Wifi;
+    s.network.name = L"Home";
+    s.network.signal = 0.8f;
+    s.keyboard.caps = 1;
+    s.keyboard.language = L"zh-CN";
+    alc::Moment m = At(&s);
+    m.utc = (1000ull + 3 * 3600 + 7) * 10000000ull;
+    const std::wstring markup =
+        L"<panel><line><text>{system.cpu} {system.memory} {string.format('%.0f', system.memory_used / 2^30)}/"
+        L"{string.format('%.0f', system.memory_total / 2^30)} {system.disk} {system.disk_free}/{system.disk_total}</text></line>"
+        L"<line><text>{system.gpu or 'nogpu'} {system.uptime} {system.restart}</text></line>"
+        L"<line><text>{network.state} {network.kind} {network.name} {network.signal}</text></line>"
+        L"<line><text>{keyboard.caps} {keyboard.language}</text></line></panel>";
+    CHECK(Words(Render(markup, m)) == L"0.23 0.58 9/16 0.62 1000/4000|nogpu 10807 true|internet wifi Home 0.8|true zh-CN");
+    // Nothing read yet: no values, the network none, Caps Lock not known.
+    data::Snapshot none;
+    CHECK(Words(Render(L"<panel><text>{system.cpu}/{system.uptime}/{system.restart}/{network.state}/{network.name}/"
+                       L"{keyboard.caps}/{keyboard.language}</text></panel>",
+                       At(&none))) == L"///none///");
+    CHECK(Words(Render(L"<panel><text>{network.state} {network.kind}</text></panel>", At(nullptr))) == L"none none");
+}

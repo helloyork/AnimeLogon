@@ -644,6 +644,9 @@
   "label.阴影 {n}": "Shadow {n}",
   "label.面板 {n}": "Panel {n}",
   "label.音频": "Audio",
+  "label.系统状态": "System",
+  "label.网络": "Network",
+  "label.键盘": "Keyboard",
   "label.音频频谱": "Audio spectrum",
   "label.频段可达到的最大高度，相对于组件大小。": "The farthest the bands reach, relative to the component's size.",
   "label.频段数量": "Number of bands",
@@ -901,6 +904,7 @@
   "sample.album": "Sample album",
   "sample.app": "Music",
   "sample.device": "Speakers",
+  "sample.network": "Home Wi-Fi",
   "sample.artist": "Sample artist",
   "sample.title": "Sample song",
 

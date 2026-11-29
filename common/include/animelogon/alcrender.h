@@ -60,9 +60,14 @@ struct Reads {
     bool media = false;
     bool session = false;
     bool audio = false;  // it has a spectrum
-    // system.*, a slider that sets one, or a button or key that acts on the machine
-    // (alc::SystemAction).
+    // system.volume, .mute, .device or .brightness, a slider that sets one, or a button or key that
+    // acts on the machine (alc::SystemAction).
     bool system = false;
+    // How busy the machine is: system.cpu, .memory, .memory_used, .memory_total, .disk, .disk_free,
+    // .disk_total, .gpu, .uptime or .restart.
+    bool machine = false;
+    bool network = false;   // network.*
+    bool keyboard = false;  // keyboard.*
     // A slider on media.progress or a button or key with a media action (alc::MediaAction): `media`
     // too, since what it does depends on what plays.
     bool controlsMedia = false;

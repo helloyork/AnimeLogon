@@ -104,6 +104,23 @@ bool CredentialMonitor(RECT *monitor, const wchar_t **why) {
     return true;
 }
 
+HWND LogonWindow() {
+    for (HWND w = GetTopWindow(nullptr); w; w = GetWindow(w, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(w)) continue;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (!p) continue;
+        wchar_t image[MAX_PATH] = L"";
+        DWORD n = ARRAYSIZE(image);
+        const bool ok = QueryFullProcessImageNameW(p, 0, image, &n) != FALSE;
+        CloseHandle(p);
+        const wchar_t *name = wcsrchr(image, L'\\');
+        if (ok && name && _wcsicmp(name + 1, L"LogonUI.exe") == 0) return w;
+    }
+    return nullptr;
+}
+
 bool ShutdownUnderway() {
     if (GetSystemMetrics(SM_SHUTTINGDOWN)) return true;
     const DWORD self = GetCurrentProcessId();

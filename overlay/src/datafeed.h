@@ -1,13 +1,15 @@
 // The data the components show besides the clock, as the logon screen may see it: the
 // battery, read here, what is playing, from live.ini (animelogon/live.h) -- the service's
 // copy of what the signed-in person's own session reported -- and the volume and brightness,
-// from SystemControl when a component reads or sets them -- and the wallpaper as components have
-// changed it, from the screen itself.
+// from SystemControl when a component reads or sets them -- how busy the machine is and its
+// network, from MachineFeed when a component reads them -- the keyboard, read here when a
+// component reads it -- and the wallpaper as components have changed it, from the screen itself.
 #pragma once
 
 #include <windows.h>
 
 #include "animelogon/data.h"
+#include "machinefeed.h"
 #include "mediacontrol.h"
 #include "systemcontrol.h"
 
@@ -21,6 +23,10 @@ public:
     bool Poll(animelogon::data::Snapshot *out);
     // Where the volume and brightness come from; null (the default) leaves them unknown.
     void SetSystem(SystemControl *system) { system_ = system; }
+    // Where the machine's readings and its network come from; null (the default) leaves them unknown.
+    void SetMachine(MachineFeed *machine) { machine_ = machine; }
+    // Reads the keyboard (Caps Lock, the input language) from now on.
+    void ReadKeyboard() { keyboard_ = true; }
     // What was asked of what plays, shown until it answers (MediaControl::Shown); null: nothing.
     void SetMediaControl(MediaControl *control) { control_ = control; }
     // The wallpaper as it is now (data::Wallpaper), for the next Poll.
@@ -32,7 +38,10 @@ private:
     DWORD session_;
     bool media_;
     SystemControl *system_ = nullptr;
+    MachineFeed *machine_ = nullptr;
     MediaControl *control_ = nullptr;
+    bool keyboard_ = false;
+    ULONGLONG keyboardAt_ = 0;
     animelogon::data::Wallpaper wallpaper_;
     ULONGLONG batteryAt_ = 0, liveAt_ = 0;
     FILETIME liveWritten_{};

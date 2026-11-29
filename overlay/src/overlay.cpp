@@ -1113,6 +1113,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     ComponentLayer layer;
     // Started once a component reads or sets the volume or brightness; it outlives the feed.
     std::unique_ptr<SystemControl> system;
+    // Started once a component reads how busy the machine is or its network; it outlives the feed.
+    std::unique_ptr<MachineFeed> machine;
     MediaControl mediaControl;
     DataFeed feed(g_overlay.session, settings.media);
     feed.SetMediaControl(&mediaControl);
@@ -1156,6 +1158,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                     system->Start();
                     feed.SetSystem(system.get());
                 }
+                if (it->second != kNone && c.format2 && (c.format2->reads().machine || c.format2->reads().network)) {
+                    if (!machine) {
+                        machine = std::make_unique<MachineFeed>();
+                        feed.SetMachine(machine.get());
+                    }
+                    machine->Want(c.format2->reads().machine, c.format2->reads().network);
+                }
+                if (it->second != kNone && c.format2 && c.format2->reads().keyboard) feed.ReadKeyboard();
             }
         }
         withComponents = layer.size() > 0;

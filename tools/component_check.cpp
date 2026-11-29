@@ -693,6 +693,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.session, L"the session");
     add(reads.audio, L"the sound playing");
     add(reads.system, L"the volume and brightness");
+    add(reads.machine, L"how busy the machine is");
+    add(reads.network, L"the network");
+    add(reads.keyboard, L"the keyboard");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;

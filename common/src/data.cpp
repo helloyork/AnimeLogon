@@ -181,7 +181,47 @@ Snapshot Sample(uint64_t now) {
     s.system.device = i18n::Tr("sample.device");
     s.system.brightness = 0.8f;
     s.wallpaper.volume = 1.0f;
+    s.machine.cpu = 0.23f;
+    s.machine.memoryTotal = 16.0 * (1ull << 30);
+    s.machine.memoryUsed = 9.3 * (1ull << 30);
+    s.machine.memory = 0.58f;
+    s.machine.diskTotal = 512.0 * (1ull << 30);
+    s.machine.diskFree = 195.0 * (1ull << 30);
+    s.machine.disk = 0.62f;
+    s.machine.gpu = 0.12f;
+    // Up for three days, four hours and twelve minutes.
+    s.machine.bootAt = now - (uint64_t)((3 * 24 + 4) * 3600 + 12 * 60) * 10000000ull;
+    s.network.state = NetworkState::Internet;
+    s.network.kind = NetworkKind::Wifi;
+    s.network.name = i18n::Tr("sample.network");
+    s.network.signal = 0.8f;
+    s.keyboard.caps = 0;
+    s.keyboard.language = L"en-US";
     return s;
+}
+
+unsigned Differences(const Snapshot &a, const Snapshot &b) {
+    unsigned parts = 0;
+    const Battery &x = a.battery, &y = b.battery;
+    if (x.state != y.state || x.percent != y.percent || x.secondsLeft != y.secondsLeft || x.mains != y.mains || x.saver != y.saver)
+        parts |= kBatteryPart;
+    const Media &m = a.media, &n = b.media;
+    if (m.state != n.state || m.title != n.title || m.artist != n.artist || m.album != n.album || m.app != n.app ||
+        m.position != n.position || m.duration != n.duration || m.rate != n.rate || m.at != n.at)
+        parts |= kMediaPart;
+    const System &s = a.system, &t = b.system;
+    if (s.volume != t.volume || s.mute != t.mute || s.device != t.device || s.brightness != t.brightness) parts |= kSystemPart;
+    const Wallpaper &w = a.wallpaper, &v = b.wallpaper;
+    if (w.volume != v.volume || w.mute != v.mute || w.paused != v.paused) parts |= kWallpaperPart;
+    const Machine &c = a.machine, &d = b.machine;
+    if (c.cpu != d.cpu || c.memory != d.memory || c.memoryUsed != d.memoryUsed || c.memoryTotal != d.memoryTotal ||
+        c.disk != d.disk || c.diskFree != d.diskFree || c.diskTotal != d.diskTotal || c.gpu != d.gpu || c.bootAt != d.bootAt ||
+        c.restart != d.restart)
+        parts |= kMachinePart;
+    const Network &e = a.network, &f = b.network;
+    if (e.state != f.state || e.kind != f.kind || e.name != f.name || e.signal != f.signal) parts |= kNetworkPart;
+    if (a.keyboard.caps != b.keyboard.caps || a.keyboard.language != b.keyboard.language) parts |= kKeyboardPart;
+    return parts;
 }
 
 bool ParseDate(const std::wstring &text, Date *out) {
@@ -214,6 +254,9 @@ const wchar_t *LabelOf(Source source) {
     case Source::Media: return L"正在播放";
     case Source::Until: return L"倒计时";
     case Source::Audio: return L"音频";
+    case Source::Machine: return L"系统状态";
+    case Source::Network: return L"网络";
+    case Source::Keyboard: return L"键盘";
     }
     return L"";
 }

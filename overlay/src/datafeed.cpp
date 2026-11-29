@@ -12,18 +12,19 @@ namespace {
 
 using namespace animelogon;
 
-constexpr ULONGLONG kBatteryMs = 1000, kLiveMs = 500;
+constexpr ULONGLONG kBatteryMs = 1000, kLiveMs = 500, kKeyboardMs = 250;
 
-bool Same(const data::Snapshot &a, const data::Snapshot &b) {
-    const data::Battery &x = a.battery, &y = b.battery;
-    const data::Media &m = a.media, &n = b.media;
-    const data::System &s = a.system, &t = b.system;
-    const data::Wallpaper &w = a.wallpaper, &v = b.wallpaper;
-    return w.volume == v.volume && w.mute == v.mute && w.paused == v.paused && s.volume == t.volume && s.mute == t.mute && s.device == t.device && s.brightness == t.brightness &&
-           x.state == y.state && x.percent == y.percent && x.secondsLeft == y.secondsLeft && x.mains == y.mains &&
-           m.state == n.state &&
-           m.title == n.title && m.artist == n.artist && m.album == n.album && m.app == n.app &&
-           m.position == n.position && m.duration == n.duration && m.rate == n.rate && m.at == n.at;
+// The keyboard as the password box takes it: Caps Lock, and the input language of LogonUI's window
+// (the one the password is typed into), or of this thread while LogonUI has none.
+data::Keyboard ReadKeyboardNow() {
+    data::Keyboard k;
+    k.caps = (GetKeyState(VK_CAPITAL) & 1) ? 1 : 0;
+    const HWND logon = screen::LogonWindow();
+    const HKL layout = GetKeyboardLayout(logon ? GetWindowThreadProcessId(logon, nullptr) : 0);
+    wchar_t name[LOCALE_NAME_MAX_LENGTH] = L"";
+    if (layout && LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)layout), SORT_DEFAULT), name, ARRAYSIZE(name), 0) > 0)
+        k.language = name;
+    return k;
 }
 
 }  // namespace
@@ -70,6 +71,11 @@ bool DataFeed::Poll(data::Snapshot *out) {
         }
     }
     if (system_) system_->Read(&next.system);
+    if (machine_) machine_->Read(&next.machine, &next.network);
+    if (keyboard_ && (first_ || !keyboardAt_ || now - keyboardAt_ >= kKeyboardMs)) {
+        keyboardAt_ = now;
+        next.keyboard = ReadKeyboardNow();
+    }
     next.wallpaper = wallpaper_;
     now_ = next;
     if (control_) {
@@ -77,7 +83,7 @@ bool DataFeed::Poll(data::Snapshot *out) {
         GetSystemTimeAsFileTime(&utc);
         next.media = control_->Shown(next.media, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
     }
-    const bool differs = first_ || !Same(next, shown_);
+    const bool differs = first_ || data::Differences(next, shown_) != 0;
     first_ = false;
     shown_ = next;
     if (differs) *out = shown_;

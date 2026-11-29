@@ -399,3 +399,21 @@ TEST(SettingsKeepWhetherWhatIsPlayingIsShown) {
     Settings bad = ParseSettings(L"theme = default\r\nmedia = maybe\r\n", &problems);
     CHECK(bad.media && problems.size() == 1);
 }
+
+TEST(DataDifferencesNameThePartsThatChanged) {
+    data::Snapshot a, b;
+    CHECK(data::Differences(a, b) == 0);
+    b.machine.cpu = 0.5f;
+    CHECK(data::Differences(a, b) == data::kMachinePart);
+    b.keyboard.caps = 1;
+    CHECK(data::Differences(a, b) == (data::kMachinePart | data::kKeyboardPart));
+    b = a;
+    b.network.name = L"Home";
+    b.battery.percent = 40;
+    CHECK(data::Differences(a, b) == (data::kNetworkPart | data::kBatteryPart));
+    b = a;
+    b.system.volume = 0.3f;
+    b.wallpaper.paused = true;
+    b.media.title = L"x";
+    CHECK(data::Differences(a, b) == (data::kSystemPart | data::kWallpaperPart | data::kMediaPart));
+}

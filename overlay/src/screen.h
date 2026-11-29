@@ -51,6 +51,10 @@ CredentialChoice ChooseCredentialDisplay(const std::vector<RECT> &logonUi, const
 // how it was told, for the log.
 bool CredentialMonitor(RECT *monitor, const wchar_t **why = nullptr);
 
+// LogonUI's topmost visible window on this desktop (the one the password is typed into while the
+// password box is up), or null.
+HWND LogonWindow();
+
 // Windows' shutdown screen is on this desktop.
 bool ShutdownUnderway();
 

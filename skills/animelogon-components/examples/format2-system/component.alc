@@ -1,0 +1,47 @@
+<meta format="2" name="Machine at a glance" author="AnimeLogon"/>
+
+<!-- How busy the machine is, its network and Caps Lock: a bar each for the processor, the memory,
+     the graphics and the drive, how long Windows has been up, and a line for the connection. Any
+     of them can be missing (no graphics counters, no network); a line without its reading is left
+     out rather than shown empty. Sizes in bytes are turned into gigabytes here, in the markup. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+  <color id="fill" label="Bar colour" default="#7FD4FF"/>
+</settings>
+
+<panel anchor="top-right" size="4" margin="5">
+  <backdrop shape="plate" opacity="0.3" blur="0.3"/>
+  {#each {{"CPU", system.cpu}, {"Memory", system.memory}, {"GPU", system.gpu}, {"Disk", system.disk}} as row}
+    {#if row[2]}
+      <line gap="0.2">
+        <text size="0.45" max="3" color={settings.ink}>{row[1]}</text>
+        <bar value={row[2]} length="5" thickness="0.12" space="0.4" color={settings.fill} track={settings.ink}/>
+        <text size="0.45" figures="tabular" space="0.4" color={settings.ink}>{math.floor(row[2] * 100 + 0.5) .. "%"}</text>
+      </line>
+    {/if}
+  {/each}
+  {#if system.memory_used and system.memory_total}
+    <line gap="0.1">
+      <text size="0.35" opacity="0.6" color={settings.ink}>{string.format("%.1f / %.1f GB", system.memory_used / 2^30, system.memory_total / 2^30)}</text>
+    </line>
+  {/if}
+  {#if system.uptime}
+    <line gap="0.3">
+      <text size="0.4" opacity="0.8" color={settings.ink}>{string.format("Up %dd %dh %dm", system.uptime // 86400, system.uptime % 86400 // 3600, system.uptime % 3600 // 60)}</text>
+      {#if system.restart}
+        <text size="0.4" space="0.5" color="#FFC060">Restart to finish updating</text>
+      {/if}
+    </line>
+  {/if}
+  <line gap="0.3">
+    <text size="0.4" opacity="0.8" color={settings.ink}>{network.state == "internet" and (network.name or network.kind) or network.state == "local" and "Local network only" or "Offline"}</text>
+    {#if network.signal}
+      <text size="0.4" figures="tabular" space="0.5" opacity="0.6" color={settings.ink}>{math.floor(network.signal * 100 + 0.5) .. "%"}</text>
+    {/if}
+  </line>
+  {#if keyboard.caps}
+    <line gap="0.3" transition:fade>
+      <text size="0.4" weight="semibold" color="#FFC060">Caps Lock is on</text>
+    </line>
+  {/if}
+</panel>

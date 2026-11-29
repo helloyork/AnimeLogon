@@ -644,6 +644,9 @@
   "label.阴影 {n}": "陰影 {n}",
   "label.面板 {n}": "面板 {n}",
   "label.音频": "音訊",
+  "label.系统状态": "系統狀態",
+  "label.网络": "網路",
+  "label.键盘": "鍵盤",
   "label.音频频谱": "音訊頻譜",
   "label.频段可达到的最大高度，相对于组件大小。": "頻段可達到的最大高度，相對於元件大小。",
   "label.频段数量": "頻段數量",
@@ -901,6 +904,7 @@
   "sample.album": "範例專輯",
   "sample.app": "音樂",
   "sample.device": "喇叭",
+  "sample.network": "家裡的 Wi-Fi",
   "sample.artist": "範例歌手",
   "sample.title": "範例歌曲",
 

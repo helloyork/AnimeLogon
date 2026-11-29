@@ -38,6 +38,8 @@ target_link_libraries(animelogon_tests PRIVATE thorvg d3dcompiler windowscodecs)
 # The overlay's plan and its reading of still wallpapers need nothing but animelogon_common.
 target_sources(animelogon_tests PRIVATE overlay_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/plan.cpp
                                         ${PROJECT_SOURCE_DIR}/overlay/src/picture.cpp)
+# The arithmetic behind the machine readings format 2 components show.
+target_sources(animelogon_tests PRIVATE readings_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp)
 # Keeping off Windows' shutdown, restart and update screens.
 target_sources(animelogon_tests PRIVATE shutdown_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/screen.cpp
                                         ${PROJECT_SOURCE_DIR}/overlay/src/winlogonwatch.cpp)

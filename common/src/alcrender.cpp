@@ -130,8 +130,50 @@ Value SystemTable(const Moment &m) {
         }
         if (s.brightness >= 0.0f)
             Put(system, L"brightness", Value::Number(std::round(std::clamp(s.brightness, 0.0f, 1.0f) * 100.0f) / 100.0));
+        const data::Machine &k = m.data->machine;
+        auto share = [&](const wchar_t *name, float v) {
+            if (v >= 0.0f) Put(system, name, Value::Number(std::round(std::clamp(v, 0.0f, 1.0f) * 100.0f) / 100.0));
+        };
+        auto bytes = [&](const wchar_t *name, double v) {
+            if (v >= 0.0) Put(system, name, Value::Number(std::floor(v)));
+        };
+        share(L"cpu", k.cpu);
+        share(L"memory", k.memory);
+        bytes(L"memory_used", k.memoryUsed);
+        bytes(L"memory_total", k.memoryTotal);
+        share(L"disk", k.disk);
+        bytes(L"disk_free", k.diskFree);
+        bytes(L"disk_total", k.diskTotal);
+        share(L"gpu", k.gpu);
+        // Whole seconds since Windows started, as of this evaluation.
+        if (k.bootAt && m.utc >= k.bootAt) Put(system, L"uptime", Value::Number(std::floor((double)(m.utc - k.bootAt) / 1e7)));
+        if (k.bootAt) Put(system, L"restart", Value::Boolean(k.restart));
     }
     return TableOf(std::move(system));
+}
+
+Value NetworkTable(const Moment &m) {
+    expr::Table network;
+    const data::Network n = m.data ? m.data->network : data::Network{};
+    static const wchar_t *const kStates[] = {L"none", L"local", L"internet"};
+    static const wchar_t *const kKinds[] = {L"none", L"wifi", L"ethernet", L"cellular", L"other"};
+    Put(network, L"state", Value::String(kStates[(int)n.state]));
+    Put(network, L"kind", Value::String(kKinds[(int)n.kind]));
+    if (n.state != data::NetworkState::None) {
+        Put(network, L"name", Words(n.name));
+        if (n.signal >= 0.0f) Put(network, L"signal", Value::Number(std::round(std::clamp(n.signal, 0.0f, 1.0f) * 100.0f) / 100.0));
+    }
+    return TableOf(std::move(network));
+}
+
+Value KeyboardTable(const Moment &m) {
+    expr::Table keyboard;
+    if (m.data) {
+        const data::Keyboard &k = m.data->keyboard;
+        if (k.caps >= 0) Put(keyboard, L"caps", Value::Boolean(k.caps != 0));
+        Put(keyboard, L"language", Words(k.language));
+    }
+    return TableOf(std::move(keyboard));
 }
 
 Value WallpaperTable(const Moment &m) {
@@ -166,6 +208,8 @@ public:
         roots_[L"settings"] = settings;
         roots_[L"store"] = TableOf({});
         roots_[L"system"] = SystemTable(m);
+        roots_[L"network"] = NetworkTable(m);
+        roots_[L"keyboard"] = KeyboardTable(m);
         roots_[L"wallpaper"] = WallpaperTable(m);
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
@@ -736,7 +780,15 @@ Reads ReadsOf(const Component &c) {
                     r.playback = true;
             }
             if (starts(path, L"session")) r.session = true;
-            if (starts(path, L"system")) r.system = true;
+            if (path == L"system") r.system = r.machine = true;
+            for (const wchar_t *name : {L"system.volume", L"system.mute", L"system.device", L"system.brightness"})
+                if (starts(path, name)) r.system = true;
+            for (const wchar_t *name : {L"system.cpu", L"system.memory", L"system.memory_used", L"system.memory_total",
+                                        L"system.disk", L"system.disk_free", L"system.disk_total", L"system.gpu",
+                                        L"system.uptime", L"system.restart"})
+                if (starts(path, name)) r.machine = true;
+            if (starts(path, L"network")) r.network = true;
+            if (starts(path, L"keyboard")) r.keyboard = true;
         }
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {

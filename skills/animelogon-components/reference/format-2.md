@@ -482,15 +482,20 @@ evaluation may do.
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
 | `settings` | this placement's settings |
 | `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
-| `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)) |
+| `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates) |
+| `network` | `state`: `none`, `local` (a network, but not the internet), `internet`; `kind`, what carries the connection to the internet: `none`, `wifi`, `ethernet`, `cellular`, `other`; `name`, the Wi-Fi network's name, else the network's as Windows names it; `signal` (0 to 1) of a Wi-Fi connection |
+| `keyboard` | `caps`, whether Caps Lock is on; `language`, the input language the password box would take, as a locale name (`en-US`, `zh-CN`) |
 | `wallpaper` | `paused`, while a component holds the wallpaper still; `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music
-plays if it reads where playback is, and when the battery, the music, the volume, the brightness or
-the wallpaper changes.
+plays if it reads where playback is, and when the battery, the music, the volume, the brightness,
+the wallpaper, the network or the keyboard changes, or (for `system.cpu` and the rest of how busy the
+machine is) when the reading moves, at most each second. `system.uptime` is as of each evaluation:
+it moves each minute, or each second for a component that reads `time.second` too. The machine,
+network and keyboard are read only while a component on the screen reads them.
 
 ## Checking and looking
 

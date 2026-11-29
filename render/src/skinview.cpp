@@ -1295,8 +1295,24 @@ void SkinView::Animate(double now) {
 }
 
 void SkinView::SetData(const data::Snapshot &snapshot) {
+    const unsigned changed = data::Differences(data_, snapshot);
     data_ = snapshot;
-    ++dataVersion_;
+    if (changed & PartsRead()) ++dataVersion_;
+}
+
+unsigned SkinView::PartsRead() const {
+    // A format 1 component never reads the machine, the network or the keyboard.
+    if (!instance_) return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart);
+    const alc::Reads &r = instance_->reads();
+    // wallpaper.* is not told apart from the rest: it changes only when a component acts on it.
+    unsigned parts = data::kWallpaperPart;
+    if (r.battery) parts |= data::kBatteryPart;
+    if (r.media) parts |= data::kMediaPart;
+    if (r.system) parts |= data::kSystemPart;
+    if (r.machine) parts |= data::kMachinePart;
+    if (r.network) parts |= data::kNetworkPart;
+    if (r.keyboard) parts |= data::kKeyboardPart;
+    return parts;
 }
 
 spectrum::Shape SkinView::ShapeOf(const skin::Text &text) {

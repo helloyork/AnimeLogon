@@ -5,8 +5,10 @@
 //   until.*    a date the component gives (its panel's `until`), counted from today;
 //   media.*    what is playing in the signed-in person's session, which only that session can
 //              read: its agent reports it, the service checks and keeps it (live.h);
-//   system.*   the output device's volume and the built-in screen's brightness, read by the logon
-//              screen for format 2 components.
+//   system.*   the output device's volume and the built-in screen's brightness, and how busy the
+//              machine is, read by the logon screen for format 2 components;
+//   network.*, keyboard.*
+//              the connection and the keyboard, likewise.
 //
 // A component names data in three ways: a text's value ("{battery.percent}%"), a bar's value
 // ("{media.progress}", a fraction from 0 to 1), and a condition ("media.state=playing"). Nothing
@@ -61,18 +63,69 @@ struct Wallpaper {
     bool paused = false;
 };
 
+// How busy the machine is, read by the logon screen while a format 2 component reads it
+// (readings.h). Every share is 0..1, rounded to hundredths, and -1 while it is not known.
+struct Machine {
+    float cpu = -1.0f;     // processor time in use over the last second, all processors together
+    float memory = -1.0f;  // physical memory in use
+    double memoryUsed = -1.0, memoryTotal = -1.0;  // bytes
+    float disk = -1.0f;    // the space in use on the drive Windows is on
+    double diskFree = -1.0, diskTotal = -1.0;      // bytes
+    // The busiest engine of any graphics adapter, as Task Manager counts its GPU column; -1 when
+    // Windows keeps no such counts (an adapter without a WDDM 2 driver).
+    float gpu = -1.0f;
+    uint64_t bootAt = 0;   // when Windows started, as UTC FILETIME ticks; 0 unknown
+    bool restart = false;  // Windows waits for a restart to finish installing updates
+};
+
+// Whether the machine reaches anything: no network, only the local one, or the internet as
+// Windows' network list judges it.
+enum class NetworkState { None, Local, Internet };
+// What carries the connection the machine would use to reach the internet.
+enum class NetworkKind { None, Wifi, Ethernet, Cellular, Other };
+
+struct Network {
+    NetworkState state = NetworkState::None;
+    NetworkKind kind = NetworkKind::None;
+    std::wstring name;     // the Wi-Fi network's name, else the network's as Windows names it (CleanText)
+    float signal = -1.0f;  // a Wi-Fi connection's signal quality, 0..1; -1 for anything else
+};
+
+// The keyboard as the password box would take it.
+struct Keyboard {
+    int caps = -1;          // Caps Lock: 1 on, 0 off, -1 not known
+    std::wstring language;  // the input language, as a locale name (en-US, zh-CN ...)
+};
+
 struct Snapshot {
     Battery battery;
     Media media;
     System system;
     Wallpaper wallpaper;
+    Machine machine;
+    Network network;
+    Keyboard keyboard;
 };
+
+// The parts of a snapshot, so that what changed can be told from what a component reads.
+enum Part : unsigned {
+    kBatteryPart = 1u << 0,
+    kMediaPart = 1u << 1,
+    kSystemPart = 1u << 2,  // volume, mute, device, brightness
+    kWallpaperPart = 1u << 3,
+    kMachinePart = 1u << 4,
+    kNetworkPart = 1u << 5,
+    kKeyboardPart = 1u << 6,
+};
+// Which parts of `a` and `b` differ, as Part bits.
+unsigned Differences(const Snapshot &a, const Snapshot &b);
 
 // The battery as Windows reports it now.
 Battery ReadBattery();
 // What previews show in place of the real thing: a battery at 76% with 3:25 left, a song partway
-// through, read at `now` (UTC FILETIME ticks), the volume at 60%, the brightness at 80% and the
-// wallpaper's music at its full level.
+// through, read at `now` (UTC FILETIME ticks), the volume at 60%, the brightness at 80%, the
+// wallpaper's music at its full level, a machine a little busy and up for three days, a Wi-Fi
+// connection to the internet, and Caps Lock off.
 Snapshot Sample(uint64_t now);
 
 struct Date {
@@ -88,8 +141,10 @@ bool ParseDate(const std::wstring &text, Date *out);
 // words, only for conditions (battery.state).
 enum class Kind { Text, Fraction, State };
 // Which source a name belongs to, so the settings app can say what a component shows. Audio has no
-// names: it is what a <spectrum> shows, the sound the output device plays (spectrum.h).
-enum class Source { Clock, Battery, Media, Until, Audio };
+// names: it is what a <spectrum> shows, the sound the output device plays (spectrum.h). Machine,
+// Network and Keyboard have none either: only format 2 components read them (system.cpu ...,
+// network.*, keyboard.*).
+enum class Source { Clock, Battery, Media, Until, Audio, Machine, Network, Keyboard };
 
 struct Variable {
     const wchar_t *name;

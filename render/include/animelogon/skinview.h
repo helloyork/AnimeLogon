@@ -53,8 +53,12 @@ public:
     // (component.page), and the button the pointer is over and the one held down, by key
     // (skin::Button::key; empty for none), which its hover: and pressed: follow.
     void SetPointer(int page, const std::wstring &hovered, const std::wstring &pressed);
-    // The battery and what is playing, for the next Tick.
+    // The battery, what is playing and the rest, for the next Tick. The component is evaluated again
+    // only for a change in a part it reads (PartsRead): a machine reading that moves each second does
+    // not make every other component evaluate each second.
     void SetData(const data::Snapshot &snapshot);
+    // The parts of a snapshot (data::Part bits) this view's component reads.
+    unsigned PartsRead() const;
 
     // What the output device is playing, for the spectra: once a frame on the logon screen. Each
     // spectrum's bands follow it as quickly as its smoothing allows. Until the first frame they
