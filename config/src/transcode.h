@@ -89,6 +89,37 @@ SoundResult DecodeSound(const std::wstring &path, double maxSeconds, std::vector
 // Run uses first. Call with COM initialised and Media Foundation started.
 std::vector<std::wstring> HardwareEncoders();
 
+// --- A video drawn here, frame by frame ---
+
+// What EncodeDrawing encodes: `frames` frames of `width` x `height` (both even) at fpsNum / fpsDen
+// frames a second, each drawn by `draw` when it is due.
+struct Drawing {
+    UINT32 width = 0, height = 0;
+    UINT32 fpsNum = 30, fpsDen = 1;
+    UINT32 frames = 0;
+    UINT32 bitrate = 0;  // bits a second; 0 for Bitrate()'s
+    // Draws frame `index` into `nv12`: `width` x `height` luma bytes, then the half-size plane of
+    // interleaved Cb and Cr, in BT.709's limited range. Frames are asked for in order from 0, and from
+    // 0 again when the processor takes over from the graphics card. False stops the encoding.
+    std::function<bool(UINT32 index, uint8_t *nv12)> draw;
+};
+
+struct Drawn {
+    bool ok = false;
+    std::wstring error;       // one line, for the person
+    bool hardware = false;    // encoded by the graphics card's encoder
+    bool cancelled = false;
+    bool drawFailed = false;  // `draw` said no
+};
+
+// Encodes `drawing` into `videoPath` as the importer encodes a video (Run): an H.264 picture in the
+// same layout video.mp4 has (mp4copy.h), which remux::WithSound can give a sound track. On the
+// graphics card where it has an encoder, on the processor otherwise and after the card fails partway,
+// when every frame is drawn again. On failure nothing is left at `videoPath`. `progress` receives
+// 0..1 as frames are encoded. Call with COM initialised.
+Drawn EncodeDrawing(const Drawing &drawing, const std::wstring &videoPath, const std::atomic<bool> &cancel,
+                    const std::function<void(double)> &progress, Path path = Path::Auto);
+
 // --- The decisions Run makes, for the tests ---
 
 // Bits per second for the H.264 track: about 0.12 bits per pixel per frame, within 4..60 Mbit/s.

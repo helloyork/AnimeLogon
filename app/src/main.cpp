@@ -22,6 +22,7 @@
 #include "host.h"
 #include "lockscreen.h"
 #include "staging.h"
+#include "themepreview.h"
 #include "tray.h"
 #include "transcode.h"
 
@@ -73,6 +74,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     // A video being converted for the window, in a process of its own (transcode.h).
     if (!args.empty() && args[0] == transcode::kChildSwitch)
         return transcode::RunChild(std::vector<std::wstring>(args.begin() + 1, args.end()));
+    // A theme's preview being made for the window, in a process of its own (themepreview.h).
+    if (!args.empty() && args[0] == app::themepreview::kChildSwitch)
+        return app::themepreview::RunChild(std::vector<std::wstring>(args.begin() + 1, args.end()));
 
     app::Arguments a;
     switch (app::ReadArguments(args, &a)) {

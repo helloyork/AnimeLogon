@@ -149,6 +149,9 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livespectrum.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)
+# A theme's preview: the cover the Steam Workshop takes, and the clip with the wallpaper's video and
+# sound, drawn by the same renderer and encoded on the processor.
+target_sources(animelogon_tests PRIVATE themepreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/themepreview.cpp)
 
 # Finding an app's files and Workshop downloads in Steam's libraries (workshop.cpp uses it too).
 target_sources(animelogon_tests PRIVATE steam_library_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/steam_library.cpp)

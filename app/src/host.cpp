@@ -393,6 +393,11 @@ Host::~Host() {
         exporter_.join();
         if (exportOk_) DeleteFileW(exportPath_.c_str());
     }
+    if (previewer_.joinable()) {
+        // Closed while a preview was being made: the child stops, and nothing of it is left.
+        exportCancel_ = true;
+        previewer_.join();
+    }
     if (scanner_.joinable()) scanner_.join();
 }
 
@@ -564,6 +569,12 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kExportDone:
         FinishExport();
+        return 0;
+    case kPreviewProgress:
+        if (previewing_) Busy(PreviewLabel(), previewPermille_.load() / 10);
+        return 0;
+    case kPreviewDone:
+        FinishPreview();
         return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));
@@ -1640,6 +1651,8 @@ void Host::OnMessage(const json::Value &m) {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
         ExportTheme(m[L"theme"].Str());
+    } else if (op == L"exportPreview") {
+        ExportPreview(m[L"theme"].Str());
     } else if (op == L"switch") {
         Switch(m[L"on"].Bool());
     } else if (op == L"logs") {
@@ -1687,7 +1700,7 @@ void Host::OnMessage(const json::Value &m) {
 
 bool Host::RefuseWhileBusy() {
     if (!importing_ && !exporting_) return false;
-    Toast(i18n::Tr(importing_ ? "msg.import_busy" : "msg.export_busy"));
+    Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : "msg.export_busy"));
     return true;
 }
 

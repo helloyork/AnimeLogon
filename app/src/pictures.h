@@ -90,6 +90,11 @@ private:
 // wall; what lies between displays, which no display shows, is blurred as one piece by that sigma.
 void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const std::vector<Screen> &screens);
 
+// A picture of a wallpaper over a black display of `width` x `height`, placed as `fit` says, as the
+// pictures of themes here place it: the theme's preview (themepreview.h) places each frame so.
+bool PlaceWallpaper(const animelogon::Picture &still, animelogon::Scaling fit, UINT width, UINT height,
+                    animelogon::Picture *out);
+
 // The picture as a BMP file: 32-bit, top-down, opaque.
 std::vector<uint8_t> Bmp(const animelogon::Picture &picture);
 // A picture with premultiplied alpha as a PNG file, which browsers show with its alpha. Empty
