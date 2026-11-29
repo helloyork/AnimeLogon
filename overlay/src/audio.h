@@ -55,6 +55,10 @@ public:
     void FadeOut(float seconds);
     void Pause();
     void Resume();
+    // How loud the music is for as long as the screen is up, 0..1 of what the theme and the settings
+    // give it (a component's wallpaper.volume): whatever plays now or starts later. 1 until set.
+    void SetLevel(float level);
+    float level() const { return level_; }
 
     // Seconds of the video's sound track played since it started (its own clock), if it plays. A
     // music file has no clock the picture follows.
@@ -95,6 +99,7 @@ private:
     bool wantPlay_ = false;
     bool wantFollows_ = true;  // the remembered track is the video's sound track
     bool paused_ = false;  // a track that starts now starts paused
+    float level_ = 1.0f;   // SetLevel
     // Other programs' sound on the device (video_audio_yield), watched by the opening thread, and
     // when the track gives way to it (soundyield.h).
     std::shared_ptr<Watch> watch_;

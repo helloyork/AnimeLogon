@@ -134,6 +134,19 @@ Value SystemTable(const Moment &m) {
     return TableOf(std::move(system));
 }
 
+Value WallpaperTable(const Moment &m) {
+    expr::Table wallpaper;
+    if (m.data) {
+        const data::Wallpaper &w = m.data->wallpaper;
+        Put(wallpaper, L"paused", Value::Boolean(w.paused));
+        if (w.volume >= 0.0f) {
+            Put(wallpaper, L"volume", Value::Number(std::round(std::clamp(w.volume, 0.0f, 1.0f) * 100.0f) / 100.0));
+            Put(wallpaper, L"mute", Value::Boolean(w.mute));
+        }
+    }
+    return TableOf(std::move(wallpaper));
+}
+
 Value SessionTable(const Moment &m) {
     expr::Table session;
     Put(session, L"state", Value::String(m.locked ? L"locked" : L"startup"));
@@ -153,6 +166,7 @@ public:
         roots_[L"settings"] = settings;
         roots_[L"store"] = TableOf({});
         roots_[L"system"] = SystemTable(m);
+        roots_[L"wallpaper"] = WallpaperTable(m);
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
         roots_[L"service"] = TableOf(std::move(service));
@@ -709,8 +723,9 @@ Reads ReadsOf(const Component &c) {
                 for (const Directive &d : n.directives)
                     if (d.kind == Directive::Kind::Bind && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size()) {
                         const auto &paths = c.expressions[d.value.expression].paths();
-                        const bool media = std::find(paths.begin(), paths.end(), L"media.progress") != paths.end();
-                        (media ? r.controlsMedia : r.system) = true;
+                        auto binds = [&](const wchar_t *path) { return std::find(paths.begin(), paths.end(), path) != paths.end(); };
+                        if (binds(L"media.progress")) r.controlsMedia = true;
+                        if (binds(L"system.volume") || binds(L"system.brightness")) r.system = true;
                     }
             if (n.kind == Node::Kind::Element && n.name == L"button")
                 for (const Attribute &a : n.attributes) {
