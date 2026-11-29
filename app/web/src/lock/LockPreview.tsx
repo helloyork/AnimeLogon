@@ -230,7 +230,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const s = useStore();
   const root = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLDivElement>(null);
-  const characters = useRef<HTMLImageElement>(null);
+  const characters = useRef<HTMLCanvasElement>(null);
   const t = themeOf(id);
   const shape = shapeOf(id);
   const w = Math.min(2560, Math.round(screen.width * (window.devicePixelRatio || 1)));
@@ -307,10 +307,12 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         : { opacity: 0, transition: wake === 'cut' ? 'none' : `opacity ${leave}s linear` };
   return (
     // The press that wakes it is not the program's; once woken, every press is, as on the logon screen.
+    // Nothing in it is dragged away as a picture: a drag over its images would otherwise end the
+    // pointer's events (a headpat is a drag).
     <div ref={root} className="lock" role="dialog" aria-label={tr('lock.label')} tabIndex={-1}
       onPointerDown={e => { if (woke) tell(e, true); setWoke(true); }}
       onPointerMove={e => tell(e, woke && e.buttons !== 0)} onPointerUp={e => tell(e, false)}
-      onPointerLeave={() => say('-1,-1', false)}>
+      onPointerCancel={e => tell(e, false)} onPointerLeave={() => say('-1,-1', false)} onDragStart={e => e.preventDefault()}>
       <div ref={frame} className="lock-frame" style={{ width: `min(100vw, ${(100 * aspect).toFixed(2)}vh)`, height: `min(100vh, ${(100 / aspect).toFixed(2)}vw)` }}>
         {slices.length > 1 ? <AfterWake still={lockUrl(id, 'still', query)} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
           : <SignIn still={lockUrl(id, 'still', query)} />}
@@ -334,7 +336,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
               query={plugin ? point : undefined} />
           )}
           {parts?.map(p => <EnteringPart key={p.part} p={p} go={go} woke={false} leave={0} />)}
-          {plugin && <img ref={characters} className="lock-characters" alt="" style={fade(started, 0)} />}
+          {plugin && <canvas ref={characters} className="lock-characters" style={fade(started, 0)} />}
         </div>
       </div>
       <div className="lock-hint">{woke ? tr('lock.hint.awake') : tr('lock.hint.wake')}</div>

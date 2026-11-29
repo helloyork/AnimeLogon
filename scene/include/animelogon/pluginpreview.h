@@ -55,9 +55,10 @@ public:
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);
     // The pointer over it, in its pixels ((-1, -1) when outside), and whether the button is down.
     void Point(int x, int y, bool down);
-    // The newest frame the program drew: the one before when no new one has come since. False
-    // until the first, and once it has failed.
-    bool Frame(Layers *frame, std::wstring *why);
+    // The newest frame the program drew: the one before when no new one has come since, `fresh`
+    // saying which. Null until the first, and once it has failed. It is this preview's own and stays
+    // as it is until the next call, which reads the next frame into the same buffers.
+    const Layers *Frame(bool *fresh, std::wstring *why);
     bool Failed(std::wstring *why) const;
 
 private:

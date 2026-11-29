@@ -113,7 +113,7 @@ export function Canvas() {
   useEffect(() => subscribePreview(redraw), []);
   const well = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const characters = useRef<HTMLImageElement>(null);
+  const characters = useRef<HTMLCanvasElement>(null);
   const [stage, setStage] = useState({ left: 0, top: 0, width: 0, height: 0 });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [over, setOver] = useState(false);
@@ -490,7 +490,7 @@ export function Canvas() {
               {sprite && <div className="cut" style={cut ?? undefined}><div className="sprite" style={sprite} /></div>}
               {/* A plugin's characters, over the components, when its high character drawing is on
                   (SceneFrames shows and places it with each frame). */}
-              {scene && wallpaper.kind === 'plugin' && <img ref={characters} className="characters" alt="" draggable={false} />}
+              {scene && wallpaper.kind === 'plugin' && <canvas ref={characters} className="characters" />}
               {pv.previous && <Leaving url={pv.previous} />}
             </div>
 

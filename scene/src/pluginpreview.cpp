@@ -78,18 +78,17 @@ struct Preview::State {
         return true;
     }
 
-    // The frame just taken.
+    // The frame just taken, into the buffers of the one before: a frame at a large size is tens of
+    // megabytes, read many times a second.
     bool ReadBack() {
-        Layers f;
-        f.width = width;
-        f.height = height;
-        if (!Read(engine.Back(), &staging[0], &f.back)) return false;
+        last.width = width;
+        last.height = height;
+        if (!Read(engine.Back(), &staging[0], &last.back)) return false;
         // A front that cannot be read leaves the characters in the back alone, as on a screen
         // where the program drew none.
-        if (engine.Front() && !Read(engine.Front(), &staging[1], &f.front)) f.front.clear();
+        if (!engine.Front() || !Read(engine.Front(), &staging[1], &last.front)) last.front.clear();
         // The keys are taken in order, so the frames taken count those the program drew.
-        f.current = engine.taken() >= phaseFrom;
-        last = std::move(f);
+        last.current = engine.taken() >= phaseFrom;
         any = true;
         return true;
     }
@@ -166,13 +165,16 @@ bool Preview::Failed(std::wstring *why) const {
     return true;
 }
 
-bool Preview::Frame(Layers *frame, std::wstring *why) {
-    if (Failed(why)) return false;
+const Layers *Preview::Frame(bool *fresh, std::wstring *why) {
+    if (fresh) *fresh = false;
+    if (Failed(why)) return nullptr;
     State &s = *s_;
-    if (s.engine.Poll() && !s.ReadBack() && !s.any) return Fail(why, L"its frame cannot be read back");
-    if (!s.any) return Fail(why, L"no frame yet");
-    *frame = s.last;
-    return true;
+    const bool taken = s.engine.Poll();
+    const bool read = taken && s.ReadBack();
+    if (taken && !read && !s.any) return Fail(why, L"its frame cannot be read back"), nullptr;
+    if (!s.any) return Fail(why, L"no frame yet"), nullptr;
+    if (fresh) *fresh = read;
+    return &s.last;
 }
 
 }  // namespace animelogon::plugin

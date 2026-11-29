@@ -72,6 +72,13 @@ uint32_t TexelOf(ID3D11Device *device, ID3D11ShaderResourceView *view) {
     return texel;
 }
 
+// A preview's newest frame, copied into `out`.
+bool Take(plugin::Preview &preview, plugin::Layers *out, std::wstring *why) {
+    const plugin::Layers *frame = preview.Frame(nullptr, why);
+    if (frame) *out = *frame;
+    return frame != nullptr;
+}
+
 }  // namespace
 
 TEST(PluginEngineHandsOverFramesAndTheScreen) {
@@ -263,24 +270,24 @@ TEST(PluginPreviewReadsFramesBack) {
     plugin::Preview preview;
     std::wstring why;
     plugin::Layers f;
-    CHECK(!preview.Frame(&f, &why) && preview.Failed(&why));  // not open
+    CHECK(!Take(preview, &f, &why) && preview.Failed(&why));  // not open
     CHECK(preview.Start(device.Get(), FakeLaunch(L"frames"), &why));
     bool got = false;
-    for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10)) got = preview.Frame(&f, &why);
+    for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10)) got = Take(preview, &f, &why);
     CHECK(got && f.width == 64 && f.height == 32 && f.back.size() == 64 * 32 * 4 && f.front.empty() && f.current);
     // A pixel as the fake engine draws it: BGRA (frame, 0x40, 0x80, 255).
     if (f.back.size() >= 4) CHECK(f.back[1] == 0x40 && f.back[2] == 0x80 && f.back[3] == 255);
     plugin::Layers again;
-    CHECK(preview.Frame(&again, &why) && again.back.size() == f.back.size());
+    CHECK(Take(preview, &again, &why) && again.back.size() == f.back.size());
     preview.SetValues("room-a=off\nvolume=20\n");
     preview.SetPhase(pluginipc::Phase::Credential);
-    CHECK(!preview.Failed(&why) && preview.Frame(&again, &why));
+    CHECK(!preview.Failed(&why) && Take(preview, &again, &why));
     // A program that cannot draw is failed, and the exit says why.
     plugin::Preview gone;
     CHECK(gone.Start(device.Get(), FakeLaunch(L"nodevice"), &why));
     bool failed = false;
     for (const ULONGLONG end = GetTickCount64() + 10000; !failed && GetTickCount64() < end; Sleep(10)) failed = gone.Failed(&why);
-    CHECK(failed && why.find(L"no graphics device") != std::wstring::npos && !gone.Frame(&f, &why));
+    CHECK(failed && why.find(L"no graphics device") != std::wstring::npos && !gone.Frame(nullptr, &why));
 }
 
 // The preview's two pictures: on the lock screen the characters come again alone in the front; on
@@ -296,17 +303,17 @@ TEST(PluginPreviewShowsTheSignInScreen) {
     CHECK(preview.Start(device.Get(), FakeLaunch(L"preview"), &why));
     bool got = false;
     for (const ULONGLONG end = GetTickCount64() + 10000; !got && GetTickCount64() < end; Sleep(10))
-        got = preview.Frame(&f, &why) && !f.front.empty();
+        got = Take(preview, &f, &why) && !f.front.empty();
     CHECK(got && f.front.size() == f.back.size() && f.current);
     // The front as the fake engine draws it: (0, 0, 0x60, 0x80), premultiplied, over an opaque back.
     if (got) CHECK(f.front[0] == 0 && f.front[1] == 0 && f.front[2] == 0x60 && f.front[3] == 0x80 && f.back[3] == 255);
     const pluginipc::Rect mock[] = {{4, 5, 6, 7}};
     preview.SetPhase(pluginipc::Phase::Credential, mock, 1);
     // The frame shown when the phase changes was drawn before it.
-    CHECK(preview.Frame(&f, &why) && !f.current);
+    CHECK(Take(preview, &f, &why) && !f.current);
     bool signIn = false;
     for (const ULONGLONG end = GetTickCount64() + 10000; !signIn && GetTickCount64() < end; Sleep(10))
-        signIn = preview.Frame(&f, &why) && f.current;
+        signIn = Take(preview, &f, &why) && f.current;
     CHECK(signIn && f.front.empty());
     const size_t inside = ((size_t)8 * 64 + 16) * 4;
     if (signIn && f.back.size() > inside + 3) {
@@ -317,7 +324,7 @@ TEST(PluginPreviewShowsTheSignInScreen) {
     preview.SetPhase(pluginipc::Phase::Lock);
     bool lock = false;
     for (const ULONGLONG end = GetTickCount64() + 10000; !lock && GetTickCount64() < end; Sleep(10))
-        lock = preview.Frame(&f, &why) && f.current && !f.front.empty() && f.back[3] == 255;
+        lock = Take(preview, &f, &why) && f.current && !f.front.empty() && f.back[3] == 255;
     CHECK(lock);
 }
 

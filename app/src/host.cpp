@@ -1177,6 +1177,44 @@ int Numbers(const std::wstring &text, int *out, int most) {
 // A length in ten-thousandths of `whole` pixels, in pixels.
 int Part(int tenThousandths, UINT whole) { return (int)((int64_t)tenThousandths * whole / 10000); }
 
+// PluginFrame's answer when its program has drawn nothing since the frame it sent last: OnResource
+// sends 204 with this header, and the page asks again shortly (media.tsx SceneFrames).
+constexpr const wchar_t *kSameFrame = L"X-Scene-Same: 1";
+// SharedFrame's: the body is JSON saying where in the shared memory the frame is.
+constexpr const wchar_t *kSharedFrame = L"X-Scene-Shared: 1";
+
+// The `box` of a picture `width` pixels wide, premultiplied B G R A, as a canvas takes pixels: rows of
+// straight R G B A one after another at `to`, each colour as dark as `brightness` makes it (with
+// ApplyBrightness's rounding). `opaque` takes every pixel as wholly opaque.
+void Straight(const uint8_t *from, UINT width, const RECT &box, uint8_t *to, float brightness, bool opaque) {
+    uint8_t table[256];
+    for (int v = 0; v < 256; ++v) table[v] = brightness >= 1.0f ? (uint8_t)v : (uint8_t)std::min(255, (int)(v * brightness + 0.5f));
+    for (LONG y = box.top; y < box.bottom; ++y) {
+        const uint8_t *p = from + ((size_t)y * width + box.left) * 4;
+        for (LONG x = box.left; x < box.right; ++x, p += 4, to += 4) {
+            const unsigned a = opaque ? 255 : p[3];
+            if (a == 255) {
+                to[0] = table[p[2]];
+                to[1] = table[p[1]];
+                to[2] = table[p[0]];
+            } else if (a) {
+                to[0] = table[std::min(255u, (p[2] * 255u + a / 2) / a)];
+                to[1] = table[std::min(255u, (p[1] * 255u + a / 2) / a)];
+                to[2] = table[std::min(255u, (p[0] * 255u + a / 2) / a)];
+            } else {
+                to[0] = to[1] = to[2] = 0;
+            }
+            to[3] = (uint8_t)a;
+        }
+    }
+}
+
+// Where a part of a frame `width` x `height` goes, in fractions of it, as JSON.
+std::wstring BoxJson(const RECT &r, UINT width, UINT height) {
+    return Format(L"[%.5f,%.5f,%.5f,%.5f]", (double)r.left / width, (double)r.top / height, (double)r.right / width,
+                  (double)r.bottom / height);
+}
+
 }  // namespace
 
 bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query, bool audio,
@@ -1254,33 +1292,118 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         return !bytes->empty();
     }
     // A frame drawn before the program was told what the page now shows is not shown in its place.
-    plugin::Layers f;
-    if (!entry->plugin->Frame(&f, &why) || !f.current || f.back.empty()) return false;
-    const UINT fw = (UINT)f.width, fh = (UINT)f.height;
+    bool fresh = false;
+    const plugin::Layers *f = entry->plugin->Frame(&fresh, &why);
+    if (!f || !f->current || f->back.empty()) return false;
+    *bounds = L"[]";
+    // The page asks more often than the program draws: a frame already sent is not sent again, and
+    // the page asks again shortly (X-Scene-Same, with nothing else).
+    if (!fresh && entry->sent) {
+        *headers = kSameFrame;
+        return true;
+    }
+    entry->sent = true;
+    if (SharedFrame(id, query, *f, credential, entry, bytes, headers)) return true;
+    const UINT fw = (UINT)f->width, fh = (UINT)f->height;
     const auto box = [&](const RECT &r) {
         return Format(L"%.5f,%.5f,%.5f,%.5f", (double)r.left / fw, (double)r.top / fh, (double)r.right / fw, (double)r.bottom / fh);
     };
     if (credential) {
         // The characters over nothing, cut to where they are, for the page to lay over its sketch.
-        const RECT r = Visible(f.back.data(), fw, fh);
-        *bytes = AlphaBmp(f.back.data(), fw, fh, r);
+        const RECT r = Visible(f->back.data(), fw, fh);
+        *bytes = AlphaBmp(f->back.data(), fw, fh, r);
         *headers = L"X-Scene-Box: " + box(r);
+        return true;
+    }
+    // The characters again, alone, for the page to lay over the components: as dark as the theme's
+    // brightness makes the frame under them, and not blurred (presenter.cpp). After the frame in the
+    // same response, so that the two are always of one frame.
+    std::vector<uint8_t> front;
+    RECT r{};
+    if (!f->front.empty()) {
+        r = Visible(f->front.data(), fw, fh);
+        front = AlphaBmp(f->front.data(), fw, fh, r);
+        const size_t at = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPV5HEADER);
+        if (front.size() > at) ApplyBrightness(front.data() + at, (front.size() - at) / 4, 4, library_.Edited(id).brightness);
+    }
+    // The frame as a canonical bitmap, its header put before the pixels as they were read back,
+    // copied once: at the lock screen preview's size each frame is fifteen megabytes.
+    uint8_t header[bitmap::kHeaderBytes];
+    if (!bitmap::MakeHeader(f->width, f->height, header)) return false;
+    bytes->clear();
+    bytes->reserve(sizeof(header) + f->back.size() + front.size());
+    bytes->insert(bytes->end(), header, header + sizeof(header));
+    bytes->insert(bytes->end(), f->back.begin(), f->back.end());
+    *pictureBytes = bytes->size();
+    if (!front.empty()) {
+        *headers = Format(L"X-Scene-Front: %zu ", bytes->size()) + box(r);
+        bytes->insert(bytes->end(), front.begin(), front.end());
+    }
+    return true;
+}
+
+// Tens of megabytes a second do not go well through a resource response, whose stream WebView2
+// reads at a fraction of that rate (a 2560 x 1440 frame and its front took about 70 ms), and a
+// bitmap is then decoded again on the page's side. So a plugin's frames go through memory the page
+// shares, made once for the entry and handed to the page with a token; the response only says
+// where in it the frame is, and the page puts the pixels on a canvas as they are. It holds the
+// frame's pixels and after them its front's. The page reads it while it handles the response and
+// asks for the next frame only after, and this writes into it only while answering one.
+bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const plugin::Layers &f, bool credential, SceneEntry *entry,
+                       std::vector<uint8_t> *bytes, std::wstring *headers) {
+    if (entry->unshared || f.width <= 0 || f.height <= 0) return false;
+    const UINT fw = (UINT)f.width, fh = (UINT)f.height;
+    const UINT64 plane = (UINT64)fw * fh * 4;
+    if (!entry->shared || entry->sharedBytes < plane * 2) {
+        ComPtr<ICoreWebView2Environment12> env;
+        ComPtr<ICoreWebView2_17> view;
+        ComPtr<ICoreWebView2SharedBuffer> buffer;
+        BYTE *at = nullptr;
+        const int token = ++sharedTokens_;
+        const std::wstring said = Format(L"{\"sceneFrames\":%d}", token);
+        if (FAILED(env_.As(&env)) || FAILED(view_.As(&view)) || FAILED(env->CreateSharedBuffer(plane * 2, &buffer)) ||
+            FAILED(buffer->get_Buffer(&at)) || !at ||
+            FAILED(view->PostSharedBufferToScript(buffer.Get(), COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, said.c_str()))) {
+            entry->unshared = true;
+            ALOG(L"preview: memory cannot be shared with the page -- a plugin's frames go as bitmaps");
+            return false;
+        }
+        entry->shared = buffer;
+        entry->sharedPixels = at;
+        entry->sharedBytes = plane * 2;
+        entry->sharedToken = token;
+    }
+    std::wstring json;
+    if (credential) {
+        // The characters over nothing, cut to where they are, for the page to lay over its sketch.
+        const RECT r = Visible(f.back.data(), fw, fh);
+        Straight(f.back.data(), fw, r, entry->sharedPixels, 1.0f, false);
+        json = Format(L"{\"token\":%d,\"width\":%ld,\"height\":%ld,\"box\":", entry->sharedToken, r.right - r.left, r.bottom - r.top) +
+               BoxJson(r, fw, fh) + L",\"front\":null}";
     } else {
-        *bytes = bitmap::Build(f.width, f.height, f.back.data(), f.back.size());
-        *pictureBytes = bytes->size();
-        if (!f.front.empty()) {
+        // The frame at the theme's brightness and blur, as the logon screen draws it, each display of
+        // a wall on its own (OnResource does as much to a bitmap).
+        const theme::Theme t = library_.Edited(id);
+        const RECT whole{0, 0, (LONG)fw, (LONG)fh};
+        Straight(f.back.data(), fw, whole, entry->sharedPixels, t.brightness, true);
+        const bool shaped = ParamSize(query, L"h", 0, 2400) == 0;
+        BlurWallpaper(entry->sharedPixels, fw, fh, t.blur, shaped ? Wall(fw, fh) : std::vector<Screen>());
+        json = Format(L"{\"token\":%d,\"width\":%u,\"height\":%u,\"box\":null,\"front\":", entry->sharedToken, fw, fh);
+        if (f.front.empty()) {
+            json += L"null}";
+        } else {
             // The characters again, alone, for the page to lay over the components: as dark as the
-            // theme's brightness makes the frame under them, and not blurred (presenter.cpp). After
-            // the frame in the same response, so that the two are always of one frame.
-            ApplyBrightness(f.front.data(), (size_t)fw * fh, 4, library_.Edited(id).brightness);
+            // theme's brightness makes the frame under them, and not blurred (presenter.cpp).
             const RECT r = Visible(f.front.data(), fw, fh);
-            const std::vector<uint8_t> front = AlphaBmp(f.front.data(), fw, fh, r);
-            *headers = Format(L"X-Scene-Front: %zu ", bytes->size()) + box(r);
-            bytes->insert(bytes->end(), front.begin(), front.end());
+            Straight(f.front.data(), fw, r, entry->sharedPixels + plane, t.brightness, false);
+            json += Format(L"{\"offset\":%llu,\"width\":%ld,\"height\":%ld,\"box\":", plane, r.right - r.left, r.bottom - r.top) +
+                    BoxJson(r, fw, fh) + L"}}";
         }
     }
-    *bounds = L"[]";
-    return !bytes->empty();
+    const std::string utf8 = ToUtf8(json);
+    bytes->assign(utf8.begin(), utf8.end());
+    *headers = kSharedFrame;
+    return true;
 }
 
 data::Snapshot Host::LockData(bool *ready) {
@@ -1347,7 +1470,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                               shaped ? Wall((UINT)frameW, (UINT)frameH) : std::vector<Screen>());
             }
         }
-        type=L"image/bmp";
+        type = sceneHeaders == kSharedFrame ? L"application/json" : L"image/bmp";
     } else if (path == L"preview") {
         body = previewBytes_;
         type = previewLayer_ ? L"image/png" : L"image/bmp";
@@ -1578,6 +1701,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     else if (!streamed.empty())
         SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);
     if (stream) env_->CreateWebResourceResponse(stream.Get(), 200, L"OK", headers.c_str(), &response);
+    else if (sceneHeaders == kSameFrame) env_->CreateWebResourceResponse(nullptr, 204, L"No Content", headers.c_str(), &response);
     else env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
     if (response) args->put_Response(response.Get());
 }

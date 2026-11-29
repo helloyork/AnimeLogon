@@ -285,6 +285,14 @@ private:
         // page last gave them.
         bool credential = false;
         std::wstring mock, point;
+        bool sent = false;  // a plugin's: its newest frame has been sent to the page
+        // A plugin's: the memory its frames reach the page through (SharedFrame), and the token the
+        // page knows it by; or `unshared`, where it cannot be had and frames go as bitmaps.
+        Microsoft::WRL::ComPtr<ICoreWebView2SharedBuffer> shared;
+        uint8_t *sharedPixels = nullptr;
+        UINT64 sharedBytes = 0;
+        int sharedToken = 0;
+        bool unshared = false;
     };
     std::map<std::wstring,SceneEntry> scenePreviews_;
     // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
@@ -292,6 +300,11 @@ private:
     bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
                      const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                      std::wstring *headers, size_t *pictureBytes);
+    // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
+    // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.
+    bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
+                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
+    int sharedTokens_ = 0;
     PreviewMedia previewMedia_;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker
