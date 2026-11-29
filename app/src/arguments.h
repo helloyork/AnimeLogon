@@ -5,8 +5,9 @@
 //   --sandbox <dir>  a window apart from what is installed, on a copy of the data under <dir> (paths.h)
 //   --show <what>    comes up at what the icon asked for (IsShowTarget)
 //   --tray           the icon instead of the window, in the sandbox if one is given (tray.h)
-//   <file>           a theme package to import, as a double click on an .altheme file asks for
-//                    (installer/src/assoc.h); in the window already open, if there is one
+//   <file>           a theme package to import, or a plugin to install, as a double click on an
+//                    .altheme or .alplugin file asks for (installer/src/assoc.h); in the window
+//                    already open, if there is one
 #pragma once
 
 #include <string>
@@ -28,7 +29,7 @@ struct Arguments {
     bool sandbox = false;
     std::wstring dir;   // the sandbox's
     std::wstring show;  // what to come up at
-    std::wstring open;  // the file to import, as given
+    std::wstring open;  // the file to import or install, as given
 };
 
 // The arguments after the program's own name. `out` is filled for Role::App.
@@ -41,5 +42,7 @@ bool IsShowTarget(std::wstring_view what);
 // Whether `path` is named as a theme package is: ending in .altheme, in any case. A file given on
 // the command line that is not is refused with the import's own message, without being read.
 bool IsPackagePath(std::wstring_view path);
+// Whether `path` is named as a plugin is: ending in .alplugin, in any case.
+bool IsPluginPath(std::wstring_view path);
 
 }  // namespace app

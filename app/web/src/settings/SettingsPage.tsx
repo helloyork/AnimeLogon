@@ -9,6 +9,7 @@ import { send } from '../native';
 import { DisplaySketch } from '../displays';
 import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
 import { Button, cx, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { size } from '../steam/format';
 
 // The control in a row is named by the row's title. `anchor` is what the icon in the system tray
 // may ask to have pointed out (store.ts `reveal`).
@@ -293,6 +294,17 @@ export function SettingsPage() {
               {() => <Select label={t('settings.tray.count')} value={String(set.trayRecent)} onChange={v => global('trayRecent', v)} options={trayCounts()} />}
             </Row>
           )}
+        </Group>
+
+        {/* Plugins are installed here, or by opening an .alplugin file; each then shows in the
+            library as a theme of its own. */}
+        <Group title={t('settings.plugins')}>
+          {s.lib!.plugins.map(p => (
+            <Row key={p.id} title={p.name} description={t('settings.plugins.version', { version: p.version, size: size(p.bytes) })} />
+          ))}
+          <Row title={t('settings.plugins.install')} description={t('settings.plugins.install.detail')} anchor="plugins">
+            {() => <Button size="sm" shield disabled={!!s.busy} onClick={() => send('installPlugin')}>{t('settings.plugins.install.button')}</Button>}
+          </Row>
         </Group>
 
         <Group title={t('settings.system')}>

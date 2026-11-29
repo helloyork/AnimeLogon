@@ -10,6 +10,7 @@
 #include "animelogon/clock.h"
 #include "animelogon/i18n.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 
@@ -1107,6 +1108,20 @@ const WallpaperInfo *Library::Wallpaper(const std::wstring &id) const {
     return nullptr;
 }
 
+// A plugin's name in the window's language, as its plugin.xml gives it; wallpaper.ini keeps one name
+// only, which is what is shown when the manifest cannot be read.
+static std::wstring PluginName(const WallpaperInfo &w) {
+    std::vector<uint8_t> raw;
+    plugin::Manifest m;
+    std::wstring why;
+    if (!w.pluginPath.empty() && secure::ReadFileBytes(w.pluginPath, &raw, package::kMaxPluginManifestBytes) &&
+        plugin::ParseManifest(std::string_view((const char *)raw.data(), raw.size()), &m, &why)) {
+        const std::wstring name = m.Name(i18n::Tag(i18n::Current()));
+        if (!name.empty()) return name;
+    }
+    return w.name;
+}
+
 std::wstring Library::WallpaperName(const std::wstring &ref) const {
     if (ref == kDefaultWallpaper) return i18n::Tr("wallpaper.default");
     if (ref == kNoWallpaper) return i18n::Tr("wallpaper.none");
@@ -1114,6 +1129,10 @@ std::wstring Library::WallpaperName(const std::wstring &ref) const {
     if (!w) return i18n::Tr("wallpaper.missing");
     // The bundled wallpaper's name is AnimeLogon's own, so it follows the window's language.
     if (ref == kBundledWallpaper) return i18n::Tr("wallpaper.bundled");
+    if (w->kind == WallpaperKind::Plugin) {
+        const std::wstring name = PluginName(*w);
+        if (!name.empty()) return name;
+    }
     return !w->name.empty() ? w->name : !w->sourceName.empty() ? w->sourceName : ref;
 }
 
@@ -1125,6 +1144,7 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     if (!w) return Tr("wallpaper.meta.missing");
     const std::wstring size = Format(L"%d×%d", w->width, w->height);
     if (w->kind == WallpaperKind::Image) return Tr("wallpaper.meta.image", {{L"size", size}});
+    if (w->kind == WallpaperKind::Plugin) return Tr("wallpaper.meta.plugin", {{L"version", w->pluginVersion}});
     if (w->kind == WallpaperKind::Scene)
         return Tr("wallpaper.meta.scene", {{L"size", size}}) +
                (w->sceneLegacy ? Tr("wallpaper.meta.legacy") : w->sceneFps == 0 ? Tr("wallpaper.meta.still") : L"") +
@@ -1141,7 +1161,11 @@ static const wchar_t *WallpaperKindName(const Library &library, const std::wstri
     if (ref == kDefaultWallpaper) return L"builtin";
     if (ref == kNoWallpaper) return L"none";
     for (const WallpaperInfo &w : library.wallpapers())
-        if (w.id == ref) return w.kind == WallpaperKind::Scene ? L"scene" : w.kind == WallpaperKind::Image ? L"image" : L"video";
+        if (w.id == ref)
+            return w.kind == WallpaperKind::Scene    ? L"scene"
+                   : w.kind == WallpaperKind::Image  ? L"image"
+                   : w.kind == WallpaperKind::Plugin ? L"plugin"
+                                                     : L"video";
     return L"missing";
 }
 
@@ -1165,6 +1189,15 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Key(L"fontFiles").BeginArray();
     for (const files::File &f : stores_.Fonts())
         w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name).EndObject();
+    w.EndArray();
+    // The installed plugins (plugin.h), each the wallpaper of its own id, for the settings page.
+    w.Key(L"plugins").BeginArray();
+    for (const WallpaperInfo &info : wallpapers_)
+        if (info.kind == WallpaperKind::Plugin) {
+            w.BeginObject().Member(L"id", info.id).Member(L"name", WallpaperName(info.id)).Member(L"version", info.pluginVersion);
+            w.Key(L"bytes").Number((double)info.bytes);
+            w.EndObject();
+        }
     w.EndArray();
 
     w.Key(L"settings").BeginObject();

@@ -14,6 +14,8 @@ struct Result {
     bool ok = false;
     std::wstring error;  // one sentence for the person
     std::wstring name;   // the theme's or component's name, for the message after the import
+    // A plugin's (Plugin): its id, which is its wallpaper's, and its version.
+    std::wstring plugin, version;
 };
 
 using Progress = std::function<void(double)>;
@@ -60,6 +62,12 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // when one is given (a Steam Workshop item's title), otherwise as the package names it.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
+
+// A signed plugin (.alplugin), staged for --commit-plugin as dir\plugin.alplugin, a copy of the file,
+// once it checks in full as the elevated helper checks it again (plugin::CheckArchive): signed with
+// a key built into this program, and every file as its manifest lists it. `name` receives its name
+// in the current language, `plugin` and `version` its id and version.
+Result Plugin(const std::wstring &source, const std::wstring &dir);
 
 // A component file (.xml), staged for --commit-component as dir\component.xml, normalised. A
 // format 2 component -- a component.alc, standing for the folder it is in, or an .alcomponent --

@@ -1001,8 +1001,9 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
     const std::wstring incoming = target + L".new", outgoing = target + L".old";
     std::wstring previous;
     if (Exists(target)) {
-        // Only an earlier or the same version of this plugin is replaced. A directory without a
-        // wallpaper.ini that reads is no wallpaper at all, and is replaced too.
+        // Only an earlier version of this plugin is replaced; the same version is left as it is,
+        // each plugin being installed once. A directory without a wallpaper.ini that reads is no
+        // wallpaper at all, and is replaced too.
         std::vector<uint8_t> bytes;
         WallpaperInfo old;
         std::wstring reason;
@@ -1011,6 +1012,11 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
             if (old.kind != WallpaperKind::Plugin) return Refused(L"plugin: refused", L"its id belongs to another wallpaper");
             if (plugin::CompareVersions(m.version, old.pluginVersion) < 0)
                 return Refused(L"plugin: refused", L"version " + m.version + L" is older than the installed " + old.pluginVersion);
+            if (plugin::CompareVersions(m.version, old.pluginVersion) == 0) {
+                ALOG(L"plugin: %s %s is installed already; nothing written", m.id.c_str(), m.version.c_str());
+                if (result) *result = {m.id, m.version, old.pluginVersion, true};
+                return commit::kOk;
+            }
             previous = old.pluginVersion;
         }
     }

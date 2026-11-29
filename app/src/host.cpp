@@ -26,6 +26,7 @@
 #include "animelogon/machine.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/rotation.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
@@ -1525,6 +1526,8 @@ void Host::OnMessage(const json::Value &m) {
         Import(false, importable::KindNamed(m[L"kind"].Str()));
     } else if (op == L"importWallpaper") {
         Import(true);
+    } else if (op == L"installPlugin") {
+        PickPlugin();
     } else if (op == L"cancelImport") {
         // The busy bar's Cancel, for whichever of the two is under way.
         if (importing_) cancel_ = true;
@@ -1638,9 +1641,11 @@ void Host::OpenPackages() {
     if (given.empty()) return;
     for (const std::wstring &p : given) ALOG(L"import: %s, from the command line", p.c_str());
     if (RefuseWhileBusy()) return;
-    // The library, where an imported theme shows up, put in use, as after the library's own import.
+    // The library, where an imported theme shows up, put in use, as after the library's own import;
+    // when only plugins are given, the settings page, where they are installed from and listed.
+    const bool onlyPlugins = std::all_of(given.begin(), given.end(), [](const std::wstring &p) { return IsPluginPath(p); });
     json::Writer w;
-    w.BeginObject().Member(L"type", L"show").Member(L"what", L"library").EndObject();
+    w.BeginObject().Member(L"type", L"show").Member(L"what", onlyPlugins ? L"plugins" : L"library").EndObject();
     Send(w);
     // A file not named as a theme package is refused unread, with the message the import gives a
     // file that is not one.
@@ -1649,6 +1654,11 @@ void Host::OpenPackages() {
     const std::wstring invalid = i18n::Tr("package.error.invalid");
     for (const std::wstring &p : given) {
         if (IsPackagePath(p)) jobs.push_back({p, L"", L""});
+        else if (IsPluginPath(p)) {
+            ImportJob j{p, L"", L""};
+            j.plugin = true;
+            jobs.push_back(std::move(j));
+        }
         else if (given.size() == 1) problems = invalid;
         else problems += L"\n" + i18n::Tr("msg.not_imported.item", {{L"name", p.substr(p.find_last_of(L"\\/") + 1)}, {L"why", invalid}});
     }
@@ -1693,6 +1703,17 @@ bool Host::ConfirmOpen(const std::vector<std::wstring> &files) {
     return SUCCEEDED(hr) && pressed == kImport;
 }
 
+void Host::PickPlugin() {
+    if (RefuseWhileBusy()) return;
+    // Only plugins are listed: whatever is picked here is installed as one.
+    const std::wstring source = PickFile(hwnd_, Filters({{i18n::Tr("filter.plugins"), L"*.alplugin"}}).c_str(), nullptr, false, L"");
+    if (source.empty()) return;
+    ALOG(L"import: %s, picked as a plugin", source.c_str());
+    ImportJob j{source, L"", L""};
+    j.plugin = true;
+    StartImport({std::move(j)}, false);
+}
+
 void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     if (jobs.empty() || RefuseWhileBusy()) return;
     for (ImportJob &j : jobs) {
@@ -1731,7 +1752,8 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
             }
             const bool scene = EndsWith(j.source, L".alscene");
             const bool package = !wallpaper && EndsWith(j.source, L".altheme");
-            results[i] = scene       ? staging::Scene(j.source, j.dir, cancel_, progressed)
+            results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
+                         : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
                          : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
                          : wallpaper ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
                                      : staging::Media(j.source, j.dir, cancel_, progressed, j.name);
@@ -1751,7 +1773,8 @@ std::wstring Host::ImportLabel() const {
     const size_t i = std::min<size_t>((size_t)importIndex_.load(), importJobs_.size() - 1);
     const ImportJob &j = importJobs_[i];
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
-    std::wstring label = i18n::Tr(!importWallpaper_ && EndsWith(j.source, L".altheme") ? "busy.reading"
+    std::wstring label = i18n::Tr(j.plugin                                             ? "busy.checking_plugin"
+                                  : !importWallpaper_ && EndsWith(j.source, L".altheme") ? "busy.reading"
                                   : staging::LooksLikePicture(j.source)                ? "busy.processing"
                                                                                        : "busy.transcoding",
                                   {{L"name", name}});
@@ -1790,11 +1813,11 @@ void Host::FinishImport() {
             Problem(r.error.empty() ? i18n::Tr("msg.import_failed") : r.error);
         }
     } else {
-        std::vector<size_t> staged;
+        std::vector<size_t> staged, plugins;
         std::wstring problems;  // what could not be staged, a line each
         for (size_t i = 0; i < results.size(); ++i) {
             if (results[i].ok) {
-                staged.push_back(i);
+                (importJobs_[i].plugin ? plugins : staged).push_back(i);
                 continue;
             }
             const std::wstring why = results[i].error.empty() ? i18n::Tr("msg.import_failed") : results[i].error;
@@ -1806,6 +1829,7 @@ void Host::FinishImport() {
                 problems += L"\n" + i18n::Tr("msg.not_imported.item", {{L"name", j.name.empty() ? FileStem(j.source) : j.name}, {L"why", why}});
             }
         }
+        if (!plugins.empty()) InstallPlugins(plugins, results);
         if (!staged.empty()) {
             const std::set<std::wstring> before = InstalledThemeIds();
             // All of them on one prompt, unless they are more than one command line holds. An
@@ -1870,6 +1894,105 @@ void Host::FinishImport() {
     if (steam_ && !steamShown_.empty()) SendSteamItems();
     if (edited) Edited(true, false, 0);
     else SendState();
+}
+
+// The installed wallpaper of `id`, or null.
+static const WallpaperInfo *InstalledWallpaper(const Library &library, const std::wstring &id) {
+    for (const WallpaperInfo &w : library.wallpapers())
+        if (w.id == id) return &w;
+    return nullptr;
+}
+
+void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<staging::Result> &results) {
+    struct Planned {
+        size_t job;
+        std::wstring theme;     // the id of the theme that comes with it, if one does
+        std::wstring previous;  // the version it replaces; empty for a new install
+    };
+    std::vector<Planned> planned;
+    std::vector<std::wstring> themeDirs, notes;
+    std::wstring args, problems;
+    auto problem = [&](const std::wstring &text) { problems += (problems.empty() ? L"" : L"\n") + text; };
+    for (size_t i : which) {
+        const staging::Result &r = results[i];
+        // Each plugin is installed once, as the wallpaper of its own id: a newer version replaces
+        // it, the same version is left as it is, and an older one is not taken. The elevated helper
+        // decides the same again; this spares the prompt where nothing would be written.
+        const WallpaperInfo *have = InstalledWallpaper(library_, r.plugin);
+        if (have && have->kind != WallpaperKind::Plugin) {
+            ALOG(L"import: plugin %s: the id is another wallpaper's", r.plugin.c_str());
+            problem(i18n::Tr("plugin.error.invalid"));
+            continue;
+        }
+        if (have) {
+            const int order = plugin::CompareVersions(r.version, have->pluginVersion);
+            if (order == 0) {
+                ALOG(L"import: plugin %s %s is installed already", r.plugin.c_str(), r.version.c_str());
+                notes.push_back(i18n::Tr("msg.plugin.same", {{L"name", r.name}, {L"version", r.version}}));
+                continue;
+            }
+            if (order < 0) {
+                ALOG(L"import: plugin %s %s is older than the installed %s", r.plugin.c_str(), r.version.c_str(), have->pluginVersion.c_str());
+                problem(i18n::Tr("msg.plugin.older", {{L"name", r.name}, {L"version", r.version}, {L"installed", have->pluginVersion}}));
+                continue;
+            }
+        }
+        Planned p{i, L"", have ? have->pluginVersion : L""};
+        args += (args.empty() ? L"" : L" ") + std::wstring(L"--commit-plugin ") + commit::Quote(importJobs_[i].dir);
+        // A theme to put it to use, unless one does already (an update keeps the person's themes).
+        bool used = false;
+        for (const ThemeEntry &e : library_.themes())
+            if (!e.builtIn && library_.Edited(e.id).wallpaper == r.plugin) used = true;
+        if (!used) {
+            theme::Theme t;
+            t.name = r.name.substr(0, 40);
+            t.wallpaper = r.plugin;
+            t.components.push_back({kClockComponent, kClockComponent, true, {}});
+            const std::string text = theme::Normalize(t);
+            theme::Theme check;
+            std::wstring error;
+            const std::wstring dir = staging::NewImportDir();
+            if (theme::Parse(text, theme::Form::Installed, &check, &error) && !dir.empty() && WriteBytes(dir + L"\\theme.xml", text)) {
+                themeDirs.push_back(dir);
+                p.theme = NewThemeId();
+                args += L" --commit-theme " + p.theme + L" " + commit::Quote(dir);
+            } else {
+                ALOG(L"import: plugin %s: no theme staged for it (%s)", r.plugin.c_str(), error.c_str());
+                if (!dir.empty()) secure::RemoveTree(dir);
+            }
+        }
+        planned.push_back(std::move(p));
+    }
+    int code = commit::kOk;
+    if (!args.empty()) {
+        ALOG(L"import: %zu plugin(s) on an elevated command line", planned.size());
+        code = commit::RunElevated(hwnd_, args);
+    }
+    for (const std::wstring &dir : themeDirs) secure::RemoveTree(dir);
+    if (!planned.empty()) {
+        library_.Reload();
+        pictures_.Forget();
+    }
+    // What is installed now says how it went, whatever the helper's code.
+    for (const Planned &p : planned) {
+        const staging::Result &r = results[p.job];
+        const WallpaperInfo *now = InstalledWallpaper(library_, r.plugin);
+        if (!now || now->kind != WallpaperKind::Plugin || now->pluginVersion != r.version) continue;
+        if (!p.previous.empty()) {
+            notes.push_back(i18n::Tr("msg.plugin.updated", {{L"name", r.name}, {L"version", r.version}, {L"previous", p.previous}}));
+            continue;
+        }
+        // Brought in alone, it is what the person wants to see next, as an imported theme is.
+        const bool applied = !p.theme.empty() && ThemeExists(p.theme) && importJobs_.size() == 1 && library_.Apply(p.theme, L"all");
+        if (applied) Save();
+        notes.push_back(i18n::Tr(applied ? "msg.plugin.installed_applied" : "msg.plugin.installed", {{L"name", r.name}, {L"version", r.version}}));
+    }
+    if (code == commit::kDeclined) notes.push_back(i18n::Tr("msg.import_cancelled"));
+    else if (code != commit::kOk) problem(i18n::Tr("msg.import_write.plugin", {{L"log", paths::LogPath(L"config.log")}}));
+    std::wstring said;
+    for (const std::wstring &n : notes) said += (said.empty() ? L"" : L"\n") + n;
+    if (!said.empty()) Toast(said);
+    if (!problems.empty()) Problem(problems);
 }
 
 void Host::FindWorkshop() {

@@ -208,7 +208,8 @@ const Picture *Pictures::Still(const std::wstring &id) {
     for (const WallpaperInfo &w : library_.wallpapers()) {
         if (w.id != id || w.builtIn) continue;
         Picture full;
-        if (w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene) {
+        // A plugin is shown by the still it was installed with (plugin.h).
+        if (w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene || w.kind == WallpaperKind::Plugin) {
             LoadPicture(w.imagePath, kStillWidth, &still);
         } else if (FirstFrame(w.videoPath, &full)) {
             if (full.width > kStillWidth) {

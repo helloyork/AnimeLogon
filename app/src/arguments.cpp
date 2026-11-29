@@ -40,10 +40,13 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
 
 bool IsShowTarget(std::wstring_view what) { return what.empty() || what == L"switch" || what == L"lock"; }
 
-bool IsPackagePath(std::wstring_view path) {
-    constexpr std::wstring_view kExtension = L".altheme";
-    return path.size() > kExtension.size() &&
-           _wcsnicmp(path.data() + path.size() - kExtension.size(), kExtension.data(), kExtension.size()) == 0;
+static bool EndsWithExtension(std::wstring_view path, std::wstring_view extension) {
+    return path.size() > extension.size() &&
+           _wcsnicmp(path.data() + path.size() - extension.size(), extension.data(), extension.size()) == 0;
 }
+
+bool IsPackagePath(std::wstring_view path) { return EndsWithExtension(path, L".altheme"); }
+
+bool IsPluginPath(std::wstring_view path) { return EndsWithExtension(path, L".alplugin"); }
 
 }  // namespace app
