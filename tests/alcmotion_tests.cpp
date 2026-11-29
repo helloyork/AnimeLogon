@@ -947,6 +947,19 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     }
 }
 
+TEST(alcmotion_keys_that_act_on_the_machine_read_it) {
+    // A key's action needs what carries it out, as a button's does.
+    const auto media = Compile(L"<keys take=\"space\" action=\"media.toggle\"/><panel/>");
+    const auto volume = Compile(L"<keys take=\"up\" action=\"system.volume.step:+5\"/><panel/>");
+    const auto page = Compile(L"<keys take=\"space\" action=\"component.page.next\"/><panel/>");
+    CHECK(media && volume && page);
+    if (!media || !volume || !page) return;
+    const alc::Reads m = alc::Instance(media, {}).reads(), v = alc::Instance(volume, {}).reads(), p = alc::Instance(page, {}).reads();
+    CHECK(m.controlsMedia && m.media && !m.system);
+    CHECK(v.system && !v.media);
+    CHECK(!p.system && !p.media && !p.controlsMedia);
+}
+
 TEST(alcmotion_media_controls_read_what_plays) {
     // A slider on where the track is, and buttons that ask things of what plays.
     const auto c = Compile(L"<panel><line><button action=\"media.previous\"><text>a</text></button>"

@@ -8,13 +8,22 @@ namespace {
 Shared g_shared;
 SRWLOCK g_latchLock = SRWLOCK_INIT;
 wake::KeyLatch g_latch;
+wake::KeySet g_subscribed;  // under g_latchLock
 HANDLE g_thread = nullptr;
 DWORD g_threadId = 0;
 HANDLE g_ready = nullptr;
 HHOOK g_hook = nullptr;
 std::atomic<bool> g_installed{false};
 
-bool ModifierDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+bool KeyHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// The keys components take that are already down, so their repeats are not taken for a press.
+// Under g_latchLock.
+void PrimeDown() {
+    g_latch.down.reset();
+    for (int vk = 1; vk < 255; ++vk)
+        if (g_subscribed.test(vk) && KeyHeld(vk)) g_latch.down.set(vk);
+}
 
 // The hook callback. It decides one thing per key: pass it to Windows, or withhold it.
 // It holds a short lock around the latch and never allocates, logs or blocks.
@@ -28,12 +37,15 @@ LRESULT CALLBACK Proc(int code, WPARAM wp, LPARAM lp) {
     s.armed = g_shared.armed.load();
     s.displayOff = g_shared.displayOff.load();
 
-    const bool isWake = wake::IsWakeKey(k->vkCode, ModifierDown(VK_CONTROL),
-                                        ModifierDown(VK_MENU),
-                                        ModifierDown(VK_LWIN) || ModifierDown(VK_RWIN));
+    const bool ctrl = KeyHeld(VK_CONTROL), alt = KeyHeld(VK_MENU);
+    const bool win = KeyHeld(VK_LWIN) || KeyHeld(VK_RWIN);
+    const bool isWake = wake::IsWakeKey(k->vkCode, ctrl, alt, win);
 
     AcquireSRWLockExclusive(&g_latchLock);
-    const wake::KeyVerdict verdict = wake::DecideKey(g_latch, s, k->vkCode, down, up, isWake);
+    const bool takes = k->vkCode < 256 && g_subscribed.test(k->vkCode);
+    const DWORD givenBefore = g_latch.givenVk;
+    const wake::KeyVerdict verdict = wake::DecideKey(g_latch, s, k->vkCode, down, up, isWake, takes, ctrl || alt || win);
+    const bool letGo = givenBefore != 0 && g_latch.givenVk == 0;
     ReleaseSRWLockExclusive(&g_latchLock);
 
     if (verdict == wake::KeyVerdict::Pass) return CallNextHookEx(nullptr, code, wp, lp);
@@ -41,6 +53,12 @@ LRESULT CALLBACK Proc(int code, WPARAM wp, LPARAM lp) {
     g_shared.withheld.fetch_add(1);
     if (verdict == wake::KeyVerdict::WithholdWake)
         if (HWND notify = g_shared.notify.load()) PostMessageW(notify, kWakeMessage, 0, 0);
+    if (verdict == wake::KeyVerdict::Give) {
+        g_shared.givenUp.store(0);
+        g_shared.given.store(k->vkCode);
+        if (HWND notify = g_shared.notify.load()) PostMessageW(notify, kTakeMessage, k->vkCode, 0);
+    }
+    if (letGo) g_shared.givenUp.store(k->time ? k->time : 1);
     return 1;  // swallow it
 }
 
@@ -100,6 +118,16 @@ bool Installed() { return g_installed.load(); }
 void ResetLatch() {
     AcquireSRWLockExclusive(&g_latchLock);
     g_latch = wake::KeyLatch{};
+    PrimeDown();
+    g_shared.given.store(0);
+    g_shared.givenUp.store(0);
+    ReleaseSRWLockExclusive(&g_latchLock);
+}
+
+void Subscribe(const wake::KeySet &keys) {
+    AcquireSRWLockExclusive(&g_latchLock);
+    g_subscribed = keys;
+    PrimeDown();
     ReleaseSRWLockExclusive(&g_latchLock);
 }
 

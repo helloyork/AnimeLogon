@@ -3,7 +3,9 @@
 // Privacy: only the down edge of a key or button is looked at, and every record of which
 // keys are held is erased the moment presence is established. Nothing is logged by key and
 // nothing is forwarded. The one key that wakes the screen is withheld from the password box
-// behind the video; every other key reaches Windows untouched.
+// behind the video, and so is the one key press a component may take each time the screen comes
+// up (a key it names in <keys>, which then does what the component says instead of waking the
+// screen); every other key reaches Windows untouched.
 //
 // The volume, mute and media keys neither wake the screen nor are withheld: Windows does what
 // they say while the screen stays up.
@@ -12,11 +14,14 @@
 #include <windows.h>
 
 #include <array>
+#include <bitset>
 #include <cstddef>
 
 namespace wake {
 
 using Keys = std::array<bool, 256>;
+// Virtual-key codes, as a set.
+using KeySet = std::bitset<256>;
 
 // Volume down, up and mute, and next, previous, stop and play/pause.
 inline bool IsSoundKey(DWORD vk) { return vk >= VK_VOLUME_MUTE && vk <= VK_MEDIA_PLAY_PAUSE; }
@@ -151,11 +156,15 @@ inline bool IsWakeKey(DWORD vk, bool ctrl, bool alt, bool win) {
     return !(vk >= VK_F1 && vk <= VK_F24);
 }
 
-// The per-screen latch the keyboard hook keeps: one key per screen is withheld.
+// The per-screen latch the keyboard hook keeps: one key per screen is withheld to wake it, and
+// one key press per screen may go to a component.
 struct KeyLatch {
     bool taken = false;       // a key has been taken on this screen
     DWORD heldVk = 0;         // ...and is still down, so its repeats and release go too
     bool litDisplay = false;  // a key has lit the panel since it last went dark
+    bool given = false;       // a key press has gone to a component on this screen
+    DWORD givenVk = 0;        // ...and the key is still down, so its repeats and release go too
+    KeySet down;              // which of the keys components take are down, so a repeat is no press
 };
 
 struct KeyState {
@@ -167,25 +176,57 @@ enum class KeyVerdict {
     Pass,         // give it to Windows
     Withhold,     // swallow, nothing else
     WithholdWake, // swallow, and it wakes the screen
+    Give,         // swallow, and it goes to the component that takes it; the screen stays up
 };
 
 // Updates `latch`. A key pressed at a dark panel lights the panel and does not wake.
-inline KeyVerdict DecideKey(KeyLatch &latch, const KeyState &s, DWORD vk, bool down, bool up, bool isWakeKey) {
+// `takes`: a component on the screen takes this key (<keys>); `chord`: Ctrl, Alt or a Windows key is
+// held with it, and a chord is always Windows'. The first fresh press of a key a component takes
+// goes to it -- its repeats and release too -- unless the screen is dark, waking, or a press has
+// already gone to a component on this screen; any press after that is as if nobody took the key.
+inline KeyVerdict DecideKey(KeyLatch &latch, const KeyState &s, DWORD vk, bool down, bool up, bool isWakeKey,
+                            bool takes = false, bool chord = false) {
+    if (latch.givenVk != 0 && vk == latch.givenVk) {
+        if (up) {
+            latch.givenVk = 0;
+            latch.down.reset(vk);
+        }
+        return KeyVerdict::Withhold;
+    }
+    // A key held down repeats its press: only the first is fresh.
+    bool fresh = down;
+    if (takes && vk < 256) {
+        fresh = down && !latch.down.test(vk);
+        if (down) latch.down.set(vk);
+        if (up) latch.down.reset(vk);
+    }
     if (latch.heldVk != 0 && vk == latch.heldVk) {
         if (up) latch.heldVk = 0;
         return KeyVerdict::Withhold;
     }
-    if (!down || !isWakeKey || !s.armed) return KeyVerdict::Pass;
+    const bool give = takes && !chord;
+    if (!down || !(isWakeKey || give) || !s.armed) return KeyVerdict::Pass;
     // Withheld so it cannot land in the box behind the off panel.
     if (s.displayOff && !latch.litDisplay) {
         latch.heldVk = vk;
         latch.litDisplay = true;
         return KeyVerdict::Withhold;
     }
-    if (latch.taken) return KeyVerdict::Pass;
+    if (give && fresh && !latch.given && !latch.taken) {
+        latch.given = true;
+        latch.givenVk = vk;
+        return KeyVerdict::Give;
+    }
+    if (!isWakeKey || latch.taken) return KeyVerdict::Pass;
     latch.heldVk = vk;
     latch.taken = true;
     return KeyVerdict::WithholdWake;
+}
+
+// Whether a raw keyboard packet for `vk` at `messageTick` is of the key press that went to a
+// component (`given`, let go at `givenUp`, 0 while still down), which must not wake the screen.
+inline bool OfGivenKey(DWORD given, DWORD givenUp, DWORD vk, DWORD messageTick) {
+    return given != 0 && vk == given && (givenUp == 0 || static_cast<LONG>(messageTick - givenUp) <= 0);
 }
 
 }  // namespace wake

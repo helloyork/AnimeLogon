@@ -232,6 +232,10 @@ press::Device g_pressDevice = press::Device::Mouse;
 // asks things of what plays.
 SystemControl *g_pressSystem = nullptr;
 MediaControl *g_pressMedia = nullptr;
+// What each key the components take does (<keys>), by virtual-key code: that of the first instance
+// that takes it, the primary display's theme's in its order first. The keyboard hook gives one
+// press of one of them to a component each time the screen comes up (keyhook.h).
+std::map<DWORD, press::Outcome> g_pressKeys;
 
 bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
 
@@ -239,8 +243,9 @@ std::optional<press::Hit> PressableAt(POINT at, RECT *display) {
     return Pressing() ? g_pressPresenter->PressableAt(at, display) : std::nullopt;
 }
 
-// Carries out what pressing answered; `what` names, for the log, what woke the screen.
-void Act(const press::Outcome &o, const wchar_t *what) {
+// Carries out what pressing answered; `what` names, for the log, what woke the screen. `key`: it is
+// a key press a component took, whose action is not logged, so that the log never says which key.
+void Act(const press::Outcome &o, const wchar_t *what, bool key = false) {
     if (o.wake) {
         g_press.Cancel();
         Wake(what);
@@ -252,10 +257,11 @@ void Act(const press::Outcome &o, const wchar_t *what) {
         // A slider sets its value at each whole percent it is dragged through: not logged one by one.
         const bool dragged = (isSystem && system.how == animelogon::alc::SystemAction::How::Set) ||
                              (isMedia && media.what == animelogon::alc::MediaAction::What::Progress && !media.relative);
-        if (!dragged) ALOG(L"components: a button -- %s", o.action.c_str());
+        if (key) ALOG(L"components: a key press went to a component -- the one this time");
+        else if (!dragged) ALOG(L"components: a button -- %s", o.action.c_str());
         if (o.action == L"wake") {
             g_press.Cancel();
-            Wake(L"a component's button");
+            Wake(key ? L"a component's key" : L"a component's button");
         } else if (isSystem && system.what == animelogon::alc::SystemAction::What::Display) {
             // The window's default handling turns the displays off; the next input lights them.
             g_press.Cancel();
@@ -271,21 +277,25 @@ void Act(const press::Outcome &o, const wchar_t *what) {
     if (g_pressLayer) g_pressLayer->SetPointer(g_press);
 }
 
-// A raw mouse packet before it is looked at for a wake (inputsink::Filter): a press at a dark
-// display only lights it, and the left button pressed on a component's button goes to the button.
-// The cursor says where. Everything else wakes the screen as it always did.
-void RouteRaw(RAWINPUT &input, DWORD tick) {
-    if (input.header.dwType != RIM_TYPEMOUSE || !g_overlay.intent.Fresh(tick)) return;
+// A raw packet before it is looked at for a wake (inputsink::Filter). The key press the keyboard
+// hook gave a component is spent. Of the mouse's: a press at a dark display only lights it, and
+// the left button pressed on a component's button goes to the button; the cursor says where.
+// Everything else wakes the screen as it always did.
+bool RouteRaw(RAWINPUT &input, DWORD tick) {
+    if (input.header.dwType == RIM_TYPEKEYBOARD)
+        return input.header.dwSize >= offsetof(RAWINPUT, data) + sizeof(RAWKEYBOARD) &&
+               wake::OfGivenKey(keyhook::State().given.load(), keyhook::State().givenUp.load(), input.data.keyboard.VKey, tick);
+    if (input.header.dwType != RIM_TYPEMOUSE || !g_overlay.intent.Fresh(tick)) return false;
     USHORT &flags = input.data.mouse.usButtonFlags;
     constexpr USHORT kDowns = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN |
                               RI_MOUSE_BUTTON_4_DOWN | RI_MOUSE_BUTTON_5_DOWN;
     if (!g_overlay.displayOn) {
         flags &= ~kDowns;
-        return;
+        return false;
     }
-    if (!Pressing()) return;
+    if (!Pressing()) return false;
     POINT at{};
-    if (!GetCursorPos(&at)) return;
+    if (!GetCursorPos(&at)) return false;
     RECT display{};
     const std::optional<press::Hit> hit = PressableAt(at, &display);
     Act(g_press.Move(press::Device::Mouse, at, hit), L"");
@@ -300,6 +310,7 @@ void RouteRaw(RAWINPUT &input, DWORD tick) {
     if (flags & RI_MOUSE_LEFT_BUTTON_UP) Act(g_press.Up(press::Device::Mouse, at, hit), L"");
     if (flags & RI_MOUSE_WHEEL) Act(g_press.Wheel(hit, (SHORT)input.data.mouse.usButtonData), L"");
     if (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN)) g_press.Cancel();
+    return false;
 }
 
 // A pen or finger on the screen (WM_POINTERDOWN, -UPDATE, -UP): where it is, and which device.
@@ -371,6 +382,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case keyhook::kWakeMessage:  // a withheld wake key, from the hook thread
         Wake(L"the wake key, withheld");
         return 0;
+    case keyhook::kTakeMessage: {  // a key press the hook gave a component; the screen stays up
+        const auto it = g_pressKeys.find((DWORD)wp);
+        if (Pressing() && it != g_pressKeys.end()) Act(it->second, L"", true);
+        return 0;
+    }
     case WM_HOTKEY:
         if (wp == kRescueHotkeyId) {
             ALOG(L"rescue: Ctrl+Alt+F11 -- taking the video off and pausing it");
@@ -1067,6 +1083,19 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (withComponents) presenter.SetComponents(&layer, perTarget);
         g_pressSystem = system.get();
         g_pressMedia = &mediaControl;
+        // The keys they take, unless the settings say every key wakes the screen.
+        g_pressKeys.clear();
+        wake::KeySet keys;
+        if (settings.componentInput)
+            for (size_t i = 0; i < shown.size(); ++i)
+                for (const plan::Component &c : shown[i]->components) {
+                    const auto it = byKey.find(c.key);
+                    if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
+                    for (const animelogon::alc::KeyTake &k : c.format2->component().keys)
+                        if (g_pressKeys.emplace((DWORD)k.code, press::Outcome{false, k.action, it->second}).second) keys.set(k.code);
+                }
+        keyhook::Subscribe(keys);
+        if (keys.any()) ALOG(L"components: %zu key(s) taken, one press each time the screen comes up", keys.count());
     };
     Beat();
     setUpComponents();
@@ -1079,6 +1108,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             g_pressPointer = 0;
             g_pressSystem = nullptr;
             g_pressMedia = nullptr;
+            g_pressKeys.clear();
+            keyhook::Subscribe({});
             g_press.Cancel();
         }
     } pressScope;
