@@ -159,12 +159,38 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
 value under `from` counts for `to`, unless it has a value under `to` too, so an update keeps what the
 person chose. `to` must be a setting of this version.
 
+## The theme it comes with
+
+A plugin may say how its theme looks when it is first installed -- which components, where, in
+which font -- by carrying the files a theme package would, under `theme/`:
+
+```text
+theme/theme.xml                       a theme package's theme.xml
+theme/components/clock.alcomponent    each component file it names
+theme/components/date.xml
+```
+
+- `theme/theme.xml` is written as a theme package's
+  ([theme-package.md](../../animelogon-components/reference/theme-package.md)), with
+  `<wallpaper ref="none" .../>`: the plugin takes the wallpaper's place. It names no music file. Its
+  name is not used; the theme takes the plugin's name.
+- Each component file it names is under `theme/`, as `theme/components/<name>.xml` or
+  `theme/components/<name>.alcomponent`; nothing else is under `theme/`. They are listed in `<files>`
+  like every other file.
+- A font value (`<set key="font" value="..."/>`) that is the SHA-256 of a `.ttf`, `.otf` or `.ttc`
+  file the plugin lists names that file, so a plugin can give its components a face it already
+  carries for its engine. On install, AnimeLogon keeps that font in its library, where it stays as
+  any imported font does.
+- If the theme does not read, the plugin is still installed, with the theme it would have had
+  without one (the clock), and the settings app's log says why.
+
 ## Installing, updating and removing
 
 - **Install:** **Settings › Plug-ins › Install a plug-in**, or open the `.alplugin` file
   (double-click). The settings app checks the archive, shows the warning, then asks for an
   administrator. The plugin is installed once per `id`.
-- **The theme:** the first install makes a theme for the plugin, with the clock. That theme is the
+- **The theme:** the first install makes a theme for the plugin: the one it comes with
+  ([above](#the-theme-it-comes-with)), or else one with the clock. That theme is the
   plugin's only one: it cannot be copied or exported, its wallpaper cannot be changed, and no other
   theme can use the plugin. Its settings, components and name can be changed. Deleting the theme
   uninstalls the plugin.

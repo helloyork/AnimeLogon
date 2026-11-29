@@ -78,6 +78,17 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
 
+// The theme a plugin comes with (plugin.h, theme/), staged as Package stages a theme package's --
+// dir\theme.xml in package form, dir\components\..., dir\fonts\<id>\ -- for the settings app to commit
+// piece by piece with the plugin as its wallpaper. `source` is the plugin archive, checked as Plugin
+// checks it. Its theme/theme.xml is written as a theme package's, naming the wallpaper "none", which
+// the plugin takes the place of, and no music file; the component files it names are under theme/,
+// and the plugin carries no other file there; a font value that is the SHA-256 of a TrueType, OpenType
+// or collection file the plugin lists names that file. `title` names the theme, as Package's does.
+// `has` receives whether the plugin comes with a theme at all: without one the result is not ok and
+// has no error.
+Result PluginTheme(const std::wstring &source, const std::wstring &dir, const std::wstring &title, bool *has);
+
 // A plugin (.alplugin), staged for --commit-plugin as dir\plugin.alplugin, a copy of the file, once it
 // checks in full as the elevated helper checks it again (plugin::CheckArchive): made for this
 // contract and architecture, and every file as its manifest lists it. `name` receives its name in

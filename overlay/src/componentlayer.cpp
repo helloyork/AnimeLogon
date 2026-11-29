@@ -173,14 +173,15 @@ bool ComponentLayer::Entering() const {
 }
 
 bool ComponentLayer::Draw(IDXGISurface *surface, UINT width, UINT height, size_t slot, const std::vector<size_t> &which,
-                          float opacity) {
+                          float opacity, bool coverage) {
     if (which.empty()) return true;
     for (size_t k : which)
         if (k >= views_.size() || !views_[k]->context()) return false;
     DeviceLock lock(device_.Get());
     const D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+                                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                                                  coverage ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
     ComPtr<ID2D1Bitmap1> target;
     if (FAILED(views_[which.front()]->context()->CreateBitmapFromDxgiSurface(surface, &props, &target))) return false;
     bool ok = true;

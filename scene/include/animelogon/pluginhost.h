@@ -76,8 +76,15 @@ public:
     std::string room() const;
     LONG roomRevision() const;  // prepare: the revision of the room queued
 
-    // Host mode: tells it the screen was woken, so it takes over.
-    void Wake();
+    // Host mode: tells it the screen was woken, so it takes over. First `furniture` draws the
+    // components onto the surface given, which is the furniture texture (pluginipc.h
+    // Command::furniture), cleared, the textures' size; the engine draws them into its picture from
+    // then on, if it can. Whatever `furniture` draws, or nothing, goes.
+    using Furniture = void (*)(IDXGISurface *surface, UINT width, UINT height, void *context);
+    void Wake(Furniture furniture = nullptr, void *context = nullptr);
+    // After a takeover: whether the engine draws the components handed to it at the wake.
+    bool HasFurniture() const { return furniture() >= 0; }
+    LONG furniture() const;  // Status::furniture
     bool TookOver() const { return state() == pluginipc::kTookOver; }
     // Replaces the values it draws with.
     void SetValues(const std::string &values);
