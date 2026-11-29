@@ -1,0 +1,25 @@
+<meta format="2" name="Chime" author="AnimeLogon" pages="2"/>
+
+<!-- A clock that chimes on the hour, and clicks when it is pressed to show the date. The chime
+     plays as it comes in: on the hour, not when the lock screen comes up partway through one.
+     Sounds are heard only where the AnimeLogon app lets components make sound, which is off until
+     switched on, and never while the screen is off. Both sounds were made for this example. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<panel anchor="bottom-left" size="7" margin="6">
+  <shadow blur="0.1" opacity="0.35"/>
+  {#if time.minute == 0}
+    <sound src="assets/chime.m4a" volume="0.8"/>
+  {/if}
+  <line>
+    <button action="component.page.next" sound="assets/click.m4a" pressed:scale="0.97">
+      {#if component.page == 1}
+        <text weight="semibold" figures="tabular" color={settings.ink}>{time.text}</text>
+      {:else}
+        <text size="0.5" color={settings.ink} transition:fade>{time.date}</text>
+      {/if}
+    </button>
+  </line>
+</panel>

@@ -58,6 +58,17 @@ public:
     // Carries out a page action (alc::PageAfter) for `instance`; true when its page changed.
     bool Turn(size_t instance, const std::wstring &action);
 
+    // A sound to play: the file it is kept in, and how loud, 0..1.
+    struct Sound {
+        std::wstring path;
+        float volume = 1.0f;
+    };
+    // The <sound>s that came into the instances `which` names since this was last asked
+    // (SkinView::TakeSounds); those that came into the others are let go.
+    std::vector<Sound> TakeSounds(const std::vector<size_t> &which);
+    // Where `instance`'s sound asset `asset` is kept to play (a button's sound); empty for none.
+    std::wstring SoundPath(size_t instance, const std::wstring &asset) const;
+
     // Draws the instances `which` names, in that order, onto `surface`, a window's back
     // buffer. `slot` keeps one cache per window.
     bool Draw(IDXGISurface *surface, UINT width, UINT height, size_t slot, const std::vector<size_t> &which,

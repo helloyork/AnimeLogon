@@ -1155,6 +1155,10 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.audio.greeting.enabled);
     } else if (key == L"audio.greetingVolume") {
         ok = percent(&set_.audio.greeting.volume);
+    } else if (key == L"audio.components") {
+        ok = flag(&set_.audio.components.enabled);
+    } else if (key == L"audio.componentsVolume") {
+        ok = percent(&set_.audio.components.volume);
     } else if (key == L"rotation.on") {
         // Off: what the list had got to stays on the logon screen. On again while a theme no list
         // holds is in use: the list in force takes over at once, from the theme it had got to.
@@ -1401,6 +1405,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"video", set_.audio.music.enabled).Member(L"videoVolume", set_.audio.music.volume);
     w.Member(L"videoYield", set_.audio.musicYields);
     w.Member(L"greeting", set_.audio.greeting.enabled).Member(L"greetingVolume", set_.audio.greeting.volume);
+    w.Member(L"components", set_.audio.components.enabled).Member(L"componentsVolume", set_.audio.components.volume);
     w.EndObject();
     w.EndObject();
 

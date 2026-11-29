@@ -31,7 +31,7 @@
 // .alcomponent, a format 2 component packed for sharing (alc.h), is the same kind of archive
 // holding instead:
 //   component.alc                   exactly one; at most alc::kMaxBytes
-//   assets/...                      its images (alc::IsAssetPath); each at most kMaxPartBytes
+//   assets/...                      its images and sounds (alc::IsAssetPath); each at most kMaxPartBytes
 //   lib/<name>.lua                  modules its scripts require, <name> matching [a-z0-9_]{1,32};
 //                                   each at most kMaxLuaBytes
 //   preview.png                     optional

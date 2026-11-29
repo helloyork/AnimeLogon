@@ -347,8 +347,8 @@ struct StagedFormat2 {
 constexpr size_t kMaxFormat2Files = 1024;
 constexpr uint64_t kMaxFormat2Bytes = 512ull * 1024 * 1024;
 
-// Whether `rel` (under assets\, images\ or lib\, '\\' between names) may be there, and how many
-// bytes it may have.
+// Whether `rel` (under assets\, images\, sounds\ or lib\, '\\' between names) may be there, and how
+// many bytes it may have.
 bool Format2File(const std::wstring &rel, size_t *limit) {
     std::wstring slashed = rel;
     std::replace(slashed.begin(), slashed.end(), L'\\', L'/');
@@ -363,6 +363,9 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
         if (package::Classify(narrow, &kind) && kind == package::Kind::Part) return *limit = package::kMaxLuaBytes, true;
         return false;
     }
+    // sounds\<a sound's path after assets\>.wav, decoded whole, at most alc::kMaxSoundSeconds long
+    if (alc::IsSoundFile(slashed))
+        return *limit = kWavHeaderBytes + (size_t)(48000 * 4 * alc::kMaxSoundSeconds), true;
     // images\<a path after assets\>.bmp, an animated image's further frames .<n>.bmp, and how long
     // each of its frames shows, .frames
     switch (alc::ImagePartOf(slashed)) {
@@ -375,7 +378,7 @@ bool Format2File(const std::wstring &rel, size_t *limit) {
 
 bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring *why) {
     std::vector<std::wstring> dirs;
-    for (const wchar_t *d : {L"assets", L"images", L"lib"})
+    for (const wchar_t *d : {L"assets", L"images", L"sounds", L"lib"})
         if (Exists(dir + L"\\" + d)) dirs.push_back(d);
     if (!HoldsExactly(dir, {L"component.alc"}, dirs, why)) return false;
     {
@@ -422,6 +425,8 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
                            !(bitmap::ReadSize(bytes.data(), bytes.size(), bytes.size(), &w, &ht) && w <= alc::kMaxImageSide &&
                              ht <= alc::kMaxImageSide))
                     ok = Fail(why, child + L" is not a canonical bitmap of a component's image");
+                else if (child.compare(0, 7, L"sounds\\") == 0 && !IsCanonicalWav(bytes.data(), bytes.size(), bytes.size()))
+                    ok = Fail(why, child + L" is not a 48 kHz 16-bit stereo WAV of a component's sound");
                 else out->files.emplace_back(child, std::move(bytes));
             }
         } while (ok && FindNextFileW(find, &fd));
@@ -432,11 +437,11 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
 }
 
 // A staged format 2 component's key (Format2Key): component.alc with its assets and modules; the
-// bitmaps decoded from the assets follow from them and are left out.
+// bitmaps and sounds decoded from the assets follow from them and are left out.
 std::string KeyOf(const StagedFormat2 &c) {
     std::vector<std::pair<std::wstring, std::vector<uint8_t>>> files;
     for (const auto &[rel, bytes] : c.files) {
-        if (rel.compare(0, 7, L"images\\") == 0) continue;
+        if (rel.compare(0, 7, L"images\\") == 0 || rel.compare(0, 7, L"sounds\\") == 0) continue;
         std::wstring name = rel;
         std::replace(name.begin(), name.end(), L'\\', L'/');
         files.emplace_back(name, bytes);

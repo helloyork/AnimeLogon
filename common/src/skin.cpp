@@ -296,7 +296,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Bass:
     case Type::Figure:
     case Type::Gradient: return IsWordOf(spec.type, value);
-    case Type::Asset: return alc::IsAssetPath(value);
+    case Type::Asset: return alc::IsImagePath(value);
     case Type::Number: return ParseNumber(value, &v) && v >= spec.min && v <= spec.max;
     case Type::Template: return IsTemplate(value);
     case Type::Font: return value.empty() || IsFontFamilyName(value);
@@ -2029,8 +2029,8 @@ bool operator==(const Resolved &a, const Resolved &b) {
         if (!Same(a.panels[p], b.panels[p])) return false;
     return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
         return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
-               x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step;
-    });
+               x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step && x.sound == y.sound;
+    }) && a.sounds == b.sounds;
 }
 
 bool Listens(const Resolved &skin) {

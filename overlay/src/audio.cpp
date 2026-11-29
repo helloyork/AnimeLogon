@@ -12,10 +12,12 @@
 #include <cstring>
 #include <map>
 
+#include "animelogon/alc.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
+#include "animelogon/wallpaper.h"
 #include "looping.h"
 #include "soundloop.h"
 
@@ -394,7 +396,77 @@ void AudioSystem::Open(const animelogon::AudioSettings &settings) {
     }).detach();
 }
 
+// A component's sound playing: its voice, and the samples it reads, kept until it is done.
+struct AudioSystem::Effect {
+    IXAudio2SourceVoice *voice = nullptr;
+    std::shared_ptr<const std::vector<uint8_t>> samples;
+    ~Effect() {
+        if (voice) voice->DestroyVoice();
+    }
+    bool Done() const {
+        XAUDIO2_VOICE_STATE st{};
+        voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        return st.BuffersQueued == 0;
+    }
+};
+
+bool AudioSystem::EffectsOn() const {
+    return settings_.enabled && settings_.volume > 0 && settings_.components.enabled && settings_.components.volume > 0;
+}
+
+bool AudioSystem::PlayEffect(const std::wstring &wavPath, float volume) {
+    if (!engine_ || !master_ || !EffectsOn() || volume <= 0.0f || wavPath.empty()) return false;
+    const ULONGLONG now = GetTickCount64();
+    if (const auto at = effectStarted_.find(wavPath); at != effectStarted_.end() && now - at->second < kEffectGapMs) return false;
+    effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),
+                   effects_.end());
+    if (effects_.size() >= kMaxEffects) return false;
+    std::shared_ptr<const std::vector<uint8_t>> samples;
+    if (const auto known = effectSamples_.find(wavPath); known != effectSamples_.end()) {
+        samples = known->second;
+    } else {
+        std::wstring why;
+        std::vector<uint8_t> bytes;
+        const size_t most = animelogon::kWavHeaderBytes + (size_t)(kRate * kFrameBytes * animelogon::alc::kMaxSoundSeconds);
+        if (!animelogon::secure::IsTrusted(wavPath, &why) || !animelogon::secure::ReadFileBytes(wavPath, &bytes, most) ||
+            !animelogon::IsCanonicalWav(bytes.data(), bytes.size(), bytes.size())) {
+            ALOG(L"audio: a component's sound %s cannot be played %s", wavPath.c_str(), why.c_str());
+            return false;
+        }
+        // Played sounds are kept for the screen's while; a component with very many starts afresh.
+        if (effectSamples_.size() >= 32) effectSamples_.clear();
+        samples = effectSamples_[wavPath] =
+            std::make_shared<const std::vector<uint8_t>>(bytes.begin() + animelogon::kWavHeaderBytes, bytes.end());
+    }
+    if (samples->empty()) return false;
+    WAVEFORMATEX wfx{};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = kChannels;
+    wfx.nSamplesPerSec = kRate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = kFrameBytes;
+    wfx.nAvgBytesPerSec = kRate * kFrameBytes;
+    auto effect = std::make_unique<Effect>();
+    effect->samples = samples;
+    if (FAILED(engine_->CreateSourceVoice(&effect->voice, &wfx))) {
+        effect->voice = nullptr;
+        return false;
+    }
+    effect->voice->SetVolume(std::clamp(volume, 0.0f, 1.0f) * (float)settings_.components.volume / 100.0f);
+    XAUDIO2_BUFFER buffer{};
+    buffer.AudioBytes = (UINT32)samples->size();
+    buffer.pAudioData = samples->data();
+    buffer.Flags = XAUDIO2_END_OF_STREAM;
+    if (FAILED(effect->voice->SubmitSourceBuffer(&buffer)) || FAILED(effect->voice->Start(0))) return false;
+    effects_.push_back(std::move(effect));
+    effectStarted_[wavPath] = now;
+    return true;
+}
+
 void AudioSystem::Close() {
+    effects_.clear();
+    effectSamples_.clear();
+    effectStarted_.clear();
     if (pending_) {
         std::lock_guard<std::mutex> l(pending_->lock);
         pending_->abandoned = true;
@@ -601,6 +673,9 @@ void AudioSystem::Tick(double pictureClock) {
         pending_.reset();
         if (master_) Opened(pictureClock);
     }
+    // The components' sounds that have finished let their voices go.
+    effects_.erase(std::remove_if(effects_.begin(), effects_.end(), [](const std::unique_ptr<Effect> &e) { return e->Done(); }),
+                   effects_.end());
     if (!track_) return;
     Track &t = *track_;
     const float k = t.fadeMs ? std::min(1.0f, (float)(now - t.fadeAt) / (float)t.fadeMs) : 1.0f;
