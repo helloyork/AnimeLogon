@@ -14,6 +14,7 @@
 #include "animelogon/blur.h"
 #include "animelogon/background.h"
 #include "animelogon/components.h"
+#include "animelogon/placement.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/wallpaper.h"
 
@@ -105,8 +106,10 @@ Picture Gradient(UINT width, UINT height) {
 }
 
 // `still` over a black display of that size, as the logon screen places a wallpaper: fill
-// covers the display and crops, fit shows all of it with bars, stretch ignores its shape.
-bool Place(const Picture &still, Scaling fit, UINT width, UINT height, Picture *out) {
+// covers the display and crops around `focus`, fit shows all of it with bars, stretch ignores its
+// shape (placement.h). Whole pixels: around the middle, the half pixel left over goes as it always
+// did, cut towards the middle.
+bool Place(const Picture &still, Scaling fit, Focus focus, UINT width, UINT height, Picture *out) {
     const double sx = (double)width / still.width, sy = (double)height / still.height;
     UINT w = width, h = height;
     if (fit != Scaling::Stretch) {
@@ -117,7 +120,9 @@ bool Place(const Picture &still, Scaling fit, UINT width, UINT height, Picture *
     Picture scaled;
     if (!Scale(still, w, h, &scaled)) return false;
     *out = Black(width, height);
-    const int ox = ((int)width - (int)w) / 2, oy = ((int)height - (int)h) / 2;
+    const bool fill = fit == Scaling::Fill;
+    const int ox = (int)placement::Offset<double>(width, w, fill ? focus.x : 0.5);
+    const int oy = (int)placement::Offset<double>(height, h, fill ? focus.y : 0.5);
     const int x0 = std::max(0, ox), x1 = std::min((int)width, ox + (int)w);
     for (int y = std::max(0, oy); y < std::min((int)height, oy + (int)h); ++y) {
         if (x1 <= x0) break;
@@ -274,7 +279,7 @@ std::vector<std::wstring> Pictures::Drawn() {
 }
 
 bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT height, Picture *out,
-                         const std::wstring &themeId) {
+                         const std::wstring &themeId, Focus focus) {
     if (!width || !height) return false;
     if (ref == kNoWallpaper) {
         *out = Black(width, height);
@@ -283,7 +288,7 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
     // The built-in wallpaper, and what the logon screen shows in place of one it cannot read.
     const Picture *still = ref == kDefaultWallpaper ? nullptr : themeId.empty() ? nullptr : OwnStill(themeId, ref);
     if (!still && ref != kDefaultWallpaper) still = Still(ref);
-    if (!still || !Place(*still, fit, width, height, out)) *out = Gradient(width, height);
+    if (!still || !Place(*still, fit, focus, width, height, out)) *out = Gradient(width, height);
     return true;
 }
 
@@ -296,7 +301,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
     if (!width || !height) return false;
     Picture drawn;
     if (draw == Draw::ComponentsOnly) drawn = Clear(width, height);
-    else if (!Wallpaper(theme.wallpaper, theme.fit, width, height, &drawn, themeId)) return false;
+    else if (!Wallpaper(theme.wallpaper, theme.fit, width, height, &drawn, themeId, theme.focus)) return false;
     else {
         // At the theme's brightness and blur, as the logon screen draws it; the components over it
         // are neither darkened nor blurred.
@@ -389,6 +394,10 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
         for (UINT y = 0; y < part.height; ++y)
             memcpy(bgra + (((size_t)r.top + y) * width + r.left) * 4, &part.bgra[(size_t)y * part.width * 4], (size_t)part.width * 4);
     }
+}
+
+bool PlaceWallpaper(const Picture &still, Scaling fit, UINT width, UINT height, Picture *out, Focus focus) {
+    return width && height && still.width && still.height && Place(still, fit, focus, width, height, out);
 }
 
 std::vector<uint8_t> Bmp(const Picture &picture) {

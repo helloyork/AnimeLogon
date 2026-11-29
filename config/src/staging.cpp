@@ -2,6 +2,10 @@
 #include "animelogon/i18n.h"
 
 #include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <cwchar>
@@ -9,6 +13,7 @@
 #include <vector>
 
 #include "animelogon/alc.h"
+#include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
@@ -208,7 +213,112 @@ std::wstring RealPath(const std::wstring &dir) {
 // Component stages an .alcomponent; defined with that below.
 Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir);
 
+constexpr UINT kFrameWidth = 960;
+
+// The frame of `reader` at or after `at` (100 ns units from the start), through Media Foundation's
+// own colour conversion, every few pixels taken so that it is at most kFrameWidth wide.
+bool FrameAt(IMFSourceReader *reader, LONGLONG at, animelogon::Picture *out) {
+    using Microsoft::WRL::ComPtr;
+    PROPVARIANT position;
+    PropVariantInit(&position);
+    position.vt = VT_I8;
+    position.hVal.QuadPart = at;
+    const HRESULT sought = reader->SetCurrentPosition(GUID_NULL, position);
+    PropVariantClear(&position);
+    if (FAILED(sought)) return false;
+    for (int tries = 0; tries < 64; ++tries) {
+        DWORD flags = 0;
+        ComPtr<IMFSample> sample;
+        if (FAILED(reader->ReadSample((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, 0, nullptr, &flags, nullptr, &sample)) ||
+            (flags & MF_SOURCE_READERF_ENDOFSTREAM))
+            return false;
+        if (!sample) continue;
+        ComPtr<IMFMediaType> type;
+        UINT32 width = 0, height = 0;
+        if (FAILED(reader->GetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, &type)) ||
+            FAILED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE, &width, &height)) || !width || !height)
+            return false;
+        // The picture may be smaller than the decoded frame, which is padded to whole macroblocks.
+        MFVideoArea area{};
+        UINT32 left = 0, top = 0, w = width, h = height;
+        if (SUCCEEDED(type->GetBlob(MF_MT_MINIMUM_DISPLAY_APERTURE, (UINT8 *)&area, sizeof(area), nullptr)) && area.Area.cx > 0 &&
+            area.Area.cy > 0) {
+            left = (UINT32)std::clamp((int)area.OffsetX.value, 0, (int)width - 1);
+            top = (UINT32)std::clamp((int)area.OffsetY.value, 0, (int)height - 1);
+            w = std::min<UINT32>((UINT32)area.Area.cx, width - left);
+            h = std::min<UINT32>((UINT32)area.Area.cy, height - top);
+        }
+        ComPtr<IMFMediaBuffer> buffer;
+        BYTE *base = nullptr;
+        DWORD length = 0;
+        if (FAILED(sample->ConvertToContiguousBuffer(&buffer)) || FAILED(buffer->Lock(&base, nullptr, &length))) return false;
+        // Rows as the media type's stride says: negative when they run bottom up.
+        UINT32 stride = 0;
+        const LONG pitch = SUCCEEDED(type->GetUINT32(MF_MT_DEFAULT_STRIDE, &stride)) ? (LONG)(INT32)stride : (LONG)(width * 4);
+        const size_t span = (size_t)std::abs(pitch);
+        if (span < (size_t)width * 4 || length < span * height) {
+            buffer->Unlock();
+            return false;
+        }
+        const BYTE *scan0 = pitch < 0 ? base + span * (height - 1) : base;
+        const UINT32 step = (w + kFrameWidth - 1) / kFrameWidth;
+        out->width = w / step;
+        out->height = h / step;
+        out->bgra.resize((size_t)out->width * out->height * 4);
+        for (UINT32 y = 0; y < out->height; ++y)
+            for (UINT32 x = 0; x < out->width; ++x) {
+                const BYTE *px = scan0 + (ptrdiff_t)(top + y * step) * pitch + (size_t)(left + x * step) * 4;
+                uint8_t *to = &out->bgra[((size_t)y * out->width + x) * 4];
+                to[0] = px[0], to[1] = px[1], to[2] = px[2], to[3] = 0xFF;
+            }
+        buffer->Unlock();
+        return out->width && out->height;
+    }
+    return false;
+}
+
 }  // namespace
+
+std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVideo, bool video) {
+    using Microsoft::WRL::ComPtr;
+    std::vector<animelogon::Picture> frames;
+    if (!video) {
+        animelogon::Picture p;
+        if (animelogon::LoadPicture(imageOrVideo, kFrameWidth, &p) && p.width && p.height) frames.push_back(std::move(p));
+        return frames;
+    }
+    // Media Foundation is delay-loaded, and missing on Windows N without its feature pack.
+    HMODULE mf = LoadLibraryExW(L"mfplat.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!mf) return frames;
+    FreeLibrary(mf);
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_LITE))) return frames;
+    {
+        ComPtr<IMFAttributes> attributes;
+        ComPtr<IMFSourceReader> reader;
+        ComPtr<IMFMediaType> wanted;
+        if (SUCCEEDED(MFCreateAttributes(&attributes, 1)) &&
+            SUCCEEDED(attributes->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE)) &&
+            SUCCEEDED(MFCreateSourceReaderFromURL(imageOrVideo.c_str(), attributes.Get(), &reader)) &&
+            SUCCEEDED(reader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE)) &&
+            SUCCEEDED(reader->SetStreamSelection((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE)) &&
+            SUCCEEDED(MFCreateMediaType(&wanted)) && SUCCEEDED(wanted->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video)) &&
+            SUCCEEDED(wanted->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_RGB32)) &&
+            SUCCEEDED(reader->SetCurrentMediaType((DWORD)MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, wanted.Get()))) {
+            PROPVARIANT duration;
+            PropVariantInit(&duration);
+            LONGLONG length = 0;
+            if (SUCCEEDED(reader->GetPresentationAttribute((DWORD)MF_SOURCE_READER_MEDIASOURCE, MF_PD_DURATION, &duration)))
+                length = (LONGLONG)duration.uhVal.QuadPart;
+            PropVariantClear(&duration);
+            for (int k = 0; k < 3; ++k) {
+                animelogon::Picture p;
+                if (FrameAt(reader.Get(), length * k / 3, &p)) frames.push_back(std::move(p));
+            }
+        }
+    }
+    MFShutdown();
+    return frames;
+}
 
 void ConvertVideosApart() { g_apart = true; }
 
@@ -246,6 +356,14 @@ Result Media(const std::wstring &source, const std::wstring &dir, const std::ato
     t.wallpaper = PackageWallpaperName(source, picture);
     t.fit = Scaling::Fill;
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
+    // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
+    const std::vector<animelogon::Picture> frames =
+        WallpaperFrames(dir + (picture ? L"\\wallpaper\\image.bmp" : L"\\wallpaper\\video.mp4"), !picture);
+    if (!frames.empty()) {
+        animelogon::SkinPreview preview;
+        autocolor::ForTheme(preview, &t, frames, autocolor::PrimaryShape(),
+                            [](const std::wstring &id, skin::Skin *s) { return BuiltInComponent(id, s); });
+    }
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
     r.name = name;
@@ -586,6 +704,21 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     for (const auto &[name, bytes] : files) {
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));
+        if (alc::IsSoundPath(name)) {
+            // The samples the logon screen plays, decoded here, as the person, never there.
+            std::vector<uint8_t> pcm;
+            const transcode::SoundResult decoded = transcode::DecodeSound(dir + L"\\" + Native(name), alc::kMaxSoundSeconds, &pcm);
+            if (decoded != transcode::SoundResult::Ok)
+                return Error(animelogon::i18n::Tr(
+                    "component.error.invalid",
+                    {{L"why", name + (decoded == transcode::SoundResult::TooLong ? L" plays longer than 10 seconds"
+                                                                                 : L" holds no sound that Windows decodes")}}));
+            const std::vector<uint8_t> wav = CanonicalWav(pcm.data(), pcm.size());
+            const std::wstring sound = L"sounds/" + name.substr(7) + L".wav";
+            if (wav.empty() || !MakeParents(dir, sound) || !WriteNew(dir + L"\\" + Native(sound), wav.data(), wav.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+            continue;
+        }
         if (!IsAsset(name)) continue;
         // The pixels the logon screen reads, decoded here, as the person, never there: an
         // animated GIF's further frames beside its first, with how long each shows.

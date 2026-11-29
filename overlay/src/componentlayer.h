@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,8 @@ public:
              const animelogon::RegionalFormat &format, size_t *index);
     size_t size() const { return views_.size(); }
 
-    // The battery and what is playing, for every instance.
+    // The battery, what is playing and the rest of the data, for every instance; an instance added
+    // later starts from the last snapshot given, not from nothing.
     void SetData(const animelogon::data::Snapshot &snapshot);
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
     void SetSession(bool locked, const std::wstring &user);
@@ -58,6 +60,17 @@ public:
     // Carries out a page action (alc::PageAfter) for `instance`; true when its page changed.
     bool Turn(size_t instance, const std::wstring &action);
 
+    // A sound to play: the file it is kept in, and how loud, 0..1.
+    struct Sound {
+        std::wstring path;
+        float volume = 1.0f;
+    };
+    // The <sound>s that came into the instances `which` names since this was last asked
+    // (SkinView::TakeSounds); those that came into the others are let go.
+    std::vector<Sound> TakeSounds(const std::vector<size_t> &which);
+    // Where `instance`'s sound asset `asset` is kept to play (a button's sound); empty for none.
+    std::wstring SoundPath(size_t instance, const std::wstring &asset) const;
+
     // Draws the instances `which` names, in that order, onto `surface`, a window's back
     // buffer. `slot` keeps one cache per window.
     bool Draw(IDXGISurface *surface, UINT width, UINT height, size_t slot, const std::vector<size_t> &which,
@@ -74,4 +87,5 @@ private:
     std::vector<int> pages_, page_;
     bool locked_ = false;
     std::wstring user_;
+    std::optional<animelogon::data::Snapshot> data_;
 };

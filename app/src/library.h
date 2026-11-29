@@ -50,6 +50,17 @@ const Stores &DiskStores();
 // numbers by value, everything else ignoring case.
 bool SameValue(const std::wstring &a, const std::wstring &b);
 
+// The colours, shadows and shades chosen for the open theme's components from a wallpaper (render
+// autocolor.h), by instance: under the theme's own wallpaper, which tells the values its theme.xml
+// had chosen from those its author gave; under the wallpaper it has now; and under the one it is
+// being given.
+struct Rechosen {
+    struct Picks {
+        animelogon::skin::Values own, was, now;
+    };
+    std::map<std::wstring, Picks> instances;
+};
+
 class Library {
 public:
     explicit Library(const Stores &stores);
@@ -138,14 +149,21 @@ public:
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
     // Gives each theme of `targets` the open theme's components as they are now: the same
-    // components, shown or hidden alike, with the same values. A target keeps its wallpaper, its fit,
-    // its brightness and blur and its wake transition; the components and adjustments it had are replaced. The targets do
+    // components, shown or hidden alike, with the same values. A target keeps its wallpaper, its fit
+    // and focal point, its brightness and blur and its wake transition; the components and adjustments it had are replaced. The targets do
     // not follow later edits, and this is no step to undo on the open theme's page. Returns how
     // many themes changed, or -1, changing nothing, when settings.ini would grow past
     // kMaxSettingsBytes.
     int CopyComponents(const std::vector<std::wstring> &targets);
-    bool SetWallpaper(const std::wstring &ref);
+    // Another wallpaper starts with its focal point in the middle, or the theme's own on the theme's
+    // own wallpaper: a focal point is a point of one picture. With `rechosen`, in the same step, the
+    // values chosen for the wallpaper it had that the person has not changed become those chosen for
+    // the new one; a value the person set stays, and so does one the theme's author gave it.
+    bool SetWallpaper(const std::wstring &ref, const Rechosen *rechosen = nullptr);
     bool SetFit(animelogon::Scaling fit);
+    // The point of the open theme's wallpaper that fill keeps in view (settings.h Focus), in
+    // thousandths. Edits passing the same `gesture` are one step to undo.
+    bool SetFocus(animelogon::Focus focus, int gesture);
     // How the open theme gives way to the sign-in screen when woken, and over how long.
     bool SetWake(animelogon::WakeStyle style);
     bool SetWakeSeconds(float seconds, int gesture);

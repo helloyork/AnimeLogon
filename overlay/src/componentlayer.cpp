@@ -3,6 +3,8 @@
 #include <d2d1_1helper.h>
 #include <d3d10.h>
 
+#include <algorithm>
+
 #include "animelogon/log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -56,6 +58,7 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
     view->Set(drawing, style, format);
+    if (data_) view->SetData(*data_);
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(1);
@@ -71,6 +74,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     view->SetSession(locked_, user_);
     const int pages = instance->component().pages;
     view->Set(std::move(instance), style, format);
+    if (data_) view->SetData(*data_);
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(std::max(1, pages));
@@ -93,6 +97,23 @@ void ComponentLayer::SetPointer(const press::Router &router) {
     for (size_t i = 0; i < views_.size(); ++i) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i));
 }
 
+std::vector<ComponentLayer::Sound> ComponentLayer::TakeSounds(const std::vector<size_t> &which) {
+    std::vector<Sound> out;
+    for (size_t i = 0; i < views_.size(); ++i) {
+        const std::vector<animelogon::skin::Sound> came = views_[i]->TakeSounds();
+        if (std::find(which.begin(), which.end(), i) == which.end()) continue;
+        for (const animelogon::skin::Sound &s : came) {
+            const std::wstring path = views_[i]->SoundPath(s.asset);
+            if (!path.empty()) out.push_back({path, s.volume});
+        }
+    }
+    return out;
+}
+
+std::wstring ComponentLayer::SoundPath(size_t instance, const std::wstring &asset) const {
+    return instance < views_.size() && !asset.empty() ? views_[instance]->SoundPath(asset) : std::wstring();
+}
+
 bool ComponentLayer::Turn(size_t instance, const std::wstring &action) {
     if (instance >= views_.size()) return false;
     const int next = animelogon::alc::PageAfter(action, page_[instance], pages_[instance]);
@@ -108,6 +129,7 @@ void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
 }
 
 void ComponentLayer::SetData(const animelogon::data::Snapshot &snapshot) {
+    data_ = snapshot;
     for (auto &view : views_) view->SetData(snapshot);
 }
 

@@ -29,6 +29,7 @@
 #include "pictures.h"
 #include "steam_client.h"
 #include "steam_workshop.h"
+#include "themepreview.h"
 #include "workshop.h"
 #include "agent.h"
 #include "animelogon/pluginpreview.h"
@@ -140,6 +141,13 @@ private:
     // Removes a font file from the library, then shows the default font wherever a theme showed it.
     void RemoveFont(const std::wstring &id);
     void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
+    // The pictures the colours of components over wallpaper `ref` are chosen by
+    // (staging::WallpaperFrames): its own picture, a video's few frames, the built-in wallpaper drawn.
+    // None for no wallpaper, which is black. The last few are kept.
+    const std::vector<animelogon::Picture> &FramesOf(const std::wstring &ref);
+    // The open theme's components' colours, chosen for the wallpaper it has and for `ref`
+    // (Library::SetWallpaper).
+    Rechosen Rechoose(const std::wstring &ref);
     void CopyTheme(const std::wstring &id, const std::wstring &name);
     void RenameTheme(const std::wstring &id, const std::wstring &name);
     void RemoveTheme(const std::wstring &id);
@@ -147,6 +155,13 @@ private:
     // the busy bar up meanwhile; FinishExport says how it went.
     void ExportTheme(const std::wstring &id);
     void FinishExport();
+    // Makes the theme's preview -- its cover picture and its clip (themepreview.h) -- into a folder the
+    // person picks, on `previewer_` in a child process (host_preview.cpp). It counts as an export: one
+    // export or import at a time, the busy bar showing how far it has come, cancelled from the bar or
+    // by closing the window (exporting_, exportCancel_). FinishPreview says how it went.
+    void ExportPreview(const std::wstring &id);
+    void FinishPreview();
+    std::wstring PreviewLabel() const;
     // Asks where to save the diagnostics (diagnostics.h) and writes them on `diagnoser_`;
     // FinishDiagnostics says how it went, offering to show the file in File Explorer.
     void ExportDiagnostics();
@@ -253,6 +268,8 @@ private:
 
     Library library_;
     Pictures pictures_;
+    // FramesOf's pictures, by wallpaper, the latest last.
+    std::vector<std::pair<std::wstring, std::vector<animelogon::Picture>>> frames_;
     // The spectra the page draws moving over the pictures, and which panels the open theme's picture
     // left out for it ("<instance>.p<n>").
     LiveSpectrum spectra_{library_};
@@ -327,6 +344,14 @@ private:
     std::atomic<bool> exportCancel_{false};
     std::atomic<bool> exportOk_{false};
     std::wstring exportPath_, exportError_;
+    // A theme's preview being made (ExportPreview): the worker writes only the atomics and, before it
+    // says it is done, previewMade_.
+    static constexpr UINT kPreviewProgress = WM_APP + 30, kPreviewDone = WM_APP + 31;
+    std::thread previewer_;
+    bool previewing_ = false;
+    std::atomic<int> previewPermille_{0};
+    std::wstring previewName_, previewFolder_, previewCover_, previewClip_;
+    themepreview::Made previewMade_;
 
     // The diagnostics, written on `diagnoser_`. The worker writes only diagnosticsOk_ and
     // diagnosticsError_ before it says it is done; diagnosticsPath_ is the file last written.

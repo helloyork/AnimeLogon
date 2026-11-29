@@ -33,6 +33,16 @@ enum class Scaling {
     Stretch,  // fill the display, ignoring the aspect ratio
 };
 
+// A point on a theme's wallpaper, as fractions of its width and height from its top-left corner:
+// the focal point. Where fill crops the wallpaper to a display of another shape, the crop keeps
+// this point in view, as near the middle of the display as the picture allows (placement.h). Fit
+// and stretch crop nothing and ignore it. The default, the middle, crops evenly around the centre.
+struct Focus {
+    float x = 0.5f, y = 0.5f;
+    bool operator==(const Focus &o) const { return x == o.x && y == o.y; }
+    bool operator!=(const Focus &o) const { return !(*this == o); }
+};
+
 // How the logon screen gives way to Windows' sign-in screen when it is woken: a theme's wake
 // transition, over its duration in seconds (kWakeSeconds, between kWakeSecondsMin and Max).
 enum class WakeStyle {
@@ -184,6 +194,9 @@ struct AudioSettings {
     // `greeting_audio`, `greeting_audio_volume`: the themes' greetings, played once the person reaches
     // their desktop (greeting.h) by their own session's agent, not by the logon screen.
     AudioSource greeting;
+    // `component_audio`, `component_audio_volume`: the sounds format 2 components play on the logon
+    // screen (alc.h <sound>, a button's sound). Off until switched on.
+    AudioSource components{false, 100};
     // `video_audio_yield`: the background music is silent while another program makes sound on the
     // same device, and comes back once it has been quiet for a while.
     bool musicYields = true;
@@ -216,12 +229,13 @@ struct InstanceOverrides {
     skin::Values values;              // by setting id or adjustment key, e.g. p1.l1.t1.weight
 };
 
-// What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .wake /
+// What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .focus / .wake /
 // .wake-duration / .brightness / .blur / .crossfade / .greeting / .greeting-volume / .greeting-sounds /
 // .music / .music-volume / .music-crossfade / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
     std::optional<Scaling> fit;
+    std::optional<Focus> focus;  // theme.<theme id>.focus = x,y (ParseFocus)
     std::optional<WakeStyle> wake;     // theme.<theme id>.wake
     std::optional<float> wakeSeconds;  // theme.<theme id>.wake-duration
     std::optional<float> brightness;   // theme.<theme id>.brightness
@@ -323,6 +337,10 @@ bool IsTypedValueText(std::wstring_view value);
 const wchar_t *ToString(MonitorMode mode);
 const wchar_t *ToString(Scaling scaling);
 bool Parse(std::wstring_view text, Scaling *out);  // fill, fit or stretch
+// A focal point as theme.xml and settings.ini write it: "x,y", each from 0 to 1, at most eight
+// characters, no spaces; and back, in thousandths.
+bool ParseFocus(std::wstring_view text, Focus *out);
+std::wstring FocusText(Focus focus);
 const wchar_t *ToString(WakeStyle style);
 bool Parse(std::wstring_view text, WakeStyle *out);  // fade, zoom, slide or cut
 // A wake transition's duration in seconds, within its range.

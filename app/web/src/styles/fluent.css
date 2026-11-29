@@ -80,6 +80,8 @@
 .menu .fui-MenuItem__content { padding: 0 2px; line-height: 20px; }
 .menu .fui-MenuItem__icon { width: 16px; height: 16px; font-size: 16px; align-self: center; }
 .menu .fui-MenuDivider { margin: 4px -4px; border-color: var(--border); }
+/* Why an item is not available, after its name. */
+.menu .fui-MenuItem__secondaryContent { padding-left: 16px; color: var(--text-3); font-size: 12px; line-height: 20px; }
 
 /* --- tooltips --- */
 .fui-FluentProvider .fui-Tooltip__content {

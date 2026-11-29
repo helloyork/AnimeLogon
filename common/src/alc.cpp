@@ -304,31 +304,62 @@ bool IsSettingId(const std::wstring &id) {
     return true;
 }
 
-bool IsAssetPath(const std::wstring &path) {
-    if (path.size() > 200 || path.compare(0, 7, L"assets/") != 0) return false;
+namespace {
+
+// An asset's name, without its kind: the extension, lowercased, when `path` is one; empty when not.
+std::wstring AssetExtension(const std::wstring &path) {
+    if (path.size() > 200 || path.compare(0, 7, L"assets/") != 0) return {};
     size_t start = 7;
     while (true) {
         const size_t slash = path.find(L'/', start);
         const std::wstring name = path.substr(start, slash == std::wstring::npos ? std::wstring::npos : slash - start);
-        if (name.empty() || name.size() > 64 || name[0] == L'.') return false;
+        if (name.empty() || name.size() > 64 || name[0] == L'.') return {};
         for (wchar_t c : name)
             if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'.' ||
                   c == L'_' || c == L'-'))
-                return false;
+                return {};
         if (slash == std::wstring::npos) break;
         start = slash + 1;
     }
     const size_t dot = path.rfind(L'.');
-    if (dot == std::wstring::npos || dot < path.rfind(L'/')) return false;
+    if (dot == std::wstring::npos || dot < path.rfind(L'/')) return {};
     std::wstring ext = path.substr(dot + 1);
     for (wchar_t &c : ext) c = (wchar_t)towlower(c);
+    return ext;
+}
+
+}  // namespace
+
+bool IsImagePath(const std::wstring &path) {
+    const std::wstring ext = AssetExtension(path);
     for (const wchar_t *e : {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif", L"svg"})
         if (ext == e) return true;
     return false;
 }
 
+bool IsSoundPath(const std::wstring &path) {
+    const std::wstring ext = AssetExtension(path);
+    for (const wchar_t *e : {L"wav", L"mp3", L"m4a", L"aac", L"flac", L"wma"})
+        if (ext == e) return true;
+    return false;
+}
+
+bool IsAssetPath(const std::wstring &path) { return IsImagePath(path) || IsSoundPath(path); }
+
+std::wstring SoundFile(const std::wstring &componentDir, const std::wstring &asset) {
+    if (!IsSoundPath(asset)) return {};
+    std::wstring rest = asset.substr(7);
+    std::replace(rest.begin(), rest.end(), L'/', L'\\');
+    return componentDir + L"\\sounds\\" + rest + L".wav";
+}
+
+bool IsSoundFile(const std::wstring &name) {
+    return name.size() > 11 && name.compare(0, 7, L"sounds/") == 0 && name.compare(name.size() - 4, 4, L".wav") == 0 &&
+           IsSoundPath(L"assets/" + name.substr(7, name.size() - 11));
+}
+
 std::wstring ImageFile(const std::wstring &componentDir, const std::wstring &asset) {
-    if (!IsAssetPath(asset)) return {};
+    if (!IsImagePath(asset)) return {};
     std::wstring rest = asset.substr(7);
     std::replace(rest.begin(), rest.end(), L'/', L'\\');
     return componentDir + L"\\images\\" + rest + L".bmp";
@@ -383,10 +414,10 @@ ImagePart ImagePartOf(const std::wstring &name) {
         const size_t n = wcslen(suffix);
         return rest.size() > n && rest.compare(rest.size() - n, n, suffix) == 0;
     };
-    if (ends(L".frames")) return IsAssetPath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
+    if (ends(L".frames")) return IsImagePath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
     if (!ends(L".bmp")) return ImagePart::None;
     const std::wstring stem = rest.substr(0, rest.size() - 4);
-    if (IsAssetPath(L"assets/" + stem)) return ImagePart::Image;
+    if (IsImagePath(L"assets/" + stem)) return ImagePart::Image;
     // <path>.<n>, n from 1 to kMaxFrames - 1 without a leading zero
     const size_t dot = stem.find_last_of(L'.');
     if (dot == std::wstring::npos || dot + 1 >= stem.size() || stem.size() - dot - 1 > 3 || stem[dot + 1] == L'0') return ImagePart::None;
@@ -395,7 +426,7 @@ ImagePart ImagePartOf(const std::wstring &name) {
         if (stem[k] < L'0' || stem[k] > L'9') return ImagePart::None;
         n = n * 10 + (stem[k] - L'0');
     }
-    return n < kMaxFrames && IsAssetPath(L"assets/" + stem.substr(0, dot)) ? ImagePart::Frame : ImagePart::None;
+    return n < kMaxFrames && IsImagePath(L"assets/" + stem.substr(0, dot)) ? ImagePart::Frame : ImagePart::None;
 }
 
 bool IsValue(const Setting &setting, const std::wstring &value) {
@@ -446,7 +477,7 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
 namespace {
 
 const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", L"shape", L"bar",    L"spectrum",
-                                    L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop"};
+                                    L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop", L"sound"};
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
 // which take its attributes, and images and shapes.
 const wchar_t *const kChecked[] = {L"panel",  L"line",     L"text",  L"bar",   L"spectrum", L"shadow",
@@ -470,8 +501,8 @@ bool OneOf(const std::wstring &name, const wchar_t *const (&list)[N]) {
 bool Holds(const std::wstring &parent, const std::wstring &child) {
     if (child == L"animate") return !parent.empty() && parent != L"animate";
     if (parent.empty()) return child == L"panel";
-    if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || OneOf(child, kInline);
-    if (parent == L"line") return OneOf(child, kInline);
+    if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || child == L"sound" || OneOf(child, kInline);
+    if (parent == L"line") return child == L"sound" || OneOf(child, kInline);
     if (parent == L"button") return OneOf(child, kInline) && child != L"button" && child != L"slider";
     if (parent == L"pages") return child == L"line" || OneOf(child, kInline);
     return false;
@@ -1310,7 +1341,9 @@ private:
         }
         if (node.name == L"button" && !CheckButton(node, at)) return false;
         if (node.name == L"slider" && !CheckSlider(node, at)) return false;
-        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate" || node.name == L"slider") && !closed)
+        if (node.name == L"sound" && !CheckSound(node, at)) return false;
+        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate" || node.name == L"slider" ||
+             node.name == L"sound") && !closed)
             return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
         if (!closed) {
             Stop stop;
@@ -1319,6 +1352,26 @@ private:
             if (node.name == L"text") TrimEnds(&node.children);
         }
         out->push_back(std::move(node));
+        return true;
+    }
+
+    // A <sound>: the sound in assets/ it plays as it comes into the component, written as words, and
+    // how loud, 0 to 1. It draws nothing, and nothing changes it on its way in or out.
+    bool CheckSound(const Node &node, size_t at) {
+        if (!node.directives.empty()) return Fail(at, L"a <sound> has no directives");
+        const Attribute *src = node.Find(L"src");
+        if (!src || src->kind != Attribute::Kind::Literal || !IsSoundPath(src->literal))
+            return Fail(at, L"a <sound> needs a src in assets/, written as words, such as assets/chime.wav");
+        for (const Attribute &a : node.attributes) {
+            if (a.name == L"src") continue;
+            if (a.name != L"volume") return Fail(at, L"<sound> has no attribute " + a.name);
+            if (a.kind == Attribute::Kind::Literal) {
+                wchar_t *end = nullptr;
+                const double v = std::wcstod(a.literal.c_str(), &end);
+                if (a.literal.empty() || *end || !(v >= 0.0 && v <= 1.0))
+                    return Fail(at, L"\"" + a.literal + L"\" is not a value for volume on <sound>: 0 to 1");
+            }
+        }
         return true;
     }
 
@@ -1336,6 +1389,9 @@ private:
             } else if (OneOf(a.name, kPlaces)) {
                 if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(L"line", a.name, a.literal))
                     return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <button>");
+            } else if (a.name == L"sound") {
+                if (a.kind != Attribute::Kind::Literal || !IsSoundPath(a.literal))
+                    return Fail(at, L"a button's sound is a sound in assets/, written as words, such as assets/click.wav");
             } else {
                 return Fail(at, L"<button> has no attribute " + a.name);
             }

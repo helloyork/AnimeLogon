@@ -72,6 +72,8 @@ Result Run(const Source &source, const std::wstring &outputDir, const std::wstri
 // process of its own lets the conversion give way to whatever the person is doing meanwhile. The
 // child is `program` started with kChildSwitch (this program when `program` is empty), shares this
 // process's log and language, and ends with it. Its result is Run's, read back from what it wrote.
+// A child that crashes -- a graphics card's driver can, inside its encoder -- is followed by a second
+// child that converts on the processor only, with `progress` starting again from 0.
 constexpr const wchar_t *kChildSwitch = L"--transcode";
 Result RunApart(const Source &source, const std::wstring &outputDir, const std::wstring &displayName,
                 const std::atomic<bool> &cancel, const std::function<void(double)> &progress,
@@ -88,6 +90,37 @@ SoundResult DecodeSound(const std::wstring &path, double maxSeconds, std::vector
 // The graphics cards' H.264 encoders Media Foundation offers on this machine, by name, the one
 // Run uses first. Call with COM initialised and Media Foundation started.
 std::vector<std::wstring> HardwareEncoders();
+
+// --- A video drawn here, frame by frame ---
+
+// What EncodeDrawing encodes: `frames` frames of `width` x `height` (both even) at fpsNum / fpsDen
+// frames a second, each drawn by `draw` when it is due.
+struct Drawing {
+    UINT32 width = 0, height = 0;
+    UINT32 fpsNum = 30, fpsDen = 1;
+    UINT32 frames = 0;
+    UINT32 bitrate = 0;  // bits a second; 0 for Bitrate()'s
+    // Draws frame `index` into `nv12`: `width` x `height` luma bytes, then the half-size plane of
+    // interleaved Cb and Cr, in BT.709's limited range. Frames are asked for in order from 0, and from
+    // 0 again when the processor takes over from the graphics card. False stops the encoding.
+    std::function<bool(UINT32 index, uint8_t *nv12)> draw;
+};
+
+struct Drawn {
+    bool ok = false;
+    std::wstring error;       // one line, for the person
+    bool hardware = false;    // encoded by the graphics card's encoder
+    bool cancelled = false;
+    bool drawFailed = false;  // `draw` said no
+};
+
+// Encodes `drawing` into `videoPath` as the importer encodes a video (Run): an H.264 picture in the
+// same layout video.mp4 has (mp4copy.h), which remux::WithSound can give a sound track. On the
+// graphics card where it has an encoder, on the processor otherwise and after the card fails partway,
+// when every frame is drawn again. On failure nothing is left at `videoPath`. `progress` receives
+// 0..1 as frames are encoded. Call with COM initialised.
+Drawn EncodeDrawing(const Drawing &drawing, const std::wstring &videoPath, const std::atomic<bool> &cancel,
+                    const std::function<void(double)> &progress, Path path = Path::Auto);
 
 // --- The decisions Run makes, for the tests ---
 

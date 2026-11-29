@@ -991,6 +991,57 @@ TEST(alcmotion_wallpaper_actions_and_data) {
     CHECK(alc::Instance(c, {}).Render(At()).panels[0].lines[0].texts[0].value == L"  ");
 }
 
+TEST(alcmotion_sounds_come_in) {
+    // Written: a <sound> in a panel or a line, a sound in assets/ named outright; a button's sound too.
+    CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\" volume={settings.x}/></line></panel>") ==
+          nullptr);  // no setting x
+    CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\"/></line>"
+                  L"<line><button action=\"wake\" sound=\"assets/click.wav\"><text>a</text></button></line></panel>") != nullptr);
+    CHECK(Fails(L"<panel><sound/></panel>", L"a <sound> needs a src in assets/"));
+    CHECK(Fails(L"<panel><sound src=\"assets/sun.png\"/></panel>", L"a <sound> needs a src in assets/"));
+    CHECK(Fails(L"<panel><sound src=\"assets/{x}.wav\"/></panel>", L"a <sound> needs a src in assets/"));
+    CHECK(Fails(L"<panel><sound src=\"assets/a.wav\" volume=\"2\"/></panel>", L"is not a value for volume on <sound>"));
+    CHECK(Fails(L"<panel><sound src=\"assets/a.wav\" loop=\"true\"/></panel>", L"<sound> has no attribute loop"));
+    CHECK(Fails(L"<panel><sound src=\"assets/a.wav\" transition:fade/></panel>", L"a <sound> has no directives"));
+    CHECK(Fails(L"<panel><sound src=\"assets/a.wav\"></sound></panel>", L"<sound> holds nothing"));
+    CHECK(Fails(L"<sound src=\"assets/a.wav\"/>", L"<sound>"));
+    CHECK(Fails(L"<panel><line><button action=\"wake\"><sound src=\"assets/a.wav\"/></button></line></panel>", L"<button> cannot hold <sound>"));
+    CHECK(Fails(L"<panel><line><button action=\"wake\" sound=\"assets/a.png\"><text>a</text></button></line></panel>",
+                L"a button's sound is a sound in assets/"));
+
+    // Evaluated: what is in the component this time, each known by its key.
+    const auto c = Compile(L"<panel><line><button action=\"wake\" sound=\"assets/click.wav\"><text>a</text></button></line>"
+                           L"{#if battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}</panel>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    data::Snapshot d;
+    d.battery.state = data::BatteryState::Discharging;
+    d.battery.percent = 50;
+    skin::Resolved r = alc::Instance(c, {}).Render(At(&d));
+    CHECK(r.buttons.size() == 1 && r.buttons[0].sound == L"assets/click.wav" && r.sounds.empty());
+    d.battery.percent = 10;
+    r = alc::Instance(c, {}).Render(At(&d));
+    CHECK(r.sounds.size() == 1 && r.sounds[0].asset == L"assets/low.wav" && r.sounds[0].volume == 0.5f && !r.sounds[0].key.empty());
+
+    // On the screen: a sound plays as it comes in, not when the component first shows.
+    Canvas low;
+    CHECK(low.Show(L"<panel>{#if battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}<line><text>a</text></line></panel>", 10));
+    CHECK(low.view.TakeSounds().empty());  // there from the start
+    low.SetBattery(50);
+    CHECK(low.view.TakeSounds().empty());
+    low.SetBattery(15);
+    std::vector<skin::Sound> came = low.view.TakeSounds();
+    CHECK(came.size() == 1 && came[0].asset == L"assets/low.wav" && came[0].volume == 0.5f);
+    CHECK(low.view.TakeSounds().empty());  // taken
+    low.SetBattery(12);
+    CHECK(low.view.TakeSounds().empty());  // still there: it does not come in again
+    low.SetBattery(60);
+    low.SetBattery(5);
+    CHECK(low.view.TakeSounds().size() == 1);
+    // Without an imported folder there is nothing to play it from.
+    CHECK(low.view.SoundPath(L"assets/low.wav").empty());
+}
+
 TEST(alcmotion_keys_that_act_on_the_machine_read_it) {
     // A key's action needs what carries it out, as a button's does.
     const auto media = Compile(L"<keys take=\"space\" action=\"media.toggle\"/><panel/>");

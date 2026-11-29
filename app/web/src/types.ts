@@ -60,7 +60,10 @@ export interface Settings {
   render: { quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string; videoMemory: number; particles: number };
   rotation: Rotation;
   clock: { hours: 'auto' | '12' | '24'; ampm: boolean; date: 'weekday' | 'long' | 'none'; language: string };
-  audio: { enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean; greeting: boolean; greetingVolume: number };
+  audio: {
+    enabled: boolean; device: string; volume: number; video: boolean; videoVolume: number; videoYield: boolean; greeting: boolean; greetingVolume: number;
+    components: boolean; componentsVolume: number;
+  };
 }
 
 // When a list of the rotation moves on: as its period begins, every `minutes`, or after each lock.
@@ -110,6 +113,7 @@ export interface ThemeEntry {
   // wallpaper not changed, and deleting it uninstalls the plugin.
   plugin: boolean;
   fit: Fit;
+  focus: Focus;             // the point of the wallpaper fill keeps in view
   brightness: number;       // how bright the wallpaper is drawn, 0.1 to 1
   blur: number;             // how much it is blurred, a percentage of the display's height, 0 to 5
   crossfade: number;        // seconds a video wallpaper's loop crossfades over, 0 for a cut
@@ -150,6 +154,9 @@ export interface Library {
 }
 
 export type Fit = 'fill' | 'fit' | 'stretch';
+// A point of a wallpaper, x and y as fractions of its width and height from its top-left corner:
+// what a fill keeps in view (focus.ts). [0.5, 0.5] is the middle.
+export type Focus = [number, number];
 // How the lock screen gives way to the sign-in screen when woken.
 export type Wake = 'fade' | 'zoom' | 'slide' | 'cut';
 
@@ -247,9 +254,12 @@ export interface OpenTheme {
   canUndo: boolean;
   canRedo: boolean;
   revision: number;
-  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; scene?: SceneControls };
+  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls };
   fit: Fit;
   fitModified: boolean;
+  focus: Focus;
+  focusModified: boolean;
+  ownFocus: Focus;
   ownWallpaper: string;
   ownFit: Fit;
   plugin: boolean;  // a plugin's own theme (ThemeEntry.plugin)

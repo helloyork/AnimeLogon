@@ -297,6 +297,8 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false) {
                              (isWallpaper && wallpaper.what == animelogon::alc::WallpaperAction::What::Volume && wallpaper.set);
         if (key) ALOG(L"components: a key press went to a component -- the one this time");
         else if (!dragged) ALOG(L"components: a button -- %s", o.action.c_str());
+        // The button's sound, as it does what it says (heard only when the settings let components be).
+        if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (o.action == L"wake") {
             g_press.Cancel();
             Wake(key ? L"a component's key" : L"a component's button");
@@ -1095,6 +1097,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     constexpr size_t kNone = (size_t)-1;
     std::map<std::wstring, size_t> byKey;
     int layerReady = 0;  // 1 the layer is up, -1 it could not be, 0 not tried
+    // The instances drawn on some display now, whose <sound>s are heard.
+    std::vector<size_t> drawnInstances;
     const animelogon::RegionalFormat format = clocktext::UserFormat();
     auto setUpComponents = [&] {
         bool any = false;
@@ -1130,6 +1134,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         }
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
+        drawnInstances.clear();
+        for (const std::vector<size_t> &shownThere : perTarget)
+            for (size_t index : shownThere)
+                if (std::find(drawnInstances.begin(), drawnInstances.end(), index) == drawnInstances.end()) drawnInstances.push_back(index);
         g_pressSystem = system.get();
         g_pressMedia = &mediaControl;
         // The keys they take, unless the settings say every key wakes the screen.
@@ -1613,14 +1621,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         // The video's own clock stands still while the panel is dark, and while a component holds
         // the wallpaper still (wallpaper.pause) until the screen is woken. Its sound track pauses with
         // it; a music file, keeping its own time, only in the dark.
-        const bool held = g_overlay.wallpaperPaused && !g_overlay.woke;
-        const bool stopped = !draw || held;
+        const bool wallpaperHeld = g_overlay.wallpaperPaused && !g_overlay.woke;
+        const bool stopped = !draw || wallpaperHeld;
         if (stopped != wasStopped) {
             wasStopped = stopped;
             if (stopped) darkSince = screen::AwakeMs();
             else darkMs += screen::AwakeMs() - darkSince;
         }
-        const bool hushed = !draw || (held && !track.empty());
+        const bool hushed = !draw || (wallpaperHeld && !track.empty());
         if (hushed != wasHushed) {
             wasHushed = hushed;
             if (hushed) audio.Pause();
@@ -1640,6 +1648,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         }
         if (!emergency && feed.Poll(&snapshot) && withComponents) layer.SetData(snapshot);
         const bool componentsChanged = withComponents && !emergency && layer.Tick();
+        // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.
+        if (withComponents && !emergency)
+            for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))
+                if (draw && !g_overlay.woke) audio.PlayEffect(sound.path, sound.volume);
         // The spectra take the latest sound once a tick while the screen is lit; until the device
         // is open they hear silence. Drawn again only while their bands move.
         bool listened = false;
@@ -1751,7 +1763,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             const int sceneFps = animelogon::FrameRateNow(plan.render,
                 snapshot.battery.state == animelogon::data::BatteryState::Discharging, snapshot.battery.saver);
             // A scene held still stops where it is.
-            fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),held ? animelogon::kFpsStill : sceneFps) || fresh;
+            fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : sceneFps) || fresh;
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
             // A component that moves on its own (easing, transitions, <animate>, scrolling words)
             // is drawn again no more often than the frame rate cap allows; with `still` it moves

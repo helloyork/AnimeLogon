@@ -8,6 +8,7 @@
 #include <xaudio2.h>
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -60,6 +61,17 @@ public:
     void SetLevel(float level);
     float level() const { return level_; }
 
+    // A component's short sound (alc::SoundFile: a 48 kHz 16-bit stereo WAV of at most
+    // alc::kMaxSoundSeconds), played once over whatever music plays, at `volume` (0..1) under the
+    // components' own volume in the settings. Nothing while the output is not open or the settings
+    // keep components quiet (EffectsOn); at most kMaxEffects at once, and the same sound not again
+    // within kEffectGapMs of its start. False when it does not play.
+    bool PlayEffect(const std::wstring &wavPath, float volume);
+    // Whether components' sounds are heard at all with these settings (component_audio).
+    bool EffectsOn() const;
+    static constexpr size_t kMaxEffects = 4;
+    static constexpr ULONGLONG kEffectGapMs = 80;
+
     // Seconds of the video's sound track played since it started (its own clock), if it plays. A
     // music file has no clock the picture follows.
     bool TrackClock(double *seconds) const;
@@ -100,6 +112,12 @@ private:
     bool wantFollows_ = true;  // the remembered track is the video's sound track
     bool paused_ = false;  // a track that starts now starts paused
     float level_ = 1.0f;   // SetLevel
+    // The components' sounds playing, the samples of those played lately by file, and when each file
+    // last started.
+    struct Effect;
+    std::vector<std::unique_ptr<Effect>> effects_;
+    std::map<std::wstring, std::shared_ptr<const std::vector<uint8_t>>> effectSamples_;
+    std::map<std::wstring, ULONGLONG> effectStarted_;
     // Other programs' sound on the device (video_audio_yield), watched by the opening thread, and
     // when the track gives way to it (soundyield.h).
     std::shared_ptr<Watch> watch_;

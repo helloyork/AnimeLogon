@@ -1,0 +1,27 @@
+/* The wallpaper's focal point on the theme page (editor/FocusMark.tsx): a layer over the stage that
+   takes presses while it is being set, and the marker, drawn as the guides are, white over a dark
+   edge so that it reads on any picture. */
+.focus-veil { position: absolute; inset: 0; z-index: 6; cursor: crosshair; touch-action: none; }
+.focus-mark {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .45);
+  pointer-events: none;
+}
+.focus-mark::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .45);
+}
+.focus-at { flex: 1 1 auto; min-width: 0; color: var(--text-2); font-size: 12px; }

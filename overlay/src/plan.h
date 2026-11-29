@@ -58,6 +58,7 @@ struct Wallpaper {
     // (PluginStillPath), which pluginstills.h has drawn.
     std::wstring ownStill;
     animelogon::Scaling fit = animelogon::Scaling::Fill;
+    animelogon::Focus focus;  // what fill keeps in view (placement.h)
     // How bright it is drawn (settings.h kBrightness): the theme's, whatever stands in for it.
     float brightness = animelogon::kBrightness;
     float blur = 0.0f;  // as a percentage of the display's height (blur.h)

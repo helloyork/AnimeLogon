@@ -450,6 +450,8 @@ private:
                 skin::ReadBackdrop(Attributes(child, s, nullptr, &motions, L"backdrop."), &panel);
             } else if (child.name == L"animate") {
                 Animate(child, s, L"panel", &panel.live);
+            } else if (child.name == L"sound") {
+                Sound(child, s);
             } else if (panel.free) {
                 if (panel.lines.size() >= kMaxLines) return;
                 skin::Line line;
@@ -553,8 +555,27 @@ private:
         }
     }
 
+    // A <sound> the walk reaches: it is in the component this time (skin::Sound).
+    void Sound(const Node &n, const expr::Scope &scope) {
+        if (out_.sounds.size() >= skin::kMaxSounds) return;
+        skin::Sound sound;
+        sound.key = Key(n);
+        for (const Attribute &a : n.attributes) {
+            if (a.name == L"src" && a.kind == Attribute::Kind::Literal) {
+                sound.asset = a.literal;
+            } else if (a.name == L"volume") {
+                std::wstring v;
+                if (!Text(a, scope, &v)) continue;
+                const double volume = std::wcstod(v.c_str(), nullptr);
+                if (std::isfinite(volume)) sound.volume = (float)std::clamp(volume, 0.0, 1.0);
+            }
+        }
+        if (IsSoundPath(sound.asset)) out_.sounds.push_back(std::move(sound));
+    }
+
     void Inline(const Node &n, const expr::Scope &scope, skin::Line *line) {
         if (n.kind != Node::Kind::Element) return;
+        if (n.name == L"sound") return Sound(n, scope);
         if (n.name == L"button") {
             // What it holds is drawn in the line, each element marked as part of it; buttons do
             // not hold buttons.
@@ -570,6 +591,7 @@ private:
                     else if (a.name == L"longpress") button.longpress = a.literal;
                     else if (a.name == L"wheel-up") button.wheelUp = a.literal;
                     else if (a.name == L"wheel-down") button.wheelDown = a.literal;
+                    else if (a.name == L"sound") button.sound = a.literal;
                 }
                 b.index = (int)out_.buttons.size();
                 b.hovered = !moment_.hovered.empty() && moment_.hovered == button.key;
@@ -774,6 +796,8 @@ public:
     bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const override {
         return Read(FrameFile(dir_, asset, index), width, height, bgra);
     }
+
+    std::wstring SoundPath(const std::wstring &asset) const override { return SoundFile(dir_, asset); }
 
 private:
     // A canonical bitmap of a component's image in its folder, administrators' alone.

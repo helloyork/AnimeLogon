@@ -735,12 +735,13 @@ bool HardwareEncoderChosen(IMFSinkWriter *writer, DWORD stream, std::wstring *wh
     }
 }
 
+// `rate`, bits a second, in place of Bitrate()'s when it is not 0.
 bool ConfigureWriter(IMFSinkWriter *writer, UINT32 w, UINT32 h, UINT32 fpsNum, UINT32 fpsDen, bool hardware,
-                     bool fullRange, DWORD *stream, Failure *failure) {
+                     bool fullRange, DWORD *stream, Failure *failure, UINT32 rate = 0) {
     // Samples that span 0-255 are encoded as they are and marked so (H.264's video_full_range_flag),
     // for the player to draw them as they are meant to look.
     const UINT32 range = fullRange ? MFNominalRange_0_255 : MFNominalRange_16_235;
-    const UINT32 bitrate = Bitrate(w, h, (double)fpsNum / fpsDen);
+    const UINT32 bitrate = rate ? rate : Bitrate(w, h, (double)fpsNum / fpsDen);
     ComPtr<IMFMediaType> h264;
     MFCreateMediaType(&h264);
     h264->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
@@ -1153,6 +1154,138 @@ bool Encode(const Source &source, const std::wstring &videoPath, Gpu *gpu, const
     return true;
 }
 
+// --- Pictures drawn here -------------------------------------------------------------------------------
+
+// Puts one drawn NV12 frame into the encoder's frame: through Media Foundation's own copy into the
+// texture on the graphics card path, straight into the buffer on the processor's.
+HRESULT PutDrawn(IMFSample *frame, const std::vector<uint8_t> &nv12, bool onGpu) {
+    ComPtr<IMFMediaBuffer> buffer;
+    HRESULT hr = frame->GetBufferByIndex(0, &buffer);
+    if (FAILED(hr)) return hr;
+    if (onGpu) {
+        ComPtr<IMF2DBuffer> plane;
+        if (FAILED(hr = buffer.As(&plane))) return hr;
+        return plane->ContiguousCopyFrom(nv12.data(), (DWORD)nv12.size());
+    }
+    BYTE *data = nullptr;
+    DWORD room = 0;
+    if (FAILED(hr = buffer->Lock(&data, &room, nullptr))) return hr;
+    if (room >= nv12.size()) memcpy(data, nv12.data(), nv12.size());
+    else hr = MF_E_BUFFERTOOSMALL;
+    buffer->Unlock();
+    if (SUCCEEDED(hr)) hr = buffer->SetCurrentLength((DWORD)nv12.size());
+    return hr;
+}
+
+// Encodes the drawing's frames into `videoPath` as EncodeVideo encodes a source's: on the graphics
+// card when `gpu` is given (and then only with the card's encoder), on the processor otherwise. A
+// frame that cannot be drawn counts as a fault of the drawing, which the processor would meet too. On
+// failure nothing is left at `videoPath`.
+bool EncodeFrames(const Drawing &d, const std::wstring &videoPath, Gpu *gpu, const std::atomic<bool> &cancel,
+                  const std::function<void(double)> &progress, Video *out, Failure *failure, bool *drawFailed) {
+    const UINT32 w = d.width, h = d.height;
+    // Throttling is off: FramePool is what keeps the drawing from running ahead of the encoder.
+    ComPtr<IMFAttributes> writerAttrs;
+    MFCreateAttributes(&writerAttrs, 3);
+    writerAttrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    if (gpu) {
+        writerAttrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, gpu->manager.Get());
+        writerAttrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    }
+    ComPtr<IMFSinkWriter> writer;
+    HRESULT hr = MFCreateSinkWriterFromURL(videoPath.c_str(), nullptr, writerAttrs.Get(), &writer);
+    if (FAILED(hr)) {
+        *failure = Fail("transcode.error.output", L"creating the video", hr);
+        return false;
+    }
+    auto abandon = [&](const Failure &why) {
+        *failure = why;
+        writer->Finalize();
+        writer.Reset();
+        DeleteFileW(videoPath.c_str());
+        return false;
+    };
+    DWORD stream = 0;
+    if (!ConfigureWriter(writer.Get(), w, h, d.fpsNum, d.fpsDen, gpu != nullptr, false, &stream, failure, d.bitrate))
+        return abandon(*failure);
+    if (gpu) {
+        std::wstring which;
+        if (!HardwareEncoderChosen(writer.Get(), stream, &which))
+            return abandon(Fail("transcode.error.encoder", L"choosing the graphics card's encoder", MF_E_UNSUPPORTED_D3D_TYPE));
+        ALOG(L"transcode: encoding a drawing on %s", which.c_str());
+    }
+    ALOG(L"transcode: drawing %u frames, %ux%u at %u/%u fps, %s", d.frames, w, h, d.fpsNum, d.fpsDen,
+         EncoderSettings(writer.Get(), stream).c_str());
+    if (FAILED(hr = writer->BeginWriting())) return abandon(Fail("transcode.error.begin", L"starting to write", hr));
+
+    ComPtr<FramePool> pool;
+    pool.Attach(new FramePool());
+    hr = gpu ? pool->AddTextures(kPoolFrames, gpu->device.Get(), w, h) : pool->AddMemory(kPoolFrames, w * h / 2 * 3);
+    if (FAILED(hr)) return abandon(Fail("transcode.error.video_encode", L"making frames for the encoder", hr));
+    std::vector<uint8_t> nv12((size_t)w * h / 2 * 3);
+    auto due = [&](UINT32 i) { return (LONGLONG)((double)i * kTicksPerSecond * d.fpsDen / d.fpsNum + 0.5); };
+    for (UINT32 i = 0; i < d.frames; ++i) {
+        if (cancel.load()) {
+            Failure f = Fail("error.cancelled", L"cancelled", S_OK);
+            f.cancelled = true;
+            return abandon(f);
+        }
+        if (!d.draw(i, nv12.data())) {
+            Failure f = Fail("transcode.error.video_encode", L"drawing a frame", E_FAIL);
+            f.sourceFault = true;
+            *drawFailed = true;
+            return abandon(f);
+        }
+        ComPtr<IMFSample> frame;
+        hr = pool->Take(cancel, &frame);
+        if (hr == E_ABORT) continue;  // the cancel is seen at the top
+        if (FAILED(hr)) return abandon(Fail("transcode.error.video_encode", L"waiting for the encoder", hr));
+        if (FAILED(hr = PutDrawn(frame.Get(), nv12, gpu != nullptr)))
+            return abandon(Fail("transcode.error.video_encode", L"copying a frame", hr));
+        frame->SetSampleTime(due(i));
+        frame->SetSampleDuration(due(i + 1) - due(i));
+        if (FAILED(hr = writer->WriteSample(stream, frame.Get())))
+            return abandon(Fail("transcode.error.video_encode", L"encoding the video", hr));
+        ++out->frames;
+        if (progress) progress((double)(i + 1) / d.frames);
+    }
+    hr = writer->Finalize();
+    writer.Reset();
+    if (FAILED(hr)) {
+        *failure = Fail("transcode.error.finish", L"finishing the video", hr);
+        DeleteFileW(videoPath.c_str());
+        return false;
+    }
+    out->w = w;
+    out->h = h;
+    out->fpsNum = d.fpsNum;
+    out->fpsDen = d.fpsDen;
+    return true;
+}
+
+// EncodeFrames beside `videoPath`, then video.mp4's layout written from what the encoder made, as
+// Encode does for a source.
+bool EncodeDrawn(const Drawing &d, const std::wstring &videoPath, Gpu *gpu, const std::atomic<bool> &cancel,
+                 const std::function<void(double)> &progress, Failure *failure, bool *drawFailed) {
+    const std::wstring encoded = videoPath + L".encoded.mp4";
+    Video video;
+    if (!EncodeFrames(d, encoded, gpu, cancel, progress, &video, failure, drawFailed)) return false;
+    Source made;
+    made.path = encoded;
+    Video rewritten;
+    std::wstring why;
+    bool cancelled = false;
+    const bool ok = CopyVideo(made, videoPath, cancel, nullptr, &rewritten, &why, &cancelled, L"rewrote the encoder's");
+    DeleteFileW(encoded.c_str());
+    if (!ok) {
+        *failure = Fail(cancelled ? "error.cancelled" : "transcode.error.finish", L"rewriting the encoder's video", E_FAIL);
+        failure->cancelled = cancelled;
+        if (!cancelled) ALOG(L"transcode: the encoder's video fails the check: %s", why.c_str());
+        return false;
+    }
+    return true;
+}
+
 // --- The sound ---------------------------------------------------------------------------------------
 
 bool WriteAll(HANDLE file, const void *data, DWORD size) {
@@ -1495,6 +1628,64 @@ Result Run(const Source &source, const std::wstring &outputDir, const std::wstri
     if (progress) progress(1.0);
     r.ok = true;
     r.info = info;
+    return r;
+}
+
+Drawn EncodeDrawing(const Drawing &drawing, const std::wstring &videoPath, const std::atomic<bool> &cancel,
+                    const std::function<void(double)> &progress, Path path) {
+    Drawn r;
+    if (!drawing.draw || !drawing.frames || drawing.width < 2 || drawing.height < 2 || (drawing.width | drawing.height) & 1 ||
+        !drawing.fpsNum || !drawing.fpsDen) {
+        r.error = i18n::Tr("transcode.error.video_encode");
+        return r;
+    }
+    if (!MediaFoundationPresent()) {
+        r.error = i18n::Tr("transcode.error.no_mf");
+        ALOG(L"transcode: Media Foundation is missing");
+        return r;
+    }
+    MfScope mf;
+    if (!mf.ok) {
+        r.error = i18n::Tr("transcode.error.mf_start");
+        return r;
+    }
+    const ULONGLONG started = GetTickCount64();
+    Failure failure;
+    bool done = false;
+    const std::vector<EncoderInfo> encoders = path == Path::Cpu ? std::vector<EncoderInfo>{} : EnumerateEncoders();
+    if (StartsOnHardware(path, !encoders.empty())) {
+        Gpu gpu;
+        const HRESULT hr = CreateGpu(encoders.front(), &gpu);
+        if (FAILED(hr)) {
+            failure = Fail("transcode.error.encoder", L"creating a Direct3D 11 device", hr);
+        } else {
+            ALOG(L"transcode: graphics card path, %s on %s", encoders.front().name.c_str(), gpu.adapterName.c_str());
+            done = r.hardware = EncodeDrawn(drawing, videoPath, &gpu, cancel, progress, &failure, &r.drawFailed);
+        }
+        if (!done) {
+            LogFailure(L"graphics card", failure);
+            if (!RetriesOnCpu(path, failure.cancelled, failure.sourceFault)) {
+                r.error = failure.error;
+                r.cancelled = failure.cancelled;
+                return r;
+            }
+            ALOG(L"transcode: drawing again on the processor");
+            if (progress) progress(0.0);
+        }
+    } else if (path == Path::Hardware) {
+        r.error = i18n::Tr("transcode.error.encoder");
+        return r;
+    }
+    if (!done && !EncodeDrawn(drawing, videoPath, nullptr, cancel, progress, &failure, &r.drawFailed)) {
+        if (!failure.cancelled) LogFailure(L"processor", failure);
+        r.error = failure.error;
+        r.cancelled = failure.cancelled;
+        return r;
+    }
+    const double seconds = (GetTickCount64() - started) / 1000.0;
+    ALOG(L"transcode: a drawing of %u frames encoded on the %s in %.1f s (%.0f frames/s)", drawing.frames,
+         r.hardware ? L"graphics card" : L"processor", seconds, seconds > 0 ? drawing.frames / seconds : 0.0);
+    r.ok = true;
     return r;
 }
 

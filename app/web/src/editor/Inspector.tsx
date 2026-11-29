@@ -31,6 +31,7 @@ import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '..
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, type View } from './fields';
+import { FocusField, hasFocus } from './FocusMark';
 import { adjustment, centreOf, clamp, geometry, placeCentre } from './geometry';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
@@ -379,6 +380,7 @@ function Overview() {
                 options={[{ value: 'fill', label: tr('inspector.fit.fill') }, { value: 'fit', label: tr('inspector.fit.fit') }, { value: 'stretch', label: tr('inspector.fit.stretch') }]}
                 write={v => edit('fit', { value: v })} onReset={() => edit('fit', { value: t.ownFit })} />
             )}
+            {hasFocus(t) && <FocusField />}
             <NumberField id="wp-brightness" label={tr('inspector.brightness')} detail={tr('inspector.brightness.detail')} min={0.1} max={1} step={0.01}
               value={String(t.brightness)} modified={t.brightnessModified} view={{ factor: 100, digits: 0, unit: () => '%' }}
               write={(v, gesture) => edit('brightness', { value: v, ...(gesture ? { gesture } : {}) })}

@@ -113,6 +113,12 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         s->themeOverrides[themeId].fit = fit;
         return true;
     }
+    if (what == L"focus") {
+        Focus focus;
+        if (!ParseFocus(value, &focus)) return false;
+        s->themeOverrides[themeId].focus = focus;
+        return true;
+    }
     if (what == L"wake") {
         WakeStyle wake = WakeStyle::Fade;
         if (!Parse(value, &wake)) return false;
@@ -283,6 +289,24 @@ static bool ParseBoundedFloat(std::wstring_view text, float low, float high, flo
     if (!(f >= low && f <= high)) return false;
     *out = f;
     return true;
+}
+
+bool ParseFocus(std::wstring_view text, Focus *out) {
+    // Two plain decimals: no spaces, signs or exponents.
+    for (wchar_t c : text)
+        if (!((c >= L'0' && c <= L'9') || c == L'.' || c == L',')) return false;
+    const size_t comma = text.find(L',');
+    if (comma == std::wstring_view::npos) return false;
+    Focus f;
+    if (!ParseBoundedFloat(text.substr(0, comma), 0.0f, 1.0f, &f.x) || !ParseBoundedFloat(text.substr(comma + 1), 0.0f, 1.0f, &f.y))
+        return false;
+    *out = f;
+    return true;
+}
+
+std::wstring FocusText(Focus focus) {
+    auto thousandths = [](float v) { return std::round(std::clamp(v, 0.0f, 1.0f) * 1000.0f) / 1000.0f; };
+    return Format(L"%g,%g", thousandths(focus.x), thousandths(focus.y));
 }
 
 bool ParseWakeSeconds(std::wstring_view text, float *out) {
@@ -533,6 +557,10 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseBool(value, &s.audio.greeting.enabled);
         } else if (key == L"greeting_audio_volume") {
             ok = ParseVolume(value, &s.audio.greeting.volume);
+        } else if (key == L"component_audio") {
+            ok = ParseBool(value, &s.audio.components.enabled);
+        } else if (key == L"component_audio_volume") {
+            ok = ParseVolume(value, &s.audio.components.volume);
         } else if (key == L"tray") {
             ok = ParseBool(value, &s.tray);
         } else if (key == L"tray_recent") {
@@ -607,6 +635,7 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         const std::wstring prefix = kThemePrefix + themeId + L".";
         if (o.wallpaper) *out += prefix + L"wallpaper = " + *o.wallpaper + L"\r\n";
         if (o.fit) *out += prefix + L"fit = " + ToString(*o.fit) + L"\r\n";
+        if (o.focus) *out += prefix + L"focus = " + FocusText(*o.focus) + L"\r\n";
         if (o.wake) *out += prefix + L"wake = " + ToString(*o.wake) + L"\r\n";
         if (o.wakeSeconds) *out += prefix + L"wake-duration = " + Format(L"%g", *o.wakeSeconds) + L"\r\n";
         if (o.brightness) *out += prefix + L"brightness = " + Format(L"%g", *o.brightness) + L"\r\n";
@@ -673,6 +702,8 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"video_audio_yield = " + std::wstring(s.audio.musicYields ? L"true" : L"false") + L"\r\n";
     out += L"greeting_audio = " + std::wstring(s.audio.greeting.enabled ? L"true" : L"false") + L"\r\n";
     out += L"greeting_audio_volume = " + std::to_wstring(s.audio.greeting.volume) + L"\r\n";
+    out += L"component_audio = " + std::wstring(s.audio.components.enabled ? L"true" : L"false") + L"\r\n";
+    out += L"component_audio_volume = " + std::to_wstring(s.audio.components.volume) + L"\r\n";
     out += L"tray = " + std::wstring(s.tray ? L"true" : L"false") + L"\r\n";
     out += L"tray_recent = " + std::to_wstring(s.trayRecent) + L"\r\n";
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";

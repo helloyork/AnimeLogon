@@ -19,6 +19,8 @@
 #include <cmath>
 #include <utility>
 
+#include "animelogon/autocolor.h"
+#include "animelogon/background.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
@@ -397,6 +399,11 @@ Host::~Host() {
         exporter_.join();
         if (exportOk_) DeleteFileW(exportPath_.c_str());
     }
+    if (previewer_.joinable()) {
+        // Closed while a preview was being made: the child stops, and nothing of it is left.
+        exportCancel_ = true;
+        previewer_.join();
+    }
     // Closed while the diagnostics are written: they are finished, which takes moments.
     if (diagnoser_.joinable()) diagnoser_.join();
     if (scanner_.joinable()) scanner_.join();
@@ -570,6 +577,12 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kExportDone:
         FinishExport();
+        return 0;
+    case kPreviewProgress:
+        if (previewing_) Busy(PreviewLabel(), previewPermille_.load() / 10);
+        return 0;
+    case kPreviewDone:
+        FinishPreview();
         return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
@@ -1122,7 +1135,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const auto &wallpaper=entry.wallpaper;
     const bool tooSlow = wallpaper.sceneFps == 0 && library_.settings().render.quality == RenderQuality::Auto;
     if (entry.failed || tooSlow || wallpaper.sceneLegacy) {
-        Picture still; if (pictures_.Wallpaper(wallpaper.id,library_.Edited(id).fit,width,height,&still,id)) *bytes=Bmp(still);
+        Picture still; const auto look=library_.Edited(id); if (pictures_.Wallpaper(wallpaper.id,look.fit,width,height,&still,id,look.focus)) *bytes=Bmp(still);
         *pictureBytes = bytes->size();
         return !bytes->empty();
     }
@@ -1287,7 +1300,8 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     if (entry->failed) {
         if (credential) return false;
         Picture still;
-        if (pictures_.Wallpaper(w.id, library_.Edited(id).fit, width, height, &still, id)) *bytes = Bmp(still);
+        const theme::Theme look = library_.Edited(id);
+        if (pictures_.Wallpaper(w.id, look.fit, width, height, &still, id, look.focus)) *bytes = Bmp(still);
         *pictureBytes = bytes->size();
         return !bytes->empty();
     }
@@ -1795,7 +1809,9 @@ void Host::OnMessage(const json::Value &m) {
         }
         SendState();
     } else if (op == L"wallpaper") {
-        Edited(library_.SetWallpaper(m[L"ref"].Str()), false, seq);
+        // The components' colours chosen for the old wallpaper follow the new one.
+        const Rechosen rechosen = Rechoose(m[L"ref"].Str());
+        Edited(library_.SetWallpaper(m[L"ref"].Str(), &rechosen), false, seq);
     } else if (op == L"wake") {
         WakeStyle style = WakeStyle::Fade;
         Edited(Parse(m[L"value"].Str(), &style) && library_.SetWake(style), false, seq);
@@ -1804,6 +1820,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"fit") {
         Scaling fit;
         Edited(Parse(m[L"value"].Str(), &fit) && library_.SetFit(fit), false, seq);
+    } else if (op == L"focus") {
+        Focus focus;
+        Edited(ParseFocus(m[L"value"].Str(), &focus) && library_.SetFocus(focus, gesture), live, seq);
     } else if (op == L"brightness") {
         Edited(library_.SetBrightness((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"blur") {
@@ -1885,6 +1904,8 @@ void Host::OnMessage(const json::Value &m) {
         RemoveTheme(m[L"theme"].Str());
     } else if (op == L"export") {
         ExportTheme(m[L"theme"].Str());
+    } else if (op == L"exportPreview") {
+        ExportPreview(m[L"theme"].Str());
     } else if (op == L"switch") {
         Switch(m[L"on"].Bool());
     } else if (op == L"logs") {
@@ -1936,7 +1957,7 @@ void Host::OnMessage(const json::Value &m) {
 
 bool Host::RefuseWhileBusy() {
     if (!importing_ && !exporting_) return false;
-    Toast(i18n::Tr(importing_ ? "msg.import_busy" : "msg.export_busy"));
+    Toast(i18n::Tr(importing_ ? "msg.import_busy" : previewing_ ? "msg.preview_busy" : "msg.export_busy"));
     return true;
 }
 
@@ -2143,7 +2164,10 @@ void Host::FinishImport() {
                 library_.Reload();
                 pictures_.Forget();
                 // Brought in from a theme's page, for that theme.
-                edited = !library_.open().empty() && library_.SetWallpaper(id);
+                if (!library_.open().empty()) {
+                    const Rechosen rechosen = Rechoose(id);
+                    edited = library_.SetWallpaper(id, &rechosen);
+                }
                 Toast(i18n::Tr("msg.imported_wallpaper", {{L"name", r.name}}));
             } else if (code == commit::kDeclined) {
                 Toast(i18n::Tr("msg.import_cancelled"));
@@ -2555,12 +2579,64 @@ std::wstring Host::CommitTheme(const theme::Theme &t, const std::wstring &then) 
     return ThemeExists(id) ? id : L"";
 }
 
+const std::vector<Picture> &Host::FramesOf(const std::wstring &ref) {
+    for (const auto &[id, frames] : frames_)
+        if (id == ref) return frames;
+    std::vector<Picture> frames;
+    if (ref == kDefaultWallpaper) {
+        Picture p;
+        p.width = 480;
+        p.height = 270;
+        p.bgra = background::Pixels((int)p.width, (int)p.height);
+        frames.push_back(std::move(p));
+    } else if (ref != kNoWallpaper) {
+        for (const WallpaperInfo &w : library_.wallpapers())
+            if (w.id == ref && !w.builtIn)
+                frames = w.kind == WallpaperKind::Video ? staging::WallpaperFrames(w.videoPath, true)
+                                                        : staging::WallpaperFrames(w.imagePath, false);
+    }
+    if (frames_.size() >= 4) frames_.erase(frames_.begin());
+    frames_.emplace_back(ref, std::move(frames));
+    return frames_.back().second;
+}
+
+Rechosen Host::Rechoose(const std::wstring &ref) {
+    Rechosen out;
+    const std::wstring id = library_.open();
+    if (id.empty()) return out;
+    const theme::Theme edited = library_.Edited(id), own = library_.Own(id);
+    const std::vector<Picture> mine = FramesOf(own.wallpaper), was = FramesOf(edited.wallpaper), now = FramesOf(ref);
+    // The new wallpaper's focal point, as SetWallpaper gives it.
+    const Focus focus = ref == own.wallpaper ? own.focus : Focus{};
+    const autocolor::Shape shape = autocolor::PrimaryShape();
+    SkinPreview preview;
+    for (const theme::Instance &i : edited.components) {
+        skin::Skin skin;
+        if (!i.visible || !library_.LoadSkin(i.ref, &skin) || skin.format2) continue;
+        skin::Values values;
+        for (const auto &[key, value] : i.sets)
+            if (skin::Accepts(skin, key, value)) values[key] = value;
+        // Chosen from what the choice does not touch, as when the theme was made.
+        const skin::Values base = autocolor::Untouched(skin, values);
+        out.instances[i.id] = {autocolor::ForComponent(preview, skin, base, mine, shape, own.fit, own.focus),
+                               autocolor::ForComponent(preview, skin, base, was, shape, edited.fit, edited.focus),
+                               autocolor::ForComponent(preview, skin, base, now, shape, edited.fit, focus)};
+    }
+    return out;
+}
+
 void Host::NewTheme(const std::wstring &name, const std::wstring &wallpaper) {
     theme::Theme t;
     t.name = name;
     // A plugin belongs to the theme it came with (Library::PluginOf).
     t.wallpaper = IsWallpaperRef(wallpaper) && !library_.IsPlugin(wallpaper) ? wallpaper : std::wstring(kDefaultWallpaper);
     t.components.push_back({kClockComponent, kClockComponent, true, {}});
+    // The clock's colours, shadow and shade, for what of the wallpaper lies under it.
+    {
+        SkinPreview preview;
+        autocolor::ForTheme(preview, &t, FramesOf(t.wallpaper), autocolor::PrimaryShape(),
+                            [this](const std::wstring &component, skin::Skin *s) { return library_.LoadSkin(component, s); });
+    }
     const std::wstring id = CommitTheme(t);
     if (id.empty()) return;
     library_.Reload();

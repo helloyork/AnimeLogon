@@ -228,11 +228,14 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 
 // --- assets ---------------------------------------------------------------------------------
 
-// The images a component may show: files in its assets\ folder, named in markup by a path such
-// as assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by
-// '/', never "." or "..", ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg; 200 characters at
-// most.
+// The files a component brings: its assets\ folder, named in markup by a path such as
+// assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by '/',
+// never "." or "..", 200 characters at most -- an image (IsImagePath) or a sound (IsSoundPath).
 bool IsAssetPath(const std::wstring &path);
+// An image it may show: ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg.
+bool IsImagePath(const std::wstring &path);
+// A sound it may play: ending .wav, .mp3, .m4a, .aac, .flac or .wma -- whatever Windows decodes.
+bool IsSoundPath(const std::wstring &path);
 constexpr int kMaxImageSide = 2048;  // pixels, the longer side of a component's image once imported
 // Where the import keeps an asset's pixels in the component's folder, as a canonical bitmap with
 // its transparency (bitmap.h): images\<the path after assets/>.bmp.
@@ -252,6 +255,13 @@ std::string WriteDelays(const std::vector<int> &delays);
 // an import writes there: an image, a further frame, or the delays of an animated one.
 enum class ImagePart { None, Image, Frame, Delays };
 ImagePart ImagePartOf(const std::wstring &name);
+// The longest a component's sound may play, in seconds.
+constexpr double kMaxSoundSeconds = 10.0;
+// Where the import keeps a sound asset's samples in the component's folder: sounds\<the path after
+// assets/>.wav, decoded whole to 48 kHz 16-bit stereo (wallpaper.h CanonicalWav).
+std::wstring SoundFile(const std::wstring &componentDir, const std::wstring &asset);
+// Whether `name`, with '/' between names, is such a file: sounds/<a sound's path after assets/>.wav.
+bool IsSoundFile(const std::wstring &name);
 
 // The root names markup may read besides its own locals: data, settings, the store, and the
 // backend (service.ready; service.name(...) in handlers).

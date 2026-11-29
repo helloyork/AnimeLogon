@@ -119,7 +119,7 @@ std::vector<uint8_t> Picture(const stills::Still &still, std::wstring *what) {
     std::vector<uint8_t> bgr;
     std::wstring why;
     const bool ok = still.wallpaper.source == plan::Source::Video
-                        ? bake::FirstFrameOn(still.wallpaper.path, still.canvas, still.rect, still.wallpaper.fit, &bgr) ||
+                        ? bake::FirstFrameOn(still.wallpaper.path, still.canvas, still.rect, still.wallpaper.fit, &bgr, still.wallpaper.focus) ||
                               (why = L"its first frame could not be decoded", false)
                         : stills::Compose(still, &bgr, &why);
     if (ok) {

@@ -391,11 +391,24 @@ struct Button {
     // a share of its length.
     std::wstring binds;
     float step = 0.02f;
+    // A sound asset (alc::IsSoundPath) played each time it does one of its actions; empty for none.
+    std::wstring sound;
 };
+
+// A format 2 component's <sound> as evaluated: it plays as it comes into the component, from one
+// evaluation to the next, not when the screen first shows it.
+struct Sound {
+    std::wstring key;    // the element's Live key, so the same sound is known from one evaluation to the next
+    std::wstring asset;  // alc::IsSoundPath
+    float volume = 1.0f;
+    bool operator==(const Sound &o) const { return key == o.key && asset == o.asset && volume == o.volume; }
+};
+constexpr size_t kMaxSounds = 16;  // in one evaluation of one component
 
 struct Resolved {
     std::vector<Panel> panels;
     std::vector<Button> buttons;
+    std::vector<Sound> sounds;
     // A format 2 component's images (alcrender.h), for the images its panels show.
     std::shared_ptr<const alc::Images> images;
 };

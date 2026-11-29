@@ -578,7 +578,7 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         switch (pic.kind) {
         case Picture::Kind::Video:
             if (pic.frame && pic.videoW > 0 && pic.videoH > 0) {
-                m = layout::Map(pic.videoW, pic.videoH, t.canvas, t.rect, t.wallpaper.fit);
+                m = layout::Map(pic.videoW, pic.videoH, t.canvas, t.rect, t.wallpaper.fit, t.wallpaper.focus);
                 p.source = 1.0f;
                 p.uvMax[0] = pic.frame->uMax;
                 p.uvMax[1] = pic.frame->vMax;
@@ -599,13 +599,13 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
         case Picture::Kind::Wallpaper: {
             animelogon::Scaling fit = animelogon::Scaling::Fill;
             if (const Texture *texture = WallpaperTexture(t, &fit)) {
-                m = layout::Map(texture->width, texture->height, t.canvas, t.rect, fit);
+                m = layout::Map(texture->width, texture->height, t.canvas, t.rect, fit, t.wallpaper.focus);
                 p.source = 2.0f;
                 views[2] = texture->view.Get();
                 if (pic.kind == Picture::Kind::Scene && pic.scene && pic.sceneMix > 0) {
                     views[3] = pic.scene;
                     p.mix = pic.sceneMix;
-                    const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, fit);
+                    const auto live = layout::Map(pic.sceneW, pic.sceneH, t.canvas, t.rect, fit, t.wallpaper.focus);
                     p.liveScale[0] = live.scaleX; p.liveScale[1] = live.scaleY;
                     p.liveOffset[0] = live.offsetX; p.liveOffset[1] = live.offsetY;
                 }
