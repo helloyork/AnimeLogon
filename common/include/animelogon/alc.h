@@ -148,8 +148,8 @@ struct Component {
 };
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
-// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); and the
-// system actions (SystemAction).
+// out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); the
+// system actions (SystemAction); and the media actions (MediaAction).
 bool IsAction(const std::wstring &action, int pages);
 
 // What the lock screen does to the machine for a component: system.volume.step:+N or -N and
@@ -162,8 +162,23 @@ struct SystemAction {
 };
 bool ParseSystemAction(const std::wstring &action, SystemAction *out);
 
-// A value a <slider> may set with bind:value: system.volume or system.brightness, each a level
-// from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
+// What the lock screen asks the signed-in person's own session to do with what plays there, while
+// their computer is locked: media.toggle, .play, .pause, .next and .previous; media.seek:+N or -N,
+// N seconds from 1 to 3600 back or on; and media.progress.set:N (to N percent of the track, 0 to
+// 100) and .step:+N or -N (by N percent, 1 to 100).
+struct MediaAction {
+    enum class What { Toggle, Play, Pause, Next, Previous, Seek, Progress } what = What::Toggle;
+    int amount = 0;         // Seek: seconds, never 0; Progress: percent
+    bool relative = false;  // Progress: a step rather than a place
+};
+bool ParseMediaAction(const std::wstring &action, MediaAction *out);
+// Where a seek or progress action takes playback that is at `position` seconds of a track
+// `duration` seconds long (0: not known), in seconds; -1 when it moves nothing: another action, or
+// a progress action on a track of no known length.
+double SeekTo(const MediaAction &action, double position, double duration);
+
+// A value a <slider> may set with bind:value: system.volume, system.brightness or media.progress,
+// each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
 bool IsBindable(const std::wstring &path);
 // The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
 // and previous go round.

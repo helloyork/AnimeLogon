@@ -389,13 +389,14 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
 std::string Normalize(const Theme &theme) {
     xml::Element root;
     root.name = L"theme";
-    // A theme with music, a crossfade or more than 8 components says format 2, one without 1,
+    // A theme with music, a crossfade other than the default or more than 8 components says format 2, one without 1,
     // which AnimeLogon before them reads too.
-    const bool music = theme.music != kMusicVideo || theme.musicVolume != 1.0f || theme.musicCrossfade > 0.0f;
+    // A crossfade counts where it is not the default, a cut included.
+    const bool music = theme.music != kMusicVideo || theme.musicVolume != 1.0f || theme.musicCrossfade != kCrossfadeDefault;
     // So does one carrying a format 2 component, which AnimeLogon before them cannot show.
     const bool format2 = std::any_of(theme.components.begin(), theme.components.end(),
                                      [](const Instance &i) { return IsPackageFormat2Ref(i.ref); });
-    const bool second = music || theme.crossfade > 0.0f || format2 || theme.components.size() > kMaxFormat1Instances;
+    const bool second = music || theme.crossfade != kCrossfadeDefault || format2 || theme.components.size() > kMaxFormat1Instances;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
     xml::Element wallpaper;
@@ -404,7 +405,7 @@ std::string Normalize(const Theme &theme) {
     // Like <wake>, only when it is not the default.
     if (theme.brightness != kBrightness) wallpaper.attributes.emplace_back(L"brightness", Format(L"%g", theme.brightness));
     if (theme.blur > 0.0f) wallpaper.attributes.emplace_back(L"blur", Format(L"%g", theme.blur));
-    if (theme.crossfade > 0.0f) wallpaper.attributes.emplace_back(L"crossfade", Format(L"%g", theme.crossfade));
+    if (theme.crossfade != kCrossfadeDefault) wallpaper.attributes.emplace_back(L"crossfade", Format(L"%g", theme.crossfade));
     root.children.push_back(std::move(wallpaper));
     // Written only when it is not the default, so a theme that never set it stays as it was.
     if (theme.wake != WakeStyle::Fade || theme.wakeSeconds != kWakeSeconds) {
@@ -420,7 +421,7 @@ std::string Normalize(const Theme &theme) {
         m.attributes = {{L"ref", theme.music}};
         if (theme.musicVolume != 1.0f && theme.music != kMusicNone)
             m.attributes.emplace_back(L"volume", Format(L"%g", theme.musicVolume));
-        if (theme.musicCrossfade > 0.0f && theme.music != kMusicNone)
+        if (theme.musicCrossfade != kCrossfadeDefault && theme.music != kMusicNone)
             m.attributes.emplace_back(L"crossfade", Format(L"%g", theme.musicCrossfade));
         root.children.push_back(std::move(m));
     }

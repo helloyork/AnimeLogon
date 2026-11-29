@@ -58,6 +58,7 @@
 #include "scenestills.h"
 #include "staticcover.h"
 #include "screen.h"
+#include "mediacontrol.h"
 #include "systemcontrol.h"
 #include "wake.h"
 #include "watchdog.h"
@@ -227,8 +228,10 @@ ComponentLayer *g_pressLayer = nullptr;
 // The pen or finger holding a button down, and what it is.
 UINT32 g_pressPointer = 0;
 press::Device g_pressDevice = press::Device::Mouse;
-// What sets the volume and brightness for them, while a component reads or sets those.
+// What sets the volume and brightness for them, while a component reads or sets those, and what
+// asks things of what plays.
 SystemControl *g_pressSystem = nullptr;
+MediaControl *g_pressMedia = nullptr;
 
 bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
 
@@ -243,10 +246,13 @@ void Act(const press::Outcome &o, const wchar_t *what) {
         Wake(what);
     } else if (!o.action.empty() && g_pressLayer) {
         animelogon::alc::SystemAction system;
+        animelogon::alc::MediaAction media;
         const bool isSystem = animelogon::alc::ParseSystemAction(o.action, &system);
+        const bool isMedia = !isSystem && animelogon::alc::ParseMediaAction(o.action, &media);
         // A slider sets its value at each whole percent it is dragged through: not logged one by one.
-        if (!isSystem || system.how != animelogon::alc::SystemAction::How::Set)
-            ALOG(L"components: a button -- %s", o.action.c_str());
+        const bool dragged = (isSystem && system.how == animelogon::alc::SystemAction::How::Set) ||
+                             (isMedia && media.what == animelogon::alc::MediaAction::What::Progress && !media.relative);
+        if (!dragged) ALOG(L"components: a button -- %s", o.action.c_str());
         if (o.action == L"wake") {
             g_press.Cancel();
             Wake(L"a component's button");
@@ -256,6 +262,8 @@ void Act(const press::Outcome &o, const wchar_t *what) {
             PostMessageW(g_overlay.inputWindow, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
         } else if (isSystem) {
             if (g_pressSystem) g_pressSystem->Do(system);
+        } else if (isMedia) {
+            if (g_pressMedia) g_pressMedia->Do(o.action, media);
         } else {
             g_pressLayer->Turn(o.instance, o.action);
         }
@@ -1012,7 +1020,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     ComponentLayer layer;
     // Started once a component reads or sets the volume or brightness; it outlives the feed.
     std::unique_ptr<SystemControl> system;
+    MediaControl mediaControl;
     DataFeed feed(g_overlay.session, settings.media);
+    feed.SetMediaControl(&mediaControl);
     animelogon::data::Snapshot snapshot;
     bool withComponents = false;
     // Every instance set up so far, by key; kept when the displays change, so an instance on the
@@ -1056,6 +1066,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
         g_pressSystem = system.get();
+        g_pressMedia = &mediaControl;
     };
     Beat();
     setUpComponents();
@@ -1067,6 +1078,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             g_pressLayer = nullptr;
             g_pressPointer = 0;
             g_pressSystem = nullptr;
+            g_pressMedia = nullptr;
             g_press.Cancel();
         }
     } pressScope;
@@ -1434,6 +1446,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (inputsink::Drain(g_overlay.inputWindow, g_overlay.intent, RouteRaw) || g_overlay.intent.requested()) Wake(L"a press seen by raw input");
         // A button held long enough does its long press.
         if (g_press.Holding()) Act(g_press.Tick(PreciseSeconds()), L"");
+        mediaControl.Tick();
 
         if (g_overlay.displayOn == false) {
             LASTINPUTINFO li{sizeof(li), 0};

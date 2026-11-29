@@ -858,7 +858,7 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     // A slider sets a value AnimeLogon can set, named alone; it holds nothing and sits where an
     // inline element does, though not in a button.
     CHECK(Fails(L"<panel><slider/></panel>", L"a <slider> needs bind:value"));
-    CHECK(Fails(L"<panel><slider bind:value={battery.level}/></panel>", L"a <slider> sets system.volume or system.brightness"));
+    CHECK(Fails(L"<panel><slider bind:value={battery.level}/></panel>", L"a <slider> sets system.volume, system.brightness or media.progress"));
     CHECK(Fails(L"<panel><slider bind:value={system.volume * 2}/></panel>", L"a <slider> sets system.volume"));
     CHECK(Fails(L"<panel><slider bind:value={system.volume}></slider></panel>", L"<slider> holds nothing"));
     CHECK(Fails(L"<panel><button action=\"wake\"><slider bind:value={system.volume}/></button></panel>", L"<button> cannot hold <slider>"));
@@ -945,4 +945,25 @@ TEST(alcmotion_sliders_set_what_they_bind) {
         CHECK(Near((g.from.x + g.to.x) / 2, 2 * em, 1.5f) && Near((g.from.y + g.to.y) / 2, 2 * em, 1.5f));
         CHECK(g.rect.bottom - g.rect.top > 3 * em && g.rect.right - g.rect.left >= SkinView::kGrip * em - 1.0f);
     }
+}
+
+TEST(alcmotion_media_controls_read_what_plays) {
+    // A slider on where the track is, and buttons that ask things of what plays.
+    const auto c = Compile(L"<panel><line><button action=\"media.previous\"><text>a</text></button>"
+                           L"<button action=\"media.toggle\" wheel-up=\"media.seek:+10\" wheel-down=\"media.seek:-10\"><text>b</text></button>"
+                           L"<slider bind:value={media.progress}/></line></panel>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Reads reads = alc::Instance(c, {}).reads();
+    CHECK(reads.controlsMedia && reads.media && reads.playback && !reads.system);
+    data::Snapshot d;
+    d.media.state = data::MediaState::Paused;
+    d.media.title = L"Song";
+    d.media.position = 30.0;
+    d.media.duration = 120.0;
+    const skin::Resolved r = alc::Instance(c, {}).Render(At(&d));
+    CHECK(r.buttons.size() == 3 && r.panels.size() == 1);
+    if (r.buttons.size() != 3 || r.panels.size() != 1) return;
+    CHECK(r.buttons[2].binds == L"media.progress" && Near(r.panels[0].lines[0].texts[2].fraction, 0.25f, 0.001f));
+    CHECK(Fails(L"<panel><slider bind:value={media.position}/></panel>", L"system.brightness or media.progress, not media.position"));
 }

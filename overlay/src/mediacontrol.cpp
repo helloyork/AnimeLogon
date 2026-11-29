@@ -1,0 +1,91 @@
+#include "mediacontrol.h"
+
+#include "animelogon/live.h"
+#include "animelogon/log.h"
+#include "animelogon/text.h"
+
+namespace al = animelogon;
+
+namespace {
+
+uint64_t NowTicks() {
+    FILETIME ft{};
+    GetSystemTimeAsFileTime(&ft);
+    return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+}
+
+}  // namespace
+
+void MediaControl::Do(const std::wstring &words, const al::alc::MediaAction &action) {
+    std::lock_guard<std::mutex> hold(lock_);
+    expect_ = mediaexpect::After(action, shown_, live_, NowTicks());
+    const std::string bytes = al::ToUtf8(words);
+    if (bytes.size() > al::live::kMaxActionBytes) return;
+    // A place dragged to is sent once the drag rests; anything else at once.
+    if (action.what == al::alc::MediaAction::What::Progress && !action.relative) {
+        resting_ = bytes;
+        restingAt_ = GetTickCount64();
+        return;
+    }
+    queue_.push_back(bytes);
+    if (!thread_.joinable()) thread_ = std::thread([this] { Run(); });
+    wake_.notify_one();
+}
+
+void MediaControl::Tick() {
+    std::lock_guard<std::mutex> hold(lock_);
+    if (resting_.empty() || GetTickCount64() - restingAt_ < kRestMs) return;
+    queue_.push_back(std::move(resting_));
+    resting_.clear();
+    if (!thread_.joinable()) thread_ = std::thread([this] { Run(); });
+    wake_.notify_one();
+}
+
+al::data::Media MediaControl::Shown(const al::data::Media &live, uint64_t now) {
+    std::lock_guard<std::mutex> hold(lock_);
+    live_ = live;
+    shown_ = mediaexpect::Show(live, expect_, now);
+    return shown_;
+}
+
+void MediaControl::Stop() {
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        stop_ = true;
+    }
+    wake_.notify_one();
+    if (thread_.joinable()) thread_.join();
+}
+
+void MediaControl::Run() {
+    for (;;) {
+        std::string action;
+        {
+            std::unique_lock<std::mutex> hold(lock_);
+            wake_.wait(hold, [&] { return stop_ || !queue_.empty(); });
+            if (stop_) return;
+            action = std::move(queue_.front());
+            queue_.pop_front();
+        }
+        if (!Send(action)) ALOG(L"media: the service's pipe could not take %S", action.c_str());
+    }
+}
+
+bool MediaControl::Send(const std::string &action) {
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        HANDLE pipe = CreateFileW(al::live::kControlPipeName, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (pipe == INVALID_HANDLE_VALUE) {
+            // Busy with another action, or another overlay's: in a moment.
+            if (GetLastError() != ERROR_PIPE_BUSY) return false;
+            WaitNamedPipeW(al::live::kControlPipeName, 200);
+            continue;
+        }
+        DWORD wrote = 0;
+        bool ok = WriteFile(pipe, action.data(), (DWORD)action.size(), &wrote, nullptr) && wrote == action.size();
+        // Until the service has read it, so closing the pipe cannot lose it.
+        ok = ok && FlushFileBuffers(pipe);
+        CloseHandle(pipe);
+        return ok;
+    }
+    return false;
+}

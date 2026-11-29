@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "animelogon/data.h"
+#include "mediacontrol.h"
 #include "systemcontrol.h"
 
 class DataFeed {
@@ -19,6 +20,8 @@ public:
     bool Poll(animelogon::data::Snapshot *out);
     // Where the volume and brightness come from; null (the default) leaves them unknown.
     void SetSystem(SystemControl *system) { system_ = system; }
+    // What was asked of what plays, shown until it answers (MediaControl::Shown); null: nothing.
+    void SetMediaControl(MediaControl *control) { control_ = control; }
 
 private:
     animelogon::data::Media ReadMedia();
@@ -26,9 +29,11 @@ private:
     DWORD session_;
     bool media_;
     SystemControl *system_ = nullptr;
+    MediaControl *control_ = nullptr;
     ULONGLONG batteryAt_ = 0, liveAt_ = 0;
     FILETIME liveWritten_{};
     bool liveSeen_ = false;
     bool first_ = true;
-    animelogon::data::Snapshot now_;
+    animelogon::data::Snapshot now_;    // as read
+    animelogon::data::Snapshot shown_;  // as last returned
 };

@@ -92,11 +92,63 @@ bool ParseSystemAction(const std::wstring &action, SystemAction *out) {
     return true;
 }
 
-bool IsBindable(const std::wstring &path) { return path == L"system.volume" || path == L"system.brightness"; }
+bool ParseMediaAction(const std::wstring &action, MediaAction *out) {
+    static const struct {
+        const wchar_t *name;
+        MediaAction::What what;
+    } kPlain[] = {{L"media.toggle", MediaAction::What::Toggle}, {L"media.play", MediaAction::What::Play},
+                  {L"media.pause", MediaAction::What::Pause},   {L"media.next", MediaAction::What::Next},
+                  {L"media.previous", MediaAction::What::Previous}};
+    MediaAction a;
+    bool ok = false;
+    for (const auto &p : kPlain)
+        if (action == p.name) a.what = p.what, ok = true;
+    // A whole number from 1 to `most` after a sign, without leading zeros; 0 when it is not one.
+    auto signedNumber = [](const std::wstring &text, int most) {
+        if (text.size() < 2 || (text[0] != L'+' && text[0] != L'-') || text[1] == L'0' || text.size() > 5) return 0;
+        int n = 0;
+        for (size_t i = 1; i < text.size(); ++i) {
+            if (text[i] < L'0' || text[i] > L'9') return 0;
+            n = n * 10 + (text[i] - L'0');
+        }
+        return n <= most ? (text[0] == L'+' ? n : -n) : 0;
+    };
+    if (!ok && action.compare(0, 11, L"media.seek:") == 0) {
+        a.what = MediaAction::What::Seek;
+        a.amount = signedNumber(action.substr(11), 3600);
+        ok = a.amount != 0;
+    } else if (!ok && action.compare(0, 19, L"media.progress.set:") == 0) {
+        a.what = MediaAction::What::Progress;
+        a.amount = Percent(action.substr(19));
+        ok = a.amount >= 0;
+    } else if (!ok && action.compare(0, 20, L"media.progress.step:") == 0) {
+        a.what = MediaAction::What::Progress;
+        a.relative = true;
+        a.amount = signedNumber(action.substr(20), 100);
+        ok = a.amount != 0;
+    }
+    if (ok && out) *out = a;
+    return ok;
+}
+
+double SeekTo(const MediaAction &a, double position, double duration) {
+    position = std::max(0.0, position);
+    double to = -1.0;
+    if (a.what == MediaAction::What::Seek) to = position + a.amount;
+    else if (a.what == MediaAction::What::Progress && duration > 0.0)
+        to = a.relative ? position + duration * a.amount / 100.0 : duration * a.amount / 100.0;
+    if (to < 0.0 && a.what != MediaAction::What::Seek) return -1.0;
+    to = std::max(0.0, to);
+    return duration > 0.0 ? std::min(to, duration) : to;
+}
+
+bool IsBindable(const std::wstring &path) {
+    return path == L"system.volume" || path == L"system.brightness" || path == L"media.progress";
+}
 
 bool IsAction(const std::wstring &action, int pages) {
     if (action == L"wake" || action == L"component.page.next" || action == L"component.page.previous") return true;
-    if (ParseSystemAction(action, nullptr)) return true;
+    if (ParseSystemAction(action, nullptr) || ParseMediaAction(action, nullptr)) return true;
     const std::wstring set = L"component.page.set:";
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
 }
@@ -1236,7 +1288,7 @@ private:
         std::wstring path;
         for (wchar_t c : out_->expressions[index].source())
             if (!IsSpace(c)) path += c;
-        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume or system.brightness, not " + path);
+        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume, system.brightness or media.progress, not " + path);
         return true;
     }
 
