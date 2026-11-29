@@ -905,11 +905,6 @@ void Host::SendEnvironment() {
     for (const fonts::Family &f : fonts::MachineFamilies())
         w.BeginObject().Member(L"name", f.name).Member(L"stored", f.stored).EndObject();
     w.EndArray();
-    // The font files the library keeps, which a font setting names by their id (files.h).
-    w.Key(L"fontFiles").BeginArray();
-    for (const files::File &f : library_.stores().Fonts())
-        w.BeginObject().Member(L"id", f.id).Member(L"family", f.family).Member(L"name", f.name).EndObject();
-    w.EndArray();
     w.Key(L"devices").BeginArray();
     for (const devices::Output &d : devices::ListOutputs())
         w.BeginObject().Member(L"id", d.id).Member(L"name", d.name).EndObject();
@@ -2033,8 +2028,7 @@ void Host::ImportFont(const std::wstring &instance, const std::wstring &key) {
     secure::RemoveTree(dir);
     if (code == commit::kOk) {
         Toast(i18n::Tr("msg.font_set", {{L"name", family}}));
-        // The list of fonts first, so that the page has the new one by the time the value names it.
-        SendEnvironment();
+        // The state that follows lists the new font beside the value that names it.
         Edited(library_.SetValue(instance, key, id, 0), false, 0);
         return;
     }

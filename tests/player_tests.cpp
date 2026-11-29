@@ -135,15 +135,21 @@ ComPtr<IMFSample> SampleOf(const uint8_t *bytes, size_t size, LONGLONG time, LON
 
 // `frames` frames of the quadrants at `w` x `h`, as H.264 in an MP4, by Media Foundation's sink
 // writer -- the encoder the settings app's transcoder uses.
-bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh) {
+bool MakeClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, UINT32 profile = kHigh,
+              bool fullRange = false) {
     ComPtr<IMFAttributes> attrs;
     MFCreateAttributes(&attrs, 1);
     attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
     ComPtr<IMFSinkWriter> writer;
     DWORD video = 0;
+    const ComPtr<IMFMediaType> coded = VideoType(MFVideoFormat_H264, w, h, profile), raw = VideoType(MFVideoFormat_NV12, w, h);
+    if (fullRange) {
+        coded->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+        raw->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_0_255);
+    }
     if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
-        FAILED(writer->AddStream(VideoType(MFVideoFormat_H264, w, h, profile).Get(), &video)) ||
-        FAILED(writer->SetInputMediaType(video, VideoType(MFVideoFormat_NV12, w, h).Get(), nullptr)) ||
+        FAILED(writer->AddStream(coded.Get(), &video)) ||
+        FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
         FAILED(writer->BeginWriting()))
         return false;
     std::vector<uint8_t> picture((size_t)w * h * 3 / 2);
@@ -961,6 +967,172 @@ TEST(TranscodedVideoPlaysInThePlayer) {
     animelogon::secure::RemoveTree(scratch);
 }
 
+// A clip already in H.264 the logon screen plays is copied rather than encoded again: from Media
+// Foundation's encoder at the High profile, with pictures reordered, and at Baseline. What is written
+// plays in the overlay's player, in software and on the hardware path, with every quadrant in place
+// and as long a loop as the source.
+TEST(CopiedVideoPlaysInThePlayer) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp, gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    const bool hardwareDecoding = MakeDevice(true, &gpu) && SUCCEEDED(MFCreateDXGIDeviceManager(&token, &manager)) &&
+                                  SUCCEEDED(manager->ResetDevice(gpu.Get(), token));
+    const std::wstring scratch = ScratchDir();
+    for (const UINT32 profile : {kHigh, kBaseline}) {
+        const bool high = profile == kHigh;
+        const std::wstring clip = scratch + (high ? L"\\high.mp4" : L"\\baseline.mp4");
+        if (!MakeClip(clip, 1280, 720, 20, profile)) {
+            animelogon::secure::RemoveTree(scratch);
+            return Skipped("Media Foundation cannot encode H.264 here");
+        }
+        const std::wstring out = scratch + (high ? L"\\high" : L"\\baseline");
+        transcode::Source source;
+        source.path = clip;
+        std::atomic<bool> cancel{false};
+        const transcode::Result r = transcode::Run(source, out, L"Quadrants", cancel, nullptr);
+        CHECK(r.ok && r.copied && !r.hardware);
+        if (!r.ok) {
+            std::printf("  %s: %ls\n", high ? "High" : "Baseline", r.error.c_str());
+            continue;
+        }
+        CHECK(r.info.width == 1280 && r.info.height == 720 && r.info.frameRateNum == 30 && r.info.frameRateDen == 1);
+        CHECK(r.info.durationMs >= 666 && r.info.durationMs <= 667);
+        const std::wstring play = scratch + (high ? L"\\play-high" : L"\\play-baseline");
+        CreateDirectoryW(play.c_str(), nullptr);
+        CHECK(CopyFileW((out + L"\\video.mp4").c_str(), (play + L"\\quadrants 1280x720.mp4").c_str(), TRUE));
+        std::printf("  copied from %s:\n", high ? "High" : "Baseline");
+        if (!PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
+        if (hardwareDecoding && !PlaysAndLoops(play, gpu.Get(), manager.Get(), 1280, 720))
+            return Stalled(media, gpu.Get(), true);
+    }
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// `frames` frames of the quadrants as 10-bit AV1, by a graphics card's AV1 encoder if this machine
+// has one that takes 10-bit frames; false otherwise.
+bool MakeTenBitClip(const std::wstring &path, UINT32 w, UINT32 h, UINT32 frames, IMFDXGIDeviceManager *manager) {
+    ComPtr<IMFAttributes> attrs;
+    MFCreateAttributes(&attrs, 3);
+    attrs->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    attrs->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
+    if (manager) attrs->SetUnknown(MF_SINK_WRITER_D3D_MANAGER, manager);
+    ComPtr<IMFMediaType> coded = VideoType(MFVideoFormat_AV1, w, h), raw = VideoType(MFVideoFormat_P010, w, h);
+    coded->SetUINT32(MF_MT_AVG_BITRATE, w * h * 4);
+    raw->SetUINT32(MF_MT_DEFAULT_STRIDE, w * 2);
+    ComPtr<IMFSinkWriter> writer;
+    DWORD video = 0;
+    if (FAILED(MFCreateSinkWriterFromURL(path.c_str(), nullptr, attrs.Get(), &writer)) ||
+        FAILED(writer->AddStream(coded.Get(), &video)) || FAILED(writer->SetInputMediaType(video, raw.Get(), nullptr)) ||
+        FAILED(writer->BeginWriting()))
+        return false;
+    // P010: each sample's 10 bits at the top of 16, luma then interleaved chroma.
+    std::vector<uint16_t> picture((size_t)w * h * 3 / 2);
+    for (UINT32 y = 0; y < h; ++y)
+        for (UINT32 x = 0; x < w; ++x) picture[(size_t)y * w + x] = (uint16_t)(ColourAt(w, h, x, y).y << 8);
+    uint16_t *uv = picture.data() + (size_t)w * h;
+    for (UINT32 y = 0; y < h / 2; ++y)
+        for (UINT32 x = 0; x < w / 2; ++x) {
+            const Yuv &c = ColourAt(w, h, x * 2, y * 2);
+            uv[(size_t)y * w + x * 2] = (uint16_t)(c.u << 8);
+            uv[(size_t)y * w + x * 2 + 1] = (uint16_t)(c.v << 8);
+        }
+    for (UINT32 f = 0; f < frames; ++f) {
+        const LONGLONG at = f * kTicks / kFps, next = (f + 1) * kTicks / kFps;
+        ComPtr<IMFSample> frame = SampleOf((const uint8_t *)picture.data(), picture.size() * 2, at, next - at);
+        if (!frame || FAILED(writer->WriteSample(video, frame.Get()))) return false;
+    }
+    return SUCCEEDED(writer->Finalize());
+}
+
+// A 10-bit video converted on the graphics card: its frames come from the decoder as P010 and go to
+// the H.264 encoder as NV12 through the card's video processor, not back to the processor's path.
+// What is written plays in the overlay's player with every quadrant in place.
+TEST(TenBitVideoIsConvertedOnTheGraphicsCard) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    if (transcode::HardwareEncoders().empty()) return Skipped("no graphics card's H.264 encoder");
+    ComPtr<ID3D11Device> gpu;
+    ComPtr<IMFDXGIDeviceManager> manager;
+    UINT token = 0;
+    if (!MakeDevice(true, &gpu) || FAILED(MFCreateDXGIDeviceManager(&token, &manager)) ||
+        FAILED(manager->ResetDevice(gpu.Get(), token)))
+        return Skipped("no hardware device with video support");
+    const std::wstring scratch = ScratchDir();
+    const std::wstring clip = scratch + L"\\ten-bit.mp4";
+    if (!MakeTenBitClip(clip, 1280, 720, 20, manager.Get())) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("no graphics card's AV1 encoder for 10-bit frames to make the clip with");
+    }
+    transcode::Source source;
+    source.path = clip;
+    transcode::Options options;
+    options.path = transcode::Path::Hardware;  // failing rather than falling back to the processor
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = transcode::Run(source, scratch + L"\\out", L"Ten bits", cancel, nullptr, options);
+    CHECK(r.ok && r.hardware);
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    CHECK(r.info.width == 1280 && r.info.height == 720);
+    const std::wstring play = scratch + L"\\play";
+    CreateDirectoryW(play.c_str(), nullptr);
+    CHECK(CopyFileW((scratch + L"\\out\\video.mp4").c_str(), (play + L"\\quadrants 1280x720.mp4").c_str(), TRUE));
+    if (r.ok && !PlaysAndLoops(play, warp.Get(), nullptr, 1280, 720)) return Stalled(media, warp.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
+// A video whose samples span 0-255 says so to the player, which draws it so, before and after its
+// picture is copied for the logon screen; one in the usual 16-235 does not.
+TEST(PlayerKnowsAFullRangeVideo) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> warp;
+    if (!media.mf || !MakeDevice(false, &warp)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir();
+    auto rangeOf = [&](const std::wstring &clip) {
+        VideoPlayer player;
+        int range = -1;
+        if (!player.Open(clip, warp.Get(), nullptr)) return range;
+        Play(player, 1, 10.0, [&](int, const VideoPlayer::Frame &f) { range = f.fullRange ? 1 : 0; });
+        return range;
+    };
+    const std::wstring full = scratch + L"\\full.mp4", limited = scratch + L"\\limited.mp4";
+    if (!MakeClip(full, 640, 360, 10, kHigh, true) || !MakeClip(limited, 640, 360, 10)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    const int fullRange = rangeOf(full);
+    if (fullRange == 0) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation's encoder does not mark the clip as full range");
+    }
+    CHECK(fullRange == 1);
+    CHECK(rangeOf(limited) == 0);
+    transcode::Source source;
+    source.path = full;
+    std::atomic<bool> cancel{false};
+    const transcode::Result r = transcode::Run(source, scratch + L"\\copied", L"Full", cancel, nullptr);
+    CHECK(r.ok && r.copied);
+    CHECK(rangeOf(scratch + L"\\copied\\video.mp4") == 1);
+    // Encoded again, on the processor and on the graphics card where there is one.
+    for (const transcode::Path path : {transcode::Path::Cpu, transcode::Path::Hardware}) {
+        if (path == transcode::Path::Hardware && transcode::HardwareEncoders().empty()) break;
+        const bool card = path == transcode::Path::Hardware;
+        transcode::Options options;
+        options.path = path;
+        const std::wstring out = scratch + (card ? L"\\card" : L"\\processor");
+        const transcode::Result e = transcode::Run(source, out, L"Full", cancel, nullptr, options);
+        CHECK(e.ok && !e.copied && e.hardware == card);
+        const int range = rangeOf(out + L"\\video.mp4");
+        if (range != 1) std::printf("  encoded on the %s: range %d\n", card ? "graphics card" : "processor", range);
+        CHECK(range == 1);
+    }
+    animelogon::secure::RemoveTree(scratch);
+}
+
 // The settings app converts in a child process at below-normal priority: started from this program
 // here, with the video named by its path and then read where it lies through an inherited handle,
 // as a theme package's is. Its result comes back as the conversion's own would, and a cancel stops it.
@@ -1025,9 +1197,10 @@ TEST(ConversionRunsApartAtBelowNormalPriority) {
     const std::wstring out = scratch + L"\\cancelled";
     transcode::Source source;
     source.path = clip;
-    std::atomic<bool> cancel{false};
-    const transcode::Result r =
-        transcode::RunApart(source, out, L"Quadrants", cancel, [&](double f) { if (f > 0.2) cancel = true; }, self);
+    // Cancelled before it starts: the copy of a clip this short would be done before a cancel on the way
+    // reached it.
+    std::atomic<bool> cancel{true};
+    const transcode::Result r = transcode::RunApart(source, out, L"Quadrants", cancel, nullptr, self);
     CHECK(!r.ok && !r.error.empty());
     CHECK(GetFileAttributesW((out + L"\\wallpaper.ini").c_str()) == INVALID_FILE_ATTRIBUTES);
     animelogon::secure::RemoveTree(scratch);

@@ -81,6 +81,11 @@ public:
         (void)id, (void)file, (void)why;
         return false;
     }
+    // A font file of the library (files.h LoadFont).
+    virtual bool LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const {
+        (void)id, (void)file, (void)why;
+        return false;
+    }
 };
 const ThemeStore &DiskStore();
 

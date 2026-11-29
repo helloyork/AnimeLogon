@@ -9,7 +9,10 @@
 // format has one wallpaper.mp4 and no separate place for the sound. Each imported component goes
 // in as components/<its id>.xml; the built-in clock as no file. Music of the theme's own or the
 // user's (music.h) goes in as music.m4a, AAC encoded from the library's WAV (remux.h SoundOnly); the
-// wallpaper's sound track, or none, as no file. No preview.png.
+// wallpaper's sound track, or none, as no file. Font files go in only when asked for (`fonts`, as a
+// theme published to the Steam Workshop carries them): fonts/<sha256>.<format> for each font file of
+// the library a component's value names; otherwise the values still name them, and a PC whose
+// library lacks one draws that text in the default font. No preview.png.
 // The same theme with the same overrides always gives the same bytes.
 #pragma once
 
@@ -26,7 +29,8 @@ namespace exporter {
 // A file an item is read from may be one written into `workDir`, an existing directory that the
 // caller removes once the archive is written.
 bool Build(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
-           const std::wstring &workDir, std::vector<animelogon::package::Item> *items, std::wstring *error);
+           const std::wstring &workDir, std::vector<animelogon::package::Item> *items, std::wstring *error,
+           bool fonts = false);
 
 // A new, empty directory for Build, %TEMP%\AnimeLogon-export-<12 hex digits>; empty if it cannot
 // be made.

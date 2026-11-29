@@ -1,8 +1,8 @@
 # Themes and theme packages
 
 A theme is one wallpaper and up to 64 components placed over it, and the background music the lock
-screen plays with it. A theme package (`.altheme`) carries a theme with its wallpaper, component and
-music files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
+screen plays with it. A theme package (`.altheme`) carries a theme with its wallpaper, component,
+music and font files, for sharing. AnimeLogon exports and imports them; you can also build one by hand.
 
 ## theme.xml (format 1 or 2)
 
@@ -63,6 +63,10 @@ music files, for sharing. AnimeLogon exports and imports them; you can also buil
   or an adjustment such as `p1.l1.t1.weight` with a value of that attribute
   ([component-format.md](component-format.md#element-keys-and-adjustments)). Values the component
   does not take are ignored when the theme is shown.
+  - A font's value is a font family installed for all users, or a font file: the SHA-256 of the
+    file's bytes in lowercase hex, which is how AnimeLogon names a font file imported into it. The
+    package may carry that file (`fonts/`, below); without it, a PC whose AnimeLogon does not have
+    the file draws the text in the default font.
 
 ## The .altheme file
 
@@ -76,6 +80,7 @@ these entries, with these lowercase names, and nothing else:
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
 | `components/<name>.alcomponent` | likewise, a format 2 component as its own `.alcomponent` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
+| `fonts/<sha256>.ttf`, `.otf` or `.ttc` | font files a `<set>` value names, up to 16, each at most 32 MB: named by the SHA-256 of the file's bytes in lowercase hex, and of the format its extension says (TrueType, OpenType with PostScript outlines, or a collection). AnimeLogon keeps each in its own library when the package is imported. |
 | `preview.png` | optional, at most 16 MB |
 
 AnimeLogon refuses a package with compressed entries, folders as entries, other files, encryption,
@@ -90,6 +95,8 @@ evening\
   theme.xml
   wallpaper.mp4            optional
   music.m4a                optional
+  fonts\
+    3f1c…e9.ttf            optional: a font file named by the SHA-256 of its bytes
   components\
     weekday.xml
     greeting.alcomponent   a format 2 component: component_check --pack-component greeting greeting.alcomponent
@@ -120,4 +127,9 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
 - To share a theme as it is now, open its menu in the theme library and select **Export theme
   package…**. The
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the
-  components it uses go with it.
+  components it uses go with it. Font files do not: the values still name them, so share a font
+  file alongside the package for others to import, or put it in `fonts/` yourself and pack the
+  package with `component_check --pack`. A theme published to the Steam Workshop from AnimeLogon
+  (planned) carries its font files.
+- `certutil -hashfile <font file> SHA256` prints a font file's SHA-256 (in Command Prompt; make it
+  lowercase and remove the spaces).

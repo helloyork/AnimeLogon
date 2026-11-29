@@ -5,6 +5,7 @@
 #include <windows.h>
 
 #include <map>
+#include <set>
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
@@ -66,7 +67,7 @@ bool VideoOf(const WallpaperInfo &w, const std::wstring &workDir, std::wstring *
 }  // namespace
 
 bool Build(const std::wstring &themeId, const Settings &settings, const ThemeStore &store, const std::wstring &workDir,
-           std::vector<package::Item> *items, std::wstring *error) {
+           std::vector<package::Item> *items, std::wstring *error, bool fonts) {
     items->clear();
     theme::Theme own;
     std::wstring why;
@@ -171,6 +172,26 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         }
     }
 
+    // The font files the components' values name, when asked for, each once; one the library does
+    // not have stays out, and its value still names it.
+    std::vector<package::Item> fontItems;
+    if (fonts) {
+        std::set<std::wstring> seen;
+        for (const theme::Instance &i : t.components)
+            for (const auto &[key, value] : i.sets) {
+                files::File f;
+                if (!files::IsFileId(value) || !seen.insert(value).second) continue;
+                if (!store.LoadFont(value, &f, &why)) {
+                    ALOG(L"export: theme %s: font %s: %s -- left out", themeId.c_str(), value.c_str(), why.c_str());
+                    continue;
+                }
+                if (fontItems.size() == package::kMaxFonts)
+                    return Fail(error, animelogon::i18n::Tr("export.error.fonts", {{L"n", std::to_wstring(package::kMaxFonts)}}),
+                                L"theme " + themeId + L" uses more font files than a package holds");
+                fontItems.push_back({"fonts/" + ToUtf8(f.id) + "." + ToUtf8(f.format), f.path, {}});
+            }
+    }
+
     if (!theme::ToPackage(&t, wallpaperFile, componentFiles, &why, musicFile))
         return Fail(error, animelogon::i18n::Tr("export.error.failed"), L"theme " + themeId + L": " + why);
     // With the overrides baked in the theme may have grown past what a theme.xml may hold.
@@ -183,6 +204,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     if (!wallpaper.name.empty()) items->push_back(std::move(wallpaper));
     for (package::Item &c : components) items->push_back(std::move(c));
     if (!music.name.empty()) items->push_back(std::move(music));
+    for (package::Item &f : fontItems) items->push_back(std::move(f));
     return true;
 }
 

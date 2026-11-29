@@ -75,7 +75,7 @@ int wmain(int argc, wchar_t **argv) {
         return 1;
     }
     std::wprintf(L"ok in %.1f s on the %s: %dx%d, %u/%u fps, %lld ms, audio %s; wrote video.mp4%s and wallpaper.ini\n", secs,
-                 r.hardware ? L"graphics card" : L"processor", r.info.width, r.info.height, r.info.frameRateNum,
+                 r.copied ? L"copy (not encoded again)" : r.hardware ? L"graphics card" : L"processor", r.info.width, r.info.height, r.info.frameRateNum,
                  r.info.frameRateDen, r.info.durationMs, r.info.hasAudio ? L"yes" : L"no", r.info.hasAudio ? L", audio.wav" : L"");
     return 0;
 }
