@@ -87,7 +87,9 @@ Result Plugin(const std::wstring &source, const std::wstring &dir);
 // format 2 component -- a component.alc, standing for the folder it is in, or an .alcomponent --
 // is staged as dir\component.alc once it reads, with its assets as they are under dir\assets\,
 // each image decoded into the canonical bitmap the logon screen reads (alc::ImageFile) under
-// dir\images\, and its modules under dir\lib\.
+// dir\images\, each sound into the samples it plays (alc::SoundFile) under dir\sounds\ -- refused
+// when Windows cannot decode it or it lasts longer than alc::kMaxSoundSeconds -- and its modules
+// under dir\lib\. Needs COM on the calling thread.
 Result Component(const std::wstring &source, const std::wstring &dir);
 
 // A sound file (WAV, MP3, M4A, AAC, FLAC, WMA -- whatever Windows decodes), staged for

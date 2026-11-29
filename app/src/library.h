@@ -82,6 +82,13 @@ public:
     // The theme as installed, and as shown: with settings.ini's overrides applied.
     animelogon::theme::Theme Own(const std::wstring &id) const;
     animelogon::theme::Theme Edited(const std::wstring &id) const;
+    // The plugin a theme is bound to: the id of the plugin its theme.xml names as its wallpaper, or
+    // empty. Each plugin has exactly one theme, made when it is installed: that theme keeps the
+    // plugin as its wallpaper, is not copied or exported, no other theme takes the plugin, and
+    // deleting the theme uninstalls the plugin (OnlyUsedBy).
+    std::wstring PluginOf(const std::wstring &id) const;
+    // Whether `ref` names an installed plugin.
+    bool IsPlugin(const std::wstring &ref) const;
     // How many overrides settings.ini holds for the theme.
     int Modifications(const std::wstring &id) const;
     // Changes whenever anything a picture of the theme depends on changes.

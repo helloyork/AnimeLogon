@@ -704,6 +704,21 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     for (const auto &[name, bytes] : files) {
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));
+        if (alc::IsSoundPath(name)) {
+            // The samples the logon screen plays, decoded here, as the person, never there.
+            std::vector<uint8_t> pcm;
+            const transcode::SoundResult decoded = transcode::DecodeSound(dir + L"\\" + Native(name), alc::kMaxSoundSeconds, &pcm);
+            if (decoded != transcode::SoundResult::Ok)
+                return Error(animelogon::i18n::Tr(
+                    "component.error.invalid",
+                    {{L"why", name + (decoded == transcode::SoundResult::TooLong ? L" plays longer than 10 seconds"
+                                                                                 : L" holds no sound that Windows decodes")}}));
+            const std::vector<uint8_t> wav = CanonicalWav(pcm.data(), pcm.size());
+            const std::wstring sound = L"sounds/" + name.substr(7) + L".wav";
+            if (wav.empty() || !MakeParents(dir, sound) || !WriteNew(dir + L"\\" + Native(sound), wav.data(), wav.size()))
+                return Error(animelogon::i18n::Tr("error.temp_file"));
+            continue;
+        }
         if (!IsAsset(name)) continue;
         // The pixels the logon screen reads, decoded here, as the person, never there: an
         // animated GIF's further frames beside its first, with how long each shows.

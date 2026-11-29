@@ -3,6 +3,8 @@
 #include <d2d1_1helper.h>
 #include <d3d10.h>
 
+#include <algorithm>
+
 #include "animelogon/log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -91,6 +93,23 @@ std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y,
 
 void ComponentLayer::SetPointer(const press::Router &router) {
     for (size_t i = 0; i < views_.size(); ++i) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i));
+}
+
+std::vector<ComponentLayer::Sound> ComponentLayer::TakeSounds(const std::vector<size_t> &which) {
+    std::vector<Sound> out;
+    for (size_t i = 0; i < views_.size(); ++i) {
+        const std::vector<animelogon::skin::Sound> came = views_[i]->TakeSounds();
+        if (std::find(which.begin(), which.end(), i) == which.end()) continue;
+        for (const animelogon::skin::Sound &s : came) {
+            const std::wstring path = views_[i]->SoundPath(s.asset);
+            if (!path.empty()) out.push_back({path, s.volume});
+        }
+    }
+    return out;
+}
+
+std::wstring ComponentLayer::SoundPath(size_t instance, const std::wstring &asset) const {
+    return instance < views_.size() && !asset.empty() ? views_[instance]->SoundPath(asset) : std::wstring();
 }
 
 bool ComponentLayer::Turn(size_t instance, const std::wstring &action) {

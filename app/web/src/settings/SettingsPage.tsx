@@ -321,6 +321,12 @@ export function SettingsPage() {
               {set.audio.greeting && (
                 <Row sub title={t('settings.sound.greeting_volume')}>{id => <Volume labelledBy={id} value={set.audio.greetingVolume} onDone={v => global('audio.greetingVolume', v)} />}</Row>
               )}
+              <Row sub title={t('settings.sound.components')} description={t('settings.sound.components.detail')} anchor="component-sound">
+                {() => <Switch label={t('settings.sound.components')} checked={set.audio.components} onChange={v => global('audio.components', v)} />}
+              </Row>
+              {set.audio.components && (
+                <Row sub title={t('settings.sound.components_volume')}>{id => <Volume labelledBy={id} value={set.audio.componentsVolume} onDone={v => global('audio.componentsVolume', v)} />}</Row>
+              )}
             </>
           )}
         </Group>
@@ -360,6 +366,10 @@ export function SettingsPage() {
         <Group title={t('settings.about')}>
           <Row title="AnimeLogon" description={t('settings.about.version', { version: s.env.version })}>
             {() => <Button size="sm" onClick={() => openLink('releases')}>{t('settings.about.updates')}</Button>}
+          </Row>
+          {/* A .zip to attach to a problem report, saved where the person chooses. */}
+          <Row title={t('settings.diagnostics')} description={t('settings.diagnostics.detail')}>
+            {() => <Button size="sm" disabled={s.diagnosing} onClick={() => send('exportDiagnostics')}>{t('settings.diagnostics.export')}</Button>}
           </Row>
           {/* Where the project is, where to say what is wrong, and the licences. */}
           <nav className="row links" aria-label={t('settings.about.links')}>

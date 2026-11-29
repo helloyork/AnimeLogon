@@ -396,6 +396,10 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
     }
 }
 
+bool PlaceWallpaper(const Picture &still, Scaling fit, UINT width, UINT height, Picture *out, Focus focus) {
+    return width && height && still.width && still.height && Place(still, fit, focus, width, height, out);
+}
+
 std::vector<uint8_t> Bmp(const Picture &picture) {
     const uint32_t pixels = picture.width * picture.height * 4;
     BITMAPFILEHEADER file{};

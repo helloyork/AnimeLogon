@@ -557,6 +557,10 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseBool(value, &s.audio.greeting.enabled);
         } else if (key == L"greeting_audio_volume") {
             ok = ParseVolume(value, &s.audio.greeting.volume);
+        } else if (key == L"component_audio") {
+            ok = ParseBool(value, &s.audio.components.enabled);
+        } else if (key == L"component_audio_volume") {
+            ok = ParseVolume(value, &s.audio.components.volume);
         } else if (key == L"tray") {
             ok = ParseBool(value, &s.tray);
         } else if (key == L"tray_recent") {
@@ -698,6 +702,8 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"video_audio_yield = " + std::wstring(s.audio.musicYields ? L"true" : L"false") + L"\r\n";
     out += L"greeting_audio = " + std::wstring(s.audio.greeting.enabled ? L"true" : L"false") + L"\r\n";
     out += L"greeting_audio_volume = " + std::to_wstring(s.audio.greeting.volume) + L"\r\n";
+    out += L"component_audio = " + std::wstring(s.audio.components.enabled ? L"true" : L"false") + L"\r\n";
+    out += L"component_audio_volume = " + std::to_wstring(s.audio.components.volume) + L"\r\n";
     out += L"tray = " + std::wstring(s.tray ? L"true" : L"false") + L"\r\n";
     out += L"tray_recent = " + std::to_wstring(s.trayRecent) + L"\r\n";
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";

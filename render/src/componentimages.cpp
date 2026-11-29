@@ -267,7 +267,7 @@ private:
         if (asset == last_) return decoded_ ? &*decoded_ : nullptr;
         last_ = asset;
         decoded_.reset();
-        if (!alc::IsAssetPath(asset)) return nullptr;
+        if (!alc::IsImagePath(asset)) return nullptr;
         std::wstring path = dir_ + L"\\" + asset;
         std::replace(path.begin(), path.end(), L'/', L'\\');
         std::vector<uint8_t> bytes;

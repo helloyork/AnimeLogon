@@ -70,7 +70,10 @@ and the number of themes in its menu changed.
   that account; a picture chosen in Windows Settings is replaced. Turning off **Enable AnimeLogon**,
   or uninstalling, restores the picture and Windows Spotlight of every account: at once for accounts
   that are signed in, and at the next sign-in for the others.
-- **Imported videos, pictures and themes are stored on drive C:.** The location cannot be changed.
+- **Imported videos, pictures and themes are stored on the drive AnimeLogon is installed on:** in
+  `%ProgramData%\AnimeLogon` on the drive Windows is on, and in `<drive>:\AnimeLogon\Library` on
+  another drive. To use another drive, uninstall AnimeLogon and install it again on that drive.
+  Themes the uninstall keeps stay on the drive they are on.
 - **The system tray icon runs at sign-in.** The installer adds a startup entry for every account
   and uninstalling removes it. It can also be disabled under **Startup apps** in Task Manager.
 - **.altheme files open with AnimeLogon.** The installer registers the file type for every account

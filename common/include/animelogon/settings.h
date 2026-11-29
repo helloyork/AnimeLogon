@@ -194,6 +194,9 @@ struct AudioSettings {
     // `greeting_audio`, `greeting_audio_volume`: the themes' greetings, played once the person reaches
     // their desktop (greeting.h) by their own session's agent, not by the logon screen.
     AudioSource greeting;
+    // `component_audio`, `component_audio_volume`: the sounds format 2 components play on the logon
+    // screen (alc.h <sound>, a button's sound). Off until switched on.
+    AudioSource components{false, 100};
     // `video_audio_yield`: the background music is silent while another program makes sound on the
     // same device, and comes back once it has been quiet for a while.
     bool musicYields = true;

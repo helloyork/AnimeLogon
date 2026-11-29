@@ -66,6 +66,8 @@ target_link_libraries(animelogon_tests PRIVATE mmdevapi)
 # Asking things of what plays from the lock screen: the actions, where a seek lands, and what is shown
 # before what plays answers (header-only).
 target_sources(animelogon_tests PRIVATE mediaexpect_tests.cpp)
+# Which installed theme a component's theme.next and theme.previous show (header-only).
+target_sources(animelogon_tests PRIVATE themestep_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
@@ -142,6 +144,8 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
 # Finding Wallpaper Engine's video wallpapers, in folders the test lays out as Steam does.
 target_sources(animelogon_tests PRIVATE workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop.cpp)
+# The diagnostics' handling of text, and the zip they are written in.
+target_sources(animelogon_tests PRIVATE diagnostics_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/diagnostics_text.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 
 # The settings app's pictures of themes: the wall of displays when spanning, and the components
@@ -149,6 +153,9 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livespectrum.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)
+# A theme's preview: the cover the Steam Workshop takes, and the clip with the wallpaper's video and
+# sound, drawn by the same renderer and encoded on the processor.
+target_sources(animelogon_tests PRIVATE themepreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/themepreview.cpp)
 
 # Finding an app's files and Workshop downloads in Steam's libraries (workshop.cpp uses it too).
 target_sources(animelogon_tests PRIVATE steam_library_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/steam_library.cpp)

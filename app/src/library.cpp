@@ -252,6 +252,17 @@ std::wstring Library::Current() const {
     return Entry(shown) ? shown : std::wstring(kDefaultTheme);
 }
 
+bool Library::IsPlugin(const std::wstring &ref) const {
+    const WallpaperInfo *w = IsWallpaperId(ref) ? Wallpaper(ref) : nullptr;
+    return w && w->kind == WallpaperKind::Plugin;
+}
+
+std::wstring Library::PluginOf(const std::wstring &id) const {
+    if (id == kDefaultTheme || !Entry(id)) return L"";
+    const std::wstring ref = Own(id).wallpaper;
+    return IsPlugin(ref) ? ref : L"";
+}
+
 theme::Theme Library::Own(const std::wstring &id) const {
     const auto it = owns_.find(id);
     if (it != owns_.end()) return it->second;
@@ -787,6 +798,8 @@ int Library::CopyComponents(const std::vector<std::wstring> &targets) {
 
 bool Library::SetWallpaper(const std::wstring &ref, const Rechosen *rechosen) {
     if (open_.empty() || !IsWallpaperRef(ref) || (IsWallpaperId(ref) && !Wallpaper(ref))) return false;
+    // A plugin's theme keeps its plugin, and no other theme takes one (PluginOf).
+    if (!PluginOf(open_).empty() || IsPlugin(ref)) return false;
     Step(0);
     const theme::Theme own = Own(open_);
     // The values chosen for the old wallpaper that the person has not changed follow the new one: a
@@ -1199,6 +1212,10 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.audio.greeting.enabled);
     } else if (key == L"audio.greetingVolume") {
         ok = percent(&set_.audio.greeting.volume);
+    } else if (key == L"audio.components") {
+        ok = flag(&set_.audio.components.enabled);
+    } else if (key == L"audio.componentsVolume") {
+        ok = percent(&set_.audio.components.volume);
     } else if (key == L"rotation.on") {
         // Off: what the list had got to stays on the logon screen. On again while a theme no list
         // holds is in use: the list in force takes over at once, from the theme it had got to.
@@ -1445,6 +1462,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"video", set_.audio.music.enabled).Member(L"videoVolume", set_.audio.music.volume);
     w.Member(L"videoYield", set_.audio.musicYields);
     w.Member(L"greeting", set_.audio.greeting.enabled).Member(L"greetingVolume", set_.audio.greeting.volume);
+    w.Member(L"components", set_.audio.components.enabled).Member(L"componentsVolume", set_.audio.components.volume);
     w.EndObject();
     w.EndObject();
 
@@ -1463,6 +1481,7 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
         w.Key(L"focus").BeginArray().Number(Thousandths(edited.focus.x)).Number(Thousandths(edited.focus.y)).EndArray();
+        w.Member(L"plugin", !PluginOf(e.id).empty());
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
         w.Member(L"crossfade", Tenths(edited.crossfade));
         w.Member(L"wake", ToString(edited.wake)).Member(L"wakeSeconds", (double)edited.wakeSeconds);
@@ -1481,8 +1500,9 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"meta", WallpaperMeta(ref)).EndObject();
     };
     wallpaper(kDefaultWallpaper);
+    // A plugin is its own theme's wallpaper alone, so it is not offered to choose.
     for (const WallpaperInfo &info : wallpapers_)
-        if (!info.builtIn) wallpaper(info.id);
+        if (!info.builtIn && info.kind != WallpaperKind::Plugin) wallpaper(info.id);
     wallpaper(kNoWallpaper);
     w.EndArray();
 
@@ -1619,6 +1639,7 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Key(L"ownFocus").BeginArray().Number(Thousandths(own.focus.x)).Number(Thousandths(own.focus.y)).EndArray();
     // What the theme itself says, to put back.
     w.Member(L"ownWallpaper", own.wallpaper).Member(L"ownFit", ToString(own.fit));
+    w.Member(L"plugin", !PluginOf(open_).empty());
     w.Member(L"brightness", Percents(edited.brightness)).Member(L"brightnessModified", o.brightness.has_value());
     w.Member(L"ownBrightness", Percents(own.brightness));
     w.Member(L"blur", Tenths(edited.blur)).Member(L"blurModified", o.blur.has_value()).Member(L"ownBlur", Tenths(own.blur));

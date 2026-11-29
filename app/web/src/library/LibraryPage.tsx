@@ -260,6 +260,10 @@ function Screens() {
 export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; onPage?: boolean; extra?: ReactNode }) {
   // One export or import at a time: not offered while the busy bar is up.
   const { busy } = useStore();
+  // The preview (app/src/themepreview.h) is drawn as the lock screen draws the theme, which it cannot do
+  // for a scene or a plugin's engine: offered, but not available, with the reason beside it.
+  const noPreview = theme.wallpaperKind === 'scene' ? tr('theme.export_preview_scene')
+    : theme.wallpaperKind === 'plugin' ? tr('theme.export_preview_plugin') : '';
   return (
     <MenuList hasIcons>
       {!onPage && <MenuItem onClick={() => openTheme(theme.id)}>{tr('theme.customize')}</MenuItem>}
@@ -267,9 +271,12 @@ export function ThemeMenuItems({ theme, onPage, extra }: { theme: ThemeEntry; on
       {!onPage && <MenuItem onClick={() => setFavorite(theme.id, !isFavorite(theme.id))}>{tr(isFavorite(theme.id) ? 'theme.unfavorite' : 'theme.favorite')}</MenuItem>}
       {!onPage && <RotationItems theme={theme} />}
       {!onPage && <MenuDivider />}
-      <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>
+      {/* A plugin's theme is the plugin's only one: not copied, and a package cannot carry a plugin. */}
+      {!theme.plugin && <MenuItem icon={<UacShield />} onClick={() => copyFlow(theme.id)}>{tr('theme.copy')}</MenuItem>}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => renameFlow(theme.id)}>{tr('theme.rename')}</MenuItem>}
-      <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>
+      {!theme.plugin && <MenuItem disabled={!!busy} onClick={() => send('export', { theme: theme.id })}>{tr('theme.export')}</MenuItem>}
+      <MenuItem disabled={!!busy || !!noPreview} secondaryContent={noPreview || undefined}
+        onClick={() => send('exportPreview', { theme: theme.id })}>{tr('theme.export_preview')}</MenuItem>
       {theme.modifications > 0 && <MenuItem onClick={() => resetFlow(theme.id)}>{tr('theme.reset')}</MenuItem>}
       {!theme.builtIn && <MenuDivider />}
       {!theme.builtIn && <MenuItem icon={<UacShield />} onClick={() => deleteFlow(theme.id)}>{tr('theme.delete')}</MenuItem>}

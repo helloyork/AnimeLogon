@@ -370,7 +370,8 @@ function Overview() {
             <span className="t-cap3 ellipsis num">{wp.meta}</span>
           </div>
           {wp.modified && <ResetButton label={tr('inspector.wallpaper.reset')} onClick={() => edit('wallpaper', { ref: t.ownWallpaper })} />}
-          <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>
+          {/* A plugin's theme keeps its plugin (app/src/library.h PluginOf). */}
+          {!t.plugin && <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>}
         </div>
         {wp.kind !== 'none' && (
           <div className="props">

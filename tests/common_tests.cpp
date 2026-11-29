@@ -285,6 +285,10 @@ int main(int argc, char **argv) {
         std::vector<std::wstring> args;
         for (int i = 2; wide && i < n; ++i) args.push_back(wide[i]);
         if (wide) LocalFree(wide);
+        // ConversionThatCrashesIsDoneAgainOnTheProcessor: a child that dies as a driver's integer
+        // division by zero would, unless it was asked to convert on the processor.
+        if (GetEnvironmentVariableW(L"ANIMELOGON_TEST_CHILD_CRASHES", nullptr, 0) && (args.empty() || args.back() != L"cpu"))
+            TerminateProcess(GetCurrentProcess(), 0xC0000094);
         return transcode::RunChild(args);
     }
     // --dump-background <file>: writes the PNG, for looking at it.

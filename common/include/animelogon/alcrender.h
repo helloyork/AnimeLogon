@@ -94,6 +94,9 @@ public:
     virtual bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const {
         return index == 0 && Load(asset, width, height, bgra);
     }
+    // Where the imported folder keeps the sound asset `asset` (alc::SoundFile), to play; empty where
+    // none is kept, as for a component not imported.
+    virtual std::wstring SoundPath(const std::wstring &) const { return {}; }
 };
 // The canonical bitmaps in an imported component's folder (ImageFile), administrators-only files.
 std::shared_ptr<const Images> FolderImages(const std::wstring &componentDir);
