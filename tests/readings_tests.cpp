@@ -2,6 +2,7 @@
 // state and kind, and a Wi-Fi network's name.
 #include "check.h"
 
+#include "machinefeed.h"
 #include "readings.h"
 
 namespace data = animelogon::data;
@@ -73,4 +74,31 @@ TEST(ReadingsWifiNameFromItsBytes) {
     CHECK(readings::SsidText(odd, sizeof(odd)) == L"AB" || readings::SsidText(odd, sizeof(odd)) == L"A B");
     CHECK(readings::SsidText(nullptr, 3).empty());
     CHECK(readings::SsidText(ascii, 0).empty());
+}
+
+TEST(ReadingsFeedReadsThisMachine) {
+    MachineFeed feed;
+    feed.Want(true, true);
+    data::Machine m;
+    data::Network n;
+    const ULONGLONG start = GetTickCount64();
+    while (GetTickCount64() - start < 5000) {
+        feed.Read(&m, &n);
+        if (m.cpu >= 0.0f) break;
+        Sleep(100);
+    }
+    feed.Stop();
+    std::printf("  cpu %.2f memory %.2f (%.1f of %.1f GB) disk %.2f (%.1f GB free of %.1f) gpu %.2f restart %d up %.0f s\n", m.cpu, m.memory,
+                m.memoryUsed / (1ull << 30), m.memoryTotal / (1ull << 30), m.disk, m.diskFree / (1ull << 30), m.diskTotal / (1ull << 30), m.gpu,
+                (int)m.restart, m.bootAt ? (double)(GetTickCount64() / 1000) : -1.0);
+    std::printf("  network state %d kind %d name '%ls' signal %.2f\n", (int)n.state, (int)n.kind, n.name.c_str(), n.signal);
+    CHECK(m.cpu >= 0.0f && m.cpu <= 1.0f);
+    CHECK(m.memory > 0.0f && m.memory <= 1.0f && m.memoryTotal > 0.0 && m.memoryUsed > 0.0 && m.memoryUsed <= m.memoryTotal);
+    CHECK(m.disk >= 0.0f && m.disk <= 1.0f && m.diskTotal > 0.0 && m.diskFree >= 0.0 && m.diskFree <= m.diskTotal);
+    CHECK(m.gpu <= 1.0f);
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    const uint64_t now = (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime;
+    CHECK(m.bootAt > 0 && m.bootAt <= now);
+    CHECK(n.signal <= 1.0f);
 }
