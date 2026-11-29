@@ -34,6 +34,16 @@ struct Hit {
     float fromX = 0.0f, fromY = 0.0f, toX = 0.0f, toY = 0.0f;
 };
 
+// Where a raw mouse packet that carries its own position (MOUSE_MOVE_ABSOLUTE: a tablet, a remote
+// desktop, a virtual machine's pointer) puts the pointer: `x` and `y` are 0..65535 across `screen`,
+// the primary display or, for MOUSE_VIRTUAL_DESKTOP, all of them. The cursor itself may not have
+// moved there yet when the packet is read, so the packet is believed.
+inline POINT AbsolutePoint(LONG x, LONG y, const RECT &screen) {
+    const LONG w = screen.right - screen.left, h = screen.bottom - screen.top;
+    return POINT{screen.left + (LONG)std::lround((double)std::clamp(x, 0L, 65535L) * (w - 1) / 65535.0),
+                 screen.top + (LONG)std::lround((double)std::clamp(y, 0L, 65535L) * (h - 1) / 65535.0)};
+}
+
 // What to do about an input: wake the screen, or carry out an instance's action (alc::IsAction).
 struct Outcome {
     bool wake = false;

@@ -237,6 +237,9 @@ ComponentLayer *g_pressLayer = nullptr;
 // The pen or finger holding a button down, and what it is.
 UINT32 g_pressPointer = 0;
 press::Device g_pressDevice = press::Device::Mouse;
+// The mouse moved by a packet without a position of its own: the cursor is asked again once a frame
+// (SettlePointer), as it may not yet have reached where that packet takes it when the packet is read.
+bool g_pointerUnsettled = false;
 // What sets the volume and brightness for them, while a component reads or sets those, and what
 // asks things of what plays.
 SystemControl *g_pressSystem = nullptr;
@@ -340,7 +343,18 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
     }
     if (!Pressing()) return false;
     POINT at{};
-    if (!GetCursorPos(&at)) return false;
+    if (input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) {
+        const bool all = (input.data.mouse.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
+        RECT screen{};
+        screen.left = all ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0;
+        screen.top = all ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0;
+        screen.right = screen.left + GetSystemMetrics(all ? SM_CXVIRTUALSCREEN : SM_CXSCREEN);
+        screen.bottom = screen.top + GetSystemMetrics(all ? SM_CYVIRTUALSCREEN : SM_CYSCREEN);
+        at = press::AbsolutePoint(input.data.mouse.lLastX, input.data.mouse.lLastY, screen);
+    } else {
+        if (!GetCursorPos(&at)) return false;
+        g_pointerUnsettled = true;
+    }
     RECT display{};
     const std::optional<press::Hit> hit = PressableAt(at, &display);
     Act(g_press.Move(press::Device::Mouse, at, hit), L"");
@@ -356,6 +370,18 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
     if (flags & RI_MOUSE_WHEEL) Act(g_press.Wheel(hit, (SHORT)input.data.mouse.usButtonData), L"");
     if (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN)) g_press.Cancel();
     return false;
+}
+
+// Once a frame after the mouse moved by a relative packet: where the cursor has got to by now, so
+// that what is hovered (and a slider being dragged) ends where the pointer did.
+void SettlePointer() {
+    if (!g_pointerUnsettled) return;
+    g_pointerUnsettled = false;
+    POINT at{};
+    if (!Pressing() || !GetCursorPos(&at)) return;
+    RECT display{};
+    const std::optional<press::Hit> hit = PressableAt(at, &display);
+    Act(g_press.Move(press::Device::Mouse, at, hit), L"");
 }
 
 // A pen or finger on the screen (WM_POINTERDOWN, -UPDATE, -UP): where it is, and which device.
@@ -1601,6 +1627,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         const double shownAt = PreciseSeconds() + (!emergency && presenter.SecondsToNextComposition(&ahead) ? ahead : 0.0);
 
         if (inputsink::Drain(g_overlay.inputWindow, g_overlay.intent, RouteRaw) || g_overlay.intent.requested()) Wake(L"a press seen by raw input");
+        SettlePointer();
         // A button held long enough does its long press.
         if (g_press.Holding()) Act(g_press.Tick(PreciseSeconds()), L"");
         mediaControl.Tick();
