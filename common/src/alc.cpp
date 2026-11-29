@@ -92,6 +92,38 @@ bool ParseSystemAction(const std::wstring &action, SystemAction *out) {
     return true;
 }
 
+bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out) {
+    WallpaperAction a;
+    if (action == L"wallpaper.mute.toggle") {
+        a.what = WallpaperAction::What::Mute;
+    } else if (action == L"wallpaper.toggle") {
+        a.what = WallpaperAction::What::Toggle;
+    } else if (action == L"wallpaper.play") {
+        a.what = WallpaperAction::What::Play;
+    } else if (action == L"wallpaper.pause") {
+        a.what = WallpaperAction::What::Pause;
+    } else if (action.compare(0, 17, L"wallpaper.volume.") == 0) {
+        const std::wstring rest = action.substr(17);
+        a.what = WallpaperAction::What::Volume;
+        if (rest.compare(0, 5, L"step:") == 0 && rest.size() > 6 && (rest[5] == L'+' || rest[5] == L'-')) {
+            const int n = Percent(rest.substr(6));
+            if (n < 1) return false;
+            a.amount = rest[5] == L'+' ? n : -n;
+        } else if (rest.compare(0, 4, L"set:") == 0) {
+            const int n = Percent(rest.substr(4));
+            if (n < 0) return false;
+            a.set = true;
+            a.amount = n;
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    if (out) *out = a;
+    return true;
+}
+
 bool ParseMediaAction(const std::wstring &action, MediaAction *out) {
     static const struct {
         const wchar_t *name;
@@ -143,12 +175,14 @@ double SeekTo(const MediaAction &a, double position, double duration) {
 }
 
 bool IsBindable(const std::wstring &path) {
-    return path == L"system.volume" || path == L"system.brightness" || path == L"media.progress";
+    return path == L"system.volume" || path == L"system.brightness" || path == L"media.progress" || path == L"wallpaper.volume";
 }
 
 bool IsAction(const std::wstring &action, int pages) {
     if (action == L"wake" || action == L"component.page.next" || action == L"component.page.previous") return true;
-    if (ParseSystemAction(action, nullptr) || ParseMediaAction(action, nullptr)) return true;
+    if (action == L"theme.next" || action == L"theme.previous") return true;
+    if (ParseSystemAction(action, nullptr) || ParseMediaAction(action, nullptr) || ParseWallpaperAction(action, nullptr))
+        return true;
     const std::wstring set = L"component.page.set:";
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
 }
@@ -224,7 +258,7 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 
 const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"time",     L"battery",  L"power", L"media",   L"session",
-                                                    L"system",   L"settings", L"store", L"service", L"component"};
+                                                    L"system",   L"wallpaper", L"settings", L"store", L"service", L"component"};
     return roots;
 }
 
@@ -1327,7 +1361,7 @@ private:
         std::wstring path;
         for (wchar_t c : out_->expressions[index].source())
             if (!IsSpace(c)) path += c;
-        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume, system.brightness or media.progress, not " + path);
+        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, not " + path);
         return true;
     }
 

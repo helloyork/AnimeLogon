@@ -1170,8 +1170,10 @@ data::Snapshot Host::LockData(bool *ready) {
     data::Snapshot s;
     s.battery = data::ReadBattery();
     s.media = previewMedia_.Get(library_.settings().media, ready);
-    // The volume and brightness as the samples have them: a picture of a slider, not this machine's.
+    // The volume, the brightness and the wallpaper's music as the samples have them: a picture of a
+    // slider, not this machine's.
     s.system = data::Sample(0).system;
+    s.wallpaper = data::Sample(0).wallpaper;
     return s;
 }
 

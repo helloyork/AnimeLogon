@@ -53,16 +53,26 @@ struct System {
     float brightness = -1.0f;  // the built-in screen's, 0..1; -1 when there is none it can set
 };
 
+// The lock screen's own wallpaper, as components may change it for as long as the screen is up
+// (alc::WallpaperAction).
+struct Wallpaper {
+    float volume = -1.0f;  // the background music's level, 0..1 of what it is given; -1 when none plays
+    bool mute = false;
+    bool paused = false;
+};
+
 struct Snapshot {
     Battery battery;
     Media media;
     System system;
+    Wallpaper wallpaper;
 };
 
 // The battery as Windows reports it now.
 Battery ReadBattery();
 // What previews show in place of the real thing: a battery at 76% with 3:25 left, a song partway
-// through, read at `now` (UTC FILETIME ticks), the volume at 60% and the brightness at 80%.
+// through, read at `now` (UTC FILETIME ticks), the volume at 60%, the brightness at 80% and the
+// wallpaper's music at its full level.
 Snapshot Sample(uint64_t now);
 
 struct Date {

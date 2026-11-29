@@ -858,7 +858,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     // A slider sets a value AnimeLogon can set, named alone; it holds nothing and sits where an
     // inline element does, though not in a button.
     CHECK(Fails(L"<panel><slider/></panel>", L"a <slider> needs bind:value"));
-    CHECK(Fails(L"<panel><slider bind:value={battery.level}/></panel>", L"a <slider> sets system.volume, system.brightness or media.progress"));
+    CHECK(Fails(L"<panel><slider bind:value={battery.level}/></panel>",
+                L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume"));
     CHECK(Fails(L"<panel><slider bind:value={system.volume * 2}/></panel>", L"a <slider> sets system.volume"));
     CHECK(Fails(L"<panel><slider bind:value={system.volume}></slider></panel>", L"<slider> holds nothing"));
     CHECK(Fails(L"<panel><button action=\"wake\"><slider bind:value={system.volume}/></button></panel>", L"<button> cannot hold <slider>"));
@@ -947,6 +948,49 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     }
 }
 
+TEST(alcmotion_wallpaper_actions_and_data) {
+    // The wallpaper's own actions, written as words.
+    alc::WallpaperAction a;
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.volume.step:+10", &a) && a.what == alc::WallpaperAction::What::Volume && !a.set &&
+          a.amount == 10);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.volume.step:-5", &a) && a.amount == -5);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.volume.set:0", &a) && a.set && a.amount == 0);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.volume.set:100", &a) && a.set && a.amount == 100);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.mute.toggle", &a) && a.what == alc::WallpaperAction::What::Mute);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.toggle", &a) && a.what == alc::WallpaperAction::What::Toggle);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.play", &a) && a.what == alc::WallpaperAction::What::Play);
+    CHECK(alc::ParseWallpaperAction(L"wallpaper.pause", &a) && a.what == alc::WallpaperAction::What::Pause);
+    for (const wchar_t *bad : {L"wallpaper.volume.step:5", L"wallpaper.volume.step:+0", L"wallpaper.volume.set:101", L"wallpaper.volume.set:07",
+                               L"wallpaper.volume", L"wallpaper.mute", L"wallpaper.sound.toggle", L"wallpaper.pause.toggle", L"wallpaper",
+                               L"theme.next:2", L"theme.random", L"scene.set:speed=2"})
+        CHECK(!alc::ParseWallpaperAction(bad, nullptr) && !alc::IsAction(bad, 1));
+    CHECK(alc::IsAction(L"theme.next", 1) && alc::IsAction(L"theme.previous", 1) && alc::IsAction(L"wallpaper.toggle", 1));
+    CHECK(alc::IsBindable(L"wallpaper.volume") && !alc::IsBindable(L"wallpaper.mute"));
+    CHECK(Compile(L"<keys take=\"right\" action=\"theme.next\"/><panel><line><button action=\"theme.previous\"><text>a</text></button>"
+                  L"<button action=\"wallpaper.toggle\" longpress=\"wallpaper.mute.toggle\"><text>b</text></button></line></panel>") != nullptr);
+
+    // Evaluated: what the wallpaper is now, and a slider on the music's level.
+    const auto c = Compile(L"<panel><line><text>{wallpaper.volume} {wallpaper.mute} {wallpaper.paused}</text>"
+                           L"<slider bind:value={wallpaper.volume} step=\"0.05\"/></line></panel>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    CHECK(!alc::Instance(c, {}).reads().system && !alc::Instance(c, {}).reads().media);
+    data::Snapshot d;
+    d.wallpaper.volume = 0.7f;
+    d.wallpaper.mute = true;
+    d.wallpaper.paused = true;
+    const skin::Resolved r = alc::Instance(c, {}).Render(At(&d));
+    CHECK(r.panels.size() == 1 && r.buttons.size() == 1);
+    if (r.panels.size() != 1 || r.buttons.size() != 1) return;
+    CHECK(r.panels[0].lines[0].texts[0].value == L"0.7 true true");
+    CHECK(Near(r.panels[0].lines[0].texts[1].fraction, 0.7f, 0.001f) && r.buttons[0].binds == L"wallpaper.volume" &&
+          r.buttons[0].step == 0.05f);
+    // Without music its level and mute are nil; held still or not is always known on the screen.
+    d.wallpaper = data::Wallpaper{};
+    CHECK(alc::Instance(c, {}).Render(At(&d)).panels[0].lines[0].texts[0].value == L"  false");
+    CHECK(alc::Instance(c, {}).Render(At()).panels[0].lines[0].texts[0].value == L"  ");
+}
+
 TEST(alcmotion_keys_that_act_on_the_machine_read_it) {
     // A key's action needs what carries it out, as a button's does.
     const auto media = Compile(L"<keys take=\"space\" action=\"media.toggle\"/><panel/>");
@@ -978,5 +1022,5 @@ TEST(alcmotion_media_controls_read_what_plays) {
     CHECK(r.buttons.size() == 3 && r.panels.size() == 1);
     if (r.buttons.size() != 3 || r.panels.size() != 1) return;
     CHECK(r.buttons[2].binds == L"media.progress" && Near(r.panels[0].lines[0].texts[2].fraction, 0.25f, 0.001f));
-    CHECK(Fails(L"<panel><slider bind:value={media.position}/></panel>", L"system.brightness or media.progress, not media.position"));
+    CHECK(Fails(L"<panel><slider bind:value={media.position}/></panel>", L"media.progress or wallpaper.volume, not media.position"));
 }

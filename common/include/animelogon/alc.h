@@ -168,7 +168,9 @@ struct Component {
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
 // out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); the
-// system actions (SystemAction); and the media actions (MediaAction).
+// system actions (SystemAction); the media actions (MediaAction); the wallpaper actions
+// (WallpaperAction); and theme.next and theme.previous, which show another installed theme for as
+// long as the screen is up.
 bool IsAction(const std::wstring &action, int pages);
 
 // What the lock screen does to the machine for a component: system.volume.step:+N or -N and
@@ -196,8 +198,19 @@ bool ParseMediaAction(const std::wstring &action, MediaAction *out);
 // a progress action on a track of no known length.
 double SeekTo(const MediaAction &action, double position, double duration);
 
-// A value a <slider> may set with bind:value: system.volume, system.brightness or media.progress,
-// each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
+// What the lock screen does to its own wallpaper for a component, for as long as it is up:
+// wallpaper.volume.step:+N or -N and .set:N, the background music's level in percent of what the
+// theme and the settings give it; wallpaper.mute.toggle; and wallpaper.toggle, .play and .pause,
+// which hold a video or a scene still, and a video's sound track with it.
+struct WallpaperAction {
+    enum class What { Volume, Mute, Toggle, Play, Pause } what = What::Toggle;
+    bool set = false;  // Volume: a level to set rather than a step
+    int amount = 0;    // Volume: a step's -100..100, never 0; a level's 0..100
+};
+bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out);
+
+// A value a <slider> may set with bind:value: system.volume, system.brightness, media.progress or
+// wallpaper.volume, each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
 bool IsBindable(const std::wstring &path);
 // The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
 // and previous go round.

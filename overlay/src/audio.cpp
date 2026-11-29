@@ -511,6 +511,8 @@ void AudioSystem::Pause() {
     }
 }
 
+void AudioSystem::SetLevel(float level) { level_ = std::clamp(level, 0.0f, 1.0f); }
+
 void AudioSystem::Resume() {
     paused_ = false;
     if (track_ && track_->paused) {
@@ -535,7 +537,7 @@ bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
     if (!t.Mix(now - (count - before), count - before, pcm.data() + before * 2)) return false;
     // As loud as it reaches the device: its fade, its volume and the output's.
     const float scale =
-        t.gain * t.duck * t.volume * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;
+        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f / 65536.0f;
     mono->resize(count);
     for (size_t i = 0; i < count; ++i) (*mono)[i] = ((float)pcm[i * 2] + (float)pcm[i * 2 + 1]) * scale;
     *rate = (float)kRate;
@@ -605,7 +607,7 @@ void AudioSystem::Tick(double pictureClock) {
     t.gain = t.from + (t.to - t.from) * k;
     const float d = t.duckMs ? std::min(1.0f, (float)(now - t.duckAt) / (float)t.duckMs) : 1.0f;
     t.duck = t.duckFrom + (t.duckTo - t.duckFrom) * d;
-    t.voice->SetVolume(t.gain * t.duck * t.volume * (float)settings_.music.volume / 100.0f);
+    t.voice->SetVolume(t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f);
     if (t.stopping && k >= 1.0f) {
         track_.reset();
         return;

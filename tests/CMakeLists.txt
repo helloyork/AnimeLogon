@@ -66,6 +66,8 @@ target_link_libraries(animelogon_tests PRIVATE mmdevapi)
 # Asking things of what plays from the lock screen: the actions, where a seek lands, and what is shown
 # before what plays answers (header-only).
 target_sources(animelogon_tests PRIVATE mediaexpect_tests.cpp)
+# Which installed theme a component's theme.next and theme.previous show (header-only).
+target_sources(animelogon_tests PRIVATE themestep_tests.cpp)
 # A scene's greeting: the format, which plays and how loud, the agent's rule for reaching the
 # desktop (app/src/arrival.h, header-only) and the importer's decoding of a sound.
 target_sources(animelogon_tests PRIVATE greeting_tests.cpp)

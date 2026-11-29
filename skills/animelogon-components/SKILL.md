@@ -16,7 +16,8 @@ folder with its images) adds expressions computed from data, `{#if}` and `{#each
 and shapes: [reference/format-2.md](reference/format-2.md). Use format 2 when a component needs any
 of those; examples are the `examples/format2-*` folders (`format2-dial` places and turns parts freely,
 `format2-pages` turns pages with a button, `format2-volume` sets the volume and brightness, `format2-media` plays, pauses and seeks,
-`format2-details` shows more when space is pressed; taking a key is rarely right, see Keys in the reference).
+`format2-details` shows more when space is pressed; taking a key is rarely right, see Keys in the reference;
+`format2-wallpaper` switches theme, holds the wallpaper still and sets its music's level for as long as the screen is up).
 
 Read these as you need them:
 
