@@ -59,6 +59,9 @@ constexpr float kBlurMax = 5.0f;
 // wants. The overlap shortens each time round by as much. A loop never spends more than a third of
 // itself crossfading, however long this is (overlay/src/looping.h).
 constexpr float kCrossfadeMax = 5.0f;
+// A theme that says nothing of it crossfades over this long, a video's loop and a music file's alike;
+// one that loops seamlessly says 0.
+constexpr float kCrossfadeDefault = 1.0f;
 
 // Which displays components are drawn on. Auto is the display Windows puts its password box on.
 enum class ComponentDisplays { Auto, Primary, All };

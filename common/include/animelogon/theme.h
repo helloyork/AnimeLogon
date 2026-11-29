@@ -15,8 +15,8 @@
 //   `brightness`, from 0.1 to 1, how bright the wallpaper is drawn (settings.h kBrightness), 1
 //   without it; `blur`, from 0 to 5, how much it is blurred (a percentage of the display's height,
 //   blur.h), 0 without it; `crossfade`, from 0 to 5 seconds, how a video wallpaper goes back to its
-//   start (settings.h kCrossfadeMax), its sound track with it, 0 -- a cut -- without it. Only in
-//   format 2.
+//   start (settings.h kCrossfadeMax), its sound track with it, 0 for a cut; 1 without it
+//   (kCrossfadeDefault). Only in format 2.
 // - <wake style? duration?>, at most once: how the logon screen gives way to the sign-in screen
 //   when woken (settings.h WakeStyle: fade, zoom, slide or cut) and over how many seconds
 //   (0.1 to 2). Without it, a fade over 0.5 s.
@@ -24,7 +24,7 @@
 //   the theme (music.h). `ref` is "video", the wallpaper's own sound track; "none", silence; or a
 //   sound file -- installed, a library file id (files.h); in a package, music.wav, .mp3, .m4a or
 //   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. `crossfade`, from 0 to 5 seconds,
-//   how a sound file goes back to its start, 0 without it; the wallpaper's sound track loops as its
+//   how a sound file goes back to its start, 0 for a cut, 1 without it; the wallpaper's sound track loops as its
 //   picture does instead. Without <music>, the wallpaper's sound track at full volume.
 // - <component id ref visible?>, at most 64, or 8 in format 1. `id` names the instance,
 //   [a-z][a-z0-9-]{0,15}, unique and neither "wallpaper" nor "fit"; one component may be placed
@@ -32,7 +32,7 @@
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
-// - `format` is 1, or 2 for a theme with <music>, a wallpaper crossfade or more than 8
+// - `format` is 1, or 2 for a theme with <music>, a wallpaper crossfade other than 1 or more than 8
 //   components: a theme written with any of them says 2, so that an AnimeLogon from before them
 //   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
 //   40) are shown only in the settings app, never on the logon screen.
@@ -84,10 +84,10 @@ struct Theme {
     float wakeSeconds = kWakeSeconds;
     float brightness = kBrightness;
     float blur = 0.0f;
-    float crossfade = 0.0f;  // seconds the video wallpaper's loop crossfades over, 0 for a cut
+    float crossfade = kCrossfadeDefault;  // seconds the video wallpaper's loop crossfades over, 0 for a cut
     std::wstring music = L"video";  // the music's ref (settings.h kMusicVideo, kMusicNone, a file)
     float musicVolume = 1.0f;
-    float musicCrossfade = 0.0f;  // seconds a music file's loop crossfades over, 0 for a cut
+    float musicCrossfade = kCrossfadeDefault;  // seconds a music file's loop crossfades over, 0 for a cut
     std::vector<Instance> components;
 
     const Instance *Find(const std::wstring &instanceId) const;
