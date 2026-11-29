@@ -74,6 +74,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | 组件（`.xml`，根元素 `<component>`） | 主题中绘制在壁纸之上的内容，如时钟、日期、电量、正在播放、倒计时和音频频谱。见[组件格式](skills/animelogon-components/reference/component-format.md)和[组件属性](skills/animelogon-components/reference/attributes.md)（英文）。 |
 | 主题（`theme.xml`）与主题包（`.altheme`） | 主题由一个壁纸和最多 8 个组件组成。主题包是不压缩的 zip 文件，包含主题及其壁纸和组件文件。见[主题与主题包](skills/animelogon-components/reference/theme-package.md)（英文）。 |
 | 场景壁纸（`.alscene`） | 当前版本不导入。 |
+| 插件（`.alplugin`） | 由插件自己的程序绘制的场景。该程序在登录界面上以 SYSTEM 身份运行，可以控制整台电脑。在「设置 › 插件」中经过警告和管理员批准后安装；AnimeLogon 不验证插件由谁制作。见[插件格式](skills/animelogon-plugins/reference/plugin-format.md)和[插件程序](skills/animelogon-plugins/reference/engine.md)（英文）。契约版本 `1`。 |
 
 以上格式的版本均为 `format="1"`。AnimeLogon 拒绝无法识别的元素和属性，因此使用了较新版本所增加内容的文件，无法在较早的版本中导入。
 
@@ -84,6 +85,10 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 从源码构建时会生成两个开发工具：`component_check` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
+
+### 编写插件
+
+[`skills/animelogon-plugins`](skills/animelogon-plugins) 说明插件契约：`.alplugin` 归档、`plugin.xml`，以及插件程序的命令行、共享内存、画面交接和各阶段。它同时也是一个技能（Agent Skill）。从源码构建时会生成 `plugin_check`，它使用 AnimeLogon 自身的读取器检查插件，为 `plugin.xml` 列出插件文件夹中的文件，并打包 `.alplugin`。
 
 ### 命令行
 
@@ -116,6 +121,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `--show switch`、`--show lock` | 打开或切换到窗口，并定位到「启用 AnimeLogon」开关，或当前主题的锁屏预览。 |
 | `--sandbox <文件夹>` | 打开一个使用 `<文件夹>` 中独立数据（主题、组件、设置）的窗口，用于测试。其中的导入不需要管理员批准，锁屏也不会使用这些数据。 |
 | `<文件>.altheme` | 导入该主题包，与「导入…」相同；已有打开的窗口时，由该窗口导入。双击 .altheme 文件即以此方式运行 AnimeLogon。可与 `--sandbox` 同时使用。 |
+| `<文件>.alplugin` | 在显示警告后安装该插件，与「设置 › 插件 › 安装插件」相同。双击 .alplugin 文件即以此方式运行 AnimeLogon。可与 `--sandbox` 同时使用。 |
 | `--switch-on`、`--switch-off` | 启用或停用 AnimeLogon，与设置中的开关相同。需要管理员权限。退出代码：`0` 完成，`1` 失败，`4` 未以管理员身份运行。 |
 
 参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
@@ -128,7 +134,8 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `%ProgramData%\AnimeLogon\settings.ini` | 全机设置：当前主题、多显示器、时钟、声音，以及对各主题的修改。每行一个 `键 = 值`，只含 id、枚举和带类型的值，不含路径或自由文本。键的说明见 [settings.h](common/include/animelogon/settings.h)。 |
 | `%ProgramData%\AnimeLogon\themes\`、`components\`、`wallpapers\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\…`） | 已导入的主题、组件和壁纸，以及安装程序写入的默认主题壁纸。只有管理员可以写入，内容由 AnimeLogon 规范化后写入。 |
 | `%ProgramData%\AnimeLogon\stills\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景设置的主题各有一张按这些设置渲染的场景静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
-| `%ProgramData%\AnimeLogon\logs\` | 日志。 |
+| `%ProgramData%\AnimeLogon\plugins\`、`%ProgramData%\AnimeLogon\plugin-runs.ini` | 各已安装插件的程序在两次锁屏之间保存的内容，每个对应主题一个文件夹（`plugins\<插件 id>\<主题 id>\`），以及各插件的程序上次在锁屏界面上如何结束。只由锁屏程序写入。 |
+| `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志。 |
 
 ## 从源码构建
 

@@ -101,6 +101,7 @@ programs.
 | Component (`.xml`, root element `<component>`) | What a theme draws over its wallpaper: clocks, dates, battery, now playing, countdowns and audio spectra. See [Component format](skills/animelogon-components/reference/component-format.md) and [Component attributes](skills/animelogon-components/reference/attributes.md). |
 | Theme (`theme.xml`) and theme package (`.altheme`) | A theme is a wallpaper and up to 64 components. A theme package is an uncompressed zip file that carries a theme with its wallpaper, component, music and font files. See [Themes and theme packages](skills/animelogon-components/reference/theme-package.md). |
 | Scene wallpaper (`.alscene`) | Not imported by the current version. |
+| Plug-in (`.alplugin`) | A scene drawn by a program of its own, which runs as SYSTEM on the sign-in screen and can take over the whole PC. Installed from **Settings › Plug-ins** after a warning and an administrator's approval; nothing verifies who made one. See [Plug-in format](skills/animelogon-plugins/reference/plugin-format.md) and [The engine](skills/animelogon-plugins/reference/engine.md). Contract `1`. |
 
 Each format is at version `format="1"`. AnimeLogon refuses elements and attributes it does not
 recognize, so a file that uses something added in a later version cannot be imported by an
@@ -119,6 +120,13 @@ component over a picture.
 
 To try components without changing what is installed, use `animelogon.exe --sandbox <folder>`
 (below). Imports there need no administrator approval.
+
+### Writing plug-ins
+
+[`skills/animelogon-plugins`](skills/animelogon-plugins) describes the plug-in contract: the
+`.alplugin` archive, `plugin.xml`, and the program's command line, shared memory, frames and phases.
+It is an Agent Skill too. A build from source includes `plugin_check`, which checks plug-ins with
+AnimeLogon's own reader, lists a plug-in folder's files for `plugin.xml` and packs `.alplugin` files.
 
 ### Command line
 
@@ -151,6 +159,7 @@ Exit codes: `0` removed, `1` a change could not be undone, `1223` cancelled.
 | `--show switch`, `--show lock` | Opens the window, or brings it forward, at the **Enable AnimeLogon** switch or at the lock screen preview of the theme in use. |
 | `--sandbox <folder>` | Opens a window that works on separate data (themes, components, settings) in `<folder>`, for testing. Imports there need no administrator approval, and the lock screen does not use them. |
 | `<file>.altheme` | Imports the theme package, as **Import…** does, in the window already open if there is one. Double-clicking a .altheme file runs AnimeLogon this way. Can be combined with `--sandbox`. |
+| `<file>.alplugin` | Installs the plug-in, after its warning, as **Settings › Plug-ins › Install a plug-in** does. Double-clicking a .alplugin file runs AnimeLogon this way. Can be combined with `--sandbox`. |
 | `--switch-on`, `--switch-off` | Turns AnimeLogon on or off, as the switch in the settings does. Requires administrator rights. Exit codes: `0` done, `1` failed, `4` not run as administrator. |
 
 With arguments it does not recognize, `animelogon.exe` says so and exits with code `2`. The
@@ -168,7 +177,8 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\themes\`, `components\`, `wallpapers\` (`<drive>:\AnimeLogon\Library\…` when installed on another drive) | Imported themes, components and wallpapers, and the default theme's wallpaper, which the installer writes. Only administrators can write there, and AnimeLogon writes them in normalized form. |
 | `%ProgramData%\AnimeLogon\files\` (`<drive>:\AnimeLogon\Library\files\` when installed on another drive) | Sound and font files chosen in the app for background music, greetings and text, each kept once under the SHA-256 of its bytes (`<sha256>.wav`, or `.ttf`, `.otf` or `.ttc` as the font file was) with `<sha256>.ini` describing it. A font setting names a font file by that SHA-256. Sound files no theme uses any more are removed; font files stay, for every theme to use, until they are deleted under **Settings › Fonts**, and the themes that used one show the default font instead. Only administrators can write there. |
 | `%ProgramData%\AnimeLogon\stills\` (`<drive>:\AnimeLogon\Library\stills\` when installed on another drive) | For each theme that changes its scene's settings, a still of the scene drawn with them, `<theme id>-<hash>.bmp`, which the lock screen and the sign-in background show before the scene starts. The lock screen draws them itself; only administrators can write there. |
-| `%ProgramData%\AnimeLogon\logs\` | Logs. |
+| `%ProgramData%\AnimeLogon\plugins\`, `%ProgramData%\AnimeLogon\plugin-runs.ini` | What each installed plug-in's program keeps between screens, a folder for each of its themes (`plugins\<plug-in id>\<theme id>\`), and how each plug-in's program last ended on the lock screen. Written on the lock screen only. |
+| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes. |
 
 ## Building from source
 

@@ -22,9 +22,10 @@ defaults:
     shell: pwsh
 
 jobs:
-  # The public formats against the reader that enforces them: the component skill's examples are
-  # accepted and its attribute reference is the one the reader generates (tools/CMakeLists.txt).
-  # Only the checker is built, so this answers in a few minutes, before the full builds below.
+  # The public formats against the readers that enforce them: the component, scene and plugin
+  # skills' examples are accepted and the attribute references are the ones the readers generate
+  # (tools/CMakeLists.txt). Only the checkers are built, so this answers in a few minutes, before the
+  # full builds below.
   interfaces:
     name: interfaces
     runs-on: windows-latest
@@ -41,10 +42,10 @@ jobs:
         run: cmake --preset x64
 
       - name: Build the checkers
-        run: cmake --build --preset x64-release --target component_check scene_check
+        run: cmake --build --preset x64-release --target component_check scene_check plugin_check
 
-      - name: Check the component and scene formats' examples and references
-        run: ctest --preset x64-release --tests-regex "^(component|scene)_"
+      - name: Check the component, scene and plugin formats' examples and references
+        run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_"
 
   # ARM64 is cross-built on an x64 runner, so its tests are built but not run. Its programs go to
   # the x64 job, whose install.exe carries them as a release's does.

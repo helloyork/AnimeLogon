@@ -40,6 +40,13 @@ file(GLOB format2_examples CONFIGURE_DEPENDS ${component_skill}/examples/*/compo
 add_test(NAME component_format2_examples COMMAND component_check ${format2_examples})
 add_test(NAME component_reference COMMAND component_check --check-reference ${component_skill}/reference/attributes.md)
 
+# Plugins checked by AnimeLogon's own reader, their file lists written and plugin folders packed
+# (skills/animelogon-plugins). The skill's example manifest is one AnimeLogon accepts.
+add_executable(plugin_check plugin_check.cpp)
+target_link_libraries(plugin_check PRIVATE animelogon_common)
+set(plugin_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-plugins)
+add_test(NAME plugin_examples COMMAND plugin_check ${plugin_skill}/examples/plugin.xml)
+
 # Scenes checked by AnimeLogon's own reader and shader contract, and the scene attribute reference
 # written (skills/animelogon-scenes).
 # Sounds are decoded by the importer's own transcoder.

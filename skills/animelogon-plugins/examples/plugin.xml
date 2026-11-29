@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plugin.xml AnimeLogon accepts, as plugin_check checks it. The sizes and SHA-256 values stand
+     for the plugin's own files; for a real folder, the files option of plugin_check prints them. -->
+<plugin id="7f3a9c21d4e85b60" version="1.0.0" contract="1">
+  <name lang="en" text="Harbour at Dusk"/>
+  <name lang="zh-Hans" text="黄昏港口"/>
+  <author text="Example Studio"/>
+  <scene width="3840" height="2160" still="still.png" thumb="thumb.png"/>
+  <engine arch="x64" exe="engine/x64/harbour.exe"/>
+  <engine arch="arm64" exe="engine/arm64/harbour.exe"/>
+  <timing prepare_after_desktop_ms="15000"/>
+  <settings>
+    <group label="Rooms">
+      <tr lang="zh-Hans" label="房间"/>
+      <toggle id="room-pier" label="Pier" default="on"><tr lang="zh-Hans" label="码头"/></toggle>
+      <toggle id="room-market" label="Market" default="on"><tr lang="zh-Hans" label="集市"/></toggle>
+    </group>
+    <toggle id="voice" label="Voice" detail="Greetings and replies" default="on">
+      <tr lang="zh-Hans" label="语音" detail="问候与回应"/>
+    </toggle>
+    <number id="voice-volume" label="Voice volume" min="0" max="100" step="5" default="80" when="$voice">
+      <tr lang="zh-Hans" label="语音音量"/>
+    </number>
+    <choice id="weather" label="Weather" default="clear">
+      <tr lang="zh-Hans" label="天气"/>
+      <option value="clear" label="Clear"><tr lang="zh-Hans" label="晴"/></option>
+      <option value="rain" label="Rain"><tr lang="zh-Hans" label="雨"/></option>
+    </choice>
+    <file id="music" kind="audio" label="Background music" when="!$voice">
+      <tr lang="zh-Hans" label="背景音乐"/>
+    </file>
+    <file id="caption-font" kind="font" label="Caption font" when="$weather=rain">
+      <tr lang="zh-Hans" label="字幕字体"/>
+    </file>
+  </settings>
+  <migrate>
+    <key from="volume" to="voice-volume"/>
+  </migrate>
+  <files>
+    <file path="assets/harbour.pak" bytes="52428800" sha256="3b5d3c7d207e37dceeedd301e35e2e58408a6ab5fe1b1f5a8f2b7a1c4e6d9f20"/>
+    <file path="engine/arm64/harbour.exe" bytes="1712128" sha256="9a0b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b"/>
+    <file path="engine/x64/harbour.exe" bytes="1843200" sha256="0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0"/>
+    <file path="still.png" bytes="2097152" sha256="5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"/>
+    <file path="thumb.png" bytes="65536" sha256="6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"/>
+  </files>
+</plugin>
