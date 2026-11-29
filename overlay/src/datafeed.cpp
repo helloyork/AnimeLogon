@@ -69,9 +69,15 @@ bool DataFeed::Poll(data::Snapshot *out) {
         }
     }
     if (system_) system_->Read(&next.system);
-    const bool differs = first_ || !Same(next, now_);
-    first_ = false;
     now_ = next;
-    if (differs) *out = now_;
+    if (control_) {
+        FILETIME utc{};
+        GetSystemTimeAsFileTime(&utc);
+        next.media = control_->Shown(next.media, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+    }
+    const bool differs = first_ || !Same(next, shown_);
+    first_ = false;
+    shown_ = next;
+    if (differs) *out = shown_;
     return differs;
 }

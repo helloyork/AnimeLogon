@@ -3,6 +3,8 @@
 // the theme shown (animelogon/signin.h) -- takes its messages down the pipe while settings.ini's
 // `media` allows them, and keeps live.ini (animelogon/live.h) -- written here, readable by SYSTEM and
 // administrators only, and deleted as soon as it no longer belongs to the person at the console.
+// It also takes what the lock screen's components ask of what plays (alc::MediaAction) from the
+// overlay and passes it down to that agent, only while the console session is locked.
 #pragma once
 
 #include <windows.h>
@@ -33,6 +35,10 @@ public:
 
 private:
     void Serve();
+    // The overlay's pipe (live::kControlPipeName): one action a connection.
+    void Control();
+    // Passes `action` down to the agent linked for `session`; false when there is none.
+    bool Pass(const std::string &action, DWORD session);
     // Whether the pipe's client is the agent in the console session, run by that session's
     // user. `session` is set to its session.
     bool Trusted(HANDLE pipe, DWORD *session);
@@ -40,8 +46,14 @@ private:
     void Forget(const wchar_t *why);
     void EndAgent();
 
-    std::thread thread_;
-    HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    std::thread thread_, controlThread_;
+    HANDLE pipe_ = INVALID_HANDLE_VALUE, control_ = INVALID_HANDLE_VALUE;
+    // Whether an agent is connected, checked, and for which session; held while writing to it, and
+    // while it is disconnected, so neither happens during the other.
+    std::mutex linkLock_;
+    bool linked_ = false;
+    DWORD linkSession_ = 0xFFFFFFFF;
+    ULONGLONG passedAt_ = 0;
     HANDLE stop_ = nullptr;  // manual reset: the pipe thread leaves
     std::mutex lock_;         // live.ini, and which session may write it
     DWORD allowed_ = 0xFFFFFFFF;  // the session whose agent runs, 0xFFFFFFFF: none

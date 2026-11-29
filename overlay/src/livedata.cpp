@@ -4,11 +4,13 @@
 #include <userenv.h>
 #include <wtsapi32.h>
 
+#include "animelogon/alc.h"
 #include "animelogon/live.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
+#include "animelogon/text.h"
 
 namespace {
 
@@ -20,10 +22,26 @@ constexpr ULONGLONG kSettingsMs = 5000;  // how often settings.ini's `media` is 
 constexpr ULONGLONG kWriteMs = 250;      // live.ini is written at most this often
 // A minimum delay for ordinary exits, in addition to the longer backoff for repeated failures.
 constexpr ULONGLONG kRestartMs = 3000;
-// Interactive users may connect and write; nobody else, and nobody may make another instance.
+// Interactive users may connect, write and read; nobody else, and nobody may make another instance.
 constexpr const wchar_t *kPipeSddl = L"D:P(A;;GA;;;SY)(A;;0x12019f;;;IU)";
+// The overlay's pipe: SYSTEM alone.
+constexpr const wchar_t *kControlSddl = L"D:P(A;;GA;;;SY)";
+// The least time between two actions passed on, against a lock screen that runs away.
+constexpr ULONGLONG kPassMs = 30;
 
 std::wstring AgentPath() { return paths::ModuleDir() + L"animelogon.exe"; }
+std::wstring OverlayPath() { return paths::ModuleDir() + L"overlay.exe"; }
+
+// Whether `session` is locked: somebody signed in has locked it, and its logon screen is up.
+bool Locked(DWORD session) {
+    WTSINFOEXW *info = nullptr;
+    DWORD bytes = 0;
+    if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, session, WTSSessionInfoEx, reinterpret_cast<LPWSTR *>(&info), &bytes))
+        return false;
+    const bool locked = bytes >= sizeof(WTSINFOEXW) && info->Level == 1 && info->Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK;
+    WTSFreeMemory(info);
+    return locked;
+}
 
 uint64_t LogonOf(HANDLE token) {
     TOKEN_STATISTICS statistics{};
@@ -53,9 +71,10 @@ bool LiveData::Start() {
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(kPipeSddl, SDDL_REVISION_1, &sd, nullptr)) return false;
     SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
-    HANDLE pipe = CreateNamedPipeW(live::kPipeName, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                                   PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0,
-                                   (DWORD)live::kMaxBytes, 0, &sa);
+    // Both ways: what plays comes up, what the lock screen asks of it goes down.
+    HANDLE pipe = CreateNamedPipeW(live::kPipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                   PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1,
+                                   (DWORD)live::kMaxActionBytes * 16, (DWORD)live::kMaxBytes, 0, &sa);
     const DWORD e = GetLastError();
     LocalFree(sd);
     if (pipe == INVALID_HANDLE_VALUE) {
@@ -67,14 +86,26 @@ bool LiveData::Start() {
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     pipe_ = pipe;
     thread_ = std::thread([this] { Serve(); });
+
+    PSECURITY_DESCRIPTOR csd = nullptr;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(kControlSddl, SDDL_REVISION_1, &csd, nullptr)) {
+        SECURITY_ATTRIBUTES csa{sizeof(csa), csd, FALSE};
+        control_ = CreateNamedPipeW(live::kControlPipeName, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 0,
+                                    (DWORD)live::kMaxActionBytes, 0, &csa);
+        LocalFree(csd);
+    }
+    if (control_ != INVALID_HANDLE_VALUE) controlThread_ = std::thread([this] { Control(); });
+    else ALOG(L"live: cannot make the lock screen's pipe (%lu) -- its components cannot control what plays", GetLastError());
     return true;
 }
 
 void LiveData::Stop() {
-    if (thread_.joinable()) {
-        SetEvent(stop_);
-        thread_.join();
-    }
+    if (stop_) SetEvent(stop_);
+    if (thread_.joinable()) thread_.join();
+    if (controlThread_.joinable()) controlThread_.join();
+    if (control_ != INVALID_HANDLE_VALUE) CloseHandle(control_);
+    control_ = INVALID_HANDLE_VALUE;
     if (stop_) CloseHandle(stop_);
     stop_ = nullptr;
     if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
@@ -266,6 +297,11 @@ void LiveData::Serve() {
             DisconnectNamedPipe(pipe);
             continue;
         }
+        {
+            std::lock_guard<std::mutex> hold(linkLock_);
+            linked_ = true;
+            linkSession_ = session;
+        }
         ULONGLONG wrote = 0;
         bool stopping = false;
         for (;;) {
@@ -290,13 +326,118 @@ void LiveData::Serve() {
             Write(std::string(buffer.data(), done), session);
             wrote = GetTickCount64();
         }
-        DisconnectNamedPipe(pipe);
+        {
+            std::lock_guard<std::mutex> hold(linkLock_);
+            linked_ = false;
+            linkSession_ = kNoSession;
+            DisconnectNamedPipe(pipe);
+        }
         // What a gone agent reported is no longer known to be true.
         {
             std::lock_guard<std::mutex> hold(lock_);
             DeleteFileW(live::Path().c_str());
         }
         if (stopping) break;
+    }
+    CloseHandle(ov.hEvent);
+}
+
+bool LiveData::Pass(const std::string &action, DWORD session) {
+    std::lock_guard<std::mutex> hold(linkLock_);
+    if (!linked_ || linkSession_ != session) return false;
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!ov.hEvent) return false;
+    DWORD wrote = 0;
+    BOOL ok = WriteFile(pipe_, action.data(), (DWORD)action.size(), nullptr, &ov);
+    if (!ok && GetLastError() == ERROR_IO_PENDING) {
+        // An agent that has stopped reading is not waited for.
+        if (WaitForSingleObject(ov.hEvent, 500) != WAIT_OBJECT_0) CancelIoEx(pipe_, &ov);
+        ok = TRUE;
+    }
+    ok = ok && GetOverlappedResult(pipe_, &ov, &wrote, TRUE) && wrote == action.size();
+    CloseHandle(ov.hEvent);
+    return ok != FALSE;
+}
+
+void LiveData::Control() {
+    HANDLE pipe = control_;
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    char buffer[live::kMaxActionBytes];
+    std::wstring said;  // the last refusal logged, so a lasting one is logged once
+    auto refuse = [&](const std::wstring &why) {
+        if (why != said) ALOG(L"live: the lock screen's action was not passed on -- %s", why.c_str());
+        said = why;
+    };
+    // Waits for the overlapped call in progress, at most `ms`; false when it did not finish (then
+    // cancelled) or the service is stopping.
+    auto wait = [&](DWORD ms, bool *stopping) {
+        HANDLE both[] = {ov.hEvent, stop_};
+        const DWORD r = WaitForMultipleObjects(2, both, FALSE, ms);
+        if (r == WAIT_OBJECT_0) return true;
+        *stopping = r == WAIT_OBJECT_0 + 1;
+        CancelIoEx(pipe, &ov);
+        DWORD ignored = 0;
+        GetOverlappedResult(pipe, &ov, &ignored, TRUE);
+        return false;
+    };
+    bool stopping = false;
+    while (!stopping) {
+        ResetEvent(ov.hEvent);
+        DWORD done = 0;
+        BOOL ok = ConnectNamedPipe(pipe, &ov);
+        DWORD e = ok ? ERROR_SUCCESS : GetLastError();
+        if (e == ERROR_IO_PENDING) {
+            if (!wait(INFINITE, &stopping)) break;
+            ok = GetOverlappedResult(pipe, &ov, &done, FALSE);
+            e = ok ? ERROR_SUCCESS : GetLastError();
+        }
+        if (e != ERROR_SUCCESS && e != ERROR_PIPE_CONNECTED) {
+            DisconnectNamedPipe(pipe);
+            if (WaitForSingleObject(stop_, 1000) == WAIT_OBJECT_0) break;
+            continue;
+        }
+        // Only this installation's overlay, as SYSTEM, on the console's session.
+        ULONG pid = 0, session = 0;
+        bool trusted = GetNamedPipeClientProcessId(pipe, &pid) && GetNamedPipeClientSessionId(pipe, &session) &&
+                       session == WTSGetActiveConsoleSessionId();
+        if (trusted) {
+            HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            wchar_t image[MAX_PATH * 2];
+            DWORD length = ARRAYSIZE(image);
+            trusted = process && QueryFullProcessImageNameW(process, 0, image, &length) && _wcsicmp(image, OverlayPath().c_str()) == 0;
+            HANDLE token = nullptr;
+            const std::vector<unsigned char> sid = trusted && OpenProcessToken(process, TOKEN_QUERY, &token) ? SidOf(token) : std::vector<unsigned char>{};
+            trusted = trusted && !sid.empty() && IsWellKnownSid((PSID)sid.data(), WinLocalSystemSid);
+            if (token) CloseHandle(token);
+            if (process) CloseHandle(process);
+        }
+        if (!trusted) {
+            refuse(L"it did not come from the lock screen");
+            DisconnectNamedPipe(pipe);
+            continue;
+        }
+        ResetEvent(ov.hEvent);
+        ok = ReadFile(pipe, buffer, sizeof(buffer), &done, &ov);
+        e = ok ? ERROR_SUCCESS : GetLastError();
+        if (e == ERROR_IO_PENDING) {
+            ok = wait(1000, &stopping) && GetOverlappedResult(pipe, &ov, &done, FALSE);
+            e = ok ? ERROR_SUCCESS : GetLastError();
+        }
+        DisconnectNamedPipe(pipe);
+        if (e != ERROR_SUCCESS) continue;
+        const std::string action(buffer, done);
+        const ULONGLONG now = GetTickCount64();
+        if (!alc::ParseMediaAction(FromUtf8(action), nullptr)) refuse(L"it is not an action on what plays");
+        else if (!Locked(session)) refuse(L"the computer is not locked");
+        else if (passedAt_ && now - passedAt_ < kPassMs) refuse(L"too many at once");
+        else if (!Pass(action, session)) refuse(L"no agent of the person at the console is connected");
+        else {
+            passedAt_ = now;
+            said.clear();
+            ALOG(L"live: passed %S to the agent", action.c_str());
+        }
     }
     CloseHandle(ov.hEvent);
 }

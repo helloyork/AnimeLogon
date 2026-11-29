@@ -705,16 +705,26 @@ Reads ReadsOf(const Component &c) {
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {
             if (n.kind == Node::Kind::Element && n.name == L"spectrum") r.audio = true;
-            if (n.kind == Node::Kind::Element && n.name == L"slider") r.system = true;
+            if (n.kind == Node::Kind::Element && n.name == L"slider")
+                for (const Directive &d : n.directives)
+                    if (d.kind == Directive::Kind::Bind && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size()) {
+                        const auto &paths = c.expressions[d.value.expression].paths();
+                        const bool media = std::find(paths.begin(), paths.end(), L"media.progress") != paths.end();
+                        (media ? r.controlsMedia : r.system) = true;
+                    }
             if (n.kind == Node::Kind::Element && n.name == L"button")
-                for (const Attribute &a : n.attributes)
-                    if (a.kind == Attribute::Kind::Literal && ParseSystemAction(a.literal, nullptr)) r.system = true;
+                for (const Attribute &a : n.attributes) {
+                    if (a.kind != Attribute::Kind::Literal) continue;
+                    if (ParseSystemAction(a.literal, nullptr)) r.system = true;
+                    if (ParseMediaAction(a.literal, nullptr)) r.controlsMedia = true;
+                }
             scan(n.children);
             for (const auto &b : n.branches) scan(b);
             scan(n.otherwise);
         }
     };
     scan(c.markup);
+    if (r.controlsMedia) r.media = true;
     return r;
 }
 

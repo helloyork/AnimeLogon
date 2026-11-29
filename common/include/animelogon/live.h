@@ -15,6 +15,12 @@
 //   media.rate-permille=                                      1000 is normal speed
 //   media.at=                                                 UTC FILETIME ticks of the position
 // Anything else is refused, as is any value out of shape or range.
+//
+// The other way, the lock screen asks that session to do something with what plays there
+// (alc::MediaAction): the overlay sends the action, as its words, down kControlPipeName, which only
+// SYSTEM may open; the service takes it only from its own overlay.exe in the console session, and
+// passes it on down the agent's pipe only while that session is locked and the agent is its
+// user's. The agent carries it out with Windows' media controls.
 #pragma once
 
 #include <windows.h>
@@ -27,6 +33,9 @@
 namespace animelogon::live {
 
 constexpr const wchar_t *kPipeName = L"\\\\.\\pipe\\AnimeLogon.Data";
+constexpr const wchar_t *kControlPipeName = L"\\\\.\\pipe\\AnimeLogon.Control";
+// The longest action sent either way.
+constexpr size_t kMaxActionBytes = 64;
 // The longest message or file. A message longer than this is refused whole.
 constexpr size_t kMaxBytes = 8 * 1024;
 

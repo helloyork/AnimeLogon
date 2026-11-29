@@ -217,10 +217,20 @@ A button needs at least one of them. Each names an action, as words:
 | `system.mute.toggle` | mutes the sound, or unmutes it |
 | `system.brightness.step:+N`, `system.brightness.step:-N`, `system.brightness.set:N` | the built-in screen's brightness, as the volume |
 | `display.off` | turns the displays off; the next key, click or touch lights them again, without waking the screen |
+| `media.toggle`, `media.play`, `media.pause` | plays or pauses what is playing |
+| `media.next`, `media.previous` | skips to the next or previous track |
+| `media.seek:+N`, `media.seek:-N` | moves on or back N seconds (1 to 3600) in the track |
+| `media.progress.set:N`, `media.progress.step:+N`, `media.progress.step:-N` | moves to N percent of the track (0 to 100), or on or back by N percent |
 
 The volume is that of the output device the signed-in person uses (when nobody is signed in, the
 one they used last). The brightness is the built-in screen's: a computer without one, such as a
 desktop with monitors, does nothing for those actions and `system.brightness` is `nil`.
+
+The media actions act on what `media` shows: what plays in the session of the person who locked
+the computer, through Windows' media controls. They work only on that person's lock screen, and
+only while the AnimeLogon app shows what is playing; on the start-up screen, where nobody is
+signed in, they do nothing. What the component shows changes at once to what was asked, playing or
+paused, the new place in the track, until what plays answers a moment later.
 
 The pages are this placement's own and start at 1 each time the screen comes up: `<meta pages="3">`
 says how many there are (1 to 20, 1 when not written), and the markup reads `component.page` and
@@ -262,6 +272,7 @@ where it is drawn: `rotate="-90"` stands it up, empty at the bottom.
 |---|---|
 | `{system.volume}` | the volume, unmuting it |
 | `{system.brightness}` | the built-in screen's brightness |
+| `{media.progress}` | where the track is: dragged, it moves there once the drag rests; empty for a track of no known length |
 
 Its value is empty while it is not known. `step` is a share of its length, 0.02 when not written.
 `hover:` and `pressed:` change its own attributes that can ease, `thumb` and `thickness` among them.
