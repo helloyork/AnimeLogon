@@ -6,6 +6,7 @@
 
 #include <windows.h>
 #include <bcrypt.h>
+#include <sddl.h>
 
 #include <algorithm>
 #include <map>
@@ -607,5 +608,53 @@ TEST(PluginInstallsUpgradesAndRefusesOlder) {
     // Removed like any wallpaper.
     CHECK(store::RemoveWallpaper(t, id) == commit::kOk);
     CHECK(!Exists(dir));
+    secure::RemoveTree(scratch);
+}
+
+// What is under engine/ is written as a program the signed-in user may run, for the settings app's
+// preview; everything else as any file of the library. On disk the program's ACL lets Users read and
+// run it and nobody but Administrators and SYSTEM change it, which is still trusted.
+TEST(PluginEngineIsWrittenAsAProgram) {
+    struct Recording : scratch::PlainTarget {
+        using scratch::PlainTarget::PlainTarget;
+        mutable std::vector<std::wstring> programs;
+        DWORD WriteProgram(const std::wstring &file, const void *bytes, size_t size) const override {
+            programs.push_back(file.substr(file.find_last_of(L'\\') + 1));
+            return WriteBytes(file, bytes, size);
+        }
+    };
+    const std::wstring scratch = ScratchDir();
+    Recording t(scratch + L"\\data");
+    TestKey key(7);
+    const plugin::Trust trust = TrustOf(key);
+    FakePlugin p;
+    p.files["engine/helper.dll"] = "MZ a library it loads";
+    store::PluginResult r;
+    CHECK(store::CommitPlugin(t, Stage(scratch, Signed(p, key)), &r, &trust) == commit::kOk);
+    std::sort(t.programs.begin(), t.programs.end());
+    CHECK((t.programs == std::vector<std::wstring>{L"engine.exe", L"helper.dll"}));
+    CHECK(Exists(store::In(t, WallpaperDir(L"0123456789abcdef")) + L"\\assets\\room.bin"));
+    // The program's ACL: Users read and execute (0x1200a9, as a directory of the library gives them),
+    // and no ACE but SYSTEM's and Administrators' writes.
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    CHECK(ConvertStringSecurityDescriptorToSecurityDescriptorW(secure::kProgramFileSddl, SDDL_REVISION_1, &sd, nullptr));
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL dacl = nullptr;
+    CHECK(sd && GetSecurityDescriptorDacl(sd, &present, &dacl, &defaulted) && present && dacl);
+    int users = 0;
+    for (DWORD i = 0; dacl && i < dacl->AceCount; ++i) {
+        ACCESS_ALLOWED_ACE *ace = nullptr;
+        if (!GetAce(dacl, i, (void **)&ace)) continue;
+        PSID sid = &ace->SidStart;
+        if (IsWellKnownSid(sid, WinBuiltinUsersSid)) {
+            ++users;
+            CHECK((ace->Mask & FILE_EXECUTE) && (ace->Mask & FILE_READ_DATA));
+            CHECK(!(ace->Mask & (FILE_WRITE_DATA | FILE_APPEND_DATA | DELETE | WRITE_DAC | WRITE_OWNER)));
+        } else {
+            CHECK(IsWellKnownSid(sid, WinLocalSystemSid) || IsWellKnownSid(sid, WinBuiltinAdministratorsSid));
+        }
+    }
+    CHECK(users == 1);
+    if (sd) LocalFree(sd);
     secure::RemoveTree(scratch);
 }

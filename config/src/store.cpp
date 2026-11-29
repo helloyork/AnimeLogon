@@ -55,6 +55,9 @@ public:
     DWORD WriteBytes(const std::wstring &file, const void *bytes, size_t size) const override {
         return secure::WriteBytes(file, bytes, size);
     }
+    DWORD WriteProgram(const std::wstring &file, const void *bytes, size_t size) const override {
+        return secure::WriteBytes(file, bytes, size, secure::kProgramFileSddl);
+    }
     DWORD CopyInto(HANDLE source, const std::wstring &file) const override { return secure::CopyInto(source, file); }
     DWORD RemoveTree(const std::wstring &dir) const override { return secure::RemoveTree(dir); }
 };
@@ -1086,7 +1089,11 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result,
         if (e == ERROR_SUCCESS && (!f || !c.reader->Read(entry, package::kMaxPluginFileBytes, &bytes, &why) ||
                                    Sha256Of(bytes.data(), bytes.size()) != f->sha256))
             e = ERROR_INVALID_DATA;
-        if (e == ERROR_SUCCESS) e = t.WriteBytes(path, bytes.data(), bytes.size());
+        // What is under engine/ the signed-in user may run too, for the settings app's preview
+        // (pluginpreview.h); everything else only read.
+        const bool program = entry.name.rfind("engine/", 0) == 0;
+        if (e == ERROR_SUCCESS)
+            e = program ? t.WriteProgram(path, bytes.data(), bytes.size()) : t.WriteBytes(path, bytes.data(), bytes.size());
         if (e != ERROR_SUCCESS) break;
         if (entry.name == m.still) still = bytes;
     }

@@ -16,6 +16,10 @@ constexpr const wchar_t *kDirSddl = L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;
 constexpr const wchar_t *kFileSddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;BU)";
 // The same without the Users read: for what somebody's own session reported (live.ini).
 constexpr const wchar_t *kPrivateFileSddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
+// The same with Users read and execute: a program a signed-in user may run from where it is (a
+// signed plugin's engine, which the settings app starts for its preview). Still nobody but
+// Administrators and SYSTEM may change it.
+constexpr const wchar_t *kProgramFileSddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
 
 // True when the owner is SYSTEM, Administrators or TrustedInstaller, no other account may
 // write the file or replace it, and none of it is a reparse point. For anything inside

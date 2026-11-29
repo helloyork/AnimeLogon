@@ -249,6 +249,17 @@ std::wstring Library::Current() const {
     return Entry(shown) ? shown : std::wstring(kDefaultTheme);
 }
 
+bool Library::IsPlugin(const std::wstring &ref) const {
+    const WallpaperInfo *w = IsWallpaperId(ref) ? Wallpaper(ref) : nullptr;
+    return w && w->kind == WallpaperKind::Plugin;
+}
+
+std::wstring Library::PluginOf(const std::wstring &id) const {
+    if (id == kDefaultTheme || !Entry(id)) return L"";
+    const std::wstring ref = Own(id).wallpaper;
+    return IsPlugin(ref) ? ref : L"";
+}
+
 theme::Theme Library::Own(const std::wstring &id) const {
     const auto it = owns_.find(id);
     if (it != owns_.end()) return it->second;
@@ -784,6 +795,8 @@ int Library::CopyComponents(const std::vector<std::wstring> &targets) {
 
 bool Library::SetWallpaper(const std::wstring &ref) {
     if (open_.empty() || !IsWallpaperRef(ref) || (IsWallpaperId(ref) && !Wallpaper(ref))) return false;
+    // A plugin's theme keeps its plugin, and no other theme takes one (PluginOf).
+    if (!PluginOf(open_).empty() || IsPlugin(ref)) return false;
     Step(0);
     if (ref != Edited(open_).wallpaper) Overrides().wallpaperValues.clear();
     if (ref == Own(open_).wallpaper) Overrides().wallpaper.reset();
@@ -1405,6 +1418,7 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"id", e.id).Member(L"name", e.builtIn ? i18n::Label(e.name) : e.name).Member(L"author", e.author).Member(L"builtIn", e.builtIn);
         w.Member(L"wallpaper", WallpaperName(edited.wallpaper)).Member(L"wallpaperKind", WallpaperKindName(*this, edited.wallpaper));
         w.Member(L"wallpaperRef", edited.wallpaper).Member(L"fit", ToString(edited.fit));
+        w.Member(L"plugin", !PluginOf(e.id).empty());
         w.Member(L"brightness", Percents(edited.brightness)).Member(L"blur", Tenths(edited.blur));
         w.Member(L"crossfade", Tenths(edited.crossfade));
         w.Member(L"wake", ToString(edited.wake)).Member(L"wakeSeconds", (double)edited.wakeSeconds);
@@ -1423,8 +1437,9 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.Member(L"meta", WallpaperMeta(ref)).EndObject();
     };
     wallpaper(kDefaultWallpaper);
+    // A plugin is its own theme's wallpaper alone, so it is not offered to choose.
     for (const WallpaperInfo &info : wallpapers_)
-        if (!info.builtIn) wallpaper(info.id);
+        if (!info.builtIn && info.kind != WallpaperKind::Plugin) wallpaper(info.id);
     wallpaper(kNoWallpaper);
     w.EndArray();
 
@@ -1556,6 +1571,7 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"fit", ToString(edited.fit)).Member(L"fitModified", o.fit.has_value());
     // What the theme itself says, to put back.
     w.Member(L"ownWallpaper", own.wallpaper).Member(L"ownFit", ToString(own.fit));
+    w.Member(L"plugin", !PluginOf(open_).empty());
     w.Member(L"brightness", Percents(edited.brightness)).Member(L"brightnessModified", o.brightness.has_value());
     w.Member(L"ownBrightness", Percents(own.brightness));
     w.Member(L"blur", Tenths(edited.blur)).Member(L"blurModified", o.blur.has_value()).Member(L"ownBlur", Tenths(own.blur));
