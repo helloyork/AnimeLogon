@@ -19,6 +19,7 @@
 #include "animelogon/machine.h"
 #include "animelogon/paths.h"
 
+#include "backendservice.h"
 #include "componentdata.h"
 #include "events.h"
 #include "livedata.h"
@@ -231,7 +232,13 @@ void Supervise() {
     live.Start();
     // The components' own data: the one place that writes it, for the Feed page and later the rest.
     ComponentData componentData;
+    // Format 2 components' backends: on the start-up screen run here, on a lock screen through the
+    // locked person's agent. They hear of what the Feed page writes.
+    BackendService backends;
+    componentData.Observe([&backends](const std::wstring &component, const animelogon::componentdata::Write &write,
+                                      const animelogon::expr::Value &after) { backends.Changed(component, write, after); });
     componentData.Start();
+    backends.Start(&componentData);
 
     // Winlogon's word that the machine is going down (winlogonwatch.h).
     winlogonwatch::Watch winlogon;
@@ -381,6 +388,7 @@ void Supervise() {
         WaitForSingleObject(g_stopEvent, 100);
     }
     live.Stop();
+    backends.Stop();
     componentData.Stop();
     winlogon.Stop();
     if (sessionWinlogon) CloseHandle(sessionWinlogon);

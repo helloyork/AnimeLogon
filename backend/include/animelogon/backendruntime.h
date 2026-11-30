@@ -1,0 +1,145 @@
+// A format 2 component's backend as it runs inside backend.exe: its script (<script lang="lua"
+// context="service">) in a luaenv State, with the API the script gets, driven by the messages its
+// parent sends (backendwire.h) and the clock. It has no window, no files and no network; it only
+// answers its parent.
+//
+// What the script gets (beside luaenv.h's libraries):
+//   store, private       the component's two blocks, plain tables. At the end of each run of the
+//                        script (a handler finishing, or waiting) what changed in them is sent to
+//                        the parent as a Write, key by key; the service checks and keeps it.
+//   instances            the component's placements on the screen: {id, theme, display, settings}
+//   on_instances(fn)     fn(instances) when they change
+//   service.<name>       functions the markup calls: function service.finish(i, caller) ... end;
+//                        what it returns is the answer, `return nil, "why"` a failure. `caller` is
+//                        the placement that called ({id, theme, display, settings}) or nil.
+//   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
+//   on_change(fn)        fn(keys, from) when the Feed page or a push channel changed the store while
+//                        the backend runs; `from` is "feed" or "push"
+//   on_stop(fn)          fn() as the backend ends; it has 5 seconds
+//   session              {state = "locked" | "startup", user = the person's account name or nil}
+//   json.decode/encode   (luaenv.h); xml, rss, ics: .decode gives nil, "unsupported" for now
+//   fetch, ws.connect    nil, "offline" for now (later: the network, never on the start-up screen)
+//
+// Every handler runs in a coroutine of its own with its own instruction budget, so a handler that
+// waits (fetch, later) holds nothing else up. A handler over its budget is abandoned (Timeout); one
+// that fails is logged, and a call it was answering fails with "error".
+#pragma once
+
+#include <windows.h>
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "animelogon/backendwire.h"
+#include "animelogon/luaenv.h"
+
+namespace animelogon::backend {
+
+// The most of each kind of thing a script may set up.
+constexpr size_t kMaxTimers = 256;
+constexpr size_t kMaxHandlers = 32;  // on_change, on_instances, on_stop: each
+constexpr size_t kMaxReturns = 16;   // values a service function answers with
+constexpr size_t kMaxWaiting = 256;  // handlers waiting at once
+constexpr double kShortestTimer = 1.0;
+constexpr int kMaxLogLines = 100;    // lines one run may print
+
+class Runtime {
+public:
+    // `send` gets every message for the parent, in order. `clock` gives seconds from any start
+    // (tests give their own); by default the machine's steady clock.
+    explicit Runtime(std::function<void(const Message &)> send, std::function<double()> clock = {});
+    ~Runtime();
+    Runtime(const Runtime &) = delete;
+    Runtime &operator=(const Runtime &) = delete;
+
+    // A Start message: makes the state and runs the script once. Sends Ready and returns true, or
+    // sends Failed (it does not compile, or its first run fails) and returns false.
+    bool Start(const Message &start);
+    // Instances, Call, Changed or Refused.
+    void Take(const Message &message);
+    // Runs what is due: timers, and handlers whose wait is over.
+    void Advance();
+    // Seconds until the next timer is due; negative when none is.
+    double Due() const;
+    // Runs the on_stop handlers, then sends Stopped.
+    void Stop();
+
+    // A function `name` the script may call that waits: `begin` gets a token and the arguments,
+    // and the handler waits until Finish(token, results). Only from a handler, not a coroutine
+    // of the script's own. (The network will be such a function.)
+    void AddWaiting(const char *name, std::function<void(uint64_t token, const std::vector<expr::Value> &args)> begin);
+    void Finish(uint64_t token, const std::vector<expr::Value> &results);
+
+    // For a watchdog on another thread: GetTickCount64 when the script started running, 0 while it
+    // is not running; and the state, to Interrupt it.
+    const std::atomic<ULONGLONG> &busy() const { return busy_; }
+    luaenv::State *state() { return state_.get(); }
+    bool started() const { return started_; }
+
+    // The blocks as the runtime believes the service has them (tests).
+    const expr::Value &Snapshot(Block block) const { return block == Block::Store ? store_ : priv_; }
+
+private:
+    struct Task;
+    enum class What { Main, Call, Timer, Change, Instances, Stop };
+    struct Timer {
+        uint64_t id = 0;
+        double due = 0, period = 0;  // period 0: once
+        int ref = 0;                 // the function
+    };
+
+    // Starts a handler: `push` pushes its function and arguments and says how many arguments, or
+    // -1 when there is nothing to run. False when it did not start.
+    bool Run(What what, uint64_t call, const std::function<int(lua_State *)> &push);
+    void Step(Task *task, int args);
+    void End(Task *task);
+    void Flush();
+    void FlushBlock(Block block);
+    void SetBlock(Block block, const expr::Value &whole);
+    void SetInstances(const std::vector<Instance> &instances);
+    void PushInstance(lua_State *L, const Instance &i);
+    void Log(const std::string &line);
+    void OpenApi();
+    void Handlers(std::vector<int> &list, What what, const std::function<int(lua_State *)> &push);
+
+    int AddTimerFrom(lua_State *L, bool repeat);
+    int AddHandler(lua_State *L, std::vector<int> &list, const char *name);
+    static int Every(lua_State *L);
+    static int After(lua_State *L);
+    static int OnChange(lua_State *L);
+    static int OnInstances(lua_State *L);
+    static int OnStop(lua_State *L);
+    static int Offline(lua_State *L);
+    static int Unsupported(lua_State *L);
+    static int Waiting(lua_State *L);
+    static Runtime *Of(lua_State *L);
+
+    std::function<void(const Message &)> send_;
+    std::function<double()> clock_;
+    std::unique_ptr<luaenv::State> state_;
+    int64_t instructions_ = luaenv::kDefaultInstructions;
+    bool started_ = false;
+    std::wstring component_;
+    bool locked_ = false;
+    std::wstring user_;
+    std::wstring mainError_;  // why the script's first run failed, empty while it has not
+    expr::Value store_, priv_;  // as the service has them
+    std::map<std::wstring, std::wstring> unkept_;  // keys that could not be sent, and why (logged once)
+    std::vector<Instance> instances_;
+    std::vector<Timer> timers_;
+    uint64_t timerId_ = 0;
+    std::vector<int> onChange_, onInstances_, onStop_;
+    std::map<lua_State *, std::unique_ptr<Task>> tasks_;
+    std::map<uint64_t, Task *> waiting_;
+    std::map<uint64_t, std::vector<expr::Value>> finished_;
+    uint64_t token_ = 0;
+    std::vector<std::unique_ptr<std::function<void(uint64_t, const std::vector<expr::Value> &)>>> waits_;
+    std::atomic<ULONGLONG> busy_{0};
+    int logged_ = 0;  // lines printed in the run going on
+};
+
+}  // namespace animelogon::backend

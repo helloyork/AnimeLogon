@@ -57,6 +57,8 @@
   "capability.cover.detail": "讀取正在播放內容的封面圖片。僅在已登入使用者鎖定自己的帳戶時顯示。",
   "capability.feed": "共用的元件資料",
   "capability.feed.detail": "在「資料」頁中填寫的內容對本機所有使用者可見，也會顯示在開機時的登入畫面上。",
+  "capability.backend": "背景指令碼",
+  "capability.backend.detail": "在鎖定畫面或開機登入畫面顯示期間，於隔離的處理程序中執行元件自帶的指令碼。該指令碼無法存取你的檔案、其他應用程式或網路。",
   "capability.picture": "帳戶圖片",
   "capability.picture.detail": "讀取已登入使用者的帳戶圖片。僅在該使用者鎖定自己的帳戶時顯示。",
   "capability.media_control": "控制媒體播放",

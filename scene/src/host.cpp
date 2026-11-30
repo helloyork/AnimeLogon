@@ -15,67 +15,15 @@
 #include "animelogon/data.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
+#include "animelogon/sandbox.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 using Microsoft::WRL::ComPtr;
 namespace animelogon::scene {
 namespace {
-// Whether `acl` has an entry allowing `sid` anything.
-bool Allows(PACL acl, PSID sid) {
-    for (DWORD i = 0; acl && i < acl->AceCount; ++i) {
-        void *ace = nullptr;
-        if (GetAce(acl, i, &ace) && static_cast<ACE_HEADER *>(ace)->AceType == ACCESS_ALLOWED_ACE_TYPE &&
-            EqualSid(&static_cast<ACCESS_ALLOWED_ACE *>(ace)->SidStart, sid))
-            return true;
-    }
-    return false;
-}
-// Gives what the processes of `token` create to its own account: an elevated administrator's
-// token gives those objects, the renderer's own process and thread among them, to the
-// Administrators group alone, which the renderer holds only to be denied, so it could not open
-// itself and Windows ended it with 0xC0000142 while it loaded. Such a token's account becomes the
-// owner and gains full access beside the rest of its default access list. A token whose default
-// access list already allows its account, as a standard user's and the system's do, is unchanged.
-bool OwnedByItsAccount(HANDLE token) {
-    DWORD n = 0;
-    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
-    std::vector<BYTE> user(n);
-    if (!n || !GetTokenInformation(token, TokenUser, user.data(), n, &n)) return false;
-    PSID sid = reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid;
-    n = 0;
-    GetTokenInformation(token, TokenDefaultDacl, nullptr, 0, &n);
-    std::vector<BYTE> current(n);
-    if (!n || !GetTokenInformation(token, TokenDefaultDacl, current.data(), n, &n)) return false;
-    if (Allows(reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, sid)) return true;
-    TOKEN_OWNER owner{sid};
-    if (!SetTokenInformation(token, TokenOwner, &owner, sizeof(owner))) return false;
-    EXPLICIT_ACCESSW grant{};
-    grant.grfAccessPermissions = GENERIC_ALL; grant.grfAccessMode = GRANT_ACCESS; grant.grfInheritance = NO_INHERITANCE;
-    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID; grant.Trustee.TrusteeType = TRUSTEE_IS_USER;
-    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
-    PACL dacl = nullptr;
-    if (SetEntriesInAclW(1, &grant, reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, &dacl) != ERROR_SUCCESS) return false;
-    TOKEN_DEFAULT_DACL given{dacl};
-    const bool ok = SetTokenInformation(token, TokenDefaultDacl, &given, sizeof(given)) != FALSE;
-    LocalFree(dacl);
-    return ok;
-}
-std::atomic<unsigned> serial{0};
-std::mutex stationMutex;
-std::wstring Access() {
-    HANDLE token = nullptr; DWORD n = 0; std::wstring sid;
-    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-        GetTokenInformation(token, TokenUser, nullptr, 0, &n);
-        std::vector<BYTE> bytes(n);
-        if (GetTokenInformation(token, TokenUser, bytes.data(), n, &n)) {
-            LPWSTR text = nullptr;
-            if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(bytes.data())->User.Sid, &text)) { sid = text; LocalFree(text); }
-        }
-        CloseHandle(token);
-    }
-    return L"D:(A;;GA;;;SY)(A;;GA;;;" + sid + L")(A;;GA;;;AC)S:(ML;;NW;;;LW)";
-}
+// What the renderer may use of the mappings and textures it is given (sandbox.h).
+std::wstring Access() { return sandbox::SharedSddl(); }
 bool Fail(std::wstring *why, const std::wstring &s) { if (why) *why = s; return false; }
 HANDLE ReadOnly(HANDLE source) {
     HANDLE h = nullptr;
@@ -109,10 +57,9 @@ void WriteInputs(ipc::Command &c, const Inputs &in) {
 }
 }
 struct Host::State {
-    HANDLE commandMap = nullptr, inputMap = nullptr, statusMap = nullptr, process = nullptr, job = nullptr;
+    HANDLE commandMap = nullptr, inputMap = nullptr, statusMap = nullptr;
     HANDLE outputHandle = nullptr, videoHandle = nullptr;
-    HDESK desktop = nullptr; HWINSTA station = nullptr;
-    std::wstring profile;
+    sandbox::Process child;
     ipc::Command *command = nullptr;
     ipc::Status *status = nullptr;
     size_t capacity = 0;
@@ -126,127 +73,30 @@ struct Host::State {
     ComPtr<ID3D11ShaderResourceView> view;
     ~State() {
         if (command) InterlockedExchange(&command->stop, 1);
-        if (process && WaitForSingleObject(process, 200) != WAIT_OBJECT_0) TerminateProcess(process, 0);
-        if (process) WaitForSingleObject(process, 1000);
-        if (job) CloseHandle(job);
-        if (process) CloseHandle(process);
+        child.End(200);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
         for (HANDLE h : {commandMap, inputMap, statusMap, outputHandle, videoHandle}) if (h) CloseHandle(h);
-        if (desktop) CloseDesktop(desktop);
-        if (station) CloseWindowStation(station);
-        if (!profile.empty()) DeleteAppContainerProfile(profile.c_str());
     }
     // `placeholders` zeros follow the handles on scene.exe's command line, for the handles a run
     // that needs fewer leaves out (a Lottie drawing has no shared textures).
     bool Spawn(const std::vector<HANDLE> &handles, std::wstring *why, size_t placeholders = 0) {
         // Importing holds the package's pictures, their decoded pixels and the textures at once.
         const unsigned long long memoryLimit = (importing ? 2048ull : 1024ull) * 1024 * 1024;
-        std::lock_guard<std::mutex> stationLock(stationMutex);
-        std::wstring failure;
-        auto record = [&](bool ok, const wchar_t *stage) {
-            if (!ok && failure.empty()) failure = Format(L"%s (%lu)", stage, GetLastError());
-        };
-        HANDLE own = nullptr, token = nullptr;
-        PSID package = nullptr, low = nullptr;
-        BYTE admin[SECURITY_MAX_SID_SIZE]; DWORD n = sizeof(admin);
-        CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin, &n);
-        SID_AND_ATTRIBUTES deny{admin, 0};
-        bool ok = OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own) != FALSE;
-        record(ok, L"opening the parent token");
-        if (ok) ok = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1, &deny, 0, nullptr, 0, nullptr, &token) != FALSE;
-        record(ok, L"restricting the parent token");
-        if (own) CloseHandle(own);
-        if (ok) ok = ConvertStringSidToSidW(L"S-1-16-4096", &low) != FALSE;
-        if (ok) {
-            TOKEN_MANDATORY_LABEL label{{low, SE_GROUP_INTEGRITY}};
-            ok = SetTokenInformation(token, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(low)) != FALSE;
-        }
-        if (low) LocalFree(low);
-        if (ok) ok = OwnedByItsAccount(token);
-        record(ok, L"creating a restricted low-integrity token");
-        const std::wstring unique = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++serial);
-        profile = L"AnimeLogon.Scene." + unique;
-        if (ok) ok = SUCCEEDED(CreateAppContainerProfile(profile.c_str(), L"AnimeLogon Scene", L"Isolated scene renderer", nullptr, 0, &package));
-        record(ok, L"creating the AppContainer profile");
-        SECURITY_CAPABILITIES caps{}; caps.AppContainerSid = package;
-        SIZE_T size = 0;
-        InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
-        std::vector<BYTE> storage(size);
-        auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
-        const bool initialized = InitializeProcThreadAttributeList(list, 2, 0, &size) != FALSE;
-        ok = ok && initialized && UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-            const_cast<HANDLE *>(handles.data()), handles.size() * sizeof(HANDLE), nullptr, nullptr) &&
-            UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps), nullptr, nullptr);
-        record(ok, L"setting inherited handles and AppContainer attributes");
-        job = CreateJobObjectW(nullptr, nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
-        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS | JOB_OBJECT_LIMIT_PROCESS_MEMORY;
-        limit.BasicLimitInformation.ActiveProcessLimit = 1; limit.ProcessMemoryLimit = (SIZE_T)memoryLimit;
-        ok = ok && job && SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
-        record(ok, L"setting the job limits");
-        PSECURITY_DESCRIPTOR sd = nullptr;
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(Access().c_str(), SDDL_REVISION_1, &sd, nullptr);
-        SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
-        std::wstring stationName = L"AnimeLogonScene" + unique;
-        const std::wstring desktopName = L"Renderer" + unique;
-        HWINSTA original = GetProcessWindowStation();
-        BOOL adminMember = FALSE; CheckTokenMembership(nullptr, admin, &adminMember);
-        // Windows permits only administrators to choose a station name. Ordinary users get
-        // a noninteractive station named by their authentication ID, plus a private desktop.
-        station = CreateWindowStationW(adminMember ? stationName.c_str() : nullptr, 0, WINSTA_ALL_ACCESS, &sa);
-        record(station != nullptr, L"creating the private window station");
-        if (station) {
-            DWORD nameBytes = 0; GetUserObjectInformationW(station, UOI_NAME, nullptr, 0, &nameBytes);
-            std::vector<wchar_t> name(nameBytes/sizeof(wchar_t)+1);
-            if (GetUserObjectInformationW(station, UOI_NAME, name.data(), nameBytes, &nameBytes)) stationName = name.data();
-        }
-        if (station && SetProcessWindowStation(station)) {
-            desktop = CreateDesktopW(desktopName.c_str(), nullptr, nullptr, 0, GENERIC_ALL, &sa);
-            record(desktop != nullptr, L"creating the private desktop");
-            if (!SetProcessWindowStation(original)) ok = false;
-        } else {
-            record(false, L"selecting the private window station");
-        }
-        if (sd) LocalFree(sd);
-        ok = ok && desktop;
-        record(ok, L"creating a private window station and desktop");
-        STARTUPINFOEXW si{}; si.StartupInfo.cb = sizeof(si); si.lpAttributeList = list;
-        std::wstring desktopPath = stationName + L"\\" + desktopName; si.StartupInfo.lpDesktop = desktopPath.data();
-        const std::wstring exe = paths::ModuleDir() + L"\\scene.exe";
-        std::wstring cmd = L"\"" + exe + L"\"";
-        for (HANDLE h : handles) cmd += L" " + std::to_wstring(reinterpret_cast<uintptr_t>(h));
-        for (size_t i = 0; i < placeholders; ++i) cmd += L" 0";
-        PROCESS_INFORMATION pi{};
-        wchar_t system[MAX_PATH]{}; GetWindowsDirectoryW(system,MAX_PATH);
-        std::wstring environment;
-        // The LowBox launcher expands the standard profile directories. No application
-        // environment, credentials or custom PATH entries are inherited.
-        for (const wchar_t *name : {L"ALLUSERSPROFILE",L"APPDATA",L"LOCALAPPDATA",L"PATH",L"ProgramData",
-             L"PUBLIC",L"SystemDrive",L"SystemRoot",L"TEMP",L"TMP",L"USERDOMAIN",L"USERNAME",L"USERPROFILE",L"WINDIR"}) {
-            wchar_t value[32768]{};
-            if (!wcscmp(name,L"PATH")) wcscpy_s(value,(std::wstring(system)+L"\\System32").c_str());
-            else if (!GetEnvironmentVariableW(name,value,(DWORD)std::size(value))) continue;
-            environment += name; environment += L'='; environment += value; environment += L'\0';
-        }
-        environment += L'\0';
-        if (ok) ok = CreateProcessAsUserW(token, exe.c_str(), cmd.data(), nullptr, nullptr, TRUE,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT,
-            environment.data(), system, &si.StartupInfo, &pi) != FALSE;
-        const DWORD error = GetLastError();
-        record(ok, L"starting scene.exe");
-        if (ok) {
-            process = pi.hProcess;
-            ok = AssignProcessToJobObject(job, process) != FALSE;
-            if (ok) ok = ResumeThread(pi.hThread) != (DWORD)-1;
-            if (!ok) TerminateProcess(process, 0);
-            CloseHandle(pi.hThread);
-            ALOG(L"scene: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", pi.dwProcessId, memoryLimit >> 20);
-        }
-        if (initialized) DeleteProcThreadAttributeList(list);
-        if (package) FreeSid(package);
-        if (token) CloseHandle(token);
-        return ok || Fail(why, failure.empty() ? Format(L"the isolated renderer could not start (%lu)", error) : failure);
+        sandbox::Options o;
+        o.program = paths::ModuleDir() + L"\\scene.exe";
+        for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
+        for (size_t i = 0; i < placeholders; ++i) o.arguments += L" 0";
+        o.inherit = handles;
+        o.memory = memoryLimit;
+        o.profile = L"AnimeLogon.Scene";
+        o.displayName = L"AnimeLogon Scene";
+        o.description = L"Isolated scene renderer";
+        o.stationPrefix = L"AnimeLogonScene";
+        o.desktopPrefix = L"Renderer";
+        if (!child.Start(o, why)) return false;
+        ALOG(L"scene: AppContainer child %lu, no capabilities, private desktop, job limit %llu MiB", child.id(), memoryLimit >> 20);
+        return true;
     }
 };
 Host::Host() = default;
@@ -332,8 +182,8 @@ bool Host::Poll() {
 bool Host::Ready() const { return s_ && s_->received && s_->status->state == 2; }
 bool Host::Failed(std::wstring *why) const {
     if (!s_) { Fail(why, L"renderer is unavailable"); return true; }
-    if (WaitForSingleObject(s_->process, 0) == WAIT_OBJECT_0) {
-        DWORD code = 0; GetExitCodeProcess(s_->process, &code); Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
+    if (WaitForSingleObject(s_->child.process(), 0) == WAIT_OBJECT_0) {
+        DWORD code = 0; GetExitCodeProcess(s_->child.process(), &code); Fail(why, Format(L"renderer exited (0x%08X)", code)); return true;
     }
     if (s_->status->state < 0) {
         const std::wstring error(s_->status->error, wcsnlen_s(s_->status->error, std::size(s_->status->error)));
@@ -452,9 +302,9 @@ bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, s
     // Until it says it is done or failed, or ends without saying.
     const ULONGLONG deadline = GetTickCount64() + kBakeSeconds * 1000ull;
     while (s.status->state == 0) {
-        if (WaitForSingleObject(s.process, 20) == WAIT_OBJECT_0 && s.status->state == 0) {
+        if (WaitForSingleObject(s.child.process(), 20) == WAIT_OBJECT_0 && s.status->state == 0) {
             DWORD code = 0;
-            GetExitCodeProcess(s.process, &code);
+            GetExitCodeProcess(s.child.process(), &code);
             return Fail(why, Format(L"the renderer ended while drawing the Lottie animation (0x%08X)", code));
         }
         if (GetTickCount64() > deadline) return Fail(why, L"the renderer took too long drawing the Lottie animation");

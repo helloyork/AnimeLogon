@@ -87,6 +87,19 @@ std::wstring NumberText(double n) {
 
 }  // namespace
 
+bool Equal(const Value &a, const Value &b) {
+    if (a.type() != b.type()) return false;
+    if (a.type() != Value::Type::Table) return a == b;
+    const Table *x = a.table(), *y = b.table();
+    if (x == y) return true;
+    if (!x || !y || x->list.size() != y->list.size() || x->fields.size() != y->fields.size()) return false;
+    for (size_t i = 0; i < x->list.size(); ++i)
+        if (!Equal(x->list[i], y->list[i])) return false;
+    for (auto i = x->fields.begin(), j = y->fields.begin(); i != x->fields.end(); ++i, ++j)
+        if (i->first != j->first || !Equal(i->second, j->second)) return false;
+    return true;
+}
+
 std::wstring ToText(const Value &value) {
     switch (value.type()) {
         case Value::Type::String: return value.string();

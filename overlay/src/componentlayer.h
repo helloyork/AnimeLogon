@@ -39,6 +39,12 @@ public:
     // The store block of the component `component` (componentdata.h), for each of its placements; one
     // added later starts from the last block given for its component.
     void SetStore(const std::wstring &component, const animelogon::expr::Value &store);
+    // Whether the backend of `component` is up (service.ready), for each of its placements; and the
+    // buttons of `instance` whose call of the backend has not been answered yet, by key (pending:).
+    void SetReady(const std::wstring &component, bool ready);
+    void SetPending(size_t instance, const std::vector<std::wstring> &keys);
+    // The component `instance` places (its id), empty for format 1.
+    std::wstring ComponentOf(size_t instance) const { return instance < components_.size() ? components_[instance] : std::wstring(); }
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
     void SetSession(bool locked, const std::wstring &user);
     // What the output device plays, for every instance's spectra, once a frame; whether any
@@ -94,6 +100,8 @@ private:
     std::vector<int> pages_, page_;
     std::vector<std::wstring> components_;  // for each view: its component's id, empty for format 1
     std::map<std::wstring, animelogon::expr::Value> stores_;
+    std::map<std::wstring, bool> ready_;           // by component
+    std::vector<std::vector<std::wstring>> pending_;  // for each view
     bool locked_ = false;
     std::wstring user_;
     std::optional<animelogon::data::Snapshot> data_;

@@ -677,6 +677,8 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     for (const wchar_t *retired : kRetired) RemoveFileOrQueue(targetDir + L"\\" + retired);
     e = SceneReadAccess(targetDir,true);
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\scene.exe",false);
+    // Components' backends run from it in the same zero-capability sandbox.
+    if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\backend.exe",false);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.scene_acl"),e));
 
     // The still the logon screen covers itself with until the overlay has baked the theme's. One
