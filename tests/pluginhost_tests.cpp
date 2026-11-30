@@ -116,6 +116,22 @@ TEST(PluginEngineHandsOverFramesAndTheScreen) {
     CHECK(plugin::LeftAsItMay(code));
 }
 
+// An engine built as a console program gets no console window: started from the settings app, which has
+// no console, each preview would otherwise open one on the person's desktop. Seen here as the engine not
+// sharing the test program's console, which it would without CREATE_NO_WINDOW -- whether or not that
+// console shows a window where the tests run.
+TEST(PluginEngineOpensNoConsoleWindow) {
+    const ComPtr<ID3D11Device> device = Warp();
+    CHECK(device);
+    if (!device) return;
+    plugin::Engine e;
+    std::wstring why;
+    CHECK(e.Start(device.Get(), FakeLaunch(L"console"), &why));
+    CHECK(Within(e, 15000, [&] { return e.taken() >= 1; }));
+    CHECK(e.room() == "shared=0");
+    e.Stop(1000);
+}
+
 // Woken, the host hands the engine its components on the furniture texture (pluginipc.h
 // Command::furniture), drawn just before the wake; an engine that draws them takes them and says so
 // before it takes over, so the lock screen can go at once.

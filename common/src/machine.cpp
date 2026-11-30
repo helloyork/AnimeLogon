@@ -5,6 +5,7 @@
 #include "animelogon/log.h"
 #include "animelogon/i18n.h"
 #include "animelogon/paths.h"
+#include "animelogon/settings.h"
 #include "animelogon/text.h"
 
 namespace animelogon::machine {
@@ -164,6 +165,10 @@ DWORD Restore(const Tracked &t) {
     return e;
 }
 
+// Set to 1 while restart_sign_in is on (settings.h), recorded first.
+const Tracked kRestartSignOn = {L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+                                L"DisableAutomaticRestartSignOn", L"System.DisableAutomaticRestartSignOn"};
+
 // Removed only while it says 1, and recorded first.
 const Tracked kDisabledByPolicy = {kSystemPolicyKey, L"DisableLogonBackgroundImage",
                                    L"System.DisableLogonBackgroundImage"};
@@ -274,6 +279,18 @@ DWORD RestoreWindowsLockScreen() {
     // The key only once every value in it is back.
     if (first != ERROR_SUCCESS) return first;
     return RestoreKey(kPolicyTrackedKey);
+}
+
+bool RestartSignInApplied() {
+    DWORD v = 0;
+    return AsDword(ReadValue(kRestartSignOn.key, kRestartSignOn.value), &v) && v == 1;
+}
+
+DWORD ApplyRestartSignIn(bool showSignIn) {
+    if (!showSignIn) return Restore(kRestartSignOn);
+    if (RestartSignInApplied()) return ERROR_SUCCESS;
+    const DWORD e = Remember(kRestartSignOn);
+    return e == ERROR_SUCCESS ? WriteDword(kRestartSignOn.key, kRestartSignOn.value, 1) : e;
 }
 
 bool WindowsLockScreenApplied() {
@@ -442,6 +459,11 @@ DWORD TurnOn(const std::wstring &launcherPath) {
     if (e == ERROR_SUCCESS) e = SetServiceAutoStart(true);
     if (e == ERROR_SUCCESS) e = ApplyWindowsLockScreen();
     if (e == ERROR_SUCCESS) {
+        // Not a reason to stay off: the logon screen tries again each time it comes up.
+        const DWORD signIn = ApplyRestartSignIn(LoadSettings(false).restartSignIn);
+        if (signIn != ERROR_SUCCESS) ALOG(L"turn on: the restart sign-in policy could not be set (%lu)", signIn);
+    }
+    if (e == ERROR_SUCCESS) {
         ClearPausedMarker();
         e = StartLauncherService();
     }
@@ -461,6 +483,8 @@ DWORD TurnOff() {
     const DWORD stop = StopLauncherService();
     const DWORD start = SetServiceAutoStart(false);
     const DWORD restore = RestoreWindowsLockScreen();
+    const DWORD restart = ApplyRestartSignIn(false);
+    if (restart != ERROR_SUCCESS) ALOG(L"turn off: the restart sign-in policy could not be put back (%lu)", restart);
     if (stop != ERROR_SUCCESS) return stop;
     if (start != ERROR_SUCCESS) return start;
     return restore != ERROR_SUCCESS ? restore : signIn;

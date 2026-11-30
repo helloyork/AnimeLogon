@@ -1161,6 +1161,8 @@ int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result)
         info.height = m.height;
         info.pluginVersion = m.version;
         info.pluginContract = m.contract;
+        info.pluginCoverGain = m.coverGain;
+        info.pluginCoverOffset = m.coverOffset;
         // What the plugin is held to each time before its program starts (plugin::CheckInstalled).
         info.sha256 = c.sha256;
         SYSTEMTIME st;

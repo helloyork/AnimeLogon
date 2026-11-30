@@ -10,6 +10,7 @@ import {
   Play16Regular,
   Stop16Regular,
   Battery1016Regular,
+  Checkmark12Filled,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Clock16Regular,
@@ -23,14 +24,14 @@ import {
   Warning16Regular,
 } from '@fluentui/react-icons';
 import { ARRIVE, calm } from '../motion';
-import { greetingUrl, musicUrl, send, wallpaperUrl } from '../native';
+import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, openFeed, select, setState, showSoundSettings, useStore } from '../store';
 import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
-import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, type View } from './fields';
+import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
 import { FocusField, hasFocus } from './FocusMark';
 import { adjustment, centreOf, clamp, geometry, placeCentre } from './geometry';
 
@@ -144,18 +145,53 @@ const describe = (i: Instance) =>
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
 // A scene's settings under the headings of its own groups, leaving out those another setting hides.
+// Switches with a picture (a plugin's rooms) next to each other are one grid of tiles, ticked while on,
+// as pictures are chosen elsewhere (dialogs.css .pick).
 function sceneFields(settings: Setting[]) {
   const out: ReactNode[] = [];
   let group = '';
+  let tiles: Setting[] = [];
+  const flush = () => {
+    if (!tiles.length) return;
+    out.push(<SettingTiles key={'tiles:' + tiles[0].id} settings={tiles} label={group} />);
+    tiles = [];
+  };
   for (const st of settings) {
     if (st.shown === false) continue;
     if ((st.group ?? '') !== group) {
+      flush();
       group = st.group ?? '';
       if (group) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
     }
+    if (st.kind === 'toggle' && st.image) {
+      tiles.push(st);
+      continue;
+    }
+    flush();
     out.push(<SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />);
   }
+  flush();
   return out;
+}
+
+function SettingTiles({ settings, label }: { settings: Setting[]; label: string }) {
+  return (
+    <div className="pictures ptiles" role="group" aria-label={label || undefined}>
+      {settings.map(st => {
+        const on = st.value === 'on';
+        return (
+          <button key={st.id} type="button" className={cx('pick', on && 'on')} role="switch" aria-checked={on}
+            title={st.detail || undefined} onClick={() => writer('wallpaper', st.id)(on ? 'off' : 'on')}>
+            <span className="picbox">
+              <img className="pic" src={ORIGIN + st.image} alt="" draggable={false} />
+              <span className="tick" aria-hidden="true">{on && <Checkmark12Filled />}</span>
+            </span>
+            <span className="ellipsis">{st.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 /* --- sound --- */
