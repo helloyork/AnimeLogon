@@ -28,7 +28,7 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 
 ## 安装
 
-> 1.0.0 及更早的版本没有代码签名，见[代码签名政策](#代码签名政策)。
+> 程序没有代码签名。
 
 1. 从 [Releases](https://github.com/helloyork/AnimeLogon/releases) 下载安装程序 `AnimeLogon-<版本>-setup.exe`。x64 和 ARM64 电脑使用同一个安装程序，它会安装与电脑处理器对应的版本。访问 GitHub 慢的话，也可以从 [GitCode 镜像](https://gitcode.com/nominaawa/AnimeLogon/releases)下载同一个文件。
 2. 运行安装程序，按向导完成安装。向导第一页可以选择语言。如果 Windows 提示「Windows 已保护你的电脑」，选择 **更多信息 > 仍要运行**。
@@ -124,8 +124,10 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `<文件>.alplugin` | 在显示警告后安装该插件，与「设置 › 插件 › 安装插件」相同。双击 .alplugin 文件即以此方式运行 AnimeLogon。可与 `--sandbox` 同时使用。 |
 | `--switch-on`、`--switch-off` | 启用或停用 AnimeLogon，与设置中的开关相同。需要管理员权限。退出代码：`0` 完成，`1` 失败，`4` 未以管理员身份运行。 |
 | `--lock-feed`、`--unlock-feed` | 锁定「组件数据」页（锁定后窗口需以管理员权限才能打开此页），或解除锁定。需要管理员权限，退出代码同上。 |
+| `push <频道> <JSON 文件>`、`push <频道> -` | 将 JSON（`-` 表示从标准输入读取）发送给监听该推送频道的组件。已登录用户会话中的任何程序都可以运行此命令。退出代码：`0` 已接受，`1` 无法连接 AnimeLogon 服务，`2` 参数无法识别，`3` 不是可推送的 JSON，`4` 没有组件监听该频道，`5` 被拒绝，`6` 被部分组件拒绝，`7` 推送过于频繁，请稍后重试。参见[推送频道](skills/animelogon-components/reference/format-2.md#push-channels)。 |
+| `listen <频道> [--once]` | 逐行输出组件在推送频道上发送的事件（每行一个 JSON），包括无人监听期间发送的事件。指定 `--once` 时输出第一个事件后退出。退出代码：`0` 已输出事件（`--once`），`1` 无法连接服务，`2` 参数无法识别。 |
 
-参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
+参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。它是 Windows 程序：在 PowerShell 中需将其输出通过管道传出（`& animelogon.exe push todo tasks.json | Out-Host`），PowerShell 才会等待它结束并设置 `$LASTEXITCODE`。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
 
 ### 文件位置
 
@@ -200,21 +202,6 @@ cmake --build --preset x64-release
 - CI 会为每个拉取请求构建 x64 和 ARM64 版本。
 - 请勿提交视频或图片文件，也不要引入许可证与 MPL 2.0 不兼容的代码。
 - 提交的贡献与其余代码一样，以 MPL 2.0 授权。
-
-## 代码签名政策
-
-Code signing policy: Free code signing provided by [SignPath.io](https://signpath.io), certificate
-by [SignPath Foundation](https://signpath.org).
-
-即由 SignPath.io 免费提供代码签名，证书由 SignPath Foundation 颁发。1.0.0 之后的版本将以这种方式签名；
-1.0.0 及更早的版本没有签名。
-
-签名的程序由 GitHub Actions 从本仓库构建，每个版本签名前都要经人工批准。
-
-- 提交与审阅：[Nomen (helloyork)](https://github.com/helloyork)
-- 批准签名：[Nomen (helloyork)](https://github.com/helloyork)
-
-隐私：除非用户或安装、使用本程序的人明确要求，本程序不会向其他联网系统传输任何信息。
 
 ## 许可证
 

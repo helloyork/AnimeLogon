@@ -218,6 +218,53 @@ TEST(FeedSectionRefusesWhatItDoesNotTake) {
     CHECK(ReadError(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"store.tags\"/></settings>").empty());
 }
 
+TEST(MetaSaysTheComponentsKindAndPreview) {
+    alc::Component c;
+    CHECK(ReadError(L"<meta format=\"2\" name=\"t\" category=\"weather\" preview=\"assets/preview.png\"/>\n", &c).empty());
+    CHECK(c.category == L"weather" && c.preview == L"assets/preview.png");
+    // A kind a later version knows is kept as written; the library shows it as other.
+    CHECK(ReadError(L"<meta format=\"2\" name=\"t\" category=\"games\"/>\n", &c).empty() && c.category == L"games");
+    CHECK(!IsComponentCategory(L"games") && IsComponentCategory(L"weather"));
+    CHECK(Refused(L"<meta format=\"2\" name=\"t\" category=\"Time\"/>\n", L"lowercase letters"));
+    CHECK(Refused(L"<meta format=\"2\" name=\"t\" category=\"\"/>\n", L"lowercase letters"));
+    CHECK(Refused(L"<meta format=\"2\" name=\"t\" preview=\"preview.png\"/>\n", L"names an image"));
+    CHECK(Refused(L"<meta format=\"2\" name=\"t\" preview=\"assets/sound.wav\"/>\n", L"names an image"));
+    // The built-in ones, which cannot say it, have their kinds all the same.
+    for (const ComponentEntry &e : ListComponents())
+        if (e.builtIn) CHECK(IsComponentCategory(e.category) && e.installed == 0);
+}
+
+TEST(FeedModulesGiveSamplesForTheLibrary) {
+    alc::Component c;
+    CHECK(ReadError(kMeta + L"<feed>"
+                            L"<text id=\"city\" label=\"c\" sample=\"Shanghai\"/>"
+                            L"<number id=\"days\" label=\"d\" min=\"0\" sample=\"33\"/>"
+                            L"<toggle id=\"on\" label=\"o\" sample=\"true\"/>"
+                            L"<place id=\"home\" label=\"h\" sample=\"31.23,121.47,Shanghai, China\"/>"
+                            L"<choice id=\"mood\" label=\"m\" sample=\"calm\"><option value=\"calm\" label=\"Calm\"/></choice>"
+                            L"<text id=\"none\" label=\"n\"/>"
+                            L"<list id=\"tasks\" label=\"t\"><text id=\"title\" label=\"t\" required=\"true\"/><toggle id=\"done\" label=\"d\"/>"
+                            L"<item title=\"Write\" done=\"true\"/><item title=\"Read\"/></list>"
+                            L"</feed>", &c).empty());
+    const Value store = alc::SampleStore(c.feed);
+    const expr::Table *t = store.table();
+    CHECK(t && t->fields.size() == 6 && t->Field(L"none").nil());
+    CHECK(t && t->Field(L"city").string() == L"Shanghai" && t->Field(L"days").number() == 33 && t->Field(L"on").boolean());
+    CHECK(t && t->Field(L"home").table()->Field(L"name").string() == L"Shanghai, China" && t->Field(L"home").table()->Field(L"lon").number() == 121.47);
+    const expr::Table *tasks = t ? t->Field(L"tasks").table() : nullptr;
+    CHECK(tasks && tasks->list.size() == 2 && tasks->list[0].table()->Field(L"done").boolean() && tasks->list[1].table()->Field(L"done").nil());
+    // A sample is a value the module takes.
+    CHECK(Refused(kMeta + L"<feed><number id=\"n\" label=\"n\" max=\"5\" sample=\"6\"/></feed>", L"the sample of n"));
+    CHECK(Refused(kMeta + L"<feed><toggle id=\"o\" label=\"o\" sample=\"yes\"/></feed>", L"the sample of o"));
+    CHECK(Refused(kMeta + L"<feed><choice id=\"c\" label=\"c\" sample=\"x\"><option value=\"a\" label=\"A\"/></choice></feed>", L"the sample of c"));
+    CHECK(Refused(kMeta + L"<feed><place id=\"p\" label=\"p\" sample=\"north\"/></feed>", L"the sample of p"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\" sample=\"x\"><text id=\"t\" label=\"t\"/></list></feed>", L"has no attribute sample"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><text id=\"t\" label=\"t\" sample=\"x\"/></list></feed>", L"has no attribute sample"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><text id=\"t\" label=\"t\" required=\"true\"/><item/></list></feed>", L"needs t"));
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><text id=\"t\" label=\"t\"/><item u=\"x\"/></list></feed>", L"has no field u"));
+    CHECK(Refused(kMeta + L"<feed><note text=\"n\" sample=\"x\"/></feed>", L"has no attribute sample"));
+}
+
 TEST(FeedModulesCheckTheirValues) {
     const alc::Component c = Todo();
     auto ok = [&](const wchar_t *id, const Value &v) { return alc::IsModuleValue(*alc::FindModule(c.feed, id), v, nullptr); };

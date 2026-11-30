@@ -11,6 +11,7 @@ import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, 
 import { Button, Crumbs, IconButton } from '../ui/controls';
 import { Canvas } from './Canvas';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf } from './geometry';
+import { AddPanel } from './AddPanel';
 import { Inspector } from './Inspector';
 
 const RATIOS = [[16, 9], [16, 10], [21, 9], [32, 9], [4, 3]];
@@ -64,7 +65,7 @@ export function EditorPage() {
       </header>
       <div className="editor">
         <Canvas />
-        <Inspector />
+        {s.adding ? <AddPanel /> : <Inspector />}
       </div>
     </div>
   );

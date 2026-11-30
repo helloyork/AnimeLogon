@@ -141,6 +141,7 @@ struct Run {
     std::vector<Instance> instances;
     bool network = false;               // its backend may use the network (a lock screen's only)
     std::vector<std::wstring> secrets;  // its secrets filled in (secret.<id> is true)
+    expr::Value channels;    // the last value pushed on each channel it listens on, by channel
 };
 
 class Manager {
@@ -164,7 +165,8 @@ public:
     };
     // `report` gets, in order: Write (a backend's), Reply (to a call), Ready (whether a component's
     // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log
-    // (`ok`: the manager's own words about a backend starting or ending; otherwise what it printed).
+    // (`ok`: the manager's own words about a backend starting or ending; otherwise what it printed),
+    // Emit (an event it emitted on a channel, for the service to keep for listeners).
     Manager(Options options, std::function<void(const Message &)> report);
     ~Manager();
 
@@ -182,6 +184,8 @@ public:
     // A block of `component` changed elsewhere, or the service refused its backend's write.
     void Changed(const std::wstring &component, Block block, const std::vector<Change> &changes, Source from);
     void Refused(const std::wstring &component, Block block, const expr::Value &whole, const std::wstring &why);
+    // A value pushed on `channel`, which `component` listens on: its backend's on_push, while it runs.
+    void Push(const std::wstring &component, const std::wstring &channel, const expr::Value &value);
     // Takes what the backends sent and keeps the times: as often as one likes.
     void Tick();
     // Hands `component`'s backend what the network answered (Fetched, WsMessage, WsClosed), if it

@@ -97,6 +97,8 @@ constexpr size_t kFavoritesMax = 1024;
 // The plugins (plugin.h) whose program is not to be started; settings.ini remembers up to
 // kDisabledPluginsMax of them.
 constexpr size_t kDisabledPluginsMax = 256;
+// The settings app remembers up to kStandaloneComponentsMax components installed on their own.
+constexpr size_t kStandaloneComponentsMax = 4096;
 
 // The logon screen can move through a list of themes (rotation.h). When it moves on:
 enum class RotationTrigger {
@@ -306,6 +308,11 @@ struct Settings {
     // with its components, and gives way when woken as any theme does; nothing of the plugin's runs,
     // on the logon screen, before it or in the settings app's preview.
     std::vector<std::wstring> disabledPlugins;
+    // `standalone_components`: the imported components the person installed on their own, from a
+    // component file rather than with a theme, by their ids, comma-separated, at most
+    // kStandaloneComponentsMax. Deleting a theme never takes these with it; a component that came
+    // with a theme goes with the last theme that names it. Only the settings app reads it.
+    std::vector<std::wstring> standaloneComponents;
     // `rotation`: whether the logon screen moves through `rotation_themes` (comma-separated theme
     // ids, at most kRotationMax) instead of always showing `theme`; `rotation_trigger` (interval or
     // lock), `rotation_minutes` and `rotation_order` (sequential or shuffle) say how. `theme` is then

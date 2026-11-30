@@ -5,7 +5,8 @@
 // network, from MachineFeed when a component reads them -- the keyboard, read here when a
 // component reads it -- the wallpaper as components have changed it, from the screen itself -- and the
 // cover of what plays and the person's account picture, from the service's copies of what their own
-// session sent (animelogon/livepicture.h), when a component reads them.
+// session sent (animelogon/livepicture.h), when a component reads them -- and their notifications,
+// calendar and focus likewise (animelogon/sessiondata.h).
 #pragma once
 
 #include <windows.h>
@@ -38,6 +39,9 @@ public:
         cover_.wanted = cover_.wanted || cover;
         picture_.wanted = picture_.wanted || picture;
     }
+    // Reads the notifications, calendar and focus from the signed-in person's session from now on, as
+    // the service kept them (animelogon/sessiondata.h).
+    void ReadSessionData() { sessionData_.wanted = true; }
     // What was asked of what plays, shown until it answers (MediaControl::Shown); null: nothing.
     void SetMediaControl(MediaControl *control) { control_ = control; }
     // The wallpaper as it is now (data::Wallpaper), for the next Poll.
@@ -54,9 +58,11 @@ private:
     };
     // Reads the picture of `kind` again if its file changed; true when it did.
     bool PollPicture(animelogon::live::PictureKind kind, PictureFile &file, ULONGLONG now, animelogon::data::Picture *out);
+    // Reads the notifications, calendar and focus again if their file changed.
+    void PollSessionData(ULONGLONG now, animelogon::data::Snapshot *out);
 
     DWORD session_;
-    PictureFile cover_, picture_;
+    PictureFile cover_, picture_, sessionData_;
     bool media_;
     SystemControl *system_ = nullptr;
     MachineFeed *machine_ = nullptr;

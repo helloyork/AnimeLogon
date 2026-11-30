@@ -34,9 +34,11 @@ constexpr const wchar_t *kRecordKey = L"Software\\AnimeLogon\\LockScreen";
 // Windows Spotlight's switch for the lock screen; setting a picture turns it off.
 constexpr const wchar_t *kSpotlightKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager";
 constexpr const wchar_t *kSpotlightValue = L"RotatingLockScreenEnabled";
-// How often the picture is compared even when signin.ini has not changed, and how long a picture
-// Windows refused waits before it is tried again (a policy can forbid changing it).
-constexpr ULONGLONG kCheckMs = 30000;
+// How often the picture is compared even when signin.ini has not changed: each second, so that a
+// picture another program put in its place is gone before the screen is likely to be locked again
+// (lockcontest.h). And how long a picture Windows refused waits before it is tried again (a policy
+// can forbid changing it).
+constexpr ULONGLONG kCheckMs = 1000;
 constexpr ULONGLONG kRetryMs = 10 * 60 * 1000;
 constexpr uint32_t kMaxPictureBytes = 64 * 1024 * 1024;
 
@@ -208,12 +210,28 @@ void Keeper::Tick() {
         return;
     }
     if (failed_ == want.key && now < retryAt_) return;
+    // The picture set last, replaced since by another (the person, Spotlight, another program).
+    const bool taken = applied_ == want.key;
+    if (taken && !contest_.Allowed(now)) {
+        if (!contestSaid_)
+            ALOG(L"agent: the lock screen picture keeps being changed (now %s) -- it is set back every %llu s for now", current.c_str(),
+                 Contest::kSpanMs / 2000);
+        contestSaid_ = true;
+        return;
+    }
     Record(current);
     try {
         Set(want.image);
-        applied_ = want.key;
         failed_.clear();
-        ALOG(L"agent: the lock screen picture is now theme %s's (%s)", want.theme.c_str(), want.key.c_str());
+        if (taken) {
+            contest_.SetBack(now);
+            ALOG(L"agent: the lock screen picture had been changed to %s -- theme %s's is set back", current.c_str(), want.theme.c_str());
+        } else {
+            applied_ = want.key;
+            contest_.Reset();
+            contestSaid_ = false;
+            ALOG(L"agent: the lock screen picture is now theme %s's (%s)", want.theme.c_str(), want.key.c_str());
+        }
     } catch (const winrt::hresult_error &e) {
         failed_ = want.key;
         retryAt_ = now + kRetryMs;

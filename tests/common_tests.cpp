@@ -57,10 +57,16 @@ TEST(SettingsRoundTrip) {
     s.componentInput = false;
     s.restartSignIn = false;
     s.disabledPlugins = {L"00000000c0ffee01", L"00000000c0ffee02"};
+    s.standaloneComponents = {L"0123456789abcdef", L"fedcba9876543210"};
     std::vector<std::wstring> problems;
     const Settings t = ParseSettings(SerializeSettings(s), &problems);
     CHECK(problems.empty());
     CHECK(t.disabledPlugins == s.disabledPlugins && Settings{}.disabledPlugins.empty());
+    CHECK(t.standaloneComponents == s.standaloneComponents && Settings{}.standaloneComponents.empty());
+    // Only imported components' ids, each once.
+    CHECK(ParseSettings(L"standalone_components = 0123456789abcdef,default,clock,0123456789abcdef\r\n", &problems).standaloneComponents ==
+          std::vector<std::wstring>{L"0123456789abcdef"});
+    problems.clear();
     // Only plugin ids, each once.
     const Settings u = ParseSettings(L"disabled_plugins = 00000000c0ffee01, nope,00000000c0ffee01\r\n", &problems);
     CHECK(u.disabledPlugins == std::vector<std::wstring>{L"00000000c0ffee01"} && !problems.empty());

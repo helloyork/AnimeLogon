@@ -1,4 +1,4 @@
-<meta format="2" name="Battery ring" author="AnimeLogon"/>
+<meta format="2" name="Battery ring" author="AnimeLogon" category="system"/>
 
 <!-- A ring that fills with the charge, easing to each new level, red when low, and the percentage
      beside it. Nothing is drawn on a machine without a battery. -->

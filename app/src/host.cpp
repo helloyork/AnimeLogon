@@ -24,6 +24,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/i18n.h"
@@ -1543,6 +1544,41 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
+    } else if (path.rfind(L"component/", 0) == 0) {
+        // The component library's pictures of a component:
+        //   component/<id>.bmp?w=       it alone with its samples on a display w wide (16:9), cut to
+        //                               what it draws, its transparency kept
+        //   component/<id>/layer.png?w=&h=  it alone over nothing where it places itself on a display
+        //                               that size: the theme page's stage, before it is added
+        //   component/<id>/preview.bmp  the picture its author gave (<meta preview>)
+        const std::wstring rest = path.substr(10);
+        const size_t slash = rest.find(L'/');
+        const std::wstring id = slash == std::wstring::npos ? (EndsWith(rest, L".bmp") ? rest.substr(0, rest.size() - 4) : L"")
+                                                            : rest.substr(0, slash);
+        const std::wstring what = slash == std::wstring::npos ? L"" : rest.substr(slash + 1);
+        const auto entry = std::find_if(library_.components().begin(), library_.components().end(),
+                                        [&](const ComponentEntry &c) { return c.id == id; });
+        type = L"image/bmp";
+        if (entry == library_.components().end()) {
+        } else if (what == L"preview.bmp") {
+            const std::wstring file = entry->preview.empty() ? L"" : alc::ImageFile(ComponentDir(id), entry->preview);
+            std::wstring why;
+            if (!file.empty() && secure::IsTrusted(file, &why)) streamed = file;
+        } else if (what == L"layer.png") {
+            const UINT w = ParamSize(query, L"w", 960, 3840), h = ParamSize(query, L"h", 540, 3840);
+            if (pictures_.Component(id, w, h, &p)) body = Png(p);
+            type = L"image/png";
+        } else if (what.empty()) {
+            const UINT w = ParamSize(query, L"w", 1280, 2560), h = std::max(1u, w * 9 / 16);
+            if (pictures_.Component(id, w, h, &p)) {
+                RECT box = Visible(p.bgra.data(), w, h);
+                // A little room round what it draws, so that a shadow or a glow is not cut.
+                const LONG pad = (LONG)(h / 60);
+                if (!IsRectEmpty(&box)) box = {std::max(0L, box.left - pad), std::max(0L, box.top - pad),
+                                               std::min((LONG)w, box.right + pad), std::min((LONG)h, box.bottom + pad)};
+                body = AlphaBmp(p.bgra.data(), w, h, box);
+            }
+        }
     } else if (path.rfind(L"thumb/", 0) == 0 && EndsWith(path, L".bmp")) {
         const std::wstring id = path.substr(6, path.size() - 10);
         if (library_.Entry(id)) {
@@ -1953,6 +1989,10 @@ void Host::OnMessage(const json::Value &m) {
         ImportWorkshop(m[L"items"], m[L"wallpaper"].Bool());
     } else if (op == L"importComponent") {
         ImportComponent(m[L"add"].Bool());
+    } else if (op == L"removeComponent") {
+        RemoveComponent(m[L"component"].Str());
+    } else if (op == L"addComponentTo") {
+        AddComponentTo(m[L"component"].Str(), m[L"theme"].Str());
     } else if (op == L"newTheme") {
         NewTheme(m[L"name"].Str(), m[L"wallpaper"].Str());
     } else if (op == L"copy") {
@@ -2720,6 +2760,8 @@ void Host::CommitComponent(const PendingComponent &pending) {
     secure::RemoveTree(dir);
     if (code == commit::kOk) {
         library_.Reload();
+        // Installed on its own: deleting a theme never takes it (settings.h standalone_components).
+        if (library_.MarkStandalone(id)) Save();
         Toast(i18n::Tr("msg.imported_component", {{L"name", pending.name}}));
         if (add && !library_.open().empty()) {
             const std::wstring instance = library_.AddInstance(id);
@@ -2737,6 +2779,43 @@ void Host::CommitComponent(const PendingComponent &pending) {
         Problem(i18n::Tr("msg.import_write.component"));
     }
     SendState();
+}
+
+void Host::RemoveComponent(const std::wstring &id) {
+    if (RefuseWhileBusy() || IsBuiltInComponent(id)) return;
+    const auto entry = std::find_if(library_.components().begin(), library_.components().end(),
+                                    [&](const ComponentEntry &c) { return c.id == id; });
+    if (entry == library_.components().end()) return;
+    const std::wstring name = entry->name;
+    const int code = commit::RunElevated(hwnd_, L"--remove-component " + id);
+    library_.Reload();
+    const bool gone = std::none_of(library_.components().begin(), library_.components().end(),
+                                   [&](const ComponentEntry &c) { return c.id == id; });
+    // The themes that showed it show it as missing until it is installed again; it is no longer
+    // one the person installed on their own.
+    if (gone && library_.ForgetComponent(id)) Save();
+    pictures_.Forget();
+    if (code == commit::kOk && gone) Toast(i18n::Tr("msg.component_deleted", {{L"name", name}}));
+    else if (code == commit::kDeclined) Toast(i18n::Tr("msg.cancelled"));
+    else Problem(i18n::Tr("msg.component_delete_failed", {{L"name", name}}));
+    if (!library_.open().empty()) RenderPreview();
+    SendState();
+    if (!library_.open().empty()) SendPreview(0);
+}
+
+void Host::AddComponentTo(const std::wstring &component, const std::wstring &theme) {
+    const ThemeEntry *e = library_.Entry(theme);
+    if (!e) return;
+    const std::wstring name = e->builtIn ? i18n::Label(e->name) : e->name;
+    if (library_.AddInstanceTo(theme, component).empty()) {
+        Problem(i18n::Tr("msg.component_no_room", {{L"name", name}}));
+        return;
+    }
+    Save();
+    Toast(i18n::Tr("msg.component_added", {{L"name", name}}));
+    if (library_.open() == theme) RenderPreview();
+    SendState();
+    if (library_.open() == theme) SendPreview(0);
 }
 
 void Host::ImportSound(bool music, const std::wstring &setting) {

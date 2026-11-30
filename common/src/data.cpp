@@ -282,6 +282,18 @@ Snapshot Sample(uint64_t now) {
     s.keyboard.language = L"en-US";
     s.cover = SampleCover();
     s.picture = SamplePicture();
+    s.notifications.count = 3;
+    s.notifications.latest = {
+        {i18n::Tr("sample.notification.app"), i18n::Tr("sample.notification.title"), i18n::Tr("sample.notification.text"), now - 4 * 60 * 10000000ull},
+        {i18n::Tr("sample.notification.app2"), i18n::Tr("sample.notification.title2"), L"", now - 42 * 60 * 10000000ull},
+    };
+    s.calendar.has = true;
+    s.calendar.title = i18n::Tr("sample.calendar.title");
+    s.calendar.location = i18n::Tr("sample.calendar.location");
+    s.calendar.start = now + 25 * 60 * 10000000ull;
+    s.calendar.end = s.calendar.start + 30 * 60 * 10000000ull;
+    s.focus.active = 0;
+    s.focus.dnd = 0;
     return s;
 }
 
@@ -322,6 +334,16 @@ unsigned Differences(const Snapshot &a, const Snapshot &b) {
     auto differ = [](const Picture &p, const Picture &q) { return p.has() != q.has() || (p.has() && p.id != q.id); };
     if (differ(a.cover, b.cover)) parts |= kCoverPart;
     if (differ(a.picture, b.picture)) parts |= kPicturePart;
+    const Notifications &g = a.notifications, &h = b.notifications;
+    bool latest = g.count != h.count || g.latest.size() != h.latest.size();
+    for (size_t i = 0; !latest && i < g.latest.size(); ++i)
+        latest = g.latest[i].app != h.latest[i].app || g.latest[i].title != h.latest[i].title || g.latest[i].text != h.latest[i].text ||
+                 g.latest[i].at != h.latest[i].at;
+    if (latest) parts |= kNotificationsPart;
+    const Calendar &k = a.calendar, &l = b.calendar;
+    if (k.has != l.has || k.title != l.title || k.location != l.location || k.start != l.start || k.end != l.end || k.allDay != l.allDay)
+        parts |= kCalendarPart;
+    if (a.focus.active != b.focus.active || a.focus.dnd != b.focus.dnd) parts |= kFocusPart;
     return parts;
 }
 

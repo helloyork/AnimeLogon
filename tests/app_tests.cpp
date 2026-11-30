@@ -18,6 +18,7 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "lockcontest.h"
 #include "staging.h"
 #include "traymenu.h"
 
@@ -781,6 +782,52 @@ TEST(AppLibraryFindsWhatOnlyOneThemeUses) {
     CHECK(components == std::vector<std::wstring>{kBattery});
 }
 
+TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
+    // Theme V's theme.xml names the battery: it came with V, and goes with V.
+    FakeStores s = Stores();
+    s.store.themes[L"eeeeeeeeeeeeeeee"] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                          "<component id=\"b\" ref=\"0a7b0a7b0a7b0a7b\"/></theme>";
+    app::Library l(s);
+    CHECK(l.BroughtBy(kBattery) == L"eeeeeeeeeeeeeeee" && l.BroughtBy(kClockComponent).empty());
+    CHECK(l.ComponentUsers(kBattery) == std::vector<std::wstring>{L"eeeeeeeeeeeeeeee"});
+    // Added to theme T from the component library, T not open: no step to undo there, and deleting T
+    // never takes it, as T's theme.xml does not name it.
+    CHECK(!l.AddInstanceTo(kThemeT, kBattery).empty() && !l.AddInstanceTo(L"ffffffffffffffff", kBattery).size());
+    CHECK(l.Edited(kThemeT).components.size() == 2 && l.ComponentUsers(kBattery).size() == 2);
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(components.empty());
+    // T shows it too, so V keeps it while T does; without T's, V would take it.
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components.empty());
+    l.Forget(kThemeT);
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components == std::vector<std::wstring>{kBattery});
+    // Installed on its own, it stays when the theme that names it goes, and settings.ini keeps that.
+    CHECK(l.MarkStandalone(kBattery) && !l.MarkStandalone(kBattery) && !l.MarkStandalone(kClockComponent));
+    components.clear();
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components.empty() && l.BroughtBy(kBattery).empty());
+    CHECK(l.Save() && s.written.find(L"\r\nstandalone_components = " + kBattery + L"\r\n") != std::wstring::npos);
+    // The page is told where each component came from and which themes show it.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    bool seen = false;
+    for (const json::Value &c : v[L"components"].Items())
+        if (c[L"id"].Str() == kBattery) {
+            seen = true;
+            CHECK(c[L"source"].Str() == L"standalone" && c[L"users"].size() == 1 && c[L"capabilities"].size() == 0);
+        } else {
+            CHECK(c[L"source"].Str() == L"builtin" && c[L"users"].size() >= 2);
+        }
+    CHECK(seen);
+    CHECK(l.ForgetComponent(kBattery) && !l.ForgetComponent(kBattery) && l.settings().standaloneComponents.empty());
+}
+
 TEST(AppLibraryBindsEachPluginToItsOneTheme) {
     // Theme T is wallpaper X's, and X is a plugin: T is that plugin's theme.
     FakeStores s = Stores();
@@ -1329,4 +1376,40 @@ TEST(AppTellsDisplaysApartByNameAndPlace) {
     std::vector<MonitorInfo> unmarked = all;
     for (MonitorInfo &m : unmarked) m.primary = false;
     CHECK(app::PlaceOf(unmarked[0], unmarked) == app::Place::Main && app::PlaceOf(unmarked[1], unmarked) == app::Place::Left);
+}
+
+// A lock screen picture another program put in place of the theme's is set back at once; only a
+// program that keeps doing it is answered more slowly (app/src/lockcontest.h).
+TEST(AppSetsTheLockScreenPictureBackAtOnceUnlessItIsFought) {
+    using app::lockscreen::Contest;
+    Contest c;
+    // Once after each unlock, as Wallpaper Engine's lock screen override does: always at once.
+    for (ULONGLONG t = 0; t < 10 * 60000; t += 15000) {
+        CHECK(c.Allowed(t));
+        c.SetBack(t);
+    }
+    // Every second: the first few at once, then once every half minute.
+    Contest fought;
+    ULONGLONG t = 0, last = 0;
+    int at = 0;
+    for (; t < 30000; t += 1000)
+        if (fought.Allowed(t)) {
+            fought.SetBack(t);
+            last = t;
+            ++at;
+        }
+    CHECK(at == (int)Contest::kMost);
+    CHECK(!fought.Allowed(last + Contest::kSpanMs / 2 - 1));
+    CHECK(fought.Allowed(last + Contest::kSpanMs / 2));
+    // Still fought: the pace stays slow.
+    fought.SetBack(last + Contest::kSpanMs / 2);
+    CHECK(!fought.Allowed(last + Contest::kSpanMs / 2 + 1000));
+    // A new picture of the theme's own starts afresh.
+    fought.Reset();
+    CHECK(fought.Allowed(last + Contest::kSpanMs / 2 + 1000));
+    // Left alone for a minute, it is answered at once again.
+    Contest calm;
+    for (ULONGLONG s = 0; s < 5000; s += 1000) calm.SetBack(s);
+    CHECK(!calm.Allowed(5000));
+    CHECK(calm.Allowed(4000 + Contest::kSpanMs));
 }

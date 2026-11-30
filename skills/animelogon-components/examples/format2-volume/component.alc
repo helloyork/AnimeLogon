@@ -1,4 +1,4 @@
-<meta format="2" name="Volume and brightness" author="AnimeLogon"/>
+<meta format="2" name="Volume and brightness" author="AnimeLogon" category="control"/>
 
 <!-- The volume and the built-in screen's brightness, each a slider, with a button that mutes the
      sound and one that turns the displays off. A computer without a built-in screen has no

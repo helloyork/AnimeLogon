@@ -4,11 +4,11 @@
 //
 //   backend.exe <-> its parent (the agent, or the service on the start-up screen), over the two
 //                   anonymous pipes the sandbox gives it
-//       parent -> host   Start, Instances, Call, Changed, Refused, Stop
-//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Stopped
+//       parent -> host   Start, Instances, Call, Changed, Refused, Push, Stop
+//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Emit, Stopped
 //   agent <-> service, over kAgentPipe
-//       service -> agent Run, Instances, Uncover, StopAll, Call, Changed, Refused
-//       agent -> service Write, Reply, Ready, Strike, Clean
+//       service -> agent Run, Instances, Uncover, StopAll, Call, Changed, Refused, Push
+//       agent -> service Write, Reply, Ready, Strike, Clean, Emit
 //   overlay <-> service, over kScreenPipe
 //       overlay -> service  Cover, Call
 //       service -> overlay  Ready, Reply, Store
@@ -59,8 +59,14 @@ constexpr const wchar_t *kScreenPipeSddl = L"D:P(A;;GA;;;SY)";
 enum class Kind : uint8_t {
     // to a host
     Start = 1, Instances = 2, Call = 3, Changed = 4, Refused = 5, Stop = 6,
+    // A value pushed on a channel the component listens on (channels.h): `function` is the
+    // channel, `values` the value alone (nil for none). Also service -> agent.
+    Push = 7,
     // from a host
     Ready = 20, Failed = 21, Write = 22, Reply = 23, Log = 24, Timeout = 25, Stopped = 26,
+    // An event the backend emits on a channel it declares: `function` is the channel, `values` the
+    // value alone (nil for none). Also agent -> service.
+    Emit = 27,
     // service -> agent
     Run = 40, Uncover = 41, StopAll = 42,
     // agent -> service
@@ -130,6 +136,10 @@ struct Message {
     // Policy: {allow = {address pattern...}, secrets = {<id> = {value = ..., bind = {pattern...}}}},
     // the Feed addresses already put in as patterns (netallow.h).
     expr::Value policy;
+    // Start, Run: the component's push channels as its backend sees them (backendruntime.h):
+    // {last = {channel = the last value pushed}, listen = {channels...}, emit = {channels...}}; a
+    // Run carries `last` alone, the Manager adds the rest from component.alc.
+    expr::Value channels;
 };
 
 std::string Encode(const Message &message);

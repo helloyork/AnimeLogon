@@ -5,11 +5,11 @@ import { useSyncExternalStore } from 'react';
 import { onCalmChange } from './motion';
 import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
-import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
+import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
 import type { Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
-export type Tab = 'mine' | 'feed' | 'discover' | 'settings';
+export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
 export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound' | 'plugins';
 
@@ -25,7 +25,6 @@ export type Dialog = { id: number } & (
   | { kind: 'confirm'; title: string; body: string[]; action: string; elevated?: boolean; run: () => void }
   | { kind: 'newTheme' }
   | { kind: 'wallpaper' }
-  | { kind: 'addComponent' }
   | { kind: 'copyComponents' }  // the open theme's components, to other themes
   | { kind: 'rotation'; list: number }  // themes to add to one of the rotation's lists (0 the main list, n the n-th period)
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
@@ -66,6 +65,10 @@ export interface State {
   // The theme whose cards the Feed page shows, or FEED_OTHER for the components no theme holds;
   // null until the page is first entered after the app starts, when it takes the library's.
   feedTheme: string | null;
+  // On a theme's page, the panel lists the components to add in place of the adjustments; the one
+  // pointed at in that list shows, faded, on the stage where it would go.
+  adding: boolean;
+  addHover: string | null;
 }
 
 let state: State = {
@@ -91,6 +94,8 @@ let state: State = {
   feed: null,
   feedFocus: null,
   feedTheme: null,
+  adding: false,
+  addHover: null,
 };
 const listeners = new Set<() => void>();
 
@@ -206,13 +211,33 @@ export const panelKey = (sel: Selection) => (sel.part ? sel.part.split('.')[0] :
 // A theme's page sits under the library's: the library's tab stays chosen while it is open.
 export function openTheme(id: string) {
   resetPreview();
-  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } });
+  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, adding: false, addHover: null });
   send('open', { theme: id, seq: ++pv.seq });
 }
 // Back to the list of themes, closing the open one.
 export function leaveTheme() {
   send('close');
-  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, hover: null });
+  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, hover: null, adding: false, addHover: null });
+}
+
+/* --- adding components on a theme's page --- */
+// Where a component dropped on the stage is to go, in fractions of the stage, until the native side
+// says which instance it became.
+let dropAt: { x: number; y: number } | null = null;
+export function addComponent(component: string, at?: { x: number; y: number }) {
+  dropAt = at ?? null;
+  send('add', { component, seq: ++pv.seq });
+  setState({ adding: false, addHover: null });
+}
+// The new instance's first panel, centred on where it was dropped: its offsets are percentages of
+// the display from the anchor (editor/geometry.ts).
+function placeDropped(instance: string) {
+  const at = dropAt;
+  dropAt = null;
+  if (!at) return;
+  const pct = (f: number) => String(Math.round(Math.max(-50, Math.min(50, (f - 0.5) * 100)) * 10) / 10);
+  liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(at.x), 'p1.offset-y': pct(at.y) }, newGesture());
+  endGesture();
 }
 // The rotation's page sits under the library's too, opened at list `list` (0 the main list, n the
 // n-th period), the one in force unless said.
@@ -245,9 +270,10 @@ export function select(inst: string | null, part: string | null = null) {
 // lock-screen preview is over the page: Esc closes those.
 export function goBack() {
   if (state.dialogs.length || state.lock || state.setup) return;
-  if (state.tab === 'settings' || state.tab === 'discover' || state.tab === 'feed') return setTab('mine');
+  if (state.tab !== 'mine') return setTab('mine');
   if (state.view === 'rotation') return setState({ view: 'library', hover: null });
   if (state.view !== 'theme') return;
+  if (state.adding) return setState({ adding: false, addHover: null });
   const { inst, part } = state.sel;
   if (part) return select(inst === 'wallpaper' ? null : inst, null);
   if (inst) return select(null);
@@ -533,7 +559,7 @@ function receive(m: FromNative) {
     case 'diagnostics': setState({ diagnosing: m.busy }); break;
     case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;
-    case 'added': setState({ sel: { inst: m.instance, part: null } }); break;
+    case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } }); break;
     case 'show': show(m.what); break;
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;

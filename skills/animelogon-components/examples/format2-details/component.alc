@@ -1,4 +1,4 @@
-<meta format="2" name="Details on a key" author="AnimeLogon" pages="2"/>
+<meta format="2" name="Details on a key" author="AnimeLogon" category="text" pages="2"/>
 
 <!-- The time, and the date and battery once space is pressed. Only one key press each time the
      lock screen comes up goes to any component: the next key wakes the screen as always. Most

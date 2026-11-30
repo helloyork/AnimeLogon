@@ -282,6 +282,24 @@ function paint(canvas: HTMLCanvasElement, memory: ArrayBuffer, offset: number, w
   canvas.getContext('2d')?.putImageData(new ImageData(new Uint8ClampedArray(memory, offset, width * height * 4), width, height), 0, 0);
 }
 
+// A plugin's characters, cut to their box (in fractions of a frame `frameWidth` x `frameHeight`), onto
+// `canvas` at the frame's own size where the box puts them, the canvas over the whole frame. Laid over
+// the frame as the frame's own canvas is, the two are scaled alike. A canvas cut to the box and placed
+// by it would be put on whole pixels of the screen by itself, a fraction of a pixel away from the
+// characters under it, and away by another fraction each frame as the box follows their movement: the
+// characters seemed to shift all the time.
+function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHeight: number, box: string | number[],
+  put: (g: CanvasRenderingContext2D, x: number, y: number) => void) {
+  const b = typeof box === 'string' ? box.split(',').map(Number) : box;
+  if (canvas.width !== frameWidth) canvas.width = frameWidth;
+  if (canvas.height !== frameHeight) canvas.height = frameHeight;
+  const g = canvas.getContext('2d');
+  if (!g) return;
+  g.clearRect(0, 0, frameWidth, frameHeight);
+  if (b.length === 4 && b.every(Number.isFinite)) put(g, Math.round(b[0] * frameWidth), Math.round(b[1] * frameHeight));
+  place(canvas, null);
+}
+
 // A scene's frames at `width` x `height` (0: the theme's own shape). With `moving`, frames follow
 // one another; otherwise one frame is shown, and fetched again whenever `refresh` changes.
 // A plugin's program draws them as well (host.cpp PluginFrame), which can say more:
@@ -368,7 +386,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             if (at.box || canvas.current.style.left) place(canvas.current, at.box);
           }
           const f = at.front;
-          characters(f && f.width > 0 && f.height > 0 ? c => { paint(c, memory, f.offset, f.width, f.height); place(c, f.box); } : null);
+          characters(f && f.width > 0 && f.height > 0 && at.width > 0 && at.height > 0 ? c => paintCharacters(c, at.width, at.height, f.box,
+            (g, x, y) => g.putImageData(new ImageData(new Uint8ClampedArray(memory, f.offset, f.width * f.height * 4), f.width, f.height), x, y)) : null);
           show(true);
           callbacks.current.onFrame?.();
         } else if (response.ok) {
@@ -379,8 +398,9 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           const fresh = URL.createObjectURL(blob.slice(0, cut, 'image/bmp'));
           // Both decoded before either shows, so that the characters over the components are those
           // of the frame under them.
+          const frame = new Image();
           const [, people] = await Promise.all([
-            (() => { const i = new Image(); i.src = fresh; return i.decode().catch(() => {}); })(),
+            (() => { frame.src = fresh; return frame.decode().catch(() => {}); })(),
             said ? createImageBitmap(blob.slice(cut, blob.size, 'image/bmp')).catch(() => null) : Promise.resolve(null),
           ]);
           if (!active || ticket !== serial) {
@@ -397,6 +417,10 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
             img.current.decode().then(() => callbacks.current.onFrame?.(), () => {});
           }
           characters(people && said ? c => {
+            if (frame.naturalWidth > 0 && frame.naturalHeight > 0) {
+              paintCharacters(c, frame.naturalWidth, frame.naturalHeight, said[1], (g, x, y) => g.drawImage(people, x, y));
+              return;
+            }
             c.width = people.width;
             c.height = people.height;
             c.getContext('2d')?.drawImage(people, 0, 0);

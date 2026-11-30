@@ -13,6 +13,7 @@ import { fontUrl } from '../native';
 import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
 import { cancelPick, startPick, useEyedropper } from './eyedropper';
 import { clamp, decimals, roundTo } from './geometry';
+import { useSummary } from './summary';
 
 interface Common {
   id: string;
@@ -38,10 +39,13 @@ function Reset({ modified, onReset }: { modified: boolean; onReset?: () => void 
 }
 
 // A row of the grid: the label in the first column, the control and its reset button in the second.
-export function Prop({ id, label, detail, modified = false, onReset, top, sub, children }: Partial<Common> & { label: string; top?: boolean; children: ReactNode }) {
+// `summary` is the value as the heading of its section says it while the section is folded, after
+// the label.
+export function Prop({ id, label, detail, modified = false, onReset, top, sub, summary, children }: Partial<Common> & { label: string; top?: boolean; summary?: string | null; children: ReactNode }) {
+  const said = useSummary<HTMLLabelElement>(summary ? `${label} ${summary}` : null);
   return (
     <>
-      <label className={cx('plabel', top && 'top', sub && 'sub')} htmlFor={id} id={id ? id + '-label' : undefined}>
+      <label ref={said} className={cx('plabel', top && 'top', sub && 'sub')} htmlFor={id} id={id ? id + '-label' : undefined}>
         <Name label={label} detail={detail} />
       </label>
       <div className="pctl">
@@ -118,8 +122,11 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
     endGesture();
   };
   const f = view.factor, display = +(shown * f).toFixed(view.digits);
+  // A value that stands for nothing (no peak, no flow) is said as that alone.
+  const unit = view.unit(display), digits = display.toFixed(view.digits);
+  const summary = unit === t('unit.none') ? unit : unit ? `${digits} ${unit}` : digits;
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} sub={sub} summary={summary}>
       <Slider id={id} label={label} min={min} max={max} step={step} value={shown} onDone={end}
         onChange={v => {
           if (!gesture.current) gesture.current = newGesture();
@@ -127,7 +134,7 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
           write(v, gesture.current);
         }} />
       <NumberInput label={label} value={display} min={+(min * f).toFixed(view.digits)} max={+(max * f).toFixed(view.digits)} step={+(step * f).toFixed(6)} digits={view.digits}
-        unit={view.unit(display)}
+        unit={unit}
         onCommit={typed => {
           const v = clamp(roundTo(typed / f, step), min, max);
           setLive(v);
@@ -142,17 +149,19 @@ export function NumberField({ id, label, detail, min, max, step, value, modified
 export function ChoiceField({ id, label, detail, options, value, modified, write, onReset }: Common & { options: Choice[]; value: string; write: (v: string) => void }) {
   const short = options.length <= 4 && options.every(o => o.label.length <= 2);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
       {short ? <Segmented id={id} label={label} options={options} value={value} onChange={write} />
         : <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />}
     </Prop>
   );
 }
 
-// A switch sits at the end of its row, its label free to take the row's width.
+// A switch sits at the end of its row, its label free to take the row's width. Its section's
+// heading names it while it is on.
 export function ToggleField({ id, label, detail, value, modified, write, onReset }: Partial<Common> & { id: string; label: string; value: boolean; write: (on: boolean) => void }) {
+  const said = useSummary<HTMLDivElement>(value ? label : null);
   return (
-    <div className="ptoggle">
+    <div ref={said} className="ptoggle">
       <label className="plabel" htmlFor={id}><Name label={label} detail={detail} /></label>
       <Switch id={id} checked={value} onChange={write} />
       <Reset modified={!!modified} onReset={onReset} />
@@ -164,7 +173,7 @@ export function DateField({ id, label, detail, value, modified, write, onReset }
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={value}>
       <label className="field sm">
         <input id={id} type="date" value={text} min="1601-01-01" max="9999-12-31" onChange={e => setText(e.currentTarget.value)}
           onBlur={() => (/^\d{4}-\d{2}-\d{2}$/.test(text) ? text !== value && write(text) : setText(value))} />
@@ -179,7 +188,7 @@ export function TextField({ id, label, detail, value, modified, write, onReset }
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={value}>
       <label className="field">
         <input id={id} type="text" value={text} maxLength={128} spellCheck={false} onChange={e => setText(e.currentTarget.value)}
           onBlur={() => (text !== value ? write(text) : undefined)}
@@ -236,7 +245,8 @@ export function FontField({ id, label, detail, value, modified, write, onReset, 
   );
   const action = onImport && { label: t('font.import'), icon: <Add16Regular />, run: onImport };
   return (
-    <Prop id={id} label={label} detail={detail ?? t(filesOnly ? 'font.detail.files' : 'font.detail')} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail ?? t(filesOnly ? 'font.detail.files' : 'font.detail')} modified={modified} onReset={onReset}
+      summary={options.find(o => o.value === value)?.label}>
       <SearchSelect id={id} label={label} options={options} value={value} onChange={write} placeholder={t('font.search')}
         render={o => ({ fontFamily: fontStack(o.value) })} action={action} />
     </Prop>
@@ -301,7 +311,7 @@ export function ColorField({ id, label, detail, value, modified, write, onReset 
     if (/^#[0-9A-F]{6}([0-9A-F]{2})?$/.test(v)) { if (v !== v0) write(v); } else setHex(v0);
   };
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top summary={v0}>
       <div className="pcolor">
         <div className="pcolor-row">
           <div className="field sm mono">
@@ -623,7 +633,7 @@ function SoundField({ id, label, detail, value, fileName, missing, modified, wri
     ...(value ? [{ value, label: missing ? t('inspector.plugin_file.missing') : fileName || value }] : []),
   ];
   return (
-    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset}>
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
       <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />
       <IconButton size="sm" label={t('inspector.music.choose')} icon={<FolderOpen16Regular />} onClick={onImport} />
     </Prop>

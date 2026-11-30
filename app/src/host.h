@@ -159,6 +159,10 @@ private:
     void FoundWorkshop();
     void ImportWorkshop(const json::Value &ids, bool wallpaper);
     void ImportComponent(bool add);
+    // The component library: deletes an imported component from this computer, on the
+    // administrator's approval; adds one to any installed theme.
+    void RemoveComponent(const std::wstring &id);
+    void AddComponentTo(const std::wstring &component, const std::wstring &theme);
     // A sound file of the person's own for the open theme, into the library's files\: one of its
     // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
     // wallpaper (plugin.h).

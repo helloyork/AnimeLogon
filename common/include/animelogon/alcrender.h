@@ -17,6 +17,12 @@
 //   session   state ("locked" while somebody signed in has locked the computer, else "startup");
 //             user, the signed-in person's name while locked.
 //   user      picture, their account picture (IsDataPicture), while locked and they have one.
+//   notifications  count, those in the person's notification centre, and latest, a list of the
+//             newest (data::kMaxLatest at most) each {app, title, text, minutes_ago}; while locked.
+//   calendar  the next event of the person's calendars that has not ended, within a week: title,
+//             location, all_day, minutes (until it starts, 0 once it has), ongoing, time (its start
+//             in the clock's style; not for an all-day one), dayname, today; while locked.
+//   focus     active (a focus session runs) and do_not_disturb; while locked.
 //   settings  the placement's values for the component's settings (alc::ValueOf).
 //   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   store     the component's own data (componentdata.h), the same for every placement of it.
@@ -87,6 +93,12 @@ struct Reads {
     // while a component of a theme in use reads them (IsDataPicture).
     bool cover = false;
     bool picture = false;
+    // notifications.*, calendar.*, focus.*: what the signed-in person's agent reads and sends only
+    // while a component of a theme in use reads them (sessiondata.h).
+    bool notifications = false;
+    bool calendar = false;
+    bool focus = false;
+    bool sessionData() const { return notifications || calendar || focus; }
 };
 // What a component's markup reads, from the paths of its expressions and the elements it has.
 Reads ReadsOf(const Component &component);

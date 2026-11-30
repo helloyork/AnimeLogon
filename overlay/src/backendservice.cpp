@@ -40,6 +40,16 @@ std::vector<unsigned char> SidOf(HANDLE token) {
     return {bytes, bytes + GetLengthSid(sid)};
 }
 
+// A SID as text (S-1-5-21-...), empty for none.
+std::wstring SidText(const std::vector<unsigned char> &sid) {
+    if (sid.empty() || !IsValidSid((PSID)sid.data())) return {};
+    wchar_t *text = nullptr;
+    if (!ConvertSidToStringSidW((PSID)sid.data(), &text)) return {};
+    std::wstring out = text;
+    LocalFree(text);
+    return out;
+}
+
 bool Locked(DWORD session) {
     WTSINFOEXW *info = nullptr;
     DWORD bytes = 0;
@@ -203,6 +213,22 @@ void BackendService::TakeSecrets(const std::wstring &component) {
     expr::Value store;
     componentdata::ReadBlock(componentdata::StorePath(component), &store);
     SendPolicy(component, store);
+}
+
+void BackendService::Pushed(const std::wstring &component, const std::wstring &channel, const expr::Value &value) {
+    std::lock_guard<std::mutex> hold(lock_);
+    pushes_.emplace_back(component, channel, value);
+}
+
+void BackendService::Emitted(const Message &m, bool fromAgent) {
+    if (fromAgent && !agentHas_.count(m.component)) return;
+    // The agent runs backends only for the locked person: their events are theirs.
+    const std::wstring user = fromAgent ? SidText(sid_) : std::wstring();
+    std::wstring why = L"push channels are not running";
+    if (!emit_ || !emit_(m.component, m.function, m.values.empty() ? expr::Value() : m.values[0], user, &why)) {
+        ALOG(L"backends: an event %s emitted on %s was not kept -- %s", m.component.c_str(), m.function.c_str(), why.c_str());
+        Log(m.component, L"an event on " + m.function + L" was not kept: " + why, !fromAgent);
+    }
 }
 
 void BackendService::ServeScreen() {
@@ -394,6 +420,7 @@ void BackendService::TakeStartup(const Message &m) {
             if (m.ok) ALOG(L"backends: %s on the start-up screen: %s", m.component.c_str(), m.text.c_str());
             Log(m.component, m.text, true);
             break;
+        case Kind::Emit: Emitted(m, false); break;
         default: break;
     }
 }
@@ -411,6 +438,7 @@ void BackendService::TakeAgent(Message &m) {
         case Kind::Clean:
             if (agentHas_.count(m.component)) Clean(m.component);
             break;
+        case Kind::Emit: Emitted(m, true); break;
         default: break;
     }
 }
@@ -486,6 +514,7 @@ std::vector<backend::Run> BackendService::Runs() const {
                 ALOG(L"backends: %s's store cannot be read -- it starts empty (%s)", i.component.c_str(), why.c_str());
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
             r.secrets = componentdata::FilledSecrets(i.component);
+            if (last_) r.channels = last_(i.component, identity_ == Identity::Locked ? SidText(sid_) : std::wstring());
             runs.push_back(std::move(r));
             it = runs.end() - 1;
         }
@@ -517,6 +546,7 @@ void BackendService::SendRuns() {
         m.store = std::move(r.store);
         m.priv = std::move(r.priv);
         m.instances = r.instances;
+        m.channels = std::move(r.channels);
         agent_.Send(m);
         agentHas_.insert(r.component);
         cover.instances.insert(cover.instances.end(), r.instances.begin(), r.instances.end());
@@ -596,11 +626,13 @@ void BackendService::Run() {
         unsigned connection = 0;
         std::deque<std::tuple<std::wstring, componentdata::Write, expr::Value>> changes;
         std::deque<std::wstring> secretChanges;
+        std::deque<std::tuple<std::wstring, std::wstring, expr::Value>> pushes;
         {
             std::lock_guard<std::mutex> hold(lock_);
             connection = screenConnection_;
             changes.swap(changes_);
             secretChanges.swap(secretChanges_);
+            pushes.swap(pushes_);
         }
         for (const std::wstring &component : secretChanges) TakeSecrets(component);
         // The screen went away: its backends linger, for a screen that comes back soon.
@@ -635,6 +667,18 @@ void BackendService::Run() {
                 m.block = block;
                 m.from = from;
                 m.changes = std::move(list);
+                agent_.Send(m);
+            }
+        }
+        // Values pushed on channels, after the store changes they made (both queued in that order).
+        for (auto &[component, channel, value] : pushes) {
+            if (startup_) startup_->Push(component, channel, value);
+            if (agent_.Open() && agentHas_.count(component)) {
+                Message m;
+                m.kind = Kind::Push;
+                m.component = component;
+                m.function = channel;
+                m.values = {value};
                 agent_.Send(m);
             }
         }

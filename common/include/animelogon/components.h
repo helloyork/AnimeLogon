@@ -9,6 +9,7 @@
 // lowercase hex digits.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -51,9 +52,22 @@ std::string Format2Key(const std::vector<uint8_t> &source, std::vector<std::pair
 // use again. Empty when it cannot be read.
 std::string Format2KeyOf(const std::wstring &dir);
 
+// The kinds the component library sorts components into, as format 2's <meta category> names
+// them. Published words: one is never renamed, or components that say it would be shown as other.
+inline constexpr const wchar_t *kComponentCategories[] = {L"time", L"weather", L"media", L"tasks",
+                                                          L"system", L"text", L"picture", L"control"};
+// Whether `word` is one of them.
+bool IsComponentCategory(const std::wstring &word);
+
 struct ComponentEntry {
     std::wstring id, name, author;
     bool builtIn = false;
+    // One of kComponentCategories, or empty for a component that says none the library knows.
+    std::wstring category;
+    // The image asset the component library shows for it (alc::Component::preview), empty for none.
+    std::wstring preview;
+    // When it was installed, as a FILETIME in UTC: its folder's creation. 0 for a built-in one.
+    uint64_t installed = 0;
 };
 // The built-in components first, then the entries of components\ that load.
 std::vector<ComponentEntry> ListComponents();
