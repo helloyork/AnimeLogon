@@ -448,7 +448,7 @@
   "inspector.missing": "元件遺失",
   "inspector.missing_file": "找不到此元件的檔案。",
   "inspector.parts": "逐項調整",
-  "inspector.place": "位置",
+  "inspector.place": "座標",
   "inspector.remove": "刪除",
   "inspector.reset_component": "還原此元件",
   "inspector.reset_part": "還原「{name}」",

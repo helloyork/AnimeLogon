@@ -448,7 +448,7 @@
   "inspector.missing": "Component missing",
   "inspector.missing_file": "This component's file can't be found.",
   "inspector.parts": "Parts",
-  "inspector.place": "Position",
+  "inspector.place": "Coordinates",
   "inspector.remove": "Remove",
   "inspector.reset_component": "Reset this component",
   "inspector.reset_part": "Reset “{name}”",
