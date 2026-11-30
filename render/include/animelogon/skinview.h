@@ -310,6 +310,10 @@ private:
     bool Stale(const Built &built, size_t panel) const;
     // Draws one built panel onto the target being drawn, as far in and as faded as it is.
     void Composite(ID2D1Bitmap1 *target, const Built &b, size_t panel, float opacity);
+    // Draws the panel's reflection (skin::Reflection) onto `target`: what `paint` draws, mirrored,
+    // faded, folded and blurred, moved by `move` and as visible as `shown`.
+    void Reflect(ID2D1Bitmap1 *target, const Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown,
+                 const std::function<void()> &paint);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
     // Lays out a line at `px` to the em. Its spectra are laid out at `spectra` times their own

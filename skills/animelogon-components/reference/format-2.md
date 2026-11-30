@@ -56,6 +56,7 @@ UTF-8, at most 512 KB.
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
 | `<channel .../>` | A push channel the component listens on or emits on ([Push channels](#push-channels)). |
 | `<sources>` | Declared sources (read; not used yet). |
+| `<reflection .../>` | The component's reflection, which the person may change for each placement ([Reflection](#reflection)). |
 | `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
 | `<script lang="lua">` | Its frontend script ([The frontend script](#the-frontend-script)). |
 
@@ -1087,6 +1088,32 @@ its `color` at its `opacity` laid over the blur as a tint: white to brighten, bl
 panel's `blend` lays all it draws over what is under it as `normal` (the default), `multiply`,
 `screen` or `overlay`. Both see the wallpaper and the panels drawn before; the app's live preview,
 drawn apart from its wallpaper, shows a plate's tint without the blur and blends over nothing.
+
+## Reflection
+
+A component can stand on glass: each of its panels mirrored across one edge of its box, fading away
+from it. `<reflection/>` at the top of the file gives the component one as it comes; the person can
+turn it on, off or change any value for each placement in the theme editor (where it is the
+component's, not a panel's), so a component without `<reflection>` can have one too.
+
+```svelte
+<reflection edge="bottom" opacity="0.45" length="0.7" gap="0.05" angle="-20"/>
+```
+
+| Attribute | Default | What it is |
+|---|---|---|
+| `edge` | `none` | `bottom`, `top`, `left` or `right`: the edge of each panel's box the reflection appears beyond (the box around a plate backdrop, if it has one). `none` draws none. |
+| `opacity` | `0.4` | 0 to 1: how strong it is right at the edge. |
+| `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
+| `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
+| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
+| `blur` | `0` | 0 to 0.5 em: softens it. |
+
+Values are written out, not computed, and `<reflection>` is written once. The reflection shows all
+that a panel draws, its backdrop and shadows too, but not the blur of glass; it is not part of the
+panel's box, so it does not move the panel or take presses. A short, wide panel such as a spectrum
+reflects best; give the words above it a panel of their own if only the spectrum should be
+mirrored. `format2-reflection` is an example.
 
 ## Motion
 

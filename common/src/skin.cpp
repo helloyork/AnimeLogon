@@ -729,6 +729,7 @@ std::vector<Option> OptionsOf(const std::wstring &attribute) {
     if (attribute == L"direction") return {{L"up", L"向上"}, {L"down", L"向下"}, {L"both", L"双向"}};
     if (attribute == L"bass") return {{L"left", L"左侧"}, {L"middle", L"中间"}, {L"right", L"右侧"}};
     if (attribute == L"gradient") return {{L"horizontal", L"水平"}, {L"vertical", L"垂直"}, {L"level", L"按高度"}};
+    if (attribute == L"edge") return {{L"none", L"无"}, {L"bottom", L"下边"}, {L"top", L"上边"}, {L"left", L"左边"}, {L"right", L"右边"}};
     return {};
 }
 
@@ -744,6 +745,24 @@ const Offer kBoxOffers[] = {
     {L"panel", L"width", L"宽度", L"面板的宽度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
 };
+
+// A format 2 component's reflection (Reflection), offered for the whole of it: the part
+// "reflection", whose values are kept under reflection.<attribute>. The fallbacks are
+// Reflection's own; the ranges are what IsReflectionValue takes.
+const Offer kReflectionOffers[] = {
+    {L"panel", L"edge", L"反射边", L"在组件的哪一条边外显示倒影；每个面板各自沿这条边反射。", Control::Choice, 0, 0, 0, L"none"},
+    {L"panel", L"opacity", L"强度", L"倒影紧贴边缘处的不透明度。", Control::Slider, 0, 1, 0.01, L"0.4"},
+    {L"panel", L"length", L"衰减长度", L"倒影从边缘淡出到完全消失的距离，以面板在这个方向上的尺寸为单位。", Control::Slider, 0.1, 1, 0.01, L"0.6"},
+    {L"panel", L"gap", L"间距", L"倒影与边缘之间的距离，相对于组件大小。", Control::Slider, 0, 1, 0.01, L"0.05"},
+    {L"panel", L"angle", L"折角", L"倒影绕边缘折起的角度：正值向观看者折起，像墙角的另一面墙；负值向后倒下，像地面。", Control::Slider, -75, 75, 1, L"0"},
+    {L"panel", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 0.5, 0.005, L"0"},
+};
+
+const Offer *ReflectionOffer(const std::wstring &attribute) {
+    for (const Offer &o : kReflectionOffers)
+        if (attribute == o.attribute) return &o;
+    return nullptr;
+}
 
 // A moment as on a lock screen, now, with the battery and music the previews show.
 // UsePreviewStores's source, and what it gives for `folder`.
@@ -1801,6 +1820,21 @@ std::vector<Part> Parts(const Skin &skin) {
             for (const Offer &o : kBoxOffers) offer(o);
             parts.push_back(std::move(part));
         }
+        // The reflection is the whole component's, after its panels.
+        Part reflection{L"reflection", L"倒影", {}};
+        for (const Offer &o : kReflectionOffers) {
+            Adjustment a;
+            a.key = std::wstring(L"reflection.") + o.attribute;
+            a.label = o.label;
+            a.detail = o.detail;
+            a.control = o.control;
+            a.min = o.min;
+            a.max = o.max;
+            a.step = o.step;
+            a.options = OptionsOf(o.attribute);
+            reflection.adjustments.push_back(std::move(a));
+        }
+        parts.push_back(std::move(reflection));
         return parts;
     }
     size_t panelCount = 0;
@@ -1895,6 +1929,14 @@ std::vector<Part> Parts(const Skin &skin) {
 std::wstring Effective(const Skin &skin, const Values &values, const Adjustment &adjustment) {
     if (skin.format2) {
         std::wstring attribute;
+        if (IsReflectionKey(adjustment.key, &attribute)) {
+            // Set by hand, else as the component writes it, else the default.
+            if (const auto set = values.find(adjustment.key); set != values.end() && IsReflectionValue(attribute, set->second))
+                return set->second;
+            if (const auto it = skin.format2->reflection.find(attribute); it != skin.format2->reflection.end()) return it->second;
+            const Offer *offer = ReflectionOffer(attribute);
+            return offer ? offer->fallback : L"";
+        }
         if (!alc::IsPlacement(*skin.format2, adjustment.key, nullptr, &attribute)) return L"";
         if (const auto set = values.find(adjustment.key); set != values.end() && IsAttributeValue(L"panel", attribute, set->second))
             return set->second;
@@ -1933,11 +1975,57 @@ bool IsAdjustmentValue(const std::wstring &key, const std::wstring &value) {
     return spec && Check(*spec, value);
 }
 
+const std::vector<std::wstring> &ReflectionAttributes() {
+    static const std::vector<std::wstring> names = [] {
+        std::vector<std::wstring> out;
+        for (const Offer &o : kReflectionOffers) out.push_back(o.attribute);
+        return out;
+    }();
+    return names;
+}
+
+bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value) {
+    Reflection r;
+    return SetReflection(&r, attribute, value);
+}
+
+bool IsReflectionKey(const std::wstring &key, std::wstring *attribute) {
+    static const std::wstring prefix = L"reflection.";
+    if (key.compare(0, prefix.size(), prefix) != 0 || !ReflectionOffer(key.substr(prefix.size()))) return false;
+    if (attribute) *attribute = key.substr(prefix.size());
+    return true;
+}
+
+bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstring &value) {
+    if (attribute == L"edge") {
+        const Edge edge = value == L"none"     ? Edge::None
+                          : value == L"bottom" ? Edge::Bottom
+                          : value == L"top"    ? Edge::Top
+                          : value == L"left"   ? Edge::Left
+                          : value == L"right"  ? Edge::Right
+                                               : (Edge)-1;
+        if (edge == (Edge)-1) return false;
+        r->edge = edge;
+        return true;
+    }
+    const Offer *offer = ReflectionOffer(attribute);
+    double v = 0;
+    if (!offer || offer->control != Control::Slider || !ParseNumber(value, &v) || v < offer->min || v > offer->max) return false;
+    float *field = attribute == L"opacity" ? &r->opacity
+                   : attribute == L"length" ? &r->length
+                   : attribute == L"gap"    ? &r->gap
+                   : attribute == L"angle"  ? &r->angle
+                                            : &r->blur;
+    *field = (float)v;
+    return true;
+}
+
 bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &value) {
     // A format 2 component takes values for its settings, and where its panels are and how large.
     if (skin.format2) {
         if (const alc::Setting *setting = skin.format2->FindSetting(key)) return alc::IsValue(*setting, value);
         std::wstring attribute;
+        if (IsReflectionKey(key, &attribute)) return IsReflectionValue(attribute, value);
         return alc::IsPlacement(*skin.format2, key, nullptr, &attribute) && IsAttributeValue(L"panel", attribute, value);
     }
     // Setting ids never contain a dot and adjustment keys always do.
@@ -2177,7 +2265,7 @@ bool Same(const Panel &a, const Panel &b) {
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
            a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
-           a.part == b.part;
+           a.part == b.part && a.reflection == b.reflection;
 }
 
 }  // namespace

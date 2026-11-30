@@ -2092,6 +2092,7 @@ private:
         if (name == L"feed") return Feed(e, at);
         if (name == L"network") return Network(e, at);
         if (name == L"channel") return ChannelOf(e, at);
+        if (name == L"reflection") return ReflectionOf(e, at);
         if (name == L"sources") return Sources(e, at);
         // keys
         if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
@@ -2110,6 +2111,32 @@ private:
         if (out_->keys.size() >= kMaxKeys) return Fail(at, L"a component takes at most 8 keys");
         out_->keys.push_back(std::move(take));
         return true;
+    }
+
+    // <reflection edge="bottom" opacity="0.4" .../>: the component's reflection (skin::Reflection),
+    // which the person may change on the theme page. Its values are written out, not computed.
+    bool ReflectionOf(const xml::Element &e, size_t at) {
+        if (!e.children.empty()) return Fail(at, L"<reflection> holds nothing: write it <reflection .../>");
+        for (const auto &[name, value] : e.attributes) {
+            const auto &names = skin::ReflectionAttributes();
+            if (std::find(names.begin(), names.end(), name) == names.end())
+                return Fail(at, L"<reflection> has no attribute " + name + L": it takes edge, opacity, length, gap, angle and blur");
+            if (!value.empty() && value[0] == L'{') return Fail(at, L"<reflection " + name + L"> is written out, not computed");
+            if (!skin::IsReflectionValue(name, value)) {
+                if (name == L"edge") return Fail(at, L"<reflection edge> is none, bottom, top, left or right, not " + value);
+                return Fail(at, L"<reflection " + name + L"> is a number from " + ReflectionRange(name) + L", not " + value);
+            }
+            out_->reflection[name] = value;
+        }
+        return true;
+    }
+
+    static std::wstring ReflectionRange(const std::wstring &name) {
+        return name == L"opacity" ? L"0 to 1"
+               : name == L"length" ? L"0.1 to 1"
+               : name == L"gap"    ? L"0 to 1"
+               : name == L"angle"  ? L"-75 to 75"
+                                   : L"0 to 0.5";
     }
 
     bool ReadScript(size_t at) {
@@ -2210,8 +2237,8 @@ private:
                 std::wstring name;
                 if (!ReadName(&name, false)) return false;
                 pos_ = at;
-                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed", L"network",
-                                                           L"channel", L"sources",  L"keys", L"script"};
+                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed", L"network",   L"channel",
+                                                           L"sources", L"keys",     L"script", L"reflection"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;

@@ -145,6 +145,38 @@ bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &valu
 // The adjustments of attributes that take their value from `setting`.
 std::vector<std::wstring> AdjustmentsOf(const Skin &skin, const std::wstring &setting);
 
+// --- a component's reflection ------------------------------------------------------------
+//
+// A format 2 component can be mirrored across one edge of each of its panels, like a picture
+// standing on glass: the mirror image starts at `gap` em beyond the edge, as strong as `opacity`
+// there, and fades out over `length` of the panel's extent across that edge. `angle` folds it
+// about the edge in perspective, as far as 75 degrees: towards the viewer (positive, like the
+// other wall at a corner) or away (negative, like a floor going back). `blur` softens it, em.
+// The component's author may write one as <reflection> (alc.h), and the person may change each
+// value for a placement on the theme page, under the keys reflection.edge, reflection.opacity
+// and so on (IsReflectionKey).
+enum class Edge { None, Bottom, Top, Left, Right };
+struct Reflection {
+    Edge edge = Edge::None;
+    float opacity = 0.4f, length = 0.6f, gap = 0.05f, angle = 0.0f, blur = 0.0f;
+    bool operator==(const Reflection &o) const {
+        return edge == o.edge && opacity == o.opacity && length == o.length && gap == o.gap && angle == o.angle && blur == o.blur;
+    }
+    bool operator!=(const Reflection &o) const { return !(*this == o); }
+};
+// The attributes of a reflection, in the order the theme page shows them: edge, opacity, length,
+// gap, angle, blur.
+const std::vector<std::wstring> &ReflectionAttributes();
+// Whether `value` may be written for that attribute: an edge is none, bottom, top, left or right;
+// the rest are numbers in their ranges.
+bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value);
+// reflection.<attribute>, the key a placement's value is kept under; `attribute` gets the part
+// after the dot.
+bool IsReflectionKey(const std::wstring &key, std::wstring *attribute = nullptr);
+// Sets one attribute of `r` from a value IsReflectionValue takes; false, and `r` unchanged, if it
+// does not take it.
+bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstring &value);
+
 // --- the skin with its settings applied --------------------------------------------------
 
 enum class Align { Auto, Left, Center, Right };
@@ -415,6 +447,8 @@ struct Panel {
     // Format 2: which <panel> of the markup it came from, from 1 (alc::Component::panels), so its
     // bounds carry the key the theme page sets it by. 0: the panel's place among those drawn.
     int part = 0;
+    // Format 2: the component's reflection, which each of its panels has.
+    Reflection reflection;
 };
 
 // Format 2: what pressing a <button> does. The elements it holds say which button they are part of

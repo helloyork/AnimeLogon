@@ -572,6 +572,7 @@ private:
                 }
         }
         skin::ReadPanel(attributes, &panel);
+        panel.reflection = placements_.reflection;
         // What it holds reads its box, in em, as panel.width and panel.height (0 where its lines
         // say how large it is).
         Frame inside(&scope);
@@ -1132,6 +1133,11 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
         if (IsPlacement(*component_, key, &place, &attribute) && place < panels.size() &&
             skin::IsAttributeValue(L"panel", attribute, value))
             placements_.values[place].emplace_back(attribute, value);
+    }
+    for (const auto &[attribute, value] : component_->reflection) skin::SetReflection(&placements_.reflection, attribute, value);
+    for (const auto &[key, value] : values) {
+        std::wstring attribute;
+        if (skin::IsReflectionKey(key, &attribute)) skin::SetReflection(&placements_.reflection, attribute, value);
     }
 }
 

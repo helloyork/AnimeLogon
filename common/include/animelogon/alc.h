@@ -23,6 +23,7 @@
 // never reads the text. Scripts are kept as text for the script hosts; nothing here runs them.
 #pragma once
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -393,6 +394,9 @@ struct Component {
 
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;
+    // Its reflection as <reflection> writes it (skin::Reflection): attribute to value, for those
+    // written, each a value skin::IsReflectionValue takes. Empty: none written.
+    std::map<std::wstring, std::wstring> reflection;
     std::optional<Script> backend, frontend;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;
