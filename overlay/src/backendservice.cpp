@@ -324,9 +324,10 @@ void BackendService::Write(const Message &m, bool fromAgent) {
         s.whole = after;
         screen_.Send(s);
     }
-    // A backend of the other identity, still running for a while, keeps up quietly.
+    // A backend of the other identity, still running for a while, keeps up quietly. The agent hears
+    // only of the components it runs: the others' private blocks are not the person's to read.
     if (fromAgent && startup_) startup_->Changed(m.component, m.block, m.changes, backend::Source::Backend);
-    if (!fromAgent && agent_.Open()) {
+    if (!fromAgent && agent_.Open() && agentHas_.count(m.component)) {
         Message c;
         c.kind = Kind::Changed;
         c.component = m.component;
@@ -569,7 +570,7 @@ void BackendService::Run() {
             const backend::Source from = write.source == componentdata::Source::Push ? backend::Source::Push : backend::Source::Feed;
             const backend::Block block = write.block == componentdata::Block::Store ? backend::Block::Store : backend::Block::Private;
             if (startup_) startup_->Changed(component, block, list, from);
-            if (agent_.Open()) {
+            if (agent_.Open() && agentHas_.count(component)) {
                 Message m;
                 m.kind = Kind::Changed;
                 m.component = component;
