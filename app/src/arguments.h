@@ -5,6 +5,8 @@
 //   --sandbox <dir>  a window apart from what is installed, on a copy of the data under <dir> (paths.h)
 //   --show <what>    comes up at what the icon asked for (IsShowTarget)
 //   --tray           the icon instead of the window, in the sandbox if one is given (tray.h)
+//   --after <pid>    waits for that process to end before it starts: the window opening itself
+//                    again with an administrator's rights, at a page only such a window opens
 //   <file>           a theme package to import, or a plugin to install, as a double click on an
 //                    .altheme or .alplugin file asks for (installer/src/assoc.h); in the window
 //                    already open, if there is one
@@ -30,13 +32,15 @@ struct Arguments {
     std::wstring dir;   // the sandbox's
     std::wstring show;  // what to come up at
     std::wstring open;  // the file to import or install, as given
+    unsigned long after = 0;  // the process to wait for, 0 for none
 };
 
 // The arguments after the program's own name. `out` is filled for Role::App.
 Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out);
 
 // What the settings app can be asked to show: itself as it is (empty), the switch that turns
-// AnimeLogon on and off ("switch"), the lock-screen preview of the theme in use ("lock").
+// AnimeLogon on and off ("switch"), the lock-screen preview of the theme in use ("lock"), the Feed
+// page ("feed"), where the components' data is filled in.
 bool IsShowTarget(std::wstring_view what);
 
 // Whether `path` is named as a theme package is: ending in .altheme, in any case. A file given on

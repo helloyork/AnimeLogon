@@ -1165,6 +1165,27 @@ TEST(SandboxKeepsTheWindowToItsOwnCopy) {
     secure::RemoveTree(scratch);
 }
 
+// Locking the Feed page is an administrator's: the elevated helper writes the lock beside
+// settings.ini and takes it away again, each as often as asked. A sandbox's window does it to its own
+// copy.
+TEST(TheElevatedHelperLocksAndUnlocksTheFeedPage) {
+    const std::wstring scratch = ScratchDir(), box = scratch + L"\\box";
+    paths::UseSandbox(box + L"\\");
+    CHECK(paths::CreateDirectories(paths::DataDir()));
+    std::vector<commit::Command> commands;
+    CHECK(commit::Parse({L"--lock-feed", L"--unlock-feed"}, &commands) == commit::kOk && commands.size() == 2);
+    CHECK(commit::Parse({L"--lock-feed", L"now"}, &commands) == commit::kBadArgs);
+    CHECK(paths::FeedLockPath() == box + L"\\ProgramData\\AnimeLogon\\feed.lock");
+    CHECK(commit::RunElevated(nullptr, L"--lock-feed") == commit::kOk);
+    CHECK(GetFileAttributesW(paths::FeedLockPath().c_str()) != INVALID_FILE_ATTRIBUTES);
+    CHECK(commit::RunElevated(nullptr, L"--lock-feed") == commit::kOk);
+    CHECK(commit::RunElevated(nullptr, L"--unlock-feed") == commit::kOk);
+    CHECK(GetFileAttributesW(paths::FeedLockPath().c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(commit::RunElevated(nullptr, L"--unlock-feed") == commit::kOk);
+    paths::UseSandbox(L"");
+    secure::RemoveTree(scratch);
+}
+
 // Where the profile or AppData was moved with mklink /J, %LOCALAPPDATA% leads through a junction.
 // The elevated side refuses staged files reached through one, so a new import directory is named
 // by the path it really has, and what is staged there is taken.

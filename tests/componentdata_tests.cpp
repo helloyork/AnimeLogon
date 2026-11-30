@@ -8,6 +8,9 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/componentdata.h"
+#include "animelogon/components.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
 #include "animelogon/pattern.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
@@ -423,4 +426,85 @@ TEST(AChoiceTakesItsOptionsFromTheStore) {
     CHECK(offered && offered->options.size() == 3);
     skin::UsePreviewStores(nullptr);
     CHECK(skin::FromFormat2(std::make_shared<const alc::Component>(c), L"X:\\todo").Find(L"list")->options.empty());
+}
+
+// The service's whole path for an installed component, here on a sandbox's copy (whose files count as
+// administrators-only): a Feed write is checked and kept in the component's folder, read back, and
+// listed; a refused one changes nothing; a component that is format 1, built in or not there keeps no
+// data.
+TEST(TheServiceKeepsAComponentsStoreInItsFolder) {
+    wchar_t temp[MAX_PATH + 1], longer[32768];
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+    std::wstring box = n && n < ARRAYSIZE(longer) ? longer : temp;
+    while (!box.empty() && box.back() == L'\\') box.pop_back();
+    box += L"\\animelogon-store-" + std::to_wstring(GetCurrentProcessId());
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring dir;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(dir);
+        }
+    } leave{box};
+    const std::wstring id = L"0123456789abcdef", old = L"fedcba9876543210";
+    CHECK(paths::CreateDirectories(ComponentDir(id)) && paths::CreateDirectories(ComponentDir(old)));
+    const std::string alc = ToUtf8(kTodo);
+    HANDLE h = CreateFileW(ComponentAlcPath(id).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD wrote = 0;
+    CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, alc.data(), (DWORD)alc.size(), &wrote, nullptr));
+    CloseHandle(h);
+    const std::string xml = "<component name=\"old\"><panel><line><text value=\"x\"/></line></panel></component>";
+    h = CreateFileW(ComponentFilePath(old).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, xml.data(), (DWORD)xml.size(), &wrote, nullptr));
+    CloseHandle(h);
+
+    componentdata::Request q;
+    q.op = componentdata::Request::Op::Write;
+    q.component = id;
+    q.changes = {Set(L"code", Str(L"AB12")), Set(L"tasks", List({Map({{L"title", Str(L"Milk")}})}))};
+    componentdata::Answer a = componentdata::Serve(q, false);
+    CHECK(a.ok && a.block.table() && a.block.table()->fields.size() == 2);
+    CHECK(GetFileAttributesW(componentdata::StorePath(id).c_str()) != INVALID_FILE_ATTRIBUTES);
+    Value kept;
+    CHECK(componentdata::ReadBlock(componentdata::StorePath(id), &kept) && kept.table()->Field(L"code").string() == L"AB12");
+    // Refused: nothing changes.
+    q.changes = {Set(L"code", Str(L"CD34")), Set(L"count", Num(99))};
+    a = componentdata::Serve(q, false);
+    CHECK(!a.ok && !a.why.empty());
+    componentdata::Request read;
+    read.op = componentdata::Request::Op::Read;
+    read.component = id;
+    a = componentdata::Serve(read, false);
+    CHECK(a.ok && a.block.table()->Field(L"code").string() == L"AB12");
+    componentdata::Request list;
+    list.op = componentdata::Request::Op::List;
+    a = componentdata::Serve(list, false);
+    CHECK(a.ok && a.components.size() == 1 && a.components[0] == id);
+    // The backend's private block is apart from the store.
+    componentdata::Write w;
+    w.source = componentdata::Source::Backend;
+    w.block = componentdata::Block::Private;
+    w.changes = {Set(L"cursor", Str(L"77"))};
+    CHECK(componentdata::Commit(id, w, false, nullptr, nullptr));
+    CHECK(componentdata::ReadBlock(componentdata::PrivatePath(id), &kept) && kept.table()->Field(L"cursor").string() == L"77");
+    CHECK(componentdata::ReadBlock(componentdata::StorePath(id), &kept) && kept.table()->Field(L"cursor").nil());
+    // Emptied, the store's file goes.
+    q.changes = {Remove(L"code"), Remove(L"tasks")};
+    CHECK(componentdata::Serve(q, false).ok);
+    CHECK(GetFileAttributesW(componentdata::StorePath(id).c_str()) == INVALID_FILE_ATTRIBUTES);
+    // No data for these.
+    q.changes = {Set(L"code", Str(L"AB12"))};
+    q.component = old;
+    CHECK(!componentdata::Serve(q, false).ok);
+    q.component = L"00000000000000aa";
+    CHECK(!componentdata::Serve(q, false).ok);
+    q.component = L"clock";
+    CHECK(!componentdata::Serve(q, false).ok);
+    // A damaged file is refused rather than read.
+    h = CreateFileW(componentdata::StorePath(id).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, "ALS1M", 5, &wrote, nullptr));
+    CloseHandle(h);
+    CHECK(!componentdata::ReadBlock(componentdata::StorePath(id), &kept));
+    CHECK(!componentdata::Serve(read, false).ok);
 }

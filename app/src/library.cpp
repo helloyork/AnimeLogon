@@ -1704,6 +1704,8 @@ void Library::WriteOpen(json::Writer &w) const {
         w.Member(L"base", own.Find(i.id) != nullptr).Member(L"visible", i.visible).Member(L"missing", !loaded);
         w.Member(L"modified", !mine.empty()).Member(L"builtIn", IsBuiltInComponent(i.ref));
         w.Member(L"author", loaded ? skin.author : L"");
+        // A format 2 component that keeps data on the Feed page, which its panel links to.
+        w.Member(L"feed", loaded && skin.format2 && !skin.format2->feed.empty());
         // What it shows besides the clock: the battery, what is playing, a countdown.
         w.Key(L"sources").BeginArray();
         if (loaded)

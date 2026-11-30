@@ -8,12 +8,14 @@ import { RotationPage } from './library/RotationPage';
 import { LockPreview } from './lock/LockPreview';
 import { SettingsPage } from './settings/SettingsPage';
 import { DiscoverPage } from './steam/DiscoverPage';
+import { FeedPage } from './feed/FeedPage';
 import { SetupPage } from './setup/SetupPage';
 import { send } from './native';
 import { t } from './i18n';
 import { goBack, onToast, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
 import { Button, cx, Progress } from './ui/controls';
+import { UacShield } from './icons';
 
 // Something on the page failed to draw: say so and offer to start the page again, rather than
 // leave the window empty.
@@ -51,9 +53,10 @@ export function App() {
   );
 }
 
-// 发现, the Steam Workshop, only in the Steam edition.
+// The Feed page right of the library, where the components' data is filled in; 发现, the Steam
+// Workshop, only in the Steam edition.
 const pagesFor = (steam: boolean): [Tab, Parameters<typeof t>[0]][] =>
-  [['mine', 'nav.library'], ...(steam ? [['discover', 'nav.discover']] as [Tab, Parameters<typeof t>[0]][] : []), ['settings', 'nav.settings']];
+  [['mine', 'nav.library'], ['feed', 'nav.feed'], ...(steam ? [['discover', 'nav.discover']] as [Tab, Parameters<typeof t>[0]][] : []), ['settings', 'nav.settings']];
 
 // The app bar stays over every page: the library, a theme's own page under it, and the settings.
 // It is also the window's title bar, so it is there from the start and stays when a page fails to
@@ -67,7 +70,11 @@ function AppBar() {
       {!s.setup && (
         <nav className="nav" aria-label={t('nav.label')}>
           {pagesFor(s.env.steam).map(([tab, name]) => (
-            <button key={tab} type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>{t(name)}</button>
+            <button key={tab} type="button" className={cx(s.tab === tab && 'on')} aria-current={s.tab === tab ? 'page' : undefined} onClick={() => setTab(tab)}>
+              {/* Locked by an administrator, the Feed page opens only with an administrator's rights. */}
+              {tab === 'feed' && s.env.feedLocked && !s.env.elevated && <UacShield />}
+              {t(name)}
+            </button>
           ))}
         </nav>
       )}
@@ -108,13 +115,14 @@ function useBack() {
 function pageOf(s: ReturnType<typeof useStore>) {
   if (s.tab === 'discover' && s.env.steam) return 'discover';
   if (s.tab === 'settings') return 'settings';
+  if (s.tab === 'feed') return 'feed';
   if (s.tab === 'mine' && s.view === 'rotation') return 'rotation';
   return s.tab === 'mine' && s.view === 'theme' && !!s.open ? 'theme' : 'library';
 }
 
 function Page() {
   const page = pageOf(useStore());
-  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'theme' ? <EditorPage />
+  return page === 'discover' ? <DiscoverPage /> : page === 'settings' ? <SettingsPage /> : page === 'feed' ? <FeedPage /> : page === 'theme' ? <EditorPage />
     : page === 'rotation' ? <RotationPage /> : <LibraryPage />;
 }
 

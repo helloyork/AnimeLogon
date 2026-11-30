@@ -27,6 +27,7 @@
 #include "library.h"
 #include "livespectrum.h"
 #include "pictures.h"
+#include "feeddata.h"
 #include "steam_client.h"
 #include "steam_workshop.h"
 #include "themepreview.h"
@@ -189,6 +190,27 @@ private:
     // replaces goes, with the wallpaper and components only that theme used, unless a package
     // staged with it is to use them again (`reuse`). Empty when it replaces nothing.
     std::wstring ReplaceCommands(const ImportJob &job, const steam_workshop::Reuse &reuse) const;
+
+    // --- the Feed page (host_feed.cpp): the components' own data, read and written through the
+    // AnimeLogon service (feeddata.h)
+    struct FeedUse {
+        std::wstring theme, monitor;  // `monitor` in per-monitor mode, else empty
+    };
+    // A page message about the Feed; false when `op` is not one.
+    bool OnFeedMessage(const std::wstring &op, const json::Value &m);
+    // The themes the logon screen shows now, each with its display in per-monitor mode.
+    std::vector<FeedUse> FeedThemes() const;
+    void SendFeed();
+    void FeedWrite(const json::Value &m);
+    void FeedLock(bool locked);
+    // Opens this window again with an administrator's rights, at the Feed page, and closes this one;
+    // tells the page when it does not (cancelled at the prompt, or busy).
+    void FeedOpenElevated();
+    void SendFeedGate(bool opened);
+    bool FeedLocked() const;
+    bool FeedElevated() const;
+    // Gives the previews (skin::UsePreviewStores) the stores in feedCache_.
+    void UseFeedStores();
 
     // --- the Steam Workshop (host_steam.cpp): only in the Steam edition, whose helper is in a
     // steam\ folder beside the program (steam_client.h)
@@ -391,6 +413,8 @@ private:
     // The Steam Workshop. `steam_` is there only in the Steam edition; the helper runs once the
     // page first asks about the Workshop.
     std::unique_ptr<steam::Client> steam_;
+    // The components' stores the previews draw with (host_feed.cpp).
+    feeddata::Cache feedCache_;
     std::map<long long, SteamRequest> steamWaiting_;
     std::wstring steamState_;                     // the last status: ok, not_running...
     bool steamItemsAsked_ = false, steamItemsAgain_ = false;

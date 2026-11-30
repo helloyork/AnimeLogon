@@ -26,7 +26,7 @@ import { ARRIVE, calm } from '../motion';
 import { greetingUrl, musicUrl, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
-import { getState, instOf, openDialog, select, setState, showSoundSettings, useStore } from '../store';
+import { getState, instOf, openDialog, openFeed, select, setState, showSoundSettings, useStore } from '../store';
 import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
@@ -503,6 +503,12 @@ function InstanceView({ inst }: { inst: Instance }) {
             <Switch checked={inst.visible} onChange={on => edit('visible', { instance: inst.id, on })} />
           </label>
         </div>
+        {/* What the component keeps for the person is filled in on the Feed page, for every placement of it. */}
+        {inst.feed && (
+          <div className="sub">
+            <button type="button" className="link feedlink" onClick={() => openFeed(inst.ref)}>{tr('feed.edit')}</button>
+          </div>
+        )}
       </div>
       {inst.missing ? (
         <div className="ibody">

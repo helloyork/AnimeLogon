@@ -103,6 +103,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
     if (!a.open.empty()) a.open = FullPath(a.open);
 
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    // The window this one takes over from closes as it starts it; this one comes up once it is gone.
+    if (a.after) {
+        if (HANDLE before = OpenProcess(SYNCHRONIZE, FALSE, a.after)) {
+            WaitForSingleObject(before, 15000);
+            CloseHandle(before);
+        }
+    }
     instance::Guard only;
     if (only.Acquire(a.sandbox ? paths::SandboxMutex() : L"Local\\AnimeLogon.App") == instance::Result::AlreadyRunning) {
         // The window already open shows what was asked, or imports the file, instead of a second one.

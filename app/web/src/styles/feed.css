@@ -1,0 +1,144 @@
+/* The Feed page: a card for each component, in columns as tall as their cards. */
+.page.feed .pagehead { align-items: flex-start; }
+.page.feed .pagehead .titles { min-width: 0; }
+.page.feed .pagehead .titles .t-cap { margin: 2px 0 0; }
+.page.feed .pagehead .actions { align-items: center; gap: var(--s3); }
+.page.feed .lockstate { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; color: var(--text-2); }
+.page.feed .lockstate svg { width: 14px; height: 14px; }
+.page.feed > .notice { margin-bottom: var(--s6); }
+
+.feed-grid { columns: 336px; column-gap: var(--s4); }
+.feed-empty { margin: var(--s2) 0 0 2px; }
+
+.feed-card {
+  break-inside: avoid;
+  display: flow-root;
+  margin-bottom: var(--s4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  transition: box-shadow .25s;
+}
+/* Asked for from a theme's page. */
+.feed-card.pointed { box-shadow: 0 0 0 2px var(--accent); }
+@media (prefers-reduced-motion: reduce) { .feed-card { transition: none; } }
+
+.fhead { padding: var(--s4) var(--s4) var(--s3); }
+.fhead .t-cap { margin: 2px 0 0; color: var(--text-3); }
+
+/* A module: its label, a line about it, then its control. */
+.fmod { padding: var(--s3) var(--s4); border-top: 1px solid var(--border); }
+.fmod:last-child { padding-bottom: var(--s4); }
+.flabel { display: flex; align-items: baseline; gap: var(--s2); margin-bottom: 6px; font: 600 13px/20px var(--font); color: var(--text-2); }
+.flabel .t-cap3 { font-weight: 400; }
+.fdetail { margin: -4px 0 6px; }
+.fvalue { margin: 0; font-size: 14px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fnote .t-cap { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fnote .link { font-size: 12px; overflow-wrap: anywhere; text-align: left; }
+.fproblem { margin: 4px 0 0; color: var(--danger); }
+.field.bad, .field.bad:hover { border-color: var(--danger); }
+.field.bad:focus-within { box-shadow: 0 0 0 1px var(--danger); }
+.field.area { height: auto; padding: 6px 10px; align-items: stretch; }
+.field.area textarea { flex: 1; min-width: 0; min-height: 60px; padding: 0; border: 0; outline: none; resize: vertical; background: transparent; font: inherit; line-height: 22px; }
+.field.narrowfield { width: 160px; }
+.field.narrowfield input { width: 100%; }
+.field input[type=time]::-webkit-calendar-picker-indicator { filter: var(--icon-filter, none); opacity: .7; cursor: pointer; }
+.frow { display: flex; align-items: center; gap: var(--s4); }
+.frow .lbl { flex: 1; min-width: 0; }
+.frow .flabel { margin-bottom: 0; }
+.frow .fdetail { margin: 0; }
+.fmod .select { width: 100%; }
+.fplace { display: grid; grid-template-columns: minmax(0, 1fr) 84px 84px; gap: var(--s2); }
+.fplace .field.num input { width: 100%; }
+
+/* A list: an item a row. */
+.flist { list-style: none; margin: 0 calc(var(--s2) * -1); padding: 0; }
+.fitem {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 36px;
+  padding: 0 var(--s2);
+  border-radius: var(--r-sm);
+}
+.fitem:hover, .fitem:focus-within { background: var(--surface-hover); }
+.flist.dragging .fitem:not(.lifted) { background: transparent; }
+.fitem.lifted { background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+.fitem .fhandle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 24px;
+  margin-left: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: grab;
+  opacity: 0;
+  touch-action: none;
+}
+.fitem:hover .handle, .fitem .fhandle:focus-visible, .flist.dragging .fhandle { opacity: 1; }
+.flist.dragging, .flist.dragging * { cursor: grabbing; }
+.fitem .fremove { flex: none; opacity: 0; }
+.fitem:hover .fremove, .fitem:focus-within .fremove { opacity: 1; }
+
+/* A switch of an item: a round check box, as a list of things to do has. */
+.fcheck {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1.5px solid var(--text-3);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.fcheck::after { content: ""; width: 5px; height: 9px; margin-top: -2px; border: solid var(--on-accent); border-width: 0 2px 2px 0; transform: rotate(45deg); opacity: 0; }
+.fcheck:checked { border-color: var(--accent); background: var(--accent); }
+.fcheck:checked::after { opacity: 1; }
+.fcheck:hover:not(:disabled) { border-color: var(--accent); }
+.fcheck:disabled { cursor: default; opacity: .7; }
+
+.itext, .ival {
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-1);
+  font-size: 14px;
+  line-height: 26px;
+  outline: none;
+}
+span.itext, span.ival { display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; }
+.itext.grow { flex: 1; }
+input.itext:hover, input.ival:hover { border-color: var(--border-strong); }
+input.itext:focus, input.ival:focus { border-color: var(--accent); background: var(--field); }
+.ival { flex: none; color: var(--text-2); font-size: 13px; }
+.ival.inum { width: 56px; font-variant-numeric: tabular-nums; text-align: right; }
+.ival[type=date] { width: 128px; }
+.ival[type=time] { width: 84px; }
+.ival::-webkit-calendar-picker-indicator { filter: var(--icon-filter, none); opacity: .6; }
+.select.ichoice { flex: none; width: 112px; }
+.fitem.done .itext { color: var(--text-3); text-decoration: line-through; }
+
+.fadd { display: flex; align-items: center; gap: var(--s2); height: 36px; margin-top: 2px; padding-left: 20px; color: var(--text-3); }
+.fadd svg { flex: none; width: 16px; height: 16px; margin: 0 1px; }
+.fadd input { flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text-1); font-size: 14px; outline: none; }
+.fadd input::placeholder { color: var(--text-3); }
+.fadd input:hover { border-color: var(--border-strong); }
+.fadd input:focus { border-color: var(--accent); background: var(--field); }
+.fadd-button { margin-top: 4px; }
+.fempty { margin: 2px 0 4px; }
+.ffull, .fcount { margin: 4px 0 0; text-align: right; }
+
+/* The app bar's tab when the page asks for an administrator, and a theme's link to its card. */
+.nav button:has(> svg) { display: inline-flex; align-items: center; gap: 6px; }
+.ihead .feedlink { font-size: 12px; }

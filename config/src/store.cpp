@@ -1033,6 +1033,26 @@ int RemoveWallpaper(const Target &t, const std::wstring &id) {
     return t.RemoveTree(In(t, WallpaperDir(id))) == ERROR_SUCCESS ? commit::kOk : commit::kFailed;
 }
 
+int SetFeedLock(const Target &t, bool locked) {
+    const std::wstring file = In(t, paths::FeedLockPath());
+    if (locked) {
+        static const char kText[] = "locked\n";
+        const DWORD e = t.WriteBytes(file, kText, sizeof kText - 1);
+        if (e != ERROR_SUCCESS) {
+            ALOG(L"feed: the Feed page could not be locked (%lu)", e);
+            return commit::kFailed;
+        }
+        ALOG(L"feed: the Feed page is locked");
+        return commit::kOk;
+    }
+    if (!DeleteFileW(file.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND && GetLastError() != ERROR_PATH_NOT_FOUND) {
+        ALOG(L"feed: the Feed page could not be unlocked (%lu)", GetLastError());
+        return commit::kFailed;
+    }
+    ALOG(L"feed: the Feed page is unlocked");
+    return commit::kOk;
+}
+
 int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result) {
     if (!IsImportDir(dir)) return commit::kBadArgs;
     constexpr const wchar_t *kArchiveName = L"plugin.alplugin";

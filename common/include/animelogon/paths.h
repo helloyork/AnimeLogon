@@ -25,6 +25,9 @@ std::wstring SettingsPath();
 std::wstring BackgroundPath();
 // Present while the logon screen video is switched off from the logon screen itself.
 std::wstring PausedMarkerPath();
+// %ProgramData%\AnimeLogon\feed.lock: there while an administrator has locked the Feed page, which
+// the settings app then opens only with an administrator's rights. Nothing else looks at it.
+std::wstring FeedLockPath();
 
 // %LOCALAPPDATA%\AnimeLogon, for the settings app's own logs and work files.
 std::wstring UserDataDir();

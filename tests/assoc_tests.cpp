@@ -270,4 +270,12 @@ TEST(AppTellsItsRolesApartAsBefore) {
     CHECK(Read({L"--tray", L"--tray"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--sandbox", L"D:\\box", L"--commit-package", L"D:\\x"}, &a) == app::Role::Unrecognized);
     CHECK(app::IsShowTarget(L"") && app::IsShowTarget(L"lock") && !app::IsShowTarget(L"library"));
+    // The window opening itself again with an administrator's rights, at the locked Feed page.
+    CHECK(Read({L"--show", L"feed"}, &a) == app::Role::App && a.show == L"feed" && !a.after);
+    CHECK(Read({L"--show", L"feed", L"--after", L"4242"}, &a) == app::Role::App && a.show == L"feed" && a.after == 4242);
+    CHECK(Read({L"--after", L"4242", L"--sandbox", L"D:\\box"}, &a) == app::Role::App && a.after == 4242);
+    CHECK(Read({L"--after", L"0"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--after", L"12x"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--after"}, &a) == app::Role::Unrecognized);
+    CHECK(Read({L"--after", L"1", L"--after", L"2"}, &a) == app::Role::Unrecognized);
 }

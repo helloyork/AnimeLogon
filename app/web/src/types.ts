@@ -36,6 +36,10 @@ export interface Environment {
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];
+  // The Feed page: locked by an administrator (feed/FeedPage.tsx), and whether this window may open
+  // it anyway (it has an administrator's rights, or is a sandbox's).
+  feedLocked: boolean;
+  elevated: boolean;
 }
 
 // What a file brought in as a new theme can be; the `import` message names one.
@@ -254,6 +258,7 @@ export interface Instance {
   builtIn: boolean;
   author: string;
   sources: string[];  // what it shows besides the clock: the battery, what is playing, a countdown
+  feed?: boolean;     // a format 2 component that keeps data on the Feed page
   panels?: number;
   settings?: Setting[];
   parts?: Part[];
@@ -387,11 +392,51 @@ export type FromNative =
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
   | { type: 'navigate'; theme: string }
-  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' }
+  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   | ({ type: 'workshop' } & Workshop)
   | ({ type: 'frame' } & WindowFrame)
-  | { type: 'snapshot'; seq: number; ok: boolean };  // the window captured for the eyedropper (editor/eyedropper.ts)
+  | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)
+  | ({ type: 'feed' } & Feed)
+  | { type: 'feedGate'; opened: boolean };  // answers feedOpen: the page may be shown, or it stays where it was
+
+// A component's Feed module (common/include/animelogon/alc.h FeedModule): what the person fills in
+// for it, and the rules the value keeps to, which the service checks again.
+export type FeedKind = 'list' | 'text' | 'number' | 'toggle' | 'choice' | 'date' | 'time' | 'place' | 'status' | 'note';
+export interface FeedModule {
+  kind: FeedKind;
+  id: string;          // empty for a note
+  label: string;
+  detail: string;
+  text?: string;       // a note's words
+  readonly: boolean;   // the component fills it in; the page only shows it
+  required: boolean;
+  multiline?: boolean; // text
+  length?: number;     // text: the most characters
+  pattern?: string;    // text: what it must match, as JavaScript would read it wrapped in ^(?:...)$
+  items?: number;      // list: the most items
+  fields?: FeedModule[];  // list: each item's fields
+  min?: number; max?: number; step?: number; hasMin?: boolean;  // number
+  from?: string; to?: string;  // date and time: the earliest and latest, or empty
+  options?: Option[];  // choice
+}
+// What a store holds: a number, words, true or false, a list, a table by key.
+export type FeedValue = string | number | boolean | FeedValue[] | { [key: string]: FeedValue };
+export interface FeedCard {
+  component: string;
+  name: string;
+  author: string;
+  current: boolean;  // a component of the themes the logon screen shows now; else one with data
+  uses: { theme: string; monitor: string }[];  // those themes, each with its display in per-monitor mode
+  modules: FeedModule[];
+  values: Record<string, FeedValue> | null;  // null: could not be read
+}
+export interface Feed {
+  locked: boolean;
+  elevated: boolean;
+  available: boolean;  // the service could be asked
+  cards: FeedCard[];
+}
 
 // A video wallpaper in Wallpaper Engine. Its files are under `base`, a host name the native side
 // maps to the folder it is in, in the directory `dir`.
