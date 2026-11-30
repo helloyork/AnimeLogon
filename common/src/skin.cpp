@@ -2181,13 +2181,19 @@ bool Same(const Panel &a, const Panel &b) {
 
 bool SamePanel(const Panel &a, const Panel &b) { return Same(a, b); }
 
+bool Call::operator==(const Call &o) const {
+    return function == o.function && args.size() == o.args.size() &&
+           std::equal(args.begin(), args.end(), o.args.begin(), [](const expr::Value &x, const expr::Value &y) { return expr::Equal(x, y); });
+}
+
 bool operator==(const Resolved &a, const Resolved &b) {
     if (a.panels.size() != b.panels.size()) return false;
     for (size_t p = 0; p < a.panels.size(); ++p)
         if (!Same(a.panels[p], b.panels[p])) return false;
     return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
         return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
-               x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step && x.sound == y.sound;
+               x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step && x.sound == y.sound && x.callPress == y.callPress &&
+               x.callLongpress == y.callLongpress && x.callWheelUp == y.callWheelUp && x.callWheelDown == y.callWheelDown;
     }) && a.sounds == b.sounds &&
            // A picture's value carries its id: the same values are the same pictures.
            std::equal(a.pictures.begin(), a.pictures.end(), b.pictures.begin(), b.pictures.end(),

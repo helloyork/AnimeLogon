@@ -439,8 +439,6 @@ export interface FeedCard {
   component: string;
   name: string;
   author: string;
-  current: boolean;  // a component of the themes the logon screen shows now; else one with data
-  uses: { theme: string; monitor: string }[];  // those themes, each with its display in per-monitor mode
   modules: FeedModule[];
   values: Record<string, FeedValue> | null;  // null: could not be read
 }
@@ -448,6 +446,9 @@ export interface Feed {
   locked: boolean;
   elevated: boolean;
   available: boolean;  // the service could be asked
+  // Each theme's cards, by its id, in the order of its components; a theme that holds none is not
+  // there. The cards no theme holds are those of other components that have data.
+  themes: Record<string, string[]>;
   cards: FeedCard[];
 }
 

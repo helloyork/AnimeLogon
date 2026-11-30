@@ -39,10 +39,12 @@ configure_file(res/version.h.in ${PROJECT_BINARY_DIR}/include/animelogon/version
 add_subdirectory(vendor/webview2)
 add_subdirectory(vendor/thorvg)
 add_subdirectory(vendor/directxtex)
+add_subdirectory(vendor/lua)
 
 include(cmake/AnimeLogon.cmake)
 
 add_subdirectory(common)
+add_subdirectory(backend)
 add_subdirectory(scene)
 add_subdirectory(render)
 add_subdirectory(overlay)

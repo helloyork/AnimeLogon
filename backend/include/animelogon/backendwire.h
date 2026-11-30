@@ -1,0 +1,122 @@
+// The messages around a format 2 component's backend, in one strict binary form read only by the
+// decoder here. They go over four links, each a stream of frames (a 4-byte little-endian length,
+// then a message of at most kMaxMessage bytes):
+//
+//   backend.exe <-> its parent (the agent, or the service on the start-up screen), over the two
+//                   anonymous pipes the sandbox gives it
+//       parent -> host   Start, Instances, Call, Changed, Refused, Stop
+//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Stopped
+//   agent <-> service, over kAgentPipe
+//       service -> agent Run, Instances, Uncover, StopAll, Call, Changed, Refused
+//       agent -> service Write, Reply, Ready, Strike, Clean
+//   overlay <-> service, over kScreenPipe
+//       overlay -> service  Cover, Call
+//       service -> overlay  Ready, Reply, Store
+//
+// A message:
+//   kind     one byte (Kind)
+//   fields   by kind, as Encode writes them: text as a length and UTF-8, numbers as LEB128 or an
+//            8-byte double, values (expr.h) as
+//              '0' nil | 'T' true | 'F' false | 'N' double | 'S' text | 'X' list count, values,
+//              field count, (key, value) by key
+//            at most kMaxValueDepth deep.
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "animelogon/expr.h"
+
+namespace animelogon::backend {
+
+constexpr size_t kMaxMessage = 8ull * 1024 * 1024;
+// The most a backend may send in one message: a whole block (1 MiB as the store keeps it) and room
+// around it. Its parent reads nothing longer.
+constexpr size_t kMaxFromHost = 3ull * 1024 * 1024;
+constexpr int kMaxValueDepth = 64;
+constexpr size_t kMaxValues = 1000000;  // values in one message, all told
+// The agent's link to the service: signed-in people may connect, the service checks it is the
+// console's agent. The overlay's: SYSTEM alone.
+constexpr const wchar_t *kAgentPipe = L"\\\\.\\pipe\\AnimeLogon.Backend";
+constexpr const wchar_t *kAgentPipeSddl = L"D:P(A;;GA;;;SY)(A;;0x12019f;;;IU)";
+constexpr const wchar_t *kScreenPipe = L"\\\\.\\pipe\\AnimeLogon.Backend.Screen";
+constexpr const wchar_t *kScreenPipeSddl = L"D:P(A;;GA;;;SY)";
+
+enum class Kind : uint8_t {
+    // to a host
+    Start = 1, Instances = 2, Call = 3, Changed = 4, Refused = 5, Stop = 6,
+    // from a host
+    Ready = 20, Failed = 21, Write = 22, Reply = 23, Log = 24, Timeout = 25, Stopped = 26,
+    // service -> agent
+    Run = 40, Uncover = 41, StopAll = 42,
+    // agent -> service
+    Strike = 50, Clean = 51,
+    // overlay <-> service
+    Cover = 60, Store = 61,
+};
+
+// The two blocks of a component's data (the store design): the store its markup reads, and its
+// backend's private block.
+enum class Block : uint8_t { Store = 0, Private = 1 };
+// Who wrote to a block.
+enum class Source : uint8_t { Feed = 0, Backend = 1, Push = 2 };
+
+// A key set to a value, or removed.
+struct Change {
+    std::wstring key;
+    bool remove = false;
+    expr::Value value;
+};
+
+// One placement of a component on the screen.
+struct Instance {
+    std::wstring component;  // the component's id
+    std::wstring id;         // the instance's id within its theme
+    std::wstring theme;      // the theme it is in
+    std::wstring display;    // the display it is on (its monitor key)
+    std::map<std::wstring, std::wstring> values;  // its settings as settings.ini keeps them
+    expr::Value settings;    // the same as the markup reads them (alc::ValueOf), for a host
+};
+
+struct Message {
+    Kind kind = Kind::Start;
+    std::wstring component;   // Run, Call, Changed, Refused, Write, Ready, Strike, Clean, Store; a host's Start
+    // Start
+    std::wstring name;        // the component's name
+    bool locked = false;      // Start, Cover: whose screen it is: a locked person's, or the start-up screen
+    std::wstring user;        // Start, Cover: session.user, the person's account name while locked
+    std::string source;       // Start: the backend script, UTF-8
+    int line = 1;             // Start: the file's line the script starts on
+    std::map<std::string, std::string> modules;  // Start: lib\ modules by require name
+    uint64_t memory = 0;      // Start: the script's memory limit in bytes
+    int64_t instructions = 0; // Start: a callback's instruction budget
+    expr::Value store, priv;  // Start, Run: the blocks as they are
+    std::vector<Instance> instances;  // Start, Instances, Run, Cover
+    // Call, Reply
+    uint64_t id = 0;
+    std::wstring function;    // Call: the service function's name
+    std::wstring caller;      // Call: the instance that called
+    std::vector<expr::Value> values;  // Call: its arguments; Reply: what the function returned
+    bool ok = false;          // Reply: it returned; Ready: the backend is up
+    std::wstring text;        // Reply: why it failed; Failed, Log, Timeout, Strike, Refused: words
+    // Write, Changed, Refused, Store
+    Block block = Block::Store;
+    Source from = Source::Backend;  // Changed
+    std::vector<Change> changes;    // Write, Changed
+    expr::Value whole;              // Refused, Store: the block as it is now
+};
+
+std::string Encode(const Message &message);
+// Reads exactly what Encode writes; false with `why` for anything else.
+bool Decode(std::string_view bytes, Message *out, std::wstring *why = nullptr);
+
+// Frames on a byte stream. Blocking; false when the stream broke or broke the rules.
+bool WriteFrame(HANDLE handle, const std::string &payload);
+bool ReadFrame(HANDLE handle, std::string *payload, size_t max = kMaxMessage);
+
+}  // namespace animelogon::backend

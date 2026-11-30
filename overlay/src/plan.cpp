@@ -97,7 +97,7 @@ Plan Build(const animelogon::Settings &settings, const std::vector<animelogon::M
         Resolution &r = resolved[alike];
         r.theme = animelogon::ResolveTheme(settings, m.key, store, &plan.problems);
         for (const animelogon::ResolvedComponent &c : r.theme.components) {
-            plan::Component placed{L"theme " + r.theme.themeId + L"/" + c.instance, c.instance, c.component, {}, nullptr};
+            plan::Component placed{L"theme " + r.theme.themeId + L"/" + c.instance, c.instance, c.component, {}, nullptr, c.values};
             // A format 2 component's images are the canonical bitmaps its import wrote beside it.
             if (c.skin.format2)
                 placed.format2 = std::make_shared<animelogon::alc::Instance>(

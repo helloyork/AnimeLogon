@@ -21,7 +21,8 @@ of those; examples are the `examples/format2-*` folders (`format2-dial` places a
 `format2-chime` chimes on the hour and clicks when pressed, `format2-system` shows how busy the machine is, with a chart of the last minute, its network and Caps Lock,
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
 `format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer,
-`format2-todo` shows tasks the person writes on the Feed page: data the person keeps belongs in `<feed>`, not in settings).
+`format2-todo` shows tasks the person writes on the Feed page: data the person keeps belongs in `<feed>`, not in settings,
+`format2-todo-backend` lets the lock screen tick those tasks through a backend script; write a backend only when the lock screen must change data, see The backend in the reference).
 
 Read these as you need them:
 

@@ -52,8 +52,15 @@ void ComponentData::Stop() {
 }
 
 bool ComponentData::Write(const std::wstring &component, const componentdata::Write &write, expr::Value *after, std::wstring *why) {
-    std::lock_guard<std::mutex> hold(lock_);
-    return componentdata::Commit(component, write, true, after, why);
+    expr::Value now;
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        if (!componentdata::Commit(component, write, true, &now, why)) return false;
+    }
+    // A backend's own writes are told to the other backends by whoever took them.
+    if (observer_ && write.source != componentdata::Source::Backend) observer_(component, write, now);
+    if (after) *after = std::move(now);
+    return true;
 }
 
 void ComponentData::Serve() {
@@ -126,6 +133,8 @@ void ComponentData::Serve() {
                 std::lock_guard<std::mutex> hold(lock_);
                 a = componentdata::Serve(q, true);
             }
+            if (q.op == componentdata::Request::Op::Write && a.ok && observer_)
+                observer_(q.component, componentdata::Write{componentdata::Source::Feed, componentdata::Block::Store, q.changes}, a.block);
             // What was written is not logged, only that it was: the Feed holds people's own words.
             if (q.op == componentdata::Request::Op::Write)
                 ALOG(L"componentdata: the Feed page in session %lu %s %zu key(s) of %s%s%s", session, a.ok ? L"wrote" : L"could not write",

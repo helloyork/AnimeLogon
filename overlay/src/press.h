@@ -44,18 +44,30 @@ inline POINT AbsolutePoint(LONG x, LONG y, const RECT &screen) {
                  screen.top + (LONG)std::lround((double)std::clamp(y, 0L, 65535L) * (h - 1) / 65535.0)};
 }
 
-// What to do about an input: wake the screen, or carry out an instance's action (alc::IsAction).
+// What to do about an input: wake the screen, carry out an instance's action (alc::IsAction), or
+// call its component's backend (skin::Call).
 struct Outcome {
     bool wake = false;
     std::wstring action;
     size_t instance = 0;
     // The button's sound (skin::Button::sound), played as the action is carried out; empty for none.
     std::wstring sound;
+    // What the button calls of the backend instead of an action, and the button (its key), which
+    // shows its pending: until the answer comes.
+    animelogon::skin::Call call;
+    std::wstring button;
 
     bool operator==(const Outcome &o) const {
-        return wake == o.wake && action == o.action && instance == o.instance && sound == o.sound;
+        return wake == o.wake && action == o.action && instance == o.instance && sound == o.sound && call == o.call && button == o.button;
     }
 };
+
+// A button's action, or else its call, for one of its four.
+inline Outcome Doing(const Hit &hit, const std::wstring &action, const animelogon::skin::Call &call) {
+    if (!action.empty()) return Outcome{false, action, hit.instance, hit.button.sound};
+    if (call.function.empty()) return {};
+    return Outcome{false, {}, hit.instance, hit.button.sound, call, hit.button.key};
+}
 
 constexpr double kLongPressSeconds = 0.6;
 // A swipe up wakes when it starts this near the bottom edge of its display and goes up this far,
@@ -103,16 +115,18 @@ public:
         const Held h = *held_;
         held_.reset();
         (void)at;
-        if (!Same(hit, h.hit) || h.long_ || h.hit.button.action.empty() || !h.hit.button.binds.empty()) return {};
-        return Outcome{false, h.hit.button.action, h.hit.instance, h.hit.button.sound};
+        if (!Same(hit, h.hit) || h.long_ || !h.hit.button.binds.empty()) return {};
+        return Doing(h.hit, h.hit.button.action, h.hit.button.callPress);
     }
 
     // Once a frame or so: a button with a long press, held down long enough, does it.
     Outcome Tick(double now) {
-        if (!held_ || held_->long_ || !held_->inside || held_->hit.button.longpress.empty()) return {};
+        if (!held_ || held_->long_ || !held_->inside ||
+            (held_->hit.button.longpress.empty() && held_->hit.button.callLongpress.function.empty()))
+            return {};
         if (now - held_->since < kLongPressSeconds) return {};
         held_->long_ = true;
-        return Outcome{false, held_->hit.button.longpress, held_->hit.instance, held_->hit.button.sound};
+        return Doing(held_->hit, held_->hit.button.longpress, held_->hit.button.callLongpress);
     }
 
     // The wheel turned over `hit`: up (positive) or down. Elsewhere it does nothing.
@@ -122,9 +136,8 @@ public:
             const int step = std::clamp((int)std::lround(hit->button.step * 100.0f), 1, 100);
             return Outcome{false, hit->button.binds + (delta > 0 ? L".step:+" : L".step:-") + std::to_wstring(step), hit->instance};
         }
-        const std::wstring &action = delta > 0 ? hit->button.wheelUp : hit->button.wheelDown;
-        if (action.empty()) return {};
-        return Outcome{false, action, hit->instance, hit->button.sound};
+        return delta > 0 ? Doing(*hit, hit->button.wheelUp, hit->button.callWheelUp)
+                         : Doing(*hit, hit->button.wheelDown, hit->button.callWheelDown);
     }
 
     // A press of another kind (the right button), a wake: nothing is held or hovered any more.

@@ -95,6 +95,9 @@
   line-height: 18px;
 }
 
+/* A tooltip of a few sentences (InfoTip). */
+.fui-FluentProvider .fui-Tooltip__content.tip-wide { max-width: 320px; padding: 8px 10px 9px; }
+
 /* --- dialogs --- */
 .dialog.fui-DialogSurface {
   padding: var(--s6);
