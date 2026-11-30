@@ -168,10 +168,12 @@ public:
     const Component &component() const { return *component_; }
     const Images *images() const { return images_.get(); }
 
-    // The user's values for the panels (IsPlacement), which win over what the markup writes.
+    // The user's values for the panels (IsPlacement), which win over what the markup writes;
+    // and the reflection every panel has, as <reflection> writes it with the user's values over it.
     struct Placements {
         std::map<const Node *, size_t> index;  // each <panel> node, its place in Component::panels
         std::vector<std::vector<std::pair<std::wstring, std::wstring>>> values;  // by that place
+        skin::Reflection reflection;
     };
 
 private:
