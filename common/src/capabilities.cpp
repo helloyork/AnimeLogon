@@ -86,6 +86,21 @@ const Rule kRules[] = {
      [](const Component &c, const Reads &, const Asks &, Details *) {
          return std::any_of(c.feed.begin(), c.feed.end(), [](const FeedModule &m) { return m.kind != ModuleKind::Note; });
      }},
+    // Push channels (<channel>): data any program in a signed-in person's session may push to it,
+    // and events its backend sends that any such program may listen to. The details are the
+    // channels' names.
+    {"push",
+     [](const Component &c, const Reads &, const Asks &, Details *d) {
+         for (const Channel &ch : c.channels)
+             if (ch.kind == Channel::Kind::Listen) d->push_back(ch.name);
+         return !d->empty();
+     }},
+    {"emit",
+     [](const Component &c, const Reads &, const Asks &, Details *d) {
+         for (const Channel &ch : c.channels)
+             if (ch.kind == Channel::Kind::Emit) d->push_back(ch.name);
+         return !d->empty();
+     }},
 };
 
 }  // namespace

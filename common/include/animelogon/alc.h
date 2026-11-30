@@ -217,6 +217,28 @@ constexpr size_t kMaxKeys = 8;  // keys one component takes
 // is not one, or a key no component may take.
 unsigned KeyCode(std::wstring_view name);
 
+// A push channel the component declares (<channel>): a name any program in a signed-in person's
+// session pushes data on (animelogon.exe push) or listens to (animelogon.exe listen). Channels are
+// shared by every component that names one, so that a tool and the components it feeds agree on it.
+//   <channel listen="todo" into="tasks" label="..."/>  values pushed on todo go into store.tasks,
+//       checked as anything else that writes the store is (a Feed module's rules where tasks is
+//       one); without `into`, only the component's backend sees them (on_push, channels.todo)
+//   <channel emit="todo.done" label="..."/>  the component's backend may send events on todo.done
+//       (emit), which wait for a program listening to it
+// `label` says what the channel carries, for the confirmation before the component is installed.
+struct Channel {
+    enum class Kind { Listen, Emit } kind = Kind::Listen;
+    std::wstring name;
+    std::wstring into;  // Listen: the store key pushed values go into; empty for none
+    std::wstring label;
+};
+constexpr size_t kMaxChannels = 16;      // channels one component declares
+constexpr size_t kMaxChannelName = 64;   // characters of a channel's name
+// Whether `name` may name a channel: a lowercase letter, then lowercase letters, digits, '.', '-' and
+// '_', at most kMaxChannelName characters, with no two '.' together and no '.' at the end; for
+// example todo, todo.done, com.example.sync.
+bool IsChannelName(std::wstring_view name);
+
 struct Component {
     int format = 2;
     std::wstring name, author;
@@ -228,9 +250,10 @@ struct Component {
     int pages = 1;
     // Its Feed modules (<feed>), in the order written.
     std::vector<FeedModule> feed;
-    // The sections later stages read, as elements: <network>'s entries, <channel> declarations and
-    // <sources>.
-    std::vector<xml::Element> network, channels, sources;
+    // The sections later stages read, as elements: <network>'s entries and <sources>.
+    std::vector<xml::Element> network, sources;
+    // Its push channels, in the order written.
+    std::vector<Channel> channels;
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;
     std::optional<Script> backend, frontend;
@@ -238,6 +261,8 @@ struct Component {
     std::vector<expr::Expression> expressions;
 
     const Setting *FindSetting(std::wstring_view id) const;
+    // The channel of `kind` named `channel` it declares; null for none.
+    const Channel *FindChannel(Channel::Kind kind, std::wstring_view channel) const;
 };
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries

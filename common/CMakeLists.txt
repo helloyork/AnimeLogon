@@ -22,6 +22,7 @@ add_library(animelogon_common STATIC
     src/live.cpp
     src/livepicture.cpp
     src/capabilities.cpp
+    src/channels.cpp
     src/lockrestore.cpp
     src/log.cpp
     src/machine.cpp

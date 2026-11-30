@@ -22,6 +22,7 @@
 #include "componentdata.h"
 #include "events.h"
 #include "livedata.h"
+#include "pushchannels.h"
 #include "overlayexit.h"
 #include "sessionrecord.h"
 #include "winlogonwatch.h"
@@ -232,6 +233,12 @@ void Supervise() {
     // The components' own data: the one place that writes it, for the Feed page and later the rest.
     ComponentData componentData;
     componentData.Start();
+    // Push channels: programs in signed-in sessions pushing data to components and listening to
+    // them (animelogon.exe push / listen). Pushes are written through componentData.
+    PushChannels pushChannels([&componentData](const std::wstring &component, const animelogon::componentdata::Write &w, std::wstring *why) {
+        return componentData.Write(component, w, nullptr, why);
+    });
+    pushChannels.Start();
 
     // Winlogon's word that the machine is going down (winlogonwatch.h).
     winlogonwatch::Watch winlogon;
@@ -381,6 +388,7 @@ void Supervise() {
         WaitForSingleObject(g_stopEvent, 100);
     }
     live.Stop();
+    pushChannels.Stop();
     componentData.Stop();
     winlogon.Stop();
     if (sessionWinlogon) CloseHandle(sessionWinlogon);
