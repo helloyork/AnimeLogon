@@ -758,10 +758,10 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     }
     if (!listed.empty()) notes->push_back(L"the install confirmation lists: " + listed);
     // Its scripts and modules compile, as the import requires; nothing runs here.
-    std::vector<std::pair<std::wstring, std::string>> modules;
+    std::vector<std::pair<std::wstring, std::string>> libs;
     for (const auto &[name, bytes] : files)
-        if (name.compare(0, 4, "lib/") == 0) modules.emplace_back(FromUtf8(name), std::string(bytes.begin(), bytes.end()));
-    if (!scriptcheck::Compiles(*c, modules, &why)) problems->push_back(why);
+        if (name.compare(0, 4, "lib/") == 0) libs.emplace_back(FromUtf8(name), std::string(bytes.begin(), bytes.end()));
+    if (!scriptcheck::Compiles(*c, libs, &why)) problems->push_back(why);
     if (c->backend) {
         notes->push_back(L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it, without network");
         // Functions the markup calls that the script does not define, as far as reading it shows.
