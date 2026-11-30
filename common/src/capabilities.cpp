@@ -80,6 +80,12 @@ const Rule kRules[] = {
          return !c.keys.empty();
      }},
     {"sounds", [](const Component &, const Reads &, const Asks &a, Details *) { return a.sounds; }},
+    // What the person fills in for it on the Feed page, which every person on the computer sees and
+    // the start-up screen shows too. A component with only notes there asks nothing of anybody.
+    {"feed",
+     [](const Component &c, const Reads &, const Asks &, Details *) {
+         return std::any_of(c.feed.begin(), c.feed.end(), [](const FeedModule &m) { return m.kind != ModuleKind::Note; });
+     }},
 };
 
 }  // namespace

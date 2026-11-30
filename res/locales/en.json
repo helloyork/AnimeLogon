@@ -55,6 +55,8 @@
   "capability.media.detail": "Reads the title, artist and album of what plays in the signed-in user's session. Shown only when that user locks their own account.",
   "capability.cover": "Album cover",
   "capability.cover.detail": "Reads the cover picture of what plays. Shown only when the signed-in user locks their own account.",
+  "capability.feed": "Shared component data",
+  "capability.feed.detail": "What is filled in for it on the Component data page is visible to everyone who uses this PC, and also shows on the sign-in screen at startup.",
   "capability.picture": "Account picture",
   "capability.picture.detail": "Reads the signed-in user's account picture. Shown only when that user locks their own account.",
   "capability.media_control": "Media control",
@@ -268,7 +270,6 @@
   "export.error.write": "{path} couldn't be written.",
 
   "feed.add": "Add an item",
-  "feed.capability": "What is filled in for it is visible to everyone who uses this PC, and also shows on the sign-in screen at startup.",
   "feed.choice.none": "None",
   "feed.count": "{n}/{max}",
   "feed.edit": "Edit component data",

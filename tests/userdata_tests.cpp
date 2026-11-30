@@ -392,6 +392,10 @@ TEST(CapabilitiesComeFromWhatAComponentDoes) {
     CHECK(IdsOf(L"<panel><sound src=\"assets/a.wav\"/><text>x</text></panel>") == std::vector<std::string>{"sounds"});
     CHECK(IdsOf(L"<panel><button action=\"wake\" sound=\"assets/c.m4a\"><text>x</text></button></panel>") ==
           std::vector<std::string>{"sounds"});
+    // Data the person fills in on the Feed page, which every person on the computer shares.
+    CHECK(IdsOf(L"<feed><list id=\"tasks\" label=\"Tasks\"><text id=\"title\" label=\"Task\"/></list></feed>"
+                L"<panel><text>{store.tasks}</text></panel>") == std::vector<std::string>{"feed"});
+    CHECK(IdsOf(L"<feed><note text=\"Only words.\"/></feed><panel><text>x</text></panel>").empty());
     const auto keyed = Compile(L"<meta format=\"2\" name=\"Test\" pages=\"2\"/>\n<keys take=\"space\" action=\"component.page.next\"/>"
                                        L"<keys take=\"f5\" action=\"media.next\"/><panel><text>x</text></panel>");
     if (keyed) {

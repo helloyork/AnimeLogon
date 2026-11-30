@@ -55,6 +55,8 @@
   "capability.media.detail": "讀取已登入使用者的工作階段中正在播放的標題、演出者和專輯。僅在該使用者鎖定自己的帳戶時顯示。",
   "capability.cover": "專輯封面",
   "capability.cover.detail": "讀取正在播放內容的封面圖片。僅在已登入使用者鎖定自己的帳戶時顯示。",
+  "capability.feed": "共用的元件資料",
+  "capability.feed.detail": "在「元件資料」頁中填寫的內容對本機所有使用者可見，也會顯示在開機時的登入畫面上。",
   "capability.picture": "帳戶圖片",
   "capability.picture.detail": "讀取已登入使用者的帳戶圖片。僅在該使用者鎖定自己的帳戶時顯示。",
   "capability.media_control": "控制媒體播放",
@@ -268,7 +270,6 @@
   "export.error.write": "無法寫入 {path}。",
 
   "feed.add": "新增項目",
-  "feed.capability": "填寫的內容對本機所有使用者可見，也會顯示在開機時的登入畫面上。",
   "feed.choice.none": "未選擇",
   "feed.count": "{n}/{max}",
   "feed.edit": "編輯元件資料",

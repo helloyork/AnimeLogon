@@ -55,6 +55,8 @@
   "capability.media.detail": "サインインしているユーザーのセッションで再生中のタイトル、アーティスト、アルバムを読み取ります。そのユーザーが自分のアカウントをロックしたときにのみ表示されます。",
   "capability.cover": "アルバム アート",
   "capability.cover.detail": "再生中のメディアのカバー画像を読み取ります。サインインしているユーザーが自分のアカウントをロックしたときにのみ表示されます。",
+  "capability.feed": "共有のコンポーネント データ",
+  "capability.feed.detail": "[コンポーネント データ] ページで入力した内容はこの PC のすべてのユーザーに表示され、起動時のサインイン画面にも表示されます。",
   "capability.picture": "アカウントの画像",
   "capability.picture.detail": "サインインしているユーザーのアカウントの画像を読み取ります。そのユーザーが自分のアカウントをロックしたときにのみ表示されます。",
   "capability.media_control": "メディアの操作",
@@ -268,7 +270,6 @@
   "export.error.write": "{path} に書き込めませんでした。",
 
   "feed.add": "項目を追加",
-  "feed.capability": "入力した内容はこの PC のすべてのユーザーに表示され、起動時のサインイン画面にも表示されます。",
   "feed.choice.none": "選択なし",
   "feed.count": "{n}/{max}",
   "feed.edit": "コンポーネント データを編集",
