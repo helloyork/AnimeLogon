@@ -114,9 +114,13 @@ assistants such as Claude Code. Copy the folder into the assistant's skills fold
 Code, `%USERPROFILE%\.claude\skills\`) and the assistant can write, check and package components
 in the format. The folder is also a reference for writing components by hand.
 
-A build from source includes two developer tools: `component_check` checks components and theme
-packages with AnimeLogon's own reader and packs `.altheme` files, and `skin_preview` draws a
-component over a picture.
+A build from source includes three developer tools: `component_check` checks components and theme
+packages with AnimeLogon's own reader and packs `.altheme` files; `skin_preview` draws a component
+over a picture; and `component_dev` develops a format 2 component without a lock screen. It draws
+the component on the desktop as the lock screen draws it, runs its background script, interface
+script and network requests in the same isolated processes as the lock screen, loads it again when
+a file is saved, and has a panel for the store, the Component data page's modules, push channels, calls and
+requests, and what the scripts print. The developer tools are not installed by the setup program.
 
 To try components without changing what is installed, use `animelogon.exe --sandbox <folder>`
 (below). Imports there need no administrator approval.
@@ -186,9 +190,10 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\backend-health.ini` | How many times in a row each component's backend crashed or ran too long, `<component id>=<count>,<hash>`; at 3 it is not started again until the component changes. Written by the service. |
 | `%ProgramData%\AnimeLogon\frontend-health.ini` | The same for each component's frontend script. Written by the lock screen. |
 | `components\<component id>\keep.data` (in the components folder above) | What a component's frontend script keeps for the next lock screen (`keep`), for each of its placements. Only SYSTEM can read it; written by the lock screen, and removed with the component. |
-| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen, `frontends\<component id>.log` what its frontend scripts printed. |
-| `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`, and a line for each of its network requests. |
+| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen, `frontends\<component id>.log` what its frontend scripts printed. Each crash or timeout of a component's script is a line of its own (`backend failure …`, `frontend failure …`). |
+| `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`, and a line for each of its network requests. The component library shows these logs and the last crash under **Troubleshooting** in a component's details. |
 | `components\<component id>\secret.data` (in the components folder above) | The tokens entered for a component on the Component data page, encrypted. Only SYSTEM can read it; never exported, and removed with the component. |
+| `components\<component id>\pictures\` (in the components folder above) | Pictures a component fetched from the network, as plain bitmaps, `<16 hex digits>.bmp`. Only SYSTEM can read them; written by the service, deleted when the component's data no longer names them, never exported, and removed with the component. |
 
 ## Building from source
 

@@ -21,6 +21,8 @@ constexpr int kMaxWritesPerSecond = 50;
 // Signals a second passed on to the lock screen; past it they are let go (the script itself sends
 // fewer: backendruntime.h's kMaxSignalsPerSecond).
 constexpr int kMaxSignalsPerSecond = 25;
+// Pictures a second past which a backend is ended (a script makes at most 24 in one run).
+constexpr int kMaxPicturesPerSecond = 50;
 
 double SteadySeconds() { return (double)GetTickCount64() / 1000.0; }
 
@@ -42,9 +44,12 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
     std::wstring error;
     if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &s.component, &error))
         return Fail(why, L"component.alc: " + error);
-    if (!s.component.backend) return Fail(why, L"the component has no backend");
-    s.source = ToUtf8(s.component.backend->source);
-    s.line = s.component.backend->line;
+    if (!alc::HasBackend(s.component)) return Fail(why, L"the component has no backend");
+    if (s.component.backend) {
+        s.source = ToUtf8(s.component.backend->source);
+        s.line = s.component.backend->line;
+    }
+    if (!s.component.sources.empty()) s.alc.assign(bytes.begin(), bytes.end());
     s.hash = Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
     size_t total = s.source.size();
     WIN32_FIND_DATAW found{};
@@ -164,6 +169,51 @@ bool Health::Disabled(const std::wstring &component, const std::wstring &hash) {
     return it->second.strikes >= kStrikes;
 }
 
+int Health::Strikes(const std::wstring &component, std::wstring *hash) const {
+    const auto it = entries_.find(component);
+    if (hash) *hash = it == entries_.end() ? std::wstring() : it->second.hash;
+    return it == entries_.end() ? 0 : it->second.strikes;
+}
+
+std::wstring FailureLine(const std::wstring &side, int inRow, const std::wstring &why) {
+    return side + L" failure" + (inRow > 0 ? Format(L" (%d in a row)", inRow) : std::wstring()) + L": " + why;
+}
+
+bool ReadFailureLine(std::wstring_view line, LoggedFailure *out) {
+    // "2026-11-30 10:12:03.456  " as AppendLog writes it, digit for digit.
+    constexpr std::wstring_view kShape = L"0000-00-00 00:00:00.000  ";
+    if (line.size() < kShape.size()) return false;
+    for (size_t i = 0; i < kShape.size(); ++i) {
+        const wchar_t c = line[i];
+        if (kShape[i] == L'0' ? (c < L'0' || c > L'9') : c != kShape[i]) return false;
+    }
+    std::wstring_view rest = line.substr(kShape.size());
+    LoggedFailure f;
+    for (const wchar_t *side : {L"backend", L"frontend"}) {
+        const std::wstring prefix = std::wstring(side) + L" failure";
+        if (rest.substr(0, prefix.size()) == prefix) {
+            f.side = side;
+            rest.remove_prefix(prefix.size());
+            break;
+        }
+    }
+    if (f.side.empty()) return false;
+    if (rest.substr(0, 2) == L" (") {
+        const size_t close = rest.find(L" in a row)");
+        long long n = 0;
+        if (close == std::wstring_view::npos || !ParseInt(rest.substr(2, close - 2), &n) || n < 1 || n > 1000) return false;
+        f.inRow = (int)n;
+        rest.remove_prefix(close + 10);
+    }
+    if (rest.substr(0, 2) != L": ") return false;
+    rest.remove_prefix(2);
+    while (!rest.empty() && (rest.back() == L'\r' || rest.back() == L'\n')) rest.remove_suffix(1);
+    f.when = std::wstring(line.substr(0, 23));
+    f.why = std::wstring(rest);
+    if (out) *out = std::move(f);
+    return true;
+}
+
 // --- one backend process ----------------------------------------------------------------------
 
 Host::~Host() { End(0); }
@@ -240,7 +290,7 @@ void Host::Read() {
         if (!Decode(payload, &m, &why) ||
             (m.kind != Kind::Ready && m.kind != Kind::Failed && m.kind != Kind::Write && m.kind != Kind::Reply && m.kind != Kind::Log &&
              m.kind != Kind::Timeout && m.kind != Kind::Emit && m.kind != Kind::Stopped && m.kind != Kind::Signal && m.kind != Kind::Fetch &&
-             m.kind != Kind::WsOpen && m.kind != Kind::WsSend && m.kind != Kind::WsClose)) {
+             m.kind != Kind::WsOpen && m.kind != Kind::WsSend && m.kind != Kind::WsClose && m.kind != Kind::Picture)) {
             // Not ours to read: it ends.
             std::lock_guard<std::mutex> hold(lock_);
             broken_ = true;
@@ -334,6 +384,9 @@ void Manager::Start(const Run &run) {
         Report(Kind::Log, run.component, L"the backend was not started: " + why);
         return;
     }
+    // Declared sources alone do nothing on the start-up screen, which never has the network: no
+    // process is started for them there.
+    if (!options_.locked && !script.component.backend) return;
     e.component = std::move(script.component);
     e.instances = run.instances;
     e.secrets = run.secrets;
@@ -347,6 +400,7 @@ void Manager::Start(const Run &run) {
     start.source = std::move(script.source);
     start.line = script.line;
     start.modules = std::move(script.modules);
+    start.bytes = std::move(script.alc);
     start.store = run.store;
     start.priv = run.priv;
     start.instances = e.instances;
@@ -609,6 +663,18 @@ void Manager::Tick() {
                             r.values = {expr::Value(), expr::Value::String(L"offline"), expr::Value::String(L"there is no network here")};
                             e.host->Send(r);
                         }
+                        break;
+                    case Kind::Picture:
+                        // Checked again where it is kept (componentdata.h KeepPicture).
+                        if (now - e.picturesSince >= 1.0) {
+                            e.picturesSince = now;
+                            e.pictures = 0;
+                        }
+                        if (++e.pictures > kMaxPicturesPerSecond) {
+                            if (e.state != Entry::State::Dead) Fail(component, e, L"it made more than 50 pictures in a second");
+                            break;
+                        }
+                        report_(m);
                         break;
                     case Kind::Signal:
                         // A word for the frontend scripts, held to a pace a script cannot get round.

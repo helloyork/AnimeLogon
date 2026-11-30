@@ -58,13 +58,18 @@ void AgentBackends::Run() {
                 if (m.ok) ALOG(L"agent: backend %s: %s", m.component.c_str(), m.text.c_str());
                 if (paths::CreateDirectories(logs)) backend::AppendLog(logs + L"\\" + m.component + L".log", m.text);
                 break;
+            case Kind::Strike:
+                // The service counts them; this person's log says why, for the settings app's Last crash.
+                log(m.component, backend::FailureLine(L"backend", 0, m.text));
+                link.Send(m);
+                break;
             case Kind::Write:
             case Kind::Reply:
             case Kind::Ready:
-            case Kind::Strike:
             case Kind::Clean:
             case Kind::Signal:
             case Kind::Emit:
+            case Kind::Picture:
                 link.Send(m);
                 break;
             default: break;

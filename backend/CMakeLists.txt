@@ -13,7 +13,7 @@ add_library(animelogon_backend_link STATIC src/wire.cpp src/names.cpp src/host.c
 target_include_directories(animelogon_backend_link PUBLIC include)
 target_link_libraries(animelogon_backend_link PUBLIC animelogon_common)
 
-add_library(animelogon_lua STATIC src/luaenv.cpp src/luajson.cpp src/runtime.cpp src/scriptcheck.cpp)
+add_library(animelogon_lua STATIC src/luaenv.cpp src/luajson.cpp src/luadecode.cpp src/runtime.cpp src/sources.cpp src/scriptcheck.cpp)
 target_include_directories(animelogon_lua PUBLIC include)
 target_link_libraries(animelogon_lua PUBLIC animelogon_backend_link lua)
 

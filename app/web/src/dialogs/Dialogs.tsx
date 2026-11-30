@@ -1,15 +1,15 @@
 // Every dialog the page opens, from the store's list: the newest is on top. Fluent's Dialog keeps
 // the focus inside, closes on Esc and animates itself in and out; what is in it is the page's own.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { t as tr, tn } from '../i18n';
+import { t as tr, tn, type Key } from '../i18n';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, useRestoreFocusTarget } from '@fluentui/react-components';
 import { Checkmark12Filled, FolderOpen16Regular, Video16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 import { send, thumbUrl, wallpaperUrl } from '../native';
 import { edit } from '../preview';
 import { DisplaySketch } from '../displays';
-import { addToList, apply, closeDialog, favoritesFirst, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
-import { Button, cx, TextInput } from '../ui/controls';
+import { addToList, apply, closeDialog, copyText, favoritesFirst, importFlow, listShown, periodLabel, placeOf, screenTheme, themeOf, useStore, workshopFlow, type Dialog as DialogState } from '../store';
+import { Button, cx, Segmented, TextInput } from '../ui/controls';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
@@ -78,7 +78,47 @@ function One({ d }: { d: DialogState }) {
       return <PluginWarningDialog d={d} />;
     case 'capabilities':
       return <CapabilitiesDialog d={d} />;
+    case 'componentLog':
+      return <ComponentLogDialog d={d} />;
   }
+}
+
+// A component's logs, one script's at a time, read-only, the newest line at the foot and in view. The
+// lock screen's background script is the signed-in person's own log; the others are the computer's.
+function ComponentLogDialog({ d }: { d: Extract<DialogState, { kind: 'componentLog' }> }) {
+  const s = useStore();
+  const report = s.componentLog && s.componentLog.component === d.component ? s.componentLog : null;
+  const logs = report?.logs ?? [];
+  const [side, setSide] = useState<string>('');
+  const shown = logs.find(l => l.side === side) ?? logs[0];
+  const text = shown ? shown.lines.join('\n') : '';
+  const view = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (view.current) view.current.scrollTop = view.current.scrollHeight;
+  }, [shown?.side, text]);
+  return (
+    <Frame d={d} wide title={tr('complib.log.title', { name: d.name })} actions={<>
+      <Button disabled={!text} onClick={() => copyText(text)}>{tr('complib.log.copy')}</Button>
+      <Button variant="primary" onClick={() => closeDialog(d.id)}>{tr('button.close')}</Button>
+    </>}>
+      {shown && (
+        <div className="dlg-stack clog">
+          {logs.length > 1 && (
+            <Segmented label={tr('complib.trouble.logs')} value={shown.side} onChange={setSide}
+              options={logs.map(l => ({ value: l.side, label: tr(`complib.log.side.${l.side}` as Key) }))} />
+          )}
+          <div className="dlg-field">
+            {shown.unreadable ? <p className="clog-empty">{tr('complib.log.unreadable')}</p>
+              : text ? <pre ref={view} className="clog-text selectable" tabIndex={0}>{text}</pre>
+              : <p className="clog-empty">{tr('complib.log.empty')}</p>}
+            <div className="t-cap clog-path selectable">{shown.path}</div>
+            {shown.side === 'locked' && <div className="t-cap">{tr('complib.log.own')}</div>}
+            {shown.trimmed && <div className="t-cap">{tr('complib.log.trimmed', { n: shown.lines.length })}</div>}
+          </div>
+        </div>
+      )}
+    </Frame>
+  );
 }
 
 // A label over its control.

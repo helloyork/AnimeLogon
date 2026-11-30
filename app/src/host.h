@@ -163,6 +163,8 @@ private:
     // administrator's approval; adds one to any installed theme.
     void RemoveComponent(const std::wstring &id);
     void AddComponentTo(const std::wstring &component, const std::wstring &theme);
+    // A format 2 component's logs and last crash (componentlogs.h), for its details on the page.
+    void SendComponentLog(const std::wstring &id);
     // A sound file of the person's own for the open theme, into the library's files\: one of its
     // greeting's sounds, its music, or with `setting`, the value of that sound setting of its plugin
     // wallpaper (plugin.h).

@@ -62,8 +62,10 @@ Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstr
 
 // A component's image (alc.h), decoded the same way but keeping its transparency: `out` is
 // premultiplied BGRA (each colour already weighted by its alpha), scaled down so its longer side
-// is at most `maxSide`.
-Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why);
+// is at most `maxSide`. A frame of more than `maxPixels` pixels is refused before it is decoded (a
+// component's backend decodes in a process of little memory).
+Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why,
+                   uint64_t maxPixels = kMaxSourcePixels);
 
 // A PNG of opaque pixels (`bgra` as Picture holds them; the fourth byte is ignored), written
 // as 8-bit RGB without interlacing, for exporting an image wallpaper. The same pixels give the

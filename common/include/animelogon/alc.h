@@ -272,6 +272,101 @@ constexpr size_t kMaxChannelName = 64;   // characters of a channel's name
 // example todo, todo.done, com.example.sync.
 bool IsChannelName(std::wstring_view name);
 
+// --- declared sources (<sources>) -------------------------------------------------------------
+//
+// Data a component fetches without a script of its author's. AnimeLogon's own backend program fetches
+// each source while a signed-in person's lock screen is up -- never on the start-up screen -- from an
+// address on the component's network list, through the same network process as a script's fetch,
+// and writes what it read into store.<id>:
+//   <http id="wx" url="https://..." every="30m">      JSON, fields picked out by a path
+//     <number id="temp" json="current.temperature_2m"/>
+//     <text id="sky" json="current.weather_code" max="100"/>
+//     <toggle id="day" json="current.is_day"/>
+//     <value id="hours" json="hourly.temperature_2m" max="24"/>   any JSON value, a list cut to max
+//     <header name="Authorization" value="Bearer {secret.token}"/>
+//   </http>                                     store.wx = {temp, sky, day, hours}
+//   <rss id="news" url="..." every="1h" max="20"/>          store.news = {title, link, items}
+//   <calendar id="cal" url="{secret.ics}" every="1h" days="7" max="50"/>  store.cal = {name, events}
+//   <image-url id="pic" url="..." every="6h" size="512"/>   store.pic = {picture, width, height}
+// Each also keeps `updated` (Unix seconds of the last success), `checked` (of the last try) and, while
+// the last try failed, `error` (why); a failure leaves the rest as it was. A source is fetched again
+// once `every` has passed since it was last tried, also across lock screens.
+//
+// An address is an http:// or https:// address on the network list, or a Feed <host> module's address
+// and a path ({feed.<host id>}/path, on the list as <allow host="feed.<id>">), or a Feed <secret>
+// alone ({secret.<id>}: a private link, checked where it is sent). After its host it may take:
+//   {settings.<id>} and {settings.<id>.<field>}   the placement's setting (a place's lat, lon or id)
+//   {feed.<id>} and {feed.<id>.<field>}           the value of a Feed module (a place's lat, lon, name)
+//   {secret.<id>}                                 a Feed secret, put in by the network process alone
+// Values are percent-encoded in an address; a header's value takes them as they are. A source whose
+// address or headers name a setting is fetched once for each different value among the placements
+// on the screen and keeps each apart, in store.<id>[<key>] (SourceKey); each placement's markup reads
+// store.<id> as its own (StoreView).
+enum class SourceKind { Http, Rss, Calendar, ImageUrl };
+
+// A piece of a source's address or of a header's value.
+struct SourcePart {
+    enum class Kind { Text, Setting, Feed, Secret } kind = Kind::Text;
+    std::wstring text;   // Text: the words; otherwise the setting's, module's or secret's id
+    std::wstring field;  // Setting, Feed: a place's field, or empty
+    // Feed: a <host> module's address starting the address, put in as it is (without a closing '/').
+    bool origin = false;
+};
+
+// A JSON field an <http> source keeps: the value at `path` in the answer.
+struct SourceField {
+    enum class Kind { Number, Text, Toggle, Value } kind = Kind::Number;
+    std::wstring id;
+    // The path as written (current.temperature_2m, daily.time[0]) in steps: a key, or an index
+    // counted from 0 (`index` >= 0).
+    struct Step {
+        std::wstring key;
+        int index = -1;
+    };
+    std::wstring json;
+    std::vector<Step> path;
+    size_t max = 0;  // Text: characters (1000); Value: items of a list (100)
+};
+
+struct Source {
+    SourceKind kind = SourceKind::Http;
+    std::wstring id;
+    std::wstring url;  // as written
+    std::vector<SourcePart> address;
+    std::vector<std::pair<std::wstring, std::vector<SourcePart>>> headers;  // name, value
+    double every = 1800;  // seconds
+    std::vector<SourceField> fields;  // Http
+    size_t items = 20;    // Rss: items kept; Calendar: events kept
+    int days = 7;         // Calendar: the days ahead it keeps events of, from today
+    int size = 512;       // ImageUrl: the picture's longer side at most, in pixels
+};
+
+constexpr size_t kMaxSources = 16;
+constexpr size_t kMaxSourceFields = 32;
+constexpr size_t kMaxSourceHeaders = 8;
+constexpr double kShortestEvery = 300;      // a source is fetched at most every 5 minutes
+constexpr double kLongestEvery = 7 * 86400;
+// The size an <image-url> picture, and a picture a backend makes (componentdata.h), may have.
+constexpr int kMaxPictureSide = 1024;
+constexpr int kDefaultPictureSide = 512;
+
+// Whether the source's address or headers name a placement's setting.
+bool UsesSettings(const Source &source);
+// Which of the source's fetches a placement whose settings read `settings` (ValueOf, a table) uses:
+// 16 hex digits of a hash of what its settings put into the address and headers; empty when the
+// source names no setting, and keeps a single answer in store.<id> itself.
+std::wstring SourceKey(const Source &source, const expr::Value &settings);
+// The source's address and headers for a placement's `settings` and the component's `store` (for
+// {feed.*}); {secret.*} are left as written, for the network process. False, with `why`, when a value
+// it needs is not there (a Feed module not filled in) or is not one an address may take.
+bool ExpandSource(const Source &source, const expr::Value &settings, const expr::Value &store, std::wstring *url,
+                  std::vector<std::pair<std::wstring, std::wstring>> *headers, std::wstring *why);
+// The keys of each source that names a setting, for a placement's `settings`: (source id, key).
+std::vector<std::pair<std::wstring, std::wstring>> SourceKeys(const std::vector<Source> &sources, const expr::Value &settings);
+// The store as a placement reads it: for each (source id, key) of `keys`, store.<id> is the entry
+// store.<id>[<key>] (nil while there is none). `store` itself when `keys` is empty.
+expr::Value StoreView(const expr::Value &store, const std::vector<std::pair<std::wstring, std::wstring>> &keys);
+
 struct Component {
     int format = 2;
     std::wstring name, author;
@@ -292,8 +387,8 @@ struct Component {
     std::vector<FeedModule> feed;
     // Its network list, in the order written (at most netallow::kMaxEntries).
     std::vector<Allow> network;
-    // The sections later stages read, as elements: <sources>.
-    std::vector<xml::Element> sources;
+    // Its declared sources (<sources>), in the order written.
+    std::vector<Source> sources;
     // Its push channels, in the order written.
     std::vector<Channel> channels;
 
@@ -318,6 +413,10 @@ struct Component {
     // The channel of `kind` named `channel` it declares; null for none.
     const Channel *FindChannel(Channel::Kind kind, std::wstring_view channel) const;
 };
+
+// Whether the component has a backend to run: a script of its own, declared sources, or both (one
+// process runs them together).
+inline bool HasBackend(const Component &component) { return component.backend.has_value() || !component.sources.empty(); }
 
 // Whether the frontend script of `component` may do `action` with act(): an action AnimeLogon carries
 // out (IsAction) whose family -- the action without its ":N" -- the script names in so many words.
@@ -473,6 +572,9 @@ bool IsSoundFile(const std::wstring &name);
 // `{#if media.cover}` and `src={media.cover or "assets/note.svg"}` work. An <image>'s src takes
 // that value as it takes an asset path, and the renderer draws the pixels the data carries; written
 // out in the markup it is refused, as any src that is not an asset is.
+// A picture a component's backend made (picture(), an <image-url> source) is a value of its store,
+// "picture#<16 hex digits>" (the name "picture"): the service keeps its pixels beside the store
+// (componentdata.h), and the screen draws them for the component whose store holds it.
 bool IsDataPicture(const std::wstring &value, std::wstring *name = nullptr);
 // The value a data picture is read as, for `name` (media.cover, user.picture) and the picture's id.
 std::wstring DataPictureValue(const std::wstring &name, uint64_t id);

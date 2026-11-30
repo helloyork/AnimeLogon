@@ -313,11 +313,13 @@ std::wstring BackendService::HashOf(const std::wstring &component) const {
 
 bool BackendService::Disabled(const std::wstring &component) { return health_->Disabled(component, HashOf(component)); }
 
-void BackendService::Strike(const std::wstring &component, const std::wstring &why) {
+void BackendService::Strike(const std::wstring &component, const std::wstring &why, bool startup) {
     const int strikes = health_->Strike(component, HashOf(component));
     ALOG(L"backends: %s -- %s (%d in a row)", component.c_str(), why.c_str(), strikes);
+    Log(component, backend::FailureLine(L"backend", strikes, why), startup);
     if (strikes < backend::Health::kStrikes) return;
     ALOG(L"backends: %s is not started again after three crashes or timeouts in a row, until the component changes", component.c_str());
+    Log(component, L"backend not started again after three crashes or timeouts in a row, until the component changes", startup);
     if (startup_) startup_->StopOne(component);
     if (agent_.Open()) {
         Message m;
@@ -398,6 +400,14 @@ void BackendService::Write(const Message &m, bool fromAgent) {
         else if (startup_) startup_->Refused(m.component, m.block, r.whole, why);
         return;
     }
+    // Pictures neither block names any more go, once they are old enough not to be waiting for a
+    // write that names them.
+    {
+        expr::Value store, priv;
+        componentdata::ReadBlock(componentdata::StorePath(m.component), &store);
+        componentdata::ReadBlock(componentdata::PrivatePath(m.component), &priv);
+        componentdata::CollectPictures(m.component, store, priv);
+    }
     // The lock screen has it before any answer that follows: the same pipe, in order.
     if (m.block == backend::Block::Store && covered_) {
         Message s;
@@ -420,14 +430,29 @@ void BackendService::Write(const Message &m, bool fromAgent) {
     }
 }
 
+void BackendService::Picture(const Message &m, bool fromAgent) {
+    if (fromAgent && !agentHas_.count(m.component)) return;
+    // Pixels alone, read with our own strict reader before they are kept (componentdata.h).
+    uint64_t id = 0;
+    std::wstring why;
+    const bool named = m.text.size() == 16 && m.text.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+    if (named) id = _wcstoui64(m.text.c_str(), nullptr, 16);
+    if (!named || !componentdata::KeepPicture(m.component, m.bytes, id, true, &why)) {
+        if (why.empty()) why = L"it is not named by its id";
+        ALOG(L"backends: a picture %s made was not kept -- %s", m.component.c_str(), why.c_str());
+        Log(m.component, L"a picture was not kept: " + why, !fromAgent);
+    }
+}
+
 void BackendService::TakeStartup(const Message &m) {
     switch (m.kind) {
+        case Kind::Picture: Picture(m, false); break;
         case Kind::Write: Write(m, false); break;
         case Kind::Reply: Reply(m); break;
         case Kind::Ready:
             if (identity_ == Identity::Startup) Ready(m.component, m.ok);
             break;
-        case Kind::Strike: Strike(m.component, m.text); break;
+        case Kind::Strike: Strike(m.component, m.text, true); break;
         case Kind::Clean: Clean(m.component); break;
         case Kind::Signal: Signal(m); break;
         case Kind::Log:
@@ -441,13 +466,14 @@ void BackendService::TakeStartup(const Message &m) {
 
 void BackendService::TakeAgent(Message &m) {
     switch (m.kind) {
+        case Kind::Picture: Picture(m, true); break;
         case Kind::Write: Write(m, true); break;
         case Kind::Reply: Reply(m); break;
         case Kind::Ready:
             if (identity_ == Identity::Locked && agentHas_.count(m.component)) Ready(m.component, m.ok);
             break;
         case Kind::Strike:
-            if (agentHas_.count(m.component)) Strike(m.component, m.text);
+            if (agentHas_.count(m.component)) Strike(m.component, m.text, false);
             break;
         case Kind::Clean:
             if (agentHas_.count(m.component)) Clean(m.component);

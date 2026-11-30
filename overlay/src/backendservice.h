@@ -95,11 +95,15 @@ private:
     std::vector<animelogon::backend::Run> Runs() const;
     void SendRuns();
     void Write(const animelogon::backend::Message &m, bool fromAgent);
+    // A picture a backend made: checked and kept beside the component's store (componentdata.h).
+    void Picture(const animelogon::backend::Message &m, bool fromAgent);
     void Reply(const animelogon::backend::Message &m);
     // A backend's signal, passed to the lock screen for the component's frontend scripts.
     void Signal(const animelogon::backend::Message &m);
     void Ready(const std::wstring &component, bool ready);
-    void Strike(const std::wstring &component, const std::wstring &why);
+    // A crash or timeout of a component's backend, counted; `startup`: the start-up screen's, whose
+    // log the service keeps (the agent writes a lock screen's into the person's own).
+    void Strike(const std::wstring &component, const std::wstring &why, bool startup);
     void Clean(const std::wstring &component);
     void Log(const std::wstring &component, const std::wstring &line, bool startup);
     // An event a backend emitted (Kind::Emit), to the push channels' queue.

@@ -99,6 +99,27 @@ target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)
 
+# A format 2 component developed without a lock screen: drawn by the overlay's own component layer,
+# its backend and frontend scripts and its requests run in the product's sandboxes from beside the
+# program (backend.exe, frontend.exe, fetcher.exe), a WebView2 panel beside it (component_dev/main.cpp).
+# Not installed, like the other tools here.
+set(COMPONENT_DEV_PANEL ${CMAKE_CURRENT_SOURCE_DIR}/component_dev/panel.html)
+configure_file(component_dev/panel.rc.in ${CMAKE_CURRENT_BINARY_DIR}/component_dev_panel.rc @ONLY)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/component_dev_panel.rc PROPERTIES OBJECT_DEPENDS ${COMPONENT_DEV_PANEL})
+animelogon_add_executable(component_dev WIN32 LOCALES
+    SOURCES component_dev/main.cpp component_dev/devhost.cpp ${CMAKE_CURRENT_BINARY_DIR}/component_dev_panel.rc
+        ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp
+    DESCRIPTION "AnimeLogon Component Development"
+    LIBS animelogon_render animelogon_lottie animelogon_frontend_link webview2::loader d3d11 dxgi d2d1 crypt32 ole32 shell32 delayimp)
+# A console program, so that what the scripts print shows where it was started, with the windows of
+# a windowed one (per-monitor DPI, common controls 6).
+set_target_properties(component_dev PROPERTIES WIN32_EXECUTABLE OFF)
+target_include_directories(component_dev PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
+target_link_options(component_dev PRIVATE /DELAYLOAD:WebView2Loader.dll)
+add_dependencies(component_dev backend frontend fetcher component_check)
+add_custom_command(TARGET component_dev POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:component_dev>)
+
 # Pictures of every page of the installer's and uninstaller's wizards, without installing.
 animelogon_add_executable(setup_preview WIN32 LOCALES
     SOURCES setup_preview.cpp

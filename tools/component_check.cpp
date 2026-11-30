@@ -32,6 +32,7 @@
 #include <io.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -864,14 +865,33 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         for (const alc::Channel &ch : c->channels)
             if (!ch.into.empty()) read.erase(ch.into);
         for (const alc::FeedModule &m : c->feed) read.erase(m.id);
+        for (const alc::Source &src : c->sources) read.erase(src.id);
         if (!c->backend)
             for (const std::wstring &key : read)
                 notes->push_back(L"the markup reads store." + key + L", which no Feed module, backend or push channel writes: it is always nil");
     }
     // Its network list keeps to the rules, public suffixes and all, as the import requires.
     if (!netallow::CheckComponent(*c, &why)) problems->push_back(why);
-    if (!c->network.empty() && !c->backend)
-        notes->push_back(L"warning: it has a network list but no backend: only a backend's fetch and ws.connect reach the network");
+    if (!c->network.empty() && !alc::HasBackend(*c))
+        notes->push_back(L"warning: it has a network list but no backend or sources: only a backend's fetch and ws.connect, and declared "
+                         L"sources, reach the network");
+    // Its declared sources, as AnimeLogon's own backend program fetches them.
+    for (const alc::Source &src : c->sources) {
+        static const wchar_t *const kKinds[] = {L"JSON", L"an RSS or Atom feed", L"an iCalendar file", L"a picture"};
+        const double every = src.every;
+        const std::wstring often = every >= 86400 && std::fmod(every, 86400) == 0 ? Format(L"%gd", every / 86400)
+                                   : every >= 3600 && std::fmod(every, 3600) == 0  ? Format(L"%gh", every / 3600)
+                                                                                   : Format(L"%gm", every / 60);
+        std::wstring line = L"its source " + src.id + L" fetches " + kKinds[(int)src.kind] + L" from " + src.url + L" every " + often +
+                            L" while a person's lock screen is up (never on the start-up screen) into store." + src.id;
+        if (alc::UsesSettings(src)) line += L", once for each different setting among the placements (each placement reads its own as store." + src.id + L")";
+        if (src.kind == alc::SourceKind::Http) {
+            std::wstring fields;
+            for (const alc::SourceField &f : src.fields) fields += (fields.empty() ? L"" : L", ") + f.id + L" = " + f.json;
+            line += L": " + fields;
+        }
+        notes->push_back(line + L"; with updated, checked and error");
+    }
     // Its push channels, as a tool that feeds it needs to know them.
     for (const alc::Channel &ch : c->channels) {
         if (ch.kind == alc::Channel::Kind::Emit) {

@@ -16,6 +16,7 @@
 
 #include "animelogon/skinview.h"
 #include "press.h"
+#include "storefeed.h"
 
 class ComponentLayer {
 public:
@@ -102,6 +103,8 @@ private:
     std::vector<int> pages_, page_;
     std::vector<std::wstring> components_;  // for each view: its component's id, empty for format 1
     std::map<std::wstring, animelogon::expr::Value> stores_;
+    StorePictures pictureFiles_;
+    std::map<std::wstring, std::shared_ptr<const StorePictures::Map>> storePictures_;
     std::map<std::wstring, bool> ready_;           // by component
     std::vector<std::vector<std::wstring>> pending_;  // for each view
     bool locked_ = false;
