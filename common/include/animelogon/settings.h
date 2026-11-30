@@ -121,7 +121,9 @@ enum class RenderQuality {
     Medium,   // three quarters of the resolution, soft effects at a quarter
     Low,      // half the resolution, soft effects at a quarter, half the particles
 };
-// A frame rate cap is kRenderFpsMin to kRenderFpsMax frames a second, or one of these.
+// A frame rate cap is kRenderFpsMin to kRenderFpsMax frames a second, or one of these. Scenes, a
+// plugin's engine, components moving on their own and video wallpapers all keep to it; `still`
+// holds a video on its frame with its sound track paused.
 constexpr int kFpsDisplay = 0;  // `display`: the display's own refresh rate
 constexpr int kFpsStill = -1;   // `still`: the still picture only, nothing moves
 constexpr int kRenderFps = 60, kRenderFpsBattery = 30, kRenderFpsMin = 15, kRenderFpsMax = 240;
@@ -330,7 +332,7 @@ struct Settings {
     std::vector<RotationPeriod> rotationPeriods;
     bool rotationPeriodsOn = true;
     // `render_quality`, `render_fps`, `render_fps_battery`, `render_fps_saver`, `render_video_memory`,
-    // `render_particles`: how every scene is drawn.
+    // `render_particles`: how every scene is drawn, and the frame rate caps for the other wallpapers too.
     RenderSettings render;
 
     // --- Themes --------------------------------------------------------------------------

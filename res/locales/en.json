@@ -1249,7 +1249,7 @@
   "settings.plugins.theme": "Theme: {name}",
   "settings.plugins.update": "Update from file…",
   "settings.render.fps": "Frame rate on mains power",
-  "settings.render.fps.detail": "Frames drawn a second. Higher is smoother and uses more power.",
+  "settings.render.fps.detail": "The most frames a second the wallpaper and the components are drawn at, videos included. Higher is smoother and uses more power.",
   "settings.render.fps.display": "Match the display",
   "settings.render.fps.n": "{n} fps",
   "settings.render.fps.still": "Still picture",

@@ -1249,7 +1249,7 @@
   "settings.plugins.theme": "對應主題：{name}",
   "settings.plugins.update": "從檔案更新…",
   "settings.render.fps": "接上電源時的影格速率",
-  "settings.render.fps.detail": "每秒繪製幾個畫面。影格速率越高越流暢，也越耗電。",
+  "settings.render.fps.detail": "桌布（包括影片）和元件每秒最多繪製幾個畫面。影格速率越高越流暢，也越耗電。",
   "settings.render.fps.display": "跟隨顯示器重新整理頻率",
   "settings.render.fps.n": "每秒 {n} 格",
   "settings.render.fps.still": "靜止畫面",
