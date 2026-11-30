@@ -699,6 +699,10 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                 return false;
             }
             if (replan.Due(ShownStamp(), displaylayout::Current(), planCheck)) {
+                // Another theme chosen: its sign-in background is baked on the next turn rather than
+                // when the bake's own wait runs out, so that a lock soon after shows it behind the
+                // credential screen.
+                bakedAt = 0;
                 const plan::Plan next =
                     plan::Build(animelogon::rotation::LoadShown(), animelogon::EnumerateMonitors(), animelogon::DiskStore());
                 const bool scene = std::any_of(next.displays.begin(), next.displays.end(),

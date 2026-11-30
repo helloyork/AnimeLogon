@@ -14,11 +14,13 @@
 
 #include <string>
 
+#include "lockcontest.h"
+
 namespace app::lockscreen {
 
 // The agent's part, once a second: sets the picture signin.ini names whenever the person's lock
 // screen picture is anything else -- the overlay baked a new one, the person chose another in
-// Settings, Spotlight changed it.
+// Settings, Spotlight or another program changed it (lockcontest.h).
 class Keeper {
 public:
     void Tick();
@@ -30,6 +32,8 @@ private:
     std::wstring failed_;         // the key that would not set, until retryAt_
     ULONGLONG retryAt_ = 0;
     std::wstring said_;           // the last reason nothing could be read, said once
+    Contest contest_;             // the set-backs after another program changed it
+    bool contestSaid_ = false;    // that they have come to the slow pace, said once
 };
 
 // Whether a picture of AnimeLogon's was set for this person and what they had is still to be put back.

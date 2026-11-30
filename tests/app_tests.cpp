@@ -18,6 +18,7 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "lockcontest.h"
 #include "staging.h"
 #include "traymenu.h"
 
@@ -1329,4 +1330,40 @@ TEST(AppTellsDisplaysApartByNameAndPlace) {
     std::vector<MonitorInfo> unmarked = all;
     for (MonitorInfo &m : unmarked) m.primary = false;
     CHECK(app::PlaceOf(unmarked[0], unmarked) == app::Place::Main && app::PlaceOf(unmarked[1], unmarked) == app::Place::Left);
+}
+
+// A lock screen picture another program put in place of the theme's is set back at once; only a
+// program that keeps doing it is answered more slowly (app/src/lockcontest.h).
+TEST(AppSetsTheLockScreenPictureBackAtOnceUnlessItIsFought) {
+    using app::lockscreen::Contest;
+    Contest c;
+    // Once after each unlock, as Wallpaper Engine's lock screen override does: always at once.
+    for (ULONGLONG t = 0; t < 10 * 60000; t += 15000) {
+        CHECK(c.Allowed(t));
+        c.SetBack(t);
+    }
+    // Every second: the first few at once, then once every half minute.
+    Contest fought;
+    ULONGLONG t = 0, last = 0;
+    int at = 0;
+    for (; t < 30000; t += 1000)
+        if (fought.Allowed(t)) {
+            fought.SetBack(t);
+            last = t;
+            ++at;
+        }
+    CHECK(at == (int)Contest::kMost);
+    CHECK(!fought.Allowed(last + Contest::kSpanMs / 2 - 1));
+    CHECK(fought.Allowed(last + Contest::kSpanMs / 2));
+    // Still fought: the pace stays slow.
+    fought.SetBack(last + Contest::kSpanMs / 2);
+    CHECK(!fought.Allowed(last + Contest::kSpanMs / 2 + 1000));
+    // A new picture of the theme's own starts afresh.
+    fought.Reset();
+    CHECK(fought.Allowed(last + Contest::kSpanMs / 2 + 1000));
+    // Left alone for a minute, it is answered at once again.
+    Contest calm;
+    for (ULONGLONG s = 0; s < 5000; s += 1000) calm.SetBack(s);
+    CHECK(!calm.Allowed(5000));
+    CHECK(calm.Allowed(4000 + Contest::kSpanMs));
 }
