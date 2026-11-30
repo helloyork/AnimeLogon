@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -54,6 +55,21 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
 // (replacing the one before) and a new one starts.
 constexpr size_t kLogCap = 256 * 1024;
 void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap = kLogCap);
+// The line a component's log gets when its backend or its frontend scripts fail -- crash, or run or
+// wait too long: what the health files count (Health). `side` is "backend" or "frontend"; `inRow` how
+// many in a row that makes, 0 where the writer does not count them (the agent: the service counts).
+//   backend failure (2 in a row): a call was not answered within 10 seconds
+// The settings app finds a component's last crash by these lines (ReadFailureLine).
+std::wstring FailureLine(const std::wstring &side, int inRow, const std::wstring &why);
+struct LoggedFailure {
+    std::wstring when;  // the line's time as AppendLog writes it, 2026-11-30 10:12:03.456
+    std::wstring side;  // backend, frontend
+    int inRow = 0;      // 0 when the line does not say
+    std::wstring why;
+};
+// One whole line of a log AppendLog wrote, read as a FailureLine; false for any other line. A script's
+// own output is never mistaken for one unless it starts with the same words.
+bool ReadFailureLine(std::wstring_view line, LoggedFailure *out);
 // The placement's settings as its markup reads them (alc::ValueOf), from the values settings.ini
 // keeps.
 expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values);
@@ -75,6 +91,8 @@ public:
     void Clean(const std::wstring &component);
     // Whether it is not to be started: kStrikes of the component as it is now.
     bool Disabled(const std::wstring &component, const std::wstring &hash);
+    // How many in a row the file holds for `component` (0 for none), and of which component.alc.
+    int Strikes(const std::wstring &component, std::wstring *hash = nullptr) const;
 
 private:
     void Save();

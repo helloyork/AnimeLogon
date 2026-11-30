@@ -313,11 +313,13 @@ std::wstring BackendService::HashOf(const std::wstring &component) const {
 
 bool BackendService::Disabled(const std::wstring &component) { return health_->Disabled(component, HashOf(component)); }
 
-void BackendService::Strike(const std::wstring &component, const std::wstring &why) {
+void BackendService::Strike(const std::wstring &component, const std::wstring &why, bool startup) {
     const int strikes = health_->Strike(component, HashOf(component));
     ALOG(L"backends: %s -- %s (%d in a row)", component.c_str(), why.c_str(), strikes);
+    Log(component, backend::FailureLine(L"backend", strikes, why), startup);
     if (strikes < backend::Health::kStrikes) return;
     ALOG(L"backends: %s is not started again after three crashes or timeouts in a row, until the component changes", component.c_str());
+    Log(component, L"backend not started again after three crashes or timeouts in a row, until the component changes", startup);
     if (startup_) startup_->StopOne(component);
     if (agent_.Open()) {
         Message m;
@@ -450,7 +452,7 @@ void BackendService::TakeStartup(const Message &m) {
         case Kind::Ready:
             if (identity_ == Identity::Startup) Ready(m.component, m.ok);
             break;
-        case Kind::Strike: Strike(m.component, m.text); break;
+        case Kind::Strike: Strike(m.component, m.text, true); break;
         case Kind::Clean: Clean(m.component); break;
         case Kind::Signal: Signal(m); break;
         case Kind::Log:
@@ -471,7 +473,7 @@ void BackendService::TakeAgent(Message &m) {
             if (identity_ == Identity::Locked && agentHas_.count(m.component)) Ready(m.component, m.ok);
             break;
         case Kind::Strike:
-            if (agentHas_.count(m.component)) Strike(m.component, m.text);
+            if (agentHas_.count(m.component)) Strike(m.component, m.text, false);
             break;
         case Kind::Clean:
             if (agentHas_.count(m.component)) Clean(m.component);

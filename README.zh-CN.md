@@ -82,7 +82,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 
 [`skills/animelogon-components`](skills/animelogon-components) 是供 Claude Code 等 AI 编程助手使用的技能（Agent Skill）。将该文件夹复制到助手的技能目录（Claude Code 为 `%USERPROFILE%\.claude\skills\`）后，助手即可按格式编写、检查和打包组件。该文件夹同时也是手工编写组件的参考。
 
-从源码构建时会生成两个开发工具：`component_check` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果。
+从源码构建时会生成三个开发工具：`component_check` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果；`component_dev` 无需锁屏即可开发格式 2 组件：在桌面上按锁屏的方式绘制组件，在与锁屏相同的隔离进程中运行其后台脚本、界面脚本和网络请求，保存文件后自动重新加载，并提供 store、“数据”页模块、推送频道、调用与请求记录和脚本输出的面板。开发工具不随安装程序安装。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 
@@ -141,8 +141,8 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `%ProgramData%\AnimeLogon\backend-health.ini` | 各组件后台连续崩溃或超时的次数，`<组件 id>=<次数>,<哈希>`；达到 3 次后不再启动，直到组件更新。由服务写入。 |
 | `%ProgramData%\AnimeLogon\frontend-health.ini` | 各组件前端脚本的同类计数。由锁屏写入。 |
 | `components\<组件 id>\keep.data`（在上面的组件文件夹里） | 组件前端脚本为下一次锁屏保存的内容（`keep`），每个放置一份。只有 SYSTEM 能读；由锁屏写入，随组件一起删除。 |
-| `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志，`backends\<组件 id>.log` 是组件后台在开机登录界面上输出的内容，`frontends\<组件 id>.log` 是组件前端脚本输出的内容。 |
-| `%LOCALAPPDATA%\AnimeLogon\backends\` | 组件后台在你的锁屏上输出的内容，`<组件 id>.log`，以及其每次网络请求的记录。 |
+| `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志，`backends\<组件 id>.log` 是组件后台在开机登录界面上输出的内容，`frontends\<组件 id>.log` 是组件前端脚本输出的内容。组件的崩溃和超时各占一行（`backend failure …`、`frontend failure …`）。 |
+| `%LOCALAPPDATA%\AnimeLogon\backends\` | 组件后台在你的锁屏上输出的内容，`<组件 id>.log`，以及其每次网络请求的记录。设置程序的组件库在组件详细信息的“疑难解答”中显示这些日志和最近一次崩溃。 |
 | `components\<组件 id>\secret.data`（在上面的组件文件夹里） | 在“数据”页中为组件填写的令牌，已加密。只有 SYSTEM 能读；不会导出，随组件一起删除。 |
 | `components\<组件 id>\pictures\`（在上面的组件文件夹里） | 组件从网络获取的图片，已转为普通位图，`<16 位十六进制>.bmp`。只有 SYSTEM 能读；由服务写入，组件数据不再引用时删除，不会导出，随组件一起删除。 |
 

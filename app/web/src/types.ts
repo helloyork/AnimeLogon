@@ -423,7 +423,23 @@ export type FromNative =
   | ({ type: 'frame' } & WindowFrame)
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)
   | ({ type: 'feed' } & Feed)
-  | { type: 'feedGate'; opened: boolean };  // answers feedOpen: the page may be shown, or it stays where it was
+  | { type: 'feedGate'; opened: boolean }  // answers feedOpen: the page may be shown, or it stays where it was
+  | ({ type: 'componentLog' } & ComponentLog);  // answers componentLog
+
+// Where a component's log lines come from: its background script on a lock screen (this person's
+// own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).
+export type LogSide = 'locked' | 'startup' | 'frontend';
+export interface ComponentLog {
+  component: string;
+  logs: { side: LogSide; path: string; lines: string[]; trimmed: boolean; unreadable: boolean }[];
+  // The newest crash or timeout its logs record: when (local time, to the minute), which script, and
+  // why, in the log's own (English) words.
+  crash: { side: LogSide; when: string; why: string } | null;
+  // How many in a row the health files count, and whether that keeps the script from starting until
+  // the component changes.
+  backend: { strikes: number; disabled: boolean };
+  frontend: { strikes: number; disabled: boolean };
+}
 
 // A component's Feed module (common/include/animelogon/alc.h FeedModule): what the person fills in
 // for it, and the rules the value keeps to, which the service checks again.

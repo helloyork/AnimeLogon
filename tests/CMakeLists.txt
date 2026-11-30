@@ -19,6 +19,12 @@ add_dependencies(animelogon_tests fetcher)
 target_sources(animelogon_tests PRIVATE frontend_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_frontend_lua)
 add_dependencies(animelogon_tests frontend)
+# The tools around their scripts: the failure lines in their logs, the settings app's reading of the
+# logs and the last crash, and component_dev's screen without its window, with the real sandboxes.
+target_sources(animelogon_tests PRIVATE component_dev_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/componentlogs.cpp
+                                        ${PROJECT_SOURCE_DIR}/tools/component_dev/devhost.cpp)
+target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/tools/component_dev)
+target_link_libraries(animelogon_tests PRIVATE crypt32 shell32)
 # The theme list the logon screen moves through, and the sign-in picture handed to the agent.
 target_sources(animelogon_tests PRIVATE rotation_tests.cpp)
 # The wallpaper blur on the graphics card against the same blur on the processor, on WARP.

@@ -121,6 +121,27 @@
 .ccan li + li { border-top: 1px solid var(--border); }
 .ccan li > .t-cap { margin: 0; }
 .cdetails-themes { max-height: 360px; overflow-y: auto; }
+/* Troubleshooting: a script kept from starting, the last crash and its reason, then the logs. */
+.ctrouble { display: flex; flex-direction: column; gap: var(--s2); margin-bottom: var(--s3); }
+.ctrouble .warn { margin: 0; color: var(--danger); }
+.ccrash { display: flex; align-items: flex-start; gap: var(--s2); color: var(--text-2); font: 400 12px/18px var(--font-mono); }
+.ccrash > span { flex: 1; min-width: 0; padding-top: 5px; overflow-wrap: anywhere; }
+/* The logs dialog: one script's lines, read-only, scrolling within the dialog. */
+.clog-text {
+  height: min(52vh, 440px);
+  margin: 0;
+  overflow: auto;
+  padding: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--text-1);
+  font: 400 12px/18px var(--font-mono);
+  white-space: pre;
+}
+.clog-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.clog-empty { display: flex; align-items: center; justify-content: center; height: 120px; margin: 0; border: 1px dashed var(--border-strong); border-radius: var(--r-md); color: var(--text-2); }
+.clog-path { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .mthumb { width: 32px; height: 18px; object-fit: cover; border-radius: 2px; }
 
 /* On a theme's page: the components to add, in place of the adjustments (src/editor/AddPanel.tsx). */

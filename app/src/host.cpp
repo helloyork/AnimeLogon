@@ -41,6 +41,7 @@
 #include "animelogon/version.h"
 
 #include "commit.h"
+#include "componentlogs.h"
 #include "devices.h"
 #include "diagnostics.h"
 #include "exporter.h"
@@ -1993,6 +1994,8 @@ void Host::OnMessage(const json::Value &m) {
         RemoveComponent(m[L"component"].Str());
     } else if (op == L"addComponentTo") {
         AddComponentTo(m[L"component"].Str(), m[L"theme"].Str());
+    } else if (op == L"componentLog") {
+        SendComponentLog(m[L"component"].Str());
     } else if (op == L"newTheme") {
         NewTheme(m[L"name"].Str(), m[L"wallpaper"].Str());
     } else if (op == L"copy") {
@@ -2650,6 +2653,35 @@ void Host::ShowPluginLog(const std::wstring &id) {
         return;
     }
     ShellExecuteW(hwnd_, L"open", log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void Host::SendComponentLog(const std::wstring &id) {
+    // A megabyte or two of reading at most: on this thread, as the page asks for it.
+    const componentlogs::Report r = componentlogs::Read(id);
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"componentLog").Member(L"component", id);
+    w.Key(L"logs").BeginArray();
+    for (const componentlogs::Log &log : r.logs) {
+        w.BeginObject().Member(L"side", componentlogs::NameOf(log.side)).Member(L"path", log.path);
+        w.Member(L"trimmed", log.trimmed).Member(L"unreadable", log.unreadable);
+        w.Key(L"lines").BeginArray();
+        for (const std::wstring &line : log.lines) w.String(line);
+        w.EndArray().EndObject();
+    }
+    w.EndArray();
+    w.Key(L"crash");
+    if (r.crashed)
+        w.BeginObject()
+            .Member(L"side", componentlogs::NameOf(r.crashSide))
+            .Member(L"when", r.crash.when.substr(0, 16))
+            .Member(L"why", r.crash.why)
+            .EndObject();
+    else
+        w.Null();
+    w.Key(L"backend").BeginObject().Member(L"strikes", r.backend.strikes).Member(L"disabled", r.backend.disabled).EndObject();
+    w.Key(L"frontend").BeginObject().Member(L"strikes", r.frontend.strikes).Member(L"disabled", r.frontend.disabled).EndObject();
+    w.EndObject();
+    Send(w);
 }
 
 void Host::FindWorkshop() {
