@@ -1,0 +1,61 @@
+// The confirmation before components come in that can do more than show things: for a component,
+// and for a theme that brings such components, what each of them can do on the lock screen, as
+// AnimeLogon worked it out from the component itself (common/src/capabilities.cpp), grouped by
+// component. Install goes on to the administrator's prompt; closing the dialog any other way
+// installs nothing (app/src/host.cpp ConfirmCapabilities).
+import { useRef } from 'react';
+import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
+// The words of each line are under capability.<id> and capability.<id>.detail, one pair a row of
+// capabilities.cpp's table: a new row needs only its words.
+import { list, t, tn, type Key } from '../i18n';
+import { send } from '../native';
+import { closeDialog, type Dialog as DialogState } from '../store';
+import { Button } from '../ui/controls';
+
+// A key as <keys take> names it, as the keyboard labels it.
+const KEY_NAMES: Record<string, string> = { pageup: 'Page Up', pagedown: 'Page Down', backspace: 'Backspace' };
+const keyName = (k: string) => KEY_NAMES[k] ?? (k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1));
+
+export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'capabilities' }> }) {
+  const answered = useRef(false);
+  const answer = (accept: boolean) => {
+    if (answered.current) return;
+    answered.current = true;
+    closeDialog(d.id);
+    send('capabilities', { accept });
+  };
+  return (
+    <Dialog open onOpenChange={(_, data) => !data.open && answer(false)}>
+      <DialogSurface className="dialog" style={{ maxWidth: '520px' }}>
+        <DialogBody>
+          <DialogTitle>{t('capabilities.title')}</DialogTitle>
+          <DialogContent>
+            <div className="dlg-stack">
+              <p className="capabilities-lead">{d.what === 'theme' ? tn('capabilities.lead.theme', d.count) : tn('capabilities.lead', d.count)}</p>
+              {d.components.map((c, i) => (
+                <section key={i} className="capabilities" aria-label={c.name}>
+                  <h3 className="selectable">{c.name}</h3>
+                  <ul>
+                    {c.items.map(item => (
+                      <li key={item.id}>
+                        <span className="capability-name">
+                          {t(`capability.${item.id}` as Key)}
+                          {item.details.length > 0 && <span className="capability-keys">{list(item.details.map(keyName))}</span>}
+                        </span>
+                        <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={() => answer(false)}>{t('button.cancel')}</Button>
+            <Button variant="primary" shield onClick={() => answer(true)}>{t('capabilities.install')}</Button>
+          </DialogActions>
+        </DialogBody>
+      </DialogSurface>
+    </Dialog>
+  );
+}

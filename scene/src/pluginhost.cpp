@@ -34,7 +34,7 @@ std::wstring Quoted(const std::wstring &s) { return L"\"" + s + L"\""; }
 }  // namespace
 
 struct Engine::State {
-    HANDLE commandMap = nullptr, statusMap = nullptr, backHandle = nullptr, frontHandle = nullptr;
+    HANDLE commandMap = nullptr, statusMap = nullptr, backHandle = nullptr, frontHandle = nullptr, furnitureHandle = nullptr;
     HANDLE process = nullptr, job = nullptr;
     DWORD pid = 0;
     pluginipc::Command *command = nullptr;
@@ -44,8 +44,8 @@ struct Engine::State {
     unsigned taken = 0;
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
-    ComPtr<ID3D11Texture2D> back, front, backCopy, frontCopy;
-    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex;
+    ComPtr<ID3D11Texture2D> back, front, backCopy, frontCopy, furniture;
+    ComPtr<IDXGIKeyedMutex> backMutex, frontMutex, furnitureMutex;
     ComPtr<ID3D11ShaderResourceView> backView, frontView;
 
     ~State() {
@@ -58,7 +58,7 @@ struct Engine::State {
         if (process) CloseHandle(process);
         if (command) UnmapViewOfFile(command);
         if (status) UnmapViewOfFile(status);
-        for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle})
+        for (HANDLE h : {commandMap, statusMap, backHandle, frontHandle, furnitureHandle})
             if (h) CloseHandle(h);
     }
 
@@ -133,12 +133,24 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     if (draws && (!s->Texture(s->back, s->backMutex, &s->backHandle, s->backCopy, s->backView) ||
                   !s->Texture(s->front, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
         return Fail(why, L"the shared textures cannot be made");
+    // Host: the furniture, the components handed to the engine at the wake (Command::furniture). It
+    // has no copy of this side's: the engine is the one that reads it.
+    ComPtr<ID3D11Texture2D> unusedCopy;
+    ComPtr<ID3D11ShaderResourceView> unusedView;
+    const bool furnished = l.mode == pluginipc::Mode::Host &&
+                           s->Texture(s->furniture, s->furnitureMutex, &s->furnitureHandle, unusedCopy, unusedView);
 
     // The engine gets inheritable copies, the command read-only; this side's own handles never are.
     std::vector<HANDLE> handles{Inheritable(s->commandMap, FILE_MAP_READ), Inheritable(s->statusMap, 0)};
     if (draws) {
         handles.push_back(Inheritable(s->backHandle, 0));
         handles.push_back(Inheritable(s->frontHandle, 0));
+    }
+    // Inherited, but named in the command rather than on the command line, which keeps the same four.
+    const size_t onLine = handles.size();
+    if (furnished) {
+        handles.push_back(Inheritable(s->furnitureHandle, 0));
+        c.furniture = handles.back() ? (uint64_t)(uintptr_t)handles.back() : 0;
     }
     struct Close {
         std::vector<HANDLE> &h;
@@ -157,7 +169,7 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     if (!l.stillOut.empty()) line += L" --still-out " + Quoted(l.stillOut);
     if (!l.extra.empty()) line += L" " + l.extra;
     line += L" --ipc";
-    for (HANDLE h : handles) line += Format(L" %llu", (unsigned long long)(uintptr_t)h);
+    for (size_t i = 0; i < onLine; ++i) line += Format(L" %llu", (unsigned long long)(uintptr_t)handles[i]);
 
     SIZE_T bytes = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
@@ -273,9 +285,26 @@ std::string Engine::room() const {
 
 LONG Engine::roomRevision() const { return s_ ? s_->status->roomRevision : 0; }
 
-void Engine::Wake() {
-    if (s_) InterlockedExchange(&s_->command->wake, 1);
+void Engine::Wake(Furniture furniture, void *context) {
+    if (!s_) return;
+    // The components, on the furniture texture, before the wake that has the engine take them. Key 0
+    // is this side's until the engine has taken them once; a texture not given back is passed over.
+    if (s_->furniture && s_->furnitureMutex->AcquireSync(0, 0) == S_OK) {
+        ComPtr<ID3D11RenderTargetView> rtv;
+        ComPtr<IDXGISurface> surface;
+        if (SUCCEEDED(s_->device->CreateRenderTargetView(s_->furniture.Get(), nullptr, &rtv)) &&
+            SUCCEEDED(s_->furniture.As(&surface))) {
+            const float clear[4] = {0, 0, 0, 0};
+            s_->context->ClearRenderTargetView(rtv.Get(), clear);
+            if (furniture) furniture(surface.Get(), (UINT)s_->width, (UINT)s_->height, context);
+            s_->context->Flush();
+        }
+        s_->furnitureMutex->ReleaseSync(1);
+    }
+    InterlockedExchange(&s_->command->wake, 1);
 }
+
+LONG Engine::furniture() const { return s_ ? s_->status->furniture : -1; }
 
 void Engine::SetValues(const std::string &values) {
     if (!s_ || values.size() > pluginipc::kValuesMax) return;

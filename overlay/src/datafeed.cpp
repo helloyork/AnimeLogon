@@ -52,9 +52,42 @@ data::Media DataFeed::ReadMedia() {
     return l.media;
 }
 
+bool DataFeed::PollPicture(live::PictureKind kind, PictureFile &file, ULONGLONG now, data::Picture *out) {
+    if (!file.wanted || !media_ || (file.at && now - file.at < kLiveMs)) return false;
+    file.at = now;
+    const std::wstring path = live::PicturePath(kind, session_);
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    const bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
+    if (exists == file.seen && (!exists || CompareFileTime(&a.ftLastWriteTime, &file.written) == 0)) return false;
+    file.seen = exists;
+    file.written = exists ? a.ftLastWriteTime : FILETIME{};
+    *out = {};
+    if (!exists) return true;
+    auto refuse = [&](const std::wstring &why) {
+        if (why != file.said) ALOG(L"data: %s is not shown -- %s", live::PictureName(kind), why.c_str());
+        file.said = why;
+        return true;
+    };
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!secure::IsTrusted(path, &why)) return refuse(L"its file " + why);
+    if (!secure::ReadFileBytes(path, &bytes, live::kMaxPictureFileBytes)) return refuse(L"its file could not be read");
+    // Read again here with the service's own reader: pixels in the one layout, nothing to decode.
+    data::Picture p;
+    if (!live::ReadPicture(bytes.data(), bytes.size(), &p, &why)) return refuse(why);
+    // Only on the lock screen of the session that sent it, with somebody signed in to it.
+    if (!screen::ReadSession(session_).signedIn) return refuse(L"nobody is signed in to this session");
+    if (file.said != L"shown") ALOG(L"data: %s comes from the service, %dx%d", live::PictureName(kind), p.width, p.height);
+    file.said = L"shown";
+    *out = std::move(p);
+    return true;
+}
+
 bool DataFeed::Poll(data::Snapshot *out) {
     const ULONGLONG now = GetTickCount64();
     data::Snapshot next = now_;
+    PollPicture(live::PictureKind::Cover, cover_, now, &next.cover);
+    PollPicture(live::PictureKind::User, picture_, now, &next.picture);
     if (first_ || now - batteryAt_ >= kBatteryMs) {
         batteryAt_ = now;
         next.battery = data::ReadBattery();

@@ -13,6 +13,9 @@
 //   hang        draws; woken, takes over and its frame thread stops (no heartbeat), alive
 //   idle        draws; woken, takes over, and a moment later is back at its idle picture (kIdle),
 //               beating until it is stopped, then leaves with 0
+//   furnished   as frames; woken, it takes the components it is handed (Command::furniture), says
+//               "furniture=<the first texel, BGRA as 8 hex digits>" in its room, and that it draws them
+//               (Status::furniture 1000), before it takes over
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
 // The first line of Command::values is copied into Status::room. Without --behave, a `behave=<word>`
 // line among the values says it: a test plugin's setting, for trying the lock screen in a VM.
@@ -53,6 +56,34 @@ bool Open(ID3D11Device *device, HANDLE h, ComPtr<ID3D11Texture2D> *t, ComPtr<IDX
     ComPtr<ID3D11Device1> d1;
     return h && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&d1))) && SUCCEEDED(d1->OpenSharedResource1(h, IID_PPV_ARGS(&*t))) &&
            SUCCEEDED(t->As(&*mutex)) && SUCCEEDED(device->CreateRenderTargetView(t->Get(), nullptr, &*rtv));
+}
+
+// The components handed over at the wake (Command::furniture), taken as an engine that draws them
+// takes them: key 1, a copy, key 0. Says their first texel in the room, and that it draws them.
+void Furnish(ID3D11Device *device, ID3D11DeviceContext *context, const ipc::Command *cmd, ipc::Status *st) {
+    if (cmd->size < offsetof(ipc::Command, furniture) + sizeof(cmd->furniture) || !cmd->furniture) return;
+    ComPtr<ID3D11Texture2D> t, copy;
+    ComPtr<IDXGIKeyedMutex> mutex;
+    ComPtr<ID3D11RenderTargetView> rtv;
+    if (!Open(device, (HANDLE)(uintptr_t)cmd->furniture, &t, &mutex, &rtv) || mutex->AcquireSync(1, 1000) != S_OK) return;
+    D3D11_TEXTURE2D_DESC d{};
+    t->GetDesc(&d);
+    d.BindFlags = 0;
+    d.MiscFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    uint32_t texel = 0;
+    if (SUCCEEDED(device->CreateTexture2D(&d, nullptr, &copy))) {
+        context->CopyResource(copy.Get(), t.Get());
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (SUCCEEDED(context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &m))) {
+            texel = *static_cast<const uint32_t *>(m.pData);
+            context->Unmap(copy.Get(), 0);
+        }
+    }
+    mutex->ReleaseSync(0);
+    snprintf(st->room, sizeof(st->room), "furniture=%08x", texel);
+    InterlockedExchange(&st->furniture, 1000);
 }
 
 }  // namespace
@@ -159,6 +190,7 @@ int wmain(int argc, wchar_t **argv) {
         if (!woken && cmd->wake && behave != L"notakeover") {
             woken = true;
             st->wakeSeen = cmd->wake;
+            if (behave == L"furnished") Furnish(device.Get(), context.Get(), cmd, st);
             st->tookOverTick = tookOverAt = GetTickCount64();
             InterlockedExchange(&st->state, ipc::kTookOver);
             if (behave == L"hang") Sleep(INFINITE);

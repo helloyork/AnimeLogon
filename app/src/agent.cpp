@@ -14,11 +14,15 @@
 #pragma warning(disable : 4265 4946 5205)
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Media.Control.h>
+#include <winrt/Windows.Storage.Streams.h>
 #pragma warning(pop)
 
+#include "agentpictures.h"
 #include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
 #include "animelogon/instance.h"
 #include "animelogon/live.h"
+#include "animelogon/livepicture.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
@@ -34,12 +38,17 @@ namespace {
 using namespace animelogon;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSession;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
+using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties;
 using winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
 constexpr DWORD kTickMs = 1000;
 constexpr DWORD kListenMs = 100;  // how often, within a tick, the service is asked for an action
 constexpr ULONGLONG kThemeMs = 5000;  // how often the theme in use is looked at again
 constexpr double kDriftSeconds = 2.0;  // a position further than this from the expected one is sent
+// How often the cover of the track playing is looked at again: each tick for the first seconds of a
+// track, as some apps give the cover a moment after the title, and every few seconds after that.
+constexpr ULONGLONG kCoverSettlingMs = 4000, kCoverMs = 5000;
+constexpr ULONGLONG kAccountPictureMs = 10000;  // how often the account picture is looked at again
 
 uint64_t NowTicks() {
     FILETIME ft{};
@@ -47,22 +56,60 @@ uint64_t NowTicks() {
     return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
 }
 
-// Whether any display's theme has a component that shows what is playing.
-bool ThemeShowsMedia() {
+// What the themes in use show of this person's session: what is playing, its cover, their account
+// picture. None while settings.ini's `media` is off: the service takes nothing from the agent then.
+struct Shows {
+    bool media = false, cover = false, picture = false;
+    bool operator!=(const Shows &o) const { return media != o.media || cover != o.cover || picture != o.picture; }
+};
+
+Shows ThemeShows() {
+    Shows shows;
     const Settings settings = rotation::LoadShown();
-    if (!settings.media) return false;
+    if (!settings.media) return shows;
     std::vector<std::wstring> monitors{L""};
     if (settings.monitorMode == MonitorMode::PerMonitor)
         for (const auto &[monitor, theme] : settings.screens) monitors.push_back(monitor);
     for (const std::wstring &monitor : monitors) {
         const auto resolved = ResolveTheme(settings,monitor);
-        if (resolved.wallpaper && resolved.wallpaper->kind == WallpaperKind::Scene) return true;
-        for (const ResolvedComponent &c : resolved.components)
+        if (resolved.wallpaper && resolved.wallpaper->kind == WallpaperKind::Scene) shows.media = true;
+        for (const ResolvedComponent &c : resolved.components) {
             for (data::Source s : skin::SourcesOf(c.skin))
-                if (s == data::Source::Media) return true;
+                if (s == data::Source::Media) shows.media = true;
+            if (c.skin.format2) {
+                const alc::Reads reads = alc::ReadsOf(*c.skin.format2);
+                shows.cover = shows.cover || reads.cover;
+                shows.picture = shows.picture || reads.picture;
+            }
+        }
     }
-    return false;
+    // The cover is of what plays, so what plays is read for it.
+    shows.media = shows.media || shows.cover;
+    return shows;
 }
+
+// The bytes of the thumbnail the app playing gives, at most userpictures::kMaxSourceBytes; none when
+// it gives none.
+std::vector<uint8_t> ThumbnailBytes(const GlobalSystemMediaTransportControlsSessionMediaProperties &properties) {
+    const auto reference = properties.Thumbnail();
+    if (!reference) return {};
+    const auto stream = reference.OpenReadAsync().get();
+    const uint64_t size = stream.Size();
+    if (size == 0 || size > userpictures::kMaxSourceBytes) return {};
+    winrt::Windows::Storage::Streams::DataReader reader(stream);
+    const uint32_t got = reader.LoadAsync((uint32_t)size).get();
+    std::vector<uint8_t> bytes(got);
+    if (got) reader.ReadBytes(bytes);
+    return bytes;
+}
+
+// A picture as last sent to the service, so that it is sent again only when it changes; unknown
+// after the link breaks, as the service forgets the pictures of an agent that went away.
+struct SentPicture {
+    bool known = false, has = false;
+    uint64_t id = 0;
+    bool Differs(const data::Picture &p) const { return known ? has != p.has() || (has && id != p.id) : p.has(); }
+};
 
 // The name Windows shows for the app with this AppUserModelID: Start's own.
 std::wstring AppName(const std::wstring &aumid) {
@@ -91,8 +138,10 @@ uint64_t FileTimeOf(const winrt::Windows::Foundation::DateTime &t) {
     return (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
 }
 
-// What is playing now, as the media controls report it.
-data::Media Read(const GlobalSystemMediaTransportControlsSessionManager &manager, bool metadata = true) {
+// What is playing now, as the media controls report it; with `metadata`, `found` (optional) gets
+// the properties it was read from, which hold its cover.
+data::Media Read(const GlobalSystemMediaTransportControlsSessionManager &manager, bool metadata = true,
+                 GlobalSystemMediaTransportControlsSessionMediaProperties *found = nullptr) {
     data::Media m;
     const GlobalSystemMediaTransportControlsSession session = manager.GetCurrentSession();
     if (!session) return m;
@@ -104,6 +153,7 @@ data::Media Read(const GlobalSystemMediaTransportControlsSessionManager &manager
     }
     if (metadata) {
         const auto properties = session.TryGetMediaPropertiesAsync().get();
+        if (found) *found = properties;
         if (properties) {
             m.title = data::CleanText(std::wstring(properties.Title()));
             m.artist = data::CleanText(std::wstring(properties.Artist()));
@@ -268,8 +318,20 @@ int RunAgent() {
     greeter.Start();
     Pipe pipe;
     live::Live sent;
-    bool connected = false, showing = false;
+    bool connected = false;
+    Shows showing;
     ULONGLONG themeAt = 0;
+    // The cover of the track playing: which track it is of, when it was looked at, a hash of the
+    // thumbnail's bytes (so a thumbnail that has not changed is not decoded again), the picture.
+    std::wstring coverTrack;
+    ULONGLONG coverTrackAt = 0, coverAt = 0;
+    uint64_t coverRaw = 0;
+    data::Picture cover;
+    // The account picture: the file it was read from, when that was looked at, the picture.
+    userpictures::Stamp accountStamp;
+    ULONGLONG accountAt = 0;
+    data::Picture account;
+    SentPicture sentCover, sentAccount;
     ALOG(L"agent: started");
     for (;;) {
         // The sign-in background: the person's lock screen picture follows the theme shown.
@@ -281,18 +343,67 @@ int RunAgent() {
         const ULONGLONG tick = GetTickCount64();
         if (!themeAt || tick - themeAt >= kThemeMs) {
             themeAt = tick;
-            const bool shows = ThemeShowsMedia();
-            if (shows != showing) ALOG(L"agent: the theme in use %s what is playing", shows ? L"shows" : L"does not show");
+            const Shows shows = ThemeShows();
+            if (shows.media != showing.media) ALOG(L"agent: the theme in use %s what is playing", shows.media ? L"shows" : L"does not show");
+            if (shows.cover != showing.cover) ALOG(L"agent: the theme in use %s its cover", shows.cover ? L"shows" : L"does not show");
+            if (shows.picture != showing.picture)
+                ALOG(L"agent: the theme in use %s the account picture", shows.picture ? L"shows" : L"does not show");
             showing = shows;
         }
         live::Live next;
-        if (showing) {
+        GlobalSystemMediaTransportControlsSessionMediaProperties properties{nullptr};
+        if (showing.media) {
             try {
                 if (!manager) manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                next.media = Read(manager);
+                next.media = Read(manager, true, showing.cover ? &properties : nullptr);
             } catch (const winrt::hresult_error &e) {
                 ALOG(L"agent: the media controls could not be read (0x%08X)", (unsigned)e.code());
                 manager = nullptr;
+            }
+        }
+        // The cover, read and decoded here, as this person: looked at again as the track changes and
+        // every so often, decoded only when its bytes have changed.
+        if (!showing.cover || next.media.state == data::MediaState::None || !properties) {
+            coverTrack.clear();
+            coverRaw = 0;
+            cover = {};
+        } else {
+            const std::wstring track = next.media.title + L"\n" + next.media.artist + L"\n" + next.media.album + L"\n" + next.media.app;
+            if (track != coverTrack) {
+                coverTrack = track;
+                coverTrackAt = tick;
+                coverAt = 0;
+            }
+            if (!coverAt || tick - coverAt >= (tick - coverTrackAt < kCoverSettlingMs ? kTickMs : kCoverMs)) {
+                coverAt = tick;
+                std::vector<uint8_t> bytes;
+                try {
+                    bytes = ThumbnailBytes(properties);
+                } catch (const winrt::hresult_error &e) {
+                    ALOG(L"agent: the cover could not be read (0x%08X)", (unsigned)e.code());
+                }
+                const uint64_t raw = bytes.empty() ? 0 : data::PictureId(0, 0, bytes.data(), bytes.size());
+                if (raw != coverRaw) {
+                    coverRaw = raw;
+                    std::wstring why;
+                    cover = bytes.empty() ? data::Picture{} : userpictures::Decode(bytes.data(), bytes.size(), &why);
+                    if (!bytes.empty() && !cover.has()) ALOG(L"agent: the cover %s -- none sent", why.c_str());
+                }
+            }
+        }
+        // The account picture, from the file Windows keeps it in, read again when that changes.
+        if (!showing.picture) {
+            accountStamp = {};
+            account = {};
+            accountAt = 0;
+        } else if (!accountAt || tick - accountAt >= kAccountPictureMs) {
+            accountAt = tick;
+            const userpictures::Stamp now = userpictures::AccountPicture();
+            if (!(now == accountStamp) || (!account.has() && !now.path.empty())) {
+                accountStamp = now;
+                std::wstring why;
+                account = userpictures::ReadAccountPicture(now, &why);
+                if (!account.has()) ALOG(L"agent: the account picture: %s", why.c_str());
             }
         }
         if (!connected || Differs(sent.media, next.media)) {
@@ -301,6 +412,27 @@ int RunAgent() {
             connected = ok;
             if (ok) sent = next;
         }
+        // The pictures after the words, each only as it changes; after the link broke, again.
+        auto sendPicture = [&](live::PictureKind kind, const data::Picture &picture, SentPicture &was) {
+            if (!connected) {
+                was = {};
+                return;
+            }
+            if (!was.Differs(picture)) return;
+            if (!pipe.Send(live::PictureMessage(kind, picture))) {
+                ALOG(L"agent: cannot reach the service");
+                connected = false;
+                was = {};
+                return;
+            }
+            was = {true, picture.has(), picture.id};
+            if (picture.has())
+                ALOG(L"agent: sent %s, %dx%d, %016llx", live::PictureName(kind), picture.width, picture.height, (unsigned long long)picture.id);
+            else
+                ALOG(L"agent: sent %s: none now", live::PictureName(kind));
+        };
+        sendPicture(live::PictureKind::Cover, cover, sentCover);
+        sendPicture(live::PictureKind::User, account, sentAccount);
         // Until the next tick, what the lock screen asks: carried out, then what plays is read again
         // at once, so the lock screen shows what it did.
         for (DWORD waited = 0; waited < kTickMs; waited += kListenMs) {

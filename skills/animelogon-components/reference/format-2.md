@@ -5,7 +5,7 @@ A format 2 component is a folder:
 ```text
 my-component/
   component.alc     the component: settings, markup, expressions
-  assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg
+  assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg, and Lottie animations: .json
                     and sounds: .wav .mp3 .m4a .aac .flac .wma
   lib/              Lua modules its scripts require (scripts are not run yet)
 ```
@@ -171,7 +171,7 @@ elements. Words go only inside `<text>`.
 | `<text>` | words and `{expressions}`, `<animate>` | as format 1's text; and `strike`, `lines`, `overflow`, `scroll-speed`, `outline`, `outline-color`, `outline-opacity`, `glow`, `glow-color`, `glow-opacity` |
 | `<bar>` | `<animate>` | `value`, a number from 0 to 1 (required); as format 1's bar otherwise |
 | `<spectrum>` | | as format 1's spectrum |
-| `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask` |
+| `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask`, `segment`, `loop`: see [Animated images](#animated-images) |
 | `<shape>` | `<animate>` | `kind`, `width`, `height`, `color`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `radius`, `start`, `sweep`, `thickness`, `space`, `d`, `viewbox`, `dash`, `colors`, `angle` |
 | `<chart/>` | | `values` (required), `kind`, `width`, `height`, `min`, `max`, `count`, `color`, `opacity`, `colors`, `angle`, `stroke-width`, `fill-opacity`, `gap`, `radius`, `smooth`, `dash`, `space`: see [Charts](#charts) |
 | `<shadow/>` | | as format 1's |
@@ -195,9 +195,26 @@ sides) or `fill` (stretched). `radius` rounds its corners (em); `mask="ellipse"`
 ellipse inside the box instead, so a square box with `fit="cover" mask="ellipse"` gives a round
 cover picture. An SVG is drawn at 512 pixels on its longer side; any image is kept at 2048 at most.
 
-An animated GIF plays round and round on the lock screen. Its frames are decoded when the
-component is imported, at most 256 of them, made smaller if all of them together would pass 24
-million pixels. APNG and animated WebP show their first frame.
+`src` may also be a picture from [data](#data): `src={media.cover}`, the cover of what plays, and
+`src={user.picture}`, the account picture of the person who locked the computer. Each is at most 512
+pixels on its longer side and takes `fit`, `mask` and `radius` as an asset does. While there is no
+such picture the value is `nil`, as any data without a value is, and the image draws nothing: give it
+a fallback with `{#if media.cover}` or `src={media.cover or "assets/note.svg"}`. Both come from the
+person's own session, so they are there only on their own lock screen: never on the start-up screen,
+and the cover only while something plays and its app gives one. A picture from data is a value, not
+a path, so it is never written out in the markup.
+
+```svelte
+{#if media.cover}
+  <image src={media.cover} size="2" width="2" fit="cover" mask="ellipse"/>
+{:else}
+  <shape kind="ellipse" width="2" height="2" opacity="0.15"/>
+{/if}
+<image src={user.picture} size="1.4" width="1.4" fit="cover" radius="0.25"/>
+```
+
+An animated GIF, APNG or WebP, or a Lottie animation (`.json`), plays: see
+[Animated images](#animated-images).
 
 **Shapes.** `kind` is `rect` (the default), `ellipse`, `ring`, `arc`, `line` or `path`, drawn in a
 box `width` em wide and `height` em tall. `color` and `opacity` fill it, or `colors` (stops, as a
@@ -218,6 +235,47 @@ bounds.
 ```
 
 Images, shapes, charts and bars sit on the line centred on its words.
+
+### Animated images
+
+An animated GIF, APNG or WebP, or a Lottie animation, plays round and round on the lock screen.
+Each is turned into frames when the component is imported, at most 256 of them, made smaller if
+all of them together would pass 24 million pixels. GIF, APNG and WebP frames are drawn as a browser
+draws them, each for as long as the file says (a frame of 10 ms or less shows for 100 ms). WebP
+needs Windows' WebP Image Extension, as a still WebP does.
+
+A Lottie animation is a `.json` file as Bodymovin, LottieFiles and other tools export it, without
+expressions, text layers or images outside the file (embed them as PNG or JPEG). `.lottie` files are
+not read: export plain JSON. It is drawn at its own frame rate, at most 60 frames a second (30 when
+that keeps it sharper, fewer for one longer than 256 frames allow, down to 10 a second; what does not
+fit is left out), and as large as the component draws it on a 4K display, half again for a panel
+the person makes larger: an `<image size="1">` in a panel of `size="4"` is drawn 130 pixels tall.
+Its markers become parts the `<image>` can play by name.
+
+`segment` chooses the part that plays:
+
+| Value | Plays |
+|---|---|
+| none, or `""` | all of it, round and round with the lock screen's clock |
+| a name: `"playing"` | the Lottie marker of that name (a name it does not have plays all of it) |
+| frames: `"12-30"`, `"4"` | those frames, counted from 0 as the file has them; one number is one frame, still |
+| seconds: `"0.5s-1.25s"`, `"2s"` | the frames showing from the first time to the second; one time is the frame showing then |
+
+A value that reads as frames or seconds is never a name. For a Lottie animation, count in seconds
+or name its markers: its frames are the ones drawn at import, not the ones in the file.
+
+`loop="false"` plays the part once and holds its last frame. A part starts from its first frame when
+the image appears, and again whenever `segment` (or `loop`) gives another value, so one image can
+show states:
+
+```svelte
+<image src="assets/equalizer.json" size="1.2"
+       segment={media.state == "playing" and "playing" or "paused"}/>
+<image src="assets/bell.json" segment={time.minute == 0 and "ring" or "rest"} loop="false"/>
+```
+
+Previews in the AnimeLogon app show an animated image still, at the frame of its part that covers
+the most of its box.
 
 ### Charts
 
@@ -588,8 +646,9 @@ evaluation may do.
 | `time` | `hour`, `minute`, `second`, `year`, `month`, `day`, `weekday` (1 Monday to 7 Sunday); `text`, `ampm`, `date`, `long`, `dayname`, `monthname`: words in the clock's style and language, as format 1's `{time}`, `{ampm}`, `{date}`, `{date.long}`, `{weekday}` and `{month}` |
 | `battery` | `percent` (0 to 100), `level` (0 to 1), `seconds_left`, `saver`; `state`: `none`, `charging`, `discharging`, `plugged`; `remaining`, `remaining_long`, `status`, `glyph` as words |
 | `power` | `source`: `none`, `battery`, `mains`; `status` as words |
-| `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words |
+| `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words; `cover`, the picture of what plays for an `<image>`'s `src`, while its app gives one ([Images](#markup)) |
 | `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
+| `user` | `picture`, the account picture of the person who locked the computer, for an `<image>`'s `src`, while locked and they have one ([Images](#markup)) |
 | `settings` | this placement's settings |
 | `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
 | `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates); `cpu_history`, `memory_history` and `gpu_history`, lists of the last 60 readings, one a second, oldest first, kept since the screen came up, for a [chart](#charts) |
@@ -606,16 +665,40 @@ plays if it reads where playback is, and when the battery, the music, the volume
 the wallpaper, the network, the keyboard or its store changes, or (for `system.cpu` and the rest of how busy the
 machine is) when the reading moves, at most each second. `system.uptime` is as of each evaluation:
 it moves each minute, or each second for a component that reads `time.second` too. The machine,
-network and keyboard are read only while a component on the screen reads them.
+network and keyboard are read only while a component on the screen reads them. The cover and the
+account picture change the component when they change; the person's session prepares them only while
+a component of a theme in use reads them.
+
+## Before it is installed
+
+Before a component comes in, and before a theme that brings components comes in, the AnimeLogon app
+lists what each of them can do beyond showing things, as worked out from the component itself, and
+nothing is installed unless the person goes on. A component that does none of these shows nothing:
+
+| Listed | When the component |
+|---|---|
+| What's playing | reads `media` |
+| Album cover | reads `media.cover` |
+| Account picture | reads `user.picture` |
+| Media control | has a media action or a slider on `media.progress` |
+| System volume | has a `system.volume` or `system.mute` action, or a slider on `system.volume` |
+| Screen brightness | has a `system.brightness` action, or a slider on `system.brightness` |
+| Keys | takes keys with `<keys>`, each named |
+| Sounds | has a `<sound>` or a button's `sound` |
+
+`component_check` prints the same list.
 
 ## Checking and looking
 
 - `component_check component.alc` (or the folder's `.alcomponent`) reads it as the importer does,
-  decodes every asset (saying how an animated GIF plays), and says what it reads.
+  decodes every asset (saying how an animated image plays and which parts a Lottie animation
+  names), and says what it reads. A `segment` naming a part the image does not have is an error.
 - `skin_preview picture.png out.png --skin component.alc [--startup] [--data sample]
-  [--time 21:05:30] [setting=value ...]` draws it over a picture, as on a lock screen or, with
-  `--startup`, on the start-up screen. `--store store.json` gives it a store, a JSON object (an array
-  is a list, an object a table) as the Feed page would have filled it.
+  [--time 21:05:30] [--motion 0.5] [setting=value ...]` draws it over a picture, as on a lock screen
+  or, with `--startup`, on the start-up screen. Animated images show their poster, as the app's
+  previews do, unless `--motion` says how many seconds after the component came up to draw it.
+  `--store store.json` gives it a store, a JSON object (an array is a list, an object a table) as the
+  Feed page would have filled it.
 - `feed_cli read|write|remove <id> ...` reads and writes an installed component's store as the Feed
   page does, through the AnimeLogon service and its checks (`feed_cli --sandbox <folder>` on a
   sandbox's copy).

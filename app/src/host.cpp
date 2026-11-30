@@ -25,6 +25,7 @@
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
+#include "animelogon/files.h"
 #include "animelogon/i18n.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
@@ -45,6 +46,7 @@
 #include "fonts.h"
 #include "lockscreen.h"
 #include "resources.h"
+#include "stagedcapabilities.h"
 #include "tray.h"
 #include "traymenu.h"
 
@@ -404,8 +406,12 @@ Host::~Host() {
         exportCancel_ = true;
         previewer_.join();
     }
-    // Closed with the plugin warning open: what waited for it is dropped, nothing installed.
+    // Closed with the plugin warning open: what waited for it is dropped, nothing installed. So with
+    // the confirmation of what components can do.
     for (const PendingPlugin &p : pendingPlugins_) secure::RemoveTree(p.dir);
+    if (!pendingComponent_.dir.empty()) secure::RemoveTree(pendingComponent_.dir);
+    if (pendingThemes_)
+        for (const ImportJob &j : importJobs_) secure::RemoveTree(j.dir);
     // Closed while the diagnostics are written: they are finished, which takes moments.
     if (diagnoser_.joinable()) diagnoser_.join();
     if (scanner_.joinable()) scanner_.join();
@@ -579,7 +585,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (importing_) Busy(ImportLabel(), importPermille_.load() / 10);
         return 0;
     case kImportDone:
-        FinishImport();
+        ImportStaged();
         return 0;
     case kExportDone:
         FinishExport();
@@ -1442,6 +1448,14 @@ data::Snapshot Host::LockData(bool *ready) {
     // slider, not this machine's.
     s.system = data::Sample(0).system;
     s.wallpaper = data::Sample(0).wallpaper;
+    // The person's own account picture, as their lock screen has it (user.picture), read again when
+    // its file changes; no cover, as what plays is read here without its metadata.
+    const userpictures::Stamp stamp = userpictures::AccountPicture();
+    if (!(stamp == accountStamp_)) {
+        accountStamp_ = stamp;
+        accountPicture_ = userpictures::ReadAccountPicture(stamp, nullptr);
+    }
+    s.picture = accountPicture_;
     return s;
 }
 
@@ -1904,6 +1918,9 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"pluginWarning") {
         // The warning before a plugin's program comes in: confirmed, or not.
         ConfirmPlugins(m[L"accept"].Bool());
+    } else if (op == L"capabilities") {
+        // What the components coming in can do: confirmed, or not.
+        ConfirmCapabilities(m[L"accept"].Bool());
     } else if (op == L"removePlugin") {
         RemovePlugin(m[L"id"].Str());
     } else if (op == L"pluginLog") {
@@ -1980,8 +1997,9 @@ void Host::OnMessage(const json::Value &m) {
 // --- what needs the elevated helper ----------------------------------------------------------
 
 bool Host::RefuseWhileBusy() {
-    // A plugin waiting for its warning to be answered is an import not yet over.
-    if (!pendingPlugins_.empty()) {
+    // A plugin waiting for its warning to be answered is an import not yet over, as is a component
+    // waiting for what it can do to be confirmed.
+    if (!pendingPlugins_.empty() || !pendingComponent_.dir.empty()) {
         Toast(i18n::Tr("msg.import_busy"));
         return true;
     }
@@ -2176,6 +2194,24 @@ std::wstring Host::ImportLabel() const {
     return label;
 }
 
+void Host::ImportStaged() {
+    if (worker_.joinable()) worker_.join();
+    if (!cancel_.load() && !importWallpaper_) {
+        // The themes staged, plugins aside: the components they bring are what may need confirming.
+        std::vector<std::wstring> dirs;
+        for (size_t i = 0; i < importJobs_.size() && i < importResults_.size(); ++i)
+            if (importResults_[i].ok && !importJobs_[i].plugin) dirs.push_back(importJobs_[i].dir);
+        if (!dirs.empty() && AskCapabilities(dirs, L"theme", (int)dirs.size())) {
+            // Still an import under way, so nothing else starts; the bar goes while the page asks.
+            pendingThemes_ = true;
+            Busy(L"", 0);
+            ALOG(L"import: %zu theme(s) wait for what their components can do to be confirmed", dirs.size());
+            return;
+        }
+    }
+    FinishImport();
+}
+
 void Host::FinishImport() {
     if (worker_.joinable()) worker_.join();
     importing_ = false;
@@ -2360,6 +2396,97 @@ void Host::InstallPlugins(const std::vector<size_t> &which, const std::vector<st
     ALOG(L"import: %zu plugin(s) wait for the warning to be confirmed", pendingPlugins_.size());
 }
 
+namespace {
+
+// `from`, a folder of a staging, moved to be an import directory of its own, which is what one
+// elevated command takes (store.h); added to `dirs`. Empty when it cannot be.
+std::wstring OwnImportDir(const std::wstring &from, std::vector<std::wstring> *dirs) {
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) return L"";
+    if (!RemoveDirectoryW(dir.c_str()) || !MoveFileExW(from.c_str(), dir.c_str(), 0)) {
+        ALOG(L"import: %s could not be moved to %s (%lu)", from.c_str(), dir.c_str(), GetLastError());
+        secure::RemoveTree(dir);
+        return L"";
+    }
+    dirs->push_back(dir);
+    return dir;
+}
+
+// The elevated commands that make a newly installed plugin's theme `themeId` from the one it comes
+// with (plugin.h, staging::PluginTheme): each of its components and font files, then the theme, with
+// the plugin as its wallpaper and the plugin's name. The import directories they read are added to
+// `dirs`, and `made` receives the theme's id. Empty when the plugin comes with no theme, or the one it
+// comes with does not stage, so that it gets the theme with the clock instead.
+std::wstring PluginThemeArgs(const std::wstring &pluginDir, const staging::Result &r, const std::wstring &themeId,
+                             std::vector<std::wstring> *dirs, std::wstring *made) {
+    const std::wstring stage = staging::NewImportDir();
+    if (stage.empty()) return L"";
+    dirs->push_back(stage);
+    bool has = false;
+    const staging::Result s = staging::PluginTheme(pluginDir + L"\\plugin.alplugin", stage, r.name, &has);
+    if (!has) return L"";
+    auto none = [&](const std::wstring &why) {
+        ALOG(L"import: plugin %s: the theme it comes with is not used (%s) -- it gets the clock", r.plugin.c_str(), why.c_str());
+        return std::wstring();
+    };
+    if (!s.ok) return none(s.error);
+    std::vector<uint8_t> bytes;
+    theme::Theme t;
+    std::wstring why;
+    if (!secure::ReadFileBytes(stage + L"\\theme.xml", &bytes, theme::kMaxBytes) ||
+        !theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Package, &t, &why))
+        return none(L"its staged theme.xml does not read: " + why);
+    std::wstring args;
+    std::map<std::wstring, std::wstring> ids;
+    for (const std::wstring &file : theme::PackageFiles(t)) {
+        if (!theme::IsPackageComponentRef(file) || ids.count(file)) continue;
+        const std::wstring leaf = file.substr(file.find(L'/') + 1), name = leaf.substr(0, leaf.rfind(L'.'));
+        std::wstring dir;
+        if (theme::IsPackageFormat2Ref(file)) {
+            dir = OwnImportDir(stage + L"\\components\\" + name, dirs);
+        } else {
+            dir = staging::NewImportDir();
+            if (!dir.empty()) {
+                dirs->push_back(dir);
+                if (!MoveFileExW((stage + L"\\components\\" + leaf).c_str(), (dir + L"\\component.xml").c_str(), 0)) dir.clear();
+            }
+        }
+        if (dir.empty()) return none(file + L" could not be staged apart");
+        ids[file] = NewComponentId();
+        args += L" --commit-component " + ids[file] + L" " + commit::Quote(dir);
+    }
+    size_t fonts = 0;
+    WIN32_FIND_DATAW found{};
+    const HANDLE h = FindFirstFileW((stage + L"\\fonts\\*").c_str(), &found);
+    if (h != INVALID_HANDLE_VALUE) {
+        std::vector<std::wstring> names;
+        do
+            if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && files::IsFileId(found.cFileName)) names.push_back(found.cFileName);
+        while (FindNextFileW(h, &found));
+        FindClose(h);
+        for (const std::wstring &id : names) {
+            const std::wstring dir = OwnImportDir(stage + L"\\fonts\\" + id, dirs);
+            if (dir.empty()) return none(L"font " + id + L" could not be staged apart");
+            args += L" --commit-file " + commit::Quote(dir) + L" font";
+            ++fonts;
+        }
+    }
+    if (!theme::ToInstalled(&t, L"", ids, &why)) return none(why);
+    t.wallpaper = r.plugin;
+    t.name = r.name.substr(0, 40);
+    const std::string text = theme::Normalize(t);
+    theme::Theme check;
+    const std::wstring dir = staging::NewImportDir();
+    if (dir.empty()) return none(L"no import directory");
+    dirs->push_back(dir);
+    if (!theme::Parse(text, theme::Form::Installed, &check, &why) || !WriteBytes(dir + L"\\theme.xml", text)) return none(why);
+    ALOG(L"import: plugin %s comes with a theme: %zu component(s), %zu font file(s)", r.plugin.c_str(), ids.size(), fonts);
+    *made = themeId;
+    return args + L" --commit-theme " + themeId + L" " + commit::Quote(dir);
+}
+
+}  // namespace
+
 void Host::ConfirmPlugins(bool accepted) {
     const std::vector<PendingPlugin> pending = std::move(pendingPlugins_);
     pendingPlugins_.clear();
@@ -2387,7 +2514,11 @@ void Host::ConfirmPlugins(bool accepted) {
         bool used = false;
         for (const ThemeEntry &e : library_.themes())
             if (library_.PluginOf(e.id) == r.plugin) used = true;
-        if (!used) {
+        // The theme the plugin comes with, when it brings one that stages; otherwise the clock.
+        const std::wstring own = used ? L"" : PluginThemeArgs(pending[k].dir, r, NewThemeId(), &themeDirs, &p.theme);
+        if (!own.empty()) {
+            args += own;
+        } else if (!used) {
             theme::Theme t;
             t.name = r.name.substr(0, 40);
             t.wallpaper = r.plugin;
@@ -2524,12 +2655,54 @@ void Host::ImportComponent(bool add) {
         Problem(i18n::Tr("msg.component_invalid", {{L"why", r.error}}));
         return;
     }
+    // What it can do beyond showing things is confirmed first, while it waits staged.
+    if (AskCapabilities({dir}, L"component", 1)) {
+        pendingComponent_ = {dir, r.name, add};
+        ALOG(L"import: component %s waits for what it can do to be confirmed", r.name.c_str());
+        return;
+    }
+    CommitComponent({dir, r.name, add});
+}
+
+bool Host::AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count) {
+    const std::vector<ComponentCapabilities> list = StagedCapabilities(dirs);
+    if (list.empty()) return false;
+    json::Writer w;
+    WriteCapabilities(w, what, count, list);
+    Send(w);
+    return true;
+}
+
+void Host::ConfirmCapabilities(bool accepted) {
+    if (!pendingComponent_.dir.empty()) {
+        const PendingComponent pending = std::move(pendingComponent_);
+        pendingComponent_ = {};
+        if (accepted) return CommitComponent(pending);
+        ALOG(L"import: what component %s can do was not confirmed -- nothing installed", pending.name.c_str());
+        secure::RemoveTree(pending.dir);
+        Toast(i18n::Tr("msg.import_cancelled"));
+        SendState();
+        return;
+    }
+    if (!pendingThemes_) return;
+    pendingThemes_ = false;
+    // Not confirmed: the import ends as the busy bar's Cancel ends it, with nothing installed.
+    if (!accepted) {
+        ALOG(L"import: what the themes' components can do was not confirmed -- nothing installed");
+        cancel_ = true;
+    }
+    FinishImport();
+}
+
+void Host::CommitComponent(const PendingComponent &pending) {
+    const std::wstring &dir = pending.dir;
+    const bool add = pending.add;
     const std::wstring id = NewComponentId();
     const int code = commit::RunElevated(hwnd_, L"--commit-component " + id + L" " + commit::Quote(dir));
     secure::RemoveTree(dir);
     if (code == commit::kOk) {
         library_.Reload();
-        Toast(i18n::Tr("msg.imported_component", {{L"name", r.name}}));
+        Toast(i18n::Tr("msg.imported_component", {{L"name", pending.name}}));
         if (add && !library_.open().empty()) {
             const std::wstring instance = library_.AddInstance(id);
             if (!instance.empty()) {

@@ -13,6 +13,7 @@ import { Button, cx, TextInput } from '../ui/controls';
 import { ImportDialog } from './Import';
 import { WorkshopDialog } from './Workshop';
 import { PluginWarningDialog } from './PluginWarning';
+import { CapabilitiesDialog } from './Capabilities';
 
 export function Dialogs() {
   const { dialogs } = useStore();
@@ -77,6 +78,8 @@ function One({ d }: { d: DialogState }) {
       return <ImportDialog d={d} />;
     case 'pluginWarning':
       return <PluginWarningDialog d={d} />;
+    case 'capabilities':
+      return <CapabilitiesDialog d={d} />;
   }
 }
 

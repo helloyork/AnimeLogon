@@ -25,8 +25,12 @@
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 
+#include "animelogon/files.h"
+#include "animelogon/theme.h"
+
 #include "commit.h"
 #include "scratch.h"
+#include "staging.h"
 #include "store.h"
 
 using namespace animelogon;
@@ -134,6 +138,28 @@ std::wstring Stage(const std::wstring &scratch, const std::vector<uint8_t> &arch
 }
 
 bool Exists(const std::wstring &path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// A font Windows has, for a plugin's theme to name.
+std::string WindowsFont(const wchar_t *name) {
+    wchar_t windows[MAX_PATH]{};
+    GetWindowsDirectoryW(windows, MAX_PATH);
+    std::vector<uint8_t> bytes;
+    secure::ReadFileBytes(std::wstring(windows) + L"\\Fonts\\" + name, &bytes, (size_t)files::kMaxFontBytes);
+    return std::string(bytes.begin(), bytes.end());
+}
+
+// A format 2 component, packed as a theme package carries one: an .alcomponent of component.alc.
+std::string Alcomponent() {
+    const std::string alc =
+        "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
+        "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
+        "<panel anchor=\"top\" size=\"12\" layout=\"free\" width=\"4\" height=\"2\">\n"
+        "  <text x=\"2\" y=\"1\" font={settings.font}>{time.text}</text>\n</panel>\n";
+    std::vector<uint8_t> out;
+    std::wstring why;
+    package::WriteToMemory({{"component.alc", L"", std::vector<uint8_t>(alc.begin(), alc.end())}}, &out, &why);
+    return std::string(out.begin(), out.end());
+}
 
 }  // namespace
 
@@ -608,6 +634,69 @@ TEST(PluginEngineIsWrittenAsAProgram) {
 // SHA-256 the elevated helper recorded in wallpaper.ini, and the program files that plugin.xml lists.
 // Here the files count as administrators-only because they are in a sandbox (paths.h), as they are
 // for a settings window started with --sandbox.
+// The theme a plugin comes with (plugin.h, theme/): theme.xml as a theme package's, naming no wallpaper,
+// with its component files under theme/ and its fonts named by the SHA-256 of files the plugin lists;
+// staged as a theme package is (staging::PluginTheme), so the settings app can install it with the
+// plugin as its wallpaper.
+TEST(PluginComesWithItsTheme) {
+    const std::wstring scratch = ScratchDir();
+    const std::string font = WindowsFont(L"arial.ttf");
+    CHECK(!font.empty());
+    const std::wstring fontId = Sha256Of(font.data(), font.size());
+    auto themed = [&](const std::string &wallpaper, const std::string &extra) {
+        FakePlugin p;
+        p.files["assets/face.ttf"] = font;
+        p.files["theme/theme.xml"] =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<theme format=\"2\" name=\"Its own\">\n"
+            "  <wallpaper ref=\"" + wallpaper + "\" fit=\"fill\"/>\n"
+            "  <component id=\"clock\" ref=\"components/clock.alcomponent\">\n"
+            "    <set key=\"font\" value=\"" + ToUtf8(fontId) + "\"/>\n  </component>\n"
+            "  <component id=\"plain\" ref=\"clock\"/>\n</theme>\n";
+        p.files["theme/components/clock.alcomponent"] = Alcomponent();
+        if (!extra.empty()) p.files[extra] = "x";
+        const std::vector<uint8_t> archive = Packed(p);
+        const std::wstring path = scratch + L"\\" + RandomHex(4) + L".alplugin";
+        scratch::WriteFileBytes(path, archive.data(), archive.size());
+        return path;
+    };
+    auto dir = [&] {
+        const std::wstring d = scratch + L"\\AnimeLogon\\import\\" + RandomHex(6);
+        paths::CreateDirectories(d);
+        return d;
+    };
+
+    // Staged as a theme package's parts: theme.xml named as asked, the format 2 component in its own
+    // folder, and the font the value names, taken from the plugin's own file.
+    std::wstring d = dir();
+    bool has = false;
+    staging::Result r = staging::PluginTheme(themed("none", ""), d, L"Named", &has);
+    CHECK(has && r.ok && r.name == L"Named");
+    std::vector<uint8_t> bytes;
+    theme::Theme t;
+    std::wstring why;
+    CHECK(secure::ReadFileBytes(d + L"\\theme.xml", &bytes, theme::kMaxBytes) &&
+          theme::Parse(std::string_view((const char *)bytes.data(), bytes.size()), theme::Form::Package, &t, &why));
+    CHECK(t.name == L"Named" && t.wallpaper == L"none" && t.components.size() == 2);
+    CHECK(Exists(d + L"\\components\\clock\\component.alc"));
+    CHECK(Exists(d + L"\\fonts\\" + fontId + L"\\font.bin") && Exists(d + L"\\fonts\\" + fontId + L"\\file.ini"));
+
+    // Without a theme: nothing, and no error.
+    has = true;
+    {
+        const std::vector<uint8_t> plain = Packed(FakePlugin{});
+        scratch::WriteFileBytes(scratch + L"\\plain.alplugin", plain.data(), plain.size());
+    }
+    r = staging::PluginTheme(scratch + L"\\plain.alplugin", dir(), L"", &has);
+    CHECK(!has && !r.ok && r.error.empty());
+
+    // Refused: a wallpaper of its own, a file under theme/ that theme.xml does not name.
+    r = staging::PluginTheme(themed("default", ""), dir(), L"", &has);
+    CHECK(has && !r.ok && !r.error.empty());
+    r = staging::PluginTheme(themed("none", "theme/notes.txt"), dir(), L"", &has);
+    CHECK(has && !r.ok);
+    secure::RemoveTree(scratch);
+}
+
 TEST(PluginInstalledIsHeldToWhatWasInstalled) {
     const std::wstring scratch = ScratchDir();
     paths::UseSandbox(scratch + L"\\");

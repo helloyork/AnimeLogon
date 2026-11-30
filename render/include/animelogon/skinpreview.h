@@ -43,6 +43,9 @@ public:
                 std::vector<SkinView::Bound> *bounds = nullptr, bool transparent = false,
                 const data::Snapshot *data = nullptr, const spectrum::Frame *audio = nullptr,
                 const expr::Value *store = nullptr);
+    // A picture of one moment shows each animated image at its poster (SkinView::SetPosters), unless
+    // given how far into its clock to draw what moves, in seconds (authors' tools).
+    void SetMotion(double seconds) { motion_ = seconds, moving_ = true; }
 
 private:
     bool Ready();
@@ -55,6 +58,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
     SkinView view_;
     bool failed_ = false;
+    double motion_ = 0.0, shown_ = 0.0;
+    bool moving_ = false;
 };
 
 // A skin drawn again and again over nothing, for a preview that moves with the sound: its view

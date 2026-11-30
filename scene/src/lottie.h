@@ -23,6 +23,15 @@ public:
     float Width() const;
     float Height() const;
     float Duration() const;
+    // Its frame rate, frames a second, as the file says.
+    float FrameRate() const;
+    // Its markers (Lottie's "markers": a comment naming a part, where it starts and how long it
+    // lasts), as seconds from its start; those whose times do not read are left out.
+    struct Marker {
+        std::string name;  // UTF-8, as the file gives it
+        double from = 0, to = 0;
+    };
+    const std::vector<Marker> &Markers() const;
 private:
     struct State;
     std::unique_ptr<State> s_;

@@ -4,7 +4,9 @@
 // `media` allows them, and keeps live.ini (animelogon/live.h) -- written here, readable by SYSTEM and
 // administrators only, and deleted as soon as it no longer belongs to the person at the console.
 // It also takes what the lock screen's components ask of what plays (alc::MediaAction) from the
-// overlay and passes it down to that agent, only while the console session is locked.
+// overlay and passes it down to that agent, only while the console session is locked. The pictures
+// the agent sends -- the cover of what plays, the person's account picture -- are checked and kept
+// beside live.ini under the same rules (animelogon/livepicture.h).
 #pragma once
 
 #include <windows.h>
@@ -43,6 +45,8 @@ private:
     // user. `session` is set to its session.
     bool Trusted(HANDLE pipe, DWORD *session);
     void Write(const std::string &message, DWORD session);
+    // A picture message (animelogon/livepicture.h): kept, or deleted when there is none now.
+    void WritePicture(const std::string &message, DWORD session);
     void Forget(const wchar_t *why);
     void EndAgent();
 

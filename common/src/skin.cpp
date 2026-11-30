@@ -43,7 +43,8 @@ enum class Type {
     Label, Anchor, Number, Align, Template, Font, Weight, Style, Color, Case, Bool, Condition, Date, Fraction, Enter,
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
-    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series
+    Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
+    Segment
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -282,6 +283,51 @@ bool ParseSeries(const std::wstring &text, std::vector<float> *out) {
     return true;
 }
 
+bool ParseSegment(const std::wstring &value, Segment *out) {
+    Segment s;
+    // One end of a range: digits for a frame, or digits with a fraction and an "s" for seconds.
+    auto end = [](const std::wstring &word, bool *seconds, double *v) {
+        *seconds = !word.empty() && word.back() == L's';
+        const std::wstring digits = *seconds ? word.substr(0, word.size() - 1) : word;
+        if (digits.empty() || digits.size() > 12 || digits.front() == L'.' || digits.back() == L'.') return false;
+        size_t dots = 0;
+        for (wchar_t c : digits) {
+            if (c == L'.') ++dots;
+            else if (c < L'0' || c > L'9') return false;
+        }
+        if (dots > (*seconds ? 1u : 0u)) return false;
+        *v = std::wcstod(digits.c_str(), nullptr);
+        return *v <= (*seconds ? kMaxSegmentSeconds : kMaxSegmentFrame);
+    };
+    const size_t dash = value.find(L'-');
+    bool s1 = false, s2 = false;
+    double a = 0.0, b = 0.0;
+    const bool range = dash != std::wstring::npos && dash > 0 && end(value.substr(0, dash), &s1, &a) &&
+                       end(value.substr(dash + 1), &s2, &b) && s1 == s2;
+    if (range || (dash == std::wstring::npos && end(value, &s1, &a))) {
+        if (!range) b = a;
+        if (b < a) return false;
+        s.kind = s1 ? Segment::Kind::Seconds : Segment::Kind::Frames;
+        s.from = a;
+        s.to = b;
+    } else if (value.empty()) {
+        s.kind = Segment::Kind::Whole;
+    } else {
+        // Anything else names a part; but something of digits, dots, dashes and "s" alone that does not
+        // read as frames or seconds ("1.5", "2s-30") is a mistake, not a name.
+        const bool numeric = std::all_of(value.begin(), value.end(), [](wchar_t c) {
+            return (c >= L'0' && c <= L'9') || c == L'.' || c == L'-' || c == L's';
+        });
+        if ((numeric && std::any_of(value.begin(), value.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; })) ||
+            !alc::IsSegmentName(value))
+            return false;
+        s.kind = Segment::Kind::Name;
+        s.name = value;
+    }
+    if (out) *out = std::move(s);
+    return true;
+}
+
 namespace {
 
 bool Check(const AttributeSpec &spec, const std::wstring &value) {
@@ -297,6 +343,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Plot:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
+    case Type::Segment: return ParseSegment(value, nullptr);
     case Type::Path: {
         std::vector<PathStep> steps;
         return value.size() <= 8192 && ParsePath(value, &steps);
@@ -948,6 +995,8 @@ void ReadTextOwn(Applied &a, const std::wstring &element, Text *text) {
         const std::wstring fit = a.String(L"fit", L"contain");
         text->fit = fit == L"cover" ? Fit::Cover : fit == L"fill" ? Fit::Fill : Fit::Contain;
         text->ellipse = a.String(L"mask") == L"ellipse";
+        text->segment = a.String(L"segment");
+        text->loop = a.String(L"loop", L"true") != L"false";
         return;
     }
     if (text->shape) {
@@ -1068,7 +1117,8 @@ const AttributeSpec kTransform[] = {{L"rotate", Type::Number, -3600, 3600}, {L"s
 const AttributeSpec kImage[] = {{L"src", Type::Asset},           {L"size", Type::Number, 0.05, 8},
                                 {L"width", Type::Number, 0, 40},  {L"opacity", Type::Number, 0, 1},
                                 {L"radius", Type::Number, 0, 4},  {L"space", Type::Number, 0, 4},
-                                {L"fit", Type::Fit},              {L"mask", Type::Mask}};
+                                {L"fit", Type::Fit},              {L"mask", Type::Mask},
+                                {L"segment", Type::Segment},      {L"loop", Type::Bool}};
 const AttributeSpec kShapeElement[] = {
     {L"kind", Type::Figure},                  {L"width", Type::Number, 0.02, 40},
     {L"height", Type::Number, 0.02, 40},      {L"color", Type::Color},
@@ -2078,7 +2128,8 @@ bool Same(const Live &a, const Live &b) {
 }
 
 bool SameFormat2(const Text &a, const Text &b) {
-    return a.fit == b.fit && a.ellipse == b.ellipse && a.path == b.path && std::equal(a.viewbox, a.viewbox + 4, b.viewbox) &&
+    return a.fit == b.fit && a.ellipse == b.ellipse && a.segment == b.segment && a.loop == b.loop && a.path == b.path &&
+           std::equal(a.viewbox, a.viewbox + 4, b.viewbox) &&
            a.dash == b.dash && Same(a.fill, b.fill) && a.angle == b.angle && a.lines == b.lines && a.scroll == b.scroll &&
            a.speed == b.speed && a.outline == b.outline && a.outlineOpacity == b.outlineOpacity &&
            a.outlineColor == b.outlineColor && a.glow == b.glow && a.glowOpacity == b.glowOpacity &&
@@ -2137,7 +2188,10 @@ bool operator==(const Resolved &a, const Resolved &b) {
     return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
         return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
                x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step && x.sound == y.sound;
-    }) && a.sounds == b.sounds;
+    }) && a.sounds == b.sounds &&
+           // A picture's value carries its id: the same values are the same pictures.
+           std::equal(a.pictures.begin(), a.pictures.end(), b.pictures.begin(), b.pictures.end(),
+                      [](const auto &x, const auto &y) { return x.first == y.first; });
 }
 
 bool Listens(const Resolved &skin) {

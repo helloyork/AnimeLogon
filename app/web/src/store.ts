@@ -7,7 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
-import type { Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
+import type { Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
@@ -31,6 +31,7 @@ export type Dialog = { id: number } & (
   | { kind: 'workshop'; wallpaper: boolean }  // with `wallpaper`, one, for the open theme
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
+  | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
 );
 
 export interface State {
@@ -525,6 +526,7 @@ function receive(m: FromNative) {
     case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } }); break;
     case 'show': show(m.what); break;
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
+    case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });

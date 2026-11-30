@@ -78,8 +78,10 @@ public:
 
     // Draws the instances `which` names, in that order, onto `surface`, a window's back
     // buffer. `slot` keeps one cache per window.
+    // `coverage`: `surface` keeps the components' coverage in its alpha, premultiplied, for another
+    // program to lay them over its own picture (plugins.h); a window's back buffer has no alpha to keep.
     bool Draw(IDXGISurface *surface, UINT width, UINT height, size_t slot, const std::vector<size_t> &which,
-              float opacity = 1.0f);
+              float opacity = 1.0f, bool coverage = false);
 
 private:
     Microsoft::WRL::ComPtr<ID3D11Device> device_;

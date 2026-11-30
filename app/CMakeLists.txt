@@ -41,6 +41,7 @@ animelogon_add_executable(app WIN32 LOCALES
     SOURCES
         src/main.cpp
         src/agent.cpp
+        src/agentpictures.cpp
         src/arguments.cpp
         src/diagnostics.cpp
         src/diagnostics_text.cpp
@@ -57,6 +58,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/pictures.cpp
         src/json.cpp
         src/resources.cpp
+        src/stagedcapabilities.cpp
         src/steam_client.cpp
         src/steam_library.cpp
         src/steam_workshop.cpp

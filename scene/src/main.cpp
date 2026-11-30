@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include "protocol.h"
+#include "animelogon/lottiebake.h"
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <wrl/client.h>
@@ -80,6 +81,18 @@ int wmain(int argc, wchar_t **argv) {
     Files files; std::wstring why;
     if (!scenegraph::Unpack(bytes, command->inputBytes, &files, &why)) return fail(why);
     UnmapViewOfFile(bytes);
+    if (command->importing == ipc::kBakeLottie) {
+        // A component's Lottie animation, drawn on the processor: frames back, and done.
+        Files frames;
+        if (!DrawLottieFiles(files, (int)command->width, &frames, &why)) return fail(why);
+        const auto packed = scenegraph::Pack(frames);
+        if (packed.empty() || packed.size() > command->outputBytes-sizeof(ipc::Status)) return fail(L"the Lottie frames are too large");
+        memcpy(reinterpret_cast<uint8_t *>(status)+sizeof(ipc::Status), packed.data(), packed.size());
+        status->normalizedBytes = (uint32_t)packed.size();
+        status->frames = (LONG)frames.size();
+        InterlockedExchange(&status->state, 2);
+        return 0;
+    }
     ComPtr<IDXGIFactory1> factory; ComPtr<IDXGIAdapter1> adapter;
     if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory)))) return fail(L"cannot enumerate adapters");
     for (UINT i = 0;; ++i) {

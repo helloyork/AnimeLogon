@@ -3,6 +3,7 @@
 #include <memory>
 #include <functional>
 #include <wrl/client.h>
+#include "animelogon/lottiebake.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/settings.h"
 
@@ -62,6 +63,8 @@ public:
 private:
     struct State;
     std::unique_ptr<State> s_;
+    // Starts the renderer as Start does, for frames rather than a scene.
+    friend bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, std::wstring *why);
 };
 // Reads an installed (or imported) scene's library files: scene.xml and what LibraryFiles names,
 // but not the video, which the parent decodes and hands over frame by frame.
@@ -76,6 +79,15 @@ void AddChosenPictures(const scenegraph::Document &document, const scenegraph::V
 bool LoadWithValues(const std::wstring &directory, const scenegraph::Values &values, Files *files,
                     scenegraph::Document *document, std::wstring *why);
 bool Device(Microsoft::WRL::ComPtr<ID3D11Device> *device, std::wstring *why);
+// A format 2 component's Lottie animation drawn into frames (lottiebake.h DrawLottie), its longer
+// side at most `side` pixels, in the isolated renderer: the same AppContainer, private desktop and
+// job as a scene, but no graphics card. Waits for it, at most kBakeSeconds.
+constexpr DWORD kBakeSeconds = 120;
+bool BakeLottie(const std::vector<uint8_t> &json, int side, LottieFrames *out, std::wstring *why);
+// Reads what the renderer handed back (DrawLottieFiles), trusting none of it: the frames must be
+// canonical bitmaps of one size within alc::kMaxImageSide, numbered from 0 without a gap, at most
+// alc::kMaxFrames; their times and parts must read as the elevated helper reads them.
+bool ReadLottieFiles(const Files &files, LottieFrames *out, std::wstring *why);
 }  // namespace animelogon::scene
 namespace animelogon::data { struct Snapshot; }
 namespace animelogon::scene {

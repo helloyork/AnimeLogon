@@ -79,6 +79,8 @@ struct Lottie::State {
     int width = 0, height = 0;
     float drawnFrame = -1;
     float sourceWidth = 0, sourceHeight = 0;
+    float frameRate = 0;
+    std::vector<Marker> markers;
 };
 Lottie::Lottie() = default;
 Lottie::~Lottie() = default;
@@ -95,6 +97,15 @@ bool Lottie::Open(const std::vector<uint8_t> &bytes, std::wstring *why) {
         return Fail(why,L"invalid Lottie dimensions or frame range");
     auto s = std::make_unique<State>(); size_t nodes = 0;
     if (!Check(json,"",0,&nodes,&s->slots,why)) return false;
+    s->frameRate = (float)json["fr"].GetDouble();
+    const double ip = json["ip"].GetDouble(), fr = json["fr"].GetDouble();
+    if (json.HasMember("markers") && json["markers"].IsArray())
+        for (const auto &m : json["markers"].GetArray()) {
+            if (!m.IsObject() || !m.HasMember("cm") || !m["cm"].IsString() || !m.HasMember("tm") || !m["tm"].IsNumber()) continue;
+            const double tm = m["tm"].GetDouble(), dr = m.HasMember("dr") && m["dr"].IsNumber() ? m["dr"].GetDouble() : 0;
+            if (!(dr >= 0) || !std::isfinite(tm) || !std::isfinite(dr)) continue;
+            s->markers.push_back({std::string(m["cm"].GetString(), m["cm"].GetStringLength()), (tm-ip)/fr, (tm+dr-ip)/fr});
+        }
     s->canvas.reset(tvg::SwCanvas::gen(tvg::EngineOption::None));
     s->animation.reset(tvg::LottieAnimation::gen());
     if (!s->canvas || !s->animation || s->animation->picture()->load((const char *)bytes.data(),(uint32_t)bytes.size(),"lottie+json",nullptr,true) != tvg::Result::Success)
@@ -155,4 +166,6 @@ const uint8_t *Lottie::Pixels() const { return reinterpret_cast<const uint8_t *>
 float Lottie::Width() const { return s_->sourceWidth; }
 float Lottie::Height() const { return s_->sourceHeight; }
 float Lottie::Duration() const { return s_->animation->duration(); }
+float Lottie::FrameRate() const { return s_->frameRate; }
+const std::vector<Lottie::Marker> &Lottie::Markers() const { return s_->markers; }
 }

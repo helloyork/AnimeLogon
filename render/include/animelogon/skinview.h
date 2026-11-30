@@ -78,6 +78,10 @@ public:
     // Where its motion's time comes from, in seconds: the performance counter unless set (tests,
     // previews of one moment).
     void SetClock(std::function<double()> clock) { clock_ = std::move(clock); }
+    // Shows each animated image still, at its poster: of the frames of the part it plays, the one
+    // that covers the most of its box (the first such), so that a preview of one moment shows
+    // something of a Lottie animation that starts from nothing. Off: animated images play.
+    void SetPosters(bool posters);
 
     // Reads the time; returns true when the words changed. `utc` is the same moment as UTC
     // FILETIME ticks, for playback positions; 0 reads the clock.
@@ -252,15 +256,22 @@ private:
     // A format 2 component's image, made once from what its Images give; null when there is none.
     // An animated image's first frame.
     Microsoft::WRL::ComPtr<ID2D1Bitmap1> Image(const std::wstring &asset);
-    // An image's frames, one for a still image, with how long each of an animated one's shows.
+    // An image's frames, one for a still image, with how long each of an animated one's shows,
+    // the parts it names, and (for posters) how much of its box each frame covers.
     struct Frameset {
         std::vector<Microsoft::WRL::ComPtr<ID2D1Bitmap1>> frames;
         std::vector<int> delays;  // milliseconds; empty for a still image
+        std::vector<alc::Segment> segments;
+        std::vector<uint64_t> cover;  // the sum of each frame's alpha, only while showing posters
     };
     const Frameset *Frames(const std::wstring &asset);
-    // Which of an animated image's frames shows `now` seconds into the clock: it plays round and
-    // round from the clock's start.
-    static size_t FrameAt(const Frameset &frames, double now);
+    // The frames an <image>'s segment (skin::ParseSegment) covers, first and last; all of them for
+    // none, for a name the image does not have, or for a value that does not read.
+    static std::pair<size_t, size_t> SegmentOf(const Frameset &frames, const std::wstring &segment);
+    // The frame an animated image in a panel shows `now`: its segment round and round, or once and
+    // then its last frame, from when it began (Playback); all of it, round and round on the clock,
+    // when it names no segment; its poster while showing posters.
+    size_t MovieFrame(const skin::Text &text, const Frameset &frames, double now) const;
     // Laid out in a line as a box rather than as words: a bar, a spectrum, an image or a shape.
     static bool Boxlike(const skin::Text &t) { return t.bar || t.spectrum || t.image || t.shape; }
     bool Build(Built &built, size_t panel, UINT width, UINT height);
@@ -337,6 +348,17 @@ private:
     std::function<double()> clock_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
     std::map<std::wstring, Frameset> images_;  // by asset, as Frames made them
+    bool posters_ = false;
+    // Where each animated image with a segment is in it, by the element's key (skin::Live::key):
+    // the segment it plays and when that began, on the clock. Dropped when the element leaves.
+    struct Playback {
+        std::wstring segment;
+        bool loop = true;
+        double since = 0.0;
+    };
+    std::map<std::wstring, Playback> playing_;
+    // The pictures from data skin_ shows (alc::IsDataPicture), by value, which Frames makes bitmaps of.
+    std::map<std::wstring, data::Picture> pictures_;
     bool locked_ = false;
     std::wstring user_;
     // SetPointer's; a change counts as a change of session (sessionVersion_), so the next Tick

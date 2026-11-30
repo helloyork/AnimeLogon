@@ -161,6 +161,14 @@ export type PluginRunEnd = 'ended' | 'exited' | 'failed' | 'stalled' | 'handover
 
 // What a plugin about to be installed or updated says of itself, for the warning before it is
 // (app/src/host.cpp InstallPlugins). `previous` is the version it replaces; empty for a new install.
+// What a component coming in can do, as the native side worked it out from it
+// (common/src/capabilities.cpp): its lines, each with what it is about where that varies (the keys
+// it takes).
+export interface ComponentCapabilities {
+  name: string;
+  items: { id: string; details: string[] }[];
+}
+
 export interface PluginArriving {
   id: string;
   name: string;
@@ -394,6 +402,8 @@ export type FromNative =
   | { type: 'navigate'; theme: string }
   | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
+  // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
+  | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }
   | ({ type: 'workshop' } & Workshop)
   | ({ type: 'frame' } & WindowFrame)
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)

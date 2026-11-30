@@ -261,8 +261,26 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"time",      L"battery",  L"power",    L"media", L"session",
                                                     L"system",    L"network",  L"keyboard", L"wallpaper",
-                                                    L"settings",  L"store",    L"service",  L"component"};
+                                                    L"settings",  L"store",    L"service",  L"component",
+                                                    L"user"};
     return roots;
+}
+
+bool IsDataPicture(const std::wstring &value, std::wstring *name) {
+    const size_t hash = value.find(L'#');
+    if (hash == std::wstring::npos || value.size() != hash + 17) return false;
+    const std::wstring before = value.substr(0, hash);
+    if (before != L"media.cover" && before != L"user.picture") return false;
+    for (size_t i = hash + 1; i < value.size(); ++i)
+        if (!((value[i] >= L'0' && value[i] <= L'9') || (value[i] >= L'a' && value[i] <= L'f'))) return false;
+    if (name) *name = before;
+    return true;
+}
+
+std::wstring DataPictureValue(const std::wstring &name, uint64_t id) {
+    wchar_t hex[17];
+    swprintf_s(hex, L"%016llx", (unsigned long long)id);
+    return name + L"#" + hex;
 }
 
 // --- settings -------------------------------------------------------------------------------
@@ -504,10 +522,12 @@ std::wstring AssetExtension(const std::wstring &path) {
 
 bool IsImagePath(const std::wstring &path) {
     const std::wstring ext = AssetExtension(path);
-    for (const wchar_t *e : {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif", L"svg"})
+    for (const wchar_t *e : {L"png", L"jpg", L"jpeg", L"webp", L"bmp", L"gif", L"svg", L"json"})
         if (ext == e) return true;
     return false;
 }
+
+bool IsLottiePath(const std::wstring &path) { return AssetExtension(path) == L"json"; }
 
 bool IsSoundPath(const std::wstring &path) {
     const std::wstring ext = AssetExtension(path);
@@ -578,8 +598,93 @@ std::string WriteDelays(const std::vector<int> &delays) {
     return out;
 }
 
+std::wstring SegmentsFile(const std::wstring &componentDir, const std::wstring &asset) {
+    const std::wstring file = ImageFile(componentDir, asset);
+    return file.empty() ? file : file.substr(0, file.size() - 4) + L".segments";
+}
+
+bool IsSegmentName(const std::wstring &name) {
+    if (name.empty() || name.size() > kMaxSegmentName || name.front() == L' ' || name.back() == L' ') return false;
+    for (wchar_t c : name)
+        if (c < 0x20 || c == 0x7F || (c >= 0x80 && c < 0xA0) || c == 0x2028 || c == 0x2029) return false;
+    return true;
+}
+
+bool ParseSegments(std::string_view text, size_t frames, std::vector<Segment> *out) {
+    std::vector<Segment> segments;
+    if (text.empty() || text.size() > kMaxSegmentsBytes || text.back() != '\n') return false;
+    // A count in digits, without a leading zero unless it is 0, below kMaxFrames; `at` moves past it.
+    auto number = [&](std::string_view line, size_t *at, size_t *value) {
+        size_t i = *at, v = 0;
+        while (i < line.size() && line[i] >= '0' && line[i] <= '9' && i - *at < 4) v = v * 10 + (size_t)(line[i++] - '0');
+        if (i == *at || (line[*at] == '0' && i - *at > 1) || v >= kMaxFrames) return false;
+        *at = i;
+        *value = v;
+        return true;
+    };
+    std::set<std::wstring> names;
+    size_t i = 0;
+    while (i < text.size()) {
+        const size_t end = text.find('\n', i);
+        const std::string_view line = text.substr(i, end - i);
+        Segment s;
+        size_t at = 0;
+        if (!number(line, &at, &s.first) || at >= line.size() || line[at++] != ' ' || !number(line, &at, &s.last) ||
+            at >= line.size() || line[at++] != ' ')
+            return false;
+        const std::string_view name = line.substr(at);
+        s.name = FromUtf8(name);
+        if (ToUtf8(s.name) != name || !IsSegmentName(s.name) || s.first > s.last || (frames && s.last >= frames) ||
+            !names.insert(s.name).second)
+            return false;
+        segments.push_back(std::move(s));
+        if (segments.size() > kMaxSegments) return false;
+        i = end + 1;
+    }
+    *out = std::move(segments);
+    return true;
+}
+
+std::string WriteSegments(const std::vector<Segment> &segments) {
+    std::string out;
+    for (const Segment &s : segments) out += std::to_string(s.first) + " " + std::to_string(s.last) + " " + ToUtf8(s.name) + "\n";
+    return out;
+}
+
+float ImageShare(const Component &component, const std::wstring &asset) {
+    // The attribute's number as written; `missing` when it is not written (or not a number), and
+    // `computed` when an expression gives it.
+    auto number = [](const Node &n, const wchar_t *name, double missing, double computed) {
+        const Attribute *a = n.Find(name);
+        if (!a) return missing;
+        if (a->kind != Attribute::Kind::Literal) return computed;
+        wchar_t *end = nullptr;
+        const double v = std::wcstod(a->literal.c_str(), &end);
+        return a->literal.empty() || *end || !std::isfinite(v) || v < 0.0 ? missing : v;
+    };
+    double share = 0.0;
+    std::function<void(const std::vector<Node> &, double)> walk = [&](const std::vector<Node> &nodes, double panel) {
+        for (const Node &n : nodes) {
+            double inner = panel;
+            if (n.kind == Node::Kind::Element && n.name == L"panel") inner = number(n, L"size", 10.0, 10.0);
+            if (n.kind == Node::Kind::Element && n.name == L"image") {
+                const Attribute *src = n.Find(L"src");
+                if (src && (src->kind != Attribute::Kind::Literal || src->literal == asset)) {
+                    const double em = std::max(number(n, L"size", 1.0, 1.0), number(n, L"width", 0.0, 0.0));
+                    share = std::max(share, em * panel);
+                }
+            }
+            walk(n.children, inner);
+            for (const auto &b : n.branches) walk(b, inner);
+            walk(n.otherwise, inner);
+        }
+    };
+    walk(component.markup, 10.0);
+    return (float)share;
+}
+
 ImagePart ImagePartOf(const std::wstring &name) {
-    // images/<a path after assets/>.bmp, .<n>.bmp or .frames
+    // images/<a path after assets/>.bmp, .<n>.bmp, .frames or .segments
     if (name.compare(0, 7, L"images/") != 0) return ImagePart::None;
     const std::wstring rest = name.substr(7);
     auto ends = [&](const wchar_t *suffix) {
@@ -587,6 +692,8 @@ ImagePart ImagePartOf(const std::wstring &name) {
         return rest.size() > n && rest.compare(rest.size() - n, n, suffix) == 0;
     };
     if (ends(L".frames")) return IsImagePath(L"assets/" + rest.substr(0, rest.size() - 7)) ? ImagePart::Delays : ImagePart::None;
+    if (ends(L".segments"))
+        return IsImagePath(L"assets/" + rest.substr(0, rest.size() - 9)) ? ImagePart::Segments : ImagePart::None;
     if (!ends(L".bmp")) return ImagePart::None;
     const std::wstring stem = rest.substr(0, rest.size() - 4);
     if (IsImagePath(L"assets/" + stem)) return ImagePart::Image;

@@ -116,7 +116,31 @@ Value MediaTable(const Moment &m) {
     Put(media, L"duration_text", Filled(L"media.duration", m));
     Put(media, L"glyph", Filled(L"media.glyph", m));
     Put(media, L"status", Filled(L"media.status", m));
+    // The cover belongs to what plays: none while nothing does.
+    if (m.data && m.data->media.state != data::MediaState::None && m.data->cover.has())
+        Put(media, L"cover", Value::String(DataPictureValue(L"media.cover", m.data->cover.id)));
     return TableOf(std::move(media));
+}
+
+// user.picture: the person's own, on their own lock screen.
+Value UserTable(const Moment &m) {
+    expr::Table user;
+    if (m.locked && m.data && m.data->picture.has())
+        Put(user, L"picture", Value::String(DataPictureValue(L"user.picture", m.data->picture.id)));
+    return TableOf(std::move(user));
+}
+
+// The picture an image's src names when it is one from data, as the moment has it: the cover while
+// something plays, the account picture while locked; null for anything else, and for a value whose
+// id is not the picture's now.
+const data::Picture *PictureFor(const std::wstring &value, const Moment &m) {
+    std::wstring name;
+    if (!IsDataPicture(value, &name) || !m.data) return nullptr;
+    const bool cover = name == L"media.cover";
+    if (cover && m.data->media.state == data::MediaState::None) return nullptr;
+    if (!cover && !m.locked) return nullptr;
+    const data::Picture &p = cover ? m.data->cover : m.data->picture;
+    return p.has() && DataPictureValue(name, p.id) == value ? &p : nullptr;
 }
 
 Value SystemTable(const Moment &m) {
@@ -220,6 +244,7 @@ public:
         roots_[L"network"] = NetworkTable(m);
         roots_[L"keyboard"] = KeyboardTable(m);
         roots_[L"wallpaper"] = WallpaperTable(m);
+        roots_[L"user"] = UserTable(m);
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
         roots_[L"service"] = TableOf(std::move(service));
@@ -687,6 +712,15 @@ private:
             t.button = b.index;
         }
         skin::ReadText(n.name, attributes, &t);
+        // An image whose src is a picture from data shows it as it would an asset; one the data does
+        // not have now shows nothing, as a missing asset does.
+        if (image)
+            for (const auto &[name, value] : attributes)
+                if (name == L"src" && IsDataPicture(value)) {
+                    const data::Picture *p = PictureFor(value, moment_);
+                    t.value = p ? value : L"";
+                    if (p) out_.pictures[value] = *p;
+                }
         t.literal = true;
         size_t count = 1;
         for (const skin::Text &other : line->texts)
@@ -798,6 +832,8 @@ private:
     skin::Resolved out_;
 };
 
+}  // namespace
+
 // What the markup reads, from the paths of its expressions.
 Reads ReadsOf(const Component &c) {
     Reads r;
@@ -814,7 +850,9 @@ Reads ReadsOf(const Component &c) {
                 if (path == L"media" || starts(path, L"media.position") || starts(path, L"media.progress") ||
                     starts(path, L"media.position_text"))
                     r.playback = true;
+                if (path == L"media" || starts(path, L"media.cover")) r.cover = true;
             }
+            if (starts(path, L"user")) r.picture = true;
             if (starts(path, L"session")) r.session = true;
             if (path == L"system") r.system = r.machine = true;
             for (const wchar_t *name : {L"system.volume", L"system.mute", L"system.device", L"system.brightness"})
@@ -859,8 +897,6 @@ Reads ReadsOf(const Component &c) {
     return r;
 }
 
-}  // namespace
-
 namespace {
 
 class Folder : public Images {
@@ -881,6 +917,20 @@ public:
             !ParseDelays(std::string_view((const char *)bytes.data(), bytes.size()), &delays))
             return {};
         return delays;
+    }
+
+    std::vector<Segment> Segments(const std::wstring &asset) const override {
+        const std::wstring path = SegmentsFile(dir_, asset);
+        std::vector<uint8_t> bytes;
+        std::vector<Segment> segments;
+        std::wstring why;
+        // Parts only of the frames there are; the frames' count is read again for it.
+        const size_t frames = Delays(asset).size();
+        if (path.empty() || frames < 2 || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES ||
+            !secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, kMaxSegmentsBytes) ||
+            !ParseSegments(std::string_view((const char *)bytes.data(), bytes.size()), frames, &segments))
+            return {};
+        return segments;
     }
 
     bool LoadFrame(const std::wstring &asset, size_t index, int *width, int *height, std::vector<uint8_t> *bgra) const override {

@@ -33,6 +33,7 @@
 #include "themepreview.h"
 #include "workshop.h"
 #include "agent.h"
+#include "agentpictures.h"
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
 
@@ -135,7 +136,23 @@ private:
     // With `wallpaper` there is one file, a wallpaper alone for the open theme.
     void StartImport(std::vector<ImportJob> jobs, bool wallpaper);
     std::wstring ImportLabel() const;
+    // Once the worker has staged an import: when the themes it staged bring components that can do
+    // something listed (stagedcapabilities.h), the page shows what before anything is installed
+    // (`capabilities`), and the import waits, still staged; otherwise it goes on (FinishImport).
+    void ImportStaged();
     void FinishImport();
+    // Sends the page the confirmation of what the components staged in `dirs` can do; false when
+    // none can do anything listed, and nothing is sent.
+    bool AskCapabilities(const std::vector<std::wstring> &dirs, const std::wstring &what, int count);
+    // The person's answer to it: the waiting import goes on to the administrator's prompt, or nothing
+    // of it is installed.
+    void ConfirmCapabilities(bool accepted);
+    // A component staged by ImportComponent: installed on one administrator's prompt.
+    struct PendingComponent {
+        std::wstring dir, name;
+        bool add = false;  // added to the open theme once it is in
+    };
+    void CommitComponent(const PendingComponent &pending);
     // Wallpaper Engine's video wallpapers (workshop.h): found on `scanner_`, then shown to the
     // page, which plays them from a host name per folder of them.
     void FindWorkshop();
@@ -356,6 +373,9 @@ private:
                      SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
     int sharedTokens_ = 0;
     PreviewMedia previewMedia_;
+    // The account picture the lock-screen preview shows (LockData), and the file it was read from.
+    userpictures::Stamp accountStamp_;
+    animelogon::data::Picture accountPicture_;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker
     // writes only the atomics and, before it says it is done, importResults_.
@@ -372,6 +392,10 @@ private:
         std::wstring previous;  // the version it replaces; empty for a new install
     };
     std::vector<PendingPlugin> pendingPlugins_;
+    // Waiting for the person to confirm what the components it brings can do: a component staged on
+    // its own (`dir` not empty), or the themes of importJobs_ (`themes`).
+    PendingComponent pendingComponent_;
+    bool pendingThemes_ = false;
     bool pendingAlone_ = false;  // brought in alone, as the one file of its import
     std::wstring expectPlugin_;  // the installed plugin whose update was picked; empty for any
     std::vector<staging::Result> importResults_;

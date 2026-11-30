@@ -8,6 +8,11 @@ constexpr uint32_t kVersion = 5;
 constexpr const wchar_t *kBatteryStates[] = {L"none", L"charging", L"discharging", L"plugged"};
 constexpr const wchar_t *kPowerSources[] = {L"none", L"battery", L"mains"};
 constexpr const wchar_t *kMediaStates[] = {L"none", L"playing", L"paused"};
+// What Command::importing asks for: a scene drawn from its library files (0), a package's files
+// turned into the library's first (kImportScene), or no scene at all but a component's Lottie
+// animation drawn into frames (kBakeLottie, lottiebake.h DrawLottieFiles), which needs no graphics
+// card and leaves the shared textures alone.
+constexpr uint32_t kImportScene = 1, kBakeLottie = 2;
 struct Command {
     uint32_t version = kVersion, width = 0, height = 0, inputBytes = 0, outputBytes = 0, importing = 0;
     LUID adapter{};

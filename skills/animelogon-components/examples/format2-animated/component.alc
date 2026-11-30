@@ -1,0 +1,19 @@
+<meta format="2" name="Animated equalizer" author="AnimeLogon"/>
+
+<!-- A Lottie animation with two parts, chosen by what plays: its bars bounce while music plays and
+     rest while it is paused. The animation (assets/equalizer.json, made for this example) has two
+     markers, "playing" and "paused"; the import draws it into frames and keeps the markers as the
+     parts an <image> can play. Nothing plays: nothing is shown. -->
+<settings>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+{#if media.state ~= "none"}
+  <panel anchor="bottom-left" size="4" margin="6">
+    <shadow blur="0.1" opacity="0.35"/>
+    <line>
+      <image src="assets/equalizer.json" size="1.2" segment={media.state == "playing" and "playing" or "paused"}/>
+      <text size="0.7" max="12" space="0.3" color={settings.ink}>{media.title}</text>
+    </line>
+  </panel>
+{/if}

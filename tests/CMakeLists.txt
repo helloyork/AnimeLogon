@@ -29,7 +29,11 @@ target_link_libraries(animelogon_tests PRIVATE directxtex)
 add_dependencies(animelogon_tests scene)
 # The scene importer and renderer that scene.exe runs, here on WARP, compared pixel by pixel.
 target_sources(animelogon_tests PRIVATE scene_render_tests.cpp ${PROJECT_SOURCE_DIR}/scene/src/renderer.cpp ${PROJECT_SOURCE_DIR}/scene/src/contract.cpp ${PROJECT_SOURCE_DIR}/scene/src/effects.cpp ${PROJECT_SOURCE_DIR}/scene/src/particles.cpp
-                                        ${PROJECT_SOURCE_DIR}/scene/src/import.cpp ${PROJECT_SOURCE_DIR}/scene/src/lottie.cpp)
+                                        ${PROJECT_SOURCE_DIR}/scene/src/import.cpp)
+target_link_libraries(animelogon_tests PRIVATE animelogon_lottie)
+# A component's animated images: APNG and animated WebP taken apart, Lottie drawn into frames, the
+# parts an <image> plays.
+target_sources(animelogon_tests PRIVATE alcanimated_tests.cpp)
 include(${PROJECT_SOURCE_DIR}/scene/shaders/shaders.cmake)
 animelogon_scene_shaders(animelogon_tests)
 target_include_directories(animelogon_tests PRIVATE
@@ -156,6 +160,10 @@ target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/app/sr
 
 # The settings app's pictures of themes: the wall of displays when spanning, and the components
 # alone as a layer, drawn by the logon screen's renderer.
+# Pictures from the signed-in person's session on their way to the lock screen, and what the settings
+# app lists of what a component coming in can do.
+target_sources(animelogon_tests PRIVATE userdata_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/agentpictures.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/stagedcapabilities.cpp)
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livespectrum.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)

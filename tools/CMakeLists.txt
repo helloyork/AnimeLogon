@@ -24,7 +24,8 @@ target_sources(import_cli PRIVATE ${tool_locales})
 
 add_executable(skin_preview skin_preview.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
-target_link_libraries(skin_preview PRIVATE animelogon_render ole32)
+# A component's Lottie images are drawn here, for the author, rather than in the sandboxed renderer.
+target_link_libraries(skin_preview PRIVATE animelogon_render animelogon_lottie ole32)
 
 # The components' own data through the AnimeLogon service, as the Feed page reads and writes it.
 add_executable(feed_cli feed_cli.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/app/src/feeddata.cpp)
@@ -36,7 +37,7 @@ target_link_libraries(feed_cli PRIVATE animelogon_common)
 # Reads a font file's family as the settings app does (config/src/fonts.cpp).
 add_executable(component_check component_check.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp)
 target_include_directories(component_check PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
-target_link_libraries(component_check PRIVATE animelogon_common animelogon_render)
+target_link_libraries(component_check PRIVATE animelogon_common animelogon_render animelogon_lottie)
 # The component skill's examples are what AnimeLogon accepts, and its attribute reference is the one
 # the reader gives.
 set(component_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-components)

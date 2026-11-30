@@ -40,6 +40,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
+#include "animelogon/capabilities.h"
 #include "animelogon/componentimages.h"
 #include <iterator>
 #include <map>
@@ -58,6 +59,7 @@
 #include "animelogon/xml.h"
 
 #include "fonts.h"
+#include "animelogon/lottiebake.h"
 
 using namespace animelogon;
 namespace fs = std::filesystem;
@@ -637,6 +639,16 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why))
         return problems->push_back(L"component.alc: " + why);
     size_t images = 0, sounds = 0;
+    // A Lottie animation drawn here, as the import draws it in the sandboxed renderer.
+    const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *problem) {
+        scene::LottieFrames f;
+        if (!scene::DrawLottie(json, side, &f, problem)) return false;
+        into->frames = std::move(f.frames);
+        into->delays = std::move(f.delays);
+        into->segments = std::move(f.segments);
+        return true;
+    };
+    std::map<std::wstring, Animation> decoded;  // the images, for what the markup plays of them
     for (const auto &[name, bytes] : files) {
         const std::wstring wide = FromUtf8(name);
         // A sound is decoded as it is imported, by Windows' own decoders, and must last no longer than
@@ -647,19 +659,25 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
             continue;
         }
         if (!alc::IsImagePath(wide)) continue;
-        std::vector<image::Picture> frames;
-        std::vector<int> delays;
-        if (!DecodeFrames(wide, bytes, &frames, &delays, &why)) {
+        Animation a;
+        if (!DecodeFrames(wide, bytes, &a, &why, lottie, LottieSide(alc::ImageShare(*c, wide)))) {
             problems->push_back(wide + L" " + why);
             continue;
         }
         ++images;
-        if (frames.size() > 1) {
+        if (a.frames.size() > 1) {
             int total = 0;
-            for (int d : delays) total += d;
-            notes->push_back(Format(L"%s plays %zu frames at %dx%d, %.2f seconds round", wide.c_str(), frames.size(),
-                                    frames[0].width, frames[0].height, total / 1000.0));
+            for (int d : a.delays) total += d;
+            notes->push_back(Format(L"%s plays %zu frames at %dx%d, %.2f seconds round", wide.c_str(), a.frames.size(),
+                                    a.frames[0].width, a.frames[0].height, total / 1000.0));
+            std::wstring parts;
+            for (const alc::Segment &s : a.segments)
+                parts += Format(L"%s\"%s\" (frames %zu to %zu)", parts.empty() ? L"" : L", ", s.name.c_str(), s.first, s.last);
+            if (!parts.empty()) notes->push_back(wide + L" names the parts " + parts);
+        } else if (alc::IsLottiePath(wide)) {
+            notes->push_back(wide + L" is a Lottie animation shorter than a frame: it shows still");
         }
+        decoded.emplace(wide, std::move(a));
     }
     // Images the markup names outright must be there; a name built from data is checked when drawn.
     // Sounds are always named outright.
@@ -670,6 +688,21 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                 if (const alc::Attribute *src = n.Find(L"src"); src && src->kind == alc::Attribute::Kind::Literal &&
                                                                  !files.count(ToUtf8(src->literal)))
                     problems->push_back(L"<image src=\"" + src->literal + L"\"> names an asset that is not there");
+            // A part named outright must be one the image has; a still image plays nothing.
+            if (n.kind == alc::Node::Kind::Element && n.name == L"image")
+                if (const alc::Attribute *src = n.Find(L"src"), *segment = n.Find(L"segment");
+                    src && segment && src->kind == alc::Attribute::Kind::Literal && segment->kind == alc::Attribute::Kind::Literal)
+                    if (const auto image = decoded.find(src->literal); image != decoded.end()) {
+                        skin::Segment s;
+                        skin::ParseSegment(segment->literal, &s);
+                        const bool named = std::any_of(image->second.segments.begin(), image->second.segments.end(),
+                                                       [&](const alc::Segment &p) { return p.name == s.name; });
+                        if (image->second.frames.size() < 2)
+                            notes->push_back(L"<image src=\"" + src->literal + L"\"> is a still image: its segment plays nothing");
+                        else if (s.kind == skin::Segment::Kind::Name && !named)
+                            problems->push_back(L"<image src=\"" + src->literal + L"\" segment=\"" + segment->literal +
+                                                L"\">: the image has no part of that name");
+                    }
             if (n.kind == alc::Node::Kind::Element && (n.name == L"sound" || n.name == L"button"))
                 if (const alc::Attribute *a = n.Find(n.name == L"sound" ? L"src" : L"sound"); a && a->kind == alc::Attribute::Kind::Literal) {
                     plays = true;
@@ -697,9 +730,30 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.network, L"the network");
     add(reads.keyboard, L"the keyboard");
     add(reads.store, L"its store");
+    add(reads.cover, L"the cover of what is playing (media.cover)");
+    add(reads.picture, L"the signed-in person's account picture (user.picture)");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;
+    // What the AnimeLogon app lists before it is installed (capabilities.h), in English: one line each.
+    static const std::map<std::string, std::wstring> kListed = {
+        {"media", L"what is playing in the signed-in person's session"},
+        {"cover", L"the cover of what is playing"},
+        {"picture", L"the signed-in person's account picture"},
+        {"media_control", L"controls what is playing"},
+        {"volume", L"changes the system volume"},
+        {"brightness", L"changes the built-in display's brightness"},
+        {"keys", L"takes keys"},
+        {"sounds", L"plays sounds"},
+    };
+    std::wstring listed;
+    for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
+        const auto about = kListed.find(cap.id);
+        std::wstring line = about == kListed.end() ? FromUtf8(cap.id) : about->second;
+        for (size_t i = 0; i < cap.details.size(); ++i) line += (i ? L", " : L" ") + cap.details[i];
+        listed += (listed.empty() ? L"" : L"; ") + line;
+    }
+    if (!listed.empty()) notes->push_back(L"the install confirmation lists: " + listed);
     if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) {
