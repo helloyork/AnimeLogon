@@ -21,6 +21,9 @@
 //   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   store     the component's own data (componentdata.h), the same for every placement of it.
 //   service   ready: whether the component's backend is up to take calls.
+// A component with a frontend script also reads the script's globals by their bare names
+// (Component::variables), as the script last left them; those come first, though they never share a
+// name with the roots above (alc.h refuses that).
 // Whatever has no value is nil, and words that would be empty are nil too, so `a or b` falls back.
 #pragma once
 
@@ -58,6 +61,9 @@ struct Moment {
     // yet, by key: they take their pending: attributes.
     bool ready = false;
     std::vector<std::wstring> pending;
+    // The frontend script's variables the markup reads (Component::variables), by name, as the
+    // placement's script last gave them: a table; null reads every variable as nil.
+    const expr::Value *script = nullptr;
 };
 
 // Which parts of a moment a component's markup reads, so it is evaluated again only when they
@@ -87,9 +93,17 @@ struct Reads {
     // while a component of a theme in use reads them (IsDataPicture).
     bool cover = false;
     bool picture = false;
+    // Variables of its frontend script (Component::variables).
+    bool script = false;
 };
-// What a component's markup reads, from the paths of its expressions and the elements it has.
+// What a component's markup reads, from the paths of its expressions and the elements it has, and
+// what its frontend script acts on (Component::scriptActions).
 Reads ReadsOf(const Component &component);
+
+// What a frontend script reads as data (alc::ScriptData): a table of the parts named, each the same
+// table the markup reads under that root at `moment` (battery, power, media, system, network,
+// keyboard, wallpaper, user).
+expr::Value DataOf(const Moment &moment, const std::vector<std::wstring> &parts);
 
 // The most one evaluation draws. What lies beyond is left out: these are limits against a
 // component that runs away, not part of what a component may say.

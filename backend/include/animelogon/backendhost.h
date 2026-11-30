@@ -155,7 +155,8 @@ public:
         double stop = 5;               // seconds on_stop has
         std::function<double()> clock; // seconds; the steady clock by default
     };
-    // `report` gets, in order: Write (a backend's), Reply (to a call), Ready (whether a component's
+    // `report` gets, in order: Write (a backend's), Reply (to a call), Signal (for its frontend scripts),
+    // Ready (whether a component's
     // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log
     // (`ok`: the manager's own words about a backend starting or ending; otherwise what it printed).
     Manager(Options options, std::function<void(const Message &)> report);
@@ -200,6 +201,8 @@ private:
         bool struck = false, said = false;   // a strike in its life; its failure already reported
         double writesSince = 0;              // the second its writes are counted in
         int writes = 0;
+        double signalsSince = 0;             // and its signals
+        int signals = 0;
     };
 
     void Start(const Run &run);

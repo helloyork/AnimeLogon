@@ -14,7 +14,7 @@ bool KnownKind(uint8_t k) {
         case Kind::Start: case Kind::Instances: case Kind::Call: case Kind::Changed: case Kind::Refused: case Kind::Stop:
         case Kind::Ready: case Kind::Failed: case Kind::Write: case Kind::Reply: case Kind::Log: case Kind::Timeout:
         case Kind::Stopped: case Kind::Run: case Kind::Uncover: case Kind::StopAll: case Kind::Strike: case Kind::Clean:
-        case Kind::Cover: case Kind::Store:
+        case Kind::Cover: case Kind::Store: case Kind::Signal:
             return true;
     }
     return false;

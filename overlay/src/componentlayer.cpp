@@ -155,6 +155,10 @@ void ComponentLayer::SetPending(size_t instance, const std::vector<std::wstring>
     views_[instance]->SetService(it != ready_.end() && it->second, keys);
 }
 
+void ComponentLayer::SetScript(size_t instance, const animelogon::expr::Value &variables) {
+    if (instance < views_.size()) views_[instance]->SetScript(variables);
+}
+
 void ComponentLayer::SetStore(const std::wstring &component, const animelogon::expr::Value &store) {
     if (component.empty()) return;
     stores_[component] = store;

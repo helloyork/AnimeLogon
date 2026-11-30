@@ -19,6 +19,9 @@
 //   session              {state = "locked" | "startup", user = the person's account name or nil}
 //   json.decode/encode   (luaenv.h); xml, rss, ics: .decode gives nil, "unsupported" for now
 //   fetch, ws.connect    nil, "offline" for now (later: the network, never on the start-up screen)
+//   signal(name, value, placement)   a one-time word to the frontend scripts (frontruntime.h's
+//                        on_signal): to the placement given (one of instances, or its id), or to every
+//                        placement of the component without one; at most kMaxSignalsPerSecond a second
 //
 // Every handler runs in a coroutine of its own with its own instruction budget, so a handler that
 // waits (fetch, later) holds nothing else up. A handler over its budget is abandoned (Timeout); one
@@ -46,6 +49,8 @@ constexpr size_t kMaxReturns = 16;   // values a service function answers with
 constexpr size_t kMaxWaiting = 256;  // handlers waiting at once
 constexpr double kShortestTimer = 1.0;
 constexpr int kMaxLogLines = 100;    // lines one run may print
+constexpr int kMaxSignalsPerSecond = 20;
+constexpr size_t kMaxSignalBytes = 64 * 1024;  // a signal as its message is written
 
 class Runtime {
 public:
@@ -116,6 +121,7 @@ private:
     static int Offline(lua_State *L);
     static int Unsupported(lua_State *L);
     static int Waiting(lua_State *L);
+    static int Signal(lua_State *L);
     static Runtime *Of(lua_State *L);
 
     std::function<void(const Message &)> send_;
@@ -140,6 +146,8 @@ private:
     std::vector<std::unique_ptr<std::function<void(uint64_t, const std::vector<expr::Value> &)>>> waits_;
     std::atomic<ULONGLONG> busy_{0};
     int logged_ = 0;  // lines printed in the run going on
+    double signalsSince_ = 0;  // the second signals are counted in, and how many so far
+    int signalled_ = 0;
 };
 
 }  // namespace animelogon::backend

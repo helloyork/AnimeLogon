@@ -27,8 +27,13 @@ public:
     // `call`. Its button shows pending: until the answer comes, or kGiveUpMs.
     void Call(size_t instance, const std::wstring &button, const std::wstring &component, const std::wstring &caller,
               const animelogon::skin::Call &call);
-    // What arrived since this was last asked, in order: Store (a component's store as it is now) and
-    // Ready (whether its backend is up). Answers are taken here and change Pending.
+    // A frontend script's call of its component's backend (frontwire.h): the answer comes from Take as
+    // a Reply whose id is `tag`, the service's own or one made here (unavailable, timeout).
+    void CallScript(uint64_t tag, const std::wstring &component, const std::wstring &caller, const std::wstring &function,
+                    const std::vector<animelogon::expr::Value> &args);
+    // What arrived since this was last asked, in order: Store (a component's store as it is now),
+    // Ready (whether its backend is up), Signal (for its frontend scripts) and the Reply to a script's
+    // call (CallScript). Answers to buttons are taken here and change Pending.
     std::vector<animelogon::backend::Message> Take();
     // The instances whose buttons waiting for an answer changed since this was last asked, and those
     // buttons now.
@@ -56,5 +61,8 @@ private:
     animelogon::backend::Message cover_;
     uint64_t next_ = 0;
     std::map<uint64_t, Out> out_;
+    // A script's calls out, by id: its tag, and since when.
+    std::map<uint64_t, std::pair<uint64_t, ULONGLONG>> scripted_;
+    std::vector<animelogon::backend::Message> unanswered_;  // answers made here, for the next Take
     std::set<size_t> changed_;
 };

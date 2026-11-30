@@ -9,6 +9,11 @@ target_sources(animelogon_tests PRIVATE componentdata_tests.cpp)
 target_sources(animelogon_tests PRIVATE backend_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_lua)
 add_dependencies(animelogon_tests backend)
+# Their frontend scripts: reading the script, the markup's variables, the messages, the script's API,
+# and frontend.exe in its sandbox with the screen's side around it.
+target_sources(animelogon_tests PRIVATE frontend_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE animelogon_frontend_lua)
+add_dependencies(animelogon_tests frontend)
 # The theme list the logon screen moves through, and the sign-in picture handed to the agent.
 target_sources(animelogon_tests PRIVATE rotation_tests.cpp)
 # The wallpaper blur on the graphics card against the same blur on the processor, on WARP.

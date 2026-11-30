@@ -1,0 +1,819 @@
+#include "animelogon/fronthost.h"
+
+#include <algorithm>
+#include <set>
+
+#include "animelogon/backendhost.h"
+#include "animelogon/backendwire.h"
+#include "animelogon/componentdata.h"
+#include "animelogon/components.h"
+#include "animelogon/luaenv.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+
+namespace animelogon::front {
+namespace {
+
+// What a process may have waiting to be written to it before it counts as not reading, and what it
+// may have sent that has not been taken yet.
+constexpr size_t kMaxQueued = 32ull * 1024 * 1024;
+constexpr size_t kMaxInbox = 2048;
+// How long End gives the processes to say their last words.
+constexpr DWORD kStopMs = 500;
+// A placement's kept values are written once nothing has changed them for this long, and as the
+// screen goes.
+constexpr double kKeepQuiet = 3.0;
+
+double SteadySeconds() { return (double)GetTickCount64() / 1000.0; }
+
+expr::Value TableOf(const std::map<std::wstring, expr::Value> &fields) {
+    auto t = std::make_shared<expr::Table>();
+    for (const auto &[k, v] : fields) t->fields[k] = v;
+    return expr::Value::Of(std::move(t));
+}
+
+}  // namespace
+
+// --- one frontend process ---------------------------------------------------------------------
+
+Host::~Host() { End(0); }
+
+void Host::Begin(const std::wstring &program, const Message &start, const Limits &limits, size_t placements) {
+    Message first = start;
+    first.memory = limits.memory;
+    first.instructions = limits.instructions;
+    Send(first);
+    const uint64_t job = std::min<uint64_t>(limits.jobMost, limits.job + limits.memory * std::max<size_t>(placements, 1));
+    const int cpu = limits.cpuPercent;
+    starter_ = std::thread([this, program, job, cpu] {
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        HANDLE childRead = nullptr, childWrite = nullptr, ourRead = nullptr, ourWrite = nullptr;
+        std::wstring why;
+        bool ok = CreatePipe(&childRead, &ourWrite, &sa, 64 * 1024) && CreatePipe(&ourRead, &childWrite, &sa, 64 * 1024);
+        if (!ok) {
+            why = Format(L"the frontend's pipes could not be made (%lu)", GetLastError());
+        } else {
+            // Only the child's ends go to the child.
+            SetHandleInformation(ourRead, HANDLE_FLAG_INHERIT, 0);
+            SetHandleInformation(ourWrite, HANDLE_FLAG_INHERIT, 0);
+            sandbox::Options o;
+            o.program = program;
+            o.arguments = std::to_wstring(reinterpret_cast<uintptr_t>(childRead)) + L" " + std::to_wstring(reinterpret_cast<uintptr_t>(childWrite));
+            o.inherit = {childRead, childWrite};
+            o.memory = job;
+            o.cpuPercent = cpu;
+            o.profile = L"AnimeLogon.Frontend";
+            o.displayName = L"AnimeLogon Frontend";
+            o.description = L"A component's isolated frontend script";
+            o.stationPrefix = L"AnimeLogonFrontend";
+            o.desktopPrefix = L"Frontend";
+            o.priorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+            ok = process_.Start(o, &why);
+        }
+        // Ours closed, so the pipes break when the child ends.
+        if (childRead) CloseHandle(childRead);
+        if (childWrite) CloseHandle(childWrite);
+        std::lock_guard<std::mutex> hold(lock_);
+        if (!ok || stopping_) {
+            if (ok) TerminateProcess(process_.process(), 0);
+            if (ourRead) CloseHandle(ourRead);
+            if (ourWrite) CloseHandle(ourWrite);
+            failed_ = !ok;
+            why_ = ok ? L"stopped as it started" : why;
+            return;
+        }
+        read_ = ourRead;
+        write_ = ourWrite;
+        started_ = true;
+        reader_ = std::thread([this] { Read(); });
+        writer_ = std::thread([this] { Write(); });
+        wake_.notify_all();
+    });
+}
+
+void Host::Send(const Message &message) {
+    std::string payload = Encode(message);
+    std::lock_guard<std::mutex> hold(lock_);
+    if (stopping_ || broken_ || failed_) return;
+    if (payload.size() > kMaxToHost || queued_ + payload.size() > kMaxQueued) {
+        // It is not reading, or what it is sent is too large: it ends.
+        broken_ = true;
+        if (started_) TerminateProcess(process_.process(), 0);
+        return;
+    }
+    queued_ += payload.size();
+    outbox_.push_back(std::move(payload));
+    wake_.notify_one();
+}
+
+std::vector<Message> Host::Take() {
+    std::lock_guard<std::mutex> hold(lock_);
+    std::vector<Message> out(std::make_move_iterator(inbox_.begin()), std::make_move_iterator(inbox_.end()));
+    inbox_.clear();
+    return out;
+}
+
+Host::State Host::state() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    if (failed_) return State::Failed;
+    if (!started_) return State::Starting;
+    return process_.Running() ? State::Running : State::Ended;
+}
+
+std::wstring Host::why() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return why_;
+}
+
+DWORD Host::ExitCode() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return started_ ? process_.ExitCode() : STILL_ACTIVE;
+}
+
+DWORD Host::id() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return started_ ? process_.id() : 0;
+}
+
+bool Host::Broken() const {
+    std::lock_guard<std::mutex> hold(lock_);
+    return broken_;
+}
+
+void Host::Break() {
+    // With the lock held.
+    broken_ = true;
+    if (started_) TerminateProcess(process_.process(), 0);
+}
+
+void Host::Read() {
+    std::string payload;
+    ULONGLONG second = GetTickCount64();
+    int messages = 0;
+    size_t bytes = 0;
+    while (backend::ReadFrame(read_, &payload, kMaxFromHost)) {
+        // Held to a pace: a script that floods the lock screen with messages is ended.
+        const ULONGLONG now = GetTickCount64();
+        if (now - second >= 1000) {
+            second = now;
+            messages = 0;
+            bytes = 0;
+        }
+        Message m;
+        std::wstring why;
+        const bool bad = ++messages > kMaxMessagesPerSecond || (bytes += payload.size()) > kMaxBytesPerSecond ||
+                         !Decode(payload, &m, &why) || !FromHost(m.kind);
+        std::lock_guard<std::mutex> hold(lock_);
+        if (bad || inbox_.size() >= kMaxInbox) {
+            Break();
+            break;
+        }
+        inbox_.push_back(std::move(m));
+    }
+}
+
+void Host::Write() {
+    for (;;) {
+        std::string payload;
+        {
+            std::unique_lock<std::mutex> hold(lock_);
+            wake_.wait(hold, [this] { return stopping_ || !outbox_.empty(); });
+            if (stopping_) return;
+            payload = std::move(outbox_.front());
+            outbox_.pop_front();
+            queued_ -= payload.size();
+        }
+        if (!backend::WriteFrame(write_, payload)) return;
+    }
+}
+
+void Host::End(DWORD ms) {
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        stopping_ = true;
+        wake_.notify_all();
+    }
+    if (starter_.joinable()) starter_.join();
+    // Its ends close as it ends, which lets both threads go.
+    process_.End(ms);
+    if (reader_.joinable()) reader_.join();
+    if (writer_.joinable()) writer_.join();
+    if (read_) CloseHandle(read_);
+    if (write_) CloseHandle(write_);
+    read_ = write_ = nullptr;
+}
+
+// --- one screen's frontend scripts ------------------------------------------------------------
+
+struct Screen::View {
+    Placement placement;
+    expr::Value settings;
+    std::vector<std::wstring> watch;               // the component's variables
+    std::map<std::wstring, expr::Value> variables; // as the script last gave them
+    expr::Value shown;                             // the same as a table, made again when they change
+    std::map<std::wstring, expr::Value> kept;      // what its keep() keeps
+    std::vector<std::pair<unsigned, std::wstring>> keys;
+    double actsSince = 0, callsSince = 0;
+    int acts = 0, calls = 0;
+    size_t outstanding = 0;
+    bool running = false;  // its script runs in its component's process
+    std::wstring key() const { return placement.theme + L"/" + placement.instance; }
+};
+
+struct Screen::Entry {
+    std::wstring component, directory, hash;
+    std::shared_ptr<const alc::Instance> format2;  // the component as the first placement has it
+    std::unique_ptr<Host> host;
+    std::vector<size_t> views;
+    std::vector<std::wstring> dataParts;
+    expr::Value dataSent;
+    expr::Value storeSent;
+    bool readySent = false, sessionLocked = false;
+    std::wstring sessionUser;
+    bool disabled = false, dead = false, struck = false, said = false;
+    std::string source;
+    int line = 1;
+    luaenv::Modules modules;
+    // keep.data: as read when the screen came up, and whether a placement's has changed since it was
+    // last written.
+    expr::Value keepFile;
+    bool keepDirty = false;
+    double keepChanged = 0;
+};
+
+Screen::Screen(Options options) : options_(std::move(options)) {
+    if (options_.program.empty()) options_.program = paths::ModuleDir() + L"frontend.exe";
+}
+
+Screen::~Screen() { End(); }
+
+double Screen::Now() const { return options_.clock ? options_.clock() : SteadySeconds(); }
+
+void Screen::Say(const std::wstring &component, const std::wstring &line, bool notable) {
+    if (options_.log) options_.log(component, line, notable);
+}
+
+bool Screen::Within(double now, double *since, int *count, int most) {
+    if (now - *since >= 1.0) {
+        *since = now;
+        *count = 0;
+    }
+    return ++*count <= most;
+}
+
+std::wstring Screen::KeepFile(const std::wstring &component) const {
+    return options_.keepDir.empty() ? ComponentDir(component) + L"\\keep.data" : options_.keepDir + L"\\" + component + L".keep";
+}
+
+void Screen::LoadKept(Entry &e) {
+    e.keepFile = componentdata::EmptyBlock();
+    if (!options_.keep) return;
+    const std::wstring file = KeepFile(e.component);
+    expr::Value block;
+    std::wstring why;
+    bool ok = false;
+    if (options_.trusted) {
+        ok = componentdata::ReadBlock(file, &block, &why);
+    } else if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        block = componentdata::EmptyBlock();
+        ok = true;
+    } else {
+        std::vector<uint8_t> bytes;
+        ok = secure::ReadFileBytes(file, &bytes, componentdata::kMaxBlockBytes) &&
+             componentdata::Deserialize(std::string_view((const char *)bytes.data(), bytes.size()), &block, &why);
+    }
+    if (!ok) {
+        Say(e.component, L"what its scripts kept cannot be read, so they start afresh: " + why, true);
+        return;
+    }
+    e.keepFile = block;
+}
+
+void Screen::WriteKept(Entry &e) {
+    if (!options_.keep || !e.keepDirty) return;
+    e.keepDirty = false;
+    auto t = std::make_shared<expr::Table>();
+    if (const expr::Table *was = e.keepFile.table()) t->fields = was->fields;
+    std::set<std::wstring> here;
+    for (size_t v : e.views) {
+        const auto it = views_.find(v);
+        if (it == views_.end()) continue;
+        const View &view = *it->second;
+        here.insert(view.key());
+        if (view.kept.empty()) t->fields.erase(view.key());
+        else t->fields[view.key()] = TableOf(view.kept);
+    }
+    // Room for the placements here first: those of other screens go when there are too many.
+    for (auto it = t->fields.begin(); t->fields.size() > kMaxKeptPlacements && it != t->fields.end();)
+        it = here.count(it->first) ? std::next(it) : t->fields.erase(it);
+    const expr::Value block = expr::Value::Of(std::move(t));
+    const DWORD error = componentdata::WriteBlock(KeepFile(e.component), block, options_.trusted);
+    if (error != ERROR_SUCCESS) {
+        Say(e.component, Format(L"what its scripts keep could not be written (%lu)", error), true);
+        return;
+    }
+    e.keepFile = block;
+}
+
+expr::Value Screen::DataFor(const Entry &e) const {
+    if (e.dataParts.empty() || !data_) return expr::Value::Of(std::make_shared<expr::Table>());
+    alc::Moment m;
+    m.data = &*data_;
+    m.locked = locked_;
+    m.user = user_;
+    return alc::DataOf(m, e.dataParts);
+}
+
+void Screen::Cover(bool locked, const std::wstring &user, const std::vector<Placement> &placements) {
+    const bool sessionChanged = covered_ && (locked != locked_ || user != user_);
+    covered_ = true;
+    locked_ = locked;
+    user_ = locked ? user : L"";
+    std::vector<std::wstring> touched;
+    for (const Placement &p : placements) {
+        if (!p.format2 || !p.format2->component().frontend || views_.count(p.view)) continue;
+        auto view = std::make_unique<View>();
+        view->placement = p;
+        view->settings = backend::SettingsOf(p.format2->component(), p.values);
+        view->watch = p.format2->component().variables;
+        auto &slot = entries_[p.component];
+        if (!slot) {
+            slot = std::make_unique<Entry>();
+            slot->component = p.component;
+            slot->directory = p.directory;
+            slot->format2 = p.format2;
+            slot->dataParts = alc::ScriptData(p.format2->component());
+            LoadKept(*slot);
+        }
+        Entry &e = *slot;
+        // What it kept last time: its script starts from it, and so does what the markup shows
+        // before the script has said anything.
+        if (const expr::Table *file = e.keepFile.table()) {
+            const auto it = file->fields.find(view->key());
+            if (it != file->fields.end() && it->second.table())
+                for (const auto &[name, value] : it->second.table()->fields)
+                    if (expr::IsName(name) && view->kept.size() < kMaxKeptNames) view->kept[name] = value;
+        }
+        for (const auto &[name, value] : view->kept)
+            if (std::find(view->watch.begin(), view->watch.end(), name) != view->watch.end()) view->variables[name] = value;
+        view->shown = TableOf(view->variables);
+        if (e.views.size() >= kMaxPlacements) {
+            Say(e.component, Format(L"placement %s/%s has no script: one process runs %zu at most", p.theme.c_str(), p.instance.c_str(), kMaxPlacements),
+                true);
+        } else {
+            e.views.push_back(p.view);
+            if (std::find(touched.begin(), touched.end(), p.component) == touched.end()) touched.push_back(p.component);
+        }
+        views_[p.view] = std::move(view);
+    }
+    for (const std::wstring &component : touched) {
+        Entry &e = *entries_[component];
+        if (e.disabled || e.dead) continue;
+        if (!e.host) {
+            Start(e);
+            continue;
+        }
+        // More placements for a process already running.
+        Message add;
+        add.kind = Kind::Add;
+        for (size_t v : e.views) {
+            View &view = *views_[v];
+            if (view.running) continue;
+            view.running = true;
+            add.placements.push_back(PlacementScript{(uint32_t)v, view.watch, view.settings, TableOf(view.kept)});
+        }
+        if (!add.placements.empty()) e.host->Send(add);
+    }
+    if (sessionChanged)
+        for (auto &[component, e] : entries_) {
+            if (!e->host || e->dead) continue;
+            Message m;
+            m.kind = Kind::Session;
+            m.locked = locked_;
+            m.user = user_;
+            e->host->Send(m);
+        }
+}
+
+void Screen::Start(Entry &e) {
+    const alc::Component &c = e.format2->component();
+    e.source = ToUtf8(c.frontend->source);
+    e.line = c.frontend->line;
+    // Its lib\ modules, as the backend reads them: administrators' files, within limits.
+    size_t total = e.source.size();
+    WIN32_FIND_DATAW found{};
+    HANDLE find = FindFirstFileW((e.directory + L"\\lib\\*.lua").c_str(), &found);
+    std::wstring problem;
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            if (found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring file = found.cFileName;
+            if (file.size() < 5) continue;
+            const std::string name = ToUtf8(file.substr(0, file.size() - 4));
+            if (luaenv::ModulePath(name) != "lib/" + ToUtf8(file)) continue;
+            const std::wstring path = e.directory + L"\\lib\\" + file;
+            std::vector<uint8_t> text;
+            std::wstring why;
+            if ((options_.trusted && !secure::IsTrusted(path, &why)) || e.modules.size() >= kMaxModules ||
+                !secure::ReadFileBytes(path, &text, kMaxModuleBytes) || (total += text.size()) > kMaxScriptBytes) {
+                problem = L"lib\\" + file + L" cannot be read, or the modules are too many or too large " + why;
+                break;
+            }
+            e.modules[name].assign(text.begin(), text.end());
+        } while (FindNextFileW(find, &found));
+        FindClose(find);
+    }
+    std::string hashed = e.source;
+    for (const auto &[name, text] : e.modules) hashed += "\n--" + name + "\n" + text;
+    e.hash = Sha256Of(hashed.data(), hashed.size()).substr(0, 16);
+    if (!options_.health.empty()) {
+        backend::Health health(options_.health, options_.trusted);
+        health.Load();
+        if (health.Disabled(e.component, e.hash)) {
+            e.disabled = true;
+            Say(e.component, L"its frontend is not started: it crashed or ran too long three times in a row, and has not changed since", true);
+            return;
+        }
+    }
+    if (!problem.empty()) {
+        e.dead = true;
+        Say(e.component, L"its frontend is not started: " + problem, true);
+        return;
+    }
+    Message start;
+    start.kind = Kind::Start;
+    start.component = e.component;
+    start.name = c.name;
+    start.source = e.source;
+    start.line = e.line;
+    start.modules = e.modules;
+    const auto store = stores_.find(e.component);
+    start.store = store != stores_.end() ? store->second : componentdata::EmptyBlock();
+    e.storeSent = start.store;
+    start.data = DataFor(e);
+    e.dataSent = start.data;
+    start.locked = locked_;
+    start.user = user_;
+    const auto ready = ready_.find(e.component);
+    start.ready = e.readySent = ready != ready_.end() && ready->second;
+    for (size_t v : e.views) {
+        View &view = *views_[v];
+        view.running = true;
+        start.placements.push_back(PlacementScript{(uint32_t)v, view.watch, view.settings, TableOf(view.kept)});
+    }
+    e.host = std::make_unique<Host>();
+    e.host->Begin(options_.program, start, options_.limits, e.views.size());
+    Say(e.component, Format(L"frontend starting for %zu placement(s) (sandboxed, no capabilities)", e.views.size()), true);
+}
+
+void Screen::Strike(Entry &e, const std::wstring &why) {
+    e.struck = true;
+    Say(e.component, L"its frontend " + why, true);
+    if (options_.health.empty()) return;
+    backend::Health health(options_.health, options_.trusted);
+    health.Load();
+    const int strikes = health.Strike(e.component, e.hash);
+    if (strikes >= backend::Health::kStrikes)
+        Say(e.component, L"its frontend is not started again after three crashes or timeouts in a row, until the component changes", true);
+}
+
+void Screen::Fail(Entry &e, const std::wstring &why) {
+    if (!e.said) Strike(e, why);
+    e.said = true;
+    e.dead = true;
+    if (e.host) e.host->End(0);
+    // Nothing of its placements' goes on: the keys they took wake the screen again, their calls are
+    // let go.
+    for (size_t v : e.views)
+        if (const auto it = views_.find(v); it != views_.end()) {
+            it->second->running = false;
+            it->second->keys.clear();
+        }
+    for (auto it = calls_.begin(); it != calls_.end();) it = it->second.component == e.component ? calls_.erase(it) : std::next(it);
+}
+
+void Screen::Answer(Entry &e, size_t view, uint64_t token, const std::wstring &why) {
+    if (!e.host) return;
+    Message r;
+    r.kind = Kind::Reply;
+    r.instance = (uint32_t)view;
+    r.token = token;
+    r.ok = false;
+    r.text = why;
+    e.host->Send(r);
+}
+
+void Screen::Take(Entry &e, Message &m, Out &out) {
+    // Every message about a placement names one of this process's own.
+    View *view = nullptr;
+    if (m.kind != Kind::Up && m.kind != Kind::Stopped) {
+        const auto it = views_.find(m.instance);
+        if (it == views_.end() || it->second->placement.component != e.component || !it->second->running) return;
+        view = it->second.get();
+    }
+    const alc::Component &c = e.format2->component();
+    const double now = Now();
+    switch (m.kind) {
+        case Kind::Up:
+            Say(e.component, Format(L"frontend started (pid %lu)", e.host->id()), true);
+            break;
+        case Kind::Failed:
+            Say(e.component, L"the script of placement " + view->key() + L" could not start: " + m.text, true);
+            view->running = false;
+            if (!e.said) Strike(e, L"script could not start: " + m.text);
+            e.said = true;
+            break;
+        case Kind::Vars: {
+            bool changed = false;
+            for (const Change &ch : m.changes) {
+                if (std::find(view->watch.begin(), view->watch.end(), ch.name) == view->watch.end()) continue;  // not one the markup reads
+                if (ch.remove) changed = view->variables.erase(ch.name) > 0 || changed;
+                else if (!expr::Equal(view->variables[ch.name], ch.value)) view->variables[ch.name] = ch.value, changed = true;
+            }
+            if (changed) {
+                view->shown = TableOf(view->variables);
+                if (std::find(out.vars.begin(), out.vars.end(), m.instance) == out.vars.end()) out.vars.push_back(m.instance);
+            }
+            break;
+        }
+        case Kind::Keep: {
+            std::map<std::wstring, expr::Value> next = view->kept;
+            for (const Change &ch : m.changes) {
+                if (ch.remove) next.erase(ch.name);
+                else next[ch.name] = ch.value;
+            }
+            const expr::Value table = TableOf(next);
+            std::wstring why;
+            if (next.size() > kMaxKeptNames) why = Format(L"more than %zu names", kMaxKeptNames);
+            else if (!componentdata::IsValue(table, &why)) {
+            } else if (componentdata::Serialize(table).size() > kMaxKeptBytes) why = Format(L"more than %zu bytes", kMaxKeptBytes);
+            if (!why.empty()) {
+                Say(e.component, L"what placement " + view->key() + L" keeps is not kept: " + why, false);
+                break;
+            }
+            view->kept = std::move(next);
+            e.keepDirty = true;
+            e.keepChanged = now;
+            break;
+        }
+        case Kind::Keys: {
+            std::vector<std::pair<unsigned, std::wstring>> keys;
+            for (const std::wstring &k : m.names) {
+                const unsigned code = alc::KeyCode(k);
+                if (!code || keys.size() >= alc::kMaxKeys) continue;
+                if (std::none_of(keys.begin(), keys.end(), [&](const auto &x) { return x.first == code; })) keys.emplace_back(code, k);
+            }
+            if (keys != view->keys) {
+                view->keys = std::move(keys);
+                out.keys = true;
+            }
+            break;
+        }
+        case Kind::Call: {
+            if (!expr::IsName(m.text)) return Answer(e, m.instance, m.token, L"undefined");
+            if (!c.backend) return Answer(e, m.instance, m.token, L"unavailable");
+            if (view->outstanding >= kMaxOutstanding || !Within(now, &view->callsSince, &view->calls, kMaxCallsPerSecond)) {
+                Say(e.component, L"placement " + view->key() + L" calls its backend too often: a call is answered \"unavailable\"", false);
+                return Answer(e, m.instance, m.token, L"unavailable");
+            }
+            const uint64_t id = ++nextCall_;
+            calls_[id] = {e.component, m.instance, m.token};
+            ++view->outstanding;
+            out.calls.push_back({id, m.instance, e.component, view->placement.instance, m.text, std::move(m.values)});
+            break;
+        }
+        case Kind::Act:
+            if (!alc::ScriptMayAct(c, m.text)) {
+                Say(e.component, L"its script asked for an action it does not name in act(\"...\"), which is not done", false);
+                break;
+            }
+            if (!Within(now, &view->actsSince, &view->acts, kMaxActsPerSecond)) break;
+            out.acts.push_back({m.instance, m.text});
+            break;
+        case Kind::Log: Say(e.component, view->key() + L": " + m.text, false); break;
+        case Kind::Timeout: Strike(e, L"ran past its budget in placement " + view->key() + L": " + m.text); break;
+        default: break;
+    }
+}
+
+Out Screen::Tick() {
+    Out out;
+    const double now = Now();
+    for (auto &[component, slot] : entries_) {
+        Entry &e = *slot;
+        if (!e.host || e.dead) {
+            if (e.keepDirty && now - e.keepChanged >= kKeepQuiet) WriteKept(e);
+            continue;
+        }
+        for (Message &m : e.host->Take()) Take(e, m, out);
+        const Host::State state = e.host->state();
+        if (e.host->Broken()) {
+            Fail(e, L"broke the protocol or sent too much, and was ended");
+            out.keys = true;
+        } else if (state == Host::State::Failed) {
+            Fail(e, L"could not be started: " + e.host->why());
+            out.keys = true;
+        } else if (state == Host::State::Ended) {
+            const DWORD code = e.host->ExitCode();
+            Fail(e, code == 3 ? L"ran a handler too long and could not be stopped"
+                    : code == 10 ? L"had no placement whose script could start"
+                                 : Format(L"ended (0x%08lX)", code));
+            out.keys = true;
+        }
+        if (e.keepDirty && now - e.keepChanged >= kKeepQuiet) WriteKept(e);
+    }
+    return out;
+}
+
+void Screen::Event(size_t view, const std::wstring &function, const std::vector<expr::Value> &args) {
+    const auto it = views_.find(view);
+    if (it == views_.end() || !it->second->running) return;
+    Entry &e = *entries_[it->second->placement.component];
+    if (!e.host || e.dead) return;
+    Message m;
+    m.kind = Kind::Event;
+    m.instance = (uint32_t)view;
+    m.text = function;
+    m.values = args;
+    e.host->Send(m);
+}
+
+void Screen::Key(size_t view, const std::wstring &key) {
+    const auto it = views_.find(view);
+    if (it == views_.end() || !it->second->running) return;
+    Entry &e = *entries_[it->second->placement.component];
+    if (!e.host || e.dead) return;
+    Message m;
+    m.kind = Kind::Key;
+    m.instance = (uint32_t)view;
+    m.text = key;
+    e.host->Send(m);
+}
+
+bool Screen::Bind(size_t view, const std::wstring &action) {
+    const auto it = views_.find(view);
+    if (it == views_.end()) return false;
+    View &v = *it->second;
+    std::wstring name;
+    double value = 0;
+    const auto current = [&](const std::wstring &n) {
+        const auto at = v.variables.find(n);
+        return at == v.variables.end() ? expr::Value() : at->second;
+    };
+    // The name first, to read what the variable holds now.
+    const size_t dot = action.find(L'.');
+    if (dot == std::wstring::npos || !alc::ScriptBind(action, current(action.substr(0, dot)), &name, &value)) return false;
+    if (std::find(v.watch.begin(), v.watch.end(), name) == v.watch.end()) return false;
+    // The slider follows the hand at once; the script hears of it, and its answer changes nothing more.
+    v.variables[name] = expr::Value::Number(value);
+    v.shown = TableOf(v.variables);
+    Entry &e = *entries_[v.placement.component];
+    if (v.running && e.host && !e.dead) {
+        Message m;
+        m.kind = Kind::Bind;
+        m.instance = (uint32_t)view;
+        m.text = name;
+        m.values = {expr::Value::Number(value)};
+        e.host->Send(m);
+    }
+    return true;
+}
+
+void Screen::Store(const std::wstring &component, const expr::Value &block) {
+    stores_[component] = block;
+    const auto it = entries_.find(component);
+    if (it == entries_.end() || !it->second->host || it->second->dead) return;
+    Entry &e = *it->second;
+    if (block.table() == e.storeSent.table() || expr::Equal(block, e.storeSent)) return;
+    e.storeSent = block;
+    Message m;
+    m.kind = Kind::Store;
+    m.store = block;
+    e.host->Send(m);
+}
+
+void Screen::Data(const data::Snapshot &snapshot) {
+    data_ = snapshot;
+    for (auto &[component, slot] : entries_) {
+        Entry &e = *slot;
+        if (!e.host || e.dead || e.dataParts.empty()) continue;
+        const expr::Value now = DataFor(e);
+        if (expr::Equal(now, e.dataSent)) continue;
+        e.dataSent = now;
+        Message m;
+        m.kind = Kind::Data;
+        m.data = now;
+        e.host->Send(m);
+    }
+}
+
+void Screen::Ready(const std::wstring &component, bool ready) {
+    ready_[component] = ready;
+    const auto it = entries_.find(component);
+    if (it == entries_.end() || !it->second->host || it->second->dead || it->second->readySent == ready) return;
+    it->second->readySent = ready;
+    Message m;
+    m.kind = Kind::Ready;
+    m.ready = ready;
+    it->second->host->Send(m);
+}
+
+void Screen::Reply(uint64_t id, bool ok, const std::vector<expr::Value> &values, const std::wstring &why) {
+    const auto it = calls_.find(id);
+    if (it == calls_.end()) return;
+    const CallRef ref = it->second;
+    calls_.erase(it);
+    if (const auto v = views_.find(ref.view); v != views_.end() && v->second->outstanding) --v->second->outstanding;
+    const auto e = entries_.find(ref.component);
+    if (e == entries_.end() || !e->second->host || e->second->dead) return;
+    Message r;
+    r.kind = Kind::Reply;
+    r.instance = (uint32_t)ref.view;
+    r.token = ref.token;
+    r.ok = ok;
+    r.values = values;
+    r.text = why;
+    e->second->host->Send(r);
+}
+
+void Screen::Signal(const std::wstring &component, const std::wstring &instance, const std::wstring &theme, const std::wstring &name,
+                    const expr::Value &value) {
+    const auto it = entries_.find(component);
+    if (it == entries_.end() || !it->second->host || it->second->dead || !expr::IsName(name)) return;
+    Entry &e = *it->second;
+    Message m;
+    m.kind = Kind::Signal;
+    m.text = name;
+    m.values = {value};
+    if (instance.empty()) {
+        m.all = true;
+        e.host->Send(m);
+        return;
+    }
+    for (size_t v : e.views) {
+        const View &view = *views_[v];
+        if (!view.running || view.placement.instance != instance || (!theme.empty() && view.placement.theme != theme)) continue;
+        m.instance = (uint32_t)v;
+        e.host->Send(m);
+    }
+}
+
+expr::Value Screen::Variables(size_t view) const {
+    const auto it = views_.find(view);
+    return it == views_.end() ? expr::Value() : it->second->shown;
+}
+
+std::vector<std::pair<unsigned, std::wstring>> Screen::Keys(size_t view) const {
+    const auto it = views_.find(view);
+    return it == views_.end() ? std::vector<std::pair<unsigned, std::wstring>>() : it->second->keys;
+}
+
+bool Screen::Any() const {
+    for (const auto &[component, e] : entries_)
+        if (e->host && !e->dead) return true;
+    return false;
+}
+
+void Screen::End() {
+    // Each process gets a moment for its last words (what it keeps), then goes.
+    for (auto &[component, e] : entries_)
+        if (e->host && !e->dead) {
+            Message stop;
+            stop.kind = Kind::Stop;
+            e->host->Send(stop);
+        }
+    const ULONGLONG until = GetTickCount64() + kStopMs;
+    for (;;) {
+        bool running = false;
+        Out ignored;
+        for (auto &[component, e] : entries_) {
+            if (!e->host || e->dead) continue;
+            for (Message &m : e->host->Take())
+                if (m.kind == Kind::Keep) Take(*e, m, ignored);
+            if (e->host->state() == Host::State::Running || e->host->state() == Host::State::Starting) running = true;
+        }
+        if (!running || GetTickCount64() >= until) break;
+        Sleep(10);
+    }
+    for (auto &[component, e] : entries_) {
+        if (e->host) {
+            const bool clean = !e->dead && e->host->state() == Host::State::Ended && e->host->ExitCode() == 0 && !e->host->Broken();
+            e->host->End(0);
+            if (clean && !e->struck && !options_.health.empty()) {
+                backend::Health health(options_.health, options_.trusted);
+                health.Load();
+                health.Clean(e->component);
+            }
+            if (clean) Say(e->component, L"frontend ended", true);
+        }
+        WriteKept(*e);
+    }
+    entries_.clear();
+    views_.clear();
+    calls_.clear();
+    covered_ = false;
+}
+
+}  // namespace animelogon::front

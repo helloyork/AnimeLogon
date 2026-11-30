@@ -43,6 +43,8 @@ public:
     // buttons of `instance` whose call of the backend has not been answered yet, by key (pending:).
     void SetReady(const std::wstring &component, bool ready);
     void SetPending(size_t instance, const std::vector<std::wstring> &keys);
+    // The variables of `instance`'s frontend script its markup reads, a table (SkinView::SetScript).
+    void SetScript(size_t instance, const animelogon::expr::Value &variables);
     // The component `instance` places (its id), empty for format 1.
     std::wstring ComponentOf(size_t instance) const { return instance < components_.size() ? components_[instance] : std::wstring(); }
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.

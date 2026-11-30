@@ -54,6 +54,7 @@ void AgentBackends::Run() {
             case Kind::Ready:
             case Kind::Strike:
             case Kind::Clean:
+            case Kind::Signal:
                 link.Send(m);
                 break;
             default: break;

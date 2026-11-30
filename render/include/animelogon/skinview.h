@@ -63,6 +63,9 @@ public:
     // Whether the component's backend is up (service.ready), and the buttons whose call of it has
     // not been answered yet (their pending:), by key, for the next Tick.
     void SetService(bool ready, const std::vector<std::wstring> &pending);
+    // The variables of the placement's frontend script its markup reads (alc::Component::variables),
+    // a table, for the next Tick: evaluated again when it is another table than the last given.
+    void SetScript(const expr::Value &variables);
     // The parts of a snapshot (data::Part bits) this view's component reads.
     unsigned PartsRead() const;
 
@@ -373,6 +376,7 @@ private:
     unsigned storeVersion_ = 0, storeEvaluated_ = 0;
     bool ready_ = false;
     std::vector<std::wstring> pending_;
+    expr::Value script_;  // SetScript's
     // When the placement was last evaluated, with which data and session; `evaluated` false until
     // it has been.
     bool evaluated_ = false;

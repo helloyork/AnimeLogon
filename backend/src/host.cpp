@@ -18,6 +18,9 @@ constexpr size_t kMaxInbox = 4096;
 // Writes a second past which a backend is ended: a script writes at the end of each of its runs, and
 // its runs are calls, timers of a second or more and changes, so a busy one stays far below this.
 constexpr int kMaxWritesPerSecond = 50;
+// Signals a second passed on to the lock screen; past it they are let go (the script itself sends
+// fewer: backendruntime.h's kMaxSignalsPerSecond).
+constexpr int kMaxSignalsPerSecond = 25;
 
 double SteadySeconds() { return (double)GetTickCount64() / 1000.0; }
 
@@ -236,7 +239,7 @@ void Host::Read() {
         std::wstring why;
         if (!Decode(payload, &m, &why) || (m.kind != Kind::Ready && m.kind != Kind::Failed && m.kind != Kind::Write &&
                                            m.kind != Kind::Reply && m.kind != Kind::Log && m.kind != Kind::Timeout &&
-                                           m.kind != Kind::Stopped)) {
+                                           m.kind != Kind::Stopped && m.kind != Kind::Signal)) {
             // Not ours to read: it ends.
             std::lock_guard<std::mutex> hold(lock_);
             broken_ = true;
@@ -538,6 +541,15 @@ void Manager::Tick() {
                         report_(m);
                         break;
                     case Kind::Log:
+                        report_(m);
+                        break;
+                    case Kind::Signal:
+                        // A word for the frontend scripts, held to a pace a script cannot get round.
+                        if (now - e.signalsSince >= 1.0) {
+                            e.signalsSince = now;
+                            e.signals = 0;
+                        }
+                        if (++e.signals > kMaxSignalsPerSecond) break;
                         report_(m);
                         break;
                     default: break;

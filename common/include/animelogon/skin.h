@@ -419,9 +419,12 @@ struct Panel {
 // A call of the component's backend that a <button> makes when it is pressed, held or wheeled
 // over (on:press={service.finish(i)}): the function after "service." and its arguments, as they were
 // when the placement was last evaluated, so as the person sees it. Empty `function`: none.
+// With `script`, it is a function of the component's frontend script instead (on:press={next()}),
+// named as the script names it.
 struct Call {
     std::wstring function;
     std::vector<expr::Value> args;
+    bool script = false;
     bool operator==(const Call &o) const;
     bool operator!=(const Call &o) const { return !(*this == o); }
 };

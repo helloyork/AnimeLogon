@@ -5,13 +5,16 @@
 //   backend.exe <-> its parent (the agent, or the service on the start-up screen), over the two
 //                   anonymous pipes the sandbox gives it
 //       parent -> host   Start, Instances, Call, Changed, Refused, Stop
-//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Stopped
+//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Stopped, Signal
 //   agent <-> service, over kAgentPipe
 //       service -> agent Run, Instances, Uncover, StopAll, Call, Changed, Refused
-//       agent -> service Write, Reply, Ready, Strike, Clean
+//       agent -> service Write, Reply, Ready, Strike, Clean, Signal
 //   overlay <-> service, over kScreenPipe
 //       overlay -> service  Cover, Call
-//       service -> overlay  Ready, Reply, Store
+//       service -> overlay  Ready, Reply, Store, Signal
+//   A Signal is the backend's signal("name", value, placement) for the frontend scripts: `function`
+//   the name, values[0] the value, `caller` the placement's id and `text` its theme (both empty: every
+//   placement of the component).
 //
 // A message:
 //   kind     one byte (Kind)
@@ -51,7 +54,7 @@ enum class Kind : uint8_t {
     // to a host
     Start = 1, Instances = 2, Call = 3, Changed = 4, Refused = 5, Stop = 6,
     // from a host
-    Ready = 20, Failed = 21, Write = 22, Reply = 23, Log = 24, Timeout = 25, Stopped = 26,
+    Ready = 20, Failed = 21, Write = 22, Reply = 23, Log = 24, Timeout = 25, Stopped = 26, Signal = 27,
     // service -> agent
     Run = 40, Uncover = 41, StopAll = 42,
     // agent -> service

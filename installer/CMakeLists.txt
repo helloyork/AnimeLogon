@@ -11,7 +11,7 @@ set(installer_libs mfuuid ole32 oleaut32 shell32 comctl32 d2d1 dwrite dwmapi wbe
 #
 # The programs: these targets' files, under their own names, for this build's architecture and,
 # when ANIMELOGON_ARM64_PAYLOAD_DIR names an ARM64 build's bin directory, the same names from there.
-set(payload_programs overlay launcher app scene backend webview2::loader uninstaller)
+set(payload_programs overlay launcher app scene backend frontend webview2::loader uninstaller)
 # The documents, the same for every architecture: the name in the install directory, then the source.
 set(payload_documents
     "LICENSE.txt"                    "${PROJECT_SOURCE_DIR}/LICENSE"

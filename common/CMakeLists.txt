@@ -24,6 +24,7 @@ add_library(animelogon_common STATIC
     src/capabilities.cpp
     src/lockrestore.cpp
     src/log.cpp
+    src/luascan.cpp
     src/machine.cpp
     src/monitors.cpp
     src/others.cpp

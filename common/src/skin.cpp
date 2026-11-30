@@ -2182,7 +2182,7 @@ bool Same(const Panel &a, const Panel &b) {
 bool SamePanel(const Panel &a, const Panel &b) { return Same(a, b); }
 
 bool Call::operator==(const Call &o) const {
-    return function == o.function && args.size() == o.args.size() &&
+    return function == o.function && script == o.script && args.size() == o.args.size() &&
            std::equal(args.begin(), args.end(), o.args.begin(), [](const expr::Value &x, const expr::Value &y) { return expr::Equal(x, y); });
 }
 

@@ -236,9 +236,33 @@ struct Component {
     std::optional<Script> backend, frontend;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;
+    // What the frontend script (<script lang="lua">) is to the rest, from reading the file:
+    //   variables      the script's globals the markup reads (and a <slider> binds), in the order
+    //                  first written: the screen keeps them as the script changes them
+    //   scriptActions  the actions its act() names in so many words, each as its family -- the
+    //                  action without its ":N" (system.volume.set for system.volume.set:40) -- which
+    //                  are all it may do (ScriptMayAct)
+    //   scriptKeys     the keys its on_key() names in so many words, as <keys take> writes them
+    std::vector<std::wstring> variables, scriptActions, scriptKeys;
 
     const Setting *FindSetting(std::wstring_view id) const;
 };
+
+// Whether the frontend script of `component` may do `action` with act(): an action AnimeLogon carries
+// out (IsAction) whose family -- the action without its ":N" -- the script names in so many words.
+bool ScriptMayAct(const Component &component, const std::wstring &action);
+// The family of an action: what comes before its ':' (the whole action when it has none).
+std::wstring ActionFamily(const std::wstring &action);
+// The parts of AnimeLogon's data a frontend script reads as data.<part> -- battery, power, media,
+// system, network, keyboard, wallpaper, user -- all of them when it uses `data` some other way, and
+// none without a frontend script.
+std::vector<std::wstring> ScriptData(const Component &component);
+// The parts data.<part> may name, in that order.
+const std::vector<std::wstring> &DataParts();
+// What a <slider> bound to a frontend script's variable asks for (press.h writes it as for any bound
+// value): `name`.set:N, N percent of 0..1, or `name`.step:+N / -N. True when `action` is one, with the
+// variable's name and the value it comes to from `current` (0 when that is not a number), 0..1.
+bool ScriptBind(const std::wstring &action, const expr::Value &current, std::wstring *name, double *value);
 
 // An action a <button> may name for a press, a long press or the wheel, of those AnimeLogon carries
 // out on the lock screen: wake; component.page.next, .previous and .set:N (1 to `pages`); the
@@ -285,6 +309,8 @@ bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out);
 
 // A value a <slider> may set with bind:value: system.volume, system.brightness, media.progress or
 // wallpaper.volume, each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
+// A component with a frontend script may also bind one of the script's variables, written as its
+// name alone (bind:value={level}): the slider sets it from 0 to 1 (ScriptBind).
 bool IsBindable(const std::wstring &path);
 // The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
 // and previous go round.
