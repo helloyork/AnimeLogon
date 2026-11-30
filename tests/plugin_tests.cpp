@@ -119,10 +119,20 @@ bool Checks(std::vector<uint8_t> archive, std::wstring *why = nullptr) {
 
 bool Contains(const std::wstring &text, const wchar_t *part) { return text.find(part) != std::wstring::npos; }
 
+// plugin::CheckInstalled, saying why when it refuses.
+bool Installed(const std::wstring &dir, plugin::Manifest *m, std::wstring *why) {
+    if (plugin::CheckInstalled(dir, m, why)) return true;
+    std::printf("  %ls: %ls\n", dir.c_str(), why->c_str());
+    return false;
+}
+
+// The temporary directory by its long name: GitHub's runners give it as C:\Users\RUNNER~1\..., and
+// an installed plugin's program is opened only by the name it really has (secure::OpenPlainFile).
 std::wstring ScratchDir() {
-    wchar_t temp[MAX_PATH + 1];
+    wchar_t temp[MAX_PATH + 1], longer[32768];
     GetTempPathW(ARRAYSIZE(temp), temp);
-    std::wstring dir = temp;
+    const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+    std::wstring dir = n && n < ARRAYSIZE(longer) ? longer : temp;
     while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
     dir += L"\\animelogon-plugin-test-" + RandomHex(6);
     CreateDirectoryW(dir.c_str(), nullptr);
@@ -750,14 +760,14 @@ TEST(PluginInstalledIsHeldToWhatWasInstalled) {
     const std::wstring dir = store::In(t, WallpaperDir(id));
     plugin::Manifest m;
     std::wstring why;
-    CHECK(plugin::CheckInstalled(dir, &m, &why) && m.id == id && m.version == L"1.0.0");
+    CHECK(Installed(dir, &m, &why) && m.id == id && m.version == L"1.0.0");
 
     // The program changed after it was installed: refused, and put back, taken again.
     const std::string program = p.files.at("engine/engine.exe");
     scratch::WriteFileBytes(dir + L"\\engine\\engine.exe", "MZ something else", 17);
     CHECK(!plugin::CheckInstalled(dir, &m, &why) && Contains(why, L"engine/engine.exe"));
     scratch::WriteFileBytes(dir + L"\\engine\\engine.exe", program.data(), program.size());
-    CHECK(plugin::CheckInstalled(dir, &m, &why));
+    CHECK(Installed(dir, &m, &why));
 
     // plugin.xml rewritten to list another program, and that program put beside it: whole in itself,
     // but not what was installed.
@@ -771,7 +781,7 @@ TEST(PluginInstalledIsHeldToWhatWasInstalled) {
     // Installed again, and its record of what was installed lost: refused until it is installed again.
     secure::RemoveTree(dir);
     CHECK(store::CommitPlugin(t, Stage(scratch, Packed(p)), &r) == commit::kOk && !r.skipped);
-    CHECK(plugin::CheckInstalled(dir, &m, &why));
+    CHECK(Installed(dir, &m, &why));
     WallpaperInfo info;
     CHECK(ParseWallpaperInfo(FromUtf8(scratch::ReadText(dir + L"\\wallpaper.ini", 1 << 16)), &info, &why));
     info.sha256.clear();
@@ -805,7 +815,7 @@ TEST(PluginInstalledCheckIsQuick) {
     double fastest = 1e9;
     for (int i = 0; i < 3; ++i) {
         const auto start = std::chrono::steady_clock::now();
-        CHECK(plugin::CheckInstalled(dir, &m, &why));
+        CHECK(Installed(dir, &m, &why));
         fastest = std::min(fastest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
     }
     std::printf("  checking an installed plugin with a 64 MB program takes %.1f ms\n", fastest);
