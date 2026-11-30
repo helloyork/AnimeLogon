@@ -43,9 +43,10 @@ shape, freely placed or turned parts, or anything that moves.
 </panel>
 ```
 
-`<meta format="2" name="..."/>` comes first; it may also say `author` and `pages`
-([Buttons](#buttons)). Then, in any order, the sections below, then the
-markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
+`<meta format="2" name="..."/>` comes first; it may also say `author`, `pages`
+([Buttons](#buttons)), `category` and `preview` ([In the component library](#in-the-component-library)).
+Then, in any order, the sections below, then the markup. Comments are `<!-- ... -->`. The file is
+UTF-8, at most 512 KB.
 
 | Section | What it is |
 |---|---|
@@ -53,7 +54,8 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | `<feed>` | Data the person keeps for the component on the AnimeLogon app's Feed page, which the markup reads as `store.<id>` ([The Feed and the store](#the-feed-and-the-store)). |
 | `<network>` | Addresses its backend may reach (read and checked; not used yet). |
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
-| `<channel .../>`, `<sources>` | Push channels and declared sources (read; not used yet). |
+| `<channel .../>` | A push channel the component listens on or emits on ([Push channels](#push-channels)). |
+| `<sources>` | Declared sources (read; not used yet). |
 | `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
 | `<script lang="lua">` | Its frontend script ([The frontend script](#the-frontend-script)). |
 
@@ -229,7 +231,8 @@ is no `io`, no other `os` function, no `debug`, no `package`, and no precompiled
 | `function service.name(args..., caller)` | A function the markup calls. What it returns is the answer; `return nil, "why"` is a failure. `caller` is the placement that called: `{id, theme, display, settings}`. |
 | `instances` | The placements on the screens, each `{id, theme, display, settings}`; `settings` as the markup reads them. |
 | `on_instances(fn)` | `fn(instances)` when the placements change: a theme changed, a display came or went. |
-| `on_change(fn)` | `fn(keys, from)` when the Feed page changed the store while the backend runs; `from` is `"feed"`. |
+| `on_change(fn)` | `fn(keys, from)` when the Feed page or a push channel changed the store while the backend runs; `from` is `"feed"` or `"push"`. |
+| `on_push`, `channels`, `emit` | Push channels ([Push channels](#push-channels)). |
 | `every(seconds, fn)`, `after(seconds, fn)` | `fn` every so many seconds, or once after so many; at least 1 second. |
 | `on_stop(fn)` | `fn()` as the backend ends. It has 5 seconds. |
 | `signal(name, value, placement)` | A one-time word to the frontend scripts, which hear it with `on_signal` ([The frontend script](#the-frontend-script)): to `placement` (one of `instances`, or its `id`), or to every placement without one. At most 20 a second; use the store for anything that should last. |
@@ -262,6 +265,101 @@ the component is updated; the component still shows its store meanwhile.
 `component_check` refuses a script that does not compile, giving its line in `component.alc`, and warns
 about functions the markup calls that the script does not seem to define. The import refuses it too.
 
+## Push channels
+
+A push channel lets a program in a signed-in person's session -- a sync script, another app's
+plug-in, a scheduled task -- hand data to components, and hear back what happened on the lock
+screen. A channel is a name shared by every component that declares it: a lowercase letter, then
+lowercase letters, digits, `.`, `-` and `_`, at most 64 characters. Plain names such as `todo`,
+`todo.done`, `events` and `counter` let tools and components from different authors find each other.
+
+```svelte
+<channel listen="todo" into="tasks" label="Tasks a sync tool on this computer pushes"/>
+<channel emit="todo.done" label="A task pressed on the lock screen"/>
+```
+
+- `listen` with `into`: what is pushed on the channel goes straight into `store.<into>`, checked as
+  every write to the store is. Where `into` is a Feed module, only values the module takes are
+  kept; mark the module `readonly="true"` when the channel alone fills it. No script is needed.
+- `listen` without `into`: only the component's backend sees what is pushed (`on_push`).
+- `emit`: the component's backend sends events on the channel (`emit`).
+- `label` says what the channel carries. The confirmation before the component is installed lists
+  the channels.
+
+A component declares at most 16 channels, listens on a name once and emits on it once. `into` is never
+a setting's id, two channels never go into one key, and `emit`, or `listen` without `into`, needs a
+backend script.
+
+### Pushing
+
+```text
+animelogon.exe push <channel> <file.json | ->
+```
+
+Reads JSON (UTF-8, at most 1 MB; from standard input with `-`) and gives it to every installed
+component that listens on the channel. An array is a list and an object a table; `null` alone removes
+the key; `null` inside, and arrays and objects nested more than 15 deep, are refused, as is anything
+the store does not take (strings over 64 KB, keys over 128 characters, more than 10000 items). One
+person may push on one channel 10 times at once, then once a second.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Every component listening on the channel took it. |
+| `1` | The AnimeLogon service could not be reached (AnimeLogon is not installed or not running). |
+| `2` | The command line is not as `push` takes it. |
+| `3` | The file could not be read, or is not JSON that can be pushed. |
+| `4` | No installed component listens on the channel. |
+| `5` | Every component listening refused it: it does not match what they take. Each reason is written to standard error. |
+| `6` | Some components took it and others refused it. |
+| `7` | Too many pushes on the channel; try again in a few seconds. |
+
+### Listening
+
+```text
+animelogon.exe listen <channel> [--once]
+```
+
+Prints each event components emit on the channel as one line of JSON on standard output, in ASCII
+(other characters as `\u` escapes). Events wait for a listener: those emitted while nothing listens
+are printed, oldest first, when `listen` next runs. Each event is printed by one listener, and only to
+the person on whose lock screen it happened; an event from the start-up screen goes to anybody's.
+AnimeLogon keeps at most 256 events for a person, 16 KB each, and drops the oldest first. An event is
+taken away once it has been printed: one that could not be written stays for the next listener.
+
+With `--once`, `listen` exits with `0` after the first event. Otherwise it runs until it is ended; when
+the service goes away (an update), it connects again for a minute and then exits with `1`. It exits
+with `1` too when the service cannot be reached at all, and with `2` for a command line it does not
+take.
+
+`animelogon.exe` is a Windows program, not a console program. PowerShell waits for it, and sets
+`$LASTEXITCODE`, when its output is piped:
+
+```powershell
+$animelogon = "$env:ProgramFiles\AnimeLogon\animelogon.exe"
+& $animelogon push todo tasks.json | Out-Host
+& $animelogon listen todo.done | ForEach-Object { $_ | ConvertFrom-Json }
+```
+
+In a batch file `cmd` waits for it; at a `cmd` prompt, use `start /wait`. Programs that start it with
+their own pipes, such as Node.js `child_process` or Python `subprocess`, need nothing more.
+[`examples/format2-pushed-todo`](../examples/format2-pushed-todo) has a PowerShell script that pushes
+the tasks of a Markdown file and ticks those pressed on the lock screen.
+
+### In the backend
+
+| Name | What it is |
+|---|---|
+| `on_push("name", fn)` | `fn(value, name)` for each value pushed on a channel the component listens on, while the backend runs. A push that goes `into` the store reaches `on_change(keys, "push")` first. |
+| `channels` | The last value pushed on each channel the component listens on, by name (`channels.todo`, `channels["todo.done"]`): on a lock screen, what that person pushed since the computer started; on the start-up screen, the last anybody pushed. |
+| `emit("name", value)` | Sends an event on a channel the component emits on; `value` is data, or nothing. Events go out after what the same function wrote to the store, at most 16 from one run. |
+
+### What any program can do
+
+Any program running in a signed-in person's session can push on any channel and listen to any
+channel; a component shows on the lock screen whatever is pushed to it. AnimeLogon checks every value
+against the component's rules and limits, and a push reaches only the store key the component names,
+never its backend's private block. A program cannot use a push to take keys or passwords: the lock
+screen gives components at most one key press each time it comes up ([Keys](#keys)).
 ## The frontend script
 
 A component may also have a frontend script: Lua 5.4 in `<script lang="lua">`, without `context`. It
@@ -853,6 +951,9 @@ evaluation may do.
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store` | the component's own data: what the person fills in on the Feed page, by module id ([The Feed and the store](#the-feed-and-the-store)); one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 | `service` | `ready`, `true` while the component's backend is up to take calls ([The backend](#the-backend)) |
+| `notifications` | `count`, the notifications in the notification center of the person who locked the computer; `latest`, a list of the newest five, each `{app, title, text, minutes_ago}` (`title` is a notification's first line, `text` the rest); while locked |
+| `calendar` | the next event in that person's calendars that has not ended, within a week: `title`, `location`, `all_day`, `minutes` (until it starts, rounded up; 0 once it has), `ongoing`, `time` (when it starts, in the clock's style; not for an all-day event), `dayname`, `today`; while locked |
+| `focus` | `active`, while a focus session runs; `do_not_disturb`, while Do not disturb holds notifications back; while locked |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music
@@ -862,7 +963,48 @@ machine is) when the reading moves, at most each second. `system.uptime` is as o
 it moves each minute, or each second for a component that reads `time.second` too. The machine,
 network and keyboard are read only while a component on the screen reads them. The cover and the
 account picture change the component when they change; the person's session prepares them only while
-a component of a theme in use reads them.
+a component of a theme in use reads them. The same goes for notifications (looked at every few
+seconds), the calendar (every minute) and focus (every two seconds). Windows gives notifications and
+calendars only where Settings > Privacy & security > Notifications and > Calendar let apps read them;
+otherwise they have no value.
+
+## In the component library
+
+The AnimeLogon app lists every installed component on its Components page, by kind, with a picture
+of each. `<meta>` says which kind and which picture:
+
+```svelte
+<meta format="2" name="Today" author="you" category="tasks" preview="assets/preview.png"/>
+```
+
+`category` is one of these words: `time` (time and date), `weather`, `media` (media and music),
+`tasks` (schedule and tasks), `system` (system status), `text` (text and greetings), `picture`
+(pictures and decoration), `control` (controls). A component that says none, or a word this version
+does not know, is listed under Other. Where it came from -- built in, installed on its own, with a
+theme -- and what it can do are worked out by AnimeLogon, not said.
+
+`preview` names an image among the component's assets, shown in place of the component: a
+screenshot of it on a lock screen, at 16:10 or wider. Without one, AnimeLogon draws the component
+itself, on its own over the wallpaper in use, with made-up battery and music, and with its Feed
+modules' **samples** in place of its store -- the page does not start its backend. A module gives its
+sample as `sample`, and a list as `<item>`s whose attributes are its fields' samples:
+
+```svelte
+<feed>
+  <text id="city" label="City" sample="Shanghai"/>
+  <list id="tasks" label="Tasks">
+    <text id="title" label="Task" required="true"/>
+    <toggle id="done" label="Done"/>
+    <item title="Hand in the report" done="true"/>
+    <item title="Call home"/>
+  </list>
+</feed>
+```
+
+A sample is written as the value it stands for: a toggle's `true` or `false`, a number, a place's
+`"lat,lon"` or `"lat,lon,name"`, any other module's text as it is. It must be a value the module takes,
+and a list gives at most 20 items. Samples are never written to the store and never shown on the lock
+screen.
 
 ## Before it is installed
 
@@ -875,12 +1017,17 @@ nothing is installed unless the person goes on. A component that does none of th
 | What's playing | reads `media` |
 | Album cover | reads `media.cover` |
 | Account picture | reads `user.picture` |
+| Notifications | reads `notifications` |
+| Calendar | reads `calendar` |
+| Focus and Do not disturb | reads `focus` |
 | Media control | has a media action or a slider on `media.progress` |
 | System volume | has a `system.volume` or `system.mute` action (a frontend script's `act` too), or a slider on `system.volume` |
 | Screen brightness | has a `system.brightness` action, or a slider on `system.brightness` |
 | Keys | takes keys with `<keys>` or a frontend script's `on_key`, each named |
 | Sounds | has a `<sound>` or a button's `sound` |
 | Background script | has a backend script ([The backend](#the-backend)) |
+| Pushed data | listens on push channels, each named ([Push channels](#push-channels)) |
+| Events | emits on push channels, each named |
 | Interface script | has a frontend script ([The frontend script](#the-frontend-script)) |
 
 `component_check` prints the same list.
@@ -899,3 +1046,5 @@ nothing is installed unless the person goes on. A component that does none of th
 - `feed_cli read|write|remove <id> ...` reads and writes an installed component's store as the Feed
   page does, through the AnimeLogon service and its checks (`feed_cli --sandbox <folder>` on a
   sandbox's copy).
+- `animelogon.exe --sandbox <folder> push <channel> <file.json | ->` pushes to a sandbox's components
+  as the service would to installed ones ([Push channels](#push-channels)).

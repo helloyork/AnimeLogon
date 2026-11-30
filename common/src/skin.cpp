@@ -2031,7 +2031,10 @@ Resolved Resolve(const Skin &skin, const Values &values) {
         const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
         const alc::Instance instance(skin.format2, values, images);
         // The component's own data, as the service keeps it, where the settings app gives it.
-        const std::shared_ptr<const expr::Value> store = instance.reads().store ? PreviewStore(skin.folder) : nullptr;
+        const std::shared_ptr<const expr::Value> store =
+            !instance.reads().store ? nullptr
+            : skin.sampled          ? std::make_shared<const expr::Value>(alc::SampleStore(skin.format2->feed))
+                                    : PreviewStore(skin.folder);
         now.moment.store = store.get();
         Resolved out = instance.Render(now.moment);
         out.images = images;

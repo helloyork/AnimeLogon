@@ -1,4 +1,4 @@
-<meta format="2" name="Corner clock" author="AnimeLogon"/>
+<meta format="2" name="Corner clock" author="AnimeLogon" category="time"/>
 
 <!-- The time with optional seconds, the AM/PM marker beside it, and the date. -->
 <settings>

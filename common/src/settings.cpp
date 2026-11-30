@@ -593,6 +593,10 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseThemeList(value, kFavoritesMax, &s.favorites);
         } else if (key == L"disabled_plugins") {
             ok = ParsePluginList(value, kDisabledPluginsMax, &s.disabledPlugins);
+        } else if (key == L"standalone_components") {
+            // An imported component's id has the shape of a theme's: 16 lowercase hex digits.
+            ok = ParseThemeList(value, kStandaloneComponentsMax, &s.standaloneComponents);
+            s.standaloneComponents.erase(std::remove(s.standaloneComponents.begin(), s.standaloneComponents.end(), std::wstring(kDefaultTheme)), s.standaloneComponents.end());
         } else if (key == L"rotation") {
             ok = ParseBool(value, &s.rotation);
         } else if (key == L"rotation_themes") {
@@ -732,6 +736,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"recent = " + JoinThemeList(s.recent, kRecentMax) + L"\r\n";
     out += L"favorites = " + JoinThemeList(s.favorites, kFavoritesMax) + L"\r\n";
     out += L"disabled_plugins = " + JoinThemeList(s.disabledPlugins, kDisabledPluginsMax) + L"\r\n";
+    out += L"standalone_components = " + JoinThemeList(s.standaloneComponents, kStandaloneComponentsMax) + L"\r\n";
     out += L"rotation = " + std::wstring(s.rotation ? L"true" : L"false") + L"\r\n";
     out += L"rotation_themes = " + JoinThemeList(s.rotationThemes, kRotationMax) + L"\r\n";
     out += L"rotation_trigger = " + std::wstring(ToString(s.rotationTrigger)) + L"\r\n";

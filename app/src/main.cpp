@@ -1,7 +1,8 @@
 // animelogon.exe: the settings app. Runs as the user; whatever needs administrator rights runs in
 // a short elevated child of itself, with the command line commit.h describes. With --agent it is
 // instead the service's agent in the signed-in person's session (agent.h); with --tray, the icon
-// in the notification area (tray.h). The settings app's own arguments are in arguments.h.
+// in the notification area (tray.h); with push or listen, a push channel's command line
+// (pushcli.h). The settings app's own arguments are in arguments.h.
 
 #include <windows.h>
 #include <shellapi.h>
@@ -21,6 +22,7 @@
 #include "commit.h"
 #include "host.h"
 #include "lockscreen.h"
+#include "pushcli.h"
 #include "staging.h"
 #include "themepreview.h"
 #include "tray.h"
@@ -88,6 +90,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, wchar_t *, int show) {
         return app::lockscreen::Restore() ? 0 : 1;
     case app::Role::Helper:
         return commit::Run(args);
+    case app::Role::Command:
+        // A push channel's command line, from any program in the person's session (pushcli.h).
+        return app::pushcli::Run(a.command, a.sandbox ? a.dir : std::wstring());
     case app::Role::Unrecognized:
         i18n::Use(i18n::Preferred());
         MessageBoxW(nullptr, i18n::Tr("app.error.args").c_str(), L"AnimeLogon", MB_OK | MB_ICONWARNING);

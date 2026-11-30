@@ -75,6 +75,9 @@ struct Skin {
     // is called, for previews. `folder` is where it is installed, for its images.
     std::shared_ptr<const alc::Component> format2;
     std::wstring folder;
+    // Resolve draws a format 2 component with its Feed modules' samples (alc::SampleStore) in place
+    // of its store: the component library's pictures, which show it as if it were filled in.
+    bool sampled = false;
 
     const Setting *Find(const std::wstring &id) const;
 };

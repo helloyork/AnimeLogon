@@ -22,7 +22,8 @@ of those; examples are the `examples/format2-*` folders (`format2-dial` places a
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
 `format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer,
 `format2-todo` shows tasks the person writes on the Feed page: data the person keeps belongs in `<feed>`, not in settings,
-`format2-todo-backend` lets the lock screen tick those tasks through a backend script; write a backend only when the lock screen must change data, see The backend in the reference;
+`format2-todo-backend` lets the lock screen tick those tasks through a backend script; write a backend only when the lock screen must change data, see The backend in the reference,
+`format2-pushed-todo` shows tasks a program on the computer pushes on a push channel and emits those pressed on the lock screen for it, with the PowerShell script that does both; data that lives in a file or another app comes in this way, see Push channels in the reference;
 `format2-flip` flips through cards and opens one with a frontend script, keeping the card it was on and taking one key; write a frontend script only when a button's action cannot say what happens next, see The frontend script in the reference).
 
 Read these as you need them:

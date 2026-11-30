@@ -1,0 +1,171 @@
+/* The component library (src/components/ComponentsPage.tsx): kinds and sources down the left, the
+   components as pictures in a grid, and one component's details in a panel laid over the right of
+   the page, so the grid under it never moves. */
+.complib { position: relative; flex: 1; min-height: 0; display: flex; }
+.complib > .scroll { min-width: 0; }
+.crail {
+  flex: none;
+  width: 232px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s6) var(--s3);
+  border-right: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.crail [role=tablist] { display: flex; flex-direction: column; gap: 2px; }
+.crail-head { margin: var(--s5) var(--s3) var(--s1); color: var(--text-3); font: 600 12px/18px var(--font); }
+/* The one chosen is shaded, with the accent's mark at its start, as on the Data page. */
+.crail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--s3);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: 400 13px/20px var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+.crail-item:hover { background: var(--surface-2); color: var(--text-1); }
+.crail-item[aria-selected=true] { background: var(--surface-3); color: var(--text-1); }
+.crail-item[aria-selected=true]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.crail-item .n { margin-left: auto; color: var(--text-3); font-size: 12px; }
+
+.complib-page .pagehead .t-cap { margin: 0; align-self: center; }
+.complib-page .pagehead .actions { margin-left: auto; display: flex; align-items: center; gap: var(--s2); }
+.complib-search { width: 220px; gap: 6px; }
+.complib-search svg { flex: none; color: var(--text-3); }
+.complib-search input::-webkit-search-cancel-button { cursor: pointer; }
+.complib-sort { width: 136px; }
+.complib-empty { margin: var(--s12) 0; color: var(--text-2); text-align: center; }
+
+.cgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: var(--s6) var(--s4); }
+.ctile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ctile .cpic { outline: 2px solid transparent; outline-offset: 2px; }
+.ctile:hover .cpic { outline-color: var(--border-strong); }
+.ctile.on .cpic,
+.ctile:focus-visible .cpic { outline-color: var(--accent); }
+.ctile:focus-visible { outline: none; }
+.ctile .nm { margin-top: var(--s2); font-size: 14px; line-height: 20px; }
+.ctile .by { color: var(--text-3); font-size: 12px; line-height: 18px; }
+
+/* A component's picture: drawn over the wallpaper in use, darkened and blurred, or its author's. */
+.cpic { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-md); background: #1b1c1f; }
+.cpic > img { position: absolute; pointer-events: none; }
+.cpic > .back { inset: -8%; width: 116%; height: 116%; object-fit: cover; filter: blur(8px) brightness(.5); }
+.cpic > .drawn { inset: 10%; width: 80%; height: 80%; object-fit: contain; }
+.cpic > .cover { inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cpic > .cap { position: absolute; left: var(--s3); bottom: var(--s2); color: rgba(255, 255, 255, .8); font-size: 11px; line-height: 16px; text-shadow: 0 1px 2px rgba(0, 0, 0, .5); }
+
+.cdetails {
+  position: absolute;
+  top: var(--s3);
+  right: var(--s3);
+  bottom: var(--s3);
+  z-index: 5;
+  width: 380px;
+  max-width: calc(100% - var(--s6));
+  overflow-y: auto;
+  padding: var(--s4) var(--s5) var(--s8);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-pop);
+  animation: cdetails-in .16s cubic-bezier(.2, 0, 0, 1);
+}
+@keyframes cdetails-in { from { opacity: 0; transform: translateX(12px); } }
+@media (prefers-reduced-motion: reduce) { .cdetails { animation: none; } }
+/* Over the picture's corner, readable on any picture. */
+.cdetails-close.btn,
+.cdetails-close { position: absolute; top: calc(var(--s4) + 6px); right: calc(var(--s5) + 6px); z-index: 1; background: rgba(0, 0, 0, .45); color: #fff; }
+.cdetails-close:hover { background: rgba(0, 0, 0, .6); }
+.cdetails .cpic.big { width: 100%; }
+.cdetails h2 { margin: var(--s4) 0 0; }
+.cdetails .by { margin: 2px 0 0; }
+.cdetails-acts { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
+.cdetails-sec { margin-top: var(--s6); }
+.cdetails-sec h3 { margin: 0 0 var(--s2); color: var(--text-2); font: 600 13px/20px var(--font); }
+.cdetails-sec > .t-cap { margin: 0; }
+.cusers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3) var(--s2); }
+.cuser { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text-2); font: 400 12px/18px var(--font); text-align: left; cursor: pointer; }
+.cuser img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--border); }
+.cuser:hover { color: var(--text-1); }
+.cdata { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.ccan { margin: 0; padding: 0; list-style: none; }
+.ccan li { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) 0; font-size: 13px; line-height: 20px; }
+.ccan li + li { border-top: 1px solid var(--border); }
+.ccan li > .t-cap { margin: 0; }
+.cdetails-themes { max-height: 360px; overflow-y: auto; }
+.mthumb { width: 32px; height: 18px; object-fit: cover; border-radius: 2px; }
+
+/* On a theme's page: the components to add, in place of the adjustments (src/editor/AddPanel.tsx). */
+.inspector.addpanel { display: flex; flex-direction: column; overflow: hidden; }
+.addpanel-head { flex: none; display: flex; align-items: center; gap: var(--s2); min-height: 52px; padding: 0 var(--s4) 0 var(--s2); border-bottom: 1px solid var(--border); }
+.addpanel-head .ttl { flex: 1; margin: 0; font: 600 14px/20px var(--font); }
+.addpanel-head .t-cap { margin: 0; }
+.addpanel-find { flex: none; display: flex; flex-direction: column; gap: var(--s2); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--border); }
+.addpanel-find .field { gap: 6px; }
+.addpanel-find .field svg { flex: none; color: var(--text-3); }
+.addpanel-list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--s2) var(--s4); }
+.addpanel-kind { position: sticky; top: 0; z-index: 1; margin: 0; padding: var(--s3) var(--s2) var(--s1); background: var(--surface-1); color: var(--text-3); font: 600 12px/20px var(--font); }
+.arow {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  padding: 6px var(--s2);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+}
+.arow:hover,
+.arow:focus-visible { background: var(--surface-3); outline: none; }
+.arow:disabled { opacity: .5; cursor: default; }
+.arow .cpic { flex: none; width: 88px; border-radius: var(--r-sm); }
+.arow .words { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; line-height: 20px; }
+.arow .words small { color: var(--text-3); font-size: 12px; line-height: 18px; }
+.addpanel-empty { margin: var(--s8) var(--s4); color: var(--text-2); text-align: center; }
+.addpanel-foot { flex: none; display: flex; justify-content: space-between; gap: var(--s1); padding: var(--s2) var(--s3); border-top: 1px solid var(--border); }
+/* The component pointed at, faded where it would go; the stage while one is dragged over it. */
+.stage .layer.ghost { opacity: .6; }
+.stage.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; }
+
+/* The settings, as the gear at the app bar's end. */
+.topbar .gear { margin-left: auto; margin-right: calc(var(--s3) * -1); }
+.topbar .busy + .gear { margin-left: 0; }
+.topbar .gear + .winctl { margin-left: 0; }
+.topbar .gear.on { background: var(--surface-3); color: var(--text-1); }
+
+@media (max-width: 900px) {
+  .crail { width: 196px; }
+  .complib-search { width: 160px; }
+}

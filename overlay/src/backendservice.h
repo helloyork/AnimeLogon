@@ -13,13 +13,16 @@
 // What backends write to their component's data goes through ComponentData, the one writer, checked
 // against the component's Feed modules. A change to the store reaches the lock screen on its own
 // pipe before the answer to the call that made it. Writes from the Feed page or a push channel go to
-// the running backends (on_change). A backend that crashes or runs too long three times in a row is
+// the running backends (on_change). Values pushed on a channel a component listens on go to its
+// running backend too (on_push), and the events backends emit go to the push channels' queue
+// (pushchannels.h), as the start-up screen's or the locked person's. A backend that crashes or runs too long three times in a row is
 // not started again until its component.alc changes (backend-health.ini).
 #pragma once
 
 #include <windows.h>
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -45,6 +48,20 @@ public:
 
     // A write the Feed page or a push channel made (ComponentData::Observe). Any thread.
     void Changed(const std::wstring &component, const animelogon::componentdata::Write &write, const animelogon::expr::Value &after);
+
+    // Push channels: where an event a backend emits goes, from the lock screen of `user` (a SID) or
+    // the start-up screen (empty), false with why when it is refused; and the last values pushed on
+    // the channels `component` listens on, for its backend starting for `user`. Set before Start.
+    using EmitFn = std::function<bool(const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value,
+                                      const std::wstring &user, std::wstring *why)>;
+    using LastFn = std::function<animelogon::expr::Value(const std::wstring &component, const std::wstring &user)>;
+    void UseChannels(EmitFn emit, LastFn last) {
+        emit_ = std::move(emit);
+        last_ = std::move(last);
+    }
+    // A value pushed on `channel`, which `component` listens on, after its store took it: the
+    // backend running for it gets on_push. Any thread.
+    void Pushed(const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value);
 
 private:
     enum class Identity { None, Startup, Locked };
@@ -77,6 +94,8 @@ private:
     void Strike(const std::wstring &component, const std::wstring &why);
     void Clean(const std::wstring &component);
     void Log(const std::wstring &component, const std::wstring &line, bool startup);
+    // An event a backend emitted (Kind::Emit), to the push channels' queue.
+    void Emitted(const animelogon::backend::Message &m, bool fromAgent);
     std::wstring HashOf(const std::wstring &component) const;
     bool Disabled(const std::wstring &component);
 
@@ -88,6 +107,9 @@ private:
     unsigned screenConnection_ = 0, agentConnection_ = 0;  // counted up as each connects
     std::vector<unsigned char> agentSid_;                  // the person the connected agent runs as
     std::deque<std::tuple<std::wstring, animelogon::componentdata::Write, animelogon::expr::Value>> changes_;
+    std::deque<std::tuple<std::wstring, std::wstring, animelogon::expr::Value>> pushes_;  // component, channel, value
+    EmitFn emit_;
+    LastFn last_;
 
     // The worker's own.
     bool covered_ = false;                 // the overlay has said what is on the screen

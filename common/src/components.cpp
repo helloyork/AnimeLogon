@@ -296,11 +296,24 @@ bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *
     return false;
 }
 
+bool IsComponentCategory(const std::wstring &word) {
+    for (const wchar_t *c : kComponentCategories)
+        if (word == c) return true;
+    return false;
+}
+
 std::vector<ComponentEntry> ListComponents() {
     std::vector<ComponentEntry> out;
+    // The built-in ones' kinds, which their format 1 files cannot say.
+    auto kindOf = [](const std::wstring &id) -> std::wstring {
+        if (id == kClockComponent || id == L"countdown") return L"time";
+        if (id == L"media" || id == L"spectrum") return L"media";
+        if (id == L"battery") return L"system";
+        return L"";
+    };
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
-        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true});
+        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, kindOf(id)});
     }
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);
@@ -312,7 +325,14 @@ std::vector<ComponentEntry> ListComponents() {
             continue;
         skin::Skin s;
         std::wstring why;
-        if (LoadStored(id, &s, &why)) out.push_back({id, s.name, s.author, false});
+        if (!LoadStored(id, &s, &why)) continue;
+        ComponentEntry e{id, s.name, s.author, false};
+        if (s.format2) {
+            if (IsComponentCategory(s.format2->category)) e.category = s.format2->category;
+            e.preview = s.format2->preview;
+        }
+        e.installed = (uint64_t)fd.ftCreationTime.dwHighDateTime << 32 | fd.ftCreationTime.dwLowDateTime;
+        out.push_back(std::move(e));
     } while (FindNextFileW(find, &fd));
     FindClose(find);
     return out;

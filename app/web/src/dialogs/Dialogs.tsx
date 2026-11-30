@@ -66,8 +66,6 @@ function One({ d }: { d: DialogState }) {
       return <NewThemeDialog d={d} />;
     case 'wallpaper':
       return <WallpaperDialog d={d} />;
-    case 'addComponent':
-      return <AddComponentDialog d={d} />;
     case 'rotation':
       return <RotationDialog d={d} />;
     case 'copyComponents':
@@ -230,34 +228,6 @@ function WallpaperDialog({ d }: { d: Extract<DialogState, { kind: 'wallpaper' }>
       <WallpaperGrid current={s.open?.wallpaper.ref ?? ''} focusCurrent onPick={ref => { closeDialog(d.id); edit('wallpaper', { ref }); }} importLabel={tr('dialog.import_file')}
         importDetail={tr('dialog.wallpaper.file.detail')} shield onImport={() => { closeDialog(d.id); send('importWallpaper'); }}
         onWorkshop={() => { closeDialog(d.id); workshopFlow(true); }} />
-    </Frame>
-  );
-}
-
-function AddComponentDialog({ d }: { d: Extract<DialogState, { kind: 'addComponent' }> }) {
-  const s = useStore();
-  const add = (component: string) => {
-    closeDialog(d.id);
-    edit('add', { component });
-  };
-  return (
-    <Frame d={d} title={tr('inspector.add')} wide actions={<Button onClick={() => closeDialog(d.id)}>{tr('button.cancel')}</Button>}>
-      <div className="dlg-stack">
-        <div className="choices">
-          {s.lib!.components.map(c => (
-            <button key={c.id} type="button" className="choice" onClick={() => add(c.id)}>
-              <span className="ellipsis">{c.name}</span>
-              <span className="t-cap3 ellipsis">{c.builtIn ? tr('dialog.add.builtin') : c.author ? tr('inspector.by', { author: c.author }) : tr('dialog.add.imported')}</span>
-            </button>
-          ))}
-          {/* A file dialog, then the administrator's approval to install the component. */}
-          <button type="button" className="choice" disabled={!!s.busy} onClick={() => { closeDialog(d.id); send('importComponent', { add: true }); }}>
-            <span className="shielded"><UacShield />{tr('dialog.import_file')}</span>
-            <span className="t-cap3">{tr('dialog.add.xml')}</span>
-          </button>
-        </div>
-        <p className="t-cap3">{tn('dialog.add.room', s.open?.room ?? 0)}</p>
-      </div>
     </Frame>
   );
 }

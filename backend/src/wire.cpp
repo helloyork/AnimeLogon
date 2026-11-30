@@ -14,7 +14,7 @@ bool KnownKind(uint8_t k) {
         case Kind::Start: case Kind::Instances: case Kind::Call: case Kind::Changed: case Kind::Refused: case Kind::Stop:
         case Kind::Ready: case Kind::Failed: case Kind::Write: case Kind::Reply: case Kind::Log: case Kind::Timeout:
         case Kind::Stopped: case Kind::Run: case Kind::Uncover: case Kind::StopAll: case Kind::Strike: case Kind::Clean:
-        case Kind::Cover: case Kind::Store: case Kind::Signal:
+        case Kind::Cover: case Kind::Store: case Kind::Push: case Kind::Emit: case Kind::Signal:
             return true;
     }
     return false;
@@ -234,6 +234,7 @@ std::string Encode(const Message &m) {
         w.Value(c.value);
     }
     w.Value(m.whole);
+    w.Value(m.channels);
     return w.take();
 }
 
@@ -291,7 +292,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Text(&c.key) || !r.Flag(&c.remove) || !r.Value(&c.value)) return done(false);
         m.changes.push_back(std::move(c));
     }
-    if (!r.Value(&m.whole) || !r.End()) return done(false);
+    if (!r.Value(&m.whole) || !r.Value(&m.channels) || !r.End()) return done(false);
     *out = std::move(m);
     return true;
 }

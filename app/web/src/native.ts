@@ -24,6 +24,14 @@ export const thumbUrl = (id: string, revision: number, width: number, tick: numb
 export const layerUrl = (id: string, revision: number, width: number, tick: number, height = 0) =>
   `${ORIGIN}layer/${id}.png?w=${width}${height ? '&h=' + height : ''}&r=${revision}.${tick}`;
 export const wallpaperUrl = (ref: string) => `${ORIGIN}wallpaper/${ref}.bmp`;
+// The component library's pictures of a component (host.cpp OnResource component/): it alone with
+// its samples, cut to what it draws; the picture its author gave; and it alone where it places itself
+// on a display of the stage's size, to lay over the stage before it is added. `rev` changes when it
+// is installed again.
+export const componentUrl = (id: string, rev: number) => `${ORIGIN}component/${id}.bmp?w=1280&r=${rev}`;
+export const componentPreviewUrl = (id: string, rev: number) => `${ORIGIN}component/${id}/preview.bmp?r=${rev}`;
+export const componentLayerUrl = (id: string, width: number, height: number, tick: number) =>
+  `${ORIGIN}component/${id}/layer.png?w=${width}&h=${height}&r=${tick}`;
 // A font file the library keeps, by its id.
 export const fontUrl = (id: string) => `${ORIGIN}font/${id}`;
 // One of a theme's greeting sounds, to listen to on its page.

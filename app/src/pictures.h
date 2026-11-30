@@ -61,6 +61,11 @@ public:
                const std::wstring &only = L"", const animelogon::data::Snapshot *data = nullptr,
                const std::wstring &themeId = L"");
 
+    // One component alone over nothing, premultiplied, placed as it places itself on a display of
+    // `width` x `height` with its default values: the component library's picture of it. The battery
+    // and what is playing are made up, and a format 2 component shows its Feed samples.
+    bool Component(const std::wstring &ref, UINT width, UINT height, animelogon::Picture *out);
+
     // The themes whose still with their values the lock screen has drawn since a picture of them
     // was drawn from still.bmp in its place: their pictures are worth fetching again. One that does
     // not come within two minutes is no longer looked for.

@@ -30,7 +30,7 @@ Windows N and KN editions are not supported.
 
 ## Installation
 
-> 1.0.0 and earlier releases are not code-signed. See [Code signing policy](#code-signing-policy).
+> The programs are not code-signed.
 
 1. Download the setup program, `AnimeLogon-<version>-setup.exe`, from [Releases](https://github.com/helloyork/AnimeLogon/releases). The same setup program is used on x64 and ARM64 PCs; it installs the version for your PC's processor. If GitHub is slow to reach, the same file is on the [GitCode mirror](https://gitcode.com/nominaawa/AnimeLogon/releases).
 2. Run it and follow the wizard. Its first page lets you choose the language. If Windows says "Windows protected your PC", select **More info > Run anyway**.
@@ -162,8 +162,12 @@ Exit codes: `0` removed, `1` a change could not be undone, `1223` cancelled.
 | `<file>.alplugin` | Installs the plug-in, after its warning, as **Settings › Plug-ins › Install a plug-in** does. Double-clicking a .alplugin file runs AnimeLogon this way. Can be combined with `--sandbox`. |
 | `--switch-on`, `--switch-off` | Turns AnimeLogon on or off, as the switch in the settings does. Requires administrator rights. Exit codes: `0` done, `1` failed, `4` not run as administrator. |
 | `--lock-feed`, `--unlock-feed` | Locks the **Component data** page, so that the window opens it only with administrator rights, or unlocks it. Requires administrator rights; exit codes as above. |
+| `push <channel> <file.json>`, `push <channel> -` | Sends JSON (from standard input for `-`) to the components that listen on a push channel. Any program in a signed-in user's session can run it. Exit codes: `0` taken, `1` AnimeLogon's service could not be reached, `2` arguments not recognized, `3` not JSON that can be pushed, `4` no component listens on the channel, `5` refused, `6` refused by some components, `7` too many pushes, try again shortly. See [Push channels](skills/animelogon-components/reference/format-2.md#push-channels). |
+| `listen <channel> [--once]` | Prints the events components send on a push channel, one line of JSON each, including those sent while nothing was listening. With `--once`, exits after the first. Exit codes: `0` an event printed (`--once`), `1` the service could not be reached, `2` arguments not recognized. |
 
-With arguments it does not recognize, `animelogon.exe` says so and exits with code `2`. The
+With arguments it does not recognize, `animelogon.exe` says so and exits with code `2`. It is a
+Windows program: in PowerShell, pipe its output (`& animelogon.exe push todo tasks.json | Out-Host`)
+for PowerShell to wait for it and set `$LASTEXITCODE`. The
 `--commit-*` and `--remove-*` arguments, run with administrator rights, install or remove what
 the window has prepared for import; see [config/src/commit.h](config/src/commit.h). The helper of
 the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
@@ -247,21 +251,6 @@ Planned:
 - CI builds x64 and ARM64 for every pull request.
 - Do not commit video or image files, or code under a licence incompatible with the MPL 2.0.
 - Contributions are licensed under the MPL 2.0, as the rest of the code is.
-
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org). Releases after 1.0.0 are to be signed this way; 1.0.0
-and earlier are not signed.
-
-Signed programs are built by GitHub Actions from this repository, and each release is approved by
-hand before it is signed.
-
-- Committers and reviewers: [Nomen (helloyork)](https://github.com/helloyork)
-- Approvers: [Nomen (helloyork)](https://github.com/helloyork)
-
-Privacy: this program will not transfer any information to other networked systems unless
-specifically requested by the user or the person installing or operating it.
 
 ## License
 

@@ -1,0 +1,203 @@
+// The component library: every installed component, by kind and by where it came from down the
+// left, as pictures in a grid. A click opens its details in a panel laid over the right of the page,
+// so the grid under it never moves; another click shows another component there, and Esc or the
+// close button puts it away. From the details a component is added to any theme, or deleted.
+import { useEffect, useMemo, useState } from 'react';
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
+import { Add16Regular, Delete16Regular, Dismiss16Regular, Search16Regular } from '@fluentui/react-icons';
+import { t as tr, tn, list as joined, type Key } from '../i18n';
+import { send, thumbUrl } from '../native';
+import { favoritesFirst, getState, openDialog, openFeed, openTheme, themeOf, useStore } from '../store';
+import type { ComponentEntry } from '../types';
+import { Button, cx, IconButton, Select } from '../ui/controls';
+import { byline, ComponentPicture, countLabel, type Filter, isRecent, KINDS, kindName, kindOf, matches, passes, type Sort, sorted, SOURCES, sourceName } from './shared';
+
+export function ComponentsPage() {
+  const s = useStore();
+  const all = s.lib!.components;
+  const [filter, setFilter] = useState<Filter>('all');
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState<Sort>('name');
+  const [open, setOpen] = useState<string | null>(null);
+  const shown = useMemo(() => sorted(all.filter(c => passes(c, filter) && matches(c, query)), sort), [all, filter, query, sort]);
+  const chosen = open ? all.find(c => c.id === open) ?? null : null;
+
+  // Esc puts the details away, unless a menu or a dialog is open over them.
+  useEffect(() => {
+    if (!chosen) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || getState().dialogs.length || document.querySelector('[role="menu"], [role="listbox"]')) return;
+      setOpen(null);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [chosen]);
+
+  return (
+    <main className="complib">
+      <Rail all={all} filter={filter} pick={setFilter} />
+      <div className="scroll">
+        <div className="page complib-page">
+          <div className="pagehead">
+            <h1 className="t-title">{tr('complib.title')}</h1>
+            <span className="t-cap">{countLabel(all.length)}</span>
+            <div className="actions">
+              <label className="field sm complib-search">
+                <Search16Regular />
+                <input type="search" aria-label={tr('complib.search')} placeholder={tr('complib.search')} value={query} spellCheck={false}
+                  onChange={e => setQuery(e.currentTarget.value)} />
+              </label>
+              <Select size="sm" label={tr('complib.sort')} className="complib-sort" value={sort} onChange={v => setSort(v as Sort)}
+                options={(['name', 'recent', 'used'] as Sort[]).map(v => ({ value: v, label: tr(`complib.sort.${v}` as Key) }))} />
+              {/* A file dialog, then the administrator's approval to install the component. */}
+              <Button size="sm" shield disabled={!!s.busy} onClick={() => send('importComponent', { add: false })}>{tr('complib.import')}</Button>
+            </div>
+          </div>
+          {shown.length ? (
+            <div className="cgrid">
+              {shown.map(c => (
+                <button key={c.id} type="button" className={cx('ctile', open === c.id && 'on')} aria-pressed={open === c.id}
+                  onClick={() => setOpen(open === c.id ? null : c.id)}>
+                  <ComponentPicture c={c} />
+                  <span className="nm ellipsis">{c.name}</span>
+                  <span className="by ellipsis">{byline(c)}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="complib-empty">{query.trim() ? tr('complib.none_found', { q: query.trim() }) : tr('complib.none_here')}</p>
+          )}
+        </div>
+      </div>
+      {chosen && <Details key={chosen.id} c={chosen} close={() => setOpen(null)} />}
+    </main>
+  );
+}
+
+// Down the left: everything, what is in use, what came lately, then each kind and each source that
+// has components, with how many.
+function Rail({ all, filter, pick }: { all: ComponentEntry[]; filter: Filter; pick: (f: Filter) => void }) {
+  const item = (f: Filter, label: string) => {
+    const n = all.filter(c => passes(c, f)).length;
+    return (
+      <button key={f} type="button" role="tab" aria-selected={filter === f} className="crail-item" onClick={() => pick(f)}>
+        <span className="ellipsis">{label}</span>
+        <span className="n num">{n}</span>
+      </button>
+    );
+  };
+  const kinds = [...KINDS, 'other'].filter(k => all.some(c => kindOf(c) === k));
+  const sources = SOURCES.filter(src => all.some(c => c.source === src));
+  return (
+    <nav className="crail" aria-label={tr('complib.nav')}>
+      <div role="tablist" aria-orientation="vertical">
+        {item('all', tr('complib.all'))}
+        {all.some(c => c.users.length) && item('used', tr('complib.used'))}
+        {all.some(isRecent) && item('recent', tr('complib.recent'))}
+        <div className="crail-head">{tr('complib.kinds')}</div>
+        {kinds.map(k => item('kind:' + k, kindName(k)))}
+        <div className="crail-head">{tr('complib.sources')}</div>
+        {sources.map(src => item('source:' + src, sourceName(src)))}
+      </div>
+    </nav>
+  );
+}
+
+// One component's details, over the right of the page.
+function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
+  const s = useStore();
+  const users = c.users.map(themeOf).filter((x): x is NonNullable<typeof x> => !!x);
+  const feed = c.capabilities.some(x => x.id === 'feed');
+  const lines = c.capabilities.filter(x => x.id !== 'feed');
+  const date = c.installed ? new Date(c.installed).toLocaleDateString(s.env.lang || undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+  // The theme in use first, then the favourites, then the rest.
+  const current = s.lib!.current;
+  const themes = favoritesFirst(s.lib!.themes);
+  const targets = [...themes.filter(x => x.id === current), ...themes.filter(x => x.id !== current)];
+  const remove = () => {
+    const names = users.map(x => x.name);
+    openDialog({
+      kind: 'confirm', title: tr('complib.delete.title', { name: c.name }), action: tr('complib.delete'), elevated: true,
+      body: [names.length ? tn('complib.delete.used', names.length, { names: joined(names) }) : tr('complib.delete.body')],
+      run: () => { close(); send('removeComponent', { component: c.id }); },
+    });
+  };
+  return (
+    <aside className="cdetails" aria-label={c.name}>
+      <IconButton size="sm" className="cdetails-close" label={tr('complib.close')} icon={<Dismiss16Regular />} onClick={close} />
+      <ComponentPicture c={c} caption className="big" />
+      <h2 className="t-h">{c.name}</h2>
+      <p className="t-cap by">{byline(c)}</p>
+      <div className="cdetails-acts">
+        <Menu positioning={{ position: 'below', align: 'start', offset: 4 }}>
+          <MenuTrigger disableButtonEnhancement>
+            <Button size="sm" variant="primary" icon={<Add16Regular />}>{tr('complib.add_to')}</Button>
+          </MenuTrigger>
+          <MenuPopover className="menu">
+            <MenuList className="cdetails-themes">
+              {targets.map((x, i) => (
+                <div key={x.id}>
+                  {i === 1 && targets[0].id === current && <MenuDivider />}
+                  <MenuItem onClick={() => send('addComponentTo', { component: c.id, theme: x.id })}
+                    icon={<img className="mthumb" src={thumbUrl(x.id, x.revision, 96, s.tick)} alt="" />}
+                    secondaryContent={x.id === current ? tr('theme.in_use') : undefined}>
+                    {x.name}
+                  </MenuItem>
+                </div>
+              ))}
+            </MenuList>
+          </MenuPopover>
+        </Menu>
+        {c.source !== 'builtin' && <Button size="sm" icon={<Delete16Regular />} disabled={!!s.busy} onClick={remove}>{tr('complib.delete')}</Button>}
+      </div>
+
+      <section className="cdetails-sec">
+        <h3>{tr('complib.details')}</h3>
+        <dl className="facts">
+          <dt>{tr('complib.kind')}</dt><dd>{kindName(kindOf(c))}</dd>
+          <dt>{tr('complib.source')}</dt><dd>{sourceName(c.source)}</dd>
+          {c.author && <><dt>{tr('complib.author')}</dt><dd className="ellipsis">{c.author}</dd></>}
+          <dt>{tr('complib.installed')}</dt><dd>{date || tr('complib.installed.builtin')}</dd>
+        </dl>
+      </section>
+
+      <section className="cdetails-sec">
+        <h3>{tr('complib.users')}</h3>
+        {users.length ? (
+          <div className="cusers">
+            {users.map(x => (
+              <button key={x.id} type="button" className="cuser" onClick={() => openTheme(x.id)}>
+                <img src={thumbUrl(x.id, x.revision, 192, s.tick)} alt="" draggable={false} />
+                <span className="ellipsis">{x.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : <p className="t-cap">{tr('complib.users.none')}</p>}
+      </section>
+
+      {feed && (
+        <section className="cdetails-sec">
+          <h3>{tr('complib.data')}</h3>
+          <div className="cdata">
+            <span className="t-cap">{tr('complib.data.body')}</span>
+            <Button size="sm" onClick={() => openFeed(c.id)}>{tr('complib.data.open')}</Button>
+          </div>
+        </section>
+      )}
+
+      {lines.length > 0 && (
+        <section className="cdetails-sec">
+          <h3>{tr('complib.can')}</h3>
+          <ul className="ccan">
+            {lines.map(x => (
+              <li key={x.id}>
+                <span>{tr(`capability.${x.id}` as Key)}{x.details.length > 0 && <span className="t-cap"> · {joined(x.details)}</span>}</span>
+                <span className="t-cap">{tr(`capability.${x.id}.detail` as Key)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </aside>
+  );
+}

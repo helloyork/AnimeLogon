@@ -142,6 +142,17 @@ export interface ComponentEntry {
   name: string;
   author: string;
   builtIn: boolean;
+  // One of the component library's kinds (components.h kComponentCategories), or '' for other.
+  category: string;
+  preview: boolean;     // its author gave a picture of it (<meta preview>)
+  installed: number;    // when it was installed, in milliseconds since 1970; 0 for a built-in one
+  // Where it came from: with AnimeLogon, installed on its own, or with a theme or a plugin's theme,
+  // which `origin` names. A built-in one and one on its own are never deleted with a theme.
+  source: 'builtin' | 'standalone' | 'theme' | 'plugin';
+  origin: string;
+  users: string[];      // the themes that show it
+  // What it can do beyond showing things, as the confirmation before installing lists it.
+  capabilities: { id: string; details: string[] }[];
 }
 
 // An installed plugin (app/src/library.cpp WriteLibrary). Its name, version and author are what it

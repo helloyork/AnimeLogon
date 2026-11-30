@@ -22,6 +22,7 @@ add_library(animelogon_common STATIC
     src/live.cpp
     src/livepicture.cpp
     src/capabilities.cpp
+    src/channels.cpp
     src/lockrestore.cpp
     src/log.cpp
     src/luascan.cpp
@@ -35,6 +36,7 @@ add_library(animelogon_common STATIC
     src/resolve.cpp
     src/rotation.cpp
     src/sandbox.cpp
+    src/sessiondata.cpp
     src/scenegraph.cpp
     src/texture.cpp
     src/secure.cpp

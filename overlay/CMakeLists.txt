@@ -45,5 +45,6 @@ animelogon_compile_shader(overlay ${CMAKE_CURRENT_SOURCE_DIR}/shaders/blur.hlsl 
 
 animelogon_add_executable(launcher
     SOURCES src/launcher.cpp src/livedata.cpp src/winlogonwatch.cpp src/componentdata.cpp src/backendservice.cpp
+            src/pushchannels.cpp
     DESCRIPTION "AnimeLogon Service"
     LIBS wtsapi32 userenv advapi32 animelogon_backend_link)

@@ -239,7 +239,7 @@ void Host::Read() {
         std::wstring why;
         if (!Decode(payload, &m, &why) || (m.kind != Kind::Ready && m.kind != Kind::Failed && m.kind != Kind::Write &&
                                            m.kind != Kind::Reply && m.kind != Kind::Log && m.kind != Kind::Timeout &&
-                                           m.kind != Kind::Stopped && m.kind != Kind::Signal)) {
+                                           m.kind != Kind::Emit && m.kind != Kind::Stopped && m.kind != Kind::Signal)) {
             // Not ours to read: it ends.
             std::lock_guard<std::mutex> hold(lock_);
             broken_ = true;
@@ -348,6 +348,16 @@ void Manager::Start(const Run &run) {
     start.store = run.store;
     start.priv = run.priv;
     start.instances = e.instances;
+    // Its push channels: what was last pushed on those it listens on, and which it may emit on.
+    {
+        expr::Table channels, listen, emit;
+        for (const alc::Channel &c : e.component.channels)
+            (c.kind == alc::Channel::Kind::Listen ? listen : emit).list.push_back(expr::Value::String(c.name));
+        channels.fields[L"last"] = run.channels.table() ? run.channels : expr::Value::Of(std::make_shared<const expr::Table>());
+        channels.fields[L"listen"] = expr::Value::Of(std::make_shared<const expr::Table>(std::move(listen)));
+        channels.fields[L"emit"] = expr::Value::Of(std::make_shared<const expr::Table>(std::move(emit)));
+        start.channels = expr::Value::Of(std::make_shared<const expr::Table>(std::move(channels)));
+    }
     e.host = std::make_unique<Host>();
     if (!e.host->Start(options_.program, start, options_.limits, &why)) {
         e.host.reset();
@@ -475,6 +485,17 @@ void Manager::Refused(const std::wstring &component, Block block, const expr::Va
     it->second.host->Send(m);
 }
 
+void Manager::Push(const std::wstring &component, const std::wstring &channel, const expr::Value &value) {
+    const auto it = entries_.find(component);
+    if (it == entries_.end() || !it->second.host || (it->second.state != Entry::State::Starting && it->second.state != Entry::State::Ready))
+        return;
+    Message m;
+    m.kind = Kind::Push;
+    m.function = channel;
+    m.values = {value};
+    it->second.host->Send(m);
+}
+
 void Manager::Strike(const std::wstring &component, Entry &e, const std::wstring &why) {
     e.struck = true;
     Report(Kind::Strike, component, why);
@@ -541,6 +562,7 @@ void Manager::Tick() {
                         report_(m);
                         break;
                     case Kind::Log:
+                    case Kind::Emit:
                         report_(m);
                         break;
                     case Kind::Signal:

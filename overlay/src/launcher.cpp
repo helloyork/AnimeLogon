@@ -23,6 +23,7 @@
 #include "componentdata.h"
 #include "events.h"
 #include "livedata.h"
+#include "pushchannels.h"
 #include "overlayexit.h"
 #include "sessionrecord.h"
 #include "winlogonwatch.h"
@@ -238,7 +239,21 @@ void Supervise() {
     componentData.Observe([&backends](const std::wstring &component, const animelogon::componentdata::Write &write,
                                       const animelogon::expr::Value &after) { backends.Changed(component, write, after); });
     componentData.Start();
+    // Push channels: programs in signed-in sessions pushing data to components and listening to
+    // them (animelogon.exe push / listen). Pushes are written through componentData, whose observer
+    // tells running backends of the change (on_change); each push then reaches the backends of the
+    // components listening (on_push), and the events backends emit wait here for listeners.
+    PushChannels pushChannels([&componentData](const std::wstring &component, const animelogon::componentdata::Write &w, std::wstring *why) {
+        return componentData.Write(component, w, nullptr, why);
+    });
+    pushChannels.OnPush([&backends](const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value,
+                                    const std::wstring &) { backends.Pushed(component, channel, value); });
+    backends.UseChannels(
+        [&pushChannels](const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value,
+                        const std::wstring &user, std::wstring *why) { return pushChannels.Emit(component, channel, value, user, why); },
+        [&pushChannels](const std::wstring &component, const std::wstring &user) { return pushChannels.Last(component, user); });
     backends.Start(&componentData);
+    pushChannels.Start();
 
     // Winlogon's word that the machine is going down (winlogonwatch.h).
     winlogonwatch::Watch winlogon;
@@ -388,6 +403,7 @@ void Supervise() {
         WaitForSingleObject(g_stopEvent, 100);
     }
     live.Stop();
+    pushChannels.Stop();
     backends.Stop();
     componentData.Stop();
     winlogon.Stop();

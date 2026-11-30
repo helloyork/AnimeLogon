@@ -1,4 +1,4 @@
-<meta format="2" name="Chime" author="AnimeLogon" pages="2"/>
+<meta format="2" name="Chime" author="AnimeLogon" category="control" pages="2"/>
 
 <!-- A clock that chimes on the hour, and clicks when it is pressed to show the date. The chime
      plays as it comes in: on the hour, not when the lock screen comes up partway through one.

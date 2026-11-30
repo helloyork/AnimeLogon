@@ -47,6 +47,8 @@ private:
     void Write(const std::string &message, DWORD session);
     // A picture message (animelogon/livepicture.h): kept, or deleted when there is none now.
     void WritePicture(const std::string &message, DWORD session);
+    // The notifications, calendar and focus (animelogon/sessiondata.h): kept for the lock screen.
+    void WriteSession(const std::string &message, DWORD session);
     void Forget(const wchar_t *why);
     void EndAgent();
 
