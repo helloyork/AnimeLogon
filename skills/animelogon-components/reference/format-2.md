@@ -358,7 +358,8 @@ encrypted. Neither the markup nor the backend ever has its value: the backend se
 header or the body of a request, or a message it sends on a socket. AnimeLogon's network process puts
 the value in, and only for addresses the secret's `bind` covers and the list allows; anywhere else the
 request fails with `secret`. The value is taken out again of whatever comes back: an answer that holds
-it reads `{secret.<id>}` instead.
+it reads `{secret.<id>}` instead. A secret's id is never a store key: when a run of the backend sets
+`store.<that id>`, nothing it wrote to the store in that run is kept, and its log says why.
 
 ```svelte
 <feed>
