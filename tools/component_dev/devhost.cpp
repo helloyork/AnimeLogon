@@ -699,7 +699,7 @@ std::vector<std::pair<unsigned, std::wstring>> DevHost::Keys() const {
 }
 
 void DevHost::Key(unsigned vk) {
-    // As the keyboard hook gives them (D123): one press each time the screen comes up, to the first
+    // As the keyboard hook gives them: one press each time the screen comes up, to the first
     // that takes the key; every other key wakes the screen.
     if (!keySpent_ && component_) {
         for (const alc::KeyTake &k : component_->keys)

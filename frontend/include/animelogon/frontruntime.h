@@ -19,7 +19,7 @@
 //                        it is "name:n" ("system.volume.set", 40). The overlay carries out only those
 //                        whose name the script writes out as act's first argument
 //   on_key("key", fn)    fn(key) when that key is pressed and the screen gives it to this component:
-//                        one key press in all each time the screen comes up (D123)
+//                        one key press in all each time the screen comes up
 //   on_signal("name", fn) fn(value) when the backend sends signal("name", value)
 //   on_data(fn)          fn(what) when the store ("store") or the data it reads ("data") changed
 //   on_session(fn)       fn(session) when who is at the screen changed
