@@ -12,8 +12,9 @@
 //       The same push into a sandbox's components (paths.h), in this process.
 //
 // animelogon.exe is a Windows program, not a console one: it writes to the standard output and
-// error it was given, or else to the console of the program that started it. PowerShell waits for
-// it, and sets $LASTEXITCODE, when its output is piped or kept (`$r = & animelogon.exe push ...`).
+// error it was given, or else to the console of the program that started it. PowerShell 5.1 waits
+// for it, and sets $LASTEXITCODE, only when its output is piped (`& animelogon.exe push ... |
+// Out-Host`); assigned to a variable alone, it is started and not waited for.
 #pragma once
 
 #include <functional>
