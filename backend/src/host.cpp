@@ -234,9 +234,10 @@ void Host::Read() {
     while (ReadFrame(read_, &payload, kMaxFromHost)) {
         Message m;
         std::wstring why;
-        if (!Decode(payload, &m, &why) || (m.kind != Kind::Ready && m.kind != Kind::Failed && m.kind != Kind::Write &&
-                                           m.kind != Kind::Reply && m.kind != Kind::Log && m.kind != Kind::Timeout &&
-                                           m.kind != Kind::Stopped)) {
+        if (!Decode(payload, &m, &why) ||
+            (m.kind != Kind::Ready && m.kind != Kind::Failed && m.kind != Kind::Write && m.kind != Kind::Reply && m.kind != Kind::Log &&
+             m.kind != Kind::Timeout && m.kind != Kind::Stopped && m.kind != Kind::Fetch && m.kind != Kind::WsOpen &&
+             m.kind != Kind::WsSend && m.kind != Kind::WsClose)) {
             // Not ours to read: it ends.
             std::lock_guard<std::mutex> hold(lock_);
             broken_ = true;
@@ -332,6 +333,7 @@ void Manager::Start(const Run &run) {
     }
     e.component = std::move(script.component);
     e.instances = run.instances;
+    e.secrets = run.secrets;
     for (Instance &i : e.instances) i.settings = SettingsOf(e.component, i.values);
     Message start;
     start.kind = Kind::Start;
@@ -345,6 +347,8 @@ void Manager::Start(const Run &run) {
     start.store = run.store;
     start.priv = run.priv;
     start.instances = e.instances;
+    start.network = options_.locked && run.network && options_.net != nullptr;
+    start.secrets = run.secrets;
     e.host = std::make_unique<Host>();
     if (!e.host->Start(options_.program, start, options_.limits, &why)) {
         e.host.reset();
@@ -372,6 +376,10 @@ void Manager::Cover(const std::vector<Run> &runs) {
         // Its placements again, if they changed.
         std::vector<Instance> instances = run.instances;
         for (Instance &i : instances) i.settings = SettingsOf(e.component, i.values);
+        if (run.secrets != e.secrets) {
+            e.secrets = run.secrets;
+            Secrets(run.component, e.secrets);
+        }
         bool same = instances.size() == e.instances.size();
         for (size_t i = 0; same && i < instances.size(); ++i)
             same = instances[i].id == e.instances[i].id && instances[i].theme == e.instances[i].theme &&
@@ -472,6 +480,27 @@ void Manager::Refused(const std::wstring &component, Block block, const expr::Va
     it->second.host->Send(m);
 }
 
+void Manager::Deliver(const std::wstring &component, const Message &m) {
+    const auto it = entries_.find(component);
+    if (it == entries_.end() || !it->second.host || it->second.state == Entry::State::Dead) return;
+    it->second.host->Send(m);
+}
+
+void Manager::Secrets(const std::wstring &component, const std::vector<std::wstring> &filled) {
+    Message m;
+    m.kind = Kind::Secrets;
+    m.secrets = filled;
+    Deliver(component, m);
+}
+
+void Manager::Gone(const std::wstring &component) {
+    if (!options_.net) return;
+    Message m;
+    m.kind = Kind::Stopped;
+    m.component = component;
+    options_.net(component, m);
+}
+
 void Manager::Strike(const std::wstring &component, Entry &e, const std::wstring &why) {
     e.struck = true;
     Report(Kind::Strike, component, why);
@@ -487,6 +516,7 @@ void Manager::Fail(const std::wstring &component, Entry &e, const std::wstring &
     if (e.host) e.host->End(0);
     if (e.state == Entry::State::Ready) Report(Kind::Ready, component, L"down");
     e.state = Entry::State::Dead;
+    Gone(component);
 }
 
 void Manager::Tick() {
@@ -540,6 +570,21 @@ void Manager::Tick() {
                     case Kind::Log:
                         report_(m);
                         break;
+                    case Kind::Fetch:
+                    case Kind::WsOpen:
+                    case Kind::WsSend:
+                    case Kind::WsClose:
+                        // The network is the parent's to give: without it, the answer is at once.
+                        if (options_.net && e.state != Entry::State::Dead) {
+                            options_.net(component, m);
+                        } else if (m.kind == Kind::Fetch || m.kind == Kind::WsOpen) {
+                            Message r;
+                            r.kind = Kind::Fetched;
+                            r.id = m.id;
+                            r.values = {expr::Value(), expr::Value::String(L"offline"), expr::Value::String(L"there is no network here")};
+                            e.host->Send(r);
+                        }
+                        break;
                     default: break;
                 }
             }
@@ -550,6 +595,7 @@ void Manager::Tick() {
                 e.host->End(0);
                 if (!e.struck) Report(Kind::Clean, component);
                 Report(Kind::Log, component, L"backend ended");
+                Gone(component);
                 it = entries_.erase(it);
                 continue;
             }
@@ -586,6 +632,7 @@ void Manager::Tick() {
             Strike(component, e, L"on_stop took longer than 5 seconds");
             e.said = true;
             if (e.host) e.host->End(0);
+            Gone(component);
             it = entries_.erase(it);
             continue;
         }

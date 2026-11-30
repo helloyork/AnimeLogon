@@ -152,6 +152,9 @@ bool Runtime::Start(const Message &start) {
     component_ = start.component;
     locked_ = start.locked;
     user_ = start.user;
+    // The network only ever on a lock screen, whatever a parent says.
+    network_ = start.network && start.locked;
+    secrets_ = start.secrets;
     instructions_ = start.instructions > 0 ? start.instructions : luaenv::kDefaultInstructions;
     store_ = start.store.table() ? start.store : EmptyTable();
     priv_ = start.priv.table() ? start.priv : EmptyTable();
@@ -168,6 +171,8 @@ bool Runtime::Start(const Message &start) {
     state_->SetModules(start.modules);
     state_->SetPrint([this](const std::string &line) { Log(line); });
     OpenApi();
+    SetSecrets(secrets_);
+    if (network_) OpenNetwork();
     SetInstances(start.instances);
     std::string why;
     int main = LUA_NOREF;
@@ -485,12 +490,17 @@ void Runtime::Take(const Message &m) {
             Log(std::string("the service did not keep a write to ") + BlockName(m.block) + ": " + ToUtf8(m.text));
             SetBlock(m.block, m.whole);
             break;
+        case Kind::Fetched:
+        case Kind::WsMessage:
+        case Kind::WsClosed:
+        case Kind::Secrets: TakeNetwork(m); break;
         default: break;
     }
 }
 
 void Runtime::Advance() {
     if (!started_) return;
+    Deliver();
     // Handlers whose wait is over, in the order their waits ended.
     while (!finished_.empty()) {
         const auto first = finished_.begin();
@@ -539,6 +549,8 @@ void Runtime::Advance() {
 
 double Runtime::Due() const {
     if (!finished_.empty()) return 0;
+    for (const auto &[id, s] : sockets_)
+        if (s.onMessage && !s.backlog.empty()) return 0;
     double soonest = -1;
     const double now = clock_();
     for (const Timer &t : timers_) {
@@ -641,6 +653,275 @@ int Runtime::Unsupported(lua_State *L) {
     lua_pushnil(L);
     lua_pushliteral(L, "unsupported");
     return 2;
+}
+
+// --- the network (fetch, ws.connect) -------------------------------------------------------------
+
+namespace {
+
+// What a request that never left answers: nil, why, detail.
+std::vector<expr::Value> Failure(const wchar_t *why, const std::wstring &detail) {
+    return {expr::Value(), expr::Value::String(why), expr::Value::String(detail)};
+}
+
+constexpr size_t kMaxSent = 1024 * 1024;  // characters a socket's :send takes at once
+
+// ws.connect as the script sees it, around the functions the runtime gives it: the connection is a
+// plain table whose methods name the socket by its number.
+const char kSocketScript[] = R"lua(
+local open, send, close, on = ...
+ws.connect = function(url, options)
+  local id, why, detail = open(url, options)
+  if not id then return nil, why, detail end
+  local c = {}
+  function c:send(text) return send(id, text) end
+  function c:close() return close(id) end
+  function c:on_message(fn) return on(id, "message", fn) end
+  function c:on_close(fn) return on(id, "close", fn) end
+  return c
+end
+)lua";
+
+}  // namespace
+
+void Runtime::PushWaiting(lua_State *L, std::function<void(uint64_t, const std::vector<expr::Value> &)> begin) {
+    waits_.push_back(std::make_unique<std::function<void(uint64_t, const std::vector<expr::Value> &)>>(std::move(begin)));
+    lua_pushlightuserdata(L, waits_.back().get());
+    lua_pushcclosure(L, &Runtime::Waiting, 1);
+}
+
+void Runtime::SetSecrets(const std::vector<std::wstring> &names) {
+    secrets_ = names;
+    state_->Protected([&](lua_State *L) {
+        if (lua_getglobal(L, "secret") != LUA_TTABLE) {
+            lua_pop(L, 1);
+            lua_newtable(L);
+            lua_pushvalue(L, -1);
+            lua_setglobal(L, "secret");
+        }
+        // In place, so a script that holds the table sees it change.
+        const int t = lua_gettop(L);
+        lua_pushnil(L);
+        while (lua_next(L, t)) {
+            lua_pop(L, 1);
+            lua_pushvalue(L, -1);
+            lua_pushnil(L);
+            lua_rawset(L, t);
+        }
+        for (const std::wstring &name : names) {
+            const std::string n = ToUtf8(name);
+            lua_pushlstring(L, n.data(), n.size());
+            lua_pushboolean(L, 1);
+            lua_rawset(L, t);
+        }
+        lua_pop(L, 1);
+    });
+}
+
+void Runtime::OpenNetwork() {
+    // The arguments' shape; the rest is the network process's to check.
+    auto shaped = [](const std::vector<expr::Value> &args, const wchar_t *what, std::wstring *why) {
+        if (args.empty() || args[0].type() != expr::Value::Type::String) {
+            *why = std::wstring(what) + L" takes an address";
+            return false;
+        }
+        if (args.size() > 1 && !args[1].nil() && !args[1].table()) {
+            *why = std::wstring(what) + L"'s options are a table";
+            return false;
+        }
+        if (args.size() > 2) {
+            *why = std::wstring(what) + L" takes an address and options";
+            return false;
+        }
+        return true;
+    };
+    std::string why;
+    if (!state_->Protected(
+            [&](lua_State *L) {
+                PushWaiting(L, [this, shaped](uint64_t token, const std::vector<expr::Value> &args) {
+                    std::wstring problem;
+                    if (!shaped(args, L"fetch", &problem)) return Finish(token, Failure(L"invalid", problem));
+                    Message m;
+                    m.kind = Kind::Fetch;
+                    m.component = component_;
+                    m.id = token;
+                    m.text = args[0].string();
+                    if (args.size() > 1 && args[1].table()) m.values.push_back(args[1]);
+                    send_(m);
+                });
+                lua_setglobal(L, "fetch");
+            },
+            &why))
+        Log("fetch could not be set up: " + why);
+    // ws.connect: the wrapper script, run once with the four functions it closes over.
+    int chunk = LUA_NOREF;
+    if (!state_->Load(kSocketScript, "=ws", 1, &why, &chunk)) {
+        Log("ws.connect could not be set up: " + why);
+        return;
+    }
+    if (!state_->Protected(
+            [&](lua_State *L) {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, chunk);
+                PushWaiting(L, [this, shaped](uint64_t token, const std::vector<expr::Value> &args) {
+                    std::wstring problem;
+                    if (!shaped(args, L"ws.connect", &problem)) return Finish(token, Failure(L"invalid", problem));
+                    if (sockets_.size() >= kMaxSockets) return Finish(token, Failure(L"busy", L"a backend has at most 8 sockets"));
+                    sockets_[token] = Socket{};
+                    Message m;
+                    m.kind = Kind::WsOpen;
+                    m.component = component_;
+                    m.id = token;
+                    m.text = args[0].string();
+                    if (args.size() > 1 && args[1].table()) m.values.push_back(args[1]);
+                    send_(m);
+                });
+                lua_pushcfunction(L, &Runtime::SocketSend);
+                lua_pushcfunction(L, &Runtime::SocketClose);
+                lua_pushcfunction(L, &Runtime::SocketOn);
+                lua_call(L, 4, 0);
+            },
+            &why))
+        Log("ws.connect could not be set up: " + why);
+    state_->Protected([chunk](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, chunk); });
+}
+
+void Runtime::TakeNetwork(const Message &m) {
+    switch (m.kind) {
+        case Kind::Fetched: {
+            const auto s = sockets_.find(m.id);
+            if (s != sockets_.end() && !s->second.open) {
+                // The answer to ws.connect: the socket's number for the script's wrapper to keep.
+                const bool ok = !m.values.empty() && !m.values[0].nil();
+                if (!ok) {
+                    sockets_.erase(s);
+                    Finish(m.id, m.values);
+                } else if (!waiting_.count(m.id)) {
+                    // Whoever waited for it is gone (it ran past its budget): nobody will use it.
+                    Forget(m.id);
+                } else {
+                    s->second.open = true;
+                    Finish(m.id, {expr::Value::Number((double)m.id)});
+                }
+                break;
+            }
+            Finish(m.id, m.values);
+            break;
+        }
+        case Kind::WsMessage: {
+            const auto s = sockets_.find(m.id);
+            if (s == sockets_.end() || !s->second.open) break;
+            if (s->second.backlog.size() < kMaxSocketBacklog) s->second.backlog.push_back(m.text);
+            Deliver();
+            break;
+        }
+        case Kind::WsClosed: {
+            const auto s = sockets_.find(m.id);
+            if (s == sockets_.end() || !s->second.open) break;
+            Deliver();
+            // Closed on the other side: nothing more goes to it, and nobody needs telling it closed.
+            const auto still = sockets_.find(m.id);
+            if (still == sockets_.end()) break;
+            still->second.open = false;
+            const int handler = still->second.onClose;
+            const std::string why = ToUtf8(m.text);
+            if (handler)
+                Run(What::Socket, 0, [&](lua_State *L) {
+                    lua_rawgeti(L, LUA_REGISTRYINDEX, handler);
+                    lua_pushlstring(L, why.data(), why.size());
+                    return 1;
+                });
+            // Run may have closed it already, from the handler.
+            if (sockets_.count(m.id)) Forget(m.id);
+            break;
+        }
+        case Kind::Secrets: SetSecrets(m.secrets); break;
+        default: break;
+    }
+}
+
+void Runtime::Deliver() {
+    std::vector<uint64_t> ids;
+    for (const auto &[id, s] : sockets_)
+        if (s.open && s.onMessage && !s.backlog.empty()) ids.push_back(id);
+    for (uint64_t id : ids) {
+        for (;;) {
+            const auto s = sockets_.find(id);
+            if (s == sockets_.end() || !s->second.onMessage || s->second.backlog.empty()) break;
+            const std::string text = ToUtf8(s->second.backlog.front());
+            s->second.backlog.erase(s->second.backlog.begin());
+            const int handler = s->second.onMessage;
+            Run(What::Socket, 0, [&](lua_State *L) {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, handler);
+                lua_pushlstring(L, text.data(), text.size());
+                return 1;
+            });
+        }
+    }
+}
+
+void Runtime::Forget(uint64_t socket) {
+    const auto s = sockets_.find(socket);
+    if (s == sockets_.end()) return;
+    const int refs[] = {s->second.onMessage, s->second.onClose};
+    const bool open = s->second.open;
+    sockets_.erase(s);
+    state_->Protected([&](lua_State *L) {
+        for (int ref : refs)
+            if (ref) luaL_unref(L, LUA_REGISTRYINDEX, ref);
+    });
+    if (!open) return;
+    Message m;
+    m.kind = Kind::WsClose;
+    m.component = component_;
+    m.id = socket;
+    send_(m);
+}
+
+int Runtime::SocketSend(lua_State *L) {
+    Runtime *r = Of(L);
+    const uint64_t id = (uint64_t)luaL_checkinteger(L, 1);
+    size_t n = 0;
+    const char *text = luaL_checklstring(L, 2, &n);
+    const auto s = r->sockets_.find(id);
+    if (s == r->sockets_.end() || !s->second.open) {
+        lua_pushnil(L);
+        lua_pushliteral(L, "closed");
+        return 2;
+    }
+    if (n > kMaxSent) return luaL_argerror(L, 2, "at most 1 MiB at once");
+    const std::wstring wide = FromUtf8(std::string_view(text, n));
+    if (ToUtf8(wide) != std::string(text, n)) return luaL_argerror(L, 2, "text in UTF-8");
+    Message m;
+    m.kind = Kind::WsSend;
+    m.component = r->component_;
+    m.id = id;
+    m.text = wide;
+    r->send_(m);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int Runtime::SocketClose(lua_State *L) {
+    Runtime *r = Of(L);
+    r->Forget((uint64_t)luaL_checkinteger(L, 1));
+    return 0;
+}
+
+int Runtime::SocketOn(lua_State *L) {
+    Runtime *r = Of(L);
+    const uint64_t id = (uint64_t)luaL_checkinteger(L, 1);
+    const std::string kind = luaL_checkstring(L, 2);
+    luaL_checktype(L, 3, LUA_TFUNCTION);
+    if (kind != "message" && kind != "close") return luaL_argerror(L, 2, "\"message\" or \"close\"");
+    const auto s = r->sockets_.find(id);
+    if (s == r->sockets_.end()) return 0;  // closed: nothing more will come
+    lua_settop(L, 3);
+    const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    int &slot = kind == "message" ? s->second.onMessage : s->second.onClose;
+    if (slot) luaL_unref(L, LUA_REGISTRYINDEX, slot);
+    slot = ref;
+    // What came before it had a handler goes to it once this run is over (Advance), not inside it.
+    return 0;
 }
 
 }  // namespace animelogon::backend

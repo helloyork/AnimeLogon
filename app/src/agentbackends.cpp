@@ -6,6 +6,7 @@
 
 #include "animelogon/backendhost.h"
 #include "animelogon/backendlink.h"
+#include "animelogon/netclient.h"
 #include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -40,9 +41,17 @@ void AgentBackends::Run() {
     backend::Link link;
     HANDLE pipe = nullptr;
     const std::wstring logs = paths::UserDataDir() + L"\\backends";
+    auto log = [&](const std::wstring &component, const std::wstring &text) {
+        if (!component.empty() && paths::CreateDirectories(logs)) backend::AppendLog(logs + L"\\" + component + L".log", text);
+    };
+    // The network process, while this person's lock screen is up and components may use the
+    // network; it runs from this person's token, as their backends do.
+    // While it does not run, every request is answered "offline" by the client itself.
+    backend::NetworkClient net({});
     backend::Manager::Options options;
     options.locked = true;
     options.user = AccountName();
+    options.net = [&](const std::wstring &component, const Message &m) { net.Request(component, m); };
     backend::Manager manager(options, [&](const Message &m) {
         switch (m.kind) {
             case Kind::Log:
@@ -73,6 +82,7 @@ void AgentBackends::Run() {
                 linked = false;
                 runs.clear();
                 manager.Uncover();
+                net.Stop();
                 ALOG(L"agent: the service's backend link ended");
             }
             const ULONGLONG now = GetTickCount64();
@@ -85,8 +95,8 @@ void AgentBackends::Run() {
                 }
             }
         }
-        HANDLE waits[] = {stop_, link.Arrived()};
-        if (WaitForMultipleObjects(2, waits, FALSE, 100) == WAIT_OBJECT_0) break;
+        HANDLE waits[] = {stop_, link.Arrived(), net.Arrived()};
+        if (WaitForMultipleObjects(3, waits, FALSE, 100) == WAIT_OBJECT_0) break;
         for (Message &m : link.Take()) {
             switch (m.kind) {
                 case Kind::Run: {
@@ -96,20 +106,47 @@ void AgentBackends::Run() {
                     r.store = std::move(m.store);
                     r.priv = std::move(m.priv);
                     r.instances = std::move(m.instances);
+                    r.network = m.network;
+                    r.secrets = std::move(m.secrets);
                     break;
                 }
                 case Kind::Cover: {
                     std::vector<backend::Run> shown;
-                    for (auto &[component, r] : runs) shown.push_back(std::move(r));
+                    bool network = false;
+                    for (auto &[component, r] : runs) {
+                        network = network || r.network;
+                        shown.push_back(std::move(r));
+                    }
                     runs.clear();
+                    // The network process runs while a lock screen with components that may use the
+                    // network is up, and not otherwise.
+                    if (network && !net.Running()) {
+                        std::wstring why;
+                        if (net.Start(&why)) ALOG(L"agent: the network process for components started");
+                        else ALOG(L"agent: the network process for components could not be started -- %s", why.c_str());
+                    } else if (!network && net.Running()) {
+                        net.Stop();
+                    }
                     manager.Cover(shown);
                     break;
                 }
-                case Kind::Uncover: manager.Uncover(); break;
-                case Kind::StopAll:
-                    if (m.component.empty()) manager.StopAll();
-                    else manager.StopOne(m.component);
+                case Kind::Uncover:
+                    manager.Uncover();
+                    if (net.Running()) {
+                        net.Stop();
+                        ALOG(L"agent: the network process for components ended with the lock screen");
+                    }
                     break;
+                case Kind::StopAll:
+                    if (m.component.empty()) {
+                        manager.StopAll();
+                        net.Stop();
+                    } else {
+                        manager.StopOne(m.component);
+                    }
+                    break;
+                case Kind::Policy: net.Policy(m.component, m.policy); break;
+                case Kind::Secrets: manager.Secrets(m.component, m.secrets); break;
                 case Kind::Call: manager.Call(m.id, m.component, m.function, m.values, m.caller); break;
                 case Kind::Changed: manager.Changed(m.component, m.block, m.changes, m.from); break;
                 case Kind::Refused: manager.Refused(m.component, m.block, m.whole, m.text); break;
@@ -117,7 +154,17 @@ void AgentBackends::Run() {
             }
         }
         manager.Tick();
+        net.Tick();
+        for (auto &[component, m] : net.Take()) {
+            if (m.kind == Kind::Log) {
+                if (component.empty()) ALOG(L"agent: %s", m.text.c_str());
+                log(component, m.text);
+            } else {
+                manager.Deliver(component, m);
+            }
+        }
     }
+    net.Stop();
     link.Stop();
     if (pipe) CloseHandle(pipe);
 }

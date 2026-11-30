@@ -18,6 +18,8 @@ const wchar_t *OpName(componentdata::Request::Op op) {
     switch (op) {
     case componentdata::Request::Op::Read: return L"read";
     case componentdata::Request::Op::Write: return L"write";
+    case componentdata::Request::Op::Secret: return L"write a secret of";
+    case componentdata::Request::Op::Secrets: return L"read which secrets are filled in of";
     default: return L"list";
     }
 }
@@ -135,6 +137,12 @@ void ComponentData::Serve() {
             }
             if (q.op == componentdata::Request::Op::Write && a.ok && observer_)
                 observer_(q.component, componentdata::Write{componentdata::Source::Feed, componentdata::Block::Store, q.changes}, a.block);
+            // A secret's value is never logged nor passed on here: only that the component's changed.
+            if (q.op == componentdata::Request::Op::Secret) {
+                ALOG(L"componentdata: the Feed page in session %lu %s a secret of %s%s%s", session, a.ok ? L"wrote" : L"could not write",
+                     q.component.c_str(), a.ok ? L"" : L" -- ", a.ok ? L"" : a.why.c_str());
+                if (a.ok && secretsObserver_) secretsObserver_(q.component);
+            }
             // What was written is not logged, only that it was: the Feed holds people's own words.
             if (q.op == componentdata::Request::Op::Write)
                 ALOG(L"componentdata: the Feed page in session %lu %s %zu key(s) of %s%s%s", session, a.ok ? L"wrote" : L"could not write",

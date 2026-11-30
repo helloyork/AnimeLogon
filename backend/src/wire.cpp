@@ -15,6 +15,8 @@ bool KnownKind(uint8_t k) {
         case Kind::Ready: case Kind::Failed: case Kind::Write: case Kind::Reply: case Kind::Log: case Kind::Timeout:
         case Kind::Stopped: case Kind::Run: case Kind::Uncover: case Kind::StopAll: case Kind::Strike: case Kind::Clean:
         case Kind::Cover: case Kind::Store:
+        case Kind::Fetch: case Kind::Fetched: case Kind::WsOpen: case Kind::WsSend: case Kind::WsClose: case Kind::WsMessage:
+        case Kind::WsClosed: case Kind::Policy: case Kind::Secrets:
             return true;
     }
     return false;
@@ -234,6 +236,11 @@ std::string Encode(const Message &m) {
         w.Value(c.value);
     }
     w.Value(m.whole);
+    // The network's.
+    w.Byte(m.network ? 1 : 0);
+    w.Number(m.secrets.size());
+    for (const std::wstring &s : m.secrets) w.Text(s);
+    w.Value(m.policy);
     return w.take();
 }
 
@@ -291,7 +298,16 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Text(&c.key) || !r.Flag(&c.remove) || !r.Value(&c.value)) return done(false);
         m.changes.push_back(std::move(c));
     }
-    if (!r.Value(&m.whole) || !r.End()) return done(false);
+    if (!r.Value(&m.whole)) return done(false);
+    // The network's.
+    if (!r.Flag(&m.network) || !r.Count(&n)) return done(false);
+    if (n > 256) return done(r.Fail(L"too many secrets"));
+    for (size_t i = 0; i < n; ++i) {
+        std::wstring s;
+        if (!r.Text(&s)) return done(false);
+        m.secrets.push_back(std::move(s));
+    }
+    if (!r.Value(&m.policy) || !r.End()) return done(false);
     *out = std::move(m);
     return true;
 }

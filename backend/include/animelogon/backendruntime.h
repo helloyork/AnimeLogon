@@ -18,7 +18,17 @@
 //   on_stop(fn)          fn() as the backend ends; it has 5 seconds
 //   session              {state = "locked" | "startup", user = the person's account name or nil}
 //   json.decode/encode   (luaenv.h); xml, rss, ics: .decode gives nil, "unsupported" for now
-//   fetch, ws.connect    nil, "offline" for now (later: the network, never on the start-up screen)
+//   secret               {<id> = true} for each of the component's secrets filled in; never a value
+//   fetch(url, options)  an HTTP request, waiting for the answer: {ok, status, headers, body, url},
+//                        or nil, why, detail. Only while the parent says the backend may use the
+//                        network (Start's network: a lock screen, the setting on); otherwise nil,
+//                        "offline" at once, as always on the start-up screen. The request goes to
+//                        the parent as a Fetch; the network process checks and sends it.
+//   ws.connect(url, options)  a WebSocket, waiting until it is open: a connection with :send(text),
+//                        :close(), :on_message(fn(text)), :on_close(fn(why)); or nil, why, detail
+//
+// What may go wrong with a request is the network process's to say (backend/src/fetcher.cpp); here
+// only the shape of the arguments is looked at.
 //
 // Every handler runs in a coroutine of its own with its own instruction budget, so a handler that
 // waits (fetch, later) holds nothing else up. A handler over its budget is abandoned (Timeout); one
@@ -46,6 +56,8 @@ constexpr size_t kMaxReturns = 16;   // values a service function answers with
 constexpr size_t kMaxWaiting = 256;  // handlers waiting at once
 constexpr double kShortestTimer = 1.0;
 constexpr int kMaxLogLines = 100;    // lines one run may print
+constexpr size_t kMaxSockets = 8;          // WebSockets one backend has open at once
+constexpr size_t kMaxSocketBacklog = 64;   // messages kept for a socket until it has on_message
 
 class Runtime {
 public:
@@ -85,7 +97,7 @@ public:
 
 private:
     struct Task;
-    enum class What { Main, Call, Timer, Change, Instances, Stop };
+    enum class What { Main, Call, Timer, Change, Instances, Stop, Socket };
     struct Timer {
         uint64_t id = 0;
         double due = 0, period = 0;  // period 0: once
@@ -140,6 +152,28 @@ private:
     std::vector<std::unique_ptr<std::function<void(uint64_t, const std::vector<expr::Value> &)>>> waits_;
     std::atomic<ULONGLONG> busy_{0};
     int logged_ = 0;  // lines printed in the run going on
+
+    // --- the network (fetch, ws.connect) -------------------------------------------------------
+    // A WebSocket by its number (the token its opening waited for): open once the parent said so,
+    // with the handlers the script gave it (registry references; 0 none) and what came before it had
+    // an on_message.
+    struct Socket {
+        bool open = false;
+        int onMessage = 0, onClose = 0;
+        std::vector<std::wstring> backlog;
+    };
+    void OpenNetwork();
+    void SetSecrets(const std::vector<std::wstring> &names);
+    void TakeNetwork(const Message &message);
+    void Deliver();  // backlogs of sockets that have an on_message now
+    void Forget(uint64_t socket);
+    void PushWaiting(lua_State *L, std::function<void(uint64_t, const std::vector<expr::Value> &)> begin);
+    static int SocketSend(lua_State *L);
+    static int SocketClose(lua_State *L);
+    static int SocketOn(lua_State *L);
+    bool network_ = false;
+    std::vector<std::wstring> secrets_;
+    std::map<uint64_t, Socket> sockets_;
 };
 
 }  // namespace animelogon::backend

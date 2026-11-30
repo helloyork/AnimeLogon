@@ -237,6 +237,7 @@ void Supervise() {
     BackendService backends;
     componentData.Observe([&backends](const std::wstring &component, const animelogon::componentdata::Write &write,
                                       const animelogon::expr::Value &after) { backends.Changed(component, write, after); });
+    componentData.ObserveSecrets([&backends](const std::wstring &component) { backends.SecretsChanged(component); });
     componentData.Start();
     backends.Start(&componentData);
 

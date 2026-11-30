@@ -83,6 +83,10 @@ add_executable(theme_fixture theme_fixture.cpp)
 # person's computer is locked (the network process for components' backends depends on it).
 add_executable(backend_probe backend_probe.cpp)
 target_link_libraries(backend_probe PRIVATE animelogon_common ws2_32 winhttp iphlpapi wtsapi32)
+# The network process as the agent drives it, for a test machine and the developer's own (see the file).
+add_executable(network_probe network_probe.cpp)
+target_link_libraries(network_probe PRIVATE animelogon_backend_link)
+add_dependencies(network_probe fetcher backend)
 add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp

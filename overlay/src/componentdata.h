@@ -37,6 +37,9 @@ public:
     using Observer = std::function<void(const std::wstring &component, const animelogon::componentdata::Write &write,
                                         const animelogon::expr::Value &after)>;
     void Observe(Observer observer) { observer_ = std::move(observer); }
+    // Told when the Feed page has changed one of a component's secrets (componentdata.h SetSecret):
+    // the network process and the running backend hear of it. Set before Start.
+    void ObserveSecrets(std::function<void(const std::wstring &component)> observer) { secretsObserver_ = std::move(observer); }
 
 private:
     void Serve();
@@ -46,4 +49,5 @@ private:
     HANDLE stop_ = nullptr;  // manual reset: the thread leaves
     std::mutex lock_;        // one write at a time, wherever it comes from
     Observer observer_;
+    std::function<void(const std::wstring &)> secretsObserver_;
 };

@@ -13,6 +13,15 @@
 //       overlay -> service  Cover, Call
 //       service -> overlay  Ready, Reply, Store
 //
+// The network (fetch, ws.connect) goes the agent's way: a backend never touches it, nor the network
+// process (fetcher.exe) the backend. The agent relays, naming the component itself:
+//       host -> agent       Fetch, WsOpen, WsSend, WsClose   (`id` the backend's own number)
+//       agent -> host       Fetched, WsMessage, WsClosed, Secrets
+//       service -> agent    Policy (a component's network list and secrets), Secrets
+//       agent -> fetcher    Policy, Fetch, WsOpen, WsSend, WsClose, StopAll (a component's backend
+//                           ended: its sockets close)
+//       fetcher -> agent    Fetched, WsMessage, WsClosed, Log
+//
 // A message:
 //   kind     one byte (Kind)
 //   fields   by kind, as Encode writes them: text as a length and UTF-8, numbers as LEB128 or an
@@ -58,6 +67,9 @@ enum class Kind : uint8_t {
     Strike = 50, Clean = 51,
     // overlay <-> service
     Cover = 60, Store = 61,
+    // the network: a backend's requests and what comes back (see the top of this file)
+    Fetch = 70, Fetched = 71, WsOpen = 72, WsSend = 73, WsClose = 74, WsMessage = 75, WsClosed = 76,
+    Policy = 77, Secrets = 78,
 };
 
 // The two blocks of a component's data (the store design): the store its markup reads, and its
@@ -109,6 +121,15 @@ struct Message {
     Source from = Source::Backend;  // Changed
     std::vector<Change> changes;    // Write, Changed
     expr::Value whole;              // Refused, Store: the block as it is now
+    // The network. Fetch, WsOpen: `id` the request's or the socket's number, `text` the address,
+    // `values` {options}; WsSend: `id`, `text` what to send; WsClose: `id`. Fetched: `id` and what
+    // fetch (or ws.connect) answers, as `values`. WsMessage: `id`, `text` what came. WsClosed: `id`,
+    // `text` why. Log from the network process: `component`, `text`.
+    bool network = false;              // Start, Run: fetch and ws.connect may reach the network
+    std::vector<std::wstring> secrets; // Start, Run, Secrets: the component's secrets filled in
+    // Policy: {allow = {address pattern...}, secrets = {<id> = {value = ..., bind = {pattern...}}}},
+    // the Feed addresses already put in as patterns (netallow.h).
+    expr::Value policy;
 };
 
 std::string Encode(const Message &message);

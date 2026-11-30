@@ -139,6 +139,8 @@ struct Run {
     std::wstring directory;  // where it is installed
     expr::Value store, priv;
     std::vector<Instance> instances;
+    bool network = false;               // its backend may use the network (a lock screen's only)
+    std::vector<std::wstring> secrets;  // its secrets filled in (secret.<id> is true)
 };
 
 class Manager {
@@ -154,6 +156,11 @@ public:
         double timeout = 10;           // seconds a call waits for its answer
         double stop = 5;               // seconds on_stop has
         std::function<double()> clock; // seconds; the steady clock by default
+        // Where a backend's network requests go (Fetch, WsOpen, WsSend, WsClose), with the component
+        // it is for; also told, as a Stopped, when a component's backend has ended, so that its
+        // sockets close. Without it -- the start-up screen's -- every request is answered nil,
+        // "offline" here and no backend is told it may use the network.
+        std::function<void(const std::wstring &component, const Message &)> net;
     };
     // `report` gets, in order: Write (a backend's), Reply (to a call), Ready (whether a component's
     // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log
@@ -177,6 +184,11 @@ public:
     void Refused(const std::wstring &component, Block block, const expr::Value &whole, const std::wstring &why);
     // Takes what the backends sent and keeps the times: as often as one likes.
     void Tick();
+    // Hands `component`'s backend what the network answered (Fetched, WsMessage, WsClosed), if it
+    // still runs.
+    void Deliver(const std::wstring &component, const Message &message);
+    // The component's secrets filled in now, for secret.<id>.
+    void Secrets(const std::wstring &component, const std::vector<std::wstring> &filled);
     // Whether any backend runs, and whether `component`'s is up.
     bool Any() const { return !entries_.empty(); }
     bool Ready(const std::wstring &component) const;
@@ -200,6 +212,7 @@ private:
         bool struck = false, said = false;   // a strike in its life; its failure already reported
         double writesSince = 0;              // the second its writes are counted in
         int writes = 0;
+        std::vector<std::wstring> secrets;   // its secrets filled in, as it was last told
     };
 
     void Start(const Run &run);
@@ -208,6 +221,7 @@ private:
     void Fail(const std::wstring &component, Entry &e, const std::wstring &why);
     void Strike(const std::wstring &component, Entry &e, const std::wstring &why);
     void Stop(Entry &e);
+    void Gone(const std::wstring &component);
     double Now() const;
 
     Options options_;

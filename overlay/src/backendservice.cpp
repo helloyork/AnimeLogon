@@ -8,7 +8,10 @@
 #include "componentdata.h"
 #include "animelogon/components.h"
 #include "animelogon/log.h"
+#include "animelogon/netpolicy.h"
 #include "animelogon/paths.h"
+#include "animelogon/settings.h"
+#include "animelogon/skin.h"
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
@@ -160,6 +163,46 @@ void BackendService::Stop() {
 void BackendService::Changed(const std::wstring &component, const componentdata::Write &write, const expr::Value &after) {
     std::lock_guard<std::mutex> hold(lock_);
     changes_.emplace_back(component, write, after);
+}
+
+void BackendService::SecretsChanged(const std::wstring &component) {
+    std::lock_guard<std::mutex> hold(lock_);
+    secretChanges_.push_back(component);
+}
+
+void BackendService::SendPolicy(const std::wstring &component, const expr::Value &store) {
+    if (!networkOn_ || identity_ != Identity::Locked || !agent_.Open()) return;
+    // Only to the agent of the person whose lock screen it is, on the connection told what to run:
+    // the secrets' values go nowhere else.
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        if (agentSid_ != sid_ || agentToldOn_ != agentConnection_) return;
+    }
+    skin::Skin s;
+    std::wstring why;
+    if (!LoadComponent(component, &s, &why) || !s.format2 || s.format2->network.empty()) return;
+    componentdata::Secrets secrets;
+    if (!componentdata::ReadSecrets(component, &secrets, &why))
+        ALOG(L"backends: %s's secrets cannot be read -- its requests go without them (%s)", component.c_str(), why.c_str());
+    Message m;
+    m.kind = Kind::Policy;
+    m.component = component;
+    m.policy = backend::net::MakePolicy(*s.format2, store, secrets);
+    agent_.Send(m);
+}
+
+void BackendService::TakeSecrets(const std::wstring &component) {
+    const std::vector<std::wstring> filled = componentdata::FilledSecrets(component);
+    if (startup_) startup_->Secrets(component, filled);
+    if (!agent_.Open() || !agentHas_.count(component)) return;
+    Message m;
+    m.kind = Kind::Secrets;
+    m.component = component;
+    m.secrets = filled;
+    agent_.Send(m);
+    expr::Value store;
+    componentdata::ReadBlock(componentdata::StorePath(component), &store);
+    SendPolicy(component, store);
 }
 
 void BackendService::ServeScreen() {
@@ -442,6 +485,7 @@ std::vector<backend::Run> BackendService::Runs() const {
             if (!componentdata::ReadBlock(componentdata::StorePath(i.component), &r.store, &why))
                 ALOG(L"backends: %s's store cannot be read -- it starts empty (%s)", i.component.c_str(), why.c_str());
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
+            r.secrets = componentdata::FilledSecrets(i.component);
             runs.push_back(std::move(r));
             it = runs.end() - 1;
         }
@@ -455,10 +499,21 @@ void BackendService::SendRuns() {
     Message cover;
     cover.kind = Kind::Cover;
     cover.locked = true;
+    // Components may use the network on this lock screen while the setting says so.
+    networkOn_ = LoadSettings(false).componentNetwork;
+    {
+        // The connection told what runs: what follows goes to it alone.
+        std::lock_guard<std::mutex> hold(lock_);
+        agentToldOn_ = agentConnection_;
+    }
     for (backend::Run &r : Runs()) {
         Message m;
         m.kind = Kind::Run;
         m.component = r.component;
+        m.secrets = r.secrets;
+        m.network = networkOn_;
+        // Its list and secrets reach the agent before its backend can ask for anything.
+        SendPolicy(r.component, r.store);
         m.store = std::move(r.store);
         m.priv = std::move(r.priv);
         m.instances = r.instances;
@@ -468,8 +523,6 @@ void BackendService::SendRuns() {
     }
     agent_.Send(cover);
     agentRuns_ = true;
-    std::lock_guard<std::mutex> hold(lock_);
-    agentToldOn_ = agentConnection_;
 }
 
 void BackendService::Begin() {
@@ -542,11 +595,14 @@ void BackendService::Run() {
         if (WaitForMultipleObjects(3, waits, FALSE, kTickMs) == WAIT_OBJECT_0) break;
         unsigned connection = 0;
         std::deque<std::tuple<std::wstring, componentdata::Write, expr::Value>> changes;
+        std::deque<std::wstring> secretChanges;
         {
             std::lock_guard<std::mutex> hold(lock_);
             connection = screenConnection_;
             changes.swap(changes_);
+            secretChanges.swap(secretChanges_);
         }
+        for (const std::wstring &component : secretChanges) TakeSecrets(component);
         // The screen went away: its backends linger, for a screen that comes back soon.
         if (covered_ && (coveredBy_ != connection || !screen_.Open())) {
             covered_ = false;
@@ -570,6 +626,8 @@ void BackendService::Run() {
             const backend::Source from = write.source == componentdata::Source::Push ? backend::Source::Push : backend::Source::Feed;
             const backend::Block block = write.block == componentdata::Block::Store ? backend::Block::Store : backend::Block::Private;
             if (startup_) startup_->Changed(component, block, list, from);
+            // A Feed address in the network list may have changed.
+            if (agentHas_.count(component) && block == backend::Block::Store) SendPolicy(component, after);
             if (agent_.Open() && agentHas_.count(component)) {
                 Message m;
                 m.kind = Kind::Changed;
