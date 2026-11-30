@@ -386,15 +386,17 @@ private:
     std::wstring error_;
 };
 
-bool HashFile(const std::wstring &path, uint64_t *bytes, std::wstring *sha) {
-    std::wstring reason;
-    HANDLE h = secure::OpenPlainFile(path, &reason);
+bool HashFile(const std::wstring &path, uint64_t *bytes, std::wstring *sha, std::wstring *why) {
+    HANDLE h = secure::OpenPlainFile(path, why);
     if (h == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size{};
     Sha256 hash;
     const bool ok = GetFileSizeEx(h, &size) && hash.UpdateFromHandle(h);
     CloseHandle(h);
-    if (!ok) return false;
+    if (!ok) {
+        *why = L"could not be read";
+        return false;
+    }
     *bytes = (uint64_t)size.QuadPart;
     *sha = hash.Finish();
     return !sha->empty();
@@ -667,7 +669,7 @@ bool CheckInstalled(const std::wstring &dir, Manifest *out, std::wstring *why) {
         uint64_t bytes = 0;
         std::wstring sha;
         if (!secure::IsTrusted(path, &reason)) return Fail(why, FromUtf8(f.path) + L" " + reason);
-        if (!HashFile(path, &bytes, &sha)) return Fail(why, FromUtf8(f.path) + L" could not be read");
+        if (!HashFile(path, &bytes, &sha, &reason)) return Fail(why, FromUtf8(f.path) + L" " + reason);
         if (bytes != f.bytes || sha != f.sha256) return Fail(why, FromUtf8(f.path) + L" is not the file that was installed");
     }
     *out = std::move(m);
