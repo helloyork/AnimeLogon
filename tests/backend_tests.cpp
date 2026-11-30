@@ -648,7 +648,7 @@ TEST(BackendStopRunsOnStop) {
 // --- how backends fared -----------------------------------------------------------------------
 
 TEST(BackendThreeStrikesInARowStopAComponentUntilItChanges) {
-    const std::wstring file = Scratch(L"health") + L"\\backend-health.ini";
+    const std::wstring dir = Scratch(L"health"), file = dir + L"\\backend-health.ini";
     DeleteFileW(file.c_str());
     {
         backend::Health h(file, false);
@@ -674,6 +674,7 @@ TEST(BackendThreeStrikesInARowStopAComponentUntilItChanges) {
     h.Load();
     CHECK(!h.Disabled(L"c1", L"hash1"));
     DeleteFileW(file.c_str());
+    RemoveDirectoryW(dir.c_str());
 }
 
 // --- the markup's calls -------------------------------------------------------------------------
