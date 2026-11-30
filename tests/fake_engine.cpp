@@ -16,6 +16,8 @@
 //   furnished   as frames; woken, it takes the components it is handed (Command::furniture), says
 //               "furniture=<the first texel, BGRA as 8 hex digits>" in its room, and that it draws them
 //               (Status::furniture 1000), before it takes over
+//   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
+//               CREATE_NO_WINDOW it has none of its parent's, whether or not that console shows a window
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
 // The first line of Command::values is copied into Status::room. Without --behave, a `behave=<word>`
 // line among the values says it: a test plugin's setting, for trying the lock screen in a VM.
@@ -117,6 +119,12 @@ int wmain(int argc, wchar_t **argv) {
             const std::string word = values.substr(from, values.find('\n', from) - from);
             behave.assign(word.begin(), word.end());
         }
+    }
+    if (behave == L"console") {
+        memset(st->room, 0, sizeof(st->room));
+        DWORD attached[8] = {};
+        snprintf(st->room, sizeof(st->room), "shared=%d", GetConsoleProcessList(attached, 8) >= 2 ? 1 : 0);
+        behave = L"frames";
     }
     if (prepare) {
         if (stillOut.empty() || state.empty() || !cmd->width || !cmd->height || cmd->mode != (uint32_t)ipc::Mode::Prepare)

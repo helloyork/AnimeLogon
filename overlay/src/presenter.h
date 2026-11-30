@@ -110,8 +110,10 @@ public:
     // unless the device already holds it and the file has not changed since; ImageStatus says when
     // it is ready, and if it failed, why.
     enum class ImageState { Reading, Ready, Failed };
-    void RequestImage(const std::wstring &id, const std::wstring &path);
-    bool LoadImageNow(const std::wstring &id, const std::wstring &path);
+    // `gain` and `offset` put the picture in another light as it is read (picture::Light): a plugin's
+    // still in the light its engine starts at (plan.h Wallpaper::coverGain).
+    void RequestImage(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
+    bool LoadImageNow(const std::wstring &id, const std::wstring &path, float gain = 1.0f, float offset = 0.0f);
     ImageState ImageStatus(const std::wstring &id, std::wstring *why = nullptr);
     // Lets go of the images no target asked for this time.
     void KeepImages(const std::set<std::wstring> &ids);
@@ -161,6 +163,7 @@ private:
         uint64_t bytes = 0;
         Texture texture;
         std::shared_ptr<ImageJob> job;  // while it is being read
+        float gain = 1.0f, offset = 0.0f;  // the light it was read in
         std::wstring why;               // why it failed
     };
 

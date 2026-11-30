@@ -19,7 +19,13 @@
 //                                                  `key`, which earlier plugins carry, is ignored
 //     <name lang text/> ...                        its name, by language; at least one
 //     <author text/>                               optional: who says they made it, as they say it
-//     <scene width height still thumb/>            its size, and a still picture and a thumbnail (PNG files)
+//     <scene width height still thumb [cover]/>    its size, and a still picture and a thumbnail (PNG files);
+//                                                    `cover` is "<gain> <offset>", the light its program's
+//                                                    first frame on the logon screen starts at, as each colour
+//                                                    channel (0-255) times gain plus offset: the screen is
+//                                                    covered with the still in that light, so the frames take
+//                                                    over without a step. Gain above 0 to 1, offset -64 to 64;
+//                                                    without it, "1 0", the still as it is.
 //     <engine arch="x64|arm64" exe="engine/....exe"/> ...  the program, once for each architecture it runs
 //                                                    on; this build starts its own and refuses a plugin
 //                                                    without one
@@ -33,7 +39,9 @@
 //
 // <settings> lists what the theme page offers, in the component settings' kinds:
 //   <group label> ... </group>                     a heading over the settings in it; groups do not nest
-//   <toggle id label [detail] default="on|off" [when]/>
+//   <toggle id label [detail] default="on|off" [when] [image]/>   `image` a listed PNG or JPEG file: the
+//                                                    theme page shows the toggle as a tile with that picture, and
+//                                                    toggles with pictures next to each other as one grid
 //   <number id label [detail] min max [step] default [when]/>
 //   <choice id label [detail] default [when]> <option value label/> ... </choice>
 //   <file id kind="audio|font" label [detail] [when]/>   a file the person chooses (files.h); empty
@@ -90,6 +98,7 @@ struct Setting {
     std::map<std::wstring, Text> texts;                                 // by language
     std::map<std::wstring, std::map<std::wstring, std::wstring>> options;  // language -> option value -> label
     std::map<std::wstring, std::wstring> groupTexts;                    // language -> the group's label
+    std::string image;  // a toggle's picture, an archive path; empty for none
 };
 
 // Where the theme a plugin comes with is in its archive (above).
@@ -109,6 +118,7 @@ struct Manifest {
     std::wstring author;                         // as the plugin states it; empty when it does not
     int width = 0, height = 0;
     std::string still, thumb;                    // archive paths
+    float coverGain = 1.0f, coverOffset = 0.0f;  // <scene cover>
     std::map<std::wstring, std::string> engines;  // the program's archive path, by architecture
     std::string engine;                          // the one for this build's Architecture(); empty when none
     unsigned prepareAfterDesktopMs = 0;

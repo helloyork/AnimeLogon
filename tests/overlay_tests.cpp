@@ -438,6 +438,20 @@ TEST(ReadImageTakesOnlyCanonicalBitmaps) {
     CHECK(secure::RemoveTree(dir) == ERROR_SUCCESS);
 }
 
+// A picture in another light, as a shader darkening by gain and bias writes it: rounded, held to
+// 0-255, alpha untouched; gain 1 and offset 0 leave it as it is.
+TEST(LightDarkensAsTheShaderDoes) {
+    picture::Image image;
+    image.width = 2, image.height = 1;
+    image.bgra = {0, 2, 100, 255, 255, 200, 4, 128};
+    picture::Image same = image;
+    picture::Light(&same, 1.0f, 0.0f);
+    CHECK(same.bgra == image.bgra);
+    picture::Light(&image, 0.8203f, -3.36f);
+    // 0 and 2 go below zero; 100 -> 78.67 -> 79; 255 -> 205.82 -> 206; 200 -> 160.7 -> 161; 4 -> -0.08 -> 0.
+    CHECK((image.bgra == std::vector<uint8_t>{0, 0, 79, 255, 206, 161, 0, 128}));
+}
+
 TEST(ComposePlacesAnImageAsTheShaderDoes) {
     // 2 x 1: red, blue.
     picture::Image image;
@@ -511,6 +525,8 @@ TEST(PlanShowsAPluginByItsStill) {
     w.height = 2160;
     w.pluginVersion = L"1.8.0";
     w.pluginContract = 1;
+    w.pluginCoverGain = 0.8203f;
+    w.pluginCoverOffset = -3.36f;
     w.pluginPath = dir + L"\\plugin.xml";
     w.imagePath = dir + L"\\still.bmp";
     store.wallpapers[id] = w;
@@ -521,6 +537,8 @@ TEST(PlanShowsAPluginByItsStill) {
     CHECK(shown.source == plan::Source::Plugin && shown.id == id && shown.path == w.imagePath);
     CHECK(shown.pluginDir == dir && shown.pluginVersion == L"1.8.0" && shown.sceneWidth == 3840 && shown.sceneHeight == 2160);
     CHECK(shown.values.size() == 1 && shown.values.at(L"room-a") == L"off");
+    // The screen is covered with the still in the light its engine starts at (plugin.h <scene cover>).
+    CHECK(shown.coverGain == 0.8203f && shown.coverOffset == -3.36f);
     CHECK(plan::Describe(p.displays[0]).find(L"plugin " + id) != std::wstring::npos);
     // It never gives way to the built-in wallpaper as a video or an image that cannot be shown does:
     // its still is what stays.

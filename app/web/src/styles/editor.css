@@ -176,6 +176,9 @@
 .preset { flex: none; display: flex; justify-content: center; width: 20px; }
 /* A value set under the switch above it, which turns it on: the strength of a backdrop. */
 .plabel.sub { padding-left: 10px; }
+/* Switches with pictures (a plugin's rooms): a grid of tiles across the panel, as pictures are chosen in
+   the dialogs (dialogs.css .pictures, .pick). */
+.props .ptiles { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); gap: var(--s3) var(--s2); }
 .ptoggle { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s3); min-height: var(--h-sm); }
 .ptoggle .plabel { flex: 1; }
 .ptoggle .preset { margin-left: calc(var(--s3) * -1 + var(--s1)); }
