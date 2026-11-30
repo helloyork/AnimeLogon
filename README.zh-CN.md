@@ -118,11 +118,12 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | 参数 | 说明 |
 |---|---|
 | `--tray` | 显示系统托盘图标而不打开窗口。登录时由启动项以此参数运行。 |
-| `--show switch`、`--show lock` | 打开或切换到窗口，并定位到「启用 AnimeLogon」开关，或当前主题的锁屏预览。 |
+| `--show switch`、`--show lock`、`--show feed` | 打开或切换到窗口，并定位到「启用 AnimeLogon」开关、当前主题的锁屏预览，或「组件数据」页。 |
 | `--sandbox <文件夹>` | 打开一个使用 `<文件夹>` 中独立数据（主题、组件、设置）的窗口，用于测试。其中的导入不需要管理员批准，锁屏也不会使用这些数据。 |
 | `<文件>.altheme` | 导入该主题包，与「导入…」相同；已有打开的窗口时，由该窗口导入。双击 .altheme 文件即以此方式运行 AnimeLogon。可与 `--sandbox` 同时使用。 |
 | `<文件>.alplugin` | 在显示警告后安装该插件，与「设置 › 插件 › 安装插件」相同。双击 .alplugin 文件即以此方式运行 AnimeLogon。可与 `--sandbox` 同时使用。 |
 | `--switch-on`、`--switch-off` | 启用或停用 AnimeLogon，与设置中的开关相同。需要管理员权限。退出代码：`0` 完成，`1` 失败，`4` 未以管理员身份运行。 |
+| `--lock-feed`、`--unlock-feed` | 锁定「组件数据」页（锁定后窗口需以管理员权限才能打开此页），或解除锁定。需要管理员权限，退出代码同上。 |
 
 参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
 
