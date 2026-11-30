@@ -7,7 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
-import type { Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
+import type { ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
@@ -31,6 +31,7 @@ export type Dialog = { id: number } & (
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
+  | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );
 
 export interface State {
@@ -69,6 +70,9 @@ export interface State {
   // pointed at in that list shows, faded, on the stage where it would go.
   adding: boolean;
   addHover: string | null;
+  // The logs and last crash of the component whose details are open, as the native side last read
+  // them (asked for with the op componentLog when the details open).
+  componentLog: ComponentLog | null;
 }
 
 let state: State = {
@@ -96,6 +100,7 @@ let state: State = {
   feedTheme: null,
   adding: false,
   addHover: null,
+  componentLog: null,
 };
 const listeners = new Set<() => void>();
 
@@ -119,6 +124,24 @@ export const onToast = (f: (text: string, action?: ToastAction) => void) => {
   return () => { toastListeners.delete(f); };
 };
 export const toast = (text: string, action?: ToastAction) => toastListeners.forEach(f => f(text, action));
+
+// Puts `text` on the clipboard, and says so. The page's origin is a secure one, so the clipboard API
+// is there; should it refuse, a selected text area is copied the older way.
+export async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+  }
+  toast(t('msg.copied'));
+}
 
 /* --- dialogs --- */
 let dialogSeq = 0;
@@ -575,6 +598,11 @@ function receive(m: FromNative) {
       break;
     }
     case 'feedGate': if (m.opened) setState({ tab: 'feed', hover: null }); break;
+    case 'componentLog': {
+      const { type: _type, ...log } = m;
+      setState({ componentLog: log });
+      break;
+    }
   }
 }
 

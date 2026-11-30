@@ -4,11 +4,11 @@
 // close button puts it away. From the details a component is added to any theme, or deleted.
 import { useEffect, useMemo, useState } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
-import { Add16Regular, Delete16Regular, Dismiss16Regular, Search16Regular } from '@fluentui/react-icons';
+import { Add16Regular, Copy16Regular, Delete16Regular, Dismiss16Regular, Search16Regular } from '@fluentui/react-icons';
 import { t as tr, tn, list as joined, type Key } from '../i18n';
 import { send, thumbUrl } from '../native';
-import { favoritesFirst, getState, openDialog, openFeed, openTheme, themeOf, useStore } from '../store';
-import type { ComponentEntry } from '../types';
+import { copyText, favoritesFirst, getState, openDialog, openFeed, openTheme, setState, themeOf, useStore } from '../store';
+import type { ComponentEntry, ComponentLog } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
 import { byline, ComponentPicture, countLabel, type Filter, isRecent, KINDS, kindName, kindOf, matches, passes, type Sort, sorted, SOURCES, sourceName } from './shared';
 
@@ -109,6 +109,14 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
   const users = c.users.map(themeOf).filter((x): x is NonNullable<typeof x> => !!x);
   const feed = c.capabilities.some(x => x.id === 'feed');
   const lines = c.capabilities.filter(x => x.id !== 'feed');
+  // A component with a script of its own: its logs and last crash, read again each time it opens.
+  const scripted = c.capabilities.some(x => x.id === 'backend' || x.id === 'frontend');
+  useEffect(() => {
+    if (!scripted) return;
+    setState({ componentLog: null });
+    send('componentLog', { component: c.id });
+  }, [c.id, scripted]);
+  const log = s.componentLog && s.componentLog.component === c.id ? s.componentLog : null;
   const date = c.installed ? new Date(c.installed).toLocaleDateString(s.env.lang || undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
   // The theme in use first, then the favourites, then the rest.
   const current = s.lib!.current;
@@ -198,6 +206,38 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
           </ul>
         </section>
       )}
+
+      {scripted && (
+        <section className="cdetails-sec">
+          <h3>{tr('complib.trouble')}</h3>
+          {log && <Trouble log={log} />}
+          <Button size="sm" onClick={() => openDialog({ kind: 'componentLog', component: c.id, name: c.name })}>{tr('complib.trouble.logs')}</Button>
+        </section>
+      )}
     </aside>
+  );
+}
+
+// What a component's scripts last did wrong: the newest crash or timeout its logs record, and a script
+// the health files keep from starting.
+function Trouble({ log }: { log: ComponentLog }) {
+  const crash = log.crash;
+  const where = crash ? tr(`complib.log.side.${crash.side}` as Key) : '';
+  return (
+    <div className="ctrouble">
+      {log.backend.disabled && <p className="t-cap warn">{tr('complib.trouble.disabled.backend')}</p>}
+      {log.frontend.disabled && <p className="t-cap warn">{tr('complib.trouble.disabled.frontend')}</p>}
+      <dl className="facts">
+        <dt>{tr('complib.trouble.crash')}</dt>
+        <dd>{crash ? `${crash.when} · ${where}` : tr('complib.trouble.none')}</dd>
+      </dl>
+      {crash && (
+        <div className="ccrash">
+          <span className="selectable">{crash.why}</span>
+          <IconButton size="sm" label={tr('complib.trouble.copy')} icon={<Copy16Regular />}
+            onClick={() => copyText(`${crash.when} · ${where}\n${crash.why}`)} />
+        </div>
+      )}
+    </div>
   );
 }
