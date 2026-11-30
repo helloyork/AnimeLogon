@@ -180,7 +180,9 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\stills\` (`<drive>:\AnimeLogon\Library\stills\` when installed on another drive) | For each theme that changes its scene's settings, a still of the scene drawn with them, `<theme id>-<hash>.bmp`, which the lock screen and the sign-in background show before the scene starts. The lock screen draws them itself; only administrators can write there. |
 | `%ProgramData%\AnimeLogon\plugins\`, `%ProgramData%\AnimeLogon\plugin-runs.ini` | What each installed plug-in's program keeps between screens, a folder for each of its themes (`plugins\<plug-in id>\<theme id>\`), and how each plug-in's program last ended on the lock screen. Written on the lock screen only. |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | How many times in a row each component's backend crashed or ran too long, `<component id>=<count>,<hash>`; at 3 it is not started again until the component changes. Written by the service. |
-| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen. |
+| `%ProgramData%\AnimeLogon\frontend-health.ini` | The same for each component's frontend script. Written by the lock screen. |
+| `components\<component id>\keep.data` (in the components folder above) | What a component's frontend script keeps for the next lock screen (`keep`), for each of its placements. Only SYSTEM can read it; written by the lock screen, and removed with the component. |
+| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen, `frontends\<component id>.log` what its frontend scripts printed. |
 | `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`. |
 
 ## Building from source
@@ -289,7 +291,8 @@ used when a scene is imported to turn its pictures into textures for the graphic
 [SOURCE.md](vendor/directxtex/SOURCE.md).
 
 `vendor/lua` contains Lua 5.4.9 (MIT). It runs components' backend scripts in the sandboxed
-`backend.exe`, and the settings app uses it to check that a component's scripts compile. See
+`backend.exe` and their frontend scripts in the sandboxed `frontend.exe`, and the settings app uses it
+to check that a component's scripts compile. See
 [SOURCE.md](vendor/lua/SOURCE.md).
 
 The settings app's page bundles npm packages, among them React and Fluent UI (MIT). The build
