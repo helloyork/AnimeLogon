@@ -4,6 +4,7 @@
 #include <functional>
 
 #include "animelogon/alcrender.h"
+#include "animelogon/netallow.h"
 
 namespace animelogon::alc {
 namespace {
@@ -53,6 +54,24 @@ bool Sets(const Asks &asks, std::initializer_list<SystemAction::What> what, cons
 
 using Details = std::vector<std::wstring>;
 
+enum class Where { Internet, Local, Feed };
+
+// The component's network entries of one kind, as details "<address>\t<label>".
+bool NetworkRows(const Component &c, Where where, Details *d) {
+    for (const Allow &a : c.network) {
+        if (!a.module.empty()) {
+            if (where != Where::Feed) continue;
+            const FeedModule *m = FindModule(c.feed, a.module);
+            d->push_back((m ? m->label : a.module) + L"\t" + a.label);
+            continue;
+        }
+        netallow::Pattern p;
+        if (!netallow::ParsePattern(a.url, &p)) continue;
+        if ((where == Where::Local) == p.lan && where != Where::Feed) d->push_back(a.url + L"\t" + a.label);
+    }
+    return !d->empty();
+}
+
 // One row a capability: its id and whether the component has it. A new kind of thing to list --
 // the Feed's modules, the addresses the backend connects to, push channels -- is one more row, with
 // its words under capability.<id> in res/locales.
@@ -81,13 +100,33 @@ const Rule kRules[] = {
      }},
     {"sounds", [](const Component &, const Reads &, const Asks &a, Details *) { return a.sounds; }},
     // What the person fills in for it on the Feed page, which every person on the computer sees and
-    // the start-up screen shows too. A component with only notes there asks nothing of anybody.
+    // the start-up screen shows too. A component with only notes there asks nothing of anybody; its
+    // secrets, never shown, have a row of their own.
     {"feed",
      [](const Component &c, const Reads &, const Asks &, Details *) {
-         return std::any_of(c.feed.begin(), c.feed.end(), [](const FeedModule &m) { return m.kind != ModuleKind::Note; });
+         return std::any_of(c.feed.begin(), c.feed.end(), [](const FeedModule &m) { return m.kind != ModuleKind::Note && m.kind != ModuleKind::Secret; });
      }},
     // Its own backend script, run in the sandbox while a lock screen or the start-up screen is up.
     {"backend", [](const Component &c, const Reads &, const Asks &, Details *) { return c.backend.has_value(); }},
+    // The addresses its backend connects to once somebody has signed in (netallow.h), each with the
+    // author's words for it: on the internet, in the local network, and the person's own address
+    // from the Feed page, each a row of its own. A detail is "<address>\t<label>".
+    {"network", [](const Component &c, const Reads &, const Asks &, Details *d) { return NetworkRows(c, Where::Internet, d); }},
+    {"network_lan", [](const Component &c, const Reads &, const Asks &, Details *d) { return NetworkRows(c, Where::Local, d); }},
+    {"network_feed", [](const Component &c, const Reads &, const Asks &, Details *d) { return NetworkRows(c, Where::Feed, d); }},
+    // The tokens the person gives it on the Feed page, and the only addresses each goes to: a
+    // detail is "<the module's label>\t<address pattern, or the Feed address's label>".
+    {"secret",
+     [](const Component &c, const Reads &, const Asks &, Details *d) {
+         for (const FeedModule &m : c.feed) {
+             if (m.kind != ModuleKind::Secret) continue;
+             std::wstring where = m.bind;
+             if (m.bind.rfind(L"feed.", 0) == 0)
+                 if (const FeedModule *host = FindModule(c.feed, m.bind.substr(5))) where = host->label;
+             d->push_back(m.label + L"\t" + where);
+         }
+         return !d->empty();
+     }},
 };
 
 }  // namespace

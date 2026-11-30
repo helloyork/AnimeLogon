@@ -7,6 +7,9 @@
 //   feed_cli [--sandbox <dir>] write <id> <key> <json>  sets one Feed module's value; <json> may be
 //                                                       @file to read it from a UTF-8 file
 //   feed_cli [--sandbox <dir>] remove <id> <key>        removes it
+//   feed_cli [--sandbox <dir>] secret <id> <module> <value>|--clear   sets or empties a secret, as the
+//                                                       Feed page does; nothing reads a value back
+//   feed_cli [--sandbox <dir>] secrets <id>             which of its secrets are filled in, one id a line
 //   feed_cli --sandbox <dir> --backend write|remove ...  the same as the component's backend would:
 //                                                       any key of its store, by the same rules
 //
@@ -37,7 +40,8 @@ using namespace animelogon;
 namespace {
 
 int Usage() {
-    std::fwprintf(stderr, L"usage: feed_cli [--sandbox <dir>] list | read <id> | write <id> <key> <json|@file> | remove <id> <key>\n");
+    std::fwprintf(stderr, L"usage: feed_cli [--sandbox <dir>] list | read <id> | write <id> <key> <json|@file> | remove <id> <key> | "
+                          L"secret <id> <module> <value>|--clear | secrets <id>\n");
     return 2;
 }
 
@@ -52,7 +56,7 @@ int Ask(const componentdata::Request &q) {
         std::fwprintf(stderr, L"refused: %s\n", a.why.c_str());
         return 1;
     }
-    if (q.op == componentdata::Request::Op::List) {
+    if (q.op == componentdata::Request::Op::List || q.op == componentdata::Request::Op::Secret || q.op == componentdata::Request::Op::Secrets) {
         for (const std::wstring &id : a.components) std::wprintf(L"%s\n", id.c_str());
         return 0;
     }
@@ -110,6 +114,17 @@ int wmain(int argc, wchar_t **argv) {
             }
         }
         q.changes.push_back(std::move(c));
+    } else if (verb == L"secret" && args.size() == 4) {
+        q.op = componentdata::Request::Op::Secret;
+        q.component = args[1];
+        componentdata::Change c;
+        c.key = args[2];
+        c.remove = args[3] == L"--clear";
+        if (!c.remove) c.value = expr::Value::String(args[3]);
+        q.changes.push_back(std::move(c));
+    } else if (verb == L"secrets" && args.size() == 2) {
+        q.op = componentdata::Request::Op::Secrets;
+        q.component = args[1];
     } else {
         return Usage();
     }

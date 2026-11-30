@@ -41,6 +41,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/capabilities.h"
+#include "animelogon/netallow.h"
 #include "animelogon/scriptcheck.h"
 #include "animelogon/componentimages.h"
 #include <iterator>
@@ -748,12 +749,22 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"sounds", L"plays sounds"},
         {"feed", L"data shared on the Feed page"},
         {"backend", L"runs a background script"},
+        {"network", L"connects to the internet:"},
+        {"network_lan", L"connects to the local network:"},
+        {"network_feed", L"connects to an address the person fills in:"},
+        {"secret", L"uses tokens the person fills in, each sent only to:"},
     };
     std::wstring listed;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
         const auto about = kListed.find(cap.id);
         std::wstring line = about == kListed.end() ? FromUtf8(cap.id) : about->second;
-        for (size_t i = 0; i < cap.details.size(); ++i) line += (i ? L", " : L" ") + cap.details[i];
+        for (size_t i = 0; i < cap.details.size(); ++i) {
+            // A network row's detail is "<address>\t<words>".
+            std::wstring d = cap.details[i];
+            const size_t tab = d.find(L'\t');
+            if (tab != std::wstring::npos) d = d.substr(0, tab) + L" (" + d.substr(tab + 1) + L")";
+            line += (i ? L", " : L" ") + d;
+        }
         listed += (listed.empty() ? L"" : L"; ") + line;
     }
     if (!listed.empty()) notes->push_back(L"the install confirmation lists: " + listed);
@@ -763,7 +774,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         if (name.compare(0, 4, "lib/") == 0) libs.emplace_back(FromUtf8(name), std::string(bytes.begin(), bytes.end()));
     if (!scriptcheck::Compiles(*c, libs, &why)) problems->push_back(why);
     if (c->backend) {
-        notes->push_back(L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it, without network");
+        notes->push_back(c->network.empty() ? L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it, without network"
+                                            : L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it; on a "
+                                              L"lock screen it may reach its network list (fetch, ws.connect), never on the start-up screen");
         // Functions the markup calls that the script does not define, as far as reading it shows.
         const std::set<std::wstring> defined = scriptcheck::Defined(c->backend->source);
         for (const std::wstring &name : scriptcheck::Called(*c))
@@ -774,7 +787,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) {
         // What the person fills in on the Feed page, as the page lists it.
-        static const wchar_t *const kKinds[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time", L"place", L"status", L"note"};
+        static const wchar_t *const kKinds[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time", L"place", L"status", L"note", L"secret", L"host"};
         std::wstring modules;
         size_t notesOnly = 0;
         for (const alc::FeedModule &m : c->feed) {
@@ -811,7 +824,10 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
             for (const std::wstring &key : read)
                 notes->push_back(L"the markup reads store." + key + L", which no Feed module, backend or push channel writes: it is always nil");
     }
-    if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
+    // Its network list keeps to the rules, public suffixes and all, as the import requires.
+    if (!netallow::CheckComponent(*c, &why)) problems->push_back(why);
+    if (!c->network.empty() && !c->backend)
+        notes->push_back(L"warning: it has a network list but no backend: only a backend's fetch and ws.connect reach the network");
     if (plays)
         notes->push_back(L"it plays sounds, heard only where the AnimeLogon app lets components make sound (off until switched on); "
                          L"each is decoded as it is imported and may last 10 seconds");

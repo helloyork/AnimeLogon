@@ -277,6 +277,10 @@ struct Settings {
     // their buttons does what the button says rather than waking the screen. False: every press
     // wakes it.
     bool componentInput = true;
+    // `component_network`: whether components' backends may connect to the addresses their network
+    // lists name, while a signed-in person's computer is locked. False: fetch and ws.connect give
+    // nil, "offline" and the network process is not started.
+    bool componentNetwork = true;
     // `restart_sign_in`: after a restart -- a Windows update's, say -- the sign-in screen comes up
     // rather than Windows signing the last person in and locking by itself, so that the first screen
     // after a restart is a sign-in, as after any start. It is the policy DisableAutomaticRestartSignOn,

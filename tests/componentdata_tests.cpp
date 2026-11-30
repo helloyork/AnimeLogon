@@ -186,9 +186,9 @@ TEST(FeedSectionReadsItsModules) {
 }
 
 TEST(FeedSectionRefusesWhatItDoesNotTake) {
-    CHECK(Refused(kMeta + L"<feed><secret id=\"t\" label=\"t\"/></feed>", L"belongs to backends"));
-    CHECK(Refused(kMeta + L"<feed><host id=\"h\" label=\"h\"/></feed>", L"belongs to backends"));
-    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\"/></list></feed>", L"belongs to backends"));
+    CHECK(Refused(kMeta + L"<feed><secret id=\"t\" label=\"t\"/></feed>", L"needs bind"));
+    CHECK(ReadError(kMeta + L"<feed><host id=\"h\" label=\"h\"/></feed>").empty());
+    CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\" bind=\"https://a.example/*\"/></list></feed>", L"a list's items hold"));
     CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><list id=\"m\" label=\"m\"><text id=\"t\" label=\"t\"/></list></list></feed>", L"a list's items hold"));
     CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"><status id=\"s\" label=\"s\"/></list></feed>", L"a list's items hold"));
     CHECK(Refused(kMeta + L"<feed><list id=\"l\" label=\"l\"/></feed>", L"needs fields"));

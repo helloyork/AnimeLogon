@@ -28,6 +28,7 @@
 #include <windows.h>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -106,6 +107,34 @@ DWORD WriteBlock(const std::wstring &file, const expr::Value &block, bool system
 // WriteBlock.
 bool Commit(const std::wstring &component, const Write &write, bool systemOnly, expr::Value *after, std::wstring *why);
 
+// --- secrets --------------------------------------------------------------------------------
+//
+// The values of a component's <secret> modules (alc.h ModuleKind::Secret): personal tokens, private
+// links. Never in its store: the service keeps them in <the component's folder>\secret.data, one
+// copy for the machine like the store, readable by SYSTEM alone (kFileSddl), and encrypted with
+// SYSTEM's own data protection key (DPAPI, the account's scope, not the machine's), so that the file
+// copied off the machine, or read by anything that is not SYSTEM, says nothing. The Feed page writes
+// them through the pipe and only ever learns which are filled in; the backend learns the same; the
+// service hands the values to the signed-in person's agent for that person's network process, which
+// alone puts them into requests (backend/src/fetcher.cpp). Not a vault: whoever is SYSTEM, or can
+// change AnimeLogon's own programs, can read them.
+
+using Secrets = std::map<std::wstring, std::wstring>;  // module id -> value
+
+std::wstring SecretPath(const std::wstring &component);
+// The secrets kept for `component`: none when there is no file. False, with `why`, when the file is
+// there but is not administrators', cannot be decrypted or is not what WriteSecrets writes.
+bool ReadSecrets(const std::wstring &component, Secrets *out, std::wstring *why = nullptr);
+// Keeps `secrets` for `component`, replacing them whole; none removes the file. `systemOnly` as for
+// WriteBlock.
+DWORD WriteSecrets(const std::wstring &component, const Secrets &secrets, bool systemOnly);
+// Sets one secret of the installed component `component` (`remove`: empties it), checked against its
+// module; `filled` gets the ids of its secrets filled in now.
+bool SetSecret(const std::wstring &component, const std::wstring &module, const std::wstring &value, bool remove, bool systemOnly,
+               std::vector<std::wstring> *filled, std::wstring *why);
+// The ids of the component's secrets that are filled in, of those its modules declare now.
+std::vector<std::wstring> FilledSecrets(const std::wstring &component);
+
 // --- the service's pipe ---------------------------------------------------------------------
 
 // Signed-in people may connect, read and write; nobody else, and nobody may make another instance.
@@ -118,20 +147,22 @@ constexpr size_t kMaxMessage = kMaxBlockBytes + 64 * 1024;
 //   "ALCD" 'R' id         the component's store block
 //   "ALCD" 'W' id changes a Feed write of the store: count, (key, 0 and a value | 1 to remove)...
 //   "ALCD" 'L'            the components that have a store: count, ids
+//   "ALCD" 'S' id module  a Feed write of a secret: module id, then 0 and its value | 1 to empty it
+//   "ALCD" 'Q' id         which of the component's secrets are filled in
 // id is the component's 16 hex digits, as a length and UTF-8. An answer is 'K' and what was asked
-// for (R and W: the store block as it is now), or 'E' and why it was refused, in UTF-8. Writes
-// through the pipe are the Feed's: the service takes the backend's and push channels' from them, not
-// from here.
+// for (R and W: the store block as it is now; S and Q: count, the ids of the secrets filled in), or
+// 'E' and why it was refused, in UTF-8. Writes through the pipe are the Feed's: the service takes
+// the backend's and push channels' from them, not from here. No request reads a secret's value.
 struct Request {
-    enum class Op { Read, Write, List } op = Op::Read;
+    enum class Op { Read, Write, List, Secret, Secrets } op = Op::Read;
     std::wstring component;
-    std::vector<Change> changes;  // Write
+    std::vector<Change> changes;  // Write; Secret: one, its value a string unless removed
 };
 struct Answer {
     bool ok = false;
     std::wstring why;                     // refused
     expr::Value block;                    // Read, Write
-    std::vector<std::wstring> components; // List
+    std::vector<std::wstring> components; // List; Secret, Secrets: the secrets filled in
 };
 std::string EncodeRequest(const Request &request);
 bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why = nullptr);

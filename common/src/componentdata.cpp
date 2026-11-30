@@ -1,5 +1,7 @@
 #include "animelogon/componentdata.h"
 
+#include <wincrypt.h>
+
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -319,6 +321,11 @@ bool Apply(const std::vector<alc::FeedModule> &feed, const Value &current, const
         if (!IsKey(c.key)) return Refuse(why, L"a key is 1 to 128 characters without control characters");
         if (!keys.insert(c.key).second) return Refuse(why, L"the key " + c.key + L" is written twice in one change");
         const alc::FeedModule *module = store ? alc::FindModule(feed, c.key) : nullptr;
+        // A secret never sits in the store, whoever writes; a host is the person's alone, since
+        // the network list may name it.
+        if (module && module->kind == alc::ModuleKind::Secret) return Refuse(why, c.key + L" is a secret, kept apart from the store");
+        if (module && module->kind == alc::ModuleKind::Host && write.source != Source::Feed)
+            return Refuse(why, c.key + L" is an address the person fills in on the Feed page, and nothing else writes it");
         if (write.source == Source::Feed) {
             if (!module) return Refuse(why, c.key + L" is not one of the component's Feed modules");
             if (module->kind == alc::ModuleKind::Status || module->readonly)
@@ -447,6 +454,128 @@ bool Commit(const std::wstring &component, const Write &write, bool systemOnly, 
     return true;
 }
 
+// --- secrets --------------------------------------------------------------------------------
+
+namespace {
+
+// Mixed into the encryption, so that another program's blob protected under the same account does
+// not pass for this one.
+const char kSecretEntropy[] = "AnimeLogon component secrets 1";
+
+bool Protect(const std::string &plain, std::string *out) {
+    DATA_BLOB in{(DWORD)plain.size(), (BYTE *)plain.data()}, entropy{(DWORD)sizeof(kSecretEntropy) - 1, (BYTE *)kSecretEntropy}, result{};
+    if (!CryptProtectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &result)) return false;
+    out->assign((const char *)result.pbData, result.cbData);
+    SecureZeroMemory(result.pbData, result.cbData);
+    LocalFree(result.pbData);
+    return true;
+}
+
+bool Unprotect(const std::vector<uint8_t> &blob, std::string *out) {
+    DATA_BLOB in{(DWORD)blob.size(), (BYTE *)blob.data()}, entropy{(DWORD)sizeof(kSecretEntropy) - 1, (BYTE *)kSecretEntropy}, result{};
+    if (!CryptUnprotectData(&in, nullptr, &entropy, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &result)) return false;
+    out->assign((const char *)result.pbData, result.cbData);
+    SecureZeroMemory(result.pbData, result.cbData);
+    LocalFree(result.pbData);
+    return true;
+}
+
+// The component's Feed modules, as ModulesOf, for a secret.
+bool SecretModule(const std::wstring &component, const std::wstring &id, alc::FeedModule *out, std::wstring *why) {
+    std::vector<alc::FeedModule> feed;
+    if (!ModulesOf(component, &feed, why)) return false;
+    const alc::FeedModule *m = alc::FindModule(feed, id);
+    if (!m || m->kind != alc::ModuleKind::Secret) return Refuse(why, id + L" is not one of the component's secrets");
+    *out = *m;
+    return true;
+}
+
+}  // namespace
+
+std::wstring SecretPath(const std::wstring &component) { return ComponentDir(component) + L"\\secret.data"; }
+
+bool ReadSecrets(const std::wstring &component, Secrets *out, std::wstring *why) {
+    out->clear();
+    const std::wstring file = SecretPath(component);
+    if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return true;
+        return Refuse(why, Format(L"its secrets cannot be read (%lu)", e));
+    }
+    std::wstring trust;
+    if (!secure::IsTrusted(file, &trust)) return Refuse(why, L"its secrets are not administrators' alone: " + trust);
+    std::vector<uint8_t> blob;
+    if (!secure::ReadFileBytes(file, &blob, 4 * kMaxBlockBytes)) return Refuse(why, L"its secrets cannot be read");
+    std::string plain;
+    if (!Unprotect(blob, &plain)) return Refuse(why, Format(L"its secrets cannot be decrypted (%lu)", GetLastError()));
+    Value block;
+    std::wstring bad;
+    const bool ok = Deserialize(plain, &block, &bad);
+    SecureZeroMemory(plain.data(), plain.size());
+    if (!ok) return Refuse(why, L"its secrets are damaged: " + bad);
+    for (const auto &[id, v] : block.table()->fields) {
+        if (v.type() != T::String) return Refuse(why, L"its secrets are damaged: " + id + L" is not a text");
+        (*out)[id] = v.string();
+    }
+    return true;
+}
+
+DWORD WriteSecrets(const std::wstring &component, const Secrets &secrets, bool systemOnly) {
+    const std::wstring file = SecretPath(component);
+    if (secrets.empty()) {
+        if (DeleteFileW(file.c_str())) return ERROR_SUCCESS;
+        const DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ERROR_SUCCESS : e;
+    }
+    expr::Table t;
+    for (const auto &[id, value] : secrets) t.fields[id] = Value::String(value);
+    std::string plain = Serialize(TableOf(std::move(t)));
+    if (plain.empty()) return ERROR_INVALID_DATA;
+    std::string blob;
+    const bool ok = Protect(plain, &blob);
+    SecureZeroMemory(plain.data(), plain.size());
+    if (!ok) return GetLastError() ? GetLastError() : ERROR_ENCRYPTION_FAILED;
+    if (systemOnly) return secure::WriteBytes(file, blob.data(), blob.size(), kFileSddl);
+    HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError();
+    DWORD wrote = 0;
+    const bool written = WriteFile(h, blob.data(), (DWORD)blob.size(), &wrote, nullptr) && wrote == blob.size();
+    const DWORD e = written ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(h);
+    return e;
+}
+
+bool SetSecret(const std::wstring &component, const std::wstring &module, const std::wstring &value, bool remove, bool systemOnly,
+               std::vector<std::wstring> *filled, std::wstring *why) {
+    alc::FeedModule m;
+    if (!SecretModule(component, module, &m, why)) return false;
+    if (!remove && !alc::IsModuleValue(m, Value::String(value), why)) return false;
+    Secrets secrets;
+    if (!ReadSecrets(component, &secrets, why)) {
+        // A file that cannot be read any more (another machine's, a restored copy) gives way to the
+        // new value rather than keeping every secret of the component from being written again.
+        secrets.clear();
+    }
+    if (remove) secrets.erase(module);
+    else secrets[module] = value;
+    const DWORD e = WriteSecrets(component, secrets, systemOnly);
+    if (e != ERROR_SUCCESS) return Refuse(why, Format(L"the secret could not be kept (%lu)", e));
+    if (filled) *filled = FilledSecrets(component);
+    return true;
+}
+
+std::vector<std::wstring> FilledSecrets(const std::wstring &component) {
+    std::vector<alc::FeedModule> feed;
+    Secrets secrets;
+    std::vector<std::wstring> out;
+    if (!ModulesOf(component, &feed, nullptr) || !ReadSecrets(component, &secrets, nullptr)) return out;
+    for (const auto &[id, value] : secrets) {
+        const alc::FeedModule *m = alc::FindModule(feed, id);
+        if (m && m->kind == alc::ModuleKind::Secret && !value.empty()) out.push_back(id);
+    }
+    return out;
+}
+
 std::string EncodeRequest(const Request &request) {
     Writer w;
     w.Raw(kRequestMagic, 4);
@@ -466,6 +595,19 @@ std::string EncodeRequest(const Request &request) {
         }
         break;
     case Request::Op::List: w.Byte('L'); break;
+    case Request::Op::Secret: {
+        w.Byte('S');
+        w.Text(request.component);
+        const Change c = request.changes.empty() ? Change{} : request.changes[0];
+        w.Text(c.key);
+        w.Byte(c.remove ? 1 : 0);
+        if (!c.remove) w.Text(c.value.type() == T::String ? c.value.string() : std::wstring());
+        break;
+    }
+    case Request::Op::Secrets:
+        w.Byte('Q');
+        w.Text(request.component);
+        break;
     }
     return std::move(w.out());
 }
@@ -478,10 +620,23 @@ bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why) {
     Request q;
     if (op == 'L') {
         q.op = Request::Op::List;
-    } else if (op == 'R' || op == 'W') {
-        q.op = op == 'R' ? Request::Op::Read : Request::Op::Write;
+    } else if (op == 'R' || op == 'W' || op == 'S' || op == 'Q') {
+        q.op = op == 'R' ? Request::Op::Read : op == 'W' ? Request::Op::Write : op == 'S' ? Request::Op::Secret : Request::Op::Secrets;
         if (!r.Text(&q.component, 64)) return Refuse(why, r.why());
         if (!IsComponentId(q.component) || IsBuiltInComponent(q.component)) return Refuse(why, L"the request names no component");
+        if (op == 'S') {
+            Change c;
+            char remove;
+            std::wstring value;
+            if (!r.Text(&c.key, kMaxKey * 4) || !r.Byte(&remove)) return Refuse(why, r.why());
+            if (remove != 0 && remove != 1) return Refuse(why, L"a change neither sets nor removes");
+            c.remove = remove == 1;
+            if (!c.remove) {
+                if (!r.Text(&value, alc::kMaxSecret * 4)) return Refuse(why, r.why());
+                c.value = Value::String(std::move(value));
+            }
+            q.changes.push_back(std::move(c));
+        }
         if (op == 'W') {
             uint64_t n = 0;
             if (!r.Count(&n, 256)) return Refuse(why, r.why());
@@ -511,7 +666,7 @@ std::string EncodeAnswer(Request::Op op, const Answer &answer) {
         return std::move(w.out());
     }
     w.Byte('K');
-    if (op == Request::Op::List) {
+    if (op == Request::Op::List || op == Request::Op::Secret || op == Request::Op::Secrets) {
         w.Count(answer.components.size());
         for (const std::wstring &c : answer.components) w.Text(c);
     } else {
@@ -530,7 +685,7 @@ bool DecodeAnswer(std::string_view bytes, Request::Op op, Answer *out, std::wstr
         if (!r.Text(&a.why, 4000)) return Refuse(why, r.why());
     } else if (tag == 'K') {
         a.ok = true;
-        if (op == Request::Op::List) {
+        if (op == Request::Op::List || op == Request::Op::Secret || op == Request::Op::Secrets) {
             uint64_t n = 0;
             if (!r.Count(&n, 100000)) return Refuse(why, r.why());
             for (uint64_t i = 0; i < n; ++i) {
@@ -564,6 +719,18 @@ Answer Serve(const Request &request, bool systemOnly) {
         w.block = Block::Store;
         w.changes = request.changes;
         a.ok = Commit(request.component, w, systemOnly, &a.block, &a.why);
+        break;
+    }
+    case Request::Op::Secret: {
+        const Change c = request.changes.empty() ? Change{} : request.changes[0];
+        a.ok = SetSecret(request.component, c.key, c.value.type() == T::String ? c.value.string() : std::wstring(), c.remove, systemOnly,
+                         &a.components, &a.why);
+        break;
+    }
+    case Request::Op::Secrets: {
+        std::vector<alc::FeedModule> feed;
+        a.ok = ModulesOf(request.component, &feed, &a.why);
+        if (a.ok) a.components = FilledSecrets(request.component);
         break;
     }
     case Request::Op::List: {

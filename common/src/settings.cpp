@@ -556,6 +556,8 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseBool(value, &s.media);
         } else if (key == L"component_input") {
             ok = ParseBool(value, &s.componentInput);
+        } else if (key == L"component_network") {
+            ok = ParseBool(value, &s.componentNetwork);
         } else if (key == L"restart_sign_in") {
             ok = ParseBool(value, &s.restartSignIn);
         } else if (key.substr(0, wcslen(kThemePrefix)) == kThemePrefix) {
@@ -711,6 +713,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"other_displays = " + std::wstring(ToString(s.otherDisplays)) + L"\r\n";
     out += L"media = " + std::wstring(s.media ? L"true" : L"false") + L"\r\n";
     out += L"component_input = " + std::wstring(s.componentInput ? L"true" : L"false") + L"\r\n";
+    out += L"component_network = " + std::wstring(s.componentNetwork ? L"true" : L"false") + L"\r\n";
     out += L"restart_sign_in = " + std::wstring(s.restartSignIn ? L"true" : L"false") + L"\r\n";
     const ClockStyle &style = s.clock;
     out += L"clock_hours = " + std::wstring(ToString(style.hours)) + L"\r\n";

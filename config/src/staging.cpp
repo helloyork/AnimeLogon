@@ -16,6 +16,7 @@
 #include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/componentimages.h"
+#include "animelogon/netallow.h"
 #include "animelogon/scriptcheck.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
@@ -791,6 +792,8 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     for (const auto &[name, bytes] : files)
         if (name.compare(0, 4, L"lib/") == 0) modules.emplace_back(name, std::string(bytes.begin(), bytes.end()));
     if (!scriptcheck::Compiles(parsed, modules, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    // Its network list keeps to the rules, public suffixes and all (the reader checked the rest).
+    if (!netallow::CheckComponent(parsed, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
     for (const auto &[name, bytes] : files) {
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));

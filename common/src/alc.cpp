@@ -13,6 +13,7 @@
 #include <set>
 
 #include "animelogon/data.h"
+#include "animelogon/netallow.h"
 #include "animelogon/pattern.h"
 #include "animelogon/text.h"
 
@@ -396,6 +397,20 @@ bool PlainText(const std::wstring &text, bool lines) {
     return true;
 }
 
+// The words of `s` apart by spaces.
+std::vector<std::wstring> SplitWords(const std::wstring &s) {
+    std::vector<std::wstring> out;
+    size_t i = 0;
+    while (i < s.size()) {
+        while (i < s.size() && s[i] == L' ') ++i;
+        size_t j = i;
+        while (j < s.size() && s[j] != L' ') ++j;
+        if (j > i) out.push_back(s.substr(i, j - i));
+        i = j;
+    }
+    return out;
+}
+
 // `v` is empty: no value, an empty string, an empty list.
 bool Empty(const expr::Value &v) {
     return v.nil() || (v.type() == expr::Value::Type::String && v.string().empty()) ||
@@ -456,6 +471,24 @@ bool ScalarValue(const FeedModule &m, const expr::Value &v, std::wstring *why) {
         if (v.type() != T::String || v.string().size() > kMaxStatus || !PlainText(v.string(), true))
             return Refuse(why, Format(L"%s is a text of at most %zu characters", name.c_str(), kMaxStatus));
         break;
+    case ModuleKind::Secret:
+        if (v.type() != T::String || v.string().empty()) return Refuse(why, name + L" is a text");
+        if (v.string().size() > m.length) return Refuse(why, Format(L"%s has at most %zu characters", name.c_str(), m.length));
+        if (!PlainText(v.string(), false)) return Refuse(why, name + L" is one line, without control characters");
+        if (!m.pattern.empty()) {
+            pattern::Pattern p;
+            if (!p.Compile(m.pattern, nullptr) || !p.Matches(v.string())) return Refuse(why, name + L" does not match the component's pattern");
+        }
+        break;
+    case ModuleKind::Host: {
+        netallow::Pattern web;
+        std::wstring inner;
+        if (v.type() != T::String || !netallow::ParseOrigin(v.string(), &web, nullptr, &inner))
+            return Refuse(why, name + L" is an address such as http://192.168.1.10:8123: " + inner);
+        if ((web.scheme == netallow::Scheme::Http && !m.http) || (web.scheme == netallow::Scheme::Https && !m.https))
+            return Refuse(why, name + (m.https ? L" starts with https://" : L" starts with http://"));
+        break;
+    }
     default: return Refuse(why, name + L" holds no value");
     }
     if (m.required && Empty(v)) return Refuse(why, name + L" cannot be empty");
@@ -821,6 +854,17 @@ public:
                 message_ = L"the id " + m.id + L" is both a setting and a Feed module: a setting is each placement's, a Feed module the component's data";
                 return Failed(error);
             }
+        // What the network list and the secrets name of the Feed is there, whichever came first.
+        for (const Allow &a : out_->network)
+            if (!a.module.empty() && !IsHostModule(a.module)) {
+                message_ = L"<allow host=\"feed." + a.module + L"\"> names no <host> module of the component's <feed>";
+                return Failed(error);
+            }
+        for (const FeedModule &m : out_->feed)
+            if (m.kind == ModuleKind::Secret && m.bind.rfind(L"feed.", 0) == 0 && !IsHostModule(m.bind.substr(5))) {
+                message_ = L"the secret " + m.id + L" is bound to " + m.bind + L", which is no <host> module of the component's <feed>";
+                return Failed(error);
+            }
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         for (const Node *p : PanelNodes(out_->markup)) {
@@ -1165,14 +1209,13 @@ private:
             {L"list", ModuleKind::List},     {L"text", ModuleKind::Text},     {L"number", ModuleKind::Number},
             {L"toggle", ModuleKind::Toggle}, {L"choice", ModuleKind::Choice}, {L"date", ModuleKind::Date},
             {L"time", ModuleKind::Time},     {L"place", ModuleKind::Place},   {L"status", ModuleKind::Status},
-            {L"note", ModuleKind::Note}};
-        if (e.name == L"secret" || e.name == L"host")
-            return Fail(eat, L"<" + e.name + L"> belongs to backends, which this version of AnimeLogon does not run: it is not taken yet");
+            {L"note", ModuleKind::Note},     {L"secret", ModuleKind::Secret}, {L"host", ModuleKind::Host}};
         const auto kind = std::find_if(std::begin(kKinds), std::end(kKinds), [&](const auto &k) { return e.name == k.first; });
         if (kind == std::end(kKinds)) return Fail(eat, L"unknown Feed module <" + e.name + L">");
         FeedModule m;
         m.kind = kind->second;
-        if (inList && (m.kind == ModuleKind::List || m.kind == ModuleKind::Status || m.kind == ModuleKind::Note))
+        if (inList && (m.kind == ModuleKind::List || m.kind == ModuleKind::Status || m.kind == ModuleKind::Note || m.kind == ModuleKind::Secret ||
+                       m.kind == ModuleKind::Host))
             return Fail(eat, L"a list's items hold text, number, toggle, choice, date, time and place fields, not <" + e.name + L">");
         // What each kind takes besides id, label and detail.
         std::vector<const wchar_t *> takes = {L"id", L"label", L"detail"};
@@ -1187,6 +1230,8 @@ private:
         case ModuleKind::Time: takes.insert(takes.end(), {L"min", L"max", L"required", L"readonly"}); break;
         case ModuleKind::Status: break;
         case ModuleKind::Note: takes = {L"label", L"text"}; break;
+        case ModuleKind::Secret: takes.insert(takes.end(), {L"bind", L"max", L"pattern"}); break;
+        case ModuleKind::Host: takes.insert(takes.end(), {L"schemes", L"required"}); break;
         }
         if (inList) takes.erase(std::remove_if(takes.begin(), takes.end(), [](const wchar_t *n) { return std::wcscmp(n, L"readonly") == 0; }), takes.end());
         for (const auto &a : e.attributes)
@@ -1226,6 +1271,39 @@ private:
                 std::fabs(m.min) > 1e15 || std::fabs(m.max) > 1e15)
                 return Fail(eat, L"the range of " + m.id + L" is not a range");
             m.hasMin = e.Find(L"min") != nullptr;
+            break;
+        case ModuleKind::Secret: {
+            m.length = kMaxSecret;
+            if (!Count(e, L"max", kMaxSecret, &m.length)) return false;
+            if (const std::wstring *p = e.Find(L"pattern")) {
+                pattern::Pattern compiled;
+                std::wstring why;
+                if (p->empty() || !compiled.Compile(*p, &why)) return Fail(eat, L"the pattern of " + m.id + L": " + (p->empty() ? L"it is empty" : why));
+                m.pattern = *p;
+            }
+            // Where its value may go: an address pattern of the network list's form, or a <host>
+            // module (checked once the whole file is read).
+            m.bind = Get(e, L"bind");
+            if (m.bind.empty()) return Fail(eat, L"the secret " + m.id + L" needs bind: the addresses its value may be sent to");
+            if (m.bind.rfind(L"feed.", 0) == 0) {
+                if (!IsSettingId(m.bind.substr(5))) return Fail(eat, L"bind=\"feed.<id>\" names a <host> module of the Feed");
+            } else {
+                netallow::Pattern p;
+                std::wstring why;
+                if (!netallow::ParsePattern(m.bind, &p, &why)) return Fail(eat, L"the bind of " + m.id + L": " + why);
+            }
+            break;
+        }
+        case ModuleKind::Host:
+            if (const std::wstring *s = e.Find(L"schemes")) {
+                m.http = m.https = false;
+                for (const std::wstring &word : SplitWords(*s)) {
+                    if (word == L"http") m.http = true;
+                    else if (word == L"https") m.https = true;
+                    else return Fail(eat, L"the schemes of " + m.id + L" are http, https or both, apart by spaces");
+                }
+                if (!m.http && !m.https) return Fail(eat, L"the schemes of " + m.id + L" are http, https or both, apart by spaces");
+            }
             break;
         case ModuleKind::Date:
         case ModuleKind::Time: {
@@ -1281,6 +1359,8 @@ private:
         return true;
     }
 
+    // The network list (netallow.h): each entry's form here; whether a wildcard covers a public
+    // suffix is the import's to check (netallow::CheckComponent), with the list of suffixes.
     bool Network(const xml::Element &section, size_t at) {
         if (!section.attributes.empty()) return Fail(at, L"<network> has no attributes");
         for (const xml::Element &e : section.children) {
@@ -1288,10 +1368,34 @@ private:
             if (e.name != L"allow") return Fail(eat, L"<network> holds <allow> entries");
             if (!OnlyAttributes(e, {L"url", L"host", L"label"})) return false;
             if (!e.Find(L"url") == !e.Find(L"host")) return Fail(eat, L"an <allow> has a url or a host");
-            if (Get(e, L"label").empty()) return Fail(eat, L"an <allow> needs a label saying what the address is for");
+            Allow a;
+            a.label = Get(e, L"label");
+            if (a.label.empty() || a.label.size() > kMaxLabel || HasControl(a.label))
+                return Fail(eat, L"an <allow> needs a label of at most 80 characters saying what the address is for");
+            if (e.Find(L"url")) {
+                a.url = Get(e, L"url");
+                netallow::Pattern p;
+                std::wstring why;
+                if (!netallow::ParsePattern(a.url, &p, &why)) return Fail(eat, L"<allow url=\"" + a.url + L"\">: " + why);
+                for (const Allow &b : out_->network)
+                    if (b.url == a.url) return Fail(eat, L"the address " + a.url + L" is allowed twice");
+            } else {
+                const std::wstring host = Get(e, L"host");
+                if (host.rfind(L"feed.", 0) != 0 || !IsSettingId(host.substr(5)))
+                    return Fail(eat, L"<allow host> names a <host> module of the Feed: host=\"feed.<id>\"");
+                a.module = host.substr(5);
+                for (const Allow &b : out_->network)
+                    if (b.module == a.module) return Fail(eat, L"the address feed." + a.module + L" is allowed twice");
+            }
+            if (out_->network.size() >= netallow::kMaxEntries) return Fail(eat, L"a component's network list has at most 32 entries");
+            out_->network.push_back(std::move(a));
         }
-        out_->network = section.children;
         return true;
+    }
+
+    bool IsHostModule(const std::wstring &id) const {
+        const FeedModule *m = FindModule(out_->feed, id);
+        return m && m->kind == ModuleKind::Host;
     }
 
     // --- the file's top level and its markup -----------------------------------------------

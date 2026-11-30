@@ -110,7 +110,7 @@ TEST(alc_reads_a_weather_component) {
     CHECK(c.settings.size() == 2);
     CHECK(c.settings[0].kind == alc::SettingKind::Place);
     CHECK(c.settings[1].options.size() == 2);
-    CHECK(c.network.size() == 1 && *c.network[0].Find(L"url") == L"https://api.open-meteo.com/v1/*");
+    CHECK(c.network.size() == 1 && c.network[0].url == L"https://api.open-meteo.com/v1/*" && c.network[0].module.empty());
     CHECK(c.backend && !c.frontend);
     CHECK(c.backend->source.find(L"if a < b and c > d then end") != std::wstring::npos);
     CHECK(c.backend->line == 15);  // the script's first line is the rest of the <script> line
@@ -248,7 +248,7 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<settings><number id=\"x\" label=\"x\"/><toggle id=\"x\" label=\"y\"/></settings>", L"declared twice"));
     CHECK(Fails(kMeta + L"<settings><place id=\"p\" label=\"p\"/></settings>", L"a place needs a default"));
     CHECK(Fails(kMeta + L"<settings/><settings/>", L"written twice"));
-    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\"/></list></feed>", L"belongs to backends"));
+    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\" bind=\"https://a.example/*\"/></list></feed>", L"a list's items hold"));
     CHECK(Fails(kMeta + L"<network><allow url=\"https://a.com/*\"/></network>", L"needs a label"));
     CHECK(Fails(kMeta + L"<channel listen=\"a\" emit=\"b\" label=\"x\"/>", L"listens or emits"));
     CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));

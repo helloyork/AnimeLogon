@@ -98,6 +98,16 @@ enum class ModuleKind {
     Place,   // a table {lat, lon, name}
     Status,  // a string the backend writes; the Feed page shows it and does not change it
     Note,    // words of the author's on the page, with links in them; no value
+    // A personal token or a private address (an ICS link): never in the store. The service keeps it
+    // apart (componentdata.h SetSecret); only the network process ever has its value, and puts it
+    // into a request where the script writes {secret.<id>}, only for addresses its `bind` covers.
+    // The backend sees secret.<id> as true while it is filled in. The Feed page writes it and never
+    // shows it back.
+    Secret,
+    // The address of the person's own service (Home Assistant, a NAS): "scheme://host[:port]". The
+    // network list may name it (<allow host="feed.<id>"/>); so only the person writes it, on the Feed
+    // page, never the backend or a push channel.
+    Host,
 };
 
 struct FeedModule {
@@ -121,7 +131,14 @@ struct FeedModule {
     std::wstring from, to;
     std::vector<Option> options;     // Choice
     std::vector<FeedModule> fields;  // List: its items' fields
+    // Secret: where its value may be sent, as written: an address pattern (netallow.h) or
+    // "feed.<id>" of a Host module. Its `length` and `pattern` check the value as for a Text.
+    std::wstring bind;
+    // Host: the schemes the person may give, "http", "https" or both (the default).
+    bool http = true, https = true;
 };
+
+constexpr size_t kMaxSecret = 4096;  // characters of a secret's value
 
 constexpr size_t kMaxFeedModules = 32;  // modules of one component, notes included
 constexpr size_t kMaxListFields = 16;   // fields of one list's items
@@ -217,6 +234,14 @@ constexpr size_t kMaxKeys = 8;  // keys one component takes
 // is not one, or a key no component may take.
 unsigned KeyCode(std::wstring_view name);
 
+// An entry of the component's network list (<network><allow .../></network>, netallow.h): an
+// address pattern it names, or a Host module of its Feed whose address the person fills in.
+struct Allow {
+    std::wstring url;     // as written; empty for a Host module's
+    std::wstring module;  // <allow host="feed.<id>">: the module's id; empty for a url
+    std::wstring label;   // what the address is for, in the author's words
+};
+
 struct Component {
     int format = 2;
     std::wstring name, author;
@@ -228,9 +253,10 @@ struct Component {
     int pages = 1;
     // Its Feed modules (<feed>), in the order written.
     std::vector<FeedModule> feed;
-    // The sections later stages read, as elements: <network>'s entries, <channel> declarations and
-    // <sources>.
-    std::vector<xml::Element> network, channels, sources;
+    // Its network list, in the order written (at most netallow::kMaxEntries).
+    std::vector<Allow> network;
+    // The sections later stages read, as elements: <channel> declarations and <sources>.
+    std::vector<xml::Element> channels, sources;
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;
     std::optional<Script> backend, frontend;
