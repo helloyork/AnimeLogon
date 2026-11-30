@@ -8,6 +8,7 @@
 #include <set>
 
 #include "animelogon/autocolor.h"
+#include "animelogon/capabilities.h"
 #include "animelogon/clock.h"
 #include "animelogon/i18n.h"
 #include "animelogon/paths.h"
@@ -424,29 +425,36 @@ void Library::Move(const std::wstring &from, const std::wstring &to) {
 
 void Library::OnlyUsedBy(const std::wstring &id, std::vector<std::wstring> *wallpapers,
                          std::vector<std::wstring> *components) const {
-    // What a theme names, in theme.xml and in its overrides.
-    auto refs = [this](const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c) {
+    // What a theme names, in theme.xml and in its overrides. `brought` gets the components its
+    // theme.xml names, which came with it.
+    auto refs = [this](const std::wstring &t, std::set<std::wstring> *w, std::set<std::wstring> *c,
+                       std::set<std::wstring> *brought = nullptr) {
         theme::Theme own;
         if (t == kDefaultTheme || stores_.Store().LoadTheme(t, &own, nullptr)) {
             if (t == kDefaultTheme) own = theme::Default();
             w->insert(own.wallpaper);
-            for (const theme::Instance &i : own.components) c->insert(i.ref);
+            for (const theme::Instance &i : own.components) {
+                c->insert(i.ref);
+                if (brought) brought->insert(i.ref);
+            }
         }
         const ThemeOverrides &o = set_.OverridesFor(t);
         if (o.wallpaper) w->insert(*o.wallpaper);
         for (const auto &[instance, io] : o.instances)
             if (io.ref) c->insert(*io.ref);
     };
-    std::set<std::wstring> mineW, mineC, otherW, otherC, others;
-    refs(id, &mineW, &mineC);
+    std::set<std::wstring> mineW, mineC, mineBrought, otherW, otherC, others;
+    refs(id, &mineW, &mineC, &mineBrought);
     for (const ThemeEntry &e : themes_) others.insert(e.id);
     for (const auto &[t, o] : set_.themeOverrides) others.insert(t);
     others.erase(id);
     for (const std::wstring &t : others) refs(t, &otherW, &otherC);
     for (const std::wstring &w : mineW)
         if (IsWallpaperId(w) && !otherW.count(w)) wallpapers->push_back(w);
-    for (const std::wstring &c : mineC)
-        if (IsComponentId(c) && !IsBuiltInComponent(c) && !otherC.count(c)) components->push_back(c);
+    // A component goes with the theme only when it came with it: its theme.xml names it and the
+    // person did not install it on their own. One added from the component library stays there.
+    for (const std::wstring &c : mineBrought)
+        if (IsComponentId(c) && !IsBuiltInComponent(c) && !IsStandalone(c) && !otherC.count(c)) components->push_back(c);
 }
 
 // --- the theme open on its page ------------------------------------------------------------
@@ -678,23 +686,71 @@ bool Library::SetVisible(const std::wstring &instance, bool visible) {
 }
 
 std::wstring Library::AddInstance(const std::wstring &component) {
+    return open_.empty() ? L"" : AddInstanceTo(open_, component);
+}
+
+std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstring &component) {
     skin::Skin skin;
-    if (open_.empty() || !LoadSkin(component, &skin)) return L"";
-    const theme::Theme own = Own(open_), edited = Edited(open_);
+    if (!Entry(target) || !LoadSkin(component, &skin)) return L"";
+    const theme::Theme own = Own(target), edited = Edited(target);
     if (edited.components.size() >= theme::kMaxInstances) return L"";
     // An instance id names the component where it can; an imported one goes by its id's start.
     const std::wstring stem = theme::IsInstanceId(component) ? component : L"c" + component.substr(0, 8);
-    const ThemeOverrides &o = set_.OverridesFor(open_);
+    const ThemeOverrides &o = set_.OverridesFor(target);
     auto taken = [&](const std::wstring &id) {
         return own.Find(id) || edited.Find(id) || o.instances.count(id) || id == L"wallpaper" || id == L"fit";
     };
     std::wstring id = stem;
     for (int n = 2; taken(id) && n < 100; ++n) id = stem + L"-" + std::to_wstring(n);
     if (taken(id) || !theme::IsInstanceId(id)) return L"";
-    Step(0);
-    Overrides().instances[id].ref = component;
-    Tidy();
+    // On the open theme's page it is a step to undo; added to another theme, it is not.
+    if (target == open_) Step(0);
+    set_.themeOverrides[target].instances[id].ref = component;
+    Tidy(target);
     return id;
+}
+
+bool Library::MarkStandalone(const std::wstring &component) {
+    if (!IsComponentId(component) || IsBuiltInComponent(component)) return false;
+    auto &list = set_.standaloneComponents;
+    if (std::find(list.begin(), list.end(), component) != list.end()) return false;
+    if (list.size() >= kStandaloneComponentsMax) return false;
+    list.push_back(component);
+    return true;
+}
+
+bool Library::ForgetComponent(const std::wstring &component) {
+    auto &list = set_.standaloneComponents;
+    const auto gone = std::remove(list.begin(), list.end(), component);
+    if (gone == list.end()) return false;
+    list.erase(gone, list.end());
+    return true;
+}
+
+bool Library::IsStandalone(const std::wstring &component) const {
+    const auto &list = set_.standaloneComponents;
+    return std::find(list.begin(), list.end(), component) != list.end();
+}
+
+std::vector<std::wstring> Library::ComponentUsers(const std::wstring &component) const {
+    std::vector<std::wstring> users;
+    for (const ThemeEntry &e : themes_)
+        for (const theme::Instance &i : Edited(e.id).components)
+            if (i.ref == component) {
+                users.push_back(e.id);
+                break;
+            }
+    return users;
+}
+
+std::wstring Library::BroughtBy(const std::wstring &component) const {
+    if (IsBuiltInComponent(component) || IsStandalone(component)) return L"";
+    for (const ThemeEntry &e : themes_) {
+        if (e.builtIn) continue;
+        for (const theme::Instance &i : Own(e.id).components)
+            if (i.ref == component) return e.id;
+    }
+    return L"";
 }
 
 bool Library::RemoveInstance(const std::wstring &instance) {
@@ -1548,10 +1604,31 @@ void Library::WriteLibrary(json::Writer &w) const {
     wallpaper(kNoWallpaper);
     w.EndArray();
 
+    // The component library's entries: where each came from, which themes show it, and what it can
+    // do beyond showing things (the same lines the confirmation before installing lists).
     w.Key(L"components").BeginArray();
     for (const ComponentEntry &c : components_) {
         w.BeginObject().Member(L"id", c.id).Member(L"name", c.builtIn ? i18n::Label(c.name) : c.name).Member(L"author", c.author);
-        w.Member(L"builtIn", c.builtIn).EndObject();
+        w.Member(L"builtIn", c.builtIn).Member(L"category", c.category).Member(L"preview", !c.preview.empty());
+        // A FILETIME as JavaScript's milliseconds since 1970.
+        w.Member(L"installed", c.installed ? (double)((c.installed - 116444736000000000ull) / 10000) : 0.0);
+        const std::wstring by = BroughtBy(c.id);
+        const ThemeEntry *with = by.empty() ? nullptr : Entry(by);
+        const wchar_t *source = c.builtIn ? L"builtin" : !with ? L"standalone" : !PluginOf(by).empty() ? L"plugin" : L"theme";
+        w.Member(L"source", source).Member(L"origin", with ? with->name : L"");
+        w.Key(L"users").BeginArray();
+        for (const std::wstring &t : ComponentUsers(c.id)) w.String(t);
+        w.EndArray();
+        w.Key(L"capabilities").BeginArray();
+        skin::Skin skin;
+        if (!c.builtIn && LoadSkin(c.id, &skin) && skin.format2)
+            for (const alc::Capability &cap : alc::CapabilitiesOf(*skin.format2)) {
+                w.BeginObject().Member(L"id", FromUtf8(cap.id)).Key(L"details").BeginArray();
+                for (const std::wstring &d : cap.details) w.String(d);
+                w.EndArray().EndObject();
+            }
+        w.EndArray();
+        w.EndObject();
     }
     w.EndArray();
 }

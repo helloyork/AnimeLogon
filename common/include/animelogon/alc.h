@@ -121,6 +121,9 @@ struct FeedModule {
     std::wstring from, to;
     std::vector<Option> options;     // Choice
     std::vector<FeedModule> fields;  // List: its items' fields
+    // What the component library's picture of the component shows in its place (`sample`, or a
+    // list's <item> children): never in the store, never on the lock screen. Nil when none is given.
+    expr::Value sample;
 };
 
 constexpr size_t kMaxFeedModules = 32;  // modules of one component, notes included
@@ -137,6 +140,11 @@ constexpr size_t kMaxPlaceName = 128;   // characters of a place's name
 bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstring *why);
 // The module of `feed` whose id is `id`; null for none (a note has none).
 const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_view id);
+// A store block (componentdata.h) of the modules' samples, by their ids: what the component library
+// draws the component with, as if the person had filled in its Feed. Modules without one are left out.
+expr::Value SampleStore(const std::vector<FeedModule> &feed);
+// The most samples a list may give.
+constexpr size_t kMaxListSamples = 20;
 
 // --- markup ---------------------------------------------------------------------------------
 
@@ -220,6 +228,13 @@ unsigned KeyCode(std::wstring_view name);
 struct Component {
     int format = 2;
     std::wstring name, author;
+    // <meta category>: which of the component library's kinds it is (components.h
+    // kComponentCategories), as the author says; a word a later version may know, kept as written.
+    // Empty when not said.
+    std::wstring category;
+    // <meta preview>: an image asset (IsImagePath) the component library shows for it, in place of
+    // drawing it with its samples. Empty when not given.
+    std::wstring preview;
     std::vector<Setting> settings;
     // Each <panel> of the markup in the order it is written, those in blocks too (PanelNodes):
     // the theme page's p1, p2 and so on. A panel an {#each} repeats is one of these.

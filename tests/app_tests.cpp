@@ -781,6 +781,52 @@ TEST(AppLibraryFindsWhatOnlyOneThemeUses) {
     CHECK(components == std::vector<std::wstring>{kBattery});
 }
 
+TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
+    // Theme V's theme.xml names the battery: it came with V, and goes with V.
+    FakeStores s = Stores();
+    s.store.themes[L"eeeeeeeeeeeeeeee"] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                          "<component id=\"b\" ref=\"0a7b0a7b0a7b0a7b\"/></theme>";
+    app::Library l(s);
+    CHECK(l.BroughtBy(kBattery) == L"eeeeeeeeeeeeeeee" && l.BroughtBy(kClockComponent).empty());
+    CHECK(l.ComponentUsers(kBattery) == std::vector<std::wstring>{L"eeeeeeeeeeeeeeee"});
+    // Added to theme T from the component library, T not open: no step to undo there, and deleting T
+    // never takes it, as T's theme.xml does not name it.
+    CHECK(!l.AddInstanceTo(kThemeT, kBattery).empty() && !l.AddInstanceTo(L"ffffffffffffffff", kBattery).size());
+    CHECK(l.Edited(kThemeT).components.size() == 2 && l.ComponentUsers(kBattery).size() == 2);
+    std::vector<std::wstring> wallpapers, components;
+    l.OnlyUsedBy(kThemeT, &wallpapers, &components);
+    CHECK(components.empty());
+    // T shows it too, so V keeps it while T does; without T's, V would take it.
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components.empty());
+    l.Forget(kThemeT);
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components == std::vector<std::wstring>{kBattery});
+    // Installed on its own, it stays when the theme that names it goes, and settings.ini keeps that.
+    CHECK(l.MarkStandalone(kBattery) && !l.MarkStandalone(kBattery) && !l.MarkStandalone(kClockComponent));
+    components.clear();
+    l.OnlyUsedBy(L"eeeeeeeeeeeeeeee", &wallpapers, &components);
+    CHECK(components.empty() && l.BroughtBy(kBattery).empty());
+    CHECK(l.Save() && s.written.find(L"\r\nstandalone_components = " + kBattery + L"\r\n") != std::wstring::npos);
+    // The page is told where each component came from and which themes show it.
+    json::Writer w;
+    w.BeginObject();
+    l.WriteLibrary(w);
+    w.EndObject();
+    json::Value v;
+    CHECK(json::Parse(w.text(), &v));
+    bool seen = false;
+    for (const json::Value &c : v[L"components"].Items())
+        if (c[L"id"].Str() == kBattery) {
+            seen = true;
+            CHECK(c[L"source"].Str() == L"standalone" && c[L"users"].size() == 1 && c[L"capabilities"].size() == 0);
+        } else {
+            CHECK(c[L"source"].Str() == L"builtin" && c[L"users"].size() >= 2);
+        }
+    CHECK(seen);
+    CHECK(l.ForgetComponent(kBattery) && !l.ForgetComponent(kBattery) && l.settings().standaloneComponents.empty());
+}
+
 TEST(AppLibraryBindsEachPluginToItsOneTheme) {
     // Theme T is wallpaper X's, and X is a plugin: T is that plugin's theme.
     FakeStores s = Stores();

@@ -716,6 +716,14 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         }
     };
     scan(c->markup);
+    // The component library: its kind, and the picture it shows in place of drawing it.
+    if (c->category.empty())
+        notes->push_back(L"<meta> gives no category: the component library lists it under Other");
+    else if (!IsComponentCategory(c->category))
+        notes->push_back(L"category \"" + c->category + L"\" is not one this version knows (time, weather, media, tasks, system, "
+                         L"text, picture, control): the component library lists it under Other");
+    if (!c->preview.empty() && !decoded.count(c->preview))
+        problems->push_back(L"<meta preview=\"" + c->preview + L"\"> names an image that is not there");
     const alc::Reads reads = alc::Instance(c, {}).reads();
     std::wstring what;
     auto add = [&](bool yes, const wchar_t *word) {

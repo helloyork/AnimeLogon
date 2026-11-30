@@ -431,7 +431,7 @@ function Overview() {
           ))}
         </div>
         <div className="adds">
-          <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => openDialog({ kind: 'addComponent' })}>{tr('inspector.add')}</Button>
+          <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => setState({ adding: true, addHover: null })}>{tr('inspector.add')}</Button>
           {/* The same components on other themes, which keep their own wallpapers. Once: they do
               not follow later edits. */}
           {others && (

@@ -1,4 +1,4 @@
-<meta format="2" name="Animated equalizer" author="AnimeLogon"/>
+<meta format="2" name="Animated equalizer" author="AnimeLogon" category="media"/>
 
 <!-- A Lottie animation with two parts, chosen by what plays: its bars bounce while music plays and
      rest while it is paused. The animation (assets/equalizer.json, made for this example) has two

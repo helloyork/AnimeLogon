@@ -32,7 +32,9 @@ import {
   askPreview,
   type Lift,
 } from '../preview';
-import { displayName, getState, instOf, multiPanel, panelKey, ratioLabel, screenOf, select, setState, shapeOf, spanning, useStore, wallSlices } from '../store';
+import { addComponent, displayName, getState, instOf, multiPanel, panelKey, ratioLabel, screenOf, select, setState, shapeOf, spanning, useStore, wallSlices } from '../store';
+import { componentLayerUrl } from '../native';
+import { DRAG_TYPE } from './AddPanel';
 import type { Bound } from '../types';
 import { cx } from '../ui/controls';
 import { setDraft } from './draft';
@@ -117,6 +119,7 @@ export function Canvas() {
   const characters = useRef<HTMLCanvasElement>(null);
   const [stage, setStage] = useState({ left: 0, top: 0, width: 0, height: 0 });
   const [drag, setDrag] = useState<Drag | null>(null);
+  const [dropping, setDropping] = useState(false);  // a component from the list is dragged over the stage
   const [over, setOver] = useState(false);
   const dragRef = useRef<Drag | null>(null);
   dragRef.current = drag;
@@ -463,8 +466,24 @@ export function Canvas() {
           <div
             ref={stageRef}
             data-stage
-            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging')}
+            className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping')}
             style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}
+            // A component dragged from the list of those to add goes where it is dropped.
+            onDragOver={e => {
+              if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              setDropping(true);
+            }}
+            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDropping(false); }}
+            onDrop={e => {
+              setDropping(false);
+              const id = e.dataTransfer.getData(DRAG_TYPE);
+              if (!id) return;
+              e.preventDefault();
+              const r = e.currentTarget.getBoundingClientRect();
+              addComponent(id, { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+            }}
             onPointerDown={onDown}
             onPointerMove={onMove}
             onPointerLeave={() => { setOver(false); if (!dragRef.current) setHover(null); }}
@@ -482,6 +501,10 @@ export function Canvas() {
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
               {pv.url && <Picture url={pv.url} hidden={!!lifted} />}
               {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
+              {/* A component pointed at in the list of those to add, faded, where it would go. */}
+              {s.adding && s.addHover && pv.width > 0 && (
+                <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
+              )}
               {pv.url && motion() && pv.spectra.length > 0 && (
                 // The panels with a spectrum, left out of the picture, moving with the sound; the one
                 // being dragged with a lift moves with the pointer as part of its lifted layer instead.

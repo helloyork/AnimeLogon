@@ -43,9 +43,10 @@ shape, freely placed or turned parts, or anything that moves.
 </panel>
 ```
 
-`<meta format="2" name="..."/>` comes first; it may also say `author` and `pages`
-([Buttons](#buttons)). Then, in any order, the sections below, then the
-markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
+`<meta format="2" name="..."/>` comes first; it may also say `author`, `pages`
+([Buttons](#buttons)), `category` and `preview` ([In the component library](#in-the-component-library)).
+Then, in any order, the sections below, then the markup. Comments are `<!-- ... -->`. The file is
+UTF-8, at most 512 KB.
 
 | Section | What it is |
 |---|---|
@@ -774,6 +775,44 @@ it moves each minute, or each second for a component that reads `time.second` to
 network and keyboard are read only while a component on the screen reads them. The cover and the
 account picture change the component when they change; the person's session prepares them only while
 a component of a theme in use reads them.
+
+## In the component library
+
+The AnimeLogon app lists every installed component on its Components page, by kind, with a picture
+of each. `<meta>` says which kind and which picture:
+
+```svelte
+<meta format="2" name="Today" author="you" category="tasks" preview="assets/preview.png"/>
+```
+
+`category` is one of these words: `time` (time and date), `weather`, `media` (media and music),
+`tasks` (schedule and tasks), `system` (system status), `text` (text and greetings), `picture`
+(pictures and decoration), `control` (controls). A component that says none, or a word this version
+does not know, is listed under Other. Where it came from -- built in, installed on its own, with a
+theme -- and what it can do are worked out by AnimeLogon, not said.
+
+`preview` names an image among the component's assets, shown in place of the component: a
+screenshot of it on a lock screen, at 16:10 or wider. Without one, AnimeLogon draws the component
+itself, on its own over the wallpaper in use, with made-up battery and music, and with its Feed
+modules' **samples** in place of its store -- the page does not start its backend. A module gives its
+sample as `sample`, and a list as `<item>`s whose attributes are its fields' samples:
+
+```svelte
+<feed>
+  <text id="city" label="City" sample="Shanghai"/>
+  <list id="tasks" label="Tasks">
+    <text id="title" label="Task" required="true"/>
+    <toggle id="done" label="Done"/>
+    <item title="Hand in the report" done="true"/>
+    <item title="Call home"/>
+  </list>
+</feed>
+```
+
+A sample is written as the value it stands for: a toggle's `true` or `false`, a number, a place's
+`"lat,lon"` or `"lat,lon,name"`, any other module's text as it is. It must be a value the module takes,
+and a list gives at most 20 items. Samples are never written to the store and never shown on the lock
+screen.
 
 ## Before it is installed
 

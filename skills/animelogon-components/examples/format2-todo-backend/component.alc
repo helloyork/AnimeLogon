@@ -1,4 +1,4 @@
-<meta format="2" name="Today, tickable" author="AnimeLogon"/>
+<meta format="2" name="Today, tickable" author="AnimeLogon" category="tasks"/>
 
 <!-- Today's tasks, as format2-todo shows them, with a backend: pressing a task on the lock screen
      ticks it, or unticks it. The backend changes the store; the Feed page shows the task ticked too

@@ -379,6 +379,13 @@ const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_v
     return nullptr;
 }
 
+expr::Value SampleStore(const std::vector<FeedModule> &feed) {
+    auto block = std::make_shared<expr::Table>();
+    for (const FeedModule &m : feed)
+        if (!m.id.empty() && !m.sample.nil()) block->fields[m.id] = m.sample;
+    return expr::Value::Of(std::move(block));
+}
+
 namespace {
 
 bool Refuse(std::wstring *why, const std::wstring &what) {
@@ -1052,7 +1059,7 @@ private:
     bool Meta(const xml::Element &e, size_t at) {
         if (metaSeen_ || seenOther_) return Fail(at, L"<meta> must come first, once");
         metaSeen_ = true;
-        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages"})) return false;
+        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages", L"category", L"preview"})) return false;
         const std::wstring format = Get(e, L"format");
         if (format == L"1") return Fail(at, L"format 1 components are written as component.xml");
         if (format != L"2") return Fail(at, format.empty() ? L"<meta> needs format=\"2\"" : L"format " + format + L" needs a newer AnimeLogon");
@@ -1063,6 +1070,17 @@ private:
         if (e.Find(L"pages")) {
             out_->pages = PageNumber(Get(e, L"pages"), 20);
             if (!out_->pages) return Fail(at, L"pages is a whole number from 1 to 20");
+        }
+        // A word of lowercase letters: one a later version adds is kept, and shown as "other" here.
+        if (const std::wstring *c = e.Find(L"category")) {
+            const bool word = !c->empty() && c->size() <= 32 &&
+                              std::all_of(c->begin(), c->end(), [](wchar_t ch) { return ch >= L'a' && ch <= L'z'; });
+            if (!word) return Fail(at, L"category is a word of lowercase letters, such as time or weather");
+            out_->category = *c;
+        }
+        if (const std::wstring *p = e.Find(L"preview")) {
+            if (!IsImagePath(*p)) return Fail(at, L"preview names an image in the component's assets, such as assets/preview.png");
+            out_->preview = *p;
         }
         return true;
     }
@@ -1189,6 +1207,9 @@ private:
         case ModuleKind::Note: takes = {L"label", L"text"}; break;
         }
         if (inList) takes.erase(std::remove_if(takes.begin(), takes.end(), [](const wchar_t *n) { return std::wcscmp(n, L"readonly") == 0; }), takes.end());
+        // A sample for the component library's picture; a list gives its samples as <item>s, and its
+        // fields have none of their own.
+        if (!inList && m.kind != ModuleKind::List && m.kind != ModuleKind::Note) takes.push_back(L"sample");
         for (const auto &a : e.attributes)
             if (std::none_of(takes.begin(), takes.end(), [&](const wchar_t *n) { return a.first == n; }))
                 return Fail(eat, L"<" + e.name + L"> has no attribute " + a.first + (inList && a.first == L"readonly" ? L" inside a list: the list itself may be readonly" : L""));
@@ -1240,6 +1261,7 @@ private:
         }
         default: break;
         }
+        std::vector<const xml::Element *> items;  // a list's samples, read once its fields are known
         for (const xml::Element &c : e.children) {
             const size_t cat = starts_[c.line - 1];
             if (m.kind == ModuleKind::Choice) {
@@ -1253,6 +1275,8 @@ private:
                     return Fail(cat, L"the option " + option.value + L" is written twice");
                 if (m.options.size() >= skin::kMaxOptions) return Fail(cat, L"a choice has too many options");
                 m.options.push_back(std::move(option));
+            } else if (m.kind == ModuleKind::List && c.name == L"item") {
+                items.push_back(&c);
             } else if (m.kind == ModuleKind::List) {
                 FeedModule field;
                 if (!Module(c, true, &field)) return false;
@@ -1265,8 +1289,74 @@ private:
         }
         if (m.kind == ModuleKind::Choice && m.options.empty()) return Fail(eat, L"the choice " + m.id + L" needs options");
         if (m.kind == ModuleKind::List && m.fields.empty()) return Fail(eat, L"the list " + m.id + L" needs fields for its items");
+        if (!Samples(e, items, &m)) return false;
         *out = std::move(m);
         return true;
+    }
+
+    // A module's sample from its `sample` attribute, or a list's from its <item>s, each a field's
+    // values by the field's id; then checked as any value the module takes.
+    bool Samples(const xml::Element &e, const std::vector<const xml::Element *> &items, FeedModule *m) {
+        const size_t eat = starts_[e.line - 1];
+        std::wstring why;
+        if (m->kind == ModuleKind::List) {
+            if (items.empty()) return true;
+            if (items.size() > kMaxListSamples) return Fail(eat, L"a list gives at most 20 sample items");
+            auto list = std::make_shared<expr::Table>();
+            for (const xml::Element *item : items) {
+                const size_t iat = starts_[item->line - 1];
+                if (!item->children.empty()) return Fail(iat, L"an <item> holds nothing: its fields' samples are its attributes");
+                auto fields = std::make_shared<expr::Table>();
+                for (const auto &[name, text] : item->attributes) {
+                    const FeedModule *f = FindModule(m->fields, name);
+                    if (!f) return Fail(iat, L"the list " + m->id + L" has no field " + name);
+                    expr::Value v;
+                    if (!SampleValue(*f, text, &v)) return Fail(iat, L"the sample of " + name + L" is not a value it takes");
+                    fields->fields[name] = std::move(v);
+                }
+                list->list.push_back(expr::Value::Of(std::move(fields)));
+            }
+            m->sample = expr::Value::Of(std::move(list));
+        } else {
+            const std::wstring *text = e.Find(L"sample");
+            if (!text) return true;
+            if (!SampleValue(*m, *text, &m->sample)) return Fail(eat, L"the sample of " + m->id + L" is not a value it takes");
+        }
+        if (!IsModuleValue(*m, m->sample, &why)) return Fail(eat, L"the sample of " + m->id + L": " + why);
+        return true;
+    }
+
+    // `text` as the value of a module of that kind: a toggle's true or false, a number, a place's
+    // "lat,lon" or "lat,lon,name", and any other kind's text as it is.
+    static bool SampleValue(const FeedModule &m, const std::wstring &text, expr::Value *out) {
+        switch (m.kind) {
+        case ModuleKind::Number: {
+            double n = 0;
+            if (!ParseNumber(text, &n)) return false;
+            *out = expr::Value::Number(n);
+            return true;
+        }
+        case ModuleKind::Toggle:
+            if (text != L"true" && text != L"false") return false;
+            *out = expr::Value::Boolean(text == L"true");
+            return true;
+        case ModuleKind::Place: {
+            const size_t a = text.find(L','), b = a == std::wstring::npos ? a : text.find(L',', a + 1);
+            double lat = 0, lon = 0;
+            if (a == std::wstring::npos || !ParseNumber(text.substr(0, a), &lat) ||
+                !ParseNumber(text.substr(a + 1, b == std::wstring::npos ? std::wstring::npos : b - a - 1), &lon))
+                return false;
+            auto t = std::make_shared<expr::Table>();
+            t->fields[L"lat"] = expr::Value::Number(lat);
+            t->fields[L"lon"] = expr::Value::Number(lon);
+            if (b != std::wstring::npos) t->fields[L"name"] = expr::Value::String(text.substr(b + 1));
+            *out = expr::Value::Of(std::move(t));
+            return true;
+        }
+        case ModuleKind::List:
+        case ModuleKind::Note: return false;
+        default: *out = expr::Value::String(text); return true;
+        }
     }
 
     bool Feed(const xml::Element &section, size_t at) {

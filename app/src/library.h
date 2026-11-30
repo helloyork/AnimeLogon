@@ -151,6 +151,22 @@ public:
     bool SetVisible(const std::wstring &instance, bool visible);
     // Adds an instance of `component`; returns its id, or empty when the theme has no room.
     std::wstring AddInstance(const std::wstring &component);
+    // The same on any installed theme, from the component library: a step to undo only when it
+    // is the open theme. settings.ini is not saved here.
+    std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component);
+
+    // --- the component library ----------------------------------------------------------------
+    // Remembers an imported component as installed on its own (settings.h `standalone_components`),
+    // so that deleting a theme never takes it. True when the list changed and is to be saved.
+    bool MarkStandalone(const std::wstring &component);
+    // Takes a removed component off that list. True when it changed.
+    bool ForgetComponent(const std::wstring &component);
+    bool IsStandalone(const std::wstring &component) const;
+    // The installed themes that show `component`, as shown (Edited), in the theme list's order.
+    std::vector<std::wstring> ComponentUsers(const std::wstring &component) const;
+    // The theme an imported component came with: the first installed theme whose theme.xml names it,
+    // unless the person installed it on their own. Empty for a built-in one and for one on its own.
+    std::wstring BroughtBy(const std::wstring &component) const;
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
     // Gives each theme of `targets` the open theme's components as they are now: the same

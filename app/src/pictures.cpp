@@ -292,6 +292,19 @@ bool Pictures::Wallpaper(const std::wstring &ref, Scaling fit, UINT width, UINT 
     return true;
 }
 
+bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Picture *out) {
+    skin::Skin skin;
+    if (!width || !height || !library_.LoadSkin(ref, &skin)) return false;
+    skin.sampled = true;
+    const skin::Resolved resolved = skin::Resolve(skin, {});
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    const data::Snapshot sample = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+    return preview_.Render(Clear(width, height), resolved, library_.settings().clock, UserFormat(), now, out, nullptr, true, &sample);
+}
+
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
                      const data::Snapshot *data, const std::wstring &themeId) {

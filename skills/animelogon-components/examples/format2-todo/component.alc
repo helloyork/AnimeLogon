@@ -1,4 +1,4 @@
-<meta format="2" name="Today" author="AnimeLogon"/>
+<meta format="2" name="Today" author="AnimeLogon" category="tasks"/>
 
 <!-- Today's tasks, written on the AnimeLogon app's Component data page (its Feed): a list the
      person adds to, ticks, puts in order and deletes from there. The component has no backend, so
@@ -17,6 +17,9 @@
   <list id="tasks" label="Tasks" max="100">
     <text id="title" label="Task" max="200" required="true"/>
     <toggle id="done" label="Done"/>
+    <item title="Hand in the report" done="true"/>
+    <item title="Buy groceries"/>
+    <item title="Call home"/>
   </list>
 </feed>
 
