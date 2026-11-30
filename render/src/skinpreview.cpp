@@ -191,12 +191,13 @@ bool SkinPreview::Render(const Picture &background, const skin::Resolved &skin, 
 bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const alc::Instance> &instance, bool locked,
                          const ClockStyle &style, const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
                          std::vector<SkinView::Bound> *bounds, bool transparent, const data::Snapshot *data,
-                         const spectrum::Frame *audio) {
+                         const spectrum::Frame *audio, const expr::Value *store) {
     return Finish(
         background,
         [&](SkinView &v) {
             v.SetSession(locked, L"");
             v.Set(instance, style, format);
+            if (store) v.SetStore(*store);
         },
         now, out, bounds, transparent, data, audio);
 }
