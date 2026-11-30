@@ -94,6 +94,7 @@ private:
             return true;
         }
         if (c == L'-' || (c >= L'0' && c <= L'9')) return Number(out);
+        if (c == L']' || c == L'}') return Fail(L"a value is expected before this; JSON has no ',' after the last item");
         return Fail(L"this is not JSON");
     }
     bool Object(Value *out, int depth) {

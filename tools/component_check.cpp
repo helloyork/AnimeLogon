@@ -820,7 +820,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                 line += m->readonly || m->kind == alc::ModuleKind::Status
                             ? L", the Feed module it fills (checked by its rules)"
                             : L"; the Feed page writes it too, and whichever writes last wins";
-            if (c->backend) line += L"; its backend also sees each push (on_push)";
+            if (c->backend) line += L"; its backend may take each push too (on_push)";
         }
         notes->push_back(line);
     }
