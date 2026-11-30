@@ -210,13 +210,8 @@ private:
 
     // --- the Feed page (host_feed.cpp): the components' own data, read and written through the
     // AnimeLogon service (feeddata.h)
-    struct FeedUse {
-        std::wstring theme, monitor;  // `monitor` in per-monitor mode, else empty
-    };
     // A page message about the Feed; false when `op` is not one.
     bool OnFeedMessage(const std::wstring &op, const json::Value &m);
-    // The themes the logon screen shows now, each with its display in per-monitor mode.
-    std::vector<FeedUse> FeedThemes() const;
     void SendFeed();
     void FeedWrite(const json::Value &m);
     void FeedLock(bool locked);

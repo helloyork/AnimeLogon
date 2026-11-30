@@ -63,6 +63,9 @@ export interface State {
   // view (a theme's page asked for it); a new object each time it is asked for.
   feed: Feed | null;
   feedFocus: { component: string } | null;
+  // The theme whose cards the Feed page shows, or FEED_OTHER for the components no theme holds;
+  // null until the page is first entered after the app starts, when it takes the library's.
+  feedTheme: string | null;
 }
 
 let state: State = {
@@ -87,6 +90,7 @@ let state: State = {
   setup: false,
   feed: null,
   feedFocus: null,
+  feedTheme: null,
 };
 const listeners = new Set<() => void>();
 
@@ -431,10 +435,17 @@ export function removeFontFlow(id: string) {
 export const global = (key: string, value: string | number | boolean) => send('global', { key, value: String(value) });
 
 /* --- the Feed page --- */
-// The component's card on the Feed page, from a theme's page: the theme stays open under the library.
+// What the Feed page's list chooses for the components that no theme holds; not a theme's id.
+export const FEED_OTHER = 'other';
+// The theme chosen in the library: the one in use, or the main display's with a theme for each display.
+export function libraryTheme() {
+  return perMonitor() ? screenTheme(mainMonitor().key) : state.lib?.current ?? '';
+}
+// The component's card on the Feed page, from a theme's page: that theme is chosen in the page's
+// list, and the theme stays open under the library.
 export function openFeed(component: string) {
   setTab('feed');
-  setState({ feedFocus: { component } });
+  setState({ feedFocus: { component }, ...(state.open ? { feedTheme: state.open.id } : {}) });
 }
 // Writes one module's value of a component's data, or with null removes it; the card shows it at once
 // and the native side says what the service kept.

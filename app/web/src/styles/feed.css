@@ -1,4 +1,63 @@
-/* The Feed page: a card for each component, in columns as tall as their cards. */
+/* The Feed page: the library's themes in a list down the left that scrolls on its own, and beside it
+   a card for each component of the theme chosen, in columns as tall as their cards. */
+.feedpage { flex: 1; min-height: 0; display: flex; }
+.feedpage > .scroll { min-width: 0; }
+.feednav {
+  flex: none;
+  width: 272px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--s6) var(--s3) var(--s6);
+  border-right: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.feednav-head { margin: 0 var(--s2) var(--s2); color: var(--text-2); font: 600 12px/18px var(--font); }
+.feednav [role=tablist] { display: flex; flex-direction: column; gap: 2px; }
+/* A theme: its picture, its name, then whether it is in use and how many of its components keep
+   data. The one chosen is shaded, with the accent's mark at its start, as Windows' navigation has. */
+.fnav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  width: 100%;
+  min-height: 61px;
+  padding: var(--s2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fnav:hover { background: var(--surface-2); }
+.fnav[aria-selected=true] { background: var(--surface-3); }
+.fnav[aria-selected=true]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  margin-top: -9px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.fnav .pic { position: relative; flex: none; width: 80px; height: 45px; overflow: hidden; border-radius: var(--r-sm); background: #000; }
+.fnav .pic > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.fnav .pic::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--border); pointer-events: none; }
+.fnav .pic.other { display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); }
+.fnav .words { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fnav .nm { font: 600 13px/20px var(--font); }
+.fnav .sum { color: var(--text-2); font-size: 12px; line-height: 16px; }
+.fnav.quiet .nm { font-weight: 400; }
+.fnav.quiet .sum { color: var(--text-3); }
+@media (max-width: 900px) {
+  .feednav { width: 232px; }
+  .fnav .pic { width: 64px; height: 36px; }
+}
+
 .page.feed .pagehead { align-items: flex-start; }
 .page.feed .pagehead .titles { min-width: 0; }
 .page.feed .pagehead .titles .t-cap { margin: 2px 0 0; }
@@ -6,6 +65,7 @@
 .page.feed .lockstate { display: inline-flex; align-items: center; gap: var(--s1); margin: 0; color: var(--text-2); }
 .page.feed .lockstate svg { width: 14px; height: 14px; }
 .page.feed > .notice { margin-bottom: var(--s6); }
+.page.feed .sechead .t-cap { margin: 0; }
 
 .feed-grid { columns: 336px; column-gap: var(--s4); }
 .feed-empty { margin: var(--s2) 0 0 2px; }
@@ -24,7 +84,9 @@
 @media (prefers-reduced-motion: reduce) { .feed-card { transition: none; } }
 
 .fhead { padding: var(--s4) var(--s4) var(--s3); }
+.fhead h3 { margin: 0; }
 .fhead .t-cap { margin: 2px 0 0; color: var(--text-3); }
+.fhead .also { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 
 /* A module: its label, a line about it, then its control. */
 .fmod { padding: var(--s3) var(--s4); border-top: 1px solid var(--border); }
