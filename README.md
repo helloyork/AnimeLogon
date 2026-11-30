@@ -29,7 +29,7 @@ Windows N and KN editions are not supported.
 
 ## Installation
 
-> 1.0.0 and earlier releases are not code-signed. See [Code signing policy](#code-signing-policy).
+> The programs are not code-signed.
 
 1. Download the setup program, `AnimeLogon-<version>-setup.exe`, from [Releases](https://github.com/helloyork/AnimeLogon/releases). The same setup program is used on x64 and ARM64 PCs; it installs the version for your PC's processor. If GitHub is slow to reach, the same file is on the [GitCode mirror](https://gitcode.com/nominaawa/AnimeLogon/releases).
 2. Run it and follow the wizard. Its first page lets you choose the language. If Windows says "Windows protected your PC", select **More info > Run anyway**.
@@ -217,21 +217,6 @@ Planned:
 - CI builds x64 and ARM64 for every pull request.
 - Do not commit video or image files, or code under a licence incompatible with the MPL 2.0.
 - Contributions are licensed under the MPL 2.0, as the rest of the code is.
-
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org). Releases after 1.0.0 are to be signed this way; 1.0.0
-and earlier are not signed.
-
-Signed programs are built by GitHub Actions from this repository, and each release is approved by
-hand before it is signed.
-
-- Committers and reviewers: [Nomen (helloyork)](https://github.com/helloyork)
-- Approvers: [Nomen (helloyork)](https://github.com/helloyork)
-
-Privacy: this program will not transfer any information to other networked systems unless
-specifically requested by the user or the person installing or operating it.
 
 ## License
 
