@@ -6,6 +6,7 @@
 #include <windows.h>
 
 #include <atomic>
+#include <functional>
 #include <mutex>
 #include <set>
 #include <cmath>
@@ -13,6 +14,9 @@
 #include <thread>
 
 #include "animelogon/alc.h"
+#include "animelogon/backendhost.h"
+#include "animelogon/backendruntime.h"
+#include "animelogon/backendwire.h"
 #include "animelogon/capabilities.h"
 #include "animelogon/channels.h"
 #include "animelogon/componentdata.h"
@@ -658,4 +662,216 @@ TEST(AProgramPushesToTheServiceAndListensToItOverThePipe) {
         CHECK(third.Waiting() == 1);
         third.Stop();
     }
+}
+
+// --- the backend's side ----------------------------------------------------------------------
+
+namespace {
+
+// A runtime driven by hand, as the backend's tests drive one, started with channels.
+struct ChannelBench {
+    std::vector<backend::Message> sent;
+    backend::Runtime runtime{[this](const backend::Message &m) { sent.push_back(m); }, [] { return 100.0; }};
+
+    bool Start(const std::string &source, expr::Value channels) {
+        backend::Message m;
+        m.kind = backend::Kind::Start;
+        m.component = kTasksId;
+        m.source = source;
+        m.line = 1;
+        m.instructions = 2'000'000;
+        m.memory = 32ull * 1024 * 1024;
+        m.locked = true;
+        m.user = L"alt";
+        m.channels = std::move(channels);
+        return runtime.Start(m);
+    }
+    void Push(const wchar_t *channel, Value value) {
+        backend::Message m;
+        m.kind = backend::Kind::Push;
+        m.function = channel;
+        m.values = {std::move(value)};
+        runtime.Take(m);
+    }
+    std::vector<backend::Message> Of(backend::Kind kind) const {
+        std::vector<backend::Message> out;
+        for (const backend::Message &m : sent)
+            if (m.kind == kind) out.push_back(m);
+        return out;
+    }
+    bool Logged(const std::wstring &words) const {
+        for (const backend::Message &m : sent)
+            if (m.kind == backend::Kind::Log && m.text.find(words) != std::wstring::npos) return true;
+        return false;
+    }
+    Value Stored(const wchar_t *key) const {
+        const expr::Table *t = runtime.Snapshot(backend::Block::Store).table();
+        return t ? t->Field(key) : Value();
+    }
+};
+
+Value Channels(Value last, std::vector<std::wstring> listen, std::vector<std::wstring> emit) {
+    std::vector<Value> l, e;
+    for (const std::wstring &n : listen) l.push_back(Str(n));
+    for (const std::wstring &n : emit) e.push_back(Str(n));
+    return Map({{L"last", std::move(last)}, {L"listen", List(std::move(l))}, {L"emit", List(std::move(e))}});
+}
+
+}  // namespace
+
+TEST(ABackendTakesPushesAndEmitsEvents) {
+    ChannelBench b;
+    CHECK(b.Start(R"(
+        store.started = channels.todo and #channels.todo or 0
+        on_push("todo", function(value, name)
+            store.pushes = (store.pushes or 0) + 1
+            store.seen = name .. ":" .. #value .. ":" .. #channels.todo
+        end)
+        function service.finish(i)
+            store.ticked = i
+            emit("todo.done", { title = "Milk", done = true })
+            return true
+        end
+        function service.nothing() return emit("todo.done") end
+        function service.undeclared() emit("todo") end
+        function service.listen_undeclared() on_push("other", function() end) end
+    )",
+                  Channels(Map({{L"todo", List({Str(L"a"), Str(L"b")})}}), {L"todo"}, {L"todo.done"})));
+    CHECK(b.Stored(L"started").number() == 2);
+    // A push: channels follows it, and on_push runs with it.
+    b.sent.clear();
+    b.Push(L"todo", List({Str(L"x"), Str(L"y"), Str(L"z")}));
+    CHECK(b.Stored(L"pushes").number() == 1 && b.Stored(L"seen").string() == L"todo:3:3");
+    // A channel it does not listen on is not taken.
+    b.Push(L"todo.done", List({Str(L"x")}));
+    CHECK(b.Stored(L"pushes").number() == 1);
+    // An emitted event goes out after the run's writes, then the answer.
+    b.sent.clear();
+    backend::Message call;
+    call.kind = backend::Kind::Call;
+    call.id = 5;
+    call.function = L"finish";
+    call.values = {Num(2)};
+    b.runtime.Take(call);
+    int write = -1, emit = -1, reply = -1;
+    for (size_t i = 0; i < b.sent.size(); ++i) {
+        if (b.sent[i].kind == backend::Kind::Write && write < 0) write = (int)i;
+        if (b.sent[i].kind == backend::Kind::Emit && emit < 0) emit = (int)i;
+        if (b.sent[i].kind == backend::Kind::Reply && reply < 0) reply = (int)i;
+    }
+    CHECK(write >= 0 && emit > write && reply > emit);
+    const auto emits = b.Of(backend::Kind::Emit);
+    CHECK(emits.size() == 1 && emits[0].component == kTasksId && emits[0].function == L"todo.done" && emits[0].values.size() == 1 &&
+          emits[0].values[0].table()->Field(L"title").string() == L"Milk");
+    // An event with no value; one on a channel it does not declare; listening on one it does not.
+    b.sent.clear();
+    call.function = L"nothing";
+    b.runtime.Take(call);
+    CHECK(b.Of(backend::Kind::Emit).size() == 1 && b.Of(backend::Kind::Emit)[0].values[0].nil());
+    b.sent.clear();
+    call.function = L"undeclared";
+    b.runtime.Take(call);
+    CHECK(b.Of(backend::Kind::Emit).empty() && b.Logged(L"does not emit on the channel todo"));
+    call.function = L"listen_undeclared";
+    b.runtime.Take(call);
+    CHECK(b.Logged(L"does not listen on the channel other"));
+    // A push and an event cross the wire as they are.
+    backend::Message m;
+    m.kind = backend::Kind::Push;
+    m.component = kTasksId;
+    m.function = L"todo";
+    m.values = {List({Str(L"x")})};
+    m.channels = Channels(Map({{L"todo", Num(1)}}), {L"todo"}, {});
+    backend::Message back;
+    CHECK(backend::Decode(backend::Encode(m), &back) && back.kind == backend::Kind::Push && back.function == L"todo" &&
+          back.channels.table()->Field(L"last").table()->Field(L"todo").number() == 1);
+    m.kind = backend::Kind::Emit;
+    CHECK(backend::Decode(backend::Encode(m), &back) && back.kind == backend::Kind::Emit);
+}
+
+TEST(ABackendStartsWithoutChannels) {
+    // A component that declares none: channels is an empty table, and neither on_push nor emit takes
+    // any name.
+    ChannelBench b;
+    CHECK(b.Start(R"(
+        store.empty = next(channels) == nil
+        store.listen = pcall(on_push, "todo", function() end)
+        store.emit = pcall(emit, "todo.done", 1)
+    )",
+                  Value()));
+    CHECK(b.Stored(L"empty").boolean() && !b.Stored(L"listen").boolean() && !b.Stored(L"emit").boolean());
+}
+
+// The same through backend.exe in its sandbox: the manager tells the backend its channels as it
+// starts it, hands it pushes, and passes on what it emits.
+TEST(ASandboxedBackendTakesPushesAndEmits) {
+    wchar_t temp[MAX_PATH], longer[MAX_PATH];
+    GetTempPathW(MAX_PATH, temp);
+    const DWORD n = GetLongPathNameW(temp, longer, ARRAYSIZE(longer));
+    const std::wstring dir = std::wstring(n ? longer : temp) + L"animelogon-push-host-" + std::to_wstring(GetCurrentProcessId());
+    CreateDirectoryW(dir.c_str(), nullptr);
+    struct Leave {
+        std::wstring dir;
+        ~Leave() { secure::RemoveTree(dir); }
+    } leave{dir};
+    const std::string alc = ToUtf8(kTasks).replace(ToUtf8(kTasks).find("function service.finish"), 0,
+                                                    "store.last = channels.todo and #channels.todo or 0\n"
+                                                    "on_push('todo', function(v) store.pushed = #v end)\n");
+    HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    DWORD wrote = 0;
+    CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, alc.data(), (DWORD)alc.size(), &wrote, nullptr));
+    CloseHandle(h);
+    std::vector<backend::Message> got;
+    backend::Manager::Options o;
+    o.locked = true;
+    o.user = L"alt";
+    o.trusted = false;
+    o.linger = 0.3;
+    backend::Manager m(o, [&](const backend::Message &x) { got.push_back(x); });
+    backend::Run run;
+    run.component = kTasksId;
+    run.directory = dir;
+    run.store = Map({{L"tasks", List({Task(L"Milk")})}});
+    run.instances = {{kTasksId, L"i1", L"t1", L"d1", {}, {}}};
+    run.channels = Map({{L"todo", List({Task(L"a"), Task(L"b"), Task(L"c")})}});
+    m.Cover({run});
+    for (const backend::Message &x : got)
+        if (x.kind == backend::Kind::Log && (x.text.find(L"starting backend.exe") != std::wstring::npos ||
+                                             x.text.find(L"isolated renderer could not start") != std::wstring::npos ||
+                                             x.text.find(L"creating the") != std::wstring::npos)) {
+            std::printf("  skipped: the backend's sandbox cannot start here (%ls)\n", x.text.c_str());
+            return;
+        }
+    auto pump = [&](const std::function<bool()> &until, double seconds) {
+        const ULONGLONG end = GetTickCount64() + (ULONGLONG)(seconds * 1000);
+        while (GetTickCount64() < end) {
+            m.Tick();
+            if (until()) return true;
+            Sleep(10);
+        }
+        return false;
+    };
+    auto wrote_ = [&](const wchar_t *key, double value) {
+        for (const backend::Message &x : got)
+            if (x.kind == backend::Kind::Write)
+                for (const backend::Change &c : x.changes)
+                    if (c.key == key && c.value.type() == Value::Type::Number && c.value.number() == value) return true;
+        return false;
+    };
+    CHECK(pump([&] { return wrote_(L"last", 3); }, 20));
+    m.Push(kTasksId, L"todo", List({Task(L"x"), Task(L"y")}));
+    CHECK(pump([&] { return wrote_(L"pushed", 2); }, 10));
+    m.Call(1, kTasksId, L"finish", {Num(1)}, L"i1");
+    CHECK(pump([&] {
+        for (const backend::Message &x : got)
+            if (x.kind == backend::Kind::Reply && x.id == 1) return true;
+        return false;
+    }, 10));
+    bool emitted = false;
+    for (const backend::Message &x : got)
+        emitted = emitted || (x.kind == backend::Kind::Emit && x.component == kTasksId && x.function == L"todo.done" && !x.values.empty() &&
+                              x.values[0].table() && x.values[0].table()->Field(L"title").string() == L"Milk");
+    CHECK(emitted);
+    m.StopAll();
+    pump([&] { return !m.Any(); }, 10);
 }

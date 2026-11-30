@@ -16,6 +16,15 @@
 //   on_change(fn)        fn(keys, from) when the Feed page or a push channel changed the store while
 //                        the backend runs; `from` is "feed" or "push"
 //   on_stop(fn)          fn() as the backend ends; it has 5 seconds
+//   on_push("name", fn)  fn(value, name) for each value pushed on the channel `name` while the
+//                        backend runs (a channel it declares with <channel listen>); a push that
+//                        goes into the store reaches on_change first, as "push"
+//   channels             the last value pushed on each channel it listens on, by name: those the
+//                        locked person pushed since the computer started (on the start-up screen,
+//                        the last anybody pushed), kept up as pushes arrive
+//   emit("name", value)  sends an event on `name` (a channel it declares with <channel emit>), which
+//                        waits in the service for a program listening to it (animelogon.exe
+//                        listen); goes out after what the same run wrote to the store
 //   session              {state = "locked" | "startup", user = the person's account name or nil}
 //   json.decode/encode   (luaenv.h); xml, rss, ics: .decode gives nil, "unsupported" for now
 //   fetch, ws.connect    nil, "offline" for now (later: the network, never on the start-up screen)
@@ -30,6 +39,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,6 +54,7 @@ constexpr size_t kMaxTimers = 256;
 constexpr size_t kMaxHandlers = 32;  // on_change, on_instances, on_stop: each
 constexpr size_t kMaxReturns = 16;   // values a service function answers with
 constexpr size_t kMaxWaiting = 256;  // handlers waiting at once
+constexpr size_t kMaxEmits = 16;     // events one run of the script emits
 constexpr double kShortestTimer = 1.0;
 constexpr int kMaxLogLines = 100;    // lines one run may print
 
@@ -85,7 +96,7 @@ public:
 
 private:
     struct Task;
-    enum class What { Main, Call, Timer, Change, Instances, Stop };
+    enum class What { Main, Call, Timer, Change, Instances, Stop, Push };
     struct Timer {
         uint64_t id = 0;
         double due = 0, period = 0;  // period 0: once
@@ -113,6 +124,8 @@ private:
     static int OnChange(lua_State *L);
     static int OnInstances(lua_State *L);
     static int OnStop(lua_State *L);
+    static int OnPush(lua_State *L);
+    static int Emit(lua_State *L);
     static int Offline(lua_State *L);
     static int Unsupported(lua_State *L);
     static int Waiting(lua_State *L);
@@ -133,6 +146,12 @@ private:
     std::vector<Timer> timers_;
     uint64_t timerId_ = 0;
     std::vector<int> onChange_, onInstances_, onStop_;
+    // Push channels: handlers by the channel they listen to, the channels it declares, and the
+    // events this run emitted, sent once its writes have gone.
+    std::map<std::string, std::vector<int>> onPush_;
+    size_t pushHandlers_ = 0;
+    std::set<std::string> listens_, emits_;
+    std::vector<Message> emitted_;
     std::map<lua_State *, std::unique_ptr<Task>> tasks_;
     std::map<uint64_t, Task *> waiting_;
     std::map<uint64_t, std::vector<expr::Value>> finished_;
