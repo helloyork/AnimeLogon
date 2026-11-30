@@ -397,15 +397,18 @@ void Screen::Cover(bool locked, const std::wstring &user, const std::vector<Plac
         }
 }
 
-void Screen::Start(Entry &e) {
-    const alc::Component &c = e.format2->component();
-    e.source = ToUtf8(c.frontend->source);
-    e.line = c.frontend->line;
+Script ReadScript(const alc::Component &c, const std::wstring &directory, bool trusted) {
+    Script s;
+    if (!c.frontend) {
+        s.problem = L"the component has no frontend script";
+        return s;
+    }
+    s.source = ToUtf8(c.frontend->source);
+    s.line = c.frontend->line;
     // Its lib\ modules, as the backend reads them: administrators' files, within limits.
-    size_t total = e.source.size();
+    size_t total = s.source.size();
     WIN32_FIND_DATAW found{};
-    HANDLE find = FindFirstFileW((e.directory + L"\\lib\\*.lua").c_str(), &found);
-    std::wstring problem;
+    HANDLE find = FindFirstFileW((directory + L"\\lib\\*.lua").c_str(), &found);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             if (found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
@@ -413,21 +416,32 @@ void Screen::Start(Entry &e) {
             if (file.size() < 5) continue;
             const std::string name = ToUtf8(file.substr(0, file.size() - 4));
             if (luaenv::ModulePath(name) != "lib/" + ToUtf8(file)) continue;
-            const std::wstring path = e.directory + L"\\lib\\" + file;
+            const std::wstring path = directory + L"\\lib\\" + file;
             std::vector<uint8_t> text;
             std::wstring why;
-            if ((options_.trusted && !secure::IsTrusted(path, &why)) || e.modules.size() >= kMaxModules ||
+            if ((trusted && !secure::IsTrusted(path, &why)) || s.modules.size() >= kMaxModules ||
                 !secure::ReadFileBytes(path, &text, kMaxModuleBytes) || (total += text.size()) > kMaxScriptBytes) {
-                problem = L"lib\\" + file + L" cannot be read, or the modules are too many or too large " + why;
+                s.problem = L"lib\\" + file + L" cannot be read, or the modules are too many or too large " + why;
                 break;
             }
-            e.modules[name].assign(text.begin(), text.end());
+            s.modules[name].assign(text.begin(), text.end());
         } while (FindNextFileW(find, &found));
         FindClose(find);
     }
-    std::string hashed = e.source;
-    for (const auto &[name, text] : e.modules) hashed += "\n--" + name + "\n" + text;
-    e.hash = Sha256Of(hashed.data(), hashed.size()).substr(0, 16);
+    std::string hashed = s.source;
+    for (const auto &[name, text] : s.modules) hashed += "\n--" + name + "\n" + text;
+    s.hash = Sha256Of(hashed.data(), hashed.size()).substr(0, 16);
+    return s;
+}
+
+void Screen::Start(Entry &e) {
+    const alc::Component &c = e.format2->component();
+    Script script = ReadScript(c, e.directory, options_.trusted);
+    e.source = std::move(script.source);
+    e.line = script.line;
+    e.modules = std::move(script.modules);
+    e.hash = script.hash;
+    const std::wstring problem = script.problem;
     if (!options_.health.empty()) {
         backend::Health health(options_.health, options_.trusted);
         health.Load();
@@ -470,11 +484,14 @@ void Screen::Start(Entry &e) {
 
 void Screen::Strike(Entry &e, const std::wstring &why) {
     e.struck = true;
-    Say(e.component, L"its frontend " + why, true);
-    if (options_.health.empty()) return;
-    backend::Health health(options_.health, options_.trusted);
-    health.Load();
-    const int strikes = health.Strike(e.component, e.hash);
+    int strikes = 0;  // not counted without a health file
+    if (!options_.health.empty()) {
+        backend::Health health(options_.health, options_.trusted);
+        health.Load();
+        strikes = health.Strike(e.component, e.hash);
+    }
+    // The line the settings app's Last crash finds (backendhost.h FailureLine).
+    Say(e.component, backend::FailureLine(L"frontend", strikes, why), true);
     if (strikes >= backend::Health::kStrikes)
         Say(e.component, L"its frontend is not started again after three crashes or timeouts in a row, until the component changes", true);
 }

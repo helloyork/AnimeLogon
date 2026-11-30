@@ -164,6 +164,51 @@ bool Health::Disabled(const std::wstring &component, const std::wstring &hash) {
     return it->second.strikes >= kStrikes;
 }
 
+int Health::Strikes(const std::wstring &component, std::wstring *hash) const {
+    const auto it = entries_.find(component);
+    if (hash) *hash = it == entries_.end() ? std::wstring() : it->second.hash;
+    return it == entries_.end() ? 0 : it->second.strikes;
+}
+
+std::wstring FailureLine(const std::wstring &side, int inRow, const std::wstring &why) {
+    return side + L" failure" + (inRow > 0 ? Format(L" (%d in a row)", inRow) : std::wstring()) + L": " + why;
+}
+
+bool ReadFailureLine(std::wstring_view line, LoggedFailure *out) {
+    // "2026-11-30 10:12:03.456  " as AppendLog writes it, digit for digit.
+    constexpr std::wstring_view kShape = L"0000-00-00 00:00:00.000  ";
+    if (line.size() < kShape.size()) return false;
+    for (size_t i = 0; i < kShape.size(); ++i) {
+        const wchar_t c = line[i];
+        if (kShape[i] == L'0' ? (c < L'0' || c > L'9') : c != kShape[i]) return false;
+    }
+    std::wstring_view rest = line.substr(kShape.size());
+    LoggedFailure f;
+    for (const wchar_t *side : {L"backend", L"frontend"}) {
+        const std::wstring prefix = std::wstring(side) + L" failure";
+        if (rest.substr(0, prefix.size()) == prefix) {
+            f.side = side;
+            rest.remove_prefix(prefix.size());
+            break;
+        }
+    }
+    if (f.side.empty()) return false;
+    if (rest.substr(0, 2) == L" (") {
+        const size_t close = rest.find(L" in a row)");
+        long long n = 0;
+        if (close == std::wstring_view::npos || !ParseInt(rest.substr(2, close - 2), &n) || n < 1 || n > 1000) return false;
+        f.inRow = (int)n;
+        rest.remove_prefix(close + 10);
+    }
+    if (rest.substr(0, 2) != L": ") return false;
+    rest.remove_prefix(2);
+    while (!rest.empty() && (rest.back() == L'\r' || rest.back() == L'\n')) rest.remove_suffix(1);
+    f.when = std::wstring(line.substr(0, 23));
+    f.why = std::wstring(rest);
+    if (out) *out = std::move(f);
+    return true;
+}
+
 // --- one backend process ----------------------------------------------------------------------
 
 Host::~Host() { End(0); }

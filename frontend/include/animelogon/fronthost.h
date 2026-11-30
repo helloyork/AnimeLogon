@@ -41,6 +41,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/data.h"
 #include "animelogon/frontwire.h"
+#include "animelogon/luaenv.h"
 #include "animelogon/sandbox.h"
 #include "animelogon/skin.h"
 
@@ -66,6 +67,21 @@ struct Limits {
     int64_t instructions = 5'000'000;        // one run of a handler
     int cpuPercent = 20;
 };
+
+// --- the script ---------------------------------------------------------------------------------
+
+// The frontend script of `component`, installed in `directory`, as the screen starts it: its text,
+// the file's line it starts on, its lib\ modules (administrators' files when `trusted`) and the hash
+// its crashes are counted against in the health file (a changed script or module starts afresh).
+// `problem` says why it cannot be started, if it cannot.
+struct Script {
+    std::string source;
+    int line = 1;
+    luaenv::Modules modules;
+    std::wstring hash;
+    std::wstring problem;
+};
+Script ReadScript(const alc::Component &component, const std::wstring &directory, bool trusted);
 
 // --- one frontend process ---------------------------------------------------------------------
 
