@@ -1233,7 +1233,7 @@
   "settings.plugins.theme": "対応するテーマ: {name}",
   "settings.plugins.update": "ファイルから更新…",
   "settings.render.fps": "電源接続時のフレームレート",
-  "settings.render.fps.detail": "1 秒間に描く回数です。高いほど滑らかになり、電力も多く使います。",
+  "settings.render.fps.detail": "動画を含む壁紙とコンポーネントを 1 秒間に描く最大の回数です。高いほど滑らかになり、電力も多く使います。",
   "settings.render.fps.display": "ディスプレイに合わせる",
   "settings.render.fps.n": "{n} fps",
   "settings.render.fps.still": "静止画",

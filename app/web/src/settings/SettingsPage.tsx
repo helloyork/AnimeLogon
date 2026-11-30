@@ -93,19 +93,21 @@ const memories = (current: number): Choice[] =>
     label: v ? t('settings.render.video_memory.n', { n: v }) : t('settings.render.video_memory.auto'),
   }));
 
-// How scenes are drawn: what the person trades between looks, power and memory. Only scenes use
-// these, so they are shown when this build takes scenes.
-function Performance() {
+// How the wallpapers and components are drawn: what the person trades between looks, power
+// and memory. The frame rate caps hold for a video wallpaper, a plugin's engine and components that
+// move on their own, so they are always shown; the quality, the video memory limit and the particles
+// only change how scenes are drawn, so they are shown when this build takes scenes.
+function Performance({ scenes }: { scenes: boolean }) {
   const r = useStore().lib!.settings.render;
   return (
     <Group title={t('settings.performance')}>
-      <Row title={t('settings.render.quality')} description={t(`settings.render.quality.${r.quality}.detail` as Key)}>
+      {scenes && <Row title={t('settings.render.quality')} description={t(`settings.render.quality.${r.quality}.detail` as Key)}>
         {() => (
           <Select label={t('settings.render.quality')} value={r.quality} onChange={v => global('render.quality', v)}
             options={choices([['auto', 'settings.render.quality.auto'], ['highest', 'settings.render.quality.highest'], ['high', 'settings.render.quality.high'],
               ['medium', 'settings.render.quality.medium'], ['low', 'settings.render.quality.low']])} />
         )}
-      </Row>
+      </Row>}
       <Row title={t('settings.render.fps')} description={t('settings.render.fps.detail')}>
         {() => <Select label={t('settings.render.fps')} value={r.fps} onChange={v => global('render.fps', v)} options={rates(r.fps)} />}
       </Row>
@@ -115,15 +117,19 @@ function Performance() {
       <Row title={t('settings.render.fps_saver')} description={t('settings.render.fps_saver.detail')}>
         {() => <Select label={t('settings.render.fps_saver')} value={r.fpsSaver} onChange={v => global('render.fpsSaver', v)} options={rates(r.fpsSaver)} />}
       </Row>
-      <Row title={t('settings.render.video_memory')} description={t('settings.render.video_memory.detail')}>
-        {() => (
-          <Select label={t('settings.render.video_memory')} value={r.videoMemory ? String(r.videoMemory) : 'auto'}
-            onChange={v => global('render.videoMemory', v)} options={memories(r.videoMemory)} />
-        )}
-      </Row>
-      <Row title={t('settings.render.particles')} description={t('settings.render.particles.detail')}>
-        {id => <Volume labelledBy={id} min={10} value={r.particles} onDone={v => global('render.particles', v)} />}
-      </Row>
+      {scenes && (
+        <>
+          <Row title={t('settings.render.video_memory')} description={t('settings.render.video_memory.detail')}>
+            {() => (
+              <Select label={t('settings.render.video_memory')} value={r.videoMemory ? String(r.videoMemory) : 'auto'}
+                onChange={v => global('render.videoMemory', v)} options={memories(r.videoMemory)} />
+            )}
+          </Row>
+          <Row title={t('settings.render.particles')} description={t('settings.render.particles.detail')}>
+            {id => <Volume labelledBy={id} min={10} value={r.particles} onDone={v => global('render.particles', v)} />}
+          </Row>
+        </>
+      )}
     </Group>
   );
 }
@@ -401,7 +407,7 @@ export function SettingsPage() {
           )}
         </Group>
 
-        {s.env.scenes && <Performance />}
+        <Performance scenes={s.env.scenes} />
 
         <Group title={t('settings.tray')}>
           <Row title={t('settings.tray.show')} description={t('settings.tray.show.detail')}>

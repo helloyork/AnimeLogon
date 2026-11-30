@@ -1233,7 +1233,7 @@
   "settings.plugins.theme": "对应主题：{name}",
   "settings.plugins.update": "从文件更新…",
   "settings.render.fps": "接通电源时的帧率",
-  "settings.render.fps.detail": "每秒画多少帧。帧率越高越流畅，也越耗电。",
+  "settings.render.fps.detail": "壁纸（包括视频）和组件每秒最多画多少帧。帧率越高越流畅，也越耗电。",
   "settings.render.fps.display": "跟随显示器刷新率",
   "settings.render.fps.n": "{n} 帧/秒",
   "settings.render.fps.still": "静止画面",

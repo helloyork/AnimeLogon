@@ -82,6 +82,8 @@ target_sources(animelogon_tests PRIVATE soundyield_tests.cpp)
 # A loop crossfading back to its start: the format, settings.ini, and the arithmetic the player and
 # the sound share (header-only).
 target_sources(animelogon_tests PRIVATE loop_tests.cpp)
+# How often a video wallpaper's new frames are drawn under the frame rate cap (header-only).
+target_sources(animelogon_tests PRIVATE videocap_tests.cpp)
 # Font files the library keeps: what is shown of one, and the component renderer drawing with one.
 target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
 # Font files in theme packages: their entries, importing them into the library, exporting them when asked.
