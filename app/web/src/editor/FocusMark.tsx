@@ -33,7 +33,7 @@ export function FocusField() {
   const full = centred ? at : tr('canvas.position', { x: percent(t.focus[0]), y: percent(t.focus[1]) });
   return (
     <Prop id="wp-focus" label={tr('inspector.focus')} detail={tr('inspector.focus.detail')} modified={t.focusModified}
-      onReset={() => writeFocus(t.ownFocus)}>
+      onReset={() => writeFocus(t.ownFocus)} summary={at}>
       <span className="focus-at num ellipsis" title={full}>{at}</span>
       <Button id="wp-focus" size="sm" data-focus-toggle aria-pressed={focusing} onClick={() => setFocusing(!focusing)}>
         {tr(focusing ? 'inspector.focus.done' : 'inspector.focus.set')}
