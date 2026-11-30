@@ -181,7 +181,8 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\plugins\`, `%ProgramData%\AnimeLogon\plugin-runs.ini` | What each installed plug-in's program keeps between screens, a folder for each of its themes (`plugins\<plug-in id>\<theme id>\`), and how each plug-in's program last ended on the lock screen. Written on the lock screen only. |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | How many times in a row each component's backend crashed or ran too long, `<component id>=<count>,<hash>`; at 3 it is not started again until the component changes. Written by the service. |
 | `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen. |
-| `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`. |
+| `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`, and a line for each of its network requests. |
+| `<component folder>\secret.data` | The tokens entered for a component on the Component data page, encrypted, readable by the service alone; never exported. |
 
 ## Building from source
 
@@ -291,6 +292,10 @@ used when a scene is imported to turn its pictures into textures for the graphic
 `vendor/lua` contains Lua 5.4.9 (MIT). It runs components' backend scripts in the sandboxed
 `backend.exe`, and the settings app uses it to check that a component's scripts compile. See
 [SOURCE.md](vendor/lua/SOURCE.md).
+
+`vendor/psl` contains the Public Suffix List (MPL 2.0). The settings app, `component_check` and the
+network process `fetcher.exe` use it to refuse a component's network entry whose wildcard would cover a
+public suffix, such as `*.com`. See [SOURCE.md](vendor/psl/SOURCE.md).
 
 The settings app's page bundles npm packages, among them React and Fluent UI (MIT). The build
 writes the name, version and licence text of each.

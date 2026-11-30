@@ -22,7 +22,8 @@ of those; examples are the `examples/format2-*` folders (`format2-dial` places a
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
 `format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer,
 `format2-todo` shows tasks the person writes on the Feed page: data the person keeps belongs in `<feed>`, not in settings,
-`format2-todo-backend` lets the lock screen tick those tasks through a backend script; write a backend only when the lock screen must change data, see The backend in the reference).
+`format2-todo-backend` lets the lock screen tick those tasks through a backend script; write a backend only when the lock screen must change data or fetch it, see The backend in the reference;
+`format2-weather` fetches the temperature from the internet in its backend, with an optional token the person enters, see The network in the reference: list every address in `<network>` with a label, and never put a token in the file).
 
 Read these as you need them:
 

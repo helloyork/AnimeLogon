@@ -51,7 +51,7 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 |---|---|
 | `<settings>` | What each placement of the component can adjust in the theme editor, besides where its panels are and how large ([Where the person puts it](#where-the-person-puts-it)). |
 | `<feed>` | Data the person keeps for the component on the AnimeLogon app's Feed page, which the markup reads as `store.<id>` ([The Feed and the store](#the-feed-and-the-store)). |
-| `<network>` | Addresses its backend may reach (read and checked; not used yet). |
+| `<network>` | Addresses its backend may reach ([The network](#the-network)). |
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
 | `<channel .../>`, `<sources>` | Push channels and declared sources (read; not used yet). |
 | `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
@@ -121,6 +121,8 @@ in.
 | `<place>` | a table `{lat, lon, name}`, `name` optional | |
 | `<status>` | a string the component's backend writes; the page shows it | |
 | `<note>` | no value: the author's words on the card; `http://` and `https://` addresses in `text` open in the person's browser | `text` (at most 1000 characters), `label` |
+| `<secret>` | none: kept apart from the store, never shown back; the backend sees `secret.<id>` as `true` once filled in ([The network](#the-network)) | `bind` (required): the addresses it may be sent to, an address pattern or `feed.<id>` of a `<host>`; `max` characters (1 to 4096), `pattern` |
+| `<host>` | `"scheme://host[:port]"`, the address of the person's own server | `schemes`: `http`, `https` or both (the default), apart by spaces |
 
 Every module but a note has an `id` (as a setting's) and a `label`, and may have a `detail`.
 `required="true"` keeps it from being emptied: a list keeps an item, a text a character, a list's
@@ -136,9 +138,10 @@ makes it. Not empty is all a value may be when nothing is written yet: the store
 (`{#each store.tasks as t}...{:else}...{/each}`).
 
 Changing the store from the lock screen -- ticking a task there -- takes a backend
-([The backend](#the-backend)). `<secret>` and `<host>` modules belong to backends that reach the
-network, which come in a later version; this version refuses them. An item may carry fields its list
-does not declare; a backend keeps a remote id there, and the page leaves them as they are.
+([The backend](#the-backend)). `<secret>` and `<host>` go with a backend that reaches the network
+([The network](#the-network)); a `<host>` is written by the person alone, never by the backend or a
+push channel, and a `<secret>` by nobody but the person on the Feed page. An item may carry fields
+its list does not declare; a backend keeps a remote id there, and the page leaves them as they are.
 
 ### Options from the store
 
@@ -212,7 +215,8 @@ rather than typed in.
 show. It starts when a screen with the component comes up: on a lock screen, in the session of the
 person who locked the computer, as that person; on the start-up screen, where nobody is signed in,
 as the system. Either way it runs in an isolated process with no access to files, other programs,
-the registry or the network, and it never draws anything. It runs only while a lock screen or the
+the registry or the network of its own (its requests go through AnimeLogon, [The network](#the-network)),
+and it never draws anything. It runs only while a lock screen or the
 start-up screen is up, never on the desktop, and ends a minute after the screen goes, unless the
 screen comes back first. A backend started for one screen is never used for another: when the start-up
 screen gives way to a person's lock screen, or the other way round, it ends and another starts. The
@@ -235,7 +239,8 @@ is no `io`, no other `os` function, no `debug`, no `package`, and no precompiled
 | `session` | `state`: `"locked"` or `"startup"`; `user`, the account name of the person who locked the computer. |
 | `print(...)` | A line in the backend's log: `%LOCALAPPDATA%\AnimeLogon\backends\<id>.log` for a lock screen, `%ProgramData%\AnimeLogon\logs\backends\<id>.log` for the start-up screen; 256 KB each, then the older half is kept as `.old`. Errors and their place in the script go there too. |
 | `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
-| `fetch(url, options)`, `ws.connect(url, options)` | `nil, "offline"` in this version: the network comes later, and never on the start-up screen. |
+| `fetch(url, options)`, `ws.connect(url, options)` | The network: [The network](#the-network). On the start-up screen always `nil, "offline"`. |
+| `secret` | `secret.<id>` is `true` for each `<secret>` the person has filled in, `nil` otherwise; never the value. |
 | `xml.decode`, `rss.decode`, `ics.decode` | `nil, "unsupported"` in this version. |
 
 The whole script runs once as the backend starts: set up there, then it waits for calls, timers and
@@ -260,6 +265,116 @@ the component is updated; the component still shows its store meanwhile.
 
 `component_check` refuses a script that does not compile, giving its line in `component.alc`, and warns
 about functions the markup calls that the script does not seem to define. The import refuses it too.
+
+## The network
+
+A backend may fetch data from the internet or talk to a server in the local network, but only once
+somebody has signed in and locked the computer, only to the addresses the component lists in
+`<network>`, and only while the setting "Allow components to use the network" is on (it is by
+default). The requests leave from a separate AnimeLogon process in the person's session, with their
+proxy and VPN; the backend itself has no network. On the start-up screen, before anybody signs in,
+`fetch` and `ws.connect` always answer `nil, "offline"`.
+
+```svelte
+<network>
+  <allow url="https://api.open-meteo.com/v1/*" label="Reads the weather for the places you choose"/>
+  <allow url="https://*.example.com/feeds/*" label="Reads the example.com news feeds"/>
+  <allow url="http://192.168.1.20:8080/*" label="Your printer's status page"/>
+  <allow host="feed.ha" label="Your Home Assistant"/>
+</network>
+```
+
+**The list.** Each `<allow>` has a `label` that tells the person what the address is for: the install
+confirmation lists every address with it, those in the local network apart. At most 32 entries.
+
+- `url="scheme://host[:port][/path]"`: the scheme is `https`, `http` (for `fetch`) or `wss`, `ws` (for
+  `ws.connect`), always written. Without a port, the scheme's own (443 or 80); without a path, every
+  path. `*` in the path stands for any characters, `/` included. A request matches when its scheme,
+  host and port are the entry's and its path matches; its query is not looked at.
+- The host may start with `*.`: `*.example.com` covers every subdomain of `example.com` at any depth,
+  but not `example.com` itself, which is an entry of its own. What follows `*.` may not be a public
+  suffix, a name under which anybody can register one (the [Public Suffix List](https://publicsuffix.org)):
+  `*.com`, `*.co.uk`, `*.github.io` and `*.local` are refused. `*` stands only for the whole leftmost
+  label: `a*.example.com` and `api.*.example.com` are refused.
+- An IP address is written whole (`192.168.1.20`, `[fe80::1]`), never with a wildcard. A machine's
+  name (`nas`, `homeassistant.local`) is written whole too.
+- Entries with a private, loopback or link-local address, a name of one label, or a name under
+  `.local`, `.lan`, `.home.arpa`, `.internal` or `.localhost` are local-network entries. A request to an
+  internet entry whose name leads to such an address is refused.
+- `host="feed.<id>"` names a `<host>` module of the component's `<feed>`: the address the person
+  enters there (`http://192.168.1.10:8123`), with every path, over its scheme and the WebSocket scheme
+  beside it (`http` and `ws`, `https` and `wss`). Only the person writes it; a backend's or a push
+  channel's write of it is refused. Until it is filled in, it allows nothing.
+
+**fetch(url, options)** sends an HTTP request and waits for the answer, without holding up anything
+else the backend does. `options` may give `method` (`GET`, the default, `HEAD`, `POST`, `PUT`,
+`PATCH`, `DELETE`, `OPTIONS`), `headers` (a table of names and values), `body` (a string; not for `GET`
+or `HEAD`) and `timeout` (1 to 8 seconds, the default 8, so that a call waiting on a request is
+answered within the 10 seconds a call has). Headers that are AnimeLogon's to send (`Host`,
+`Content-Length`, `Connection` and the like) are refused.
+
+It answers `res`: `res.ok` (`true` for a status from 200 to 299), `res.status`, `res.headers` (by
+lowercase name), `res.body` (text: bytes that are not UTF-8 read as U+FFFD; at most 4 MB) and
+`res.url` (where it ended up). Redirects are followed, at most 5, and each one is checked against the
+list as the first address was. A request that gets no answer gives `nil, why, detail`:
+
+| why | When |
+|---|---|
+| `offline` | the start-up screen, the setting off, or the network process is not there |
+| `invalid` | the address or the options are not ones it takes |
+| `blocked` | the address, or a redirect, is not on the list, or leads from an internet entry into the local network |
+| `secret` | a `{secret.<id>}` that is not filled in, or would go where it may not |
+| `busy` | more than 4 requests of the component at once, or 60 in a minute |
+| `timeout` | no answer in time |
+| `too large` | an answer larger than 4 MB |
+| `failed` | the name, the connection, the server's certificate or the server failed |
+
+```lua
+local res, why = fetch("https://api.open-meteo.com/v1/forecast?latitude=31.2&longitude=121.5&current=temperature_2m")
+if res and res.ok then
+  store.temp = json.decode(res.body).current.temperature_2m
+else
+  print("no weather this time: " .. tostring(why or res.status))  -- the store keeps the last one
+end
+```
+
+**ws.connect(url, options)** opens a WebSocket (`wss://`, `ws://`; `options` may give `headers` and
+`timeout`) and waits until it is open. It answers a connection, or `nil, why, detail`:
+`c:send(text)` sends a text message, `c:on_message(fn)` calls `fn(text)` for each text message that
+comes (binary ones are not passed on; at most 1 MB a message, 20 a second on average), `c:on_close(fn)`
+calls `fn(why)` when the server or the network closes it, and `c:close()` closes it. A backend has at
+most 8 open; they all close when it ends.
+
+**Secrets.** A personal token or a private link is a `<secret>` module of the `<feed>`: the person
+enters it on the Feed page, which never shows it again, and it is kept apart from the store,
+encrypted. Neither the markup nor the backend ever has its value: the backend sees `secret.<id>` as
+`true` once it is filled in, and writes `{secret.<id>}` where the value goes -- in the address, a
+header or the body of a request, or a message it sends on a socket. AnimeLogon's network process puts
+the value in, and only for addresses the secret's `bind` covers and the list allows; anywhere else the
+request fails with `secret`. The value is taken out again of whatever comes back: an answer that holds
+it reads `{secret.<id>}` instead.
+
+```svelte
+<feed>
+  <secret id="token" label="API token" bind="https://api.todoist.com/*"/>
+  <host id="ha" label="Home Assistant address" schemes="http https"/>
+  <secret id="ha_token" label="Home Assistant access token" bind="feed.ha"/>
+</feed>
+<network>
+  <allow url="https://api.todoist.com/*" label="Reads and closes your Todoist tasks"/>
+  <allow host="feed.ha" label="Your Home Assistant"/>
+</network>
+<script lang="lua" context="service">
+  if secret.token then
+    local res = fetch("https://api.todoist.com/rest/v2/tasks", { headers = { Authorization = "Bearer {secret.token}" } })
+  end
+</script>
+```
+
+All of this is checked when the component is imported and by `component_check`: the list's rules,
+the public suffixes, that every `host` and `bind` names a `<host>` module, and that a component with
+secrets has a list. The backend's log gets a line for every request (the address as the script wrote
+it, with `{secret.<id>}`, never a value), what it answered and how long it took.
 
 ## Markup
 
@@ -792,6 +907,13 @@ nothing is installed unless the person goes on. A component that does none of th
 | Keys | takes keys with `<keys>`, each named |
 | Sounds | has a `<sound>` or a button's `sound` |
 | Background script | has a backend script ([The backend](#the-backend)) |
+| Internet access | lists addresses on the internet in `<network>`, each with its `label` |
+| Local network access | lists addresses in the local network, apart, each with its `label` |
+| Your own server | names a `<host>` module in `<network>` |
+| Access tokens | has `<secret>` modules, each with where it may be sent |
+
+The confirmation is shown at every import, an update's too: an update that lists more addresses is
+confirmed like a new component.
 
 `component_check` prints the same list.
 
