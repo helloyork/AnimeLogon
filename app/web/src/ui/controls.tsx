@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { t } from '../i18n';
 import { Combobox as FluentCombobox, Dropdown, Option, Tooltip } from '@fluentui/react-components';
-import { ArrowCounterclockwise16Regular, ChevronDown12Regular } from '@fluentui/react-icons';
+import { ArrowCounterclockwise16Regular, ChevronDown12Regular, Info16Regular } from '@fluentui/react-icons';
 import { UacShield } from '../icons';
 
 export const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
@@ -37,6 +37,16 @@ export function IconButton({ label, tip, ...rest }: Omit<ButtonProps, 'children'
   return (
     <Tooltip content={tip ?? label} relationship="label" withArrow={false}>
       <Button variant="ghost" aria-label={label} {...rest} />
+    </Tooltip>
+  );
+}
+
+// An information icon beside a control, explaining it: the words show while it is pointed at or has
+// the focus, and are read as its description after its name.
+export function InfoTip({ label, text }: { label: string; text: string }) {
+  return (
+    <Tooltip content={{ children: text, className: 'tip-wide' }} relationship="description" withArrow={false} positioning="below-end">
+      <button type="button" className="infotip" aria-label={label}><Info16Regular /></button>
     </Tooltip>
   );
 }

@@ -1,17 +1,21 @@
 // The Feed page: what the components on the logon screen keep for the person, which they fill in
-// here (common/include/animelogon/alc.h FeedModule, app/src/host_feed.cpp). One card for each
-// component of the themes shown now, in columns as tall as their cards; below them the other
-// components that have data. Each card holds the modules the component declares, as controls. What is
-// written goes to the AnimeLogon service, which checks it as the page does and keeps one copy for the
-// whole computer: every person signed in to it sees and changes the same.
+// here (common/include/animelogon/alc.h FeedModule, app/src/host_feed.cpp). The library's themes are
+// listed down the left, each with its picture, in a column that scrolls on its own; beside it is a
+// card for each component of the theme chosen there that keeps data, in columns as tall as their
+// cards. The list's last entry holds the other components that have data. The first time the page
+// is entered after the app starts, the theme chosen in the library is chosen; after that the page
+// keeps what was chosen. Each card holds the modules the component declares, as controls. What is
+// written goes to the AnimeLogon service, which checks it as the page does and keeps one copy for
+// the whole computer: every person signed in to it sees and changes the same, in every theme that
+// shows the component.
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { Add16Regular, Delete16Regular, LockClosed16Regular, ReOrderDotsVertical16Regular, Warning16Regular } from '@fluentui/react-icons';
-import { list, t, type Key } from '../i18n';
+import { Add16Regular, Delete16Regular, LockClosed16Regular, PuzzlePiece20Regular, ReOrderDotsVertical16Regular, Warning16Regular } from '@fluentui/react-icons';
+import { list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
-import { send } from '../native';
-import { displayName, setState, switchOn, themeOf, useStore, writeFeed } from '../store';
-import type { FeedCard, FeedModule, FeedValue, Monitor } from '../types';
-import { Button, cx, IconButton, Select, Switch } from '../ui/controls';
+import { send, thumbUrl } from '../native';
+import { FEED_OTHER, favoritesFirst, getState, libraryTheme, setState, switchOn, themeOf, usedOn, useStore, writeFeed } from '../store';
+import type { FeedCard, FeedModule, FeedValue, ThemeEntry } from '../types';
+import { Button, cx, IconButton, InfoTip, Select, Switch } from '../ui/controls';
 
 type Fields = { [key: string]: FeedValue };
 const isFields = (v: FeedValue | undefined): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -84,10 +88,39 @@ export function FeedPage() {
     window.addEventListener('focus', again);
     return () => window.removeEventListener('focus', again);
   }, []);
-  // Asked for from a theme's page: that component's card comes into view, marked for a moment.
+  // The first time the page is entered after the app starts: the theme chosen in the library.
+  useEffect(() => {
+    if (getState().feedTheme === null) setState({ feedTheme: libraryTheme() });
+  }, []);
+  // The themes as the library orders them, its favourites first as they were when the page was entered.
+  const [favorites] = useState(() => getState().lib?.settings.favorites ?? []);
+  const themes = favoritesFirst(s.lib?.themes ?? [], favorites);
+
+  const held = feed?.themes ?? {};
+  const cards = new Map((feed?.cards ?? []).map(c => [c.component, c]));
+  const inThemes = new Set(Object.values(held).flat());
+  const others = (feed?.cards ?? []).filter(c => !inThemes.has(c.component));
+  // What is chosen, while it is there: a theme deleted since, or the others once none is left, give
+  // way to the library's theme.
+  const chosen = s.feedTheme;
+  const at = chosen === FEED_OTHER ? (others.length || !feed ? FEED_OTHER : libraryTheme())
+    : chosen && themeOf(chosen) ? chosen : libraryTheme();
+  const shown = at === FEED_OTHER ? others : (held[at] ?? []).map(id => cards.get(id)).filter((c): c is FeedCard => !!c);
+  // The other themes that show a component: what is filled in here shows there too.
+  const alsoIn = (component: string) =>
+    at === FEED_OTHER ? [] : themes.filter(x => x.id !== at && held[x.id]?.includes(component)).map(x => x.name);
+
+  // Asked for from a theme's page: that component's card comes into view, marked for a moment. When the
+  // theme chosen does not hold it, the first that does is chosen, else the other components.
   const focus = s.feedFocus;
   useEffect(() => {
     if (!focus || !feed) return;
+    if (!shown.some(c => c.component === focus.component)) {
+      const holder = themes.find(x => held[x.id]?.includes(focus.component));
+      const next = holder ? holder.id : others.some(c => c.component === focus.component) ? FEED_OTHER : null;
+      setState(next && next !== at ? { feedTheme: next } : { feedFocus: null });
+      return;
+    }
     const card = document.querySelector<HTMLElement>(`[data-component="${focus.component}"]`);
     if (card) {
       card.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
@@ -95,72 +128,108 @@ export function FeedPage() {
       setTimeout(() => card.classList.remove('pointed'), 1600);
     }
     setState({ feedFocus: null });
-  }, [focus, feed]);
+  }, [focus, feed, at]);
 
-  const current = feed?.cards.filter(c => c.current) ?? [];
-  const others = feed?.cards.filter(c => !c.current) ?? [];
   const locked = s.env.feedLocked;
+  const theme = at === FEED_OTHER ? null : themeOf(at);
   return (
-    <main className="scroll">
-      <div className="page feed">
-        <div className="pagehead">
-          <div className="titles">
-            <h1 className="t-title">{t('feed.title')}</h1>
-            <p className="t-cap">{t('feed.shared')}</p>
+    <main className="feedpage">
+      <ThemeList themes={themes} at={at} held={feed ? held : null} others={others.length} pick={id => setState({ feedTheme: id })} />
+      <div className="scroll">
+        <div className="page feed">
+          <div className="pagehead">
+            <div className="titles">
+              <h1 className="t-title">{t('feed.title')}</h1>
+              <p className="t-cap">{t('feed.shared')}</p>
+            </div>
+            <div className="actions">
+              {locked && <span className="t-cap lockstate"><LockClosed16Regular />{t('feed.locked')}</span>}
+              <Button shield onClick={() => send('feedLock', { on: !locked })}>{t(locked ? 'feed.unlock' : 'feed.lock')}</Button>
+              <InfoTip label={t('feed.lock.about')} text={t('feed.lock.info')} />
+            </div>
           </div>
-          <div className="actions">
-            {locked && <span className="t-cap lockstate"><LockClosed16Regular />{t('feed.locked')}</span>}
-            <Button shield onClick={() => send('feedLock', { on: !locked })}>{t(locked ? 'feed.unlock' : 'feed.lock')}</Button>
-          </div>
-        </div>
-        {feed && !feed.available && (
-          <div className="notice" role="status">
-            <Warning16Regular />
-            <span>{t(s.env.on ? 'feed.unavailable' : 'feed.off')}</span>
-            {!s.env.on && s.env.installed && <Button size="sm" shield onClick={switchOn}>{t('library.turn_on')}</Button>}
-          </div>
-        )}
-        {feed && (
-          <>
-            {current.length ? (
-              <div className="feed-grid">{current.map(c => <Card key={c.component} card={c} monitors={s.env.monitors} />)}</div>
+          {feed && !feed.available && (
+            <div className="notice" role="status">
+              <Warning16Regular />
+              <span>{t(s.env.on ? 'feed.unavailable' : 'feed.off')}</span>
+              {!s.env.on && s.env.installed && <Button size="sm" shield onClick={switchOn}>{t('library.turn_on')}</Button>}
+            </div>
+          )}
+          <section id="feed-panel" role="tabpanel" aria-labelledby={'feednav-' + at}>
+            <div className="sechead first">
+              <h2 className="t-h ellipsis">{theme ? theme.name : t('feed.other')}</h2>
+              <span className="t-cap">{theme ? usedOn(theme.id).join(' · ') : t('feed.other.detail')}</span>
+            </div>
+            {feed && (shown.length ? (
+              <div className="feed-grid">{shown.map(c => <Card key={c.component} card={c} alsoIn={alsoIn(c.component)} />)}</div>
             ) : (
               <p className="feed-empty t-cap">{t('feed.empty')}</p>
-            )}
-            {others.length > 0 && (
-              <>
-                <div className="sechead">
-                  <h2 className="t-h">{t('feed.other')}</h2>
-                  <span className="t-cap">{t('feed.other.detail')}</span>
-                </div>
-                <div className="feed-grid">{others.map(c => <Card key={c.component} card={c} monitors={s.env.monitors} />)}</div>
-              </>
-            )}
-          </>
-        )}
+            ))}
+          </section>
+        </div>
       </div>
     </main>
   );
 }
 
-// Where a component is used: its themes, each with its display in per-monitor mode.
-function usedIn(card: FeedCard, monitors: Monitor[]) {
-  const names = card.uses.map(u => {
-    const name = themeOf(u.theme)?.name ?? u.theme;
-    const m = u.monitor ? monitors.find(x => x.key === u.monitor) : undefined;
-    return m ? t('feed.theme_on', { theme: name, display: displayName(m) }) : name;
-  });
-  return names.length ? t('feed.used_in', { themes: list(names) }) : '';
+// The library's themes, a picture and a name each, and after them the other components that have
+// data. One is chosen at a time, with a click or the arrow keys; the one chosen comes into view.
+function ThemeList({ themes, at, held, others, pick }: {
+  themes: ThemeEntry[];
+  at: string;
+  held: Record<string, string[]> | null;  // null until the native side has said
+  others: number;
+  pick: (id: string) => void;
+}) {
+  const s = useStore();
+  const entries = [...themes.map(x => x.id), ...(others ? [FEED_OTHER] : [])];
+  const rows = useRef(new Map<string, HTMLButtonElement>());
+  useEffect(() => { rows.current.get(at)?.scrollIntoView({ block: 'nearest' }); }, [at]);
+  const step = (e: KeyboardEvent<HTMLButtonElement>, id: string) => {
+    const i = entries.indexOf(id);
+    const to = e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? entries.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    const next = entries[Math.min(Math.max(to, 0), entries.length - 1)];
+    pick(next);
+    rows.current.get(next)?.focus();
+  };
+  const tab = (id: string, picture: ReactNode, name: string, facts: string, quiet: boolean) => (
+    <button key={id} ref={el => { if (el) rows.current.set(id, el); else rows.current.delete(id); }} type="button" role="tab"
+      id={'feednav-' + id} aria-selected={at === id} aria-controls="feed-panel" tabIndex={at === id ? 0 : -1}
+      className={cx('fnav', quiet && 'quiet')} onClick={() => pick(id)} onKeyDown={e => step(e, id)}>
+      {picture}
+      <span className="words">
+        <span className="nm ellipsis">{name}</span>
+        {facts && <span className="sum ellipsis">{facts}</span>}
+      </span>
+    </button>
+  );
+  return (
+    <div className="feednav">
+      <h2 className="feednav-head" id="feednav-head">{t('feed.nav')}</h2>
+      <div role="tablist" aria-orientation="vertical" aria-labelledby="feednav-head">
+        {themes.map(x => {
+          const n = held?.[x.id]?.length ?? 0;
+          const count = held ? (n ? tn('feed.nav.count', n) : t('feed.nav.none')) : '';
+          const facts = [...usedOn(x.id), count].filter(Boolean).join(' · ');
+          return tab(x.id, <span className="pic"><img src={thumbUrl(x.id, x.revision, 224, s.tick)} alt="" draggable={false} /></span>, x.name, facts, !!held && !n);
+        })}
+        {others > 0 && tab(FEED_OTHER, <span className="pic other"><PuzzlePiece20Regular /></span>, t('feed.other'), tn('feed.nav.count', others), false)}
+      </div>
+    </div>
+  );
 }
 
-function Card({ card, monitors }: { card: FeedCard; monitors: Monitor[] }) {
+function Card({ card, alsoIn }: { card: FeedCard; alsoIn: string[] }) {
   const write = (key: string, value: FeedValue | null) => writeFeed(card.component, key, value);
   const values = card.values ?? {};
+  const also = alsoIn.length ? t('feed.also_in', { themes: list(alsoIn) }) : '';
   return (
     <article className="feed-card" data-component={card.component} aria-label={card.name}>
       <header className="fhead">
-        <h2 className="t-h ellipsis">{card.name}</h2>
-        {card.current && <p className="t-cap">{usedIn(card, monitors)}</p>}
+        <h3 className="t-h ellipsis">{card.name}</h3>
+        {also && <p className="t-cap also" title={also}>{also}</p>}
       </header>
       {card.values === null && <p className="fmod t-cap">{t('feed.unreadable')}</p>}
       {card.modules.map((m, i) => (

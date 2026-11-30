@@ -1,8 +1,9 @@
 // The Feed page: the data each component on the logon screen keeps, which the person fills in
-// (animelogon/componentdata.h, alc.h FeedModule). The cards are the components of the themes the
-// logon screen shows now -- the theme in use, each display's in per-monitor mode, every theme of the
-// rotation's list in force -- and below them the other installed components that have data. What the
-// page writes goes to the AnimeLogon service, which checks it and keeps it (feeddata.h).
+// (animelogon/componentdata.h, alc.h FeedModule). The cards are the components of the library's
+// themes that keep data, and the other installed components that have data; the page lists the
+// themes and shows the cards of the one chosen, so the message also says which cards each theme
+// holds. What the page writes goes to the AnimeLogon service, which checks it and keeps it
+// (feeddata.h).
 //
 // An administrator may lock the page (paths::FeedLockPath): a window without an administrator's
 // rights then opens itself again with them, at the page, through the UAC prompt. That is all the
@@ -19,7 +20,6 @@
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
 #include "animelogon/paths.h"
-#include "animelogon/rotation.h"
 #include "animelogon/theme.h"
 
 #include "commit.h"
@@ -85,32 +85,6 @@ bool Host::FeedLocked() const { return GetFileAttributesW(paths::FeedLockPath().
 // page whether or not it is locked, as its imports need nobody's approval.
 bool Host::FeedElevated() const { return !paths::Sandbox().empty() || machine::IsElevated(); }
 
-std::vector<Host::FeedUse> Host::FeedThemes() const {
-    std::vector<FeedUse> uses;
-    const Settings &s = library_.settings();
-    auto add = [&](const std::wstring &theme, const std::wstring &monitor) {
-        for (const FeedUse &u : uses)
-            if (u.theme == theme && u.monitor == monitor) return;
-        uses.push_back({theme, monitor});
-    };
-    if (s.monitorMode == MonitorMode::PerMonitor) {
-        for (const MonitorInfo &m : monitors_) {
-            const auto it = s.screens.find(m.key);
-            add(it != s.screens.end() && library_.Entry(it->second) ? it->second : library_.Current(), m.key);
-        }
-        return uses;
-    }
-    add(library_.Current(), L"");
-    // While the rotation moves through a list, every theme of the list in force comes up in turn.
-    if (s.rotation && rotation::Moves(s)) {
-        const rotation::Lists lists = rotation::Playable(s, [&](const std::wstring &id) { return library_.Entry(id) != nullptr; });
-        const size_t n = rotation::InForce(s, rotation::ClockNow().local);
-        if (n < lists.size())
-            for (const std::wstring &id : lists[n]) add(id, L"");
-    }
-    return uses;
-}
-
 void Host::SendFeed() {
     json::Writer w;
     w.BeginObject().Member(L"type", L"feed");
@@ -125,45 +99,50 @@ void Host::SendFeed() {
     if (!available) ALOG(L"feed: the components' data cannot be read -- %s", (why.empty() ? listed.why : why).c_str());
     w.Member(L"available", available);
 
-    // The cards: the components of the themes shown now, in their order, then the others with data.
+    // The cards: the components of the library's themes that keep data, in the order of the themes
+    // and of each theme's components, then the others with data by name. A hidden component counts:
+    // its theme's page offers its card too. Each component is loaded once, whether or not it keeps data.
     struct Card {
         std::wstring component;
         std::shared_ptr<const alc::Component> format2;
-        std::vector<FeedUse> uses;
-        bool current = false;
     };
     std::vector<Card> cards;
-    auto cardOf = [&](const std::wstring &id) -> Card * {
-        for (Card &c : cards)
-            if (c.component == id) return &c;
+    std::set<std::wstring> plain;  // loaded, and keeping no data
+    auto cardOf = [&](const std::wstring &id) {
+        if (plain.count(id)) return false;
+        for (const Card &c : cards)
+            if (c.component == id) return true;
         skin::Skin skin;
-        if (!library_.LoadSkin(id, &skin) || !skin.format2 || skin.format2->feed.empty()) return nullptr;
-        cards.push_back({id, skin.format2, {}, false});
-        return &cards.back();
-    };
-    for (const FeedUse &u : FeedThemes()) {
-        const theme::Theme edited = library_.Edited(u.theme);
-        for (const theme::Instance &i : edited.components) {
-            if (!i.visible || IsBuiltInComponent(i.ref)) continue;
-            Card *c = cardOf(i.ref);
-            if (!c) continue;
-            c->current = true;
-            if (std::none_of(c->uses.begin(), c->uses.end(), [&](const FeedUse &x) { return x.theme == u.theme && x.monitor == u.monitor; }))
-                c->uses.push_back(u);
+        if (!library_.LoadSkin(id, &skin) || !skin.format2 || skin.format2->feed.empty()) {
+            plain.insert(id);
+            return false;
         }
+        cards.push_back({id, skin.format2});
+        return true;
+    };
+    // Each theme's cards, for the themes that hold any.
+    std::vector<std::pair<std::wstring, std::vector<std::wstring>>> held;
+    for (const ThemeEntry &t : library_.themes()) {
+        std::vector<std::wstring> ids;
+        for (const theme::Instance &i : library_.Edited(t.id).components)
+            if (!IsBuiltInComponent(i.ref) && std::find(ids.begin(), ids.end(), i.ref) == ids.end() && cardOf(i.ref)) ids.push_back(i.ref);
+        if (!ids.empty()) held.emplace_back(t.id, std::move(ids));
     }
-    const size_t shownNow = cards.size();
+    const size_t inThemes = cards.size();
     if (available)
         for (const std::wstring &id : listed.components) cardOf(id);
-    std::sort(cards.begin() + shownNow, cards.end(), [](const Card &a, const Card &b) { return a.format2->name < b.format2->name; });
+    std::sort(cards.begin() + inThemes, cards.end(), [](const Card &a, const Card &b) { return a.format2->name < b.format2->name; });
 
+    w.Key(L"themes").BeginObject();
+    for (const auto &[theme, ids] : held) {
+        w.Key(theme).BeginArray();
+        for (const std::wstring &id : ids) w.String(id);
+        w.EndArray();
+    }
+    w.EndObject();
     w.Key(L"cards").BeginArray();
     for (const Card &c : cards) {
         w.BeginObject().Member(L"component", c.component).Member(L"name", c.format2->name).Member(L"author", c.format2->author);
-        w.Member(L"current", c.current);
-        w.Key(L"uses").BeginArray();
-        for (const FeedUse &u : c.uses) w.BeginObject().Member(L"theme", u.theme).Member(L"monitor", u.monitor).EndObject();
-        w.EndArray();
         w.Key(L"modules").BeginArray();
         for (const alc::FeedModule &m : c.format2->feed) WriteModule(w, m);
         w.EndArray();

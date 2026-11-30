@@ -238,3 +238,20 @@
 .btn.primary.danger { background: var(--danger); color: #fff; }
 .btn.primary.danger:hover { background: color-mix(in srgb, var(--danger) 88%, #fff); }
 .btn.primary.danger:active { background: color-mix(in srgb, var(--danger) 88%, #000); }
+
+/* An information icon beside a control (InfoTip): grey, the text colour while pointed at. */
+.infotip {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-2);
+  cursor: help;
+}
+.infotip:hover { background: var(--surface-hover); color: var(--text-1); }
+.infotip svg { width: 16px; height: 16px; }
