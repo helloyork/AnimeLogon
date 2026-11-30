@@ -1,15 +1,20 @@
 // The tools around a format 2 component's scripts: the failure lines its logs get and the settings
 // app's reading of its logs and last crash (app/src/componentlogs.h), and component_dev's screen
 // without its window (tools/component_dev/devhost.h) -- the real backend.exe and frontend.exe in their
-// sandboxes, made to play the start-up screen, a backend that is down and a machine off the network.
+// sandboxes, made to play the start-up screen, a backend that is down and a machine off the network;
+// its declared sources, binary bodies and the pictures its backend makes, answered by a stand-in for the
+// network, never the network itself.
 #include <windows.h>
 
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/backendhost.h"
+#include "animelogon/bitmap.h"
 #include "animelogon/componentdata.h"
+#include "animelogon/image.h"
 #include "animelogon/components.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -18,6 +23,7 @@
 #include "check.h"
 #include "componentlogs.h"
 #include "devhost.h"
+#include "storefeed.h"
 
 using namespace animelogon;
 
@@ -92,12 +98,15 @@ const char *kFailingComponent = R"(<meta format="2" name="Dev crash" author="tes
 <panel><line><text>x</text></line></panel>
 )";
 
+using Network = std::function<bool(const backend::Message &request, backend::Message *answer)>;
+
 struct Bench {
     std::wstring folder, scratch;
     std::unique_ptr<devtool::DevHost> host;
+    Network network;       // answers the requests instead of the network process, when given
     bool missing = false;  // no sandbox can start on this machine
 
-    Bench(const wchar_t *name, const char *alc, bool locked = true) {
+    Bench(const wchar_t *name, const char *alc, bool locked = true, Network stand_in = {}) : network(std::move(stand_in)) {
         folder = TempDir((std::wstring(name) + L"-component").c_str());
         scratch = TempDir((std::wstring(name) + L"-scratch").c_str());
         Put(folder + L"\\component.alc", alc);
@@ -109,6 +118,7 @@ struct Bench {
         o.scratch = scratch;
         o.user = L"tester";
         o.situation.locked = locked;
+        o.network = network;
         host = std::make_unique<devtool::DevHost>(o);
         std::wstring why;
         CHECK(host->Load(&why));
@@ -154,6 +164,70 @@ struct Bench {
         return host->calls().empty() ? nullptr : &host->calls().back();
     }
 };
+
+// A PNG of w x h, its colours running across it.
+std::string Png(int w, int h) {
+    std::vector<uint8_t> bgra((size_t)w * h * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            uint8_t *px = &bgra[((size_t)y * w + x) * 4];
+            px[0] = (uint8_t)(x * 255 / w), px[1] = (uint8_t)(y * 255 / h), px[2] = 128, px[3] = 255;
+        }
+    std::vector<uint8_t> png;
+    std::wstring why;
+    image::EncodePng(w, h, bgra.data(), bgra.size(), &png, &why);
+    return std::string(png.begin(), png.end());
+}
+
+// A stand-in for the network, as fetcher.exe answers: the weather of the city the address names, and a
+// picture, as bytes when it is asked for them.
+Network StandIn(const std::string &png, std::vector<std::wstring> *asked) {
+    return [png, asked](const backend::Message &request, backend::Message *answer) {
+        if (asked) asked->push_back(request.text);
+        bool binary = false;
+        if (!request.values.empty() && request.values[0].table()) binary = request.values[0].table()->Field(L"binary").truthy();
+        auto res = std::make_shared<expr::Table>();
+        res->fields[L"ok"] = expr::Value::Boolean(true);
+        res->fields[L"status"] = expr::Value::Number(200);
+        res->fields[L"headers"] = expr::Value::Of(std::make_shared<expr::Table>());
+        res->fields[L"url"] = expr::Value::String(request.text);
+        std::string body;
+        if (request.text.find(L"/pic.png") != std::wstring::npos) body = png;
+        else if (request.text.find(L"city=b") != std::wstring::npos) body = R"({"current":{"t":22}})";
+        else body = R"({"current":{"t":11}})";
+        answer->kind = backend::Kind::Fetched;
+        if (binary) answer->bytes = body;
+        else res->fields[L"body"] = expr::Value::String(FromUtf8(body));
+        answer->values = {expr::Value::Of(std::move(res))};
+        return true;
+    };
+}
+
+const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="tests"/>
+<settings><text id="city" label="City" default="a"/></settings>
+<network><allow url="https://example.invalid/*" label="Test"/></network>
+<sources>
+  <http id="wx" every="5m" url="https://example.invalid/wx?city={settings.city}"><number id="temp" json="current.t"/></http>
+  <image-url id="pic" every="5m" size="64" url="https://example.invalid/pic.png"/>
+</sources>
+<panel>
+  <line><text>{store.wx and store.wx.temp or "none"}</text></line>
+  <line><image src={store.pic and store.pic.picture} size="2"/></line>
+</panel>
+)";
+
+const char *kBinaryComponent = R"(<meta format="2" name="Dev binary" author="tests"/>
+<network><allow url="https://example.invalid/*" label="Test"/></network>
+<script lang="lua" context="service">
+  function service.get()
+    local r, why = fetch("https://example.invalid/pic.png", {binary = true})
+    if not r then return nil, why end
+    store.cover = picture(r.body, 32)
+    return #r.body
+  end
+</script>
+<panel><image src={store.cover} size="2"/></panel>
+)";
 
 #define SKIP_WITHOUT_SANDBOX(b)                                                   \
     if ((b).missing) {                                                            \
@@ -418,4 +492,161 @@ TEST(ComponentDevRunsTheFrontendAndGivesItTheOneKey) {
     b.host->Restart(false);
     CHECK(!b.host->keySpent());
     CHECK(count() == 11);
+}
+
+TEST(ComponentDevRunsDeclaredSourcesAndDrawsTheirPictures) {
+    // Under a sandbox of AnimeLogon's data, which nothing here may touch.
+    const std::wstring box = TempDir(L"sources-box");
+    secure::RemoveTree(box);
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring dir;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(dir);
+        }
+    } leave{box};
+    const std::string png = Png(120, 60);
+    std::vector<std::wstring> asked;
+    {
+        Bench b(L"sources", kSourcesComponent, true, StandIn(png, &asked));
+        // Sources alone, no script: a backend all the same on a lock screen.
+        const auto entry = [&](const wchar_t *source) {
+            const expr::Value v = alc::StoreView(b.host->store(), b.host->PlacementKeys());
+            return v.table() ? v.table()->Field(source) : expr::Value();
+        };
+        const auto temp = [&] {
+            const expr::Value wx = entry(L"wx");
+            return wx.table() ? wx.table()->Field(L"temp").number() : 0.0;
+        };
+        const auto pictureName = [&] {
+            const expr::Value pic = b.Store(L"pic");
+            const expr::Value name = pic.table() ? pic.table()->Field(L"picture") : expr::Value();
+            return name.type() == expr::Value::Type::String ? name.string() : std::wstring();
+        };
+        const bool fetched = b.Until([&] { return temp() == 11 && !pictureName().empty(); });
+        SKIP_WITHOUT_SANDBOX(b);
+        CHECK(fetched);
+        CHECK(b.host->ready());
+        // Each source's request listed as a fetch, with its size, the picture's as bytes.
+        bool wx = false, pic = false;
+        for (const devtool::RequestRecord &r : b.host->requests()) {
+            if (r.source == L"wx")
+                wx = r.outcome == L"ok" && r.status == 200 && !r.binary && r.bytes == 20 && r.url == L"https://example.invalid/wx?city=a";
+            if (r.source == L"pic") pic = r.outcome == L"ok" && r.binary && r.bytes == png.size();
+        }
+        CHECK(wx && pic);
+        // The source's state beside its values; the setting keeps an entry of its own.
+        const expr::Value kept = entry(L"wx");
+        CHECK(kept.table() && kept.table()->Field(L"updated").number() > 0 && kept.table()->Field(L"checked").number() > 0);
+        CHECK(b.host->PlacementKeys().size() == 1);
+        // The picture, kept in the tool's folder with the service's reader, and drawn from there.
+        size_t count = 0;
+        uint64_t pixels = 0;
+        b.host->PictureStats(&count, &pixels);
+        CHECK(count == 1 && pixels == 64ull * 32);
+        const std::wstring name = pictureName();
+        std::wstring pictureWhy;
+        data::Picture loaded;
+        CHECK(name.size() == 24 && componentdata::LoadPictureFrom(b.host->picturesDir(), _wcstoui64(name.c_str() + 8, nullptr, 16), &loaded, &pictureWhy));
+        CHECK(loaded.width == 64 && loaded.height == 32);
+        StorePictures files;
+        files.SetLoader([dir = b.host->picturesDir()](const std::wstring &, uint64_t id, data::Picture *out, std::wstring *why) {
+            return componentdata::LoadPictureFrom(dir, id, out, why);
+        });
+        const auto shown = files.For(b.host->id(), b.host->store());
+        CHECK(shown && shown->count(name) == 1);
+        const auto drawnWith = [&](const std::shared_ptr<const StorePictures::Map> &pictures) {
+            alc::Moment m;
+            m.locked = true;
+            m.store = &b.host->store();
+            m.pictures = pictures.get();
+            return b.host->instance()->Render(m);
+        };
+        skin::Resolved drawn = drawnWith(shown);
+        CHECK(drawn.pictures.count(name) == 1);
+        CHECK(!drawn.panels.empty() && !drawn.panels[0].lines.empty() && drawn.panels[0].lines[0].texts[0].value == L"11");
+        // Another value of the setting: its own entry, which this placement now shows.
+        std::wstring why;
+        CHECK(b.host->SetValue(L"city", L"b", &why));
+        CHECK(b.Until([&] { return temp() == 22; }));
+        const expr::Value both = b.Store(L"wx");
+        CHECK(both.table() && both.table()->fields.size() == 2);
+        drawn = drawnWith(shown);
+        CHECK(!drawn.panels.empty() && drawn.panels[0].lines[0].texts[0].value == L"22");
+        // The start-up screen starts nothing for sources alone, and asks nothing.
+        const size_t before = asked.size();
+        devtool::Situation startup = b.host->situation();
+        startup.locked = false;
+        b.host->SetSituation(startup);
+        CHECK(b.Logged(L"declared sources alone run only on a lock screen"));
+        for (int i = 0; i < 100; ++i) {
+            b.host->Tick();
+            Sleep(10);
+        }
+        CHECK(!b.host->ready() && asked.size() == before);
+    }
+    // Nothing of AnimeLogon's own data was made.
+    CHECK(GetFileAttributesW((box + L"\\ProgramData").c_str()) == INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesW((box + L"\\LocalAppData").c_str()) == INVALID_FILE_ATTRIBUTES);
+}
+
+TEST(ComponentDevRelaysBinaryBodiesAndKeepsWhatTheBackendMakes) {
+    const std::string png = Png(80, 40);
+    Bench b(L"binary", kBinaryComponent, true, StandIn(png, nullptr));
+    const bool up = b.Until([&] { return b.host->ready(); });
+    SKIP_WITHOUT_SANDBOX(b);
+    CHECK(up);
+    const devtool::CallRecord *got = b.Call(L"get");
+    CHECK(got && got->ok && got->answer == std::to_wstring(png.size()));
+    CHECK(!b.host->requests().empty());
+    if (!b.host->requests().empty()) {
+        const devtool::RequestRecord &r = b.host->requests().back();
+        CHECK(r.binary && r.bytes == png.size() && r.outcome == L"ok" && r.source.empty());
+    }
+    CHECK(b.Until([&] { return b.Store(L"cover").type() == expr::Value::Type::String; }));
+    size_t count = 0;
+    b.host->PictureStats(&count, nullptr);
+    CHECK(count == 1);
+    // Emptied: the pictures go with the store.
+    b.host->EmptyStore();
+    b.host->PictureStats(&count, nullptr);
+    CHECK(count == 0);
+}
+
+TEST(ComponentDevKeepsPicturesWithinTheServicesLimits) {
+    const std::wstring dir = TempDir(L"picture-limits");
+    const auto picture = [](uint8_t shade, std::string *bytes) {
+        std::vector<uint8_t> bgra = {shade, shade, shade, 255};
+        const std::vector<uint8_t> file = bitmap::BuildPremultiplied(1, 1, bgra.data(), bgra.size());
+        bytes->assign(file.begin(), file.end());
+        return data::PictureId(1, 1, file.data() + bitmap::kHeaderBytes, 4);
+    };
+    const expr::Value none = componentdata::EmptyBlock();
+    std::wstring why;
+    std::string bytes;
+    for (int i = 0; i < (int)componentdata::kMaxPictures; ++i) {
+        const uint64_t id = picture((uint8_t)i, &bytes);
+        CHECK(componentdata::KeepPictureIn(dir, bytes, id, none, none, &why));
+    }
+    // One more: those nothing names are too new to let go, so it is refused, as the service refuses it.
+    const uint64_t extra = picture(200, &bytes);
+    CHECK(!componentdata::KeepPictureIn(dir, bytes, extra, none, none, &why) && why.find(L"at most") != std::wstring::npos);
+    // Not the id it says, or not a picture: refused.
+    CHECK(!componentdata::KeepPictureIn(dir, bytes, extra + 1, none, none, &why));
+    CHECK(!componentdata::KeepPictureIn(dir, bytes.substr(0, 40), extra, none, none, &why));
+    size_t count = 0;
+    componentdata::PicturesKeptIn(dir, &count, nullptr);
+    CHECK(count == componentdata::kMaxPictures);
+    // Let go once old enough, unless the store names it.
+    const uint64_t first = picture(0, &bytes);
+    auto named = std::make_shared<expr::Table>();
+    named->fields[L"pic"] = expr::Value::String(alc::DataPictureValue(L"picture", first));
+    componentdata::CollectPicturesIn(dir, expr::Value::Of(named), none, 0);
+    componentdata::PicturesKeptIn(dir, &count, nullptr);
+    CHECK(count == 1);
+    data::Picture loaded;
+    CHECK(componentdata::LoadPictureFrom(dir, first, &loaded, &why) && loaded.id == first);
+    CHECK(!componentdata::LoadPictureFrom(dir, extra, &loaded, &why));
+    secure::RemoveTree(dir);
 }
