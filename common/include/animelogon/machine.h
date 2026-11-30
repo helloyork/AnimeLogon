@@ -18,6 +18,12 @@ DWORD ApplyWindowsLockScreen();
 DWORD RestoreWindowsLockScreen();
 bool WindowsLockScreenApplied();
 
+// After a restart, the sign-in screen rather than Windows signing the last person in and locking by
+// itself (settings.h restart_sign_in): the policy DisableAutomaticRestartSignOn set to 1, recorded
+// first, or, with `showSignIn` false, put back as it was. Writes only on a change.
+DWORD ApplyRestartSignIn(bool showSignIn);
+bool RestartSignInApplied();
+
 // Group policy that makes Windows ignore the lock screen image and paint a flat colour.
 bool LogonBackgroundDisabledByPolicy();
 

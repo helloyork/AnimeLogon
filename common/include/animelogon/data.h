@@ -116,6 +116,32 @@ constexpr int kMaxPictureSide = 512;
 // A hash of a picture's size and pixels: two pictures with the same id are the same picture.
 uint64_t PictureId(int width, int height, const uint8_t *bgra, size_t bytes);
 
+// What the signed-in person's own session says of their notifications, calendar and focus, read by
+// their agent as that person (sessiondata.h) and shown only on their own lock screen. Each part is
+// unknown until the agent reads it: Windows lets apps read notifications and calendars only where
+// the person allows it under Settings > Privacy & security.
+struct Notification {
+    std::wstring app, title, text;  // cleaned (CleanText); any may be empty
+    uint64_t at = 0;                // when it arrived, as UTC FILETIME ticks; 0 unknown
+};
+struct Notifications {
+    int count = -1;                     // in the notification centre; -1 not known
+    std::vector<Notification> latest;   // the newest first, at most kMaxLatest
+};
+constexpr size_t kMaxLatest = 5;
+// The next event of the person's calendars that has not ended, within the coming week.
+struct Calendar {
+    bool has = false;                  // false: none, or not known
+    std::wstring title, location;      // cleaned
+    uint64_t start = 0, end = 0;       // UTC FILETIME ticks; end 0 unknown
+    bool allDay = false;
+};
+// Windows' focus: a focus session running, and Do not disturb (notifications held back).
+struct Focus {
+    int active = -1;  // 1 a focus session runs, 0 none, -1 not known
+    int dnd = -1;     // 1 Do not disturb is on, 0 off, -1 not known
+};
+
 struct Snapshot {
     Battery battery;
     Media media;
@@ -128,6 +154,10 @@ struct Snapshot {
     Picture cover;
     // user.picture, the signed-in person's account picture, on their own lock screen.
     Picture picture;
+    // notifications.*, calendar.*, focus.*: from the signed-in person's session, on their own lock screen.
+    Notifications notifications;
+    Calendar calendar;
+    Focus focus;
 };
 
 // The parts of a snapshot, so that what changed can be told from what a component reads.
@@ -141,6 +171,9 @@ enum Part : unsigned {
     kKeyboardPart = 1u << 6,
     kCoverPart = 1u << 7,
     kPicturePart = 1u << 8,
+    kNotificationsPart = 1u << 9,
+    kCalendarPart = 1u << 10,
+    kFocusPart = 1u << 11,
 };
 // Which parts of `a` and `b` differ, as Part bits.
 unsigned Differences(const Snapshot &a, const Snapshot &b);
@@ -150,9 +183,10 @@ Battery ReadBattery();
 // What previews show in place of the real thing: a battery at 76% with 3:25 left, a song partway
 // through, read at `now` (UTC FILETIME ticks), with a cover, the volume at 60%, the brightness at
 // 80%, the wallpaper's music at its full level, a machine a little busy and up for three days, a
-// Wi-Fi connection to the internet, Caps Lock off, and an account picture. The two pictures are
-// drawn here, the same in every preview: a cover of soft colour bands and a record, and the outline
-// of a head and shoulders.
+// Wi-Fi connection to the internet, Caps Lock off, and an account picture; three notifications, a
+// meeting in 25 minutes, and focus and Do not disturb off. The two pictures are drawn here, the same
+// in every preview: a cover of soft colour bands and a record, and the outline of a head and
+// shoulders.
 Snapshot Sample(uint64_t now);
 
 struct Date {

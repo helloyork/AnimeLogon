@@ -38,6 +38,17 @@ float Bilinear(const Image &image, int c, float x, float y) {
 
 }  // namespace
 
+void Light(Image *image, float gain, float offset) {
+    if (!image || (gain == 1.0f && offset == 0.0f)) return;
+    uint8_t table[256];
+    for (int v = 0; v < 256; ++v) {
+        const float lit = gain * (float)v + offset;
+        table[v] = (uint8_t)(lit <= 0.0f ? 0 : lit >= 255.0f ? 255 : (int)(lit + 0.5f));
+    }
+    for (size_t i = 0; i + 3 < image->bgra.size(); i += 4)
+        for (size_t c = 0; c < 3; ++c) image->bgra[i + c] = table[image->bgra[i + c]];
+}
+
 bool ReadImage(const std::wstring &path, Image *out, std::wstring *why) {
     std::wstring reason;
     // Opened once: refusing links, and with writers kept out until it is closed, so the

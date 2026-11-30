@@ -1630,6 +1630,24 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (m.source != music::Source::None && secure::IsTrusted(m.path, &why)) streamed = m.path;
         }
         type = L"audio/wav";
+    } else if (path.rfind(L"plugin-image/", 0) == 0) {
+        // A plugin setting's picture (plugin.h <toggle image>), for the theme page's tiles:
+        // plugin-image/<theme>/<setting>, only a picture the theme's installed plugin lists for it.
+        const size_t slash = path.find(L'/', 13);
+        const std::wstring theme = slash == std::wstring::npos ? L"" : path.substr(13, slash - 13);
+        const std::wstring id = slash == std::wstring::npos ? L"" : path.substr(slash + 1);
+        plugin::Manifest m;
+        WallpaperInfo info;
+        const plugin::Setting *s = nullptr;
+        if (library_.Entry(theme) && library_.LoadPlugin(theme, &m, &info)) s = m.FindSetting(id);
+        if (s && !s->image.empty() && m.Find(s->image)) {
+            std::wstring file = info.pluginPath.substr(0, info.pluginPath.find_last_of(L'\\') + 1) + FromUtf8(s->image);
+            for (wchar_t &c : file)
+                if (c == L'/') c = L'\\';
+            std::wstring why;
+            if (secure::IsTrusted(file, &why)) streamed = file;
+        }
+        type = s && EndsWith(FromUtf8(s->image), L".png") ? L"image/png" : L"image/jpeg";
     } else if (path.rfind(L"font/", 0) == 0) {
         // A font file the library keeps, for the page to show its family in: font/<id>.
         files::File f;

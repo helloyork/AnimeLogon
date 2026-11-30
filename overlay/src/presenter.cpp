@@ -205,12 +205,13 @@ bool Presenter::LoadStill(const std::wstring &path) {
     return true;
 }
 
-void Presenter::RequestImage(const std::wstring &id, const std::wstring &path) {
+void Presenter::RequestImage(const std::wstring &id, const std::wstring &path, float gain, float offset) {
     WIN32_FILE_ATTRIBUTE_DATA a{};
     const bool there = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
     const uint64_t bytes = ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow;
     const auto it = images_.find(id);
     if (it != images_.end() && there && it->second.path == path && it->second.bytes == bytes &&
+        it->second.gain == gain && it->second.offset == offset &&
         CompareFileTime(&it->second.written, &a.ftLastWriteTime) == 0 && (it->second.texture.view || it->second.job))
         return;  // held, or on its way
 
@@ -219,6 +220,8 @@ void Presenter::RequestImage(const std::wstring &id, const std::wstring &path) {
     e.path = path;
     e.written = a.ftLastWriteTime;
     e.bytes = bytes;
+    e.gain = gain;
+    e.offset = offset;
     if (!device_) {
         e.why = L"there is no device";
         return;
@@ -227,11 +230,12 @@ void Presenter::RequestImage(const std::wstring &id, const std::wstring &path) {
     auto job = std::make_shared<ImageJob>();
     const ComPtr<ID3D11Device> device = device_;
     try {
-        std::thread([job, device, path] {
+        std::thread([job, device, path, gain, offset] {
             picture::Image image;
             std::wstring why;
             Texture texture;
             if (picture::ReadImage(path, &image, &why)) {
+                picture::Light(&image, gain, offset);
                 const HRESULT hr = MakeView(device.Get(), image.bgra.data(), image.width, image.height, &texture.view);
                 if (SUCCEEDED(hr)) {
                     texture.width = image.width;
@@ -309,11 +313,13 @@ const Presenter::Texture *Presenter::WallpaperTexture(const Target &target, anim
     }
 }
 
-bool Presenter::LoadImageNow(const std::wstring &id, const std::wstring &path) {
-    if (ImageStatus(id) == ImageState::Ready) return true;
+bool Presenter::LoadImageNow(const std::wstring &id, const std::wstring &path, float gain, float offset) {
+    const auto held = images_.find(id);
+    if (ImageStatus(id) == ImageState::Ready && held->second.gain == gain && held->second.offset == offset) return true;
     picture::Image pixels; std::wstring why;
     if (!picture::ReadImage(path,&pixels,&why)) return false;
-    auto &e = images_[id]; e.job.reset();
+    picture::Light(&pixels, gain, offset);
+    auto &e = images_[id]; e.job.reset(); e.gain = gain; e.offset = offset;
     if (FAILED(MakeView(device_.Get(),pixels.bgra.data(),pixels.width,pixels.height,&e.texture.view))) return false;
     e.texture.width = pixels.width; e.texture.height = pixels.height; e.path = path; e.why.clear();
     return true;

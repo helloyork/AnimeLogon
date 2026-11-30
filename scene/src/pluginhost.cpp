@@ -190,8 +190,12 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     BOOL started = FALSE;
     DWORD error = 0;
     if (listed && jobbed) {
+        // No console: an engine built as a console program would otherwise open a window of its own
+        // each time it starts, which in the settings app is every preview frame's engine.
         started = CreateProcessW(l.exe.c_str(), line.data(), nullptr, nullptr, TRUE,
-                                 EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, nullptr,
+                                 EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED |
+                                     CREATE_UNICODE_ENVIRONMENT,
+                                 nullptr,
                                  l.package.empty() ? nullptr : l.package.c_str(), &si.StartupInfo, &pi);
         error = GetLastError();
     }

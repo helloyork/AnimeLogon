@@ -65,6 +65,11 @@ const Rule kRules[] = {
     {"media", [](const Component &, const Reads &r, const Asks &, Details *) { return r.media; }},
     {"cover", [](const Component &, const Reads &r, const Asks &, Details *) { return r.cover; }},
     {"picture", [](const Component &, const Reads &r, const Asks &, Details *) { return r.picture; }},
+    // The signed-in person's notifications (their apps, titles and words), their next calendar event,
+    // and whether Focus or Do not disturb is on: from their own session, on their own lock screen.
+    {"notifications", [](const Component &, const Reads &r, const Asks &, Details *) { return r.notifications; }},
+    {"calendar", [](const Component &, const Reads &r, const Asks &, Details *) { return r.calendar; }},
+    {"focus", [](const Component &, const Reads &r, const Asks &, Details *) { return r.focus; }},
     {"media_control", [](const Component &, const Reads &r, const Asks &, Details *) { return r.controlsMedia; }},
     {"volume",
      [](const Component &, const Reads &, const Asks &a, Details *) {
@@ -88,6 +93,21 @@ const Rule kRules[] = {
      }},
     // Its own backend script, run in the sandbox while a lock screen or the start-up screen is up.
     {"backend", [](const Component &c, const Reads &, const Asks &, Details *) { return c.backend.has_value(); }},
+    // Push channels (<channel>): data any program in a signed-in person's session may push to it,
+    // and events its backend sends that any such program may listen to. The details are the
+    // channels' names.
+    {"push",
+     [](const Component &c, const Reads &, const Asks &, Details *d) {
+         for (const Channel &ch : c.channels)
+             if (ch.kind == Channel::Kind::Listen) d->push_back(ch.name);
+         return !d->empty();
+     }},
+    {"emit",
+     [](const Component &c, const Reads &, const Asks &, Details *d) {
+         for (const Channel &ch : c.channels)
+             if (ch.kind == Channel::Kind::Emit) d->push_back(ch.name);
+         return !d->empty();
+     }},
 };
 
 }  // namespace

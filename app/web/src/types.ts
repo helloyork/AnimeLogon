@@ -56,6 +56,7 @@ export interface Settings {
   otherDisplays: 'blur' | 'picture' | 'black';  // what the other displays show from the wake until sign-in
   media: boolean;
   componentInput: boolean;
+  restartSignIn: boolean;
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
   favorites: string[];  // the installed themes marked as favourites, in the order they were marked
@@ -242,6 +243,8 @@ export interface Setting {
   files?: boolean;
   fileName?: string;
   missing?: boolean;
+  // A plugin's toggle with a picture (plugin.h <toggle image>): where the window serves it, from ORIGIN.
+  image?: string;
 }
 
 // One value of one part: p1.anchor, p1.l1.t1.size…

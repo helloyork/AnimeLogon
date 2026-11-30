@@ -279,6 +279,13 @@ struct Settings {
     // their buttons does what the button says rather than waking the screen. False: every press
     // wakes it.
     bool componentInput = true;
+    // `restart_sign_in`: after a restart -- a Windows update's, say -- the sign-in screen comes up
+    // rather than Windows signing the last person in and locking by itself, so that the first screen
+    // after a restart is a sign-in, as after any start. It is the policy DisableAutomaticRestartSignOn,
+    // which only SYSTEM or an administrator may write: turning AnimeLogon on applies it, the logon
+    // screen follows a change to it, and turning AnimeLogon off or uninstalling it puts back what was
+    // there (machine.h ApplyRestartSignIn).
+    bool restartSignIn = true;
     // `clock_hours`, `clock_ampm`, `clock_date`, `clock_language`: what the clock says,
     // whichever theme and component show it.
     ClockStyle clock;

@@ -358,7 +358,7 @@ TEST(BackendMessagesReadBackExactly) {
     CHECK(!backend::Decode(bytes.substr(0, bytes.size() - 1), &back, &why));
     CHECK(!backend::Decode(bytes + "x", &back, &why) && why.find(L"after") != std::wstring::npos);
     std::string wrongKind = bytes;
-    wrongKind[0] = 7;
+    wrongKind[0] = 99;
     CHECK(!backend::Decode(wrongKind, &back, &why));
     CHECK(!backend::Decode("", &back, &why));
     // A table's keys out of order, a number not finite, a number written longer than it needs.

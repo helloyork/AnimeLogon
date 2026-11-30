@@ -19,6 +19,7 @@
 
 #include "agentbackends.h"
 #include "agentpictures.h"
+#include "agentsession.h"
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/instance.h"
@@ -58,11 +59,15 @@ uint64_t NowTicks() {
 }
 
 // What the themes in use show of this person's session: what is playing, its cover, their account
-// picture. While settings.ini's `media` is off, only the account picture: the service takes neither
-// what plays nor its cover then.
+// picture, their notifications, next calendar event and focus. While settings.ini's `media` is off,
+// not what plays nor its cover: the service takes neither then.
 struct Shows {
     bool media = false, cover = false, picture = false;
-    bool operator!=(const Shows &o) const { return media != o.media || cover != o.cover || picture != o.picture; }
+    bool notifications = false, calendar = false, focus = false;
+    bool operator!=(const Shows &o) const {
+        return media != o.media || cover != o.cover || picture != o.picture || notifications != o.notifications ||
+               calendar != o.calendar || focus != o.focus;
+    }
 };
 
 Shows ThemeShows() {
@@ -81,6 +86,9 @@ Shows ThemeShows() {
                 const alc::Reads reads = alc::ReadsOf(*c.skin.format2);
                 shows.cover = shows.cover || reads.cover;
                 shows.picture = shows.picture || reads.picture;
+                shows.notifications = shows.notifications || reads.notifications;
+                shows.calendar = shows.calendar || reads.calendar;
+                shows.focus = shows.focus || reads.focus;
             }
         }
     }
@@ -337,6 +345,11 @@ int RunAgent() {
     ULONGLONG accountAt = 0;
     data::Picture account;
     SentPicture sentCover, sentAccount;
+    // The notifications, next calendar event and focus, read on a thread of their own, sent as they
+    // change and again after the link broke.
+    SessionReader sessionReader;
+    sessiondata::SessionData sessionNow;
+    bool sessionSent = false;
     ALOG(L"agent: started");
     for (;;) {
         // The sign-in background: the person's lock screen picture follows the theme shown.
@@ -353,6 +366,9 @@ int RunAgent() {
             if (shows.cover != showing.cover) ALOG(L"agent: the theme in use %s its cover", shows.cover ? L"shows" : L"does not show");
             if (shows.picture != showing.picture)
                 ALOG(L"agent: the theme in use %s the account picture", shows.picture ? L"shows" : L"does not show");
+            if (shows.notifications != showing.notifications || shows.calendar != showing.calendar || shows.focus != showing.focus)
+                ALOG(L"agent: the theme in use reads notifications %d, the calendar %d, focus %d", shows.notifications, shows.calendar,
+                     shows.focus);
             showing = shows;
         }
         live::Live next;
@@ -438,6 +454,21 @@ int RunAgent() {
         };
         sendPicture(live::PictureKind::Cover, cover, sentCover);
         sendPicture(live::PictureKind::User, account, sentAccount);
+        sessionReader.Want(showing.notifications, showing.calendar, showing.focus);
+        const bool sessionChanged = sessionReader.Take(&sessionNow);
+        const bool sessionWanted = showing.notifications || showing.calendar || showing.focus;
+        if (!connected) {
+            sessionSent = false;
+        } else if (sessionChanged || (!sessionSent && sessionWanted)) {
+            if (pipe.Send(sessiondata::Serialize(sessionNow, false))) {
+                if (!sessionSent) ALOG(L"agent: sent the notifications, calendar and focus");
+                sessionSent = true;
+            } else {
+                ALOG(L"agent: cannot reach the service");
+                connected = false;
+                sessionSent = false;
+            }
+        }
         // Until the next tick, what the lock screen asks: carried out, then what plays is read again
         // at once, so the lock screen shows what it did.
         for (DWORD waited = 0; waited < kTickMs; waited += kListenMs) {

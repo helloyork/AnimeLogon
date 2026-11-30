@@ -1,8 +1,9 @@
 // The panel beside the picture, where a theme is edited on its own page. It shows one level at a
 // time, as the selection says: the wallpaper and the list of components; one component; one part
 // of it (Components / Clock / Time). The breadcrumbs at its top go back up. Each level is a few
-// sections that fold, their values in a grid of labels and controls.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+// sections that fold, their values in a grid of labels and controls; a folded section says on its
+// heading what values it holds.
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import {
   Add16Regular,
@@ -10,6 +11,7 @@ import {
   Play16Regular,
   Stop16Regular,
   Battery1016Regular,
+  Checkmark12Filled,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Clock16Regular,
@@ -23,16 +25,17 @@ import {
   Warning16Regular,
 } from '@fluentui/react-icons';
 import { ARRIVE, calm } from '../motion';
-import { greetingUrl, musicUrl, send, wallpaperUrl } from '../native';
+import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, openFeed, select, setState, showSoundSettings, useStore } from '../store';
 import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
-import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, type View } from './fields';
+import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
 import { FocusField, hasFocus } from './FocusMark';
 import { adjustment, centreOf, clamp, geometry, placeCentre } from './geometry';
+import { SummaryContext, summarise, useSummary, type Report, type Said } from './summary';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
 // A backdrop's corners and padding shape a plate; a glow has neither.
@@ -56,26 +59,47 @@ function useSections(scope: string, initial: string[]) {
 }
 type Sections = ReturnType<typeof useSections>;
 
-function Section({ value, title, aside, sections, children }: { value: string; title: string; aside?: string; sections?: Sections; children: ReactNode }) {
+// A card: its heading folds it. Folded, the fields inside are still drawn, hidden, so that the
+// heading can say the values they show (summary.ts).
+function Section({ value, title, sections, children }: { value: string; title: string; sections?: Sections; children: ReactNode }) {
   const open = sections ? sections.isOpen(value) : true;
+  const said = useRef(new Map<string, Said>());
+  const [summary, setSummary] = useState('');
+  const report = useCallback<Report>((id, s) => {
+    const all = said.current;
+    if (s) all.set(id, s);
+    else if (!all.delete(id)) return;
+    const text = summarise(all.values());
+    setSummary(was => (was === text ? was : text));
+  }, []);
   return (
     <section className={cx('sec', !open && 'closed')}>
       <button type="button" className="sec-h" aria-expanded={open} onClick={() => sections?.toggle(value)}>
-        <span>{title}</span>
-        {aside && <span className="t-cap3 num">{aside}</span>}
+        <span className="tt">{title}</span>
+        {!open && summary && <span className="sec-sum ellipsis num" title={summary}>{summary}</span>}
         <ChevronDown12Regular />
       </button>
-      {open && <div className="sec-b">{children}</div>}
+      <div className="sec-b" hidden={!open}>
+        <SummaryContext.Provider value={report}>{children}</SummaryContext.Provider>
+      </div>
     </section>
   );
+}
+
+// Says `text` on the heading of the section it is in, where no field does: the wallpaper's name, a
+// component in the list.
+function Says({ text }: { text: string | null }) {
+  const ref = useSummary<HTMLSpanElement>(text);
+  return <span ref={ref} hidden />;
 }
 
 // A row that opens something: a part, a layer. A part that can be left out has its switch near the
 // row's end, as a component has in the list of components; the chevron after it still says that
 // the row opens, and opens it too.
 function OpenRow({ title, detail, onOpen, shown, onShow }: { title: string; detail?: string; onOpen: () => void; shown?: boolean; onShow?: (on: boolean) => void }) {
+  const said = useSummary<HTMLDivElement>(onShow && !shown ? null : title);
   return (
-    <div className="item">
+    <div ref={said} className="item">
       <button type="button" className="go" onClick={onOpen}>
         <span className="tx">
           <span className="ellipsis">{title}</span>
@@ -144,18 +168,55 @@ const describe = (i: Instance) =>
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
 // A scene's settings under the headings of its own groups, leaving out those another setting hides.
+// Switches with a picture (a plugin's rooms) next to each other are one grid of tiles, ticked while on,
+// as pictures are chosen elsewhere (dialogs.css .pick).
 function sceneFields(settings: Setting[]) {
   const out: ReactNode[] = [];
   let group = '';
+  let tiles: Setting[] = [];
+  const flush = () => {
+    if (!tiles.length) return;
+    out.push(<SettingTiles key={'tiles:' + tiles[0].id} settings={tiles} label={group} />);
+    tiles = [];
+  };
   for (const st of settings) {
     if (st.shown === false) continue;
     if ((st.group ?? '') !== group) {
+      flush();
       group = st.group ?? '';
       if (group) out.push(<div key={'group:' + st.id} className="pgroup t-group">{group}</div>);
     }
+    if (st.kind === 'toggle' && st.image) {
+      tiles.push(st);
+      continue;
+    }
+    flush();
     out.push(<SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />);
   }
+  flush();
   return out;
+}
+
+function SettingTiles({ settings, label }: { settings: Setting[]; label: string }) {
+  return (
+    <div className="pictures ptiles" role="group" aria-label={label || undefined}>
+      {settings.map(st => {
+        const on = st.value === 'on';
+        return (
+          <button key={st.id} type="button" className={cx('pick', on && 'on')} role="switch" aria-checked={on}
+            title={st.detail || undefined} onClick={() => writer('wallpaper', st.id)(on ? 'off' : 'on')}>
+            {/* Named on its section's heading while it is on, as a switch is. */}
+            <Says text={on ? st.label : null} />
+            <span className="picbox">
+              <img className="pic" src={ORIGIN + st.image} alt="" draggable={false} />
+              <span className="tick" aria-hidden="true">{on && <Checkmark12Filled />}</span>
+            </span>
+            <span className="ellipsis">{st.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 /* --- sound --- */
@@ -320,7 +381,7 @@ function MusicView({ m }: { m: Music }) {
       {off && <SoundOff what={off} text={tr(off === 'sound' ? 'notice.sound_off.music' : 'notice.sound_off.music_source')} />}
       <div className="props">
         <Prop id="music-source" label={tr('inspector.music.source')} detail={tr('inspector.music.source.detail')} modified={m.modified}
-          onReset={() => edit('music', { ref: m.own })}>
+          onReset={() => edit('music', { ref: m.own })} summary={options.find(o => o.value === value)?.label}>
           <Select id="music-source" label={tr('inspector.music.source')} size="sm" options={options} value={value} onChange={v => edit('music', { ref: v })} />
           {m.source !== 'none' && (
             <IconButton size="sm" label={tr(playing ? 'inspector.greeting.stop' : 'inspector.greeting.listen', { name })}
@@ -364,6 +425,7 @@ function Overview() {
       </div>
       <Section value="wallpaper" title={tr('inspector.wallpaper')} sections={sections}>
         <div className="wp">
+          <Says text={wp.name} />
           <img className="pic" src={wallpaperUrl(wp.ref)} alt="" draggable={false} />
           <div className="tx">
             <span className="nm ellipsis">{wp.name}</span>
@@ -419,6 +481,7 @@ function Overview() {
         <div className="list">
           {t.instances.map(i => (
             <div key={i.id} className={cx('item', s.hover?.inst === i.id && 'hover')} onPointerEnter={() => hoverOn(i.id, true)} onPointerLeave={() => hoverOn(i.id, false)}>
+              <Says text={i.visible ? i.label : null} />
               <button type="button" className="go" onClick={() => select(i.id)}>
                 <span className="ic">{(i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />}</span>
                 <span className="tx">

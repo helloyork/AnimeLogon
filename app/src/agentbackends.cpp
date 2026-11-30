@@ -54,6 +54,7 @@ void AgentBackends::Run() {
             case Kind::Ready:
             case Kind::Strike:
             case Kind::Clean:
+            case Kind::Emit:
                 link.Send(m);
                 break;
             default: break;
@@ -96,6 +97,7 @@ void AgentBackends::Run() {
                     r.store = std::move(m.store);
                     r.priv = std::move(m.priv);
                     r.instances = std::move(m.instances);
+                    r.channels = std::move(m.channels);
                     break;
                 }
                 case Kind::Cover: {
@@ -113,6 +115,7 @@ void AgentBackends::Run() {
                 case Kind::Call: manager.Call(m.id, m.component, m.function, m.values, m.caller); break;
                 case Kind::Changed: manager.Changed(m.component, m.block, m.changes, m.from); break;
                 case Kind::Refused: manager.Refused(m.component, m.block, m.whole, m.text); break;
+                case Kind::Push: manager.Push(m.component, m.function, m.values.empty() ? expr::Value() : m.values[0]); break;
                 default: break;
             }
         }

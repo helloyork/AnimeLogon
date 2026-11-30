@@ -1215,6 +1215,8 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.media);
     } else if (key == L"componentInput") {
         ok = flag(&set_.componentInput);
+    } else if (key == L"restartSignIn") {
+        ok = flag(&set_.restartSignIn);
     } else if (key == L"monitorMode") {
         for (MonitorMode m : {MonitorMode::Duplicate, MonitorMode::Span, MonitorMode::PerMonitor})
             if (value == ToString(m)) set_.monitorMode = m, ok = true;
@@ -1493,7 +1495,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
     w.Member(L"components", set_.components).Member(L"componentDisplays", ToString(set_.componentDisplays));
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
-    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput);
+    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"restartSignIn", set_.restartSignIn);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
     // The favourites that are installed, in the order they were marked.
     w.Key(L"favorites").BeginArray();
@@ -1701,6 +1703,8 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
             w.Member(L"group", plugin::GroupOf(setting, lang)).Member(L"shown", plugin::Shown(m, given, setting));
             if (!setting.file.empty()) w.Member(L"files", true);
+            // Its picture, which the page asks the window for (host.cpp plugin-image/).
+            if (!setting.image.empty()) w.Member(L"image", L"plugin-image/" + open_ + L"/" + s.id);
             if (setting.file == L"audio" && !value.empty()) {
                 files::File f;
                 const bool there = stores_.LoadFile(value, &f);

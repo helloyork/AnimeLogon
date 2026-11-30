@@ -741,6 +741,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.store, L"its store");
     add(reads.cover, L"the cover of what is playing (media.cover)");
     add(reads.picture, L"the signed-in person's account picture (user.picture)");
+    add(reads.notifications, L"the signed-in person's notifications (notifications.*)");
+    add(reads.calendar, L"their next calendar event (calendar.*)");
+    add(reads.focus, L"Focus and Do not disturb (focus.*)");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;
@@ -749,6 +752,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"media", L"what is playing in the signed-in person's session"},
         {"cover", L"the cover of what is playing"},
         {"picture", L"the signed-in person's account picture"},
+        {"notifications", L"the signed-in person's notifications"},
+        {"calendar", L"the signed-in person's next calendar event"},
+        {"focus", L"whether Focus or Do not disturb is on"},
         {"media_control", L"controls what is playing"},
         {"volume", L"changes the system volume"},
         {"brightness", L"changes the built-in display's brightness"},
@@ -756,6 +762,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"sounds", L"plays sounds"},
         {"feed", L"data shared on the Feed page"},
         {"backend", L"runs a background script"},
+        {"push", L"takes data any program in a signed-in session pushes on the channel(s)"},
+        {"emit", L"sends events any program in a signed-in session can listen to, on the channel(s)"},
     };
     std::wstring listed;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
@@ -812,12 +820,32 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                 if (path.compare(0, 6, L"store.") == 0) read.insert(path.substr(6, path.find(L'.', 6) - 6));
         for (const alc::Setting &s : c->settings)
             if (!s.from.empty()) read.insert(s.from.substr(6, s.from.find(L'.', 6) - 6));
-        for (const xml::Element &ch : c->channels)
-            if (const std::wstring *into = ch.Find(L"into")) read.erase(*into);
+        for (const alc::Channel &ch : c->channels)
+            if (!ch.into.empty()) read.erase(ch.into);
         for (const alc::FeedModule &m : c->feed) read.erase(m.id);
         if (!c->backend)
             for (const std::wstring &key : read)
                 notes->push_back(L"the markup reads store." + key + L", which no Feed module, backend or push channel writes: it is always nil");
+    }
+    // Its push channels, as a tool that feeds it needs to know them.
+    for (const alc::Channel &ch : c->channels) {
+        if (ch.kind == alc::Channel::Kind::Emit) {
+            notes->push_back(L"its backend may emit events on the channel " + ch.name + L", which `animelogon.exe listen " + ch.name +
+                             L"` prints");
+            continue;
+        }
+        std::wstring line = L"it listens on the channel " + ch.name + L": `animelogon.exe push " + ch.name + L" <file.json>` ";
+        if (ch.into.empty()) {
+            line += L"reaches its backend (on_push, channels." + ch.name + L")";
+        } else {
+            line += L"writes store." + ch.into;
+            if (const alc::FeedModule *m = alc::FindModule(c->feed, ch.into))
+                line += m->readonly || m->kind == alc::ModuleKind::Status
+                            ? L", the Feed module it fills (checked by its rules)"
+                            : L"; the Feed page writes it too, and whichever writes last wins";
+            if (c->backend) line += L"; its backend may take each push too (on_push)";
+        }
+        notes->push_back(line);
     }
     if (!c->network.empty()) notes->push_back(Format(L"it would connect to %zu address(es)", c->network.size()));
     if (plays)

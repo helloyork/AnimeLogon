@@ -6,6 +6,7 @@
 #include "animelogon/live.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
+#include "animelogon/sessiondata.h"
 #include "screen.h"
 
 namespace {
@@ -83,11 +84,48 @@ bool DataFeed::PollPicture(live::PictureKind kind, PictureFile &file, ULONGLONG 
     return true;
 }
 
+void DataFeed::PollSessionData(ULONGLONG now, data::Snapshot *out) {
+    PictureFile &file = sessionData_;
+    if (!file.wanted || (file.at && now - file.at < kLiveMs)) return;
+    file.at = now;
+    const std::wstring path = sessiondata::Path(session_);
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    const bool exists = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) != FALSE;
+    if (exists == file.seen && (!exists || CompareFileTime(&a.ftLastWriteTime, &file.written) == 0)) return;
+    file.seen = exists;
+    file.written = exists ? a.ftLastWriteTime : FILETIME{};
+    out->notifications = {};
+    out->calendar = {};
+    out->focus = {};
+    if (!exists) return;
+    auto refuse = [&](const std::wstring &why) {
+        if (why != file.said) ALOG(L"data: the notifications, calendar and focus are not shown -- %s", why.c_str());
+        file.said = why;
+    };
+    std::wstring why;
+    std::vector<uint8_t> bytes;
+    if (!secure::IsTrusted(path, &why)) return refuse(L"their file " + why);
+    if (!secure::ReadFileBytes(path, &bytes, live::kMaxBytes)) return refuse(L"their file could not be read");
+    sessiondata::SessionData d;
+    if (!sessiondata::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &d, &why)) return refuse(why);
+    // Only on the lock screen of the session that sent them, with somebody signed in to it.
+    if (d.session != session_) return refuse(L"they are another session's");
+    if (!screen::ReadSession(session_).signedIn) return refuse(L"nobody is signed in to this session");
+    if (file.said != L"shown")
+        ALOG(L"data: the notifications, calendar and focus come from the service (%d notification(s), %s event, focus %d, do not disturb %d)",
+             d.notifications.count, d.calendar.has ? L"an" : L"no", d.focus.active, d.focus.dnd);
+    file.said = L"shown";
+    out->notifications = std::move(d.notifications);
+    out->calendar = std::move(d.calendar);
+    out->focus = d.focus;
+}
+
 bool DataFeed::Poll(data::Snapshot *out) {
     const ULONGLONG now = GetTickCount64();
     data::Snapshot next = now_;
     PollPicture(live::PictureKind::Cover, cover_, now, &next.cover);
     PollPicture(live::PictureKind::User, picture_, now, &next.picture);
+    PollSessionData(now, &next);
     if (first_ || now - batteryAt_ >= kBatteryMs) {
         batteryAt_ = now;
         next.battery = data::ReadBattery();

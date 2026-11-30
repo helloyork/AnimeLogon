@@ -110,13 +110,13 @@
 }
 .stage-foot > svg { width: 14px; height: 14px; }
 
-/* --- the panel --- */
+/* --- the panel: a shade darker than the cards on it, one card for each section --- */
 .inspector {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   border-left: 1px solid var(--border);
-  background: var(--surface-1);
+  background: var(--bg);
   font-size: 13px;
   line-height: 20px;
 }
@@ -127,21 +127,24 @@
 .ititle { font: 600 14px/22px var(--font); }
 .ihead .sub { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 20px; }
 .showsw { flex: none; display: flex; align-items: center; gap: var(--s2); color: var(--text-2); font-size: 12px; cursor: pointer; }
-.ibody { padding: 0 var(--s4) var(--s4); }
+.ibody { padding: 0 10px var(--s4); }
 .inote { color: var(--text-3); font-size: 12px; line-height: 18px; }
 .inote .link { font-size: 12px; margin: 0 2px; }
-.ifoot { padding: var(--s3) var(--s4) var(--s5); border-top: 1px solid var(--border); }
+.ifoot { padding: var(--s1) 10px var(--s5); }
 
-/* Sections that fold. */
-.sec { border-top: 1px solid var(--border); }
+/* Sections that fold, each a card. Folded, a card is its heading alone, the values inside it said
+   after the title. */
+.sec { margin: 0 10px var(--s2); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+@media (prefers-color-scheme: light) { .sec { box-shadow: 0 1px 2px rgba(0, 0, 0, .04); } }
 .sec-h {
   display: flex;
   align-items: center;
   gap: var(--s2);
   width: 100%;
-  height: 44px;
-  padding: 0 var(--s4);
+  height: 40px;
+  padding: 0 var(--s3);
   border: 0;
+  border-radius: calc(var(--r-md) - 1px);
   background: transparent;
   color: var(--text-1);
   font: 600 13px/20px var(--font);
@@ -149,17 +152,21 @@
   cursor: pointer;
 }
 .sec-h:focus-visible { outline-offset: -2px; }
-.sec-h > svg { margin-left: auto; width: 12px; height: 12px; color: var(--text-2); transition: transform .15s; }
+.sec-h > .tt { flex: none; }
+.sec-h > .sec-sum { flex: 1; padding-left: var(--s3); color: var(--text-3); font-size: 12px; font-weight: 400; line-height: 18px; text-align: right; }
+.sec-h > svg { flex: none; margin-left: auto; width: 12px; height: 12px; color: var(--text-2); transition: transform .15s; }
+.sec-h > .sec-sum + svg { margin-left: 0; }
 .sec.closed .sec-h > svg { transform: rotate(-90deg); }
-.sec-b { display: flex; flex-direction: column; gap: var(--s3); padding: 0 var(--s4) var(--s4); }
+.sec-b { display: flex; flex-direction: column; gap: var(--s3); padding: 2px var(--s3) 14px; }
+.sec-b[hidden] { display: none; }
 
 /* Values: a column of labels, a column of controls, each control with room for its reset button. */
-.props { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
-/* A scene's own group of settings: a heading across the grid. */
-.props .pgroup { grid-column: 1 / -1; margin-top: var(--s2); }
+.props { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: var(--s2) var(--s3); align-items: center; }
+/* A scene's own group of settings: a heading across the grid, in the labels' size. */
+.props .pgroup { grid-column: 1 / -1; margin-top: var(--s2); font-size: 12px; line-height: 18px; }
 /* Labels in English and Japanese run longer than the four characters the column is cut for. */
 :root:lang(en) .props, :root:lang(ja) .props { grid-template-columns: 92px minmax(0, 1fr); }
-.plabel { min-width: 0; color: var(--text-2); font-size: 13px; line-height: 18px; overflow-wrap: anywhere; cursor: default; }
+.plabel { min-width: 0; color: var(--text-2); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; cursor: default; }
 .plabel.top { align-self: start; padding-top: 5px; }
 .pctl { display: flex; align-items: center; gap: var(--s1); min-width: 0; min-height: var(--h-sm); }
 .pmain { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); }
@@ -168,7 +175,10 @@
 .pmain > .field:not(.num) { flex: 1; min-width: 0; }
 .preset { flex: none; display: flex; justify-content: center; width: 20px; }
 /* A value set under the switch above it, which turns it on: the strength of a backdrop. */
-.plabel.sub { padding-left: var(--s3); }
+.plabel.sub { padding-left: 10px; }
+/* Switches with pictures (a plugin's rooms): a grid of tiles across the panel, as pictures are chosen in
+   the dialogs (dialogs.css .pictures, .pick). */
+.props .ptiles { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); gap: var(--s3) var(--s2); }
 .ptoggle { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s3); min-height: var(--h-sm); }
 .ptoggle .plabel { flex: 1; }
 .ptoggle .preset { margin-left: calc(var(--s3) * -1 + var(--s1)); }
@@ -224,8 +234,8 @@
 .gpresets button { width: auto; height: 16px; border-radius: var(--r-xs); }
 .gpresets button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--accent); }
 
-/* Lists: components, parts, a scene's layers. */
-.list { display: flex; flex-direction: column; margin: 0 calc(var(--s2) * -1); }
+/* Lists: components, parts, a scene's layers; their highlight reaches nearer the card's edges. */
+.list { display: flex; flex-direction: column; margin: -2px -6px 0; }
 .item { display: flex; align-items: center; gap: var(--s2); padding-right: var(--s2); border-radius: var(--r-sm); }
 .item:hover,
 .item.hover { background: var(--surface-3); }
@@ -265,7 +275,7 @@
 .item > .chev-after { flex: none; display: grid; place-items: center; margin-right: var(--s2); cursor: pointer; }
 /* Under the list: adding a component, and giving these components to other themes. Ghost buttons,
    their text in line with the list's. */
-.sec-b > .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); margin-left: calc(var(--s2) * -1); }
+.sec-b > .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); margin-left: -6px; }
 
 /* The wallpaper: its picture, its name, and a way to change it. */
 .wp { display: flex; align-items: center; gap: var(--s3); }

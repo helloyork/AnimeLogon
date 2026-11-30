@@ -47,6 +47,8 @@ struct WallpaperInfo {
     // Plugin only: the plugin's version and the contract it speaks, as its plugin.xml says.
     std::wstring pluginVersion;
     int pluginContract = 0;
+    // Plugin only: the light its program's first frame starts at (plugin.h <scene cover>).
+    float pluginCoverGain = 1.0f, pluginCoverOffset = 0.0f;
     // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp, or
     // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml. The elevated
     // helper fills it in and uses it to find a wallpaper that is already installed. A plugin's is
