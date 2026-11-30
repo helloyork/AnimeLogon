@@ -1805,7 +1805,8 @@ void Library::WriteOpen(json::Writer &w) const {
         if (loaded) {
             const std::vector<skin::Part> parts = skin::Parts(skin);
             int panels = 0;
-            for (const skin::Part &p : parts) panels += p.key.find(L'.') == std::wstring::npos;
+            // Panels are p1, p2...; a format 2 component's reflection is its own part, not a panel.
+            for (const skin::Part &p : parts) panels += p.key.find(L'.') == std::wstring::npos && p.key[0] == L'p' && p.key.size() > 1 && iswdigit(p.key[1]);
             w.Member(L"panels", panels);
 
             // An adjustment shows as changed when a setting that places its panel is overridden:
