@@ -177,8 +177,19 @@
 /* A value set under the switch above it, which turns it on: the strength of a backdrop. */
 .plabel.sub { padding-left: 10px; }
 /* Switches with pictures (a plugin's rooms): a grid of tiles across the panel, as pictures are chosen in
-   the dialogs (dialogs.css .pictures, .pick). */
-.props .ptiles { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); gap: var(--s3) var(--s2); }
+   the dialogs (dialogs.css .pictures, .pick), but lighter, for a narrow panel holds two to a row and
+   usually has them all on. The dialogs' ring outside a chosen picture would all but touch the next
+   one's: here a tile that is on has a thin ring inside its picture and a round tick in its corner, and
+   one that is off is dimmed. */
+.props .ptiles { grid-column: 1 / -1; grid-template-columns: repeat(auto-fill, minmax(min(100%, 128px), 1fr)); gap: var(--s4) var(--s3); margin-top: 2px; }
+.ptiles .pick { gap: 0; color: var(--text-2); font-size: 12px; line-height: 18px; }
+.ptiles .pick.on { color: var(--text-1); }
+.ptiles .pick .pic { opacity: .5; transition: opacity .12s; }
+.ptiles .pick:hover .pic { opacity: .8; }
+.ptiles .pick.on .pic { opacity: 1; outline: 1.5px solid var(--accent); outline-offset: -1.5px; }
+.ptiles .pick:focus-visible .pic { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ptiles .pick .tick { top: 5px; right: 5px; left: auto; width: 16px; height: 16px; border-radius: 50%; }
+.ptiles .pick .tick svg { width: 10px; height: 10px; }
 .ptoggle { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--s3); min-height: var(--h-sm); }
 .ptoggle .plabel { flex: 1; }
 .ptoggle .preset { margin-left: calc(var(--s3) * -1 + var(--s1)); }
