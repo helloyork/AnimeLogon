@@ -50,7 +50,7 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | Section | What it is |
 |---|---|
 | `<settings>` | What each placement of the component can adjust in the theme editor, besides where its panels are and how large ([Where the person puts it](#where-the-person-puts-it)). |
-| `<feed>` | Data the person keeps for the component on the Feed page (read and checked; not used yet). |
+| `<feed>` | Data the person keeps for the component on the AnimeLogon app's Feed page, which the markup reads as `store.<id>` ([The Feed and the store](#the-feed-and-the-store)). |
 | `<network>` | Addresses its backend may reach (read and checked; not used yet). |
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
 | `<channel .../>`, `<sources>` | Push channels and declared sources (read; not used yet). |
@@ -62,7 +62,7 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 |---|---|---|
 | `<number>` | a number | `min`, `max`, `step` |
 | `<toggle>` | `true` or `false` | |
-| `<choice>` | the chosen `<option value>` | `<option value="..." label="..."/>` children |
+| `<choice>` | the chosen `<option value>`; with `from` and none chosen, `nil` | `<option value="..." label="..."/>` children; `from` ([options from the store](#options-from-the-store)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
 | `<text>` | a string, at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family name, `""` for the default; a font file imported in the app is named by its SHA-256 | |
@@ -71,6 +71,92 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 Every setting has `id` (a lowercase letter, then lowercase letters, digits and `_`, at most 32),
 `label`, an optional `detail`, and a `default` the setting can take. Expressions read it as
 `settings.<id>`.
+
+A setting belongs to one placement of the component, in one theme. What the component keeps for the
+person whichever theme or display it is placed in -- a list of tasks, a home town -- belongs in its
+Feed instead ([The Feed and the store](#the-feed-and-the-store)). One id is never both.
+
+## The Feed and the store
+
+A component's **store** is its own data: one copy for the whole computer, the same on every person's
+lock screen and on the start-up screen, kept by AnimeLogon in the component's folder and taken away
+with it. The markup reads it as `store.<key>`; whenever it changes, even while the lock screen is up,
+the component is drawn again. A store holds numbers, strings, `true` and `false`, lists and tables,
+nested at most 16 deep, 1 MB in all.
+
+The `<feed>` section declares what the person fills in on the AnimeLogon app's Feed page: a card for
+the component with one control for each module. What they write goes into the store under the
+module's `id`. Everyone who uses the computer sees and changes the same values, and they show on the
+start-up screen too, so a component decides with `session.state` what it shows before anybody signs
+in.
+
+```svelte
+<feed>
+  <note text="Write today's tasks. More at https://example.com/help."/>
+  <list id="tasks" label="Tasks" max="100">
+    <text id="title" label="Task" max="200" required="true"/>
+    <toggle id="done" label="Done"/>
+  </list>
+  <choice id="mood" label="Mood">
+    <option value="calm" label="Calm"/>
+    <option value="busy" label="Busy"/>
+  </choice>
+</feed>
+
+{#each store.tasks as t}
+  <line><text strike={t.done}>{t.title}</text></line>
+{/each}
+```
+
+| Module | Value in `store.<id>` | Attributes |
+|---|---|---|
+| `<list>` | a list of tables, one for each item, by its fields' ids | `max` items (1 to 1000, default 100); its fields as children: `<text>`, `<number>`, `<toggle>`, `<choice>`, `<date>`, `<time>`, `<place>` |
+| `<text>` | a string | `max` characters (1 to 16384, default 1000), `pattern`, `multiline="true"` for line breaks |
+| `<number>` | a number | `min`, `max`, `step` (the values from `min`, or from 0, in steps of it) |
+| `<toggle>` | `true` or `false` | |
+| `<choice>` | the chosen `<option value>` | `<option value="..." label="..."/>` children |
+| `<date>` | `"YYYY-MM-DD"` | `min`, `max` as dates |
+| `<time>` | `"HH:MM"`, 00:00 to 23:59 | `min`, `max` as times |
+| `<place>` | a table `{lat, lon, name}`, `name` optional | |
+| `<status>` | a string the component's backend writes; the page shows it | |
+| `<note>` | no value: the author's words on the card; `http://` and `https://` addresses in `text` open in the person's browser | `text` (at most 1000 characters), `label` |
+
+Every module but a note has an `id` (as a setting's) and a `label`, and may have a `detail`.
+`required="true"` keeps it from being emptied: a list keeps an item, a text a character, a list's
+field is in every item. `readonly="true"` (not on a list's fields) means the component fills it in:
+the page shows it and does not change it. A `pattern` is a regular expression the whole text must
+match, as JavaScript reads it: characters, `.`, `[a-z]` and `[^...]`, `\d \w \s` and their opposites,
+`( )`, `(?: )`, `|`, `* + ?` and `{n,m}` (to 100); not back references or look-arounds. At most 32
+modules, 16 fields to a list.
+
+The page checks what is typed against these rules, and AnimeLogon checks every write again, whoever
+makes it. Not empty is all a value may be when nothing is written yet: the store starts empty, so
+`store.tasks` is `nil` until the person adds a task, and the markup falls back
+(`{#each store.tasks as t}...{:else}...{/each}`).
+
+The lock screen only shows the store in this version. Changing it from the lock screen -- ticking a
+task there -- takes a backend script (`<script lang="lua" context="service">`), which a later version
+of AnimeLogon runs; so do `<secret>` and `<host>` modules, which this version refuses. An item may
+carry fields its list does not declare; a backend keeps a remote id there, and the page leaves them as
+they are.
+
+### Options from the store
+
+A placement's `<choice>` may take further options from the store with `from`: `store.<key>` for a
+list of words, each an option, or `store.<key>.<field>` for a list of tables, each item's field an
+option. The theme editor offers them as the store is when it is opened; with none chosen the setting
+is `nil`. This lets one placement show one of several lists the person keeps on the Feed page:
+
+```svelte
+<settings>
+  <choice id="list" label="List shown" from="store.lists.name"/>
+</settings>
+<feed>
+  <list id="lists" label="Lists">
+    <text id="name" label="Name" required="true"/>
+  </list>
+</feed>
+```
 
 ## Markup
 
@@ -570,12 +656,13 @@ evaluation may do.
 | `keyboard` | `caps`, whether Caps Lock is on; `language`, the input language the password box would take, as a locale name (`en-US`, `zh-CN`) |
 | `wallpaper` | `paused`, while a component holds the wallpaper still; `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
-| `store`, `service` | empty for now; `service.ready` is `false`. `store` will be the component's own data, one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
+| `store` | the component's own data: what the person fills in on the Feed page, by module id ([The Feed and the store](#the-feed-and-the-store)); one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
+| `service` | `service.ready` is `false`: no backend runs yet |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music
 plays if it reads where playback is, and when the battery, the music, the volume, the brightness,
-the wallpaper, the network or the keyboard changes, or (for `system.cpu` and the rest of how busy the
+the wallpaper, the network, the keyboard or its store changes, or (for `system.cpu` and the rest of how busy the
 machine is) when the reading moves, at most each second. `system.uptime` is as of each evaluation:
 it moves each minute, or each second for a component that reads `time.second` too. The machine,
 network and keyboard are read only while a component on the screen reads them. The cover and the
@@ -610,3 +697,8 @@ nothing is installed unless the person goes on. A component that does none of th
   [--time 21:05:30] [--motion 0.5] [setting=value ...]` draws it over a picture, as on a lock screen
   or, with `--startup`, on the start-up screen. Animated images show their poster, as the app's
   previews do, unless `--motion` says how many seconds after the component came up to draw it.
+  `--store store.json` gives it a store, a JSON object (an array is a list, an object a table) as the
+  Feed page would have filled it.
+- `feed_cli read|write|remove <id> ...` reads and writes an installed component's store as the Feed
+  page does, through the AnimeLogon service and its checks (`feed_cli --sandbox <folder>` on a
+  sandbox's copy).

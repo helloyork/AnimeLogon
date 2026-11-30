@@ -57,6 +57,9 @@ public:
     // only for a change in a part it reads (PartsRead): a machine reading that moves each second does
     // not make every other component evaluate each second.
     void SetData(const data::Snapshot &snapshot);
+    // The component's store block (componentdata.h), for the next Tick: a format 2 component that
+    // reads store.* is evaluated again when it is another block than the last given.
+    void SetStore(const expr::Value &store);
     // The parts of a snapshot (data::Part bits) this view's component reads.
     unsigned PartsRead() const;
 
@@ -363,6 +366,8 @@ private:
     int page_ = 1;
     std::wstring hovered_, pressed_;
     unsigned sessionVersion_ = 0;
+    expr::Value store_;
+    unsigned storeVersion_ = 0, storeEvaluated_ = 0;
     // When the placement was last evaluated, with which data and session; `evaluated` false until
     // it has been.
     bool evaluated_ = false;

@@ -7,6 +7,7 @@ add_library(animelogon_common STATIC
     src/bitmap.cpp
     src/blur.cpp
     src/clock.cpp
+    src/componentdata.cpp
     src/components.cpp
     src/data.cpp
     src/draw.cpp
@@ -28,6 +29,7 @@ add_library(animelogon_common STATIC
     src/others.cpp
     src/package.cpp
     src/paths.cpp
+    src/pattern.cpp
     src/plugin.cpp
     src/resolve.cpp
     src/rotation.cpp

@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -28,6 +29,9 @@
 namespace animelogon::alc {
 struct Component;
 class Images;
+}
+namespace animelogon::expr {
+class Value;
 }
 
 namespace animelogon::skin {
@@ -81,6 +85,12 @@ bool Parse(std::string_view utf8, Skin *skin, std::wstring *error);
 // A skin for a format 2 component installed in `folder`: its name, its settings in format 1's
 // kinds (a text or a place as Text, a switch with "on" and "off"), and the component itself.
 Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wstring &folder);
+// Where previews find a format 2 component's own data: given the folder it is installed in, its
+// store block (componentdata.h) as the AnimeLogon service keeps it, or null for an empty one. The
+// settings app sets this; elsewhere -- the lock screen, which reads stores itself, the elevated
+// helper, a preview made to be shared -- previews show an empty store. Resolve draws with it, and
+// FromFormat2 adds a choice's options from the store (alc::OptionsFrom) with it.
+void UsePreviewStores(std::function<std::shared_ptr<const expr::Value>(const std::wstring &folder)> source);
 // The skin as it is stored: parsed and written again, so nothing unchecked survives. The root
 // element is always written as <component>.
 std::string Normalize(const Skin &skin);

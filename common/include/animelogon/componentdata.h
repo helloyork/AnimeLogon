@@ -1,0 +1,145 @@
+// A format 2 component's own data, its store (alc.h): what its markup reads as store.<key>, what the
+// person fills in on the AnimeLogon app's Feed page, and later what its backend and push channels
+// write. One copy for each component on the machine, the same on every person's lock screen and on
+// the start-up screen.
+//
+// Each component has two blocks, each a table of keys:
+//   store    what its markup reads, and what the Feed page shows and changes
+//   private  its backend's alone (sync cursors and the like); nothing writes it yet
+//
+// A value is a number, a string, true or false, a list of values or a table of values by key; never
+// nil. A table and a list are told apart by what they hold (an empty one is a list).
+//
+// The AnimeLogon service is the only writer: it takes each write -- whose it is, the Feed page's, the
+// backend's or a push channel's, and the keys it sets or removes -- checks it against the limits and
+// the component's Feed modules (Apply), and keeps each block in the component's folder in the
+// library, readable by SYSTEM alone (StorePath, PrivatePath), so it goes when the component goes. The
+// lock screen reads the store file itself; the settings app reads and writes through the service's
+// pipe (kPipeName), which signed-in people may open, the service answering each request.
+//
+// The files and the pipe carry values in one strict binary form, read only by the decoder here:
+//   file      "ALS1", then the block as a table
+//   value     'T' true | 'F' false | 'N' 8 bytes of a finite IEEE double, little-endian
+//             | 'S' length, UTF-8 | 'L' count, values | 'M' count, (length, UTF-8 key, value) by key
+//             in ascending order with no key twice
+//   length, count  LEB128, the shortest that writes it
+#pragma once
+
+#include <windows.h>
+
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "animelogon/alc.h"
+#include "animelogon/expr.h"
+
+namespace animelogon::componentdata {
+
+// The limits of a block. Values beyond them are refused whole.
+constexpr size_t kMaxBlockBytes = 1024 * 1024;  // a block as written (Serialize), its header included
+constexpr int kMaxDepth = 16;                   // lists and tables inside one another
+constexpr size_t kMaxString = 65536;            // bytes of a string, in UTF-8
+constexpr size_t kMaxKey = 128;                 // characters of a key
+constexpr size_t kMaxItems = 10000;             // values of one list or table
+constexpr size_t kMaxValues = 100000;           // values of one block, all told
+
+enum class Block { Store, Private };
+// Who writes: the person on the Feed page, the component's backend, or a push channel.
+enum class Source { Feed, Backend, Push };
+
+// A key set to a value, or removed.
+struct Change {
+    std::wstring key;
+    bool remove = false;
+    expr::Value value;
+};
+
+struct Write {
+    Source source = Source::Feed;
+    Block block = Block::Store;
+    std::vector<Change> changes;
+};
+
+// An empty block.
+expr::Value EmptyBlock();
+
+// Whether `v` is a value a block may hold, within the limits but the total size. A block is a table.
+bool IsValue(const expr::Value &v, std::wstring *why = nullptr);
+
+// A block written in the binary form above; empty when it is not a block within the limits.
+std::string Serialize(const expr::Value &block);
+// Reads a block back; false, with `why`, for anything but exactly what Serialize writes.
+bool Deserialize(std::string_view bytes, expr::Value *out, std::wstring *why = nullptr);
+
+// Applies `write` to `current`, the block as it is, into `next`; `changed` gets the keys that
+// changed. Every change is checked first, and none is applied unless all pass:
+//   - Feed: only the store, only keys that are the component's Feed modules (`feed`) the person
+//     fills in -- not a status, not a module marked readonly.
+//   - Backend: the store or its private block. Push: the store.
+//   - Wherever it comes from, a value for a key that is a Feed module must be one the module takes
+//     (alc::IsModuleValue), and a required module's key cannot be removed.
+//   - Every value within the limits, the block as written at most kMaxBlockBytes.
+// A key set to what it already holds changes nothing. Pure: nothing is read or written.
+bool Apply(const std::vector<alc::FeedModule> &feed, const expr::Value &current, const Write &write, expr::Value *next,
+           std::vector<std::wstring> *changed, std::wstring *why);
+
+// --- where the blocks are kept --------------------------------------------------------------
+
+// <the component's folder>\store.data and \private.data (components.h ComponentDir).
+std::wstring StorePath(const std::wstring &component);
+std::wstring PrivatePath(const std::wstring &component);
+// SYSTEM alone may read or change a block's file; it is made by the service, which is SYSTEM.
+constexpr const wchar_t *kFileSddl = L"O:SYD:P(A;;FA;;;SY)";
+
+// The block kept in `file`: an empty block when there is no file. False, with `why`, when the file
+// is there but could not be read, is not administrators' (secure::IsTrusted), or is not a block.
+bool ReadBlock(const std::wstring &file, expr::Value *out, std::wstring *why = nullptr);
+// Keeps `block` in `file`, replacing it whole; an empty block removes the file. `systemOnly`: the
+// service's own file (kFileSddl); otherwise a plain file, for a sandbox and tests.
+DWORD WriteBlock(const std::wstring &file, const expr::Value &block, bool systemOnly);
+
+// The whole write path, as the service takes a write for an installed component `component`: its
+// Feed modules from its component.alc, the block as kept, Apply, and the block kept again when
+// something changed. `after` gets the block as it is now (null: not wanted). `systemOnly` as for
+// WriteBlock.
+bool Commit(const std::wstring &component, const Write &write, bool systemOnly, expr::Value *after, std::wstring *why);
+
+// --- the service's pipe ---------------------------------------------------------------------
+
+// Signed-in people may connect, read and write; nobody else, and nobody may make another instance.
+constexpr const wchar_t *kPipeName = L"\\\\.\\pipe\\AnimeLogon.ComponentData";
+constexpr const wchar_t *kPipeSddl = L"D:P(A;;GA;;;SY)(A;;0x12019f;;;IU)";
+// The longest request or answer: a block and what goes around it.
+constexpr size_t kMaxMessage = kMaxBlockBytes + 64 * 1024;
+
+// One request a connection, one answer:
+//   "ALCD" 'R' id         the component's store block
+//   "ALCD" 'W' id changes a Feed write of the store: count, (key, 0 and a value | 1 to remove)...
+//   "ALCD" 'L'            the components that have a store: count, ids
+// id is the component's 16 hex digits, as a length and UTF-8. An answer is 'K' and what was asked
+// for (R and W: the store block as it is now), or 'E' and why it was refused, in UTF-8. Writes
+// through the pipe are the Feed's: the service takes the backend's and push channels' from them, not
+// from here.
+struct Request {
+    enum class Op { Read, Write, List } op = Op::Read;
+    std::wstring component;
+    std::vector<Change> changes;  // Write
+};
+struct Answer {
+    bool ok = false;
+    std::wstring why;                     // refused
+    expr::Value block;                    // Read, Write
+    std::vector<std::wstring> components; // List
+};
+std::string EncodeRequest(const Request &request);
+bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why = nullptr);
+std::string EncodeAnswer(const Request::Op op, const Answer &answer);
+bool DecodeAnswer(std::string_view bytes, Request::Op op, Answer *out, std::wstring *why = nullptr);
+
+// The answer the service gives `request`. `systemOnly` as for WriteBlock. The components that have a
+// store are those of components\ with a store file.
+Answer Serve(const Request &request, bool systemOnly);
+
+}  // namespace animelogon::componentdata

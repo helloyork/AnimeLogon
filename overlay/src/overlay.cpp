@@ -60,6 +60,7 @@
 #include "staticcover.h"
 #include "screen.h"
 #include "mediacontrol.h"
+#include "storefeed.h"
 #include "systemcontrol.h"
 #include "themestep.h"
 #include "wake.h"
@@ -1118,6 +1119,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     MediaControl mediaControl;
     DataFeed feed(g_overlay.session, settings.media);
     feed.SetMediaControl(&mediaControl);
+    // The components' own data, read as they come up and again as the service changes it.
+    StoreFeed stores;
     animelogon::data::Snapshot snapshot;
     bool withComponents = false;
     // Every instance set up so far, by key; kept when the displays change, so an instance on the
@@ -1145,7 +1148,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 auto it = byKey.find(c.key);
                 if (it == byKey.end()) {
                     size_t index = kNone;
-                    if (c.format2 ? !layer.Add(c.format2, settings.clock, format, &index)
+                    if (c.format2 ? !layer.Add(c.format2, settings.clock, format, &index, c.component)
                                    : !layer.Add(c.drawing, settings.clock, format, &index)) {
                         ALOG(L"components: %s could not be set up -- left out", c.key.c_str());
                         index = kNone;
@@ -1166,9 +1169,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                     machine->Want(c.format2->reads().machine, c.format2->reads().network);
                 }
                 if (it->second != kNone && c.format2 && c.format2->reads().keyboard) feed.ReadKeyboard();
+                if (it->second != kNone && c.format2 && c.format2->reads().store) stores.Want(c.component);
                 if (it->second != kNone && c.format2) feed.ReadPictures(c.format2->reads().cover, c.format2->reads().picture);
             }
         }
+        // The stores are there before the components are first drawn: they show their data at once.
+        std::map<std::wstring, animelogon::expr::Value> storesNow;
+        stores.Poll(&storesNow, true);
+        for (const auto &[component, block] : storesNow) layer.SetStore(component, block);
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
         drawnInstances.clear();
@@ -1688,6 +1696,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             feed.SetWallpaper(w);
         }
         if (!emergency && feed.Poll(&snapshot) && withComponents) layer.SetData(snapshot);
+        // What the service wrote to a component's data while the screen is up shows at once.
+        if (!emergency && withComponents) {
+            std::map<std::wstring, animelogon::expr::Value> storesNow;
+            if (stores.Poll(&storesNow))
+                for (const auto &[component, block] : storesNow) layer.SetStore(component, block);
+        }
         const bool componentsChanged = withComponents && !emergency && layer.Tick();
         // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.
         if (withComponents && !emergency)

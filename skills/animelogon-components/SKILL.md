@@ -20,7 +20,8 @@ of those; examples are the `examples/format2-*` folders (`format2-dial` places a
 `format2-wallpaper` switches theme, holds the wallpaper still and sets its music's level for as long as the screen is up,
 `format2-chime` chimes on the hour and clicks when pressed, `format2-system` shows how busy the machine is, with a chart of the last minute, its network and Caps Lock,
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
-`format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer).
+`format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer,
+`format2-todo` shows tasks the person writes on the Feed page: data the person keeps belongs in `<feed>`, not in settings).
 
 Read these as you need them:
 

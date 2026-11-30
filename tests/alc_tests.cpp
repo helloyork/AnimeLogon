@@ -141,7 +141,7 @@ TEST(alc_reads_a_todo_component) {
     std::wstring error;
     CHECK(Read(kTodo, &c, &error));
     if (!error.empty()) std::printf("  %ls\n", error.c_str());
-    CHECK(c.feed.size() == 1 && c.feed[0].name == L"list" && c.feed[0].children.size() == 2);
+    CHECK(c.feed.size() == 1 && c.feed[0].kind == alc::ModuleKind::List && c.feed[0].fields.size() == 2);
     const Node &panel = c.markup[0];
     const Node &guard = panel.children[0];
     CHECK(guard.branches.size() == 2);  // {#if} and {:else if}
@@ -248,7 +248,7 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<settings><number id=\"x\" label=\"x\"/><toggle id=\"x\" label=\"y\"/></settings>", L"declared twice"));
     CHECK(Fails(kMeta + L"<settings><place id=\"p\" label=\"p\"/></settings>", L"a place needs a default"));
     CHECK(Fails(kMeta + L"<settings/><settings/>", L"written twice"));
-    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\"/></list></feed>", L"cannot hold <secret>"));
+    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\"/></list></feed>", L"belongs to backends"));
     CHECK(Fails(kMeta + L"<network><allow url=\"https://a.com/*\"/></network>", L"needs a label"));
     CHECK(Fails(kMeta + L"<channel listen=\"a\" emit=\"b\" label=\"x\"/>", L"listens or emits"));
     CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));

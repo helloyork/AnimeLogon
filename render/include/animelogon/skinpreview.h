@@ -37,11 +37,12 @@ public:
                 std::vector<SkinView::Bound> *bounds = nullptr, bool transparent = false,
                 const data::Snapshot *data = nullptr, const spectrum::Frame *audio = nullptr);
     // The same for a format 2 component's placement, evaluated at `now`, as on a lock screen
-    // (`locked`) or the start-up screen.
+    // (`locked`) or the start-up screen; `store`, if given, is its store block (componentdata.h).
     bool Render(const Picture &background, const std::shared_ptr<const alc::Instance> &instance, bool locked,
                 const ClockStyle &style, const RegionalFormat &format, const SYSTEMTIME &now, Picture *out,
                 std::vector<SkinView::Bound> *bounds = nullptr, bool transparent = false,
-                const data::Snapshot *data = nullptr, const spectrum::Frame *audio = nullptr);
+                const data::Snapshot *data = nullptr, const spectrum::Frame *audio = nullptr,
+                const expr::Value *store = nullptr);
     // A picture of one moment shows each animated image at its poster (SkinView::SetPosters), unless
     // given how far into its clock to draw what moves, in seconds (authors' tools).
     void SetMotion(double seconds) { motion_ = seconds, moving_ = true; }

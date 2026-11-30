@@ -4,7 +4,7 @@
 //              [--hours auto|12|24] [--ampm on|off] [--date-style weekday|long|none] [--language ll-CC]
 //              [--component battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration"] [--audio <sound.wav>|silence [--at seconds]]
-//              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds]
+//              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the default clock. A component.alc (format 2) is drawn as
 // on a lock screen, or with --startup as on the start-up screen nobody is signed in to. --locale
@@ -21,7 +21,9 @@
 // shadows instead of tinted ones -- with --light and --busy moving the thresholds. Values given on the
 // command line win over the chosen ones. An animated image shows its poster (the frame that covers
 // the most) unless --motion says how many seconds into the clock to draw what moves; a format 2
-// component's Lottie animations are drawn into frames here, as its import draws them.
+// component's Lottie animations are drawn into frames here, as its import draws them. --store gives
+// a component.alc its store, as a JSON object (an array is a list, an object a table), as the Feed
+// page and its backend would have filled it.
 #include <windows.h>
 
 #include <fcntl.h>
@@ -48,7 +50,9 @@
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/spectrum.h"
+#include "animelogon/componentdata.h"
 #include "animelogon/text.h"
+#include "storejson.h"
 
 using namespace animelogon;
 
@@ -133,6 +137,7 @@ int wmain(int argc, wchar_t **argv) {
     bool moving = false;
     bool pick = false;
     autocolor::Rules rules;
+    std::shared_ptr<expr::Value> store;
     for (int i = 3; i < argc; ++i) {
         const std::wstring arg = argv[i];
         const bool more = i + 1 < argc;
@@ -156,6 +161,17 @@ int wmain(int argc, wchar_t **argv) {
             style.locale = argv[++i];
         } else if (arg == L"--startup") {
             locked = false;
+        } else if (arg == L"--store" && more) {
+            std::ifstream in(argv[++i], std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            json::Value j;
+            store = std::make_shared<expr::Value>();
+            std::wstring why;
+            if (!json::Parse(FromUtf8(text), &j) || !j.IsObject() || !app::StoreValueOf(j, store.get()) ||
+                !componentdata::IsValue(*store, &why) || componentdata::Serialize(*store).empty()) {
+                std::fwprintf(stderr, L"%s: not a store: a JSON object of values within the limits %s\n", argv[i], why.c_str());
+                return 2;
+            }
         } else if (arg == L"--skin" && more) {
             std::ifstream in(argv[++i], std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -290,7 +306,7 @@ int wmain(int argc, wchar_t **argv) {
     const bool drawn =
         s.format2 ? preview.Render(background, std::make_shared<alc::Instance>(s.format2, values, SourceImages(folder, lottie)), locked, style,
                                    StandardFormat(locale), now, &out, nullptr, false, withData ? &snapshot : nullptr,
-                                   sound.empty() ? nullptr : &audio)
+                                   sound.empty() ? nullptr : &audio, store.get())
                   : preview.Render(background, skin::Resolve(s, values), style, StandardFormat(locale), now, &out,
                                    nullptr, false, withData ? &snapshot : nullptr, sound.empty() ? nullptr : &audio);
     if (!drawn) {

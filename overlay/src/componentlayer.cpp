@@ -47,6 +47,7 @@ bool ComponentLayer::Init(ID3D11Device *device) {
 
 void ComponentLayer::Release() {
     views_.clear();
+    components_.clear();
     d2d_.Reset();
     factory_.Reset();
     device_.Reset();
@@ -63,11 +64,12 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     views_.push_back(std::move(view));
     pages_.push_back(1);
     page_.push_back(1);
+    components_.emplace_back();
     return true;
 }
 
 bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instance, const animelogon::ClockStyle &style,
-                         const animelogon::RegionalFormat &format, size_t *index) {
+                         const animelogon::RegionalFormat &format, size_t *index, const std::wstring &component) {
     if (!d2d_ || !instance) return false;
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
@@ -75,10 +77,12 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     const int pages = instance->component().pages;
     view->Set(std::move(instance), style, format);
     if (data_) view->SetData(*data_);
+    if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second);
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(std::max(1, pages));
     page_.push_back(1);
+    components_.push_back(component);
     return true;
 }
 
@@ -131,6 +135,13 @@ void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
 void ComponentLayer::SetData(const animelogon::data::Snapshot &snapshot) {
     data_ = snapshot;
     for (auto &view : views_) view->SetData(snapshot);
+}
+
+void ComponentLayer::SetStore(const std::wstring &component, const animelogon::expr::Value &store) {
+    if (component.empty()) return;
+    stores_[component] = store;
+    for (size_t i = 0; i < views_.size(); ++i)
+        if (components_[i] == component) views_[i]->SetStore(store);
 }
 
 void ComponentLayer::SetAudio(const animelogon::spectrum::Frame &frame) {

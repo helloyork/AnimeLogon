@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwchar>
+#include <mutex>
 #include <set>
 
 #include "animelogon/alc.h"
@@ -745,6 +746,19 @@ const Offer kBoxOffers[] = {
 };
 
 // A moment as on a lock screen, now, with the battery and music the previews show.
+// UsePreviewStores's source, and what it gives for `folder`.
+std::mutex g_storesLock;
+std::function<std::shared_ptr<const expr::Value>(const std::wstring &)> g_stores;
+
+std::shared_ptr<const expr::Value> PreviewStore(const std::wstring &folder) {
+    std::function<std::shared_ptr<const expr::Value>(const std::wstring &)> source;
+    {
+        std::lock_guard<std::mutex> hold(g_storesLock);
+        source = g_stores;
+    }
+    return source && !folder.empty() ? source(folder) : nullptr;
+}
+
 struct Sampled {
     data::Snapshot sample;
     alc::Moment moment;
@@ -1969,6 +1983,11 @@ Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wst
         case alc::SettingKind::Choice:
             b.kind = SettingKind::Choice;
             for (const alc::Option &o : a.options) b.options.push_back({o.value, o.label});
+            // Options from the store follow, as the store is now: the person picks one of the lists
+            // they keep on the Feed page.
+            if (!a.from.empty())
+                if (const std::shared_ptr<const expr::Value> store = PreviewStore(folder))
+                    for (const alc::Option &o : alc::OptionsFrom(a, *store)) b.options.push_back({o.value, o.label});
             break;
         case alc::SettingKind::Color: b.kind = SettingKind::Color; break;
         case alc::SettingKind::Font: b.kind = SettingKind::Font; break;
@@ -1980,6 +1999,11 @@ Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wst
     s.format2 = std::move(component);
     s.folder = folder;
     return s;
+}
+
+void UsePreviewStores(std::function<std::shared_ptr<const expr::Value>(const std::wstring &folder)> source) {
+    std::lock_guard<std::mutex> hold(g_storesLock);
+    g_stores = std::move(source);
 }
 
 bool Parse(std::string_view utf8, Skin *skin, std::wstring *error) {
@@ -2003,9 +2027,13 @@ std::string Normalize(const Skin &skin) {
 Resolved Resolve(const Skin &skin, const Values &values) {
     if (skin.format2) {
         // Evaluated once, now, as on a lock screen with the battery and music previews show.
-        const Sampled now;
+        Sampled now;
         const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
-        Resolved out = alc::Instance(skin.format2, values, images).Render(now.moment);
+        const alc::Instance instance(skin.format2, values, images);
+        // The component's own data, as the service keeps it, where the settings app gives it.
+        const std::shared_ptr<const expr::Value> store = instance.reads().store ? PreviewStore(skin.folder) : nullptr;
+        now.moment.store = store.get();
+        Resolved out = instance.Render(now.moment);
         out.images = images;
         return out;
     }

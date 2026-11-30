@@ -22,9 +22,15 @@ target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render ani
 animelogon_locales_rc(tool_locales)
 target_sources(import_cli PRIVATE ${tool_locales})
 
-add_executable(skin_preview skin_preview.cpp)
+add_executable(skin_preview skin_preview.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
+target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 # A component's Lottie images are drawn here, for the author, rather than in the sandboxed renderer.
 target_link_libraries(skin_preview PRIVATE animelogon_render animelogon_lottie ole32)
+
+# The components' own data through the AnimeLogon service, as the Feed page reads and writes it.
+add_executable(feed_cli feed_cli.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/app/src/feeddata.cpp)
+target_include_directories(feed_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(feed_cli PRIVATE animelogon_common)
 
 # Components and theme packages checked by AnimeLogon's own readers, packages packed, and the
 # component attribute reference written (skills/animelogon-components).

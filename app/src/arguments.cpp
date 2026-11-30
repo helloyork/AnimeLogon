@@ -6,7 +6,20 @@ namespace app {
 
 namespace {
 
-bool IsAppArgument(const std::wstring &a) { return a == L"--sandbox" || a == L"--show" || a == L"--tray"; }
+bool IsAppArgument(const std::wstring &a) { return a == L"--sandbox" || a == L"--show" || a == L"--tray" || a == L"--after"; }
+
+// A process id, in digits alone.
+bool ProcessIdOf(const std::wstring &text, unsigned long *out) {
+    if (text.empty() || text.size() > 10) return false;
+    unsigned long long v = 0;
+    for (wchar_t c : text) {
+        if (c < L'0' || c > L'9') return false;
+        v = v * 10 + (unsigned)(c - L'0');
+    }
+    if (!v || v > 0xFFFFFFFFull) return false;
+    *out = (unsigned long)v;
+    return true;
+}
 
 }  // namespace
 
@@ -25,6 +38,8 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
             out->dir = args[++i];
         } else if (a == L"--show" && out->show.empty() && i + 1 < args.size() && !args[i + 1].empty() && IsShowTarget(args[i + 1])) {
             out->show = args[++i];
+        } else if (a == L"--after" && !out->after && i + 1 < args.size() && ProcessIdOf(args[i + 1], &out->after)) {
+            ++i;
         } else if (a.empty()) {
             // An empty argument (a script's "") asks for nothing.
         } else if (a[0] != L'-' && out->open.empty()) {
@@ -38,7 +53,7 @@ Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
     return Role::App;
 }
 
-bool IsShowTarget(std::wstring_view what) { return what.empty() || what == L"switch" || what == L"lock"; }
+bool IsShowTarget(std::wstring_view what) { return what.empty() || what == L"switch" || what == L"lock" || what == L"feed"; }
 
 static bool EndsWithExtension(std::wstring_view path, std::wstring_view extension) {
     return path.size() > extension.size() &&

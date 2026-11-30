@@ -12,6 +12,8 @@
 #include <memory>
 #include <set>
 
+#include "animelogon/data.h"
+#include "animelogon/pattern.h"
 #include "animelogon/text.h"
 
 namespace animelogon::alc {
@@ -314,7 +316,176 @@ bool IsColor(const std::wstring &text) {
     return true;
 }
 
+// YYYY-MM-DD, a real day.
+bool IsDateText(const std::wstring &text) {
+    data::Date d;
+    return text.size() == 10 && data::ParseDate(text, &d);
+}
+
+// HH:MM, 00:00 to 23:59.
+bool IsTimeText(const std::wstring &text) {
+    if (text.size() != 5 || text[2] != L':') return false;
+    for (size_t i : {0, 1, 3, 4})
+        if (text[i] < L'0' || text[i] > L'9') return false;
+    return (text[0] - L'0') * 10 + (text[1] - L'0') < 24 && text[3] < L'6';
+}
+
+// A Lua name of ASCII letters, digits and _, not starting with a digit.
+bool IsKeyName(std::wstring_view name) {
+    if (name.empty() || name.size() > 64 || (name[0] >= L'0' && name[0] <= L'9')) return false;
+    for (wchar_t c : name)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
+    return true;
+}
+
+// store.<key> or store.<key>.<field>.
+bool IsStorePath(const std::wstring &path) {
+    if (path.compare(0, 6, L"store.") != 0) return false;
+    const std::wstring_view rest = std::wstring_view(path).substr(6);
+    const size_t dot = rest.find(L'.');
+    if (dot == std::wstring_view::npos) return IsKeyName(rest);
+    return IsKeyName(rest.substr(0, dot)) && IsKeyName(rest.substr(dot + 1));
+}
+
+// A short word, as a choice from the store keeps it in settings.ini.
+bool IsStoreWord(const std::wstring &value) { return !value.empty() && value.size() <= kMaxOptionValue && !HasControl(value); }
+
 }  // namespace
+
+std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store) {
+    std::vector<Option> out;
+    if (setting.from.empty() || !store.table()) return out;
+    const std::wstring rest = setting.from.substr(6);
+    const size_t dot = rest.find(L'.');
+    const std::wstring key = rest.substr(0, dot), field = dot == std::wstring::npos ? L"" : rest.substr(dot + 1);
+    const expr::Value list = store.table()->Field(key);
+    if (!list.table()) return out;
+    std::set<std::wstring> seen;
+    for (const Option &o : setting.options) seen.insert(o.value);
+    for (const expr::Value &item : list.table()->list) {
+        const expr::Value v = field.empty() ? item : item.table() ? item.table()->Field(field) : expr::Value();
+        if (v.type() != expr::Value::Type::String && v.type() != expr::Value::Type::Number) continue;
+        const std::wstring word = expr::ToText(v);
+        if (!IsStoreWord(word) || !seen.insert(word).second) continue;
+        out.push_back({word, word});
+        if (out.size() >= kMaxStoreOptions) break;
+    }
+    return out;
+}
+
+const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_view id) {
+    for (const FeedModule &m : feed)
+        if (!m.id.empty() && m.id == id) return &m;
+    return nullptr;
+}
+
+namespace {
+
+bool Refuse(std::wstring *why, const std::wstring &what) {
+    if (why) *why = what;
+    return false;
+}
+
+// A number a list of items or a whole-number field holds, finite.
+bool Finite(const expr::Value &v) { return v.type() == expr::Value::Type::Number && std::isfinite(v.number()); }
+
+// A text with no control characters, or with line breaks and tabs too when `lines`.
+bool PlainText(const std::wstring &text, bool lines) {
+    for (wchar_t c : text)
+        if ((c < 0x20 && !(lines && (c == L'\n' || c == L'\t'))) || c == 0x7F) return false;
+    return true;
+}
+
+// `v` is empty: no value, an empty string, an empty list.
+bool Empty(const expr::Value &v) {
+    return v.nil() || (v.type() == expr::Value::Type::String && v.string().empty()) ||
+           (v.table() && v.table()->list.empty() && v.table()->fields.empty());
+}
+
+bool ScalarValue(const FeedModule &m, const expr::Value &v, std::wstring *why) {
+    const std::wstring &name = m.id;
+    using T = expr::Value::Type;
+    switch (m.kind) {
+    case ModuleKind::Text:
+        if (v.type() != T::String) return Refuse(why, name + L" is a text");
+        if (v.string().size() > m.length) return Refuse(why, Format(L"%s has at most %zu characters", name.c_str(), m.length));
+        if (!PlainText(v.string(), m.multiline)) return Refuse(why, name + (m.multiline ? L" holds no control characters but line breaks" : L" is one line, without control characters"));
+        if (!m.pattern.empty() && !v.string().empty()) {
+            pattern::Pattern p;
+            if (!p.Compile(m.pattern, nullptr) || !p.Matches(v.string())) return Refuse(why, name + L" does not match the component's pattern");
+        }
+        break;
+    case ModuleKind::Number: {
+        if (!Finite(v)) return Refuse(why, name + L" is a number");
+        const double n = v.number();
+        if (n < m.min || n > m.max) return Refuse(why, name + L" is out of its range");
+        if (m.step > 0) {
+            const double steps = (n - (m.hasMin ? m.min : 0.0)) / m.step;
+            if (std::fabs(steps - std::round(steps)) > 1e-9 * std::max(1.0, std::fabs(steps))) return Refuse(why, name + L" is not one of its steps");
+        }
+        break;
+    }
+    case ModuleKind::Toggle:
+        if (v.type() != T::Boolean) return Refuse(why, name + L" is true or false");
+        break;
+    case ModuleKind::Choice:
+        if (v.type() != T::String || std::none_of(m.options.begin(), m.options.end(), [&](const Option &o) { return o.value == v.string(); }))
+            return Refuse(why, name + L" is one of its options");
+        break;
+    case ModuleKind::Date:
+    case ModuleKind::Time: {
+        const bool date = m.kind == ModuleKind::Date;
+        if (v.type() != T::String || !(date ? IsDateText(v.string()) : IsTimeText(v.string())))
+            return Refuse(why, name + (date ? L" is a date, YYYY-MM-DD" : L" is a time, HH:MM"));
+        if ((!m.from.empty() && v.string() < m.from) || (!m.to.empty() && v.string() > m.to)) return Refuse(why, name + L" is out of its range");
+        break;
+    }
+    case ModuleKind::Place: {
+        const expr::Table *t = v.table();
+        if (!t || !t->list.empty()) return Refuse(why, name + L" is a place: {lat, lon, name}");
+        for (const auto &[field, value] : t->fields)
+            if (field != L"lat" && field != L"lon" && field != L"name") return Refuse(why, name + L" is a place: {lat, lon, name}");
+        const expr::Value lat = t->Field(L"lat"), lon = t->Field(L"lon"), named = t->Field(L"name");
+        if (!Finite(lat) || !Finite(lon) || lat.number() < -90 || lat.number() > 90 || lon.number() < -180 || lon.number() > 180)
+            return Refuse(why, name + L" is a place, its lat from -90 to 90 and lon from -180 to 180");
+        if (!named.nil() && (named.type() != T::String || named.string().size() > kMaxPlaceName || !PlainText(named.string(), false)))
+            return Refuse(why, Format(L"the name of the place %s is a line of at most %zu characters", name.c_str(), kMaxPlaceName));
+        break;
+    }
+    case ModuleKind::Status:
+        if (v.type() != T::String || v.string().size() > kMaxStatus || !PlainText(v.string(), true))
+            return Refuse(why, Format(L"%s is a text of at most %zu characters", name.c_str(), kMaxStatus));
+        break;
+    default: return Refuse(why, name + L" holds no value");
+    }
+    if (m.required && Empty(v)) return Refuse(why, name + L" cannot be empty");
+    return true;
+}
+
+}  // namespace
+
+bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstring *why) {
+    if (module.kind == ModuleKind::Note) return Refuse(why, L"a note holds no value");
+    if (module.kind != ModuleKind::List) return ScalarValue(module, value, why);
+    const expr::Table *t = value.table();
+    if (!t || !t->fields.empty()) return Refuse(why, module.id + L" is a list");
+    if (t->list.size() > module.items) return Refuse(why, Format(L"%s has at most %zu items", module.id.c_str(), module.items));
+    if (module.required && t->list.empty()) return Refuse(why, module.id + L" cannot be empty");
+    for (size_t i = 0; i < t->list.size(); ++i) {
+        const expr::Table *item = t->list[i].table();
+        if (!item || !item->list.empty()) return Refuse(why, Format(L"item %zu of %s is a table of its fields", i + 1, module.id.c_str()));
+        for (const FeedModule &f : module.fields) {
+            const expr::Value v = item->Field(f.id);
+            if (v.nil()) {
+                if (f.required) return Refuse(why, Format(L"item %zu of %s needs %s", i + 1, module.id.c_str(), f.id.c_str()));
+                continue;
+            }
+            std::wstring inner;
+            if (!ScalarValue(f, v, &inner)) return Refuse(why, Format(L"item %zu of %s: %s", i + 1, module.id.c_str(), inner.c_str()));
+        }
+    }
+    return true;
+}
 
 bool IsSettingId(const std::wstring &id) {
     if (id.empty() || id.size() > 32 || !(id[0] >= L'a' && id[0] <= L'z')) return false;
@@ -546,6 +717,7 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
         // settings.ini keeps a switch as on or off, as the settings app writes every switch.
         case SettingKind::Toggle: return value == L"true" || value == L"false" || value == L"on" || value == L"off";
         case SettingKind::Choice:
+            if (!setting.from.empty() && (value.empty() || IsStoreWord(value))) return true;
             return std::any_of(setting.options.begin(), setting.options.end(), [&](const Option &o) { return o.value == value; });
         case SettingKind::Color: return IsColor(value);
         case SettingKind::Text: return value.size() <= setting.length && !HasControl(value);
@@ -567,6 +739,7 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
             return expr::Value::Number(n);
         }
         case SettingKind::Toggle: return expr::Value::Boolean(text == L"true" || text == L"on");
+        case SettingKind::Choice: return text.empty() ? expr::Value() : expr::Value::String(text);
         case SettingKind::Place: {
             double lat = 0, lon = 0;
             if (!ParsePlace(text, &lat, &lon)) return {};
@@ -593,8 +766,6 @@ const wchar_t *const kChecked[] = {L"panel",    L"line",  L"text",  L"bar",     
 // The transitions transition:, in: and out: may name.
 const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
-const wchar_t *const kFeedModules[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time",
-                                       L"place", L"secret", L"host", L"status", L"note"};
 const wchar_t *const kSources[] = {L"http", L"rss", L"calendar", L"image-url"};
 
 template <size_t N>
@@ -643,6 +814,13 @@ public:
             Fail(0, L"the file must start with <meta format=\"2\" name=\"...\"/>");
             return Failed(error);
         }
+        // A placement's settings and the component's Feed are apart (the theme editor and the Feed
+        // page): one id is never both.
+        for (const FeedModule &m : out_->feed)
+            if (!m.id.empty() && out_->FindSetting(m.id)) {
+                message_ = L"the id " + m.id + L" is both a setting and a Feed module: a setting is each placement's, a Feed module the component's data";
+                return Failed(error);
+            }
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         for (const Node *p : PanelNodes(out_->markup)) {
@@ -902,7 +1080,13 @@ private:
             else if (e.name == L"font") s.kind = SettingKind::Font;
             else if (e.name == L"place") s.kind = SettingKind::Place;
             else return Fail(eat, L"unknown setting <" + e.name + L">");
-            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step"})) return false;
+            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from"})) return false;
+            if (e.Find(L"from")) {
+                if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the store (from)");
+                s.from = Get(e, L"from");
+                if (!IsStorePath(s.from))
+                    return Fail(eat, L"from names the store: store.<key> for a list of words, or store.<key>.<field> for a list of tables");
+            }
             s.id = Get(e, L"id");
             s.label = Get(e, L"label");
             s.detail = Get(e, L"detail");
@@ -933,14 +1117,15 @@ private:
                     return Fail(starts_[o.line - 1], L"the option " + option.value + L" is written twice");
                 s.options.push_back(std::move(option));
             }
-            if (s.kind == SettingKind::Choice && s.options.empty()) return Fail(eat, L"the choice " + s.id + L" needs options");
+            if (s.kind == SettingKind::Choice && s.options.empty() && s.from.empty()) return Fail(eat, L"the choice " + s.id + L" needs options");
             if (const std::wstring *fallback = e.Find(L"default")) {
                 s.fallback = *fallback;
             } else {
                 switch (s.kind) {
                     case SettingKind::Number: s.fallback = expr::ToText(expr::Value::Number(s.min)); break;
                     case SettingKind::Toggle: s.fallback = L"false"; break;
-                    case SettingKind::Choice: s.fallback = s.options[0].value; break;
+                    // A choice from the store starts with none chosen, unless it has options of its own.
+                    case SettingKind::Choice: s.fallback = s.options.empty() ? L"" : s.options[0].value; break;
                     case SettingKind::Color: s.fallback = L"#FFFFFF"; break;
                     case SettingKind::Place: return Fail(eat, L"a place needs a default");
                     default: break;
@@ -953,24 +1138,146 @@ private:
         return true;
     }
 
-    bool Feed(const xml::Element &section, size_t at) {
-        if (!section.attributes.empty()) return Fail(at, L"<feed> has no attributes");
-        std::set<std::wstring> ids;
-        for (const xml::Element &e : section.children) {
-            const size_t eat = starts_[e.line - 1];
-            if (!OneOf(e.name, kFeedModules)) return Fail(eat, L"unknown Feed module <" + e.name + L">");
-            const std::wstring id = Get(e, L"id");
-            if (e.name != L"note") {
-                if (!IsSettingId(id)) return Fail(eat, L"a Feed module needs an id of lowercase letters, digits and _");
-                if (!ids.insert(id).second) return Fail(eat, L"the Feed module " + id + L" is declared twice");
+    // A "true" or "false" attribute; false when it is absent.
+    bool Flag(const xml::Element &e, const wchar_t *name, bool *out) {
+        const std::wstring *v = e.Find(name);
+        if (!v) return true;
+        if (*v != L"true" && *v != L"false") return Fail(starts_[e.line - 1], std::wstring(name) + L" is true or false");
+        *out = *v == L"true";
+        return true;
+    }
+
+    // A whole number from 1 to `most`, written in `name`.
+    bool Count(const xml::Element &e, const wchar_t *name, size_t most, size_t *out) {
+        const std::wstring *v = e.Find(name);
+        if (!v) return true;
+        double n = 0;
+        if (!ParseNumber(*v, &n) || n < 1 || n > (double)most || n != std::floor(n))
+            return Fail(starts_[e.line - 1], Format(L"%s on <%s> is a whole number from 1 to %zu", name, e.name.c_str(), most));
+        *out = (size_t)n;
+        return true;
+    }
+
+    // One Feed module: `inList` for a field of a list's items.
+    bool Module(const xml::Element &e, bool inList, FeedModule *out) {
+        const size_t eat = starts_[e.line - 1];
+        static const std::pair<const wchar_t *, ModuleKind> kKinds[] = {
+            {L"list", ModuleKind::List},     {L"text", ModuleKind::Text},     {L"number", ModuleKind::Number},
+            {L"toggle", ModuleKind::Toggle}, {L"choice", ModuleKind::Choice}, {L"date", ModuleKind::Date},
+            {L"time", ModuleKind::Time},     {L"place", ModuleKind::Place},   {L"status", ModuleKind::Status},
+            {L"note", ModuleKind::Note}};
+        if (e.name == L"secret" || e.name == L"host")
+            return Fail(eat, L"<" + e.name + L"> belongs to backends, which this version of AnimeLogon does not run: it is not taken yet");
+        const auto kind = std::find_if(std::begin(kKinds), std::end(kKinds), [&](const auto &k) { return e.name == k.first; });
+        if (kind == std::end(kKinds)) return Fail(eat, L"unknown Feed module <" + e.name + L">");
+        FeedModule m;
+        m.kind = kind->second;
+        if (inList && (m.kind == ModuleKind::List || m.kind == ModuleKind::Status || m.kind == ModuleKind::Note))
+            return Fail(eat, L"a list's items hold text, number, toggle, choice, date, time and place fields, not <" + e.name + L">");
+        // What each kind takes besides id, label and detail.
+        std::vector<const wchar_t *> takes = {L"id", L"label", L"detail"};
+        switch (m.kind) {
+        case ModuleKind::List: takes.insert(takes.end(), {L"max", L"required", L"readonly"}); break;
+        case ModuleKind::Text: takes.insert(takes.end(), {L"max", L"pattern", L"required", L"readonly", L"multiline"}); break;
+        case ModuleKind::Number: takes.insert(takes.end(), {L"min", L"max", L"step", L"required", L"readonly"}); break;
+        case ModuleKind::Toggle: takes.push_back(L"readonly"); break;
+        case ModuleKind::Choice:
+        case ModuleKind::Place: takes.insert(takes.end(), {L"required", L"readonly"}); break;
+        case ModuleKind::Date:
+        case ModuleKind::Time: takes.insert(takes.end(), {L"min", L"max", L"required", L"readonly"}); break;
+        case ModuleKind::Status: break;
+        case ModuleKind::Note: takes = {L"label", L"text"}; break;
+        }
+        if (inList) takes.erase(std::remove_if(takes.begin(), takes.end(), [](const wchar_t *n) { return std::wcscmp(n, L"readonly") == 0; }), takes.end());
+        for (const auto &a : e.attributes)
+            if (std::none_of(takes.begin(), takes.end(), [&](const wchar_t *n) { return a.first == n; }))
+                return Fail(eat, L"<" + e.name + L"> has no attribute " + a.first + (inList && a.first == L"readonly" ? L" inside a list: the list itself may be readonly" : L""));
+        m.label = Get(e, L"label");
+        m.detail = Get(e, L"detail");
+        if (m.kind == ModuleKind::Note) {
+            m.text = Get(e, L"text");
+            if (m.text.empty() || m.text.size() > kMaxNote) return Fail(eat, L"a <note> needs a text of at most 1000 characters");
+            for (wchar_t c : m.text)
+                if ((c < 0x20 && c != L'\n') || c == 0x7F) return Fail(eat, L"a note's text holds no control characters but line breaks");
+        } else {
+            m.id = Get(e, L"id");
+            if (!IsSettingId(m.id)) return Fail(eat, L"a Feed module needs an id of lowercase letters, digits and _");
+            if (m.label.empty()) return Fail(eat, L"the Feed module " + m.id + L" needs a label");
+        }
+        if (m.label.size() > kMaxLabel || HasControl(m.label)) return Fail(eat, L"a Feed module's label has at most 80 characters");
+        if (m.detail.size() > 200 || HasControl(m.detail)) return Fail(eat, L"the detail of " + m.id + L" is too long");
+        if (!Flag(e, L"readonly", &m.readonly) || !Flag(e, L"required", &m.required) || !Flag(e, L"multiline", &m.multiline)) return false;
+        switch (m.kind) {
+        case ModuleKind::List:
+            if (!Count(e, L"max", kMaxListItems, &m.items)) return false;
+            break;
+        case ModuleKind::Text:
+            if (!Count(e, L"max", kMaxFeedText, &m.length)) return false;
+            if (const std::wstring *p = e.Find(L"pattern")) {
+                pattern::Pattern compiled;
+                std::wstring why;
+                if (p->empty() || !compiled.Compile(*p, &why)) return Fail(eat, L"the pattern of " + m.id + L": " + (p->empty() ? L"it is empty" : why));
+                m.pattern = *p;
             }
-            for (const xml::Element &c : e.children) {
-                if (e.name == L"choice" && c.name == L"option") continue;
-                if (e.name != L"list" || c.name == L"list" || c.name == L"secret" || c.name == L"host" || c.name == L"note" || !OneOf(c.name, kFeedModules))
-                    return Fail(starts_[c.line - 1], L"<" + e.name + L"> cannot hold <" + c.name + L">");
+            break;
+        case ModuleKind::Number:
+            if ((e.Find(L"min") && !ParseNumber(Get(e, L"min"), &m.min)) || (e.Find(L"max") && !ParseNumber(Get(e, L"max"), &m.max)) ||
+                (e.Find(L"step") && (!ParseNumber(Get(e, L"step"), &m.step) || m.step <= 0)) || m.min > m.max ||
+                std::fabs(m.min) > 1e15 || std::fabs(m.max) > 1e15)
+                return Fail(eat, L"the range of " + m.id + L" is not a range");
+            m.hasMin = e.Find(L"min") != nullptr;
+            break;
+        case ModuleKind::Date:
+        case ModuleKind::Time: {
+            const bool date = m.kind == ModuleKind::Date;
+            m.from = Get(e, L"min");
+            m.to = Get(e, L"max");
+            for (const std::wstring *v : {&m.from, &m.to})
+                if (!v->empty() && !(date ? IsDateText(*v) : IsTimeText(*v)))
+                    return Fail(eat, L"min and max of " + m.id + (date ? L" are dates, YYYY-MM-DD" : L" are times, HH:MM"));
+            if (!m.from.empty() && !m.to.empty() && m.from > m.to) return Fail(eat, L"the range of " + m.id + L" is not a range");
+            break;
+        }
+        default: break;
+        }
+        for (const xml::Element &c : e.children) {
+            const size_t cat = starts_[c.line - 1];
+            if (m.kind == ModuleKind::Choice) {
+                if (c.name != L"option") return Fail(cat, L"<choice> holds <option>s");
+                if (!OnlyAttributes(c, {L"value", L"label"})) return false;
+                Option option{Get(c, L"value"), Get(c, L"label")};
+                if (option.value.empty() || option.value.size() > kMaxOptionValue || HasControl(option.value) || option.label.empty() ||
+                    option.label.size() > kMaxLabel || HasControl(option.label))
+                    return Fail(cat, L"an option needs a value and a label");
+                if (std::any_of(m.options.begin(), m.options.end(), [&](const Option &x) { return x.value == option.value; }))
+                    return Fail(cat, L"the option " + option.value + L" is written twice");
+                if (m.options.size() >= skin::kMaxOptions) return Fail(cat, L"a choice has too many options");
+                m.options.push_back(std::move(option));
+            } else if (m.kind == ModuleKind::List) {
+                FeedModule field;
+                if (!Module(c, true, &field)) return false;
+                if (FindModule(m.fields, field.id)) return Fail(cat, L"the field " + field.id + L" is declared twice");
+                if (m.fields.size() >= kMaxListFields) return Fail(cat, L"a list's items have at most 16 fields");
+                m.fields.push_back(std::move(field));
+            } else {
+                return Fail(cat, L"<" + e.name + L"> cannot hold <" + c.name + L">");
             }
         }
-        out_->feed = section.children;
+        if (m.kind == ModuleKind::Choice && m.options.empty()) return Fail(eat, L"the choice " + m.id + L" needs options");
+        if (m.kind == ModuleKind::List && m.fields.empty()) return Fail(eat, L"the list " + m.id + L" needs fields for its items");
+        *out = std::move(m);
+        return true;
+    }
+
+    bool Feed(const xml::Element &section, size_t at) {
+        if (!section.attributes.empty()) return Fail(at, L"<feed> has no attributes");
+        for (const xml::Element &e : section.children) {
+            FeedModule m;
+            if (!Module(e, false, &m)) return false;
+            if (!m.id.empty() && FindModule(out_->feed, m.id)) return Fail(starts_[e.line - 1], L"the Feed module " + m.id + L" is declared twice");
+            if (out_->feed.size() >= kMaxFeedModules) return Fail(starts_[e.line - 1], L"a component has at most 32 Feed modules");
+            out_->feed.push_back(std::move(m));
+        }
         return true;
     }
 

@@ -113,6 +113,10 @@ int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kin
 // also when there was nothing to remove.
 int RemoveFile(const Target &t, const std::wstring &id);
 
+// Locks the settings app's Feed page (`locked`), or unlocks it: paths::FeedLockPath() is written or
+// removed. kOk when it is as asked, also when it already was.
+int SetFeedLock(const Target &t, bool locked);
+
 // What --commit-plugin did.
 struct PluginResult {
     std::wstring id;                // the plugin's, which is its wallpaper's

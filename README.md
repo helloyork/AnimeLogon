@@ -156,11 +156,12 @@ Exit codes: `0` removed, `1` a change could not be undone, `1223` cancelled.
 | Argument | Description |
 |---|---|
 | `--tray` | Shows the system tray icon instead of the window. The startup entry runs it this way at sign-in. |
-| `--show switch`, `--show lock` | Opens the window, or brings it forward, at the **Enable AnimeLogon** switch or at the lock screen preview of the theme in use. |
+| `--show switch`, `--show lock`, `--show feed` | Opens the window, or brings it forward, at the **Enable AnimeLogon** switch, at the lock screen preview of the theme in use, or at the **Component data** page. |
 | `--sandbox <folder>` | Opens a window that works on separate data (themes, components, settings) in `<folder>`, for testing. Imports there need no administrator approval, and the lock screen does not use them. |
 | `<file>.altheme` | Imports the theme package, as **Import…** does, in the window already open if there is one. Double-clicking a .altheme file runs AnimeLogon this way. Can be combined with `--sandbox`. |
 | `<file>.alplugin` | Installs the plug-in, after its warning, as **Settings › Plug-ins › Install a plug-in** does. Double-clicking a .alplugin file runs AnimeLogon this way. Can be combined with `--sandbox`. |
 | `--switch-on`, `--switch-off` | Turns AnimeLogon on or off, as the switch in the settings does. Requires administrator rights. Exit codes: `0` done, `1` failed, `4` not run as administrator. |
+| `--lock-feed`, `--unlock-feed` | Locks the **Component data** page, so that the window opens it only with administrator rights, or unlocks it. Requires administrator rights; exit codes as above. |
 
 With arguments it does not recognize, `animelogon.exe` says so and exits with code `2`. The
 `--commit-*` and `--remove-*` arguments, run with administrator rights, install or remove what

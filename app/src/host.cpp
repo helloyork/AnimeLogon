@@ -415,12 +415,16 @@ Host::~Host() {
     // Closed while the diagnostics are written: they are finished, which takes moments.
     if (diagnoser_.joinable()) diagnoser_.join();
     if (scanner_.joinable()) scanner_.join();
+    // Previews made after this window are not its to give data to.
+    skin::UsePreviewStores(nullptr);
 }
 
 bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open) {
     show_ = show;
     reveal_ = reveal;
     if (!open.empty()) opening_.push_back(open);
+    // The previews draw format 2 components with their own data, as the service keeps it.
+    UseFeedStores();
     dark_ = AppsDark();
     WNDCLASSEXW wc{sizeof(wc)};
     wc.lpfnWndProc = Proc;
@@ -902,6 +906,8 @@ void Host::SendEnvironment() {
             w.BeginObject().Member(L"name", p.name).Member(L"on", p.on).EndObject();
     w.EndArray();
     w.Member(L"version", L"" ANIMELOGON_VERSION);
+    // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
+    w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
     // Whether this build takes scenes (D64 keeps them out of the released app for now): the settings
     // that only scenes use are shown when it does.
     w.Member(L"scenes", staging::kTakesScenes);
@@ -1755,6 +1761,7 @@ void Host::OnMessage(const json::Value &m) {
     }
     const std::wstring op = m[L"op"].Str();
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
+    if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     const int seq = (int)m[L"seq"].Num();
     const int gesture = (int)m[L"gesture"].Num();
     const bool live = m[L"live"].Bool();

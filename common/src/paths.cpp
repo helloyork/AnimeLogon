@@ -62,6 +62,7 @@ std::wstring LogPath(const wchar_t *name) { return LogDir() + L"\\" + name; }
 std::wstring SettingsPath() { return DataDir() + L"\\settings.ini"; }
 std::wstring BackgroundPath() { return DataDir() + L"\\background.png"; }
 std::wstring PausedMarkerPath() { return DataDir() + L"\\paused"; }
+std::wstring FeedLockPath() { return DataDir() + L"\\feed.lock"; }
 
 std::wstring UserDataDir() {
     if (!g_sandbox.empty()) return g_sandbox + L"\\LocalAppData\\AnimeLogon";

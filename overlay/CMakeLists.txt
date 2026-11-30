@@ -27,6 +27,7 @@ animelogon_add_executable(overlay
         src/mediacontrol.cpp
         src/machinefeed.cpp
         src/readings.cpp
+        src/storefeed.cpp
     DESCRIPTION "AnimeLogon Lock Screen"
     LIBS animelogon_render animelogon_scene_host d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
          wtsapi32 shcore runtimeobject pdh iphlpapi ws2_32)
@@ -42,6 +43,6 @@ animelogon_compile_shader(overlay ${CMAKE_CURRENT_SOURCE_DIR}/shaders/blur.hlsl 
 animelogon_compile_shader(overlay ${CMAKE_CURRENT_SOURCE_DIR}/shaders/blur.hlsl Up ps_5_0 g_blur_up blur_up.h)
 
 animelogon_add_executable(launcher
-    SOURCES src/launcher.cpp src/livedata.cpp src/winlogonwatch.cpp
+    SOURCES src/launcher.cpp src/livedata.cpp src/winlogonwatch.cpp src/componentdata.cpp
     DESCRIPTION "AnimeLogon Service"
     LIBS wtsapi32 userenv advapi32)

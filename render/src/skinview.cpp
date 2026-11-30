@@ -1279,7 +1279,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
                             now.wYear == evaluatedAt_.wYear;
     const bool everySecond = reads.seconds || (reads.playback && data_.media.state == data::MediaState::Playing);
     if (evaluated_ && (everySecond ? sameMinute && now.wSecond == evaluatedAt_.wSecond : sameMinute) &&
-        dataEvaluated_ == dataVersion_ && sessionEvaluated_ == sessionVersion_)
+        dataEvaluated_ == dataVersion_ && sessionEvaluated_ == sessionVersion_ && storeEvaluated_ == storeVersion_)
         return false;
     // Transitions play for what changes once the screen has shown the component, not the first time.
     const bool first = !evaluated_;
@@ -1287,6 +1287,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     evaluatedAt_ = now;
     dataEvaluated_ = dataVersion_;
     sessionEvaluated_ = sessionVersion_;
+    storeEvaluated_ = storeVersion_;
     alc::Moment moment;
     moment.local = now;
     moment.utc = utc;
@@ -1298,6 +1299,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.page = page_;
     moment.hovered = hovered_;
     moment.pressed = pressed_;
+    moment.store = &store_;
     skin::Resolved drawn = instance_->Render(moment);
     // A sound plays as it comes in: one there the first time is part of how the component starts.
     std::set<std::wstring> sounds;
@@ -1498,6 +1500,13 @@ void SkinView::SetData(const data::Snapshot &snapshot) {
     const unsigned changed = data::Differences(data_, snapshot);
     data_ = snapshot;
     if (changed & PartsRead()) ++dataVersion_;
+}
+
+void SkinView::SetStore(const expr::Value &store) {
+    // Blocks are read whole and never changed in place, so another block is another table.
+    if (store.type() == store_.type() && store.table() == store_.table()) return;
+    store_ = store;
+    if (instance_ && instance_->reads().store) ++storeVersion_;
 }
 
 unsigned SkinView::PartsRead() const {

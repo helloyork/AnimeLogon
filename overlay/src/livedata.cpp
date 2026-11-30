@@ -68,9 +68,12 @@ std::vector<unsigned char> SidOf(HANDLE token) {
 }
 
 // The pictures kept for the lock screen (livepicture.h), whichever session's: they go with live.ini.
-bool DeletePictures() {
+// `coversOnly`: only the covers of what plays, which go when settings.ini's `media` is turned off
+// while the account picture stays.
+bool DeletePictures(bool coversOnly = false) {
     bool any = false;
-    for (const std::wstring &file : live::PictureFiles()) any = DeleteFileW(file.c_str()) || any;
+    for (const std::wstring &file : live::PictureFiles())
+        if (!coversOnly || file.find(L"\\live-cover-") != std::wstring::npos) any = DeleteFileW(file.c_str()) || any;
     return any;
 }
 
@@ -157,6 +160,12 @@ void LiveData::Tick(DWORD consoleSession) {
         settingsAt_ = now;
         const bool media = LoadSettings(false).media;
         if (media != media_) ALOG(L"live: what is playing is %s", media ? L"shown again" : L"no longer shown");
+        if (!media && media_) {
+            // What plays and its cover go at once; the account picture stays.
+            std::lock_guard<std::mutex> hold(lock_);
+            DeleteFileW(live::Path().c_str());
+            DeletePictures(true);
+        }
         media_ = media;
     }
     HANDLE token = nullptr;
@@ -180,10 +189,10 @@ void LiveData::Tick(DWORD consoleSession) {
         nextTry_ = now + (backoff_ > kRestartMs ? backoff_ : kRestartMs);
         Forget(L"the agent ended");
     }
-    // The agent runs for whoever is signed in at the console; what it sends is taken only while
-    // settings.ini's `media` allows it.
+    // The agent runs for whoever is signed in at the console, and what it sends is taken from it;
+    // what plays and its cover only while settings.ini's `media` allows it (Write, WritePicture).
     const bool want = signedIn && !sid.empty() && logonGuard_.CanStart(logon) && !held_;
-    const bool accept = want && media_;
+    const bool accept = want;
     if (agent_ && (!want || agentSession_ != consoleSession || agentLogon_ != logon || sid != agentSid_)) {
         EndAgent();
         backoff_ = 0;
@@ -195,8 +204,8 @@ void LiveData::Tick(DWORD consoleSession) {
         allowed = allowed_ != kNoSession;
     }
     if (!accept && allowed)
-        Forget(!signedIn ? L"nobody is signed in at the console" : L"settings.ini says media = false");
-    // Taken again from an agent already running when `media` comes back on.
+        Forget(!signedIn ? L"nobody is signed in at the console" : L"the agent is not to run now");
+    // Taken again from an agent already running.
     if (accept && agent_ && !allowed) {
         std::lock_guard<std::mutex> hold(lock_);
         allowed_ = consoleSession;
@@ -266,6 +275,8 @@ void LiveData::WritePicture(const std::string &message, DWORD session) {
         ALOG(L"live: a picture was refused -- %s", why.c_str());
         return;
     }
+    // The cover is of what plays, which settings.ini's `media` can turn off; the account picture is not.
+    if (kind == live::PictureKind::Cover && !media_) return;
     std::lock_guard<std::mutex> hold(lock_);
     if (allowed_ != session) return;  // the console has changed hands since
     const std::wstring path = live::PicturePath(kind, session);
@@ -288,6 +299,7 @@ void LiveData::Write(const std::string &message, DWORD session) {
         ALOG(L"live: a message was refused -- %s", why.c_str());
         return;
     }
+    if (!media_) return;  // what plays is not shown: settings.ini says media = false
     std::lock_guard<std::mutex> hold(lock_);
     if (allowed_ != session) return;  // the console has changed hands since
     l.session = session;
@@ -462,6 +474,7 @@ void LiveData::Control() {
         const std::string action(buffer, done);
         const ULONGLONG now = GetTickCount64();
         if (!alc::ParseMediaAction(FromUtf8(action), nullptr)) refuse(L"it is not an action on what plays");
+        else if (!media_) refuse(L"settings.ini says media = false");
         else if (!Locked(session)) refuse(L"the computer is not locked");
         else if (passedAt_ && now - passedAt_ < kPassMs) refuse(L"too many at once");
         else if (!Pass(action, session)) refuse(L"no agent of the person at the console is connected");

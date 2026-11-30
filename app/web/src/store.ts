@@ -7,9 +7,9 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
-import type { Environment, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
+import type { Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
 
-export type Tab = 'mine' | 'discover' | 'settings';
+export type Tab = 'mine' | 'feed' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
 export type Reveal = 'switch' | 'sound' | 'video-sound' | 'greeting-sound' | 'plugins';
 
@@ -59,10 +59,14 @@ export interface State {
   // The setup wizard fills the window: from when the native side says setup is pending until the
   // person, AnimeLogon switched on, goes on to the library from its last page.
   setup: boolean;
+  // The Feed page's cards as the native side last said, and the component whose card to bring into
+  // view (a theme's page asked for it); a new object each time it is asked for.
+  feed: Feed | null;
+  feedFocus: { component: string } | null;
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', scenes: false, user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [] },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', scenes: false, user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], feedLocked: false, elevated: false },
   lib: null,
   open: null,
   clock: '',
@@ -81,6 +85,8 @@ let state: State = {
   workshop: null,
   reveal: null,
   setup: false,
+  feed: null,
+  feedFocus: null,
 };
 const listeners = new Set<() => void>();
 
@@ -219,6 +225,9 @@ export function showSoundSettings(what: Exclude<Reveal, 'switch'>) {
 }
 
 export function setTab(tab: Tab) {
+  // The Feed page, locked by an administrator, opens only in a window with an administrator's
+  // rights: this one asks to open itself again with them, and stays where it is if that is refused.
+  if (tab === 'feed' && state.tab !== 'feed' && state.env.feedLocked && !state.env.elevated) return send('feedOpen');
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'theme') return leaveTheme();
   if (tab === 'mine' && state.tab === 'mine' && state.view === 'rotation') return setState({ view: 'library', hover: null });
   setState({ tab, hover: null });
@@ -232,7 +241,7 @@ export function select(inst: string | null, part: string | null = null) {
 // lock-screen preview is over the page: Esc closes those.
 export function goBack() {
   if (state.dialogs.length || state.lock || state.setup) return;
-  if (state.tab === 'settings' || state.tab === 'discover') return setTab('mine');
+  if (state.tab === 'settings' || state.tab === 'discover' || state.tab === 'feed') return setTab('mine');
   if (state.view === 'rotation') return setState({ view: 'library', hover: null });
   if (state.view !== 'theme') return;
   const { inst, part } = state.sel;
@@ -420,6 +429,29 @@ export function removeFontFlow(id: string) {
   });
 }
 export const global = (key: string, value: string | number | boolean) => send('global', { key, value: String(value) });
+
+/* --- the Feed page --- */
+// The component's card on the Feed page, from a theme's page: the theme stays open under the library.
+export function openFeed(component: string) {
+  setTab('feed');
+  setState({ feedFocus: { component } });
+}
+// Writes one module's value of a component's data, or with null removes it; the card shows it at once
+// and the native side says what the service kept.
+export function writeFeed(component: string, key: string, value: FeedValue | null) {
+  const feed = state.feed;
+  if (feed) {
+    const cards = feed.cards.map(c => {
+      if (c.component !== component) return c;
+      const values = { ...(c.values ?? {}) };
+      if (value === null) delete values[key];
+      else values[key] = value;
+      return { ...c, values };
+    });
+    setState({ feed: { ...feed, cards } });
+  }
+  send('feedWrite', { component, key, value });
+}
 // The language the app is shown in; empty to follow Windows. The native side stores it and says
 // everything again in it.
 export const setLanguage = (tag: string) => send('language', { tag });
@@ -500,6 +532,12 @@ function receive(m: FromNative) {
       setState({ workshop: found });
       break;
     }
+    case 'feed': {
+      const { type: _type, ...feed } = m;
+      setState({ feed });
+      break;
+    }
+    case 'feedGate': if (m.opened) setState({ tab: 'feed', hover: null }); break;
   }
 }
 
@@ -509,8 +547,9 @@ function receive(m: FromNative) {
 // opened (a double click on an .altheme file), which is imported as from the library: the library.
 // Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
-function show(what: 'switch' | 'lock' | 'library' | 'plugins') {
+function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed') {
   if (state.setup) return;
+  if (what === 'feed') return setTab('feed');
   if (what === 'library') {
     // A theme left open under the settings is closed too, or the library's tab would show its page.
     if (state.view === 'theme') leaveTheme();

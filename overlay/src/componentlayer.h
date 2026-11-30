@@ -8,6 +8,7 @@
 #include <dxgi.h>
 #include <wrl/client.h>
 
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,14 +27,18 @@ public:
     // `index` is how Draw names it. False if it cannot be drawn.
     bool Add(const animelogon::skin::Resolved &drawing, const animelogon::ClockStyle &style,
              const animelogon::RegionalFormat &format, size_t *index);
-    // The same for a format 2 component's placement.
+    // The same for a format 2 component's placement; `component` is the component's id, whose store
+    // it reads (SetStore).
     bool Add(std::shared_ptr<const animelogon::alc::Instance> instance, const animelogon::ClockStyle &style,
-             const animelogon::RegionalFormat &format, size_t *index);
+             const animelogon::RegionalFormat &format, size_t *index, const std::wstring &component = L"");
     size_t size() const { return views_.size(); }
 
     // The battery, what is playing and the rest of the data, for every instance; an instance added
     // later starts from the last snapshot given, not from nothing.
     void SetData(const animelogon::data::Snapshot &snapshot);
+    // The store block of the component `component` (componentdata.h), for each of its placements; one
+    // added later starts from the last block given for its component.
+    void SetStore(const std::wstring &component, const animelogon::expr::Value &store);
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.
     void SetSession(bool locked, const std::wstring &user);
     // What the output device plays, for every instance's spectra, once a frame; whether any
@@ -87,6 +92,8 @@ private:
     std::vector<std::unique_ptr<animelogon::SkinView>> views_;
     // For each view: how many pages its component has (format 1's one), and the page it shows.
     std::vector<int> pages_, page_;
+    std::vector<std::wstring> components_;  // for each view: its component's id, empty for format 1
+    std::map<std::wstring, animelogon::expr::Value> stores_;
     bool locked_ = false;
     std::wstring user_;
     std::optional<animelogon::data::Snapshot> data_;
