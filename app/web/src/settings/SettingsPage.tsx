@@ -314,6 +314,9 @@ export function SettingsPage() {
           <Row title={t('settings.component_input')} description={t('settings.component_input.detail')}>
             {() => <Switch label={t('settings.component_input')} checked={set.componentInput} onChange={v => global('componentInput', v)} />}
           </Row>
+          <Row title={t('settings.component_network')} description={t('settings.component_network.detail')}>
+            {() => <Switch label={t('settings.component_network')} checked={set.componentNetwork} onChange={v => global('componentNetwork', v)} />}
+          </Row>
         </Group>
 
         <Fonts />

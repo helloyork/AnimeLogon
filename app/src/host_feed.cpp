@@ -32,7 +32,7 @@ namespace app {
 namespace {
 
 const wchar_t *ModuleKindName(alc::ModuleKind k) {
-    static const wchar_t *const kNames[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time", L"place", L"status", L"note"};
+    static const wchar_t *const kNames[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time", L"place", L"status", L"note", L"secret", L"host"};
     return kNames[(int)k];
 }
 
@@ -55,6 +55,16 @@ void WriteModule(json::Writer &w, const alc::FeedModule &m) {
         break;
     case alc::ModuleKind::Date:
     case alc::ModuleKind::Time: w.Member(L"from", m.from).Member(L"to", m.to); break;
+    case alc::ModuleKind::Secret:
+        // Where its value may go, as the page says it: an address, or "feed.<id>" of a Host module.
+        w.Member(L"length", (int)m.length).Member(L"pattern", m.pattern).Member(L"bind", m.bind);
+        break;
+    case alc::ModuleKind::Host:
+        w.Key(L"schemes").BeginArray();
+        if (m.http) w.String(L"http");
+        if (m.https) w.String(L"https");
+        w.EndArray();
+        break;
     case alc::ModuleKind::Choice:
         w.Key(L"options").BeginArray();
         for (const alc::Option &o : m.options) w.BeginObject().Member(L"value", o.value).Member(L"label", o.label).EndObject();
@@ -158,6 +168,17 @@ void Host::SendFeed() {
         } else {
             w.Null();
         }
+        // Which of its secrets are filled in: never their values.
+        w.Key(L"secrets").BeginArray();
+        if (available && std::any_of(c.format2->feed.begin(), c.format2->feed.end(), [](const alc::FeedModule &m) { return m.kind == alc::ModuleKind::Secret; })) {
+            componentdata::Request which;
+            which.op = componentdata::Request::Op::Secrets;
+            which.component = c.component;
+            componentdata::Answer s;
+            if (feeddata::Ask(which, &s, nullptr) && s.ok)
+                for (const std::wstring &id : s.components) w.String(id);
+        }
+        w.EndArray();
         w.EndObject();
     }
     w.EndArray();
@@ -187,6 +208,28 @@ void Host::FeedWrite(const json::Value &m) {
         feedCache_.Put(q.component, a.block);
         // A theme open on its page may show the component: its picture is drawn again with the data.
         if (!library_.open().empty()) RenderPreview();
+    }
+    SendFeed();
+}
+
+void Host::FeedSecret(const json::Value &m) {
+    componentdata::Request q;
+    q.op = componentdata::Request::Op::Secret;
+    q.component = m[L"component"].Str();
+    componentdata::Change c;
+    c.key = m[L"key"].Str();
+    c.remove = m[L"value"].IsNull();
+    if (!c.remove) c.value = expr::Value::String(m[L"value"].Str());
+    q.changes.push_back(std::move(c));
+    componentdata::Answer a;
+    std::wstring why;
+    // Nothing of the value is logged: only that it was written.
+    if (!feeddata::Ask(q, &a, &why)) {
+        ALOG(L"feed: a secret of %s could not be written -- %s", q.component.c_str(), why.c_str());
+        Toast(i18n::Tr("feed.msg.unavailable"));
+    } else if (!a.ok) {
+        ALOG(L"feed: the service refused a secret of %s -- %s", q.component.c_str(), a.why.c_str());
+        Toast(i18n::Tr("feed.msg.refused"));
     }
     SendFeed();
 }
@@ -234,6 +277,7 @@ void Host::SendFeedGate(bool opened) {
 bool Host::OnFeedMessage(const std::wstring &op, const json::Value &m) {
     if (op == L"feed") SendFeed();
     else if (op == L"feedWrite") FeedWrite(m);
+    else if (op == L"feedSecret") FeedSecret(m);
     else if (op == L"feedLock") FeedLock(m[L"on"].Bool());
     else if (op == L"feedOpen") {
         // Locked, and this window has not an administrator's rights: it opens itself again with them.

@@ -232,7 +232,10 @@ function Card({ card, alsoIn }: { card: FeedCard; alsoIn: string[] }) {
         {also && <p className="t-cap also" title={also}>{also}</p>}
       </header>
       {card.values === null && <p className="fmod t-cap">{t('feed.unreadable')}</p>}
-      {card.modules.map((m, i) => (
+      {card.modules.map((m, i) => m.kind === 'secret' ? (
+        <SecretModule key={m.id} module={m} filled={(card.secrets ?? []).includes(m.id)} where={whereTo(card, m)}
+          write={v => send('feedSecret', { component: card.component, key: m.id, value: v })} disabled={card.values === null} />
+      ) : (
         <Module key={m.id || `note-${i}`} module={m} value={m.id ? values[m.id] : undefined} write={v => write(m.id, v)} disabled={card.values === null} />
       ))}
     </article>
@@ -310,6 +313,7 @@ function Field({ module: m, value, write, disabled }: { module: FeedModule; valu
     case 'date':
     case 'time': return <WhenModule module={m} value={typeof value === 'string' ? value : ''} write={write} disabled={disabled} />;
     case 'place': return <PlaceModule module={m} value={isFields(value) ? value : undefined} write={write} disabled={disabled} />;
+    case 'host': return <HostModule module={m} value={typeof value === 'string' ? value : ''} write={write} disabled={disabled} />;
     default: return null;
   }
 }
@@ -334,6 +338,88 @@ function TextModule({ module: m, value, write, disabled }: { module: FeedModule;
       <label className={cx('field', m.multiline && 'area', problem && 'bad')}>
         {m.multiline ? <textarea rows={3} {...props} />
           : <input type="text" {...props} onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { setText(value); setProblem(null); } }} />}
+      </label>
+      <Problem text={problem} />
+    </>
+  );
+}
+
+// Where a secret may be sent, in words: its bind, or the label of the host module it names.
+function whereTo(card: FeedCard, m: FeedModule): string {
+  const bind = m.bind ?? '';
+  if (!bind.startsWith('feed.')) return bind;
+  return card.modules.find(x => x.kind === 'host' && x.id === bind.slice(5))?.label ?? bind;
+}
+
+// A token or private link: written here, never shown back. The page only knows whether it is filled
+// in; the value goes to the AnimeLogon service and, while the computer is locked, to the network
+// process alone, for the addresses `where` names.
+function SecretModule({ module: m, filled, where, write, disabled }: {
+  module: FeedModule; filled: boolean; where: string; write: (v: string | null) => void; disabled: boolean;
+}) {
+  const [text, setText] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = () => {
+    if (!text) return setProblem(null);
+    const p = text.length > (m.length ?? 4096) ? t('feed.invalid.length', { n: m.length ?? 4096 })
+      : CONTROL.test(text) ? t('feed.invalid.chars') : m.pattern && !matches(m.pattern, text) ? t('feed.invalid.pattern') : null;
+    setProblem(p);
+    if (p) return;
+    write(text);
+    setText('');
+  };
+  return (
+    <div className="fmod">
+      <div className="flabel">
+        <span>{m.label}</span>
+        <span className="t-cap3">{t(filled ? 'feed.secret.set' : 'feed.secret.unset')}</span>
+      </div>
+      {m.detail && <p className="t-cap fdetail">{m.detail}</p>}
+      <div className="fsecret">
+        <label className={cx('field', problem && 'bad')}>
+          <input type="password" aria-label={m.label} value={text} disabled={disabled} spellCheck={false} autoComplete="off"
+            placeholder={t(filled ? 'feed.secret.replace' : 'feed.secret.enter')} maxLength={m.length}
+            onChange={e => { setText(e.currentTarget.value); setProblem(null); }}
+            onKeyDown={e => { if (e.key === 'Enter') save(); else if (e.key === 'Escape') { setText(''); setProblem(null); } }} />
+        </label>
+        <Button size="sm" disabled={disabled || !text} onClick={save}>{t('feed.secret.save')}</Button>
+        {filled && <Button size="sm" disabled={disabled} onClick={() => write(null)}>{t('feed.secret.clear')}</Button>}
+      </div>
+      <Problem text={problem} />
+      {where && <p className="t-cap fdetail">{t('feed.secret.where', { where })}</p>}
+    </div>
+  );
+}
+
+// The address of the person's own service, scheme://host[:port], as the service checks it
+// (netallow.cpp ParseOrigin); the service has the last word on the host.
+const ORIGIN = /^(https?):\/\/(\[[0-9a-fA-F:.]+\]|[^\s/?#:@*\\]+)(:\d{1,5})?\/?$/u;
+function HostModule({ module: m, value, write, disabled }: { module: FeedModule; value: string; write: (v: FeedValue | null) => void; disabled: boolean }) {
+  const [text, setText] = useState(value);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { setText(value); setProblem(null); }, [value]);
+  const schemes = m.schemes ?? ['http', 'https'];
+  const commit = () => {
+    const v = text.trim();
+    if (v === value) return setProblem(null);
+    if (!v) {
+      if (m.required) return setProblem(t('feed.invalid.required'));
+      setProblem(null);
+      return write(null);
+    }
+    const found = ORIGIN.exec(v);
+    const port = found?.[3] ? Number(found[3].slice(1)) : 1;
+    const p = !found || port < 1 || port > 65535 ? t('feed.invalid.address')
+      : !schemes.includes(found[1].toLowerCase()) ? t('feed.invalid.scheme', { schemes: list(schemes.map(x => x + '://')) }) : null;
+    setProblem(p);
+    if (!p) write(v);
+  };
+  return (
+    <>
+      <label className={cx('field', problem && 'bad')}>
+        <input type="text" aria-label={m.label} value={text} disabled={disabled} spellCheck={false} placeholder="http://192.168.1.10:8123"
+          onChange={e => { setText(e.currentTarget.value); setProblem(null); }} onBlur={commit}
+          onKeyDown={e => { if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { setText(value); setProblem(null); } }} />
       </label>
       <Problem text={problem} />
     </>

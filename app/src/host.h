@@ -214,6 +214,8 @@ private:
     bool OnFeedMessage(const std::wstring &op, const json::Value &m);
     void SendFeed();
     void FeedWrite(const json::Value &m);
+    // One of a component's secrets, written or emptied; the page never gets a value back.
+    void FeedSecret(const json::Value &m);
     void FeedLock(bool locked);
     // Opens this window again with an administrator's rights, at the Feed page, and closes this one;
     // tells the page when it does not (cancelled at the prompt, or busy).

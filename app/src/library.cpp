@@ -1159,6 +1159,8 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.media);
     } else if (key == L"componentInput") {
         ok = flag(&set_.componentInput);
+    } else if (key == L"componentNetwork") {
+        ok = flag(&set_.componentNetwork);
     } else if (key == L"restartSignIn") {
         ok = flag(&set_.restartSignIn);
     } else if (key == L"monitorMode") {
@@ -1439,7 +1441,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.EndObject();
     w.Member(L"components", set_.components).Member(L"componentDisplays", ToString(set_.componentDisplays));
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
-    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"restartSignIn", set_.restartSignIn);
+    w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"componentNetwork", set_.componentNetwork).Member(L"restartSignIn", set_.restartSignIn);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
     // The favourites that are installed, in the order they were marked.
     w.Key(L"favorites").BeginArray();

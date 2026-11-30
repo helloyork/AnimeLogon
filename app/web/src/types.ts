@@ -56,6 +56,7 @@ export interface Settings {
   otherDisplays: 'blur' | 'picture' | 'black';  // what the other displays show from the wake until sign-in
   media: boolean;
   componentInput: boolean;
+  componentNetwork: boolean;
   restartSignIn: boolean;
   tray: boolean;       // the icon in the system tray (app/src/tray.h)
   trayRecent: number;  // how many recently used themes its menu offers
@@ -415,7 +416,7 @@ export type FromNative =
 
 // A component's Feed module (common/include/animelogon/alc.h FeedModule): what the person fills in
 // for it, and the rules the value keeps to, which the service checks again.
-export type FeedKind = 'list' | 'text' | 'number' | 'toggle' | 'choice' | 'date' | 'time' | 'place' | 'status' | 'note';
+export type FeedKind = 'list' | 'text' | 'number' | 'toggle' | 'choice' | 'date' | 'time' | 'place' | 'status' | 'note' | 'secret' | 'host';
 export interface FeedModule {
   kind: FeedKind;
   id: string;          // empty for a note
@@ -432,6 +433,8 @@ export interface FeedModule {
   min?: number; max?: number; step?: number; hasMin?: boolean;  // number
   from?: string; to?: string;  // date and time: the earliest and latest, or empty
   options?: Option[];  // choice
+  bind?: string;       // secret: where its value may be sent, an address or feed.<id> of a host module
+  schemes?: string[];  // host: the schemes it takes, http and/or https
 }
 // What a store holds: a number, words, true or false, a list, a table by key.
 export type FeedValue = string | number | boolean | FeedValue[] | { [key: string]: FeedValue };
@@ -441,6 +444,7 @@ export interface FeedCard {
   author: string;
   modules: FeedModule[];
   values: Record<string, FeedValue> | null;  // null: could not be read
+  secrets: string[];  // the ids of its secrets that are filled in; their values never come here
 }
 export interface Feed {
   locked: boolean;

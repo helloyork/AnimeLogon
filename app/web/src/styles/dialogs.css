@@ -158,3 +158,7 @@
 .capabilities li + li { border-top: 1px solid var(--border); }
 .capability-name { font-size: 14px; line-height: 20px; }
 .capability-keys { margin-left: var(--s2); color: var(--text-2); }
+/* The addresses a component connects to, one a line: the address, then the author's words for it. */
+.capability-list { margin: 2px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.capabilities .capability-list li { padding: 0; border: 0; flex-direction: row; flex-wrap: wrap; gap: 0 var(--s2); }
+.capability-addr { font-family: var(--mono, Consolas, monospace); font-size: 12px; overflow-wrap: anywhere; }

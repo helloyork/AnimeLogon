@@ -98,6 +98,9 @@
 .fnote .t-cap { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .fnote .link { font-size: 12px; overflow-wrap: anywhere; text-align: left; }
 .fproblem { margin: 4px 0 0; color: var(--danger); }
+/* A secret: the field, then saving and emptying it on the same line. */
+.fsecret { display: flex; gap: var(--s2); align-items: center; }
+.fsecret .field { flex: 1; min-width: 0; }
 .field.bad, .field.bad:hover { border-color: var(--danger); }
 .field.bad:focus-within { box-shadow: 0 0 0 1px var(--danger); }
 .field.area { height: auto; padding: 6px 10px; align-items: stretch; }

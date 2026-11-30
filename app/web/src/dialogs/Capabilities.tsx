@@ -10,7 +10,7 @@ import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, Dialog
 import { list, t, tn, type Key } from '../i18n';
 import { send } from '../native';
 import { closeDialog, type Dialog as DialogState } from '../store';
-import { Button } from '../ui/controls';
+import { Button, cx } from '../ui/controls';
 
 // A key as <keys take> names it, as the keyboard labels it.
 const KEY_NAMES: Record<string, string> = { pageup: 'Page Up', pagedown: 'Page Down', backspace: 'Backspace' };
@@ -36,15 +36,32 @@ export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'cap
                 <section key={i} className="capabilities" aria-label={c.name}>
                   <h3 className="selectable">{c.name}</h3>
                   <ul>
-                    {c.items.map(item => (
-                      <li key={item.id}>
-                        <span className="capability-name">
-                          {t(`capability.${item.id}` as Key)}
-                          {item.details.length > 0 && <span className="capability-keys">{list(item.details.map(keyName))}</span>}
-                        </span>
-                        <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
-                      </li>
-                    ))}
+                    {c.items.map(item => {
+                      // The addresses rows and the secrets: a detail each line, "<address>\t<words>".
+                      const lines = item.id.startsWith('network') || item.id === 'secret';
+                      return (
+                        <li key={item.id}>
+                          <span className="capability-name">
+                            {t(`capability.${item.id}` as Key)}
+                            {!lines && item.details.length > 0 && <span className="capability-keys">{list(item.details.map(keyName))}</span>}
+                          </span>
+                          <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
+                          {lines && (
+                            <ul className="capability-list">
+                              {item.details.map((d, i) => {
+                                const [what, words] = d.split('\t');
+                                return (
+                                  <li key={i}>
+                                    <span className={cx('selectable', item.id !== 'network_feed' && item.id !== 'secret' && 'capability-addr')}>{what}</span>
+                                    {words && <span className="t-cap selectable">{item.id === 'secret' ? t('capability.secret.to', { where: words }) : words}</span>}
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               ))}
