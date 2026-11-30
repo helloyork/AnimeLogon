@@ -15,6 +15,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/backendhost.h"
+#include "animelogon/backendlink.h"
 #include "animelogon/backendruntime.h"
 #include "animelogon/backendwire.h"
 #include "animelogon/capabilities.h"
@@ -371,6 +372,59 @@ TEST(BackendMessagesReadBackExactly) {
     CHECK(!backend::Decode(swapped, &back, &why) && why.find(L"order") != std::wstring::npos);
 }
 
+TEST(BackendLinksCarryMessagesBothWaysInOrder) {
+    // The service's and the overlay's ends of a pipe, as they make and open it.
+    const std::wstring name = L"\\\\.\\pipe\\AnimeLogon.Test.Link." + std::to_wstring(GetCurrentProcessId());
+    HANDLE server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, nullptr);
+    CHECK(server != INVALID_HANDLE_VALUE);
+    if (server == INVALID_HANDLE_VALUE) return;
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ConnectNamedPipe(server, &ov);
+    HANDLE client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    CHECK(client != INVALID_HANDLE_VALUE);
+    CHECK(WaitForSingleObject(ov.hEvent, 2000) == WAIT_OBJECT_0);
+    backend::Link a, b;
+    a.Start(server);
+    b.Start(client);
+    // Many small messages, and one far larger than the pipe's buffer, in order.
+    auto big = std::make_shared<expr::Table>();
+    for (int i = 0; i < 50000; ++i) big->list.push_back(Str(L"a fairly long string to fill the store with"));
+    for (uint64_t i = 1; i <= 100; ++i) {
+        Message m;
+        m.kind = i == 50 ? Kind::Store : Kind::Reply;
+        m.id = i;
+        if (i == 50) m.whole = expr::Value::Of(big);
+        a.Send(m);
+    }
+    Message back;
+    back.kind = Kind::Call;
+    back.function = L"finish";
+    b.Send(back);
+    std::vector<Message> atB, atA;
+    const ULONGLONG until = GetTickCount64() + 10000;
+    while ((atB.size() < 100 || atA.empty()) && GetTickCount64() < until) {
+        for (Message &m : b.Take()) atB.push_back(std::move(m));
+        for (Message &m : a.Take()) atA.push_back(std::move(m));
+        Sleep(5);
+    }
+    CHECK(atB.size() == 100 && atA.size() == 1 && atA[0].function == L"finish");
+    bool ordered = atB.size() == 100;
+    for (size_t i = 0; ordered && i < atB.size(); ++i) ordered = atB[i].id == i + 1;
+    CHECK(ordered);
+    CHECK(atB.size() == 100 && atB[49].kind == Kind::Store && atB[49].whole.table() && atB[49].whole.table()->list.size() == 50000);
+    // One end going away closes the other.
+    b.Stop();
+    CloseHandle(client);
+    const ULONGLONG closing = GetTickCount64() + 5000;
+    while (a.Open() && GetTickCount64() < closing) Sleep(5);
+    CHECK(!a.Open());
+    a.Stop();
+    CloseHandle(ov.hEvent);
+    CloseHandle(server);
+}
+
 // --- the script's API, in this process ------------------------------------------------------------
 
 TEST(BackendStoreChangesGoOutBeforeTheAnswer) {
@@ -570,6 +624,17 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
     b.runtime.Take(refused);
     CHECK(luaenv::Same(b.runtime.Snapshot(backend::Block::Store), Record({{L"only", Num(1)}})));
     CHECK(b.Logged(L"did not keep a write"));
+}
+
+TEST(BackendPrintingIsCutShortEachRun) {
+    Bench b;
+    CHECK(b.Start("function service.chatty() for i = 1, 500 do print('line', i) end end"));
+    b.sent.clear();
+    b.Call(1, L"chatty");
+    CHECK(b.Of(Kind::Log).size() == (size_t)backend::kMaxLogLines + 1 && b.Logged(L"left out"));
+    b.sent.clear();
+    b.Call(2, L"chatty");  // the next run has its lines again
+    CHECK(b.Of(Kind::Log).size() == (size_t)backend::kMaxLogLines + 1);
 }
 
 TEST(BackendStopRunsOnStop) {

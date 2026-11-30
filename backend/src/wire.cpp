@@ -326,11 +326,11 @@ bool ReadAll(HANDLE handle, char *to, size_t n) {
 }
 }  // namespace
 
-bool ReadFrame(HANDLE handle, std::string *payload) {
+bool ReadFrame(HANDLE handle, std::string *payload, size_t max) {
     unsigned char head[4];
     if (!ReadAll(handle, reinterpret_cast<char *>(head), 4)) return false;
     const uint32_t n = head[0] | head[1] << 8 | head[2] << 16 | (uint32_t)head[3] << 24;
-    if (n > kMaxMessage) return false;
+    if (n > kMaxMessage || n > max) return false;
     payload->resize(n);
     return n == 0 || ReadAll(handle, payload->data(), n);
 }

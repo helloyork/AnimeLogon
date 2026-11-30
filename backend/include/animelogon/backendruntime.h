@@ -45,6 +45,7 @@ constexpr size_t kMaxHandlers = 32;  // on_change, on_instances, on_stop: each
 constexpr size_t kMaxReturns = 16;   // values a service function answers with
 constexpr size_t kMaxWaiting = 256;  // handlers waiting at once
 constexpr double kShortestTimer = 1.0;
+constexpr int kMaxLogLines = 100;    // lines one run may print
 
 class Runtime {
 public:
@@ -138,6 +139,7 @@ private:
     uint64_t token_ = 0;
     std::vector<std::unique_ptr<std::function<void(uint64_t, const std::vector<expr::Value> &)>>> waits_;
     std::atomic<ULONGLONG> busy_{0};
+    int logged_ = 0;  // lines printed in the run going on
 };
 
 }  // namespace animelogon::backend

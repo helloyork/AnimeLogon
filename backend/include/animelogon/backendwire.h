@@ -35,6 +35,9 @@
 namespace animelogon::backend {
 
 constexpr size_t kMaxMessage = 8ull * 1024 * 1024;
+// The most a backend may send in one message: a whole block (1 MiB as the store keeps it) and room
+// around it. Its parent reads nothing longer.
+constexpr size_t kMaxFromHost = 3ull * 1024 * 1024;
 constexpr int kMaxValueDepth = 64;
 constexpr size_t kMaxValues = 1000000;  // values in one message, all told
 // The agent's link to the service: signed-in people may connect, the service checks it is the
@@ -114,6 +117,6 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why = nullptr);
 
 // Frames on a byte stream. Blocking; false when the stream broke or broke the rules.
 bool WriteFrame(HANDLE handle, const std::string &payload);
-bool ReadFrame(HANDLE handle, std::string *payload);
+bool ReadFrame(HANDLE handle, std::string *payload, size_t max = kMaxMessage);
 
 }  // namespace animelogon::backend

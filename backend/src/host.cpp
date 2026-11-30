@@ -11,8 +11,13 @@
 namespace animelogon::backend {
 namespace {
 
-// What a backend may have waiting to be written to it before it counts as not reading.
+// What a backend may have waiting to be written to it before it counts as not reading, and what it
+// may have sent that has not been taken yet.
 constexpr size_t kMaxQueued = 64ull * 1024 * 1024;
+constexpr size_t kMaxInbox = 4096;
+// Writes a second past which a backend is ended: a script writes at the end of each of its runs, and
+// its runs are calls, timers of a second or more and changes, so a busy one stays far below this.
+constexpr int kMaxWritesPerSecond = 50;
 
 double SteadySeconds() { return (double)GetTickCount64() / 1000.0; }
 
@@ -226,7 +231,7 @@ bool Host::Broken() const {
 
 void Host::Read() {
     std::string payload;
-    while (ReadFrame(read_, &payload)) {
+    while (ReadFrame(read_, &payload, kMaxFromHost)) {
         Message m;
         std::wstring why;
         if (!Decode(payload, &m, &why) || (m.kind != Kind::Ready && m.kind != Kind::Failed && m.kind != Kind::Write &&
@@ -239,6 +244,11 @@ void Host::Read() {
             break;
         }
         std::lock_guard<std::mutex> hold(lock_);
+        if (inbox_.size() >= kMaxInbox) {
+            broken_ = true;
+            TerminateProcess(process_.process(), 0);
+            break;
+        }
         inbox_.push_back(std::move(m));
     }
 }
@@ -516,6 +526,17 @@ void Manager::Tick() {
                         Strike(component, e, L"a handler ran past its budget: " + m.text);
                         break;
                     case Kind::Write:
+                        // A backend that writes all the time is not let wear the disk out.
+                        if (now - e.writesSince >= 1.0) {
+                            e.writesSince = now;
+                            e.writes = 0;
+                        }
+                        if (++e.writes > kMaxWritesPerSecond) {
+                            if (e.state != Entry::State::Dead) Fail(component, e, L"it wrote to its data more than 50 times in a second");
+                            break;
+                        }
+                        report_(m);
+                        break;
                     case Kind::Log:
                         report_(m);
                         break;

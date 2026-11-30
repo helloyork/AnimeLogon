@@ -383,7 +383,7 @@ void BackendService::TakeScreen(Message &m) {
         instances_.clear();
         std::set<std::wstring> components;
         for (backend::Instance &i : m.instances) {
-            if (Disabled(i.component)) continue;
+            if (!IsComponentId(i.component) || Disabled(i.component)) continue;
             components.insert(i.component);
             instances_.push_back(std::move(i));
         }

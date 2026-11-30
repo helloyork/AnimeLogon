@@ -76,6 +76,16 @@ Runtime *Runtime::Of(lua_State *L) {
 }
 
 void Runtime::Log(const std::string &line) {
+    // A run that prints without end is cut short: its first lines are enough to see what it does.
+    if (++logged_ > kMaxLogLines) {
+        if (logged_ != kMaxLogLines + 1) return;
+        Message cut;
+        cut.kind = Kind::Log;
+        cut.component = component_;
+        cut.text = L"(more lines from this run are left out)";
+        send_(cut);
+        return;
+    }
     Message m;
     m.kind = Kind::Log;
     m.component = component_;
@@ -218,6 +228,7 @@ bool Runtime::Run(What what, uint64_t call, const std::function<int(lua_State *)
 
 void Runtime::Step(Task *task, int args) {
     busy_ = GetTickCount64();
+    logged_ = 0;
     state_->Arm(instructions_);
     int results = 0;
     const int status = lua_resume(task->co, state_->L(), args, &results);

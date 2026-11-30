@@ -198,6 +198,8 @@ private:
         std::deque<Waiting> queued;          // until it is ready
         std::map<uint64_t, double> sent;     // calls it has, since when
         bool struck = false, said = false;   // a strike in its life; its failure already reported
+        double writesSince = 0;              // the second its writes are counted in
+        int writes = 0;
     };
 
     void Start(const Run &run);
