@@ -85,6 +85,8 @@ struct Component {
     // A format 2 component's placement, evaluated on the screen as its data changes; `drawing`
     // is then empty.
     std::shared_ptr<const animelogon::alc::Instance> format2;
+    // Its values as settings.ini and the theme keep them (a format 2 component's backend reads them).
+    animelogon::skin::Values values;
 };
 
 struct Display {

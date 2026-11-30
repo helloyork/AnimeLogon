@@ -48,9 +48,43 @@ struct Script {
 // Reads the backend of the component in `directory`: its component.alc and lib\ modules, each an
 // administrator's file (secure::IsTrusted) when `trusted`. False with `why` when it has no backend.
 bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::wstring *why);
+// Adds a line to a backend's log `file`, with the time; past `cap` bytes the file moves to <file>.old
+// (replacing the one before) and a new one starts.
+constexpr size_t kLogCap = 256 * 1024;
+void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap = kLogCap);
 // The placement's settings as its markup reads them (alc::ValueOf), from the values settings.ini
 // keeps.
 expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values);
+
+// --- how a component's backend has fared --------------------------------------------------------
+
+// Crashes and timeouts in a row, by component, kept in a file (the service's backend-health.ini:
+// "<id>=<count>,<hash>" a line) so that they count across screens and restarts. At kStrikes the
+// component's backend is not started again until its component.alc changes (another hash).
+class Health {
+public:
+    static constexpr int kStrikes = 3;
+    // `trusted`: the file must be an administrator's (the service's own); tests use a plain one.
+    Health(std::wstring file, bool trusted) : file_(std::move(file)), trusted_(trusted) {}
+    void Load();
+    // One more strike for `component` as it is now (`hash`); how many in a row now.
+    int Strike(const std::wstring &component, const std::wstring &hash);
+    // It ran and ended without one: the count starts again.
+    void Clean(const std::wstring &component);
+    // Whether it is not to be started: kStrikes of the component as it is now.
+    bool Disabled(const std::wstring &component, const std::wstring &hash);
+
+private:
+    void Save();
+    struct Entry {
+        int strikes = 0;
+        std::wstring hash;
+    };
+    std::wstring file_;
+    bool trusted_ = true;
+    std::map<std::wstring, Entry> entries_;
+    std::wstring saved_;
+};
 
 // --- one backend process ----------------------------------------------------------------------
 
@@ -122,7 +156,8 @@ public:
         std::function<double()> clock; // seconds; the steady clock by default
     };
     // `report` gets, in order: Write (a backend's), Reply (to a call), Ready (whether a component's
-    // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log.
+    // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log
+    // (`ok`: the manager's own words about a backend starting or ending; otherwise what it printed).
     Manager(Options options, std::function<void(const Message &)> report);
     ~Manager();
 
@@ -131,8 +166,9 @@ public:
     void Cover(const std::vector<Run> &runs);
     // The screen went away: every backend lingers.
     void Uncover();
-    // Ends every backend now (each still gets its on_stop).
+    // Ends every backend now (each still gets its on_stop), or only `component`'s.
     void StopAll();
+    void StopOne(const std::wstring &component);
     // A call from a placement; the answer comes as a Reply with `id`.
     void Call(uint64_t id, const std::wstring &component, const std::wstring &function, const std::vector<expr::Value> &args,
               const std::wstring &caller);

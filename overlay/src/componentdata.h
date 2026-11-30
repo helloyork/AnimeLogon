@@ -13,6 +13,7 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -31,6 +32,11 @@ public:
     // refused. `after` gets the block as it is now (null: not wanted).
     bool Write(const std::wstring &component, const animelogon::componentdata::Write &write,
                animelogon::expr::Value *after, std::wstring *why);
+    // Told of each write the Feed page or a push channel made, once it is kept, with the block as it
+    // is now: the components' running backends hear of it (on_change). Set before Start.
+    using Observer = std::function<void(const std::wstring &component, const animelogon::componentdata::Write &write,
+                                        const animelogon::expr::Value &after)>;
+    void Observe(Observer observer) { observer_ = std::move(observer); }
 
 private:
     void Serve();
@@ -39,4 +45,5 @@ private:
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
     HANDLE stop_ = nullptr;  // manual reset: the thread leaves
     std::mutex lock_;        // one write at a time, wherever it comes from
+    Observer observer_;
 };

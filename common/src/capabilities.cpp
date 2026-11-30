@@ -86,6 +86,8 @@ const Rule kRules[] = {
      [](const Component &c, const Reads &, const Asks &, Details *) {
          return std::any_of(c.feed.begin(), c.feed.end(), [](const FeedModule &m) { return m.kind != ModuleKind::Note; });
      }},
+    // Its own backend script, run in the sandbox while a lock screen or the start-up screen is up.
+    {"backend", [](const Component &c, const Reads &, const Asks &, Details *) { return c.backend.has_value(); }},
 };
 
 }  // namespace

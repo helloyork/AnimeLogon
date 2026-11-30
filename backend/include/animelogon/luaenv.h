@@ -70,13 +70,15 @@ public:
     size_t used() const { return used_; }
     size_t limit() const { return limit_; }
 
-    // Compiles `source` (text only) and pushes the function; false with `error`, nothing pushed.
-    // `chunk` names it in errors ("component.alc", "lib/util.lua"); its lines are counted from
-    // `firstLine`, so that errors give the file's line numbers.
-    bool Load(std::string_view source, const std::string &chunk, int firstLine, std::string *error);
+    // Compiles `source` (text only) and pushes the function, or with `ref` keeps it in the registry
+    // instead (luaL_ref); false with `error`, nothing pushed. `chunk` names it in errors
+    // ("component.alc", "lib/util.lua"); its lines are counted from `firstLine`, so that errors give
+    // the file's line numbers.
+    bool Load(std::string_view source, const std::string &chunk, int firstLine, std::string *error, int *ref = nullptr);
 
     // Runs `f` in protected mode: a Lua error (out of memory among them) comes back as false with
-    // `error`, instead of ending the process.
+    // `error`, instead of ending the process. `f` starts on an empty stack of its own and sees
+    // nothing below it; what it leaves is pushed for the caller.
     bool Protected(const std::function<void(lua_State *)> &f, std::string *error = nullptr);
 
 private:

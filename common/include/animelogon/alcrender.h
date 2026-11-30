@@ -20,7 +20,7 @@
 //   settings  the placement's values for the component's settings (alc::ValueOf).
 //   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   store     the component's own data (componentdata.h), the same for every placement of it.
-//   service   service.ready is false: no backend runs yet.
+//   service   ready: whether the component's backend is up to take calls.
 // Whatever has no value is nil, and words that would be empty are nil too, so `a or b` falls back.
 #pragma once
 
@@ -54,6 +54,10 @@ struct Moment {
     std::wstring hovered, pressed;
     // The component's store block (componentdata.h), a table; null reads as an empty one.
     const expr::Value *store = nullptr;
+    // Whether its backend is up (service.ready), and the <button>s whose call has not been answered
+    // yet, by key: they take their pending: attributes.
+    bool ready = false;
+    std::vector<std::wstring> pending;
 };
 
 // Which parts of a moment a component's markup reads, so it is evaluated again only when they
@@ -75,6 +79,7 @@ struct Reads {
     bool network = false;   // network.*
     bool keyboard = false;  // keyboard.*
     bool store = false;     // store.*
+    bool service = false;   // service.ready, or a button that calls the backend (pending:)
     // A slider on media.progress or a button or key with a media action (alc::MediaAction): `media`
     // too, since what it does depends on what plays.
     bool controlsMedia = false;

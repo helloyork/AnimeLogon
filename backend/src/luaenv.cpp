@@ -148,7 +148,7 @@ bool State::Protected(const std::function<void(lua_State *)> &f, std::string *er
     return false;
 }
 
-bool State::Load(std::string_view source, const std::string &chunk, int firstLine, std::string *error) {
+bool State::Load(std::string_view source, const std::string &chunk, int firstLine, std::string *error, int *ref) {
     std::string text;
     // The lines before the script's first, so that Lua counts the file's lines.
     if (firstLine > 1) text.assign((size_t)std::min(firstLine - 1, 1000000), '\n');
@@ -160,13 +160,14 @@ bool State::Load(std::string_view source, const std::string &chunk, int firstLin
         [&](lua_State *L) {
             if (luaL_loadbufferx(L, text.data(), text.size(), ("@" + chunk).c_str(), "t") == LUA_OK) {
                 loaded = true;
-                return;  // the function stays on the stack
+                if (ref) *ref = luaL_ref(L, LUA_REGISTRYINDEX);
+                return;  // otherwise the function stays on the stack
             }
             why = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "it does not compile";
             lua_pop(L, 1);
         },
         &why);
-    if (ok && loaded && lua_gettop(L_) == top + 1) return true;
+    if (ok && loaded && lua_gettop(L_) == top + (ref ? 0 : 1)) return true;
     lua_settop(L_, top);
     if (error) *error = why;
     return false;

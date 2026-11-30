@@ -17,7 +17,7 @@ add_executable(import_cli import_cli.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
-target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host mfplat mfreadwrite mfuuid ole32)
+target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host animelogon_lua mfplat mfreadwrite mfuuid ole32)
 # The importer's messages come from res/locales.
 animelogon_locales_rc(tool_locales)
 target_sources(import_cli PRIVATE ${tool_locales})
@@ -37,7 +37,7 @@ target_link_libraries(feed_cli PRIVATE animelogon_common)
 # Reads a font file's family as the settings app does (config/src/fonts.cpp).
 add_executable(component_check component_check.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp)
 target_include_directories(component_check PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
-target_link_libraries(component_check PRIVATE animelogon_common animelogon_render animelogon_lottie)
+target_link_libraries(component_check PRIVATE animelogon_common animelogon_render animelogon_lottie animelogon_lua)
 # The component skill's examples are what AnimeLogon accepts, and its attribute reference is the one
 # the reader gives.
 set(component_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-components)
@@ -87,7 +87,7 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
-target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render mfplat mfreadwrite mfuuid ole32)
+target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua mfplat mfreadwrite mfuuid ole32)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)
 

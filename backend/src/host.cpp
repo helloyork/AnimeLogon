@@ -66,6 +66,21 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
     return true;
 }
 
+void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap) {
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    if (GetFileAttributesExW(file.c_str(), GetFileExInfoStandard, &data) && (((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow) > cap)
+        MoveFileExW(file.c_str(), (file + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    const std::string text = ToUtf8(Format(L"%04u-%02u-%02u %02u:%02u:%02u.%03u  ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                                           t.wMilliseconds) + line + L"\r\n");
+    HANDLE h = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return;
+    DWORD wrote = 0;
+    WriteFile(h, text.data(), (DWORD)text.size(), &wrote, nullptr);
+    CloseHandle(h);
+}
+
 expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values) {
     auto t = std::make_shared<expr::Table>();
     for (const alc::Setting &s : component.settings) {
@@ -73,6 +88,72 @@ expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstr
         t->fields[s.id] = alc::ValueOf(s, it == values.end() ? nullptr : &it->second);
     }
     return expr::Value::Of(std::move(t));
+}
+
+// --- how a component's backend has fared --------------------------------------------------------
+
+void Health::Load() {
+    entries_.clear();
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    if ((trusted_ && !secure::IsTrusted(file_, &why)) || !secure::ReadFileBytes(file_, &bytes, 64 * 1024)) return;
+    saved_ = FromUtf8(std::string_view((const char *)bytes.data(), bytes.size()));
+    size_t start = 0;
+    while (start < saved_.size()) {
+        const size_t end = std::min(saved_.find(L'\n', start), saved_.size());
+        const std::wstring line = saved_.substr(start, end - start);
+        const size_t eq = line.find(L'='), comma = line.find(L',');
+        long long n = 0;
+        if (eq != std::wstring::npos && comma != std::wstring::npos && comma > eq &&
+            ParseInt(std::wstring_view(line).substr(eq + 1, comma - eq - 1), &n) && n > 0 && n <= kStrikes)
+            entries_[line.substr(0, eq)] = {(int)n, line.substr(comma + 1)};
+        start = end + 1;
+    }
+}
+
+void Health::Save() {
+    std::wstring text;
+    for (const auto &[component, e] : entries_)
+        if (e.strikes > 0) text += component + L"=" + std::to_wstring(e.strikes) + L"," + e.hash + L"\n";
+    if (text == saved_) return;
+    const std::string bytes = ToUtf8(text);
+    bool ok = false;
+    if (text.empty()) {
+        ok = DeleteFileW(file_.c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    } else if (trusted_) {
+        ok = secure::WriteBytes(file_, bytes.data(), bytes.size()) == ERROR_SUCCESS;
+    } else {
+        HANDLE h = CreateFileW(file_.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wrote = 0;
+        ok = h != INVALID_HANDLE_VALUE && WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    if (ok) saved_ = text;
+}
+
+int Health::Strike(const std::wstring &component, const std::wstring &hash) {
+    Entry &e = entries_[component];
+    if (e.hash != hash) e = {0, hash};
+    e.strikes = std::min(kStrikes, e.strikes + 1);
+    Save();
+    return e.strikes;
+}
+
+void Health::Clean(const std::wstring &component) {
+    if (!entries_.erase(component)) return;
+    Save();
+}
+
+bool Health::Disabled(const std::wstring &component, const std::wstring &hash) {
+    const auto it = entries_.find(component);
+    if (it == entries_.end()) return false;
+    if (it->second.hash != hash) {
+        // The component changed since it last failed: it starts afresh.
+        entries_.erase(it);
+        Save();
+        return false;
+    }
+    return it->second.strikes >= kStrikes;
 }
 
 // --- one backend process ----------------------------------------------------------------------
@@ -210,7 +291,9 @@ void Manager::Report(Kind kind, const std::wstring &component, const std::wstrin
     m.kind = kind;
     m.component = component;
     m.text = text;
-    m.ok = kind == Kind::Ready && text.empty();
+    // A Ready is up when it says nothing; a Log of the manager's own (its backends starting and
+    // ending) is marked, beside what the scripts print.
+    m.ok = kind == Kind::Ready ? text.empty() : kind == Kind::Log;
     report_(m);
 }
 
@@ -325,6 +408,14 @@ void Manager::StopAll() {
         e.queued.clear();
         Stop(e);
     }
+}
+
+void Manager::StopOne(const std::wstring &component) {
+    const auto it = entries_.find(component);
+    if (it == entries_.end()) return;
+    for (const Waiting &w : it->second.queued) Answer(w.id, component, L"unavailable");
+    it->second.queued.clear();
+    Stop(it->second);
 }
 
 void Manager::Call(uint64_t id, const std::wstring &component, const std::wstring &function, const std::vector<expr::Value> &args,

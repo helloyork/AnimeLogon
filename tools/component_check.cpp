@@ -41,6 +41,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/capabilities.h"
+#include "animelogon/scriptcheck.h"
 #include "animelogon/componentimages.h"
 #include <iterator>
 #include <map>
@@ -745,6 +746,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"brightness", L"changes the built-in display's brightness"},
         {"keys", L"takes keys"},
         {"sounds", L"plays sounds"},
+        {"feed", L"data shared on the Feed page"},
+        {"backend", L"runs a background script"},
     };
     std::wstring listed;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
@@ -754,7 +757,20 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         listed += (listed.empty() ? L"" : L"; ") + line;
     }
     if (!listed.empty()) notes->push_back(L"the install confirmation lists: " + listed);
-    if (c->backend) notes->push_back(L"it has a backend script, which this version of AnimeLogon does not run yet");
+    // Its scripts and modules compile, as the import requires; nothing runs here.
+    std::vector<std::pair<std::wstring, std::string>> modules;
+    for (const auto &[name, bytes] : files)
+        if (name.compare(0, 4, "lib/") == 0) modules.emplace_back(FromUtf8(name), std::string(bytes.begin(), bytes.end()));
+    if (!scriptcheck::Compiles(*c, modules, &why)) problems->push_back(why);
+    if (c->backend) {
+        notes->push_back(L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it, without network");
+        // Functions the markup calls that the script does not define, as far as reading it shows.
+        const std::set<std::wstring> defined = scriptcheck::Defined(c->backend->source);
+        for (const std::wstring &name : scriptcheck::Called(*c))
+            if (!defined.count(name))
+                notes->push_back(L"warning: the markup calls service." + name + L", which the backend script does not seem to define (a call "
+                                 L"of it answers \"undefined\")");
+    }
     if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
     if (!c->feed.empty()) {
         // What the person fills in on the Feed page, as the page lists it.

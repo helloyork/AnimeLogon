@@ -160,9 +160,8 @@ bool Runtime::Start(const Message &start) {
     OpenApi();
     SetInstances(start.instances);
     std::string why;
-    if (!state_->Load(start.source, "component.alc", start.line, &why)) return fail(FromUtf8(why));
     int main = LUA_NOREF;
-    state_->Protected([&](lua_State *L) { main = luaL_ref(L, LUA_REGISTRYINDEX); });
+    if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
     mainError_.clear();
     Run(What::Main, 0, [main](lua_State *L) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, main);

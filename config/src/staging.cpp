@@ -16,6 +16,7 @@
 #include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/componentimages.h"
+#include "animelogon/scriptcheck.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
@@ -784,6 +785,12 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     alc::Component parsed;
     if (!alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why))
         return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    // Its scripts and modules compile, or it is not installed: a script that cannot run is no
+    // better found on the lock screen. Only compiled here, as the person; nothing runs.
+    std::vector<std::pair<std::wstring, std::string>> modules;
+    for (const auto &[name, bytes] : files)
+        if (name.compare(0, 4, L"lib/") == 0) modules.emplace_back(name, std::string(bytes.begin(), bytes.end()));
+    if (!scriptcheck::Compiles(parsed, modules, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
     for (const auto &[name, bytes] : files) {
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));
