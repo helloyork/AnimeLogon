@@ -300,7 +300,7 @@ void DoWallpaper(const animelogon::alc::WallpaperAction &a) {
 
 // Carries out what pressing answered; `what` names, for the log, what woke the screen. `key`: it is
 // a key press a component took, whose action is not logged, so that the log never says which key.
-// `script`: a frontend script asked for the action (act), already checked against what it names.
+// `script`: a frontend script asked for the action (act), already checked against its <actions>.
 void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool script = false) {
     if (o.wake) {
         g_press.Cancel();

@@ -1,9 +1,9 @@
 // Reading a format 2 component's Lua script without running it: just enough of Lua's lexical rules
 // -- names, strings, long brackets, comments -- to find what the script says in so many words. Used
-// for what a component is listed as doing before it is installed (the actions its act() names, the
-// keys its on_key() takes), for component_check's warnings (variables the markup reads that the
-// script never seems to set), and to refuse a frontend script that sets one of the names the markup
-// reads as AnimeLogon's own data.
+// for what a component is listed as doing before it is installed (the keys its on_key() takes), for
+// component_check's warnings (variables the markup reads that the script never seems to set, actions
+// its act() names that <actions> does not allow), and to refuse a frontend script that sets one of
+// the names the markup reads as AnimeLogon's own data.
 //
 // It reads; it never decides what the script does at run time. Anything a script computes rather
 // than writes out is not seen here, and the lock screen treats what is not seen as not there.

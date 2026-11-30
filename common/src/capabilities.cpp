@@ -41,7 +41,8 @@ Asks AsksOf(const Component &c) {
     };
     scan(c.markup);
     for (const KeyTake &k : c.keys) asks.actions.push_back(k.action);
-    // What the frontend script's act() names, each family made a whole action (system.volume.set:1).
+    // What <actions> lets the frontend script's act() ask for, each family made a whole action
+    // (system.volume.set:1).
     for (const std::wstring &f : c.scriptActions)
         asks.actions.push_back(IsAction(f, c.pages) ? f : IsAction(f + L":1", c.pages) ? f + L":1" : f + L":+1");
     return asks;

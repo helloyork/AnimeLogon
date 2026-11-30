@@ -145,7 +145,7 @@ struct Out {
     std::vector<size_t> vars;  // placements whose variables changed (Variables)
     struct Act {
         size_t view = 0;
-        std::wstring action;   // checked: the script names it (alc::ScriptMayAct), within the rate
+        std::wstring action;   // checked: <actions> allows it (alc::ScriptMayAct), within the rate
     };
     std::vector<Act> acts;
     // A call of the component's backend, for the overlay to make (the service runs the backend); its

@@ -603,7 +603,11 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
         }
         case Kind::Act:
             if (!alc::ScriptMayAct(c, m.text)) {
-                Say(e.component, L"its script asked for an action it does not name in act(\"...\"), which is not done", false);
+                // Named for its author, on one line of the log whatever the script put in it.
+                std::wstring asked = m.text;
+                for (wchar_t &ch : asked)
+                    if (ch < L' ') ch = L'?';
+                Say(e.component, L"its script asked for " + asked + L", which its <actions> does not allow: it is not done", false);
                 break;
             }
             if (!Within(now, &view->actsSince, &view->acts, kMaxActsPerSecond)) break;

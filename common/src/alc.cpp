@@ -1194,6 +1194,10 @@ public:
             if (std::find(out_->variables.begin(), out_->variables.end(), name) == out_->variables.end()) out_->variables.push_back(name);
         }
         if (out_->frontend && !ReadFrontend()) return Failed(error);
+        if (!out_->scriptActions.empty() && !out_->frontend) {
+            Fail(actionsAt_, L"<actions> lists what a frontend script's act() may ask for: it needs <script lang=\"lua\">");
+            return Failed(error);
+        }
         for (const Node *p : PanelNodes(out_->markup)) {
             PanelInfo info;
             if (const Attribute *r = p->Find(L"resize"))
@@ -2094,6 +2098,7 @@ private:
         if (name == L"channel") return ChannelOf(e, at);
         if (name == L"reflection") return ReflectionOf(e, at);
         if (name == L"sources") return Sources(e, at);
+        if (name == L"actions") return ActionsOf(e, at);
         // keys
         if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
             return Fail(at, L"<keys> needs take and action");
@@ -2110,6 +2115,37 @@ private:
             if (k.code == take.code) return Fail(at, L"the key " + take.key + L" is taken twice");
         if (out_->keys.size() >= kMaxKeys) return Fail(at, L"a component takes at most 8 keys");
         out_->keys.push_back(std::move(take));
+        return true;
+    }
+
+    // <actions allow="system.volume.set media.toggle"/>: the actions the frontend script may ask for
+    // with act(), each as a <button> names it without its number (its family), apart by spaces. The
+    // script is given these and nothing else, whatever it computes, and the install confirmation lists
+    // what they do; it needs a frontend script, which Run checks once the whole file is read.
+    bool ActionsOf(const xml::Element &e, size_t at) {
+        if (!e.children.empty()) return Fail(at, L"<actions> holds nothing: write it <actions allow=\"...\"/>");
+        if (!OnlyAttributes(e, {L"allow"})) return Fail(at, L"<actions> takes allow, the actions apart by spaces");
+        const std::wstring allow = Get(e, L"allow");
+        if (!allow.empty() && allow[0] == L'{') return Fail(at, L"<actions allow> is written out, not computed");
+        size_t i = 0;
+        while (i < allow.size()) {
+            while (i < allow.size() && IsSpace(allow[i])) ++i;
+            const size_t start = i;
+            while (i < allow.size() && !IsSpace(allow[i])) ++i;
+            if (start == i) break;
+            const std::wstring action = allow.substr(start, i - start);
+            if (action.find(L':') != std::wstring::npos)
+                return Fail(at, L"<actions allow> names " + ActionFamily(action) + L" without its number, not " + action +
+                                L": act() gives the number");
+            // An action, or one that takes a number: system.volume.set for act("system.volume.set", 40).
+            if (!IsAction(action, out_->pages) && !IsAction(action + L":1", out_->pages) && !IsAction(action + L":+1", out_->pages))
+                return Fail(at, L"<actions allow> names " + action + L", which is not an action a <button> may name");
+            if (std::find(out_->scriptActions.begin(), out_->scriptActions.end(), action) != out_->scriptActions.end())
+                return Fail(at, L"<actions allow> names " + action + L" twice");
+            out_->scriptActions.push_back(action);
+        }
+        if (out_->scriptActions.empty()) return Fail(at, L"<actions allow> names at least one action");
+        actionsAt_ = at;
         return true;
     }
 
@@ -2237,8 +2273,8 @@ private:
                 std::wstring name;
                 if (!ReadName(&name, false)) return false;
                 pos_ = at;
-                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed", L"network",   L"channel",
-                                                           L"sources", L"keys",     L"script", L"reflection"};
+                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
+                                                           L"sources", L"keys",     L"script", L"reflection", L"actions"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;
@@ -2657,8 +2693,9 @@ private:
         return true;
     }
 
-    // The frontend script as the rest of the component reads it: the names it must not set, the
-    // actions its act() names and the keys its on_key() takes, each written out (luascan.h).
+    // The frontend script as the rest of the component reads it: the names it must not set and the
+    // keys its on_key() takes, each written out (luascan.h). What its act() may ask for is what
+    // <actions> allows, not what the script writes.
     bool ReadFrontend() {
         const Script &script = *out_->frontend;
         const size_t at = script.line > 0 && (size_t)script.line <= starts_.size() ? starts_[script.line - 1] : 0;
@@ -2667,16 +2704,6 @@ private:
         for (const std::wstring &name : luascan::Globals(script.source))
             if (std::find(DataRoots().begin(), DataRoots().end(), name) != DataRoots().end())
                 return Fail(at, L"the frontend script sets " + name + L", a name the markup reads as AnimeLogon's data: call it something else");
-        for (const std::wstring &action : luascan::LiteralCalls(script.source, L"act")) {
-            // An action, or one waiting for its number: act("system.volume.set", 40).
-            const bool family = !IsAction(action, out_->pages) &&
-                                (IsAction(action + L":1", out_->pages) || IsAction(action + L":+1", out_->pages));
-            if (!IsAction(action, out_->pages) && !family)
-                return Fail(at, L"act(\"" + action + L"\") in the frontend script is not an action AnimeLogon carries out");
-            const std::wstring f = ActionFamily(action);
-            if (std::find(out_->scriptActions.begin(), out_->scriptActions.end(), f) == out_->scriptActions.end())
-                out_->scriptActions.push_back(f);
-        }
         for (const std::wstring &key : luascan::LiteralCalls(script.source, L"on_key")) {
             if (key == L"esc" || key == L"escape" || key == L"f11" || key == L"fn")
                 return Fail(at, L"on_key(\"" + key + L"\"): that key always wakes the screen, and no component takes it");
@@ -2837,6 +2864,7 @@ private:
     std::vector<size_t> where_;  // where each expression was written
     // Sliders bound to a name alone, and where: a variable of the frontend script (CheckSlider).
     std::vector<std::pair<size_t, std::wstring>> scriptBinds_;
+    size_t actionsAt_ = 0;  // where <actions> was written
     size_t pos_ = 0;
     size_t nodes_ = 0;
     bool metaSeen_ = false, seenOther_ = false;

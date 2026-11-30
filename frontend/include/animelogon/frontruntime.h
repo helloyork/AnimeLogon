@@ -17,7 +17,7 @@
 //                        timeout, undefined, error or the backend's own reason). service.ready
 //   act("name"[, n])     an action AnimeLogon carries out, as a <button>'s action names it; with n
 //                        it is "name:n" ("system.volume.set", 40). The overlay carries out only those
-//                        whose name the script writes out as act's first argument
+//                        the component's <actions allow> lists
 //   on_key("key", fn)    fn(key) when that key is pressed and the screen gives it to this component:
 //                        one key press in all each time the screen comes up
 //   on_signal("name", fn) fn(value) when the backend sends signal("name", value)

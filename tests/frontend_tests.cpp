@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <vector>
@@ -189,7 +190,8 @@ TEST(FrontendScriptReadingFindsWhatItSaysInSoManyWords) {
 // --- what the component is to the rest ------------------------------------------------------------
 
 TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
-    const auto c = Parse(kMeta + L"<script lang=\"lua\">\n"
+    const auto c = Parse(kMeta + L"<actions allow=\"system.volume.set wake  component.page.set\"/>\n"
+                                 L"<script lang=\"lua\">\n"
                                  L"page = 1\nlevel = 0.5\n"
                                  L"function turn(n) page = n end\n"
                                  L"function quiet() act(\"system.volume.set\", 10) act(\"wake\") act(\"component.page.set:2\") end\n"
@@ -229,7 +231,30 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
     CHECK(Refused(kMeta + L"<script lang=\"lua\">\nstore = {}\n" + tail, L"sets store, a name the markup reads"));
     CHECK(Refused(kMeta + L"<script lang=\"lua\">\nfunction time() end\n" + tail, L"sets time"));
     CHECK(Parse(kMeta + L"<script lang=\"lua\">\nlocal time = 1\nlocal t = { media = 2 }\n" + tail) != nullptr);
-    CHECK(Refused(kMeta + L"<script lang=\"lua\">\nact(\"launch.notepad\")\n" + tail, L"not an action AnimeLogon carries out"));
+    // What its act() may ask for is what <actions> allows, whatever the script writes or computes.
+    const auto unlisted = Parse(kMeta + L"<script lang=\"lua\">\nact(\"launch.notepad\")\nact(\"theme.next\")\n" + tail);
+    CHECK(unlisted != nullptr && unlisted->scriptActions.empty());
+    if (unlisted) CHECK(!alc::ScriptMayAct(*unlisted, L"theme.next"));
+    const std::wstring script = L"<script lang=\"lua\">\nlocal a = 'media' .. '.seek'\nfunction go() act(a, -10) end\n" + tail;
+    const auto computed = Parse(kMeta + L"<actions allow=\"media.seek theme.next\"/>" + script);
+    CHECK(computed != nullptr);
+    if (computed) {
+        CHECK(alc::ScriptMayAct(*computed, L"media.seek:-10") && alc::ScriptMayAct(*computed, L"theme.next"));
+        CHECK(!alc::ScriptMayAct(*computed, L"theme.previous") && !alc::ScriptMayAct(*computed, L"media.seek:0"));
+        bool media = false;
+        for (const alc::Capability &cap : alc::CapabilitiesOf(*computed)) media = media || cap.id == "media_control";
+        CHECK(media);
+    }
+    CHECK(Refused(kMeta + L"<actions allow=\"launch.notepad\"/>" + script, L"not an action a <button> may name"));
+    CHECK(Refused(kMeta + L"<actions allow=\"system.volume.set:40\"/>" + script, L"names system.volume.set without its number"));
+    CHECK(Refused(kMeta + L"<actions allow=\"wake wake\"/>" + script, L"names wake twice"));
+    CHECK(Refused(kMeta + L"<actions allow=\" \"/>" + script, L"at least one action"));
+    CHECK(Refused(kMeta + L"<actions allow=\"{x}\"/>" + script, L"written out, not computed"));
+    CHECK(Refused(kMeta + L"<actions allow={x}/>" + script, L"must be quoted"));
+    CHECK(Refused(kMeta + L"<actions allow=\"wake\" deny=\"theme.next\"/>" + script, L"has no attribute deny"));
+    CHECK(Refused(kMeta + L"<actions allow=\"wake\"/><actions allow=\"theme.next\"/>" + script, L"written twice"));
+    CHECK(Refused(kMeta + L"<actions allow=\"wake\"/><panel><text>x</text></panel>", L"it needs <script lang=\"lua\">"));
+    CHECK(Refused(kMeta + L"<panel><actions allow=\"wake\"/><text>x</text></panel>", L"belongs at the top of the file"));
     CHECK(Refused(kMeta + L"<script lang=\"lua\">\non_key(\"esc\", print)\n" + tail, L"always wakes the screen"));
     CHECK(Refused(kMeta + L"<script lang=\"lua\">\non_key(\"volumeup\", print)\n" + tail, L"does not name a key"));
     // A slider on a name alone needs a frontend script to own it.
@@ -532,6 +557,7 @@ TEST(FrontendRunsSandboxedForTheScreen) {
     CreateDirectoryW((dir + L"\\lib").c_str(), nullptr);
     WriteText(dir + L"\\lib\\pages.lua", "return { after = function(p, n) return p % n + 1 end }");
     const std::string alc = ToUtf8(kMeta + L"<settings><number id=\"rows\" label=\"Rows\" default=\"6\" min=\"1\" max=\"20\"/></settings>\n"
+                                           L"<actions allow=\"system.volume.set media.seek\"/>\n"
                                            L"<script lang=\"lua\">\n"
                                            L"local pages = require 'pages'\n"
                                            L"page = 1\nkeep 'page'\nopen = false\nwhy = nil\nrows = settings.rows\n"
@@ -539,6 +565,7 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"function ask() local r, e = service.nothing() why = e end\n"
                                            L"function loud() act('system.volume.set', 50) end\n"
                                            L"function sneaky() local name = 'theme' .. '.next' act(name) end\n"
+                                           L"function back() local name = 'media' .. '.seek' act(name, -5) end\n"
                                            L"on_key('space', function() open = not open end)\n"
                                            L"</script>\n"
                                            L"<panel><line><button on:press={turn()}><text>{page} {open} {why} {rows}</text></button></line></panel>");
@@ -595,13 +622,20 @@ TEST(FrontendRunsSandboxedForTheScreen) {
         screen.Event(4, L"ask", {});
         CHECK(pump(screen, [&](const front::Out &) { return var(screen, L"why").type() == expr::Value::Type::String; }, 10));
         CHECK(var(screen, L"why").string() == L"unavailable");
-        // An action it names is carried out; one it does not is not.
+        // An action <actions> allows is carried out, a name the script computes too; any other is not.
         screen.Event(4, L"loud", {});
         CHECK(pump(screen, [&](const front::Out &out) { return !out.acts.empty(); }, 10));
+        screen.Event(4, L"back", {});
+        CHECK(pump(screen, [&](const front::Out &out) {
+            return std::any_of(out.acts.begin(), out.acts.end(), [](const front::Out::Act &a) { return a.action == L"media.seek:-5"; });
+        }, 10));
         screen.Event(4, L"sneaky", {});
         front::Out after;
         pump(screen, [&](const front::Out &out) { after = out; return false; }, 1);
         for (const front::Out::Act &a : after.acts) CHECK(a.action != L"theme.next");
+        CHECK(std::any_of(lines.begin(), lines.end(), [](const std::wstring &l) {
+            return l.find(L"asked for theme.next, which its <actions> does not allow") != std::wstring::npos;
+        }));
         screen.End();
     }
     // What it kept is there next time, before its script says anything.

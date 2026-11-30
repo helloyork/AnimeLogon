@@ -115,7 +115,7 @@ struct Reads {
     bool script = false;
 };
 // What a component's markup reads, from the paths of its expressions and the elements it has, and
-// what its frontend script acts on (Component::scriptActions).
+// what its <actions> lets its frontend script act on (Component::scriptActions).
 Reads ReadsOf(const Component &component);
 
 // What a frontend script reads as data (alc::ScriptData): a table of the parts named, each the same

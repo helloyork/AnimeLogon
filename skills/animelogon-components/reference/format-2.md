@@ -55,10 +55,11 @@ UTF-8, at most 512 KB.
 | `<network>` | Addresses its backend may reach ([The network](#the-network)). |
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
 | `<channel .../>` | A push channel the component listens on or emits on ([Push channels](#push-channels)). |
-| `<sources>` | Declared sources (read; not used yet). |
+| `<sources>` | Data AnimeLogon fetches for it and keeps in its store, without a script ([Declared sources](#declared-sources)). |
 | `<reflection .../>` | The component's reflection, which the person may change for each placement ([Reflection](#reflection)). |
 | `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
 | `<script lang="lua">` | Its frontend script ([The frontend script](#the-frontend-script)). |
+| `<actions allow="..."/>` | The actions its frontend script may ask for with `act` ([Actions from the script](#actions-from-the-script)). |
 
 ## Settings
 
@@ -658,7 +659,7 @@ one that does.
 | `keep "name"` | The global `name` is kept for the next lock screen: set at once to what it was when the screen last went, if anything was kept, and its value returned. At most 16 names, and 16 KB, for a placement. Kept for each placement (its theme and its place in it), on this computer only; a placement copied into another theme starts afresh. |
 | `store`, `settings`, `data`, `session` | Read-only: the component's store; this placement's settings; `data.battery`, `.power`, `.media`, `.system`, `.network`, `.keyboard`, `.wallpaper` and `.user`, each the same table the markup reads under that name; `session.state` and `session.user`. Writing to them is an error: the store changes through the backend. `data` holds only the parts the script names as `data.<part>` (all of them when it uses `data` any other way). There is no `data.time`: use `os.date`. |
 | `service.name(args...)` | Calls the backend and waits for the answer: what the backend returns, or `nil, "why"` (`unavailable`, `timeout`, `undefined`, `error`, or the backend's own reason). What the call changed in the store is there before the answer. Called from a handler or the script's first run, not from a coroutine of the script's own. `service.ready` is `true` while the backend is up. |
-| `act("name"[, n])` | Asks for an action, any a button may name ([Buttons](#buttons)); with `n` it is `name:n`, signed where the action is a step or a seek: `act("system.volume.set", 40)`, `act("media.seek", -10)`. Only actions whose name the script writes out as `act`'s first argument are carried out, and the AnimeLogon app lists them before the component is installed; at most 10 a second. |
+| `act("name"[, n])` | Asks for an action, any a button may name ([Buttons](#buttons)); with `n` it is `name:n`, signed where the action is a step or a seek: `act("system.volume.set", 40)`, `act("media.seek", -10)`. Only the actions the component's `<actions>` allows are carried out ([Actions from the script](#actions-from-the-script)); at most 10 a second. |
 | `on_key("key", fn)` | `fn(key)` when the key is pressed and goes to this component: one key press in all each time the screen comes up, as with `<keys>` ([Keys](#keys)). The key is written out, as `<keys take>` names it. |
 | `on_signal("name", fn)` | `fn(value)` when the backend says `signal("name", value)`. |
 | `on_data(fn)` | `fn(what)` when the store (`"store"`) or the data the script reads (`"data"`) changed. |
@@ -671,6 +672,29 @@ one that does.
 with the arguments as the component shows them, and the same for `on:longpress`, `on:wheel-up` and
 `on:wheel-down` ([Buttons](#buttons)). A `<slider bind:value={name}/>` on one of the script's
 variables sets it from 0 to 1 as it is dragged; the slider follows at once ([Sliders](#sliders)).
+
+### Actions from the script
+
+A frontend script does what a button does only with the actions the component declares at the top of
+the file, in `<actions allow="..."/>`: each action as a button names it, without its number, apart by
+spaces. The script may ask for those however it works out the name, and for nothing else; an `act` of
+any other is not done, and its log says so. The AnimeLogon app lists what they do (the volume, the
+brightness, media control) before the component is installed, as it does for buttons.
+
+```svelte
+<actions allow="system.volume.set media.seek component.page.set"/>
+
+<script lang="lua">
+  function quieter() act("system.volume.set", 20) end
+  function back(seconds) act("media.seek", -seconds) end
+  function open(page) act("component.page.set", page) end
+</script>
+```
+
+`allow` is written out, once, and needs a frontend script. Each word is an action a button may name,
+with what follows `:` left out: `system.volume.set` covers `act("system.volume.set", 40)`,
+`system.volume.step` covers steps up and down, `wake` and `media.toggle` stand as they are.
+`component_check` warns about an `act("...")` the script writes out that `<actions>` does not allow.
 
 **Limits and failures.** Each placement's script has 16 MB of memory; each run of it a few million Lua
 instructions, a few hundredths of a second; one that takes more is stopped. An error stops only the
@@ -1286,9 +1310,9 @@ nothing is installed unless the person goes on. A component that does none of th
 | Notifications | reads `notifications` |
 | Calendar | reads `calendar` |
 | Focus and Do not disturb | reads `focus` |
-| Media control | has a media action or a slider on `media.progress` |
-| System volume | has a `system.volume` or `system.mute` action (a frontend script's `act` too), or a slider on `system.volume` |
-| Screen brightness | has a `system.brightness` action, or a slider on `system.brightness` |
+| Media control | has a media action (on a button, a key or in `<actions>`) or a slider on `media.progress` |
+| System volume | has a `system.volume` or `system.mute` action (on a button, a key or in `<actions>`), or a slider on `system.volume` |
+| Screen brightness | has a `system.brightness` action (on a button, a key or in `<actions>`), or a slider on `system.brightness` |
 | Keys | takes keys with `<keys>` or a frontend script's `on_key`, each named |
 | Sounds | has a `<sound>` or a button's `sound` |
 | Background script | has a backend script ([The backend](#the-backend)) |

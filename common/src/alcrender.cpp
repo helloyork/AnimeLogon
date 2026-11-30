@@ -1013,7 +1013,7 @@ Reads ReadsOf(const Component &c) {
         if (ParseSystemAction(k.action, nullptr)) r.system = true;
         if (ParseMediaAction(k.action, nullptr)) r.controlsMedia = true;
     }
-    // What the frontend script's act() names acts on the machine or what plays just as a button would
+    // What <actions> lets the frontend script's act() ask for acts on the machine or what plays just as a button would
     // (each family made a whole action to read it: system.volume.set:1).
     for (const std::wstring &family : c.scriptActions) {
         const std::wstring action = IsAction(family, c.pages) ? family : IsAction(family + L":1", c.pages) ? family + L":1" : family + L":+1";

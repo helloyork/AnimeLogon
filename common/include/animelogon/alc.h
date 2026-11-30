@@ -403,9 +403,9 @@ struct Component {
     // What the frontend script (<script lang="lua">) is to the rest, from reading the file:
     //   variables      the script's globals the markup reads (and a <slider> binds), in the order
     //                  first written: the screen keeps them as the script changes them
-    //   scriptActions  the actions its act() names in so many words, each as its family -- the
-    //                  action without its ":N" (system.volume.set for system.volume.set:40) -- which
-    //                  are all it may do (ScriptMayAct)
+    //   scriptActions  the actions <actions allow> lets its act() ask for, in the order written, each
+    //                  as its family -- the action without its ":N" (system.volume.set for
+    //                  system.volume.set:40) -- which are all it may do (ScriptMayAct)
     //   scriptKeys     the keys its on_key() names in so many words, as <keys take> writes them
     std::vector<std::wstring> variables, scriptActions, scriptKeys;
 
@@ -419,7 +419,7 @@ struct Component {
 inline bool HasBackend(const Component &component) { return component.backend.has_value() || !component.sources.empty(); }
 
 // Whether the frontend script of `component` may do `action` with act(): an action AnimeLogon carries
-// out (IsAction) whose family -- the action without its ":N" -- the script names in so many words.
+// out (IsAction) whose family -- the action without its ":N" -- the component's <actions> allows.
 bool ScriptMayAct(const Component &component, const std::wstring &action);
 // The family of an action: what comes before its ':' (the whole action when it has none).
 std::wstring ActionFamily(const std::wstring &action);

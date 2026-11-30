@@ -821,7 +821,14 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         if (!c->scriptActions.empty()) {
             std::wstring acts;
             for (const std::wstring &a : c->scriptActions) acts += (acts.empty() ? L"" : L", ") + a;
-            notes->push_back(L"its frontend script may ask for: " + acts + L" (only what act() names in so many words is carried out)");
+            notes->push_back(L"its frontend script may ask for: " + acts + L" (what <actions> allows; act() of anything else is not done)");
+        }
+        // Actions the script writes out that <actions> does not allow: on a lock screen they are not
+        // done. Only a reminder: what the script computes is not seen here, and <actions> decides.
+        for (const std::wstring &a : luascan::LiteralCalls(c->frontend->source, L"act")) {
+            const std::wstring family = alc::ActionFamily(a);
+            if (std::find(c->scriptActions.begin(), c->scriptActions.end(), family) == c->scriptActions.end())
+                notes->push_back(L"warning: the frontend script calls act(\"" + a + L"\"), which <actions> does not allow: it is not done");
         }
         if (!c->scriptKeys.empty()) {
             std::wstring keys;

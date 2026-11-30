@@ -27,7 +27,7 @@ of those; examples are the `examples/format2-*` folders (`format2-dial` places a
 `format2-pushed-todo` shows tasks a program on the computer pushes on a push channel and emits those pressed on the lock screen for it, with the PowerShell script that does both; data that lives in a file or another app comes in this way, see Push channels in the reference;
 `format2-weather-sources` and `format2-headlines` fetch the weather for each placement's place and a feed's headlines with `<sources>` and no script at all, see Declared sources in the reference: reach for a source before a backend;
 `format2-weather` fetches the temperature from the internet in its backend, with an optional token the person enters, see The network in the reference: list every address in `<network>` with a label, and never put a token in the file;
-`format2-flip` flips through cards and opens one with a frontend script, keeping the card it was on and taking one key; write a frontend script only when a button's action cannot say what happens next, see The frontend script in the reference).
+`format2-flip` flips through cards and opens one with a frontend script, keeping the card it was on and taking one key; write a frontend script only when a button's action cannot say what happens next, see The frontend script in the reference, and list in `<actions allow>` every action its `act` asks for: nothing else is done).
 
 Read these as you need them:
 

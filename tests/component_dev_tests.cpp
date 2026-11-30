@@ -81,6 +81,7 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 )";
 
 const char *kFrontComponent = R"(<meta format="2" name="Dev front" author="tests"/>
+<actions allow="system.volume.set"/>
 <script lang="lua">
   count = 0
   keep "count"
