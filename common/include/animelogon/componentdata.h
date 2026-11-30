@@ -208,5 +208,16 @@ void CollectPictures(const std::wstring &component, const expr::Value &store, co
 // The picture `id` of `component` as kept (an administrators' file, read with ReadPictureFile); false
 // when there is none or it is not one.
 bool LoadPicture(const std::wstring &component, uint64_t id, data::Picture *out, std::wstring *why = nullptr);
+// The same in a folder of one's own rather than a component's (component_dev keeps the pictures of the
+// component it runs in its own folder): plain files, the same reader, the same limits and the same
+// letting go. KeepPictureIn lets go of what `store` and `priv` no longer name when the limits are
+// reached; LoadPictureFrom reads a file of that folder with ReadPictureFile, checking its id, without
+// asking whose it is.
+bool KeepPictureIn(const std::wstring &dir, const std::string &bytes, uint64_t id, const expr::Value &store, const expr::Value &priv,
+                   std::wstring *why = nullptr);
+void CollectPicturesIn(const std::wstring &dir, const expr::Value &store, const expr::Value &priv, double grace = kPictureGrace);
+bool LoadPictureFrom(const std::wstring &dir, uint64_t id, data::Picture *out, std::wstring *why = nullptr);
+// How many pictures `dir` holds and their pixels, all told.
+void PicturesKeptIn(const std::wstring &dir, size_t *count, uint64_t *pixels);
 
 }  // namespace animelogon::componentdata

@@ -46,6 +46,9 @@ public:
     void SetPending(size_t instance, const std::vector<std::wstring> &keys);
     // The variables of `instance`'s frontend script its markup reads, a table (SkinView::SetScript).
     void SetScript(size_t instance, const animelogon::expr::Value &variables);
+    // Where the pictures components' stores name are read from (StorePictures::SetLoader): the
+    // service's files unless a tool says otherwise; set before Add and SetStore.
+    void SetPictureLoader(StorePictures::Loader loader) { pictureFiles_.SetLoader(std::move(loader)); }
     // The component `instance` places (its id), empty for format 1.
     std::wstring ComponentOf(size_t instance) const { return instance < components_.size() ? components_[instance] : std::wstring(); }
     // Who is at the screen, for every instance (SkinView::SetSession); set before Add.

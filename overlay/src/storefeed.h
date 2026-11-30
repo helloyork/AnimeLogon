@@ -6,6 +6,7 @@
 
 #include <windows.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -43,10 +44,19 @@ private:
 class StorePictures {
 public:
     using Map = std::map<std::wstring, animelogon::data::Picture>;
+    // Reads the picture `id` of `component`; componentdata::LoadPicture unless another is given.
+    using Loader = std::function<bool(const std::wstring &component, uint64_t id, animelogon::data::Picture *out, std::wstring *why)>;
     // The pictures `block`, the store of `component`, names; the same map as last time while they
     // are the same, null when it names none.
     std::shared_ptr<const Map> For(const std::wstring &component, const animelogon::expr::Value &block);
+    // Where the pictures are read from instead of the service's files: component_dev keeps those of
+    // the component it runs in its own folder. Nothing on the logon screen sets it.
+    void SetLoader(Loader loader) {
+        loader_ = std::move(loader);
+        kept_.clear();
+    }
 
 private:
     std::map<std::wstring, std::shared_ptr<const Map>> kept_;
+    Loader loader_;
 };

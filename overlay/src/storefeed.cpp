@@ -69,7 +69,7 @@ std::shared_ptr<const StorePictures::Map> StorePictures::For(const std::wstring 
         }
         data::Picture p;
         std::wstring why;
-        if (componentdata::LoadPicture(component, id, &p, &why)) (*next)[value] = std::move(p);
+        if (loader_ ? loader_(component, id, &p, &why) : componentdata::LoadPicture(component, id, &p, &why)) (*next)[value] = std::move(p);
         else ALOG(L"components: a picture of %s cannot be shown -- %s", component.c_str(), why.c_str());
     }
     kept = next;

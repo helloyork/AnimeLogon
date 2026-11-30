@@ -3,6 +3,7 @@
 #include <wincrypt.h>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -781,13 +782,13 @@ struct Kept {
     double age = 0;  // seconds since it was written
 };
 
-std::vector<Kept> KeptPictures(const std::wstring &component) {
+std::vector<Kept> KeptPicturesIn(const std::wstring &dir) {
     std::vector<Kept> out;
     FILETIME nowFt{};
     GetSystemTimeAsFileTime(&nowFt);
     const uint64_t now = (uint64_t)nowFt.dwHighDateTime << 32 | nowFt.dwLowDateTime;
     WIN32_FIND_DATAW fd{};
-    HANDLE find = FindFirstFileExW((PicturesDir(component) + L"\\*.bmp").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    HANDLE find = FindFirstFileExW((dir + L"\\*.bmp").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
     if (find == INVALID_HANDLE_VALUE) return out;
     do {
         Kept k;
@@ -845,19 +846,37 @@ bool ReadPictureFile(const uint8_t *bytes, size_t size, data::Picture *out, std:
 
 void PicturesIn(const Value &block, std::set<uint64_t> *ids) { Named(block, ids, 0); }
 
-void CollectPictures(const std::wstring &component, const Value &store, const Value &priv, double grace) {
+void CollectPicturesIn(const std::wstring &dir, const Value &store, const Value &priv, double grace) {
     std::set<uint64_t> named;
     PicturesIn(store, &named);
     PicturesIn(priv, &named);
-    for (const Kept &k : KeptPictures(component))
-        if (!named.count(k.id) && k.age >= grace) DeleteFileW(PicturePath(component, k.id).c_str());
+    for (const Kept &k : KeptPicturesIn(dir))
+        if (!named.count(k.id) && k.age >= grace) DeleteFileW((dir + L"\\" + Hex(k.id) + L".bmp").c_str());
 }
 
-bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64_t id, bool systemOnly, std::wstring *why) {
+void CollectPictures(const std::wstring &component, const Value &store, const Value &priv, double grace) {
+    CollectPicturesIn(PicturesDir(component), store, priv, grace);
+}
+
+void PicturesKeptIn(const std::wstring &dir, size_t *count, uint64_t *pixels) {
+    const std::vector<Kept> kept = KeptPicturesIn(dir);
+    if (count) *count = kept.size();
+    if (pixels) {
+        *pixels = 0;
+        for (const Kept &k : kept) *pixels += k.pixels;
+    }
+}
+
+namespace {
+
+// KeepPicture's work for the folder `dir`: `collect` lets go of what nothing names when the limits are
+// reached.
+bool KeepInto(const std::wstring &dir, const std::string &bytes, uint64_t id, bool systemOnly, const std::function<void()> &collect,
+              std::wstring *why) {
     data::Picture p;
     if (!ReadPictureFile((const uint8_t *)bytes.data(), bytes.size(), &p, why)) return false;
     if (p.id != id) return Refuse(why, L"the picture is not the one it says it is");
-    std::vector<Kept> kept = KeptPictures(component);
+    std::vector<Kept> kept = KeptPicturesIn(dir);
     if (std::any_of(kept.begin(), kept.end(), [&](const Kept &k) { return k.id == id; })) return true;
     auto over = [&](const std::vector<Kept> &list) {
         uint64_t pixels = (uint64_t)p.width * p.height;
@@ -866,15 +885,12 @@ bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64
     };
     if (over(kept)) {
         // Those nothing names any more go first.
-        Value store, priv;
-        ReadBlock(StorePath(component), &store);
-        ReadBlock(PrivatePath(component), &priv);
-        CollectPictures(component, store, priv);
-        if (over(KeptPictures(component)))
+        collect();
+        if (over(KeptPicturesIn(dir)))
             return Refuse(why, Format(L"a component keeps at most %zu pictures, %llu pixels in all", kMaxPictures, (unsigned long long)kMaxPicturePixels));
     }
-    CreateDirectoryW(PicturesDir(component).c_str(), nullptr);
-    const std::wstring file = PicturePath(component, id);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    const std::wstring file = dir + L"\\" + Hex(id) + L".bmp";
     DWORD e = ERROR_SUCCESS;
     if (systemOnly) {
         e = secure::WriteBytes(file, bytes.data(), bytes.size(), kFileSddl);
@@ -885,6 +901,29 @@ bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64
         if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     }
     if (e != ERROR_SUCCESS) return Refuse(why, Format(L"the picture could not be kept (%lu)", e));
+    return true;
+}
+
+}  // namespace
+
+bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64_t id, bool systemOnly, std::wstring *why) {
+    return KeepInto(PicturesDir(component), bytes, id, systemOnly, [&] {
+        Value store, priv;
+        ReadBlock(StorePath(component), &store);
+        ReadBlock(PrivatePath(component), &priv);
+        CollectPictures(component, store, priv);
+    }, why);
+}
+
+bool KeepPictureIn(const std::wstring &dir, const std::string &bytes, uint64_t id, const Value &store, const Value &priv, std::wstring *why) {
+    return KeepInto(dir, bytes, id, false, [&] { CollectPicturesIn(dir, store, priv); }, why);
+}
+
+bool LoadPictureFrom(const std::wstring &dir, uint64_t id, data::Picture *out, std::wstring *why) {
+    std::vector<uint8_t> bytes;
+    if (!secure::ReadFileBytes(dir + L"\\" + Hex(id) + L".bmp", &bytes, kMaxPictureFileBytes)) return Refuse(why, L"the picture cannot be read");
+    if (!ReadPictureFile(bytes.data(), bytes.size(), out, why)) return false;
+    if (out->id != id) return Refuse(why, L"the picture is not the one its name says");
     return true;
 }
 
