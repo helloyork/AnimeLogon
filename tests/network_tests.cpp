@@ -18,6 +18,7 @@
 #include "animelogon/componentdata.h"
 #include "animelogon/components.h"
 #include "animelogon/netallow.h"
+#include "animelogon/netclient.h"
 #include "animelogon/netpolicy.h"
 #include "animelogon/paths.h"
 #include "animelogon/psl.h"
@@ -519,4 +520,25 @@ TEST(NetworkProcessRefusesToRunOutsideItsSandbox) {
     CHECK(code == 2);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+}
+
+// One lock screen after another in the same session: the agent stops the network process when a
+// lock screen goes and starts it when the next comes, with the same NetworkClient each time.
+TEST(NetworkProcessStartsAgainAfterItStopped) {
+    backend::NetworkClient net({});
+    std::wstring why;
+    if (!net.Start(&why)) {
+        std::printf("  skipped: no sandbox can start here (%ls)\n", why.c_str());
+        return;
+    }
+    CHECK(net.Running());
+    net.Stop();
+    CHECK(!net.Running());
+    why.clear();
+    const bool again = net.Start(&why);
+    if (!again) std::printf("  the second start: %ls\n", why.c_str());
+    CHECK(again);
+    CHECK(net.Running());
+    net.Stop();
+    CHECK(!net.Running());
 }

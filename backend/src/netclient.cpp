@@ -57,7 +57,9 @@ bool NetworkClient::Start(std::wstring *why) {
     o.stationPrefix = L"AnimeLogonNetwork";
     o.desktopPrefix = L"Network";
     o.priorityClass = BELOW_NORMAL_PRIORITY_CLASS;
-    const bool started = process_.Start(o, why);
+    process_.reset();
+    process_ = std::make_unique<sandbox::Process>();
+    const bool started = process_->Start(o, why);
     CloseHandle(childRead);
     CloseHandle(childWrite);
     if (!started) {
@@ -91,7 +93,7 @@ void NetworkClient::EndProcess() {
         outbox_.clear();
         wake_.notify_all();
     }
-    process_.End(0);
+    if (process_) process_->End(0);
     if (reader_.joinable()) reader_.join();
     if (writer_.joinable()) writer_.join();
     if (read_) CloseHandle(read_);
@@ -139,7 +141,7 @@ void NetworkClient::Send(const Message &m) {
     for (const std::string &s : outbox_) queued += s.size();
     if (payload.size() > kMaxMessage || queued > kMaxQueued) {
         // It is not reading: it ends, and Tick answers for what it had.
-        TerminateProcess(process_.process(), 0);
+        TerminateProcess(process_->process(), 0);
         return;
     }
     outbox_.push_back(std::move(payload));
@@ -166,12 +168,12 @@ void NetworkClient::Read() {
         Message m;
         if (!Decode(payload, &m) ||
             (m.kind != backend::Kind::Fetched && m.kind != backend::Kind::WsMessage && m.kind != backend::Kind::WsClosed && m.kind != backend::Kind::Log)) {
-            TerminateProcess(process_.process(), 0);
+            TerminateProcess(process_->process(), 0);
             break;
         }
         std::lock_guard<std::mutex> hold(lock_);
         if (inbox_.size() >= kMaxInbox) {
-            TerminateProcess(process_.process(), 0);
+            TerminateProcess(process_->process(), 0);
             break;
         }
         inbox_.push_back(std::move(m));
@@ -281,11 +283,11 @@ void NetworkClient::Tick() {
     bool ended = false;
     {
         std::lock_guard<std::mutex> hold(lock_);
-        ended = running_ && !process_.Running();
+        ended = running_ && process_ && !process_->Running();
         if (ended) running_ = false;
     }
     if (ended) {
-        const DWORD code = process_.ExitCode();
+        const DWORD code = process_->ExitCode();
         EndProcess();
         Fail(L"offline", Format(L"the network process ended (0x%08lX)", code));
         Message log;

@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -78,7 +79,9 @@ private:
     double Now() const;
 
     Options options_;
-    sandbox::Process process_;
+    // A new one each time the network process starts, since a sandbox starts one process: one lock
+    // screen after another in the same session each get their own. Kept after it ends for Tick.
+    std::unique_ptr<sandbox::Process> process_;
     HANDLE read_ = nullptr, write_ = nullptr, arrived_ = nullptr;
     std::thread reader_, writer_;
     mutable std::mutex lock_;
