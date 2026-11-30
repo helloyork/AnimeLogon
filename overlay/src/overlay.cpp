@@ -1171,6 +1171,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 if (it->second != kNone && c.format2 && c.format2->reads().keyboard) feed.ReadKeyboard();
                 if (it->second != kNone && c.format2 && c.format2->reads().store) stores.Want(c.component);
                 if (it->second != kNone && c.format2) feed.ReadPictures(c.format2->reads().cover, c.format2->reads().picture);
+                if (it->second != kNone && c.format2 && c.format2->reads().sessionData()) feed.ReadSessionData();
             }
         }
         // The stores are there before the components are first drawn: they show their data at once.

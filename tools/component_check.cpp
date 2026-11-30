@@ -732,6 +732,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.store, L"its store");
     add(reads.cover, L"the cover of what is playing (media.cover)");
     add(reads.picture, L"the signed-in person's account picture (user.picture)");
+    add(reads.notifications, L"the signed-in person's notifications (notifications.*)");
+    add(reads.calendar, L"their next calendar event (calendar.*)");
+    add(reads.focus, L"Focus and Do not disturb (focus.*)");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;
@@ -740,6 +743,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"media", L"what is playing in the signed-in person's session"},
         {"cover", L"the cover of what is playing"},
         {"picture", L"the signed-in person's account picture"},
+        {"notifications", L"the signed-in person's notifications"},
+        {"calendar", L"the signed-in person's next calendar event"},
+        {"focus", L"whether Focus or Do not disturb is on"},
         {"media_control", L"controls what is playing"},
         {"volume", L"changes the system volume"},
         {"brightness", L"changes the built-in display's brightness"},

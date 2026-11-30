@@ -279,7 +279,7 @@ const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"time",      L"battery",  L"power",    L"media", L"session",
                                                     L"system",    L"network",  L"keyboard", L"wallpaper",
                                                     L"settings",  L"store",    L"service",  L"component",
-                                                    L"user"};
+                                                    L"user",      L"notifications", L"calendar", L"focus"};
     return roots;
 }
 

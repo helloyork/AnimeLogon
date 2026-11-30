@@ -11,6 +11,7 @@
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
+#include "animelogon/sessiondata.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 
@@ -67,13 +68,15 @@ std::vector<unsigned char> SidOf(HANDLE token) {
     return {bytes, bytes + length};
 }
 
-// The pictures kept for the lock screen (livepicture.h), whichever session's: they go with live.ini.
-// `coversOnly`: only the covers of what plays, which go when settings.ini's `media` is turned off
-// while the account picture stays.
+// The pictures kept for the lock screen (livepicture.h), and the notifications, calendar and focus
+// (sessiondata.h), whichever session's: they go with live.ini. `coversOnly`: only the covers of what
+// plays, which go when settings.ini's `media` is turned off while the rest stays.
 bool DeletePictures(bool coversOnly = false) {
     bool any = false;
     for (const std::wstring &file : live::PictureFiles())
         if (!coversOnly || file.find(L"\\live-cover-") != std::wstring::npos) any = DeleteFileW(file.c_str()) || any;
+    if (!coversOnly)
+        for (const std::wstring &file : sessiondata::Files()) any = DeleteFileW(file.c_str()) || any;
     return any;
 }
 
@@ -291,8 +294,24 @@ void LiveData::WritePicture(const std::string &message, DWORD session) {
     else ALOG(L"live: kept %s from the agent, %dx%d", live::PictureName(kind), w, h);
 }
 
+void LiveData::WriteSession(const std::string &message, DWORD session) {
+    sessiondata::SessionData d;
+    std::wstring why;
+    if (!sessiondata::Parse(message, &d, &why)) {
+        ALOG(L"live: the notifications, calendar and focus were refused -- %s", why.c_str());
+        return;
+    }
+    std::lock_guard<std::mutex> hold(lock_);
+    if (allowed_ != session) return;  // the console has changed hands since
+    d.session = session;
+    const std::string bytes = sessiondata::Serialize(d, true);
+    const DWORD e = secure::WriteBytes(sessiondata::Path(session), bytes.data(), bytes.size(), secure::kPrivateFileSddl);
+    if (e != ERROR_SUCCESS) ALOG(L"live: cannot keep the notifications, calendar and focus (%lu)", e);
+}
+
 void LiveData::Write(const std::string &message, DWORD session) {
     if (live::IsPictureMessage(message)) return WritePicture(message, session);
+    if (sessiondata::IsMessage(message)) return WriteSession(message, session);
     live::Live l;
     std::wstring why;
     if (!live::Parse(message, &l, &why)) {

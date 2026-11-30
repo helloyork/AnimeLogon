@@ -34,6 +34,7 @@ add_library(animelogon_common STATIC
     src/plugin.cpp
     src/resolve.cpp
     src/rotation.cpp
+    src/sessiondata.cpp
     src/scenegraph.cpp
     src/texture.cpp
     src/secure.cpp

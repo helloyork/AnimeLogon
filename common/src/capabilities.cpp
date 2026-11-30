@@ -65,6 +65,11 @@ const Rule kRules[] = {
     {"media", [](const Component &, const Reads &r, const Asks &, Details *) { return r.media; }},
     {"cover", [](const Component &, const Reads &r, const Asks &, Details *) { return r.cover; }},
     {"picture", [](const Component &, const Reads &r, const Asks &, Details *) { return r.picture; }},
+    // The signed-in person's notifications (their apps, titles and words), their next calendar event,
+    // and whether Focus or Do not disturb is on: from their own session, on their own lock screen.
+    {"notifications", [](const Component &, const Reads &r, const Asks &, Details *) { return r.notifications; }},
+    {"calendar", [](const Component &, const Reads &r, const Asks &, Details *) { return r.calendar; }},
+    {"focus", [](const Component &, const Reads &r, const Asks &, Details *) { return r.focus; }},
     {"media_control", [](const Component &, const Reads &r, const Asks &, Details *) { return r.controlsMedia; }},
     {"volume",
      [](const Component &, const Reads &, const Asks &a, Details *) {

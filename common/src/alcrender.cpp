@@ -130,6 +130,64 @@ Value UserTable(const Moment &m) {
     return TableOf(std::move(user));
 }
 
+// notifications.*: the person's own, on their own lock screen.
+Value NotificationsTable(const Moment &m) {
+    expr::Table notifications;
+    if (m.locked && m.data && m.data->notifications.count >= 0) {
+        const data::Notifications &n = m.data->notifications;
+        Put(notifications, L"count", Value::Number(n.count));
+        expr::Table latest;
+        for (const data::Notification &x : n.latest) {
+            expr::Table item;
+            Put(item, L"app", Words(x.app));
+            Put(item, L"title", Words(x.title));
+            Put(item, L"text", Words(x.text));
+            if (x.at && m.utc >= x.at) Put(item, L"minutes_ago", Value::Number(std::floor((double)(m.utc - x.at) / 6e8)));
+            latest.list.push_back(TableOf(std::move(item)));
+        }
+        Put(notifications, L"latest", TableOf(std::move(latest)));
+    }
+    return TableOf(std::move(notifications));
+}
+
+// The local time of a moment given as UTC FILETIME ticks.
+bool LocalOf(uint64_t utc, SYSTEMTIME *out) {
+    FILETIME ft{(DWORD)(utc & 0xFFFFFFFFu), (DWORD)(utc >> 32)};
+    SYSTEMTIME u{};
+    return FileTimeToSystemTime(&ft, &u) && SystemTimeToTzSpecificLocalTime(nullptr, &u, out);
+}
+
+// calendar.*: the person's next event, on their own lock screen.
+Value CalendarTable(const Moment &m) {
+    expr::Table calendar;
+    if (m.locked && m.data && m.data->calendar.has) {
+        const data::Calendar &c = m.data->calendar;
+        Put(calendar, L"title", Words(c.title));
+        Put(calendar, L"location", Words(c.location));
+        Put(calendar, L"all_day", Value::Boolean(c.allDay));
+        // Whole minutes until it starts, counted up so that "in 1 minute" lasts until it does.
+        Put(calendar, L"minutes", Value::Number(c.start > m.utc ? std::ceil((double)(c.start - m.utc) / 6e8) : 0.0));
+        Put(calendar, L"ongoing", Value::Boolean(c.start <= m.utc));
+        SYSTEMTIME local{};
+        if (LocalOf(c.start, &local)) {
+            if (!c.allDay) Put(calendar, L"time", Words(FillText(L"{time}", m.format, m.style, local)));
+            Put(calendar, L"dayname", Words(FillText(L"{weekday}", m.format, m.style, local)));
+            Put(calendar, L"today", Value::Boolean(local.wYear == m.local.wYear && local.wMonth == m.local.wMonth && local.wDay == m.local.wDay));
+        }
+    }
+    return TableOf(std::move(calendar));
+}
+
+// focus.*: Windows' focus and Do not disturb, on the person's own lock screen.
+Value FocusTable(const Moment &m) {
+    expr::Table focus;
+    if (m.locked && m.data) {
+        if (m.data->focus.active >= 0) Put(focus, L"active", Value::Boolean(m.data->focus.active != 0));
+        if (m.data->focus.dnd >= 0) Put(focus, L"do_not_disturb", Value::Boolean(m.data->focus.dnd != 0));
+    }
+    return TableOf(std::move(focus));
+}
+
 // The picture an image's src names when it is one from data, as the moment has it: the cover while
 // something plays, the account picture while locked; null for anything else, and for a value whose
 // id is not the picture's now.
@@ -245,6 +303,9 @@ public:
         roots_[L"keyboard"] = KeyboardTable(m);
         roots_[L"wallpaper"] = WallpaperTable(m);
         roots_[L"user"] = UserTable(m);
+        roots_[L"notifications"] = NotificationsTable(m);
+        roots_[L"calendar"] = CalendarTable(m);
+        roots_[L"focus"] = FocusTable(m);
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(false);
         roots_[L"service"] = TableOf(std::move(service));
@@ -865,6 +926,9 @@ Reads ReadsOf(const Component &c) {
             if (starts(path, L"network")) r.network = true;
             if (starts(path, L"keyboard")) r.keyboard = true;
             if (starts(path, L"store")) r.store = true;
+            if (starts(path, L"notifications")) r.notifications = true;
+            if (starts(path, L"calendar")) r.calendar = true;
+            if (starts(path, L"focus")) r.focus = true;
         }
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {

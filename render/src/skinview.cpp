@@ -1512,7 +1512,8 @@ void SkinView::SetStore(const expr::Value &store) {
 unsigned SkinView::PartsRead() const {
     // A format 1 component never reads the machine, the network, the keyboard or a picture.
     if (!instance_)
-        return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart | data::kPicturePart);
+        return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart | data::kPicturePart |
+                           data::kNotificationsPart | data::kCalendarPart | data::kFocusPart);
     const alc::Reads &r = instance_->reads();
     // wallpaper.* is not told apart from the rest: it changes only when a component acts on it.
     unsigned parts = data::kWallpaperPart;
@@ -1524,6 +1525,9 @@ unsigned SkinView::PartsRead() const {
     if (r.keyboard) parts |= data::kKeyboardPart;
     if (r.cover) parts |= data::kCoverPart;
     if (r.picture) parts |= data::kPicturePart;
+    if (r.notifications) parts |= data::kNotificationsPart;
+    if (r.calendar) parts |= data::kCalendarPart;
+    if (r.focus) parts |= data::kFocusPart;
     return parts;
 }
 
