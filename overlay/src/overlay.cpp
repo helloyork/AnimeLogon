@@ -61,6 +61,7 @@
 #include "screen.h"
 #include "mediacontrol.h"
 #include "storefeed.h"
+#include "servicecalls.h"
 #include "systemcontrol.h"
 #include "themestep.h"
 #include "wake.h"
@@ -245,6 +246,10 @@ bool g_pointerUnsettled = false;
 // asks things of what plays.
 SystemControl *g_pressSystem = nullptr;
 MediaControl *g_pressMedia = nullptr;
+// The link to the service for the components' backends while the screen is up, and for each instance
+// (ComponentLayer's index) the component it places and its id in its theme.
+ServiceCalls *g_pressCalls = nullptr;
+std::vector<std::pair<std::wstring, std::wstring>> g_pressCallers;
 // What each key the components take does (<keys>), by virtual-key code: that of the first instance
 // that takes it, the primary display's theme's in its order first. The keyboard hook gives one
 // press of one of them to a component each time the screen comes up (keyhook.h).
@@ -288,6 +293,16 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false) {
     if (o.wake) {
         g_press.Cancel();
         Wake(what);
+    } else if (!o.call.function.empty() && g_pressLayer) {
+        // A call of the component's backend: what it does comes back as the component's store, and
+        // the button shows its pending: until the answer. Its arguments may be someone's own words:
+        // not logged.
+        ALOG(L"components: a button -- service.%s", o.call.function.c_str());
+        if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
+        if (g_pressCalls && o.instance < g_pressCallers.size()) {
+            g_pressCalls->Call(o.instance, o.button, g_pressCallers[o.instance].first, g_pressCallers[o.instance].second, o.call);
+            g_pressLayer->SetPending(o.instance, g_pressCalls->Pending(o.instance));
+        }
     } else if (!o.action.empty() && g_pressLayer) {
         animelogon::alc::SystemAction system;
         animelogon::alc::MediaAction media;
@@ -1121,6 +1136,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     feed.SetMediaControl(&mediaControl);
     // The components' own data, read as they come up and again as the service changes it.
     StoreFeed stores;
+    // The components' backends, run by the service while the screen is up.
+    ServiceCalls calls;
     animelogon::data::Snapshot snapshot;
     bool withComponents = false;
     // Every instance set up so far, by key; kept when the displays change, so an instance on the
@@ -1199,6 +1216,23 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 }
         keyhook::Subscribe(keys);
         if (keys.any()) ALOG(L"components: %zu key(s) taken, one press each time the screen comes up", keys.count());
+        // The placements of components with a backend, for the service, which runs their backends
+        // while the screen is up; not on the ordinary desktop (--windowed).
+        g_pressCallers.assign(layer.size(), {});
+        std::vector<animelogon::backend::Instance> withBackends;
+        for (size_t i = 0; i < shown.size(); ++i)
+            for (const plan::Component &c : shown[i]->components) {
+                const auto it = byKey.find(c.key);
+                if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
+                g_pressCallers[it->second] = {c.component, c.instance};
+                if (c.format2->component().backend)
+                    withBackends.push_back({c.component, c.instance, shown[i]->themeId, shown[i]->monitorKey, c.values, {}});
+            }
+        if (!opt.windowed) {
+            const screen::Session at = screen::ReadSession(g_overlay.session);
+            calls.Cover(at.signedIn, at.user, std::move(withBackends));
+        }
+        g_pressCalls = &calls;
     };
     Beat();
     setUpComponents();
@@ -1211,6 +1245,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             g_pressPointer = 0;
             g_pressSystem = nullptr;
             g_pressMedia = nullptr;
+            g_pressCalls = nullptr;
+            g_pressCallers.clear();
             g_pressKeys.clear();
             keyhook::Subscribe({});
             g_press.Cancel();
@@ -1702,6 +1738,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             std::map<std::wstring, animelogon::expr::Value> storesNow;
             if (stores.Poll(&storesNow))
                 for (const auto &[component, block] : storesNow) layer.SetStore(component, block);
+        }
+        // The backends: whether each is up, what they wrote, then which buttons still wait -- so a
+        // call's change is shown before its button lets go of pending:.
+        if (!emergency && withComponents) {
+            for (const animelogon::backend::Message &m : calls.Take()) {
+                if (m.kind == animelogon::backend::Kind::Store) layer.SetStore(m.component, m.whole);
+                else layer.SetReady(m.component, m.ok);
+            }
+            for (size_t i : calls.TakeChanged()) layer.SetPending(i, calls.Pending(i));
         }
         const bool componentsChanged = withComponents && !emergency && layer.Tick();
         // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.

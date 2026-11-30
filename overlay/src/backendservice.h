@@ -1,0 +1,105 @@
+// The service's side of format 2 components' backends (animelogon/backendhost.h).
+//
+// The lock screen (the overlay) tells it, over backend::kScreenPipe, which placements of components
+// with a backend it shows while it is up, and passes on their buttons' calls. The service decides
+// whose screen it is -- nobody signed in at the console: the start-up screen; the console's person
+// with their computer locked: their lock screen -- and runs the backends accordingly:
+//   start-up screen   itself, from its own (SYSTEM) token, in a zero-capability sandbox
+//   lock screen       through that person's agent (backend::kAgentPipe), which starts them from the
+//                     person's token in the same sandbox
+// Every call is checked before it goes on: the screen is up, it is still that identity's screen (the
+// console locked by that person, or nobody signed in), and the component is one running there.
+//
+// What backends write to their component's data goes through ComponentData, the one writer, checked
+// against the component's Feed modules. A change to the store reaches the lock screen on its own
+// pipe before the answer to the call that made it. Writes from the Feed page or a push channel go to
+// the running backends (on_change). A backend that crashes or runs too long three times in a row is
+// not started again until its component.alc changes (backend-health.ini).
+#pragma once
+
+#include <windows.h>
+
+#include <deque>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <string>
+#include <thread>
+#include <tuple>
+#include <vector>
+
+#include "animelogon/backendhost.h"
+#include "animelogon/backendlink.h"
+#include "animelogon/componentdata.h"
+
+class ComponentData;
+
+class BackendService {
+public:
+    ~BackendService() { Stop(); }
+
+    // Starts the pipes and the thread that keeps the backends; `data` writes their components' data.
+    bool Start(ComponentData *data);
+    void Stop();
+
+    // A write the Feed page or a push channel made (ComponentData::Observe). Any thread.
+    void Changed(const std::wstring &component, const animelogon::componentdata::Write &write, const animelogon::expr::Value &after);
+
+private:
+    enum class Identity { None, Startup, Locked };
+    // A call passed on: from which overlay connection, with the overlay's id.
+    struct Passed {
+        unsigned connection = 0;
+        uint64_t id = 0;
+        std::wstring component;
+        ULONGLONG since = 0;
+        bool agent = false;
+    };
+
+    void ServeScreen();
+    void ServeAgent();
+    void Run();
+    void TakeScreen(animelogon::backend::Message &m);
+    void TakeAgent(animelogon::backend::Message &m);
+    void TakeStartup(const animelogon::backend::Message &m);
+    // The identity the console's screen has now, and its person's SID while locked.
+    Identity Now(std::vector<unsigned char> *sid, DWORD *session) const;
+    void Begin();
+    // What the screen shows, as the runs a Manager takes: each component once, with its blocks.
+    std::vector<animelogon::backend::Run> Runs() const;
+    void SendRuns();
+    void Write(const animelogon::backend::Message &m, bool fromAgent);
+    void Reply(const animelogon::backend::Message &m);
+    void Ready(const std::wstring &component, bool ready);
+    void Strike(const std::wstring &component, const std::wstring &why);
+    void Clean(const std::wstring &component);
+    void Log(const std::wstring &component, const std::wstring &line, bool startup);
+    std::wstring HashOf(const std::wstring &component) const;
+    bool Disabled(const std::wstring &component);
+
+    ComponentData *data_ = nullptr;
+    HANDLE stop_ = nullptr, screenPipe_ = INVALID_HANDLE_VALUE, agentPipe_ = INVALID_HANDLE_VALUE;
+    std::thread screenThread_, agentThread_, worker_;
+    animelogon::backend::Link screen_, agent_;
+    std::mutex lock_;  // what the pipe threads and Changed hand the worker
+    unsigned screenConnection_ = 0, agentConnection_ = 0;  // counted up as each connects
+    std::vector<unsigned char> agentSid_;                  // the person the connected agent runs as
+    std::deque<std::tuple<std::wstring, animelogon::componentdata::Write, animelogon::expr::Value>> changes_;
+
+    // The worker's own.
+    bool covered_ = false;                 // the overlay has said what is on the screen
+    bool dirty_ = false;                   // what runs has to be told again
+    unsigned coveredBy_ = 0;               // which overlay connection
+    std::vector<animelogon::backend::Instance> instances_;  // with a backend, on the screen
+    Identity identity_ = Identity::None;   // whose screen the backends run for
+    std::vector<unsigned char> sid_;       // that person's, while Locked
+    bool agentRuns_ = false;               // the agent has been told to run them
+    unsigned agentToldOn_ = 0;             // on which agent connection
+    std::set<std::wstring> agentHas_;      // components the agent may write for
+    std::map<uint64_t, Passed> passed_;    // by the service's own id
+    uint64_t nextId_ = 0;
+    std::map<std::wstring, bool> ready_;   // what the overlay was told
+    std::unique_ptr<animelogon::backend::Health> health_;
+    std::unique_ptr<animelogon::backend::Manager> startup_;
+};

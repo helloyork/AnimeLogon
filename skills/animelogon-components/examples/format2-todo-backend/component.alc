@@ -1,0 +1,76 @@
+<meta format="2" name="Today, tickable" author="AnimeLogon"/>
+
+<!-- Today's tasks, as format2-todo shows them, with a backend: pressing a task on the lock screen
+     ticks it, or unticks it. The backend changes the store; the Feed page shows the task ticked too
+     the next time it is opened. Its button fades while the backend answers.
+
+     The backend runs only while the lock screen or the start-up screen is up, in an isolated process
+     without files or network. The store is one copy for the whole computer, so the start-up screen
+     can tick tasks too; this component lists them only once somebody has locked the computer. -->
+<settings>
+  <number id="rows" label="Tasks shown" default="6" min="1" max="20"/>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<feed>
+  <note text="Write what you want to get done today. Press a task on the lock screen to tick it."/>
+  <list id="tasks" label="Tasks" max="100">
+    <text id="title" label="Task" max="200" required="true"/>
+    <toggle id="done" label="Done"/>
+  </list>
+</feed>
+
+<script lang="lua" context="service">
+  -- How many tasks are left, kept in the store for the start-up screen to show.
+  local function count()
+    local left = 0
+    for _, t in ipairs(store.tasks or {}) do
+      if not t.done then left = left + 1 end
+    end
+    store.left = left
+  end
+
+  -- The markup's on:press={service.finish(i)}: tick or untick task i. What changes in the store
+  -- reaches the lock screen before this answer does.
+  function service.finish(i)
+    local t = store.tasks and store.tasks[i]
+    if not t then return nil, "gone" end
+    t.done = not t.done
+    count()
+    print(("task %d is %s"):format(i, t.done and "done" or "open again"))
+    return t.done
+  end
+
+  -- The Feed page changed the list while the backend runs.
+  on_change(count)
+  count()
+</script>
+
+<panel anchor="top-left" size="4" margin="6">
+  {#if session.state == "locked"}
+    <line>
+      <text weight="semibold" size="0.55" opacity="0.7" color={settings.ink}>TODAY</text>
+      {#if store.left and store.left > 0}
+        <text size="0.45" opacity="0.5" space="0.4" color={settings.ink}>{store.left} left</text>
+      {/if}
+    </line>
+    {#each store.tasks as t, i}
+      {#if i <= settings.rows}
+        <line gap="0.25">
+          <button on:press={service.finish(i)} hover:opacity="1" pressed:scale="0.97" pending:opacity="0.45">
+            <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
+            <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={settings.ink}>{t.title}</text>
+          </button>
+        </line>
+      {/if}
+    {:else}
+      <line gap="0.25">
+        <text size="0.5" opacity="0.6" color={settings.ink}>Nothing on the list yet</text>
+      </line>
+    {/each}
+  {:else if store.left and store.left > 0}
+    <line>
+      <text size="0.6" opacity="0.8" color={settings.ink}>{store.left} {(store.left == 1) and "task" or "tasks"} left today</text>
+    </line>
+  {/if}
+</panel>

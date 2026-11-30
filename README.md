@@ -179,7 +179,9 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\files\` (`<drive>:\AnimeLogon\Library\files\` when installed on another drive) | Sound and font files chosen in the app for background music, greetings and text, each kept once under the SHA-256 of its bytes (`<sha256>.wav`, or `.ttf`, `.otf` or `.ttc` as the font file was) with `<sha256>.ini` describing it. A font setting names a font file by that SHA-256. Sound files no theme uses any more are removed; font files stay, for every theme to use, until they are deleted under **Settings › Fonts**, and the themes that used one show the default font instead. Only administrators can write there. |
 | `%ProgramData%\AnimeLogon\stills\` (`<drive>:\AnimeLogon\Library\stills\` when installed on another drive) | For each theme that changes its scene's settings, a still of the scene drawn with them, `<theme id>-<hash>.bmp`, which the lock screen and the sign-in background show before the scene starts. The lock screen draws them itself; only administrators can write there. |
 | `%ProgramData%\AnimeLogon\plugins\`, `%ProgramData%\AnimeLogon\plugin-runs.ini` | What each installed plug-in's program keeps between screens, a folder for each of its themes (`plugins\<plug-in id>\<theme id>\`), and how each plug-in's program last ended on the lock screen. Written on the lock screen only. |
-| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes. |
+| `%ProgramData%\AnimeLogon\backend-health.ini` | How many times in a row each component's backend crashed or ran too long, `<component id>=<count>,<hash>`; at 3 it is not started again until the component changes. Written by the service. |
+| `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen. |
+| `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`. |
 
 ## Building from source
 
@@ -285,6 +287,10 @@ Only the sandboxed scene renderer links ThorVG. See [SOURCE.md](vendor/thorvg/SO
 `vendor/directxtex` contains the parts of DirectXTex (MIT) that compress pictures to BC7 and BC4,
 used when a scene is imported to turn its pictures into textures for the graphics card. See
 [SOURCE.md](vendor/directxtex/SOURCE.md).
+
+`vendor/lua` contains Lua 5.4.9 (MIT). It runs components' backend scripts in the sandboxed
+`backend.exe`, and the settings app uses it to check that a component's scripts compile. See
+[SOURCE.md](vendor/lua/SOURCE.md).
 
 The settings app's page bundles npm packages, among them React and Fluent UI (MIT). The build
 writes the name, version and licence text of each.

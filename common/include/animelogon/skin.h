@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "animelogon/data.h"
+#include "animelogon/expr.h"
 #include "animelogon/xml.h"
 
 namespace animelogon::alc {
@@ -415,6 +416,16 @@ struct Panel {
 
 // Format 2: what pressing a <button> does. The elements it holds say which button they are part of
 // (Text::button, Line::button); where they are drawn is where it can be pressed.
+// A call of the component's backend that a <button> makes when it is pressed, held or wheeled
+// over (on:press={service.finish(i)}): the function after "service." and its arguments, as they were
+// when the placement was last evaluated, so as the person sees it. Empty `function`: none.
+struct Call {
+    std::wstring function;
+    std::vector<expr::Value> args;
+    bool operator==(const Call &o) const;
+    bool operator!=(const Call &o) const { return !(*this == o); }
+};
+
 struct Button {
     std::wstring key;  // the <button>'s Live key, so the same button is known from one evaluation to the next
     // The actions (alc::IsAction) for a press, a long press and the wheel; empty for none.
@@ -426,6 +437,8 @@ struct Button {
     float step = 0.02f;
     // A sound asset (alc::IsSoundPath) played each time it does one of its actions; empty for none.
     std::wstring sound;
+    // What it calls of the component's backend instead of an action, for each of the four.
+    Call callPress, callLongpress, callWheelUp, callWheelDown;
 };
 
 // A format 2 component's <sound> as evaluated: it plays as it comes into the component, from one

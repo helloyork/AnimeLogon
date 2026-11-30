@@ -1829,6 +1829,9 @@ private:
                     return Fail(at, L"resize=\"free\" is for a panel with layout=\"free\"");
             }
         }
+        for (const Directive &d : node.directives)
+            if (d.kind == Directive::Kind::On && node.name != L"button")
+                return Fail(at, L"on:" + d.value.name + L" works on a <button>");
         if (node.name == L"button" && !CheckButton(node, at)) return false;
         if (node.name == L"slider" && !CheckSlider(node, at)) return false;
         if (node.name == L"sound" && !CheckSound(node, at)) return false;
@@ -1886,9 +1889,18 @@ private:
                 return Fail(at, L"<button> has no attribute " + a.name);
             }
         }
-        // A handler of a script or the backend (on:press and the like) is something to do too.
-        acts = acts || std::any_of(node.directives.begin(), node.directives.end(),
-                                   [](const Directive &d) { return d.kind == Directive::Kind::On; });
+        // A handler of a script or the backend (on:press and the like) is something to do too: one
+        // for each of the four, never beside the action written for the same one.
+        static const struct {
+            const wchar_t *event, *attribute;
+        } kEvents[] = {{L"press", L"action"}, {L"longpress", L"longpress"}, {L"wheel-up", L"wheel-up"}, {L"wheel-down", L"wheel-down"}};
+        for (const Directive &d : node.directives) {
+            if (d.kind != Directive::Kind::On) continue;
+            const auto e = std::find_if(std::begin(kEvents), std::end(kEvents), [&](const auto &k) { return d.value.name == k.event; });
+            if (e == std::end(kEvents)) return Fail(at, L"a button's handlers are on:press, on:longpress, on:wheel-up and on:wheel-down");
+            if (node.Find(e->attribute)) return Fail(at, L"a button does on:" + d.value.name + L" or " + e->attribute + L", not both");
+            acts = true;
+        }
         if (!acts) return Fail(at, L"a <button> needs an action, longpress, wheel-up or wheel-down");
         return true;
     }
@@ -1911,18 +1923,21 @@ private:
         return true;
     }
 
-    // hover: and pressed: change attributes of a <button> and of what it holds while it is
-    // hovered or pressed: on the button, its elements' opacity and how they are turned and moved;
-    // on an element in it, anything of that element that can ease (skin::Animatable).
+    // hover:, pressed: and pending: change attributes of a <button> and of what it holds while it is
+    // hovered, pressed, or waiting for the answer to its call of the backend: on the button, its
+    // elements' opacity and how they are turned and moved; on an element in it, anything of that
+    // element that can ease (skin::Animatable).
     bool CheckStates(const std::vector<Node> &nodes, bool inButton) {
         static const wchar_t *const kButtonStates[] = {L"opacity", L"scale", L"rotate", L"dx", L"dy"};
         for (const Node &node : nodes) {
             if (node.kind == Node::Kind::Element) {
                 const bool button = node.name == L"button", slider = node.name == L"slider";
                 for (const Directive &d : node.directives) {
-                    if (d.kind != Directive::Kind::Hover && d.kind != Directive::Kind::Pressed) continue;
+                    if (d.kind != Directive::Kind::Hover && d.kind != Directive::Kind::Pressed && d.kind != Directive::Kind::Pending) continue;
                     const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
-                    const std::wstring prefix = d.kind == Directive::Kind::Hover ? L"hover:" : L"pressed:";
+                    const std::wstring prefix = d.kind == Directive::Kind::Hover ? L"hover:" : d.kind == Directive::Kind::Pressed ? L"pressed:" : L"pending:";
+                    // A slider calls nothing, so it is never waiting for an answer.
+                    if (d.kind == Directive::Kind::Pending && !button && !inButton) return Fail(at, L"pending: works on a <button> and what it holds");
                     if (!button && !inButton && !slider) return Fail(at, prefix + L" works on a <button>, what it holds, and a <slider>");
                     const std::wstring &name = d.value.name;
                     if (button ? !OneOf(name, kButtonStates) : !skin::Animatable(node.name, name))

@@ -1,0 +1,120 @@
+#include "servicecalls.h"
+
+#include <algorithm>
+
+#include "animelogon/log.h"
+
+using animelogon::backend::Kind;
+using animelogon::backend::Message;
+
+void ServiceCalls::Connect() {
+    if (link_.Open()) return;
+    if (pipe_) {
+        link_.Stop();
+        CloseHandle(pipe_);
+        pipe_ = nullptr;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (triedAt_ && now - triedAt_ < 2000) return;
+    triedAt_ = now;
+    pipe_ = animelogon::backend::OpenServicePipe(animelogon::backend::kScreenPipe);
+    if (!pipe_) return;
+    link_.Start(pipe_);
+    if (covered_) link_.Send(cover_);
+}
+
+void ServiceCalls::Cover(bool locked, const std::wstring &user, std::vector<animelogon::backend::Instance> instances) {
+    Message m;
+    m.kind = Kind::Cover;
+    m.locked = locked;
+    m.user = locked ? user : L"";
+    m.instances = std::move(instances);
+    // Nothing to say while nothing with a backend was ever on the screen.
+    if (!covered_ && m.instances.empty()) return;
+    cover_ = std::move(m);
+    covered_ = true;
+    if (link_.Open()) link_.Send(cover_);
+    else Connect();
+}
+
+void ServiceCalls::Call(size_t instance, const std::wstring &button, const std::wstring &component, const std::wstring &caller,
+                        const animelogon::skin::Call &call) {
+    const uint64_t id = ++next_;
+    out_[id] = {instance, button, component, GetTickCount64()};
+    changed_.insert(instance);
+    Connect();
+    if (!link_.Open()) {
+        // Nothing to ask: it is answered at once, and the button lets go.
+        Answered(id);
+        return;
+    }
+    Message m;
+    m.kind = Kind::Call;
+    m.id = id;
+    m.component = component;
+    m.caller = caller;
+    m.function = call.function;
+    m.values = call.args;
+    link_.Send(m);
+}
+
+void ServiceCalls::Answered(uint64_t id) {
+    const auto it = out_.find(id);
+    if (it == out_.end()) return;
+    changed_.insert(it->second.instance);
+    out_.erase(it);
+}
+
+std::vector<Message> ServiceCalls::Take() {
+    std::vector<Message> out;
+    if (covered_ && !link_.Open()) {
+        // The link went: no answer is coming for what was asked over it.
+        for (auto it = out_.begin(); it != out_.end();) {
+            changed_.insert(it->second.instance);
+            it = out_.erase(it);
+        }
+        Connect();
+    }
+    for (Message &m : link_.Take()) {
+        if (m.kind == Kind::Reply) {
+            // The answer's values are kept for frontend scripts, which come later; a button only
+            // stops waiting. What the call changed in the store came before this, as a Store.
+            if (!m.ok && out_.count(m.id))
+                ALOG(L"components: a call of %s's backend failed -- %s", out_[m.id].component.c_str(), m.text.c_str());
+            Answered(m.id);
+        } else if (m.kind == Kind::Store || m.kind == Kind::Ready) {
+            out.push_back(std::move(m));
+        }
+    }
+    const ULONGLONG now = GetTickCount64();
+    for (auto it = out_.begin(); it != out_.end();) {
+        if (now - it->second.since < kGiveUpMs) {
+            ++it;
+            continue;
+        }
+        changed_.insert(it->second.instance);
+        it = out_.erase(it);
+    }
+    return out;
+}
+
+std::vector<size_t> ServiceCalls::TakeChanged() {
+    std::vector<size_t> out(changed_.begin(), changed_.end());
+    changed_.clear();
+    return out;
+}
+
+std::vector<std::wstring> ServiceCalls::Pending(size_t instance) const {
+    std::vector<std::wstring> keys;
+    for (const auto &[id, o] : out_)
+        if (o.instance == instance && std::find(keys.begin(), keys.end(), o.button) == keys.end()) keys.push_back(o.button);
+    return keys;
+}
+
+void ServiceCalls::End() {
+    link_.Stop();
+    if (pipe_) CloseHandle(pipe_);
+    pipe_ = nullptr;
+    covered_ = false;
+    out_.clear();
+}

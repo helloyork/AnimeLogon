@@ -7,7 +7,7 @@ my-component/
   component.alc     the component: settings, markup, expressions
   assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg, and Lottie animations: .json
                     and sounds: .wav .mp3 .m4a .aac .flac .wma
-  lib/              Lua modules its scripts require (scripts are not run yet)
+  lib/              Lua modules its backend script requires: lib/<name>.lua
 ```
 
 Pack it into an `.alcomponent` (a zip of stored entries) with
@@ -54,7 +54,8 @@ markup. Comments are `<!-- ... -->`. The file is UTF-8, at most 512 KB.
 | `<network>` | Addresses its backend may reach (read and checked; not used yet). |
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
 | `<channel .../>`, `<sources>` | Push channels and declared sources (read; not used yet). |
-| `<script lang="lua">`, `<script lang="lua" context="service">` | Its frontend and backend scripts (kept; not run yet). |
+| `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
+| `<script lang="lua">` | Its frontend script (checked; not run yet). |
 
 ## Settings
 
@@ -134,11 +135,10 @@ makes it. Not empty is all a value may be when nothing is written yet: the store
 `store.tasks` is `nil` until the person adds a task, and the markup falls back
 (`{#each store.tasks as t}...{:else}...{/each}`).
 
-The lock screen only shows the store in this version. Changing it from the lock screen -- ticking a
-task there -- takes a backend script (`<script lang="lua" context="service">`), which a later version
-of AnimeLogon runs; so do `<secret>` and `<host>` modules, which this version refuses. An item may
-carry fields its list does not declare; a backend keeps a remote id there, and the page leaves them as
-they are.
+Changing the store from the lock screen -- ticking a task there -- takes a backend
+([The backend](#the-backend)). `<secret>` and `<host>` modules belong to backends that reach the
+network, which come in a later version; this version refuses them. An item may carry fields its list
+does not declare; a backend keeps a remote id there, and the page leaves them as they are.
 
 ### Options from the store
 
@@ -157,6 +157,109 @@ is `nil`. This lets one placement show one of several lists the person keeps on 
   </list>
 </feed>
 ```
+
+## The backend
+
+A component may have a backend: a Lua 5.4 script in `<script lang="lua" context="service">`. It
+keeps the component's store up to date and answers what the component's buttons ask of it. Most
+components need none; the Feed page and the store are enough to show data. Write one when the lock
+screen should change the data -- tick a task, count something -- or when the data is worked out
+rather than typed in.
+
+```svelte
+<meta format="2" name="Today" author="you"/>
+
+<feed>
+  <list id="tasks" label="Tasks" max="100">
+    <text id="title" label="Task" max="200" required="true"/>
+    <toggle id="done" label="Done"/>
+  </list>
+</feed>
+
+<script lang="lua" context="service">
+  local function count()
+    local left = 0
+    for _, t in ipairs(store.tasks or {}) do
+      if not t.done then left = left + 1 end
+    end
+    store.left = left
+  end
+
+  function service.finish(i)              -- on:press={service.finish(i)} calls this
+    local t = store.tasks and store.tasks[i]
+    if not t then return nil, "gone" end
+    t.done = not t.done
+    count()
+    return true
+  end
+
+  on_change(count)                         -- the Feed page changed the tasks
+  count()
+</script>
+
+<panel anchor="top-left" size="4">
+  {#each store.tasks as t, i}
+    <line>
+      <button on:press={service.finish(i)} pressed:scale="0.97" pending:opacity="0.5">
+        <text strike={t.done}>{t.title}</text>
+      </button>
+    </line>
+  {/each}
+</panel>
+```
+
+**Where it runs.** One backend runs for each component, however many placements of it the screens
+show. It starts when a screen with the component comes up: on a lock screen, in the session of the
+person who locked the computer, as that person; on the start-up screen, where nobody is signed in,
+as the system. Either way it runs in an isolated process with no access to files, other programs,
+the registry or the network, and it never draws anything. It runs only while a lock screen or the
+start-up screen is up, never on the desktop, and ends a minute after the screen goes, unless the
+screen comes back first. A backend started for one screen is never used for another: when the start-up
+screen gives way to a person's lock screen, or the other way round, it ends and another starts. The
+start-up screen has a backend too, but it can never reach the network.
+
+**What it may use.** Lua 5.4 with `string` (without `string.dump`), `table`, `math`, `utf8`,
+`coroutine`, `os.time`, `os.date` and `os.clock`, `load` of text only, and `require "name"`, which
+runs `lib/name.lua` of the component's own folder (names of lowercase letters, digits and `_`). There
+is no `io`, no other `os` function, no `debug`, no `package`, and no precompiled Lua anywhere.
+
+| Name | What it is |
+|---|---|
+| `store`, `private` | The component's store, which the markup reads, and a block of its own nobody else reads or writes ([The Feed and the store](#the-feed-and-the-store)). Plain tables: change them, fields inside them too. When a function of the backend has run, what changed is written key by key, checked as every write is. A key the service does not keep (a value its Feed module does not take, a function, a table holding itself) is put back. |
+| `function service.name(args..., caller)` | A function the markup calls. What it returns is the answer; `return nil, "why"` is a failure. `caller` is the placement that called: `{id, theme, display, settings}`. |
+| `instances` | The placements on the screens, each `{id, theme, display, settings}`; `settings` as the markup reads them. |
+| `on_instances(fn)` | `fn(instances)` when the placements change: a theme changed, a display came or went. |
+| `on_change(fn)` | `fn(keys, from)` when the Feed page changed the store while the backend runs; `from` is `"feed"`. |
+| `every(seconds, fn)`, `after(seconds, fn)` | `fn` every so many seconds, or once after so many; at least 1 second. |
+| `on_stop(fn)` | `fn()` as the backend ends. It has 5 seconds. |
+| `session` | `state`: `"locked"` or `"startup"`; `user`, the account name of the person who locked the computer. |
+| `print(...)` | A line in the backend's log: `%LOCALAPPDATA%\AnimeLogon\backends\<id>.log` for a lock screen, `%ProgramData%\AnimeLogon\logs\backends\<id>.log` for the start-up screen; 256 KB each, then the older half is kept as `.old`. Errors and their place in the script go there too. |
+| `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
+| `fetch(url, options)`, `ws.connect(url, options)` | `nil, "offline"` in this version: the network comes later, and never on the start-up screen. |
+| `xml.decode`, `rss.decode`, `ics.decode` | `nil, "unsupported"` in this version. |
+
+The whole script runs once as the backend starts: set up there, then it waits for calls, timers and
+changes. Each of those runs as a coroutine of its own, so one that waits holds nothing else up.
+
+**Calls.** A button calls its backend with `on:press={service.name(...)}`, and the same for
+`on:longpress`, `on:wheel-up` and `on:wheel-down` ([Buttons](#buttons)); the arguments are their
+values as the component shows them when it is pressed. While the call is out, the button and what it
+holds take their `pending:` attributes, as they take `hover:` and `pressed:`. The answer arrives after
+what the call changed in the store, so the component already shows the new data when the button lets
+go of `pending:`. A call waits up to 3 seconds for a backend that is still starting and 10 seconds for
+its answer. It fails with `unavailable` when no backend runs (none is running, it stopped, or the
+person's session is not there to run it), with `timeout` when it takes too long, and with `undefined`
+when the backend has no such function. The markup reads `service.ready`, `true` while the backend is up.
+
+**Limits and failures.** A backend has 64 MB of memory and a share of the processor. Each run of it --
+the script as it starts, a call, a timer -- may take some tens of millions of Lua instructions, about a
+fraction of a second; one that takes more is stopped and its call answered `timeout`. An error stops
+only the function it happens in: it is logged, and a call it was answering fails with `error`. A
+backend that crashes, cannot start, or runs too long three times in a row is not started again until
+the component is updated; the component still shows its store meanwhile.
+
+`component_check` refuses a script that does not compile, giving its line in `component.alc`, and warns
+about functions the markup calls that the script does not seem to define. The import refuses it too.
 
 ## Markup
 
@@ -375,7 +478,9 @@ pressed.
 | `longpress` | it is held down for 0.6 seconds; letting go then does nothing more |
 | `wheel-up`, `wheel-down` | the mouse wheel turns over it |
 
-A button needs at least one of them. Each names an action, as words:
+A button needs at least one of them, or a call of its component's backend in their place:
+`on:press={service.name(...)}`, `on:longpress`, `on:wheel-up` and `on:wheel-down`, each instead of the
+attribute of the same moment ([The backend](#the-backend)). Each attribute names an action, as words:
 
 | Action | What it does |
 |---|---|
@@ -427,8 +532,9 @@ screen with buttons should have one that wakes it. The AnimeLogon app can switch
 altogether, and then every press wakes the screen.
 
 `hover:` and `pressed:` change attributes while the button is hovered by the mouse or held down,
-easing there and back. Written on the button they change `opacity`, `scale`, `rotate`, `dx` or `dy`
-of everything it holds; written on an element in it, anything of that element that can ease.
+easing there and back; `pending:` while the button's call of the backend waits for its answer.
+Written on the button they change `opacity`, `scale`, `rotate`, `dx` or `dy` of everything it holds;
+written on an element in it, anything of that element that can ease.
 
 ```svelte
 <meta format="2" name="Two pages" pages="2"/>
@@ -657,7 +763,7 @@ evaluation may do.
 | `wallpaper` | `paused`, while a component holds the wallpaper still; `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store` | the component's own data: what the person fills in on the Feed page, by module id ([The Feed and the store](#the-feed-and-the-store)); one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
-| `service` | `service.ready` is `false`: no backend runs yet |
+| `service` | `ready`, `true` while the component's backend is up to take calls ([The backend](#the-backend)) |
 
 Anything without a value is `nil`, words that would be empty included. A component is evaluated
 again when what it reads changes: each minute, each second if it reads `time.second`, while music
@@ -685,6 +791,7 @@ nothing is installed unless the person goes on. A component that does none of th
 | Screen brightness | has a `system.brightness` action, or a slider on `system.brightness` |
 | Keys | takes keys with `<keys>`, each named |
 | Sounds | has a `<sound>` or a button's `sound` |
+| Background script | has a backend script ([The backend](#the-backend)) |
 
 `component_check` prints the same list.
 

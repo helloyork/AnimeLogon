@@ -11,7 +11,7 @@ set(installer_libs mfuuid ole32 oleaut32 shell32 comctl32 d2d1 dwrite dwmapi wbe
 #
 # The programs: these targets' files, under their own names, for this build's architecture and,
 # when ANIMELOGON_ARM64_PAYLOAD_DIR names an ARM64 build's bin directory, the same names from there.
-set(payload_programs overlay launcher app scene webview2::loader uninstaller)
+set(payload_programs overlay launcher app scene backend webview2::loader uninstaller)
 # The documents, the same for every architecture: the name in the install directory, then the source.
 set(payload_documents
     "LICENSE.txt"                    "${PROJECT_SOURCE_DIR}/LICENSE"
@@ -19,6 +19,7 @@ set(payload_documents
     "licenses/WebView2-NOTICE.txt"   "${PROJECT_SOURCE_DIR}/vendor/webview2/NOTICE"
     "licenses/ThorVG.txt"            "${PROJECT_SOURCE_DIR}/vendor/thorvg/LICENSE"
     "licenses/RapidJSON.txt"         "${PROJECT_SOURCE_DIR}/vendor/thorvg/src/loaders/lottie/rapidjson/LICENSE"
+    "licenses/Lua.txt"               "${PROJECT_SOURCE_DIR}/vendor/lua/LICENSE"
     # The npm packages bundled into the settings app's page (app/web/build.mjs writes it).
     "licenses/npm.txt"               "${ANIMELOGON_NPM_NOTICES}")
 # The wallpapers, the same for every architecture: a name, then the source. Not placed in the

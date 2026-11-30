@@ -71,6 +71,9 @@ struct Table {
     Value Field(std::wstring_view name) const;
 };
 
+// Whether two values hold the same: like ==, but tables by what they hold rather than by identity.
+bool Equal(const Value &a, const Value &b);
+
 // How text shows a value: strings as they are, numbers as Lua 5.4 writes them (a whole number
 // without a fraction), true and false; nil and tables as nothing.
 std::wstring ToText(const Value &value);

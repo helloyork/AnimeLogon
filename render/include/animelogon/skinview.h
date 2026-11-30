@@ -60,6 +60,9 @@ public:
     // The component's store block (componentdata.h), for the next Tick: a format 2 component that
     // reads store.* is evaluated again when it is another block than the last given.
     void SetStore(const expr::Value &store);
+    // Whether the component's backend is up (service.ready), and the buttons whose call of it has
+    // not been answered yet (their pending:), by key, for the next Tick.
+    void SetService(bool ready, const std::vector<std::wstring> &pending);
     // The parts of a snapshot (data::Part bits) this view's component reads.
     unsigned PartsRead() const;
 
@@ -368,6 +371,8 @@ private:
     unsigned sessionVersion_ = 0;
     expr::Value store_;
     unsigned storeVersion_ = 0, storeEvaluated_ = 0;
+    bool ready_ = false;
+    std::vector<std::wstring> pending_;
     // When the placement was last evaluated, with which data and session; `evaluated` false until
     // it has been.
     bool evaluated_ = false;

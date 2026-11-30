@@ -48,6 +48,7 @@ bool ComponentLayer::Init(ID3D11Device *device) {
 void ComponentLayer::Release() {
     views_.clear();
     components_.clear();
+    pending_.clear();
     d2d_.Reset();
     factory_.Reset();
     device_.Reset();
@@ -65,6 +66,7 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     pages_.push_back(1);
     page_.push_back(1);
     components_.emplace_back();
+    pending_.emplace_back();
     return true;
 }
 
@@ -78,11 +80,13 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     view->Set(std::move(instance), style, format);
     if (data_) view->SetData(*data_);
     if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second);
+    if (const auto it = ready_.find(component); it != ready_.end()) view->SetService(it->second, {});
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(std::max(1, pages));
     page_.push_back(1);
     components_.push_back(component);
+    pending_.emplace_back();
     return true;
 }
 
@@ -135,6 +139,20 @@ void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
 void ComponentLayer::SetData(const animelogon::data::Snapshot &snapshot) {
     data_ = snapshot;
     for (auto &view : views_) view->SetData(snapshot);
+}
+
+void ComponentLayer::SetReady(const std::wstring &component, bool ready) {
+    if (component.empty()) return;
+    ready_[component] = ready;
+    for (size_t i = 0; i < views_.size(); ++i)
+        if (components_[i] == component) views_[i]->SetService(ready, pending_[i]);
+}
+
+void ComponentLayer::SetPending(size_t instance, const std::vector<std::wstring> &keys) {
+    if (instance >= views_.size()) return;
+    pending_[instance] = keys;
+    const auto it = ready_.find(components_[instance]);
+    views_[instance]->SetService(it != ready_.end() && it->second, keys);
 }
 
 void ComponentLayer::SetStore(const std::wstring &component, const animelogon::expr::Value &store) {

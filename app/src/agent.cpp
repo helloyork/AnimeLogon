@@ -17,6 +17,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 #pragma warning(pop)
 
+#include "agentbackends.h"
 #include "agentpictures.h"
 #include "agentsession.h"
 #include "animelogon/alc.h"
@@ -325,6 +326,9 @@ int RunAgent() {
     // A scene's greeting once the person reaches the desktop, on a thread of its own (greeting.h).
     Greeter greeter;
     greeter.Start();
+    // Format 2 components' backends on this person's lock screen, on a thread of their own.
+    AgentBackends backends;
+    backends.Start();
     Pipe pipe;
     live::Live sent;
     bool connected = false;

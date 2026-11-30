@@ -307,7 +307,7 @@ public:
         roots_[L"calendar"] = CalendarTable(m);
         roots_[L"focus"] = FocusTable(m);
         expr::Table service;
-        service.fields[L"ready"] = Value::Boolean(false);
+        service.fields[L"ready"] = Value::Boolean(m.ready);
         roots_[L"service"] = TableOf(std::move(service));
         expr::Table component;
         Put(component, L"page", Value::Number(std::clamp(m.page, 1, std::max(1, pages))));
@@ -694,6 +694,26 @@ private:
         }
     }
 
+    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call of the backend,
+    // with their arguments as they are now (skin::Call).
+    void Calls(const Node &n, const expr::Scope &scope, skin::Button *button) {
+        for (const Directive &d : n.directives) {
+            if (d.kind != Directive::Kind::On || d.value.kind != Attribute::Kind::Expression || d.value.expression < 0 ||
+                (size_t)d.value.expression >= c_.expressions.size())
+                continue;
+            const expr::Expression &e = c_.expressions[d.value.expression];
+            if (e.callee().compare(0, 8, L"service.") != 0) continue;  // the frontend script's, later
+            skin::Call *call = d.value.name == L"press"        ? &button->callPress
+                               : d.value.name == L"longpress"  ? &button->callLongpress
+                               : d.value.name == L"wheel-up"   ? &button->callWheelUp
+                               : d.value.name == L"wheel-down" ? &button->callWheelDown
+                                                               : nullptr;
+            if (!call) continue;
+            call->function = e.callee().substr(8);
+            if (!expr::Arguments(e, scope, &call->args, &budget_)) call->function.clear();
+        }
+    }
+
     // A <sound> the walk reaches: it is in the component this time (skin::Sound).
     void Sound(const Node &n, const expr::Scope &scope) {
         if (out_.sounds.size() >= skin::kMaxSounds) return;
@@ -732,11 +752,14 @@ private:
                     else if (a.name == L"wheel-down") button.wheelDown = a.literal;
                     else if (a.name == L"sound") button.sound = a.literal;
                 }
+                Calls(n, scope, &button);
                 b.index = (int)out_.buttons.size();
                 b.hovered = !moment_.hovered.empty() && moment_.hovered == button.key;
                 b.pressed = !moment_.pressed.empty() && moment_.pressed == button.key;
+                b.pending = std::find(moment_.pending.begin(), moment_.pending.end(), button.key) != moment_.pending.end();
                 b.hover = States(n, Directive::Kind::Hover, scope, &b.changes);
                 b.press = States(n, Directive::Kind::Pressed, scope, &b.changes);
+                b.wait = States(n, Directive::Kind::Pending, scope, &b.changes);
                 out_.buttons.push_back(std::move(button));
             }
             buttons_.push_back(std::move(b));
@@ -761,8 +784,10 @@ private:
             std::vector<std::wstring> changes = b.changes;
             const skin::Evaluated hover = States(n, Directive::Kind::Hover, scope, &changes);
             const skin::Evaluated press = States(n, Directive::Kind::Pressed, scope, &changes);
+            const skin::Evaluated wait = States(n, Directive::Kind::Pending, scope, &changes);
             if (b.hovered) Override(attributes, b.hover), Override(attributes, hover);
             if (b.pressed) Override(attributes, b.press), Override(attributes, press);
+            if (b.pending) Override(attributes, b.wait), Override(attributes, wait);
             for (const std::wstring &name : changes)
                 if (std::none_of(motions.begin(), motions.end(), [&](const skin::Motion &m) { return m.attribute == name; })) {
                     skin::Motion m;
@@ -875,8 +900,8 @@ private:
     // attribute they change.
     struct ButtonScope {
         int index = -1;
-        bool hovered = false, pressed = false;
-        skin::Evaluated hover, press;
+        bool hovered = false, pressed = false, pending = false;
+        skin::Evaluated hover, press, wait;
         std::vector<std::wstring> changes;
     };
     // How long an attribute a state changes takes to ease there and back.
@@ -926,6 +951,7 @@ Reads ReadsOf(const Component &c) {
             if (starts(path, L"network")) r.network = true;
             if (starts(path, L"keyboard")) r.keyboard = true;
             if (starts(path, L"store")) r.store = true;
+            if (starts(path, L"service")) r.service = true;
             if (starts(path, L"notifications")) r.notifications = true;
             if (starts(path, L"calendar")) r.calendar = true;
             if (starts(path, L"focus")) r.focus = true;
@@ -941,12 +967,18 @@ Reads ReadsOf(const Component &c) {
                         if (binds(L"media.progress")) r.controlsMedia = true;
                         if (binds(L"system.volume") || binds(L"system.brightness")) r.system = true;
                     }
-            if (n.kind == Node::Kind::Element && n.name == L"button")
+            if (n.kind == Node::Kind::Element && n.name == L"button") {
                 for (const Attribute &a : n.attributes) {
                     if (a.kind != Attribute::Kind::Literal) continue;
                     if (ParseSystemAction(a.literal, nullptr)) r.system = true;
                     if (ParseMediaAction(a.literal, nullptr)) r.controlsMedia = true;
                 }
+                // A button that calls the backend shows its pending: while the call is out.
+                for (const Directive &d : n.directives)
+                    if (d.kind == Directive::Kind::On && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size() &&
+                        c.expressions[d.value.expression].callee().compare(0, 8, L"service.") == 0)
+                        r.service = true;
+            }
             scan(n.children);
             for (const auto &b : n.branches) scan(b);
             scan(n.otherwise);

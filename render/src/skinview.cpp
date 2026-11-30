@@ -1300,6 +1300,8 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.hovered = hovered_;
     moment.pressed = pressed_;
     moment.store = &store_;
+    moment.ready = ready_;
+    moment.pending = pending_;
     skin::Resolved drawn = instance_->Render(moment);
     // A sound plays as it comes in: one there the first time is part of how the component starts.
     std::set<std::wstring> sounds;
@@ -1507,6 +1509,14 @@ void SkinView::SetStore(const expr::Value &store) {
     if (store.type() == store_.type() && store.table() == store_.table()) return;
     store_ = store;
     if (instance_ && instance_->reads().store) ++storeVersion_;
+}
+
+void SkinView::SetService(bool ready, const std::vector<std::wstring> &pending) {
+    if (ready == ready_ && pending == pending_) return;
+    ready_ = ready;
+    pending_ = pending;
+    // Evaluated again with the store's version: both come from the component's backend.
+    if (instance_ && instance_->reads().service) ++storeVersion_;
 }
 
 unsigned SkinView::PartsRead() const {
