@@ -296,6 +296,7 @@ bool State::Open() {
     lua_pushcfunction(L, &State::Require);
     lua_setglobal(L, "require");
     OpenJson(L);
+    OpenDecoders(L);
     lua_sethook(L, &State::Hook, LUA_MASKCOUNT, kHookCount);
     return true;
 }

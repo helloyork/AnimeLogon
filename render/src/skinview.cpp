@@ -1300,6 +1300,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.hovered = hovered_;
     moment.pressed = pressed_;
     moment.store = &store_;
+    moment.pictures = storePictures_.get();
     moment.ready = ready_;
     moment.pending = pending_;
     moment.script = &script_;
@@ -1505,10 +1506,11 @@ void SkinView::SetData(const data::Snapshot &snapshot) {
     if (changed & PartsRead()) ++dataVersion_;
 }
 
-void SkinView::SetStore(const expr::Value &store) {
+void SkinView::SetStore(const expr::Value &store, std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures) {
     // Blocks are read whole and never changed in place, so another block is another table.
-    if (store.type() == store_.type() && store.table() == store_.table()) return;
+    if (store.type() == store_.type() && store.table() == store_.table() && pictures == storePictures_) return;
     store_ = store;
+    storePictures_ = std::move(pictures);
     if (instance_ && instance_->reads().store) ++storeVersion_;
 }
 

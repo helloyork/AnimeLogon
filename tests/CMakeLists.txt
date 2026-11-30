@@ -7,6 +7,8 @@ target_sources(animelogon_tests PRIVATE expr_tests.cpp alc_tests.cpp alcrender_t
 target_sources(animelogon_tests PRIVATE componentdata_tests.cpp)
 # Their backends: the trimmed Lua, the script's API, the messages, and backend.exe in its sandbox.
 target_sources(animelogon_tests PRIVATE backend_tests.cpp)
+# Their declared sources, the decoders (xml, rss, ics) and the pictures backends make.
+target_sources(animelogon_tests PRIVATE sources_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_lua)
 add_dependencies(animelogon_tests backend)
 # Their network: the list's rules, secrets, the policy, fetch and ws.connect, and fetcher.exe.

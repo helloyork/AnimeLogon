@@ -125,4 +125,26 @@ constexpr int kMaxJsonDepth = 64;
 // Opens json.decode and json.encode in the state's globals.
 void OpenJson(lua_State *L);
 
+// --- xml, rss, ics (luadecode.cpp) --------------------------------------------------------------
+//
+// xml.decode(text)          an XML document as its root element: {name, attr = {name = value},
+//                           text = its own character data ("" when only white space), children =
+//                           {elements...}}. UTF-8, or ISO 8859-1 / Windows-1252 when it says so;
+//                           no DTD, no entities but XML's five and character references.
+// rss.decode(text [, {max}])  an RSS (0.9x, 1.0, 2.0) or Atom feed: {title, link, description,
+//                           updated, items = {{title, link, id, date, summary, image}...}}, at most
+//                           `max` items (100; at most 1000) in the feed's order. Dates are Unix
+//                           seconds; titles and summaries plain text, HTML taken out.
+// ics.decode(text [, {from, to, max}])  an iCalendar file: {name, events = {{summary, location,
+//                           description, uid, start, finish, all_day, recurring}...}} sorted by
+//                           start. With from and to (Unix seconds, at most a year apart) each event's
+//                           occurrences inside the window, recurring ones expanded (FREQ DAILY to
+//                           YEARLY with INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, WKST;
+//                           RDATE, EXDATE, changed and cancelled occurrences), at most `max` (200;
+//                           at most 2000); without them each event once, as written. An all-day
+//                           event starts at this computer's midnight of its day.
+// Each gives nil and why for text it cannot read, and refuses more than kMaxDecodeBytes.
+constexpr size_t kMaxDecodeBytes = 8ull * 1024 * 1024;
+void OpenDecoders(lua_State *L);
+
 }  // namespace animelogon::luaenv

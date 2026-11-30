@@ -25,7 +25,10 @@
 //   focus     active (a focus session runs) and do_not_disturb; while locked.
 //   settings  the placement's values for the component's settings (alc::ValueOf).
 //   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
-//   store     the component's own data (componentdata.h), the same for every placement of it.
+//   store     the component's own data (componentdata.h), the same for every placement of it, but
+//             for a declared source fetched once per setting: store.<id> is this placement's entry.
+//             A "picture#..." value in it is a picture the component's backend made, which an
+//             <image src> shows (IsDataPicture, Moment::pictures).
 //   service   ready: whether the component's backend is up to take calls.
 // A component with a frontend script also reads the script's globals by their bare names
 // (Component::variables), as the script last left them; those come first, though they never share a
@@ -63,6 +66,9 @@ struct Moment {
     std::wstring hovered, pressed;
     // The component's store block (componentdata.h), a table; null reads as an empty one.
     const expr::Value *store = nullptr;
+    // The pictures its backend made that the store names ("picture#..." values, IsDataPicture), as the
+    // screen read them (componentdata.h ReadPictureFile), by that value; null: none.
+    const std::map<std::wstring, data::Picture> *pictures = nullptr;
     // Whether its backend is up (service.ready), and the <button>s whose call has not been answered
     // yet, by key: they take their pending: attributes.
     bool ready = false;
@@ -178,6 +184,9 @@ private:
     std::shared_ptr<const Component> component_;
     std::shared_ptr<const Images> images_;
     expr::Value settings_;  // a table, by setting id
+    // For each source fetched once per setting, the entry of store.<id> this placement reads
+    // (SourceKeys, StoreView).
+    std::vector<std::pair<std::wstring, std::wstring>> views_;
     Reads reads_;
     // Each element of the markup by its place in it, from 1, for the keys that know an element
     // again from one evaluation to the next (skin::Live::key).

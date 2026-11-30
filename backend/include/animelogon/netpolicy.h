@@ -70,6 +70,8 @@ bool MayCarry(const Policy &policy, const std::set<std::wstring> &used, const ne
 // `text` with every secret's value put back as {secret.<id>}: what comes back to the script, and any
 // words about a request, never hold a value it could not read itself.
 std::wstring Scrub(const Policy &policy, std::wstring text);
+// The same for bytes (a binary body): each secret's value as UTF-8 put back as {secret.<id>}.
+std::string ScrubBytes(const Policy &policy, std::string bytes);
 
 // --- a request -------------------------------------------------------------------------------
 
@@ -79,8 +81,9 @@ struct Options {
     std::wstring body;
     bool hasBody = false;
     double timeout = kDeadline;
+    bool binary = false;  // fetch: the body comes back as the bytes it is, not as text
 };
-// fetch's options -- {method, headers = {name = value}, body, timeout} -- or ws.connect's ({headers,
+// fetch's options -- {method, headers = {name = value}, body, timeout, binary} -- or ws.connect's ({headers,
 // timeout}). Methods GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS; header names of token
 // characters, values on one line; no Host, Content-Length, Transfer-Encoding, Connection, Upgrade,
 // Keep-Alive, TE, Trailer, Expect, Accept-Encoding, Proxy-* or Sec-WebSocket-*; a body for any method but GET and

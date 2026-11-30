@@ -2,12 +2,14 @@
 
 #include <wincrypt.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <set>
 
+#include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/secure.h"
 #include "animelogon/skin.h"
@@ -751,6 +753,150 @@ Answer Serve(const Request &request, bool systemOnly) {
     }
     if (!a.ok) a.block = Value();
     return a;
+}
+
+// --- pictures -------------------------------------------------------------------------------
+
+namespace {
+
+std::wstring Hex(uint64_t id) { return Format(L"%016llx", (unsigned long long)id); }
+
+// The id of a kept picture's file name ("<16 hex>.bmp"); false for any other name.
+bool IdOfFile(const std::wstring &name, uint64_t *id) {
+    if (name.size() != 20 || name.compare(16, 4, L".bmp") != 0) return false;
+    uint64_t v = 0;
+    for (size_t i = 0; i < 16; ++i) {
+        const wchar_t c = name[i];
+        const int d = c >= L'0' && c <= L'9' ? c - L'0' : c >= L'a' && c <= L'f' ? c - L'a' + 10 : -1;
+        if (d < 0) return false;
+        v = v << 4 | (uint64_t)d;
+    }
+    *id = v;
+    return true;
+}
+
+struct Kept {
+    uint64_t id = 0;
+    uint64_t pixels = 0;
+    double age = 0;  // seconds since it was written
+};
+
+std::vector<Kept> KeptPictures(const std::wstring &component) {
+    std::vector<Kept> out;
+    FILETIME nowFt{};
+    GetSystemTimeAsFileTime(&nowFt);
+    const uint64_t now = (uint64_t)nowFt.dwHighDateTime << 32 | nowFt.dwLowDateTime;
+    WIN32_FIND_DATAW fd{};
+    HANDLE find = FindFirstFileExW((PicturesDir(component) + L"\\*.bmp").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return out;
+    do {
+        Kept k;
+        if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !IdOfFile(fd.cFileName, &k.id)) continue;
+        const uint64_t size = (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow;
+        k.pixels = size > 54 ? (size - 54) / 4 : 0;
+        const uint64_t written = (uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime;
+        k.age = now > written ? (double)(now - written) / 1e7 : 0;
+        out.push_back(k);
+    } while (FindNextFileW(find, &fd) && out.size() < 4096);
+    FindClose(find);
+    return out;
+}
+
+void Named(const Value &v, std::set<uint64_t> *ids, int depth) {
+    if (depth > kMaxDepth + 1) return;
+    switch (v.type()) {
+        case Value::Type::String: {
+            std::wstring name;
+            const std::wstring &s = v.string();
+            if (s.size() == 24 && alc::IsDataPicture(s, &name) && name == L"picture") ids->insert(_wcstoui64(s.c_str() + 8, nullptr, 16));
+            break;
+        }
+        case Value::Type::Table:
+            for (const Value &item : v.table()->list) Named(item, ids, depth + 1);
+            for (const auto &[key, item] : v.table()->fields) Named(item, ids, depth + 1);
+            break;
+        default: break;
+    }
+}
+
+}  // namespace
+
+std::wstring PicturesDir(const std::wstring &component) { return ComponentDir(component) + L"\\pictures"; }
+std::wstring PicturePath(const std::wstring &component, uint64_t id) { return PicturesDir(component) + L"\\" + Hex(id) + L".bmp"; }
+
+bool ReadPictureFile(const uint8_t *bytes, size_t size, data::Picture *out, std::wstring *why) {
+    if (!bytes || size > kMaxPictureFileBytes) return Refuse(why, L"the picture is too large");
+    int w = 0, h = 0;
+    if (!bitmap::ReadSize(bytes, size, size, &w, &h)) return Refuse(why, L"the picture is not a canonical bitmap of its size");
+    if (w < 1 || h < 1 || w > alc::kMaxPictureSide || h > alc::kMaxPictureSide) return Refuse(why, L"the picture is too large");
+    const uint8_t *pixels = bytes + bitmap::kHeaderBytes;
+    const size_t count = (size_t)w * h * 4;
+    for (size_t at = 0; at < count; at += 4)
+        if (pixels[at] > pixels[at + 3] || pixels[at + 1] > pixels[at + 3] || pixels[at + 2] > pixels[at + 3])
+            return Refuse(why, L"the picture's colours are not premultiplied");
+    if (out) {
+        out->width = w;
+        out->height = h;
+        out->bgra = std::make_shared<const std::vector<uint8_t>>(pixels, pixels + count);
+        out->id = data::PictureId(w, h, pixels, count);
+    }
+    return true;
+}
+
+void PicturesIn(const Value &block, std::set<uint64_t> *ids) { Named(block, ids, 0); }
+
+void CollectPictures(const std::wstring &component, const Value &store, const Value &priv, double grace) {
+    std::set<uint64_t> named;
+    PicturesIn(store, &named);
+    PicturesIn(priv, &named);
+    for (const Kept &k : KeptPictures(component))
+        if (!named.count(k.id) && k.age >= grace) DeleteFileW(PicturePath(component, k.id).c_str());
+}
+
+bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64_t id, bool systemOnly, std::wstring *why) {
+    data::Picture p;
+    if (!ReadPictureFile((const uint8_t *)bytes.data(), bytes.size(), &p, why)) return false;
+    if (p.id != id) return Refuse(why, L"the picture is not the one it says it is");
+    std::vector<Kept> kept = KeptPictures(component);
+    if (std::any_of(kept.begin(), kept.end(), [&](const Kept &k) { return k.id == id; })) return true;
+    auto over = [&](const std::vector<Kept> &list) {
+        uint64_t pixels = (uint64_t)p.width * p.height;
+        for (const Kept &k : list) pixels += k.pixels;
+        return list.size() + 1 > kMaxPictures || pixels > kMaxPicturePixels;
+    };
+    if (over(kept)) {
+        // Those nothing names any more go first.
+        Value store, priv;
+        ReadBlock(StorePath(component), &store);
+        ReadBlock(PrivatePath(component), &priv);
+        CollectPictures(component, store, priv);
+        if (over(KeptPictures(component)))
+            return Refuse(why, Format(L"a component keeps at most %zu pictures, %llu pixels in all", kMaxPictures, (unsigned long long)kMaxPicturePixels));
+    }
+    CreateDirectoryW(PicturesDir(component).c_str(), nullptr);
+    const std::wstring file = PicturePath(component, id);
+    DWORD e = ERROR_SUCCESS;
+    if (systemOnly) {
+        e = secure::WriteBytes(file, bytes.data(), bytes.size(), kFileSddl);
+    } else {
+        HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wrote = 0;
+        if (h == INVALID_HANDLE_VALUE || !WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) || wrote != bytes.size()) e = GetLastError();
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+    if (e != ERROR_SUCCESS) return Refuse(why, Format(L"the picture could not be kept (%lu)", e));
+    return true;
+}
+
+bool LoadPicture(const std::wstring &component, uint64_t id, data::Picture *out, std::wstring *why) {
+    const std::wstring file = PicturePath(component, id);
+    std::wstring trust;
+    if (!secure::IsTrusted(file, &trust)) return Refuse(why, L"the picture is not administrators' alone: " + trust);
+    std::vector<uint8_t> bytes;
+    if (!secure::ReadFileBytes(file, &bytes, kMaxPictureFileBytes)) return Refuse(why, L"the picture cannot be read");
+    if (!ReadPictureFile(bytes.data(), bytes.size(), out, why)) return false;
+    if (out->id != id) return Refuse(why, L"the picture is not the one its name says");
+    return true;
 }
 
 }  // namespace animelogon::componentdata

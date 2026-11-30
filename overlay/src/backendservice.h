@@ -95,6 +95,8 @@ private:
     std::vector<animelogon::backend::Run> Runs() const;
     void SendRuns();
     void Write(const animelogon::backend::Message &m, bool fromAgent);
+    // A picture a backend made: checked and kept beside the component's store (componentdata.h).
+    void Picture(const animelogon::backend::Message &m, bool fromAgent);
     void Reply(const animelogon::backend::Message &m);
     // A backend's signal, passed to the lock screen for the component's frontend scripts.
     void Signal(const animelogon::backend::Message &m);

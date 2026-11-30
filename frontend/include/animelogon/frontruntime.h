@@ -24,7 +24,7 @@
 //   on_data(fn)          fn(what) when the store ("store") or the data it reads ("data") changed
 //   on_session(fn)       fn(session) when who is at the screen changed
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
-//   json.decode/encode; xml, rss, ics: .decode gives nil, "unsupported"
+//   json.decode/encode; xml.decode, rss.decode, ics.decode (luaenv.h)
 // The markup's on:press={name(...)} runs the global function `name`; a <slider> bound to a variable
 // sets it.
 //
@@ -140,7 +140,6 @@ private:
     static int ReadOnly(lua_State *L);
     static int Pairs(lua_State *L);
     static int Length(lua_State *L);
-    static int Unsupported(lua_State *L);
 
     uint32_t instance_;
     std::function<void(const Message &)> send_;

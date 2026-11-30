@@ -587,12 +587,12 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
         on_instances(function(list) store.placed = #list .. ":" .. list[#list].settings.rows end)
         store.first = #instances .. ":" .. instances[1].theme .. ":" .. session.state .. ":" .. session.user
         store.offline = select(2, fetch("https://example.com")) .. "," .. select(2, ws.connect("wss://example.com")) .. "," ..
-                        select(2, xml.decode("<a/>"))
+                        xml.decode("<a/>").name
     )",
                   {}, {i1}));
     const expr::Value *store = &b.runtime.Snapshot(backend::Block::Store);
     CHECK(store->table()->fields.at(L"first").string() == L"1:t1:locked:alt");
-    CHECK(store->table()->fields.at(L"offline").string() == L"offline,offline,unsupported");
+    CHECK(store->table()->fields.at(L"offline").string() == L"offline,offline,a");
     Message changed;
     changed.kind = Kind::Changed;
     changed.block = backend::Block::Store;

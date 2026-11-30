@@ -31,9 +31,9 @@ private:
     bool owned_;
 };
 
-bool WithinCaps(uint64_t width, uint64_t height) {
+bool WithinCaps(uint64_t width, uint64_t height, uint64_t maxPixels = kMaxSourcePixels) {
     return width && height && width <= kMaxSourceSide && height <= kMaxSourceSide &&
-           width * height <= kMaxSourcePixels;
+           width * height <= std::min(maxPixels, kMaxSourcePixels);
 }
 
 // A whole-number metadata value, or false when the item is missing or of another type.
@@ -112,7 +112,8 @@ void Orient(Picture *p, int orientation) {
 // `source` alone for any other format, or a frame that covers the whole screen.
 // `source` is taken by reference: ComPtr's operator& empties the pointer it is applied to.
 Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBitmapFrameDecode *frame,
-                     ComPtr<IWICBitmapSource> &source, UINT *width, UINT *height, std::wstring *why) {
+                     ComPtr<IWICBitmapSource> &source, UINT *width, UINT *height, std::wstring *why,
+                     uint64_t maxPixels = kMaxSourcePixels) {
     GUID container{};
     if (FAILED(decoder->GetContainerFormat(&container)) || container != GUID_ContainerFormatGif) return Status::Ok;
     ComPtr<IWICMetadataQueryReader> screen, place;
@@ -129,7 +130,7 @@ Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBi
     const uint64_t canvasW = std::max<uint64_t>(screenW, (uint64_t)left + *width);
     const uint64_t canvasH = std::max<uint64_t>(screenH, (uint64_t)top + *height);
     if (canvasW == *width && canvasH == *height) return Status::Ok;
-    if (!WithinCaps(canvasW, canvasH)) {
+    if (!WithinCaps(canvasW, canvasH, maxPixels)) {
         *why = Format(L"has a %llux%llu canvas, more pixels than allowed", canvasW, canvasH);
         return Status::TooManyPixels;
     }
@@ -160,6 +161,7 @@ Status PlaceOnCanvas(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, IWICBi
 struct Keep {
     bool alpha = false;
     int maxSide = 0;
+    uint64_t maxPixels = kMaxSourcePixels;
 };
 
 Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out, std::wstring *why, Keep keep = {}) {
@@ -170,7 +172,7 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
         return Status::Failed;
     }
     // The size comes from the file's header; no pixel has been decoded yet.
-    if (!WithinCaps(w, h)) {
+    if (!WithinCaps(w, h, keep.maxPixels)) {
         *why = Format(L"is %ux%u, more pixels than allowed", w, h);
         return Status::TooManyPixels;
     }
@@ -185,7 +187,7 @@ Status Decode(IWICImagingFactory *wic, IWICBitmapDecoder *decoder, Picture *out,
         return Status::Failed;
     }
     ComPtr<IWICBitmapSource> source = converter;
-    const Status placed = PlaceOnCanvas(wic, decoder, frame.Get(), source, &w, &h, why);
+    const Status placed = PlaceOnCanvas(wic, decoder, frame.Get(), source, &w, &h, why, keep.maxPixels);
     if (placed != Status::Ok) return placed;
 
     int ow = 0, oh = 0;
@@ -331,8 +333,8 @@ Status NormalizeBytes(const uint8_t *bytes, size_t size, Picture *out, std::wstr
     return FromBytes(bytes, size, out, why, Keep{});
 }
 
-Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why) {
-    return FromBytes(bytes, size, out, why, Keep{true, maxSide});
+Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out, std::wstring *why, uint64_t maxPixels) {
+    return FromBytes(bytes, size, out, why, Keep{true, maxSide, maxPixels});
 }
 
 bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
