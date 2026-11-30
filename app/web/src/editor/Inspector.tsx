@@ -205,6 +205,8 @@ function SettingTiles({ settings, label }: { settings: Setting[]; label: string 
         return (
           <button key={st.id} type="button" className={cx('pick', on && 'on')} role="switch" aria-checked={on}
             title={st.detail || undefined} onClick={() => writer('wallpaper', st.id)(on ? 'off' : 'on')}>
+            {/* Named on its section's heading while it is on, as a switch is. */}
+            <Says text={on ? st.label : null} />
             <span className="picbox">
               <img className="pic" src={ORIGIN + st.image} alt="" draggable={false} />
               <span className="tick" aria-hidden="true">{on && <Checkmark12Filled />}</span>
