@@ -139,9 +139,11 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `%ProgramData%\AnimeLogon\stills\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景设置的主题各有一张按这些设置渲染的场景静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
 | `%ProgramData%\AnimeLogon\plugins\`、`%ProgramData%\AnimeLogon\plugin-runs.ini` | 各已安装插件的程序在两次锁屏之间保存的内容，每个对应主题一个文件夹（`plugins\<插件 id>\<主题 id>\`），以及各插件的程序上次在锁屏界面上如何结束。只由锁屏程序写入。 |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | 各组件后台连续崩溃或超时的次数，`<组件 id>=<次数>,<哈希>`；达到 3 次后不再启动，直到组件更新。由服务写入。 |
-| `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志，`backends\<组件 id>.log` 是组件后台在开机登录界面上输出的内容。 |
+| `%ProgramData%\AnimeLogon\frontend-health.ini` | 各组件前端脚本的同类计数。由锁屏写入。 |
+| `components\<组件 id>\keep.data`（在上面的组件文件夹里） | 组件前端脚本为下一次锁屏保存的内容（`keep`），每个放置一份。只有 SYSTEM 能读；由锁屏写入，随组件一起删除。 |
+| `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志，`backends\<组件 id>.log` 是组件后台在开机登录界面上输出的内容，`frontends\<组件 id>.log` 是组件前端脚本输出的内容。 |
 | `%LOCALAPPDATA%\AnimeLogon\backends\` | 组件后台在你的锁屏上输出的内容，`<组件 id>.log`，以及其每次网络请求的记录。 |
-| `<组件文件夹>\secret.data` | 在“数据”页中为组件填写的令牌，已加密，仅服务可读取；不会导出。 |
+| `components\<组件 id>\secret.data`（在上面的组件文件夹里） | 在“数据”页中为组件填写的令牌，已加密。只有 SYSTEM 能读；不会导出，随组件一起删除。 |
 
 ## 从源码构建
 
@@ -221,7 +223,7 @@ Mozilla Public License 2.0 © 2026 Nomen (helloyork)。详见 [LICENSE](LICENSE)
 
 `vendor/directxtex` 包含 DirectXTex（MIT）中把图片压缩成 BC7、BC4 的部分，导入场景时用它把场景里的图片转成显卡纹理。来源与构建范围见 [SOURCE.md](vendor/directxtex/SOURCE.md)。
 
-`vendor/lua` 包含 Lua 5.4.9（MIT），在沙箱进程 `backend.exe` 中运行组件的后台脚本，设置程序也用它检查组件的脚本能否编译。来源与构建范围见 [SOURCE.md](vendor/lua/SOURCE.md)。
+`vendor/lua` 包含 Lua 5.4.9（MIT），在沙箱进程 `backend.exe` 中运行组件的后台脚本、在沙箱进程 `frontend.exe` 中运行组件的前端脚本，设置程序也用它检查组件的脚本能否编译。来源与构建范围见 [SOURCE.md](vendor/lua/SOURCE.md)。
 
 `vendor/psl` 包含公共后缀列表（Public Suffix List，MPL 2.0）。设置程序、`component_check` 和联网进程 `fetcher.exe` 用它拒绝通配符覆盖整个公共后缀（例如 `*.com`）的组件网络条目。来源见 [SOURCE.md](vendor/psl/SOURCE.md)。
 

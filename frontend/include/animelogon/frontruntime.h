@@ -1,0 +1,175 @@
+// One placement's frontend script as it runs inside frontend.exe: the component's <script lang="lua">
+// in a luaenv State of its own, with the API the script gets, driven by the messages the overlay
+// sends (frontwire.h) and the clock. It has no window, no files and no network; it only answers the
+// overlay, which draws the markup with what it says.
+//
+// What the script gets (beside luaenv.h's libraries):
+//   its own globals      the markup reads the ones it names (PlacementScript::watch). At the end of every
+//                        run of the script -- its first, a handler finishing or waiting -- those
+//                        that changed go to the overlay (Vars), which draws them
+//   keep "name"          the global `name` is kept across lock screens: set now to what it was when
+//                        the screen last went, if anything was kept; returns its value
+//   store, settings, data, session
+//                        read-only: the component's store; this placement's settings; data.battery,
+//                        .power, .media, .system, .network, .keyboard, .wallpaper, .user (the tables
+//                        the markup reads under those names); session.state and .user
+//   service.name(...)    calls the backend and waits: what it returns, or nil, why (unavailable,
+//                        timeout, undefined, error or the backend's own reason). service.ready
+//   act("name"[, n])     an action AnimeLogon carries out, as a <button>'s action names it; with n
+//                        it is "name:n" ("system.volume.set", 40). The overlay carries out only those
+//                        whose name the script writes out as act's first argument
+//   on_key("key", fn)    fn(key) when that key is pressed and the screen gives it to this component:
+//                        one key press in all each time the screen comes up (D123)
+//   on_signal("name", fn) fn(value) when the backend sends signal("name", value)
+//   on_data(fn)          fn(what) when the store ("store") or the data it reads ("data") changed
+//   on_session(fn)       fn(session) when who is at the screen changed
+//   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
+//   json.decode/encode; xml, rss, ics: .decode gives nil, "unsupported"
+// The markup's on:press={name(...)} runs the global function `name`; a <slider> bound to a variable
+// sets it.
+//
+// Every handler runs in a coroutine of its own with its own instruction budget, so one waiting for
+// the backend holds nothing else up. A handler over its budget is abandoned (Timeout); one that fails
+// is logged.
+#pragma once
+
+#include <windows.h>
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "animelogon/frontwire.h"
+#include "animelogon/luaenv.h"
+
+namespace animelogon::front {
+
+constexpr size_t kMaxTimers = 64;
+constexpr size_t kMaxHandlers = 16;     // on_data, on_session, and each name's on_signal
+constexpr size_t kMaxSignalNames = 32;
+constexpr size_t kMaxKept = 16;         // names one placement keeps
+constexpr size_t kMaxNameLength = 64;   // characters of a kept or signalled name
+constexpr size_t kMaxWaiting = 64;      // handlers waiting at once
+constexpr size_t kMaxActsPerRun = 16;
+constexpr double kShortestTimer = 1.0;
+constexpr int kMaxLogLines = 50;        // lines one run may print
+constexpr size_t kDefaultMemory = 16ull * 1024 * 1024;
+constexpr long long kDefaultInstructions = 5'000'000;
+
+// Who is running a script right now, for a watchdog on another thread: GetTickCount64 when the run
+// began (0 while none runs) and the state, to Interrupt it.
+struct Watch {
+    std::atomic<ULONGLONG> since{0};
+    std::atomic<luaenv::State *> state{nullptr};
+};
+
+class Runtime {
+public:
+    // `send` gets every message for the overlay, in order; each says which placement it is. `clock`
+    // gives seconds from any start (tests give their own); by default the steady clock. `watch` may
+    // be null.
+    Runtime(uint32_t instance, std::function<void(const Message &)> send, std::function<double()> clock = {}, Watch *watch = nullptr);
+    ~Runtime();
+    Runtime(const Runtime &) = delete;
+    Runtime &operator=(const Runtime &) = delete;
+
+    // Makes the state from Start's shared parts and this placement's own, and runs the script once.
+    // False, having sent Failed, when it does not compile or its first run fails.
+    bool Start(const Message &start, const PlacementScript &placement);
+    // Event, Key, Bind, Store, Data, Session, Ready, Reply or Signal.
+    void Take(const Message &message);
+    // Runs what is due: timers, and handlers whose wait is over.
+    void Advance();
+    // Seconds until the next timer is due; negative when none is.
+    double Due() const;
+
+    bool started() const { return started_; }
+    uint32_t instance() const { return instance_; }
+    luaenv::State *state() { return state_.get(); }
+    // The globals the markup reads as last sent, by name (tests).
+    const std::map<std::wstring, expr::Value> &Shown() const { return shown_; }
+
+private:
+    struct Task;
+    struct Timer {
+        uint64_t id = 0;
+        double due = 0, period = 0;  // period 0: once
+        int ref = 0;
+    };
+    struct Answer {
+        bool ok = false;
+        std::vector<expr::Value> values;
+        std::wstring why;
+    };
+
+    // Starts a handler: `push` pushes the function and its arguments and says how many arguments,
+    // or -1 when there is nothing to run.
+    bool Run(const std::function<int(lua_State *)> &push);
+    void Step(Task *task, int args);
+    void End(Task *task);
+    void Flush();
+    void FlushNames(const std::vector<std::wstring> &names, std::map<std::wstring, expr::Value> *sent, Kind kind);
+    void Log(const std::string &line);
+    void OpenApi();
+    // A read-only table standing for `backing` (store, settings, data, session): reads go through to
+    // it, writes fail with words that say whose it is. Made once as global `name`; Back replaces what
+    // it stands for.
+    void Proxy(const char *name, const expr::Value &backing);
+    void Back(const char *name, const expr::Value &backing);
+    void Handlers(const std::vector<int> &list, const std::function<int(lua_State *)> &push);
+    // The value at `index` as the overlay can take it; one of the read-only tables as what it stands
+    // for. False with `why`.
+    bool Convert(lua_State *L, int index, expr::Value *out, std::wstring *why);
+
+    static Runtime *Of(lua_State *L);
+    static int Keep(lua_State *L);
+    static int Act(lua_State *L);
+    static int OnKey(lua_State *L);
+    static int OnSignal(lua_State *L);
+    static int OnData(lua_State *L);
+    static int OnSession(lua_State *L);
+    static int Every(lua_State *L);
+    static int After(lua_State *L);
+    int AddTimer(lua_State *L, bool repeat);
+    static int ServiceIndex(lua_State *L);
+    static int ServiceCall(lua_State *L);
+    static int ReadOnly(lua_State *L);
+    static int Pairs(lua_State *L);
+    static int Length(lua_State *L);
+    static int Unsupported(lua_State *L);
+
+    uint32_t instance_;
+    std::function<void(const Message &)> send_;
+    std::function<double()> clock_;
+    Watch *watch_;
+    std::unique_ptr<luaenv::State> state_;
+    int64_t instructions_ = kDefaultInstructions;
+    bool started_ = false;
+    std::wstring mainError_;
+    std::vector<std::wstring> watched_;
+    std::map<std::wstring, expr::Value> shown_;        // the watched globals as last sent
+    std::map<std::wstring, std::wstring> unshown_;     // ones that could not be sent, and why (logged once)
+    std::vector<std::wstring> keepNames_;
+    expr::Value kept_;                                 // what was kept last time, a table
+    std::map<std::wstring, expr::Value> keptSent_;     // the kept globals as last sent
+    std::map<std::wstring, int> keys_;                 // on_key: the handler of each key
+    bool keysChanged_ = false;
+    std::map<std::wstring, std::vector<int>> signals_;
+    std::vector<int> onData_, onSession_;
+    bool ready_ = false;
+    std::map<std::string, int> proxies_;               // global name -> the proxy, by reference
+    std::vector<Timer> timers_;
+    uint64_t timerId_ = 0;
+    std::map<lua_State *, std::unique_ptr<Task>> tasks_;
+    std::map<uint64_t, Task *> waiting_;
+    std::map<uint64_t, Answer> answered_;
+    uint64_t token_ = 0;
+    int logged_ = 0;
+    size_t acted_ = 0;  // actions in the run going on
+};
+
+}  // namespace animelogon::front

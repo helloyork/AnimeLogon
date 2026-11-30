@@ -1302,6 +1302,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.store = &store_;
     moment.ready = ready_;
     moment.pending = pending_;
+    moment.script = &script_;
     skin::Resolved drawn = instance_->Render(moment);
     // A sound plays as it comes in: one there the first time is part of how the component starts.
     std::set<std::wstring> sounds;
@@ -1517,6 +1518,14 @@ void SkinView::SetService(bool ready, const std::vector<std::wstring> &pending) 
     pending_ = pending;
     // Evaluated again with the store's version: both come from the component's backend.
     if (instance_ && instance_->reads().service) ++storeVersion_;
+}
+
+void SkinView::SetScript(const expr::Value &variables) {
+    // Each change comes as another table, never one changed in place.
+    if (variables.type() == script_.type() && variables.table() == script_.table()) return;
+    script_ = variables;
+    // Evaluated again with the store's version: both are the component's own.
+    if (instance_ && instance_->reads().script) ++storeVersion_;
 }
 
 unsigned SkinView::PartsRead() const {

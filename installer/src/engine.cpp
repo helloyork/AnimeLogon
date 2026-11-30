@@ -681,6 +681,8 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\backend.exe",false);
     // So does the network process that sends their requests, in a sandbox of its own.
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\fetcher.exe",false);
+    // So do their frontend scripts, beside the lock screen.
+    if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\frontend.exe",false);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.scene_acl"),e));
 
     // The still the logon screen covers itself with until the overlay has baked the theme's. One

@@ -12,6 +12,11 @@ add_dependencies(animelogon_tests backend)
 # Their network: the list's rules, secrets, the policy, fetch and ws.connect, and fetcher.exe.
 target_sources(animelogon_tests PRIVATE network_tests.cpp)
 add_dependencies(animelogon_tests fetcher)
+# Their frontend scripts: reading the script, the markup's variables, the messages, the script's API,
+# and frontend.exe in its sandbox with the screen's side around it.
+target_sources(animelogon_tests PRIVATE frontend_tests.cpp)
+target_link_libraries(animelogon_tests PRIVATE animelogon_frontend_lua)
+add_dependencies(animelogon_tests frontend)
 # The theme list the logon screen moves through, and the sign-in picture handed to the agent.
 target_sources(animelogon_tests PRIVATE rotation_tests.cpp)
 # The wallpaper blur on the graphics card against the same blur on the processor, on WARP.

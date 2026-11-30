@@ -125,6 +125,9 @@ void Runtime::OpenApi() {
             lua_setfield(L, -2, "user");
         }
         lua_setglobal(L, "session");
+        // A one-time word to the frontend scripts.
+        lua_pushcfunction(L, &Runtime::Signal);
+        lua_setglobal(L, "signal");
         const struct {
             const char *name;
             lua_CFunction f;
@@ -255,10 +258,12 @@ void Runtime::Step(Task *task, int args) {
     state_->Disarm();
     busy_ = 0;
     // What it changed goes out before anything else it says: an answer arrives after its writes,
-    // and so do the events it emitted.
+    // and so do the events it emitted and its signals.
     Flush();
     for (Message &m : emitted_) send_(m);
     emitted_.clear();
+    for (Message &m : signals_) send_(m);
+    signals_.clear();
     auto reply = [&](bool ok, std::vector<expr::Value> values, const std::wstring &why) {
         if (task->what != What::Call) return;
         Message m;
@@ -679,6 +684,50 @@ int Runtime::OnInstances(lua_State *L) {
 int Runtime::OnStop(lua_State *L) {
     Runtime *r = Of(L);
     return r->AddHandler(L, r->onStop_, "on_stop");
+}
+
+int Runtime::Signal(lua_State *L) {
+    Runtime *r = Of(L);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    const std::wstring name = FromUtf8(std::string_view(text, length));
+    if (!expr::IsName(name) || name.size() > 64) return luaL_argerror(L, 1, "a signal's name: a Lua name");
+    expr::Value value;
+    std::wstring why;
+    if (!luaenv::ToValue(L, 2, &value, &why)) return luaL_argerror(L, 2, ToUtf8(why).c_str());
+    // For one placement (a table of instances, or its id), or for all of them.
+    std::wstring id, theme;
+    if (lua_type(L, 3) == LUA_TTABLE) {
+        if (lua_getfield(L, 3, "id") == LUA_TSTRING) id = FromUtf8(lua_tostring(L, -1));
+        if (lua_getfield(L, 3, "theme") == LUA_TSTRING) theme = FromUtf8(lua_tostring(L, -1));
+        lua_pop(L, 2);
+        if (id.empty()) return luaL_argerror(L, 3, "a placement, as instances has them");
+    } else if (lua_type(L, 3) == LUA_TSTRING) {
+        id = FromUtf8(lua_tostring(L, 3));
+    } else if (!lua_isnoneornil(L, 3)) {
+        return luaL_argerror(L, 3, "a placement, its id, or nil for every placement");
+    }
+    // Held to a pace: the lock screen is not flooded.
+    const double now = r->clock_();
+    if (now - r->signalsSince_ >= 1.0) {
+        r->signalsSince_ = now;
+        r->signalled_ = 0;
+    }
+    if (++r->signalled_ > kMaxSignalsPerSecond) {
+        if (r->signalled_ == kMaxSignalsPerSecond + 1) r->Log("more signals than 20 in a second are left out");
+        return 0;
+    }
+    Message m;
+    m.kind = Kind::Signal;
+    m.component = r->component_;
+    m.function = name;
+    m.values = {std::move(value)};
+    m.caller = id;
+    m.text = theme;
+    if (Encode(m).size() > kMaxSignalBytes) return luaL_argerror(L, 2, "too large for a signal");
+    // Sent at the end of the run, after what it wrote: a frontend hearing it sees the store as new.
+    r->signals_.push_back(std::move(m));
+    return 0;
 }
 
 int Runtime::OnPush(lua_State *L) {

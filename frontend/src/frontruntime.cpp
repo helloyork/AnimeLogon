@@ -1,0 +1,755 @@
+#include "animelogon/frontruntime.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "lauxlib.h"
+#include "lua.h"
+
+#include "animelogon/alc.h"
+#include "animelogon/text.h"
+
+namespace animelogon::front {
+namespace {
+
+const char *const kRuntimeKey = "animelogon.frontend";
+const char *const kNextKey = "animelogon.next";
+constexpr size_t kMaxReason = 200;   // characters of a failed call's reason
+constexpr size_t kMaxAction = 128;   // characters of an action act() asks for
+// Room a Vars or Keep leaves in a message for everything around its values.
+constexpr size_t kMessageRoom = 4096;
+
+double SteadySeconds() {
+    static LARGE_INTEGER frequency = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return f;
+    }();
+    LARGE_INTEGER now{};
+    QueryPerformanceCounter(&now);
+    return (double)now.QuadPart / (double)frequency.QuadPart;
+}
+
+expr::Value EmptyTable() { return expr::Value::Of(std::make_shared<expr::Table>()); }
+
+expr::Value SessionValue(bool locked, const std::wstring &user) {
+    auto t = std::make_shared<expr::Table>();
+    t->fields[L"state"] = expr::Value::String(locked ? L"locked" : L"startup");
+    if (locked && !user.empty()) t->fields[L"user"] = expr::Value::String(user);
+    return expr::Value::Of(std::move(t));
+}
+
+expr::Value FieldOf(const expr::Value &table, const std::wstring &name) {
+    const expr::Table *t = table.table();
+    if (!t) return {};
+    const auto it = t->fields.find(name);
+    return it == t->fields.end() ? expr::Value() : it->second;
+}
+
+// The words a read-only table's writes fail with.
+const char *ReadOnlyWords(const std::string &name) {
+    if (name == "store") return "store is read-only in the frontend script: call the backend (service.name) to change it";
+    if (name == "settings") return "settings is read-only: the person sets them on the theme page";
+    if (name == "service") return "service holds the backend's functions: the frontend script calls them, it does not set them";
+    if (name == "session") return "session is read-only";
+    return "data is read-only";
+}
+
+}  // namespace
+
+struct Runtime::Task {
+    lua_State *co = nullptr;
+    int ref = LUA_NOREF;
+    bool main = false;
+    uint64_t token = 0;  // the call it waits for; 0 while it runs
+};
+
+Runtime::Runtime(uint32_t instance, std::function<void(const Message &)> send, std::function<double()> clock, Watch *watch)
+    : instance_(instance), send_(std::move(send)), clock_(clock ? std::move(clock) : std::function<double()>(SteadySeconds)), watch_(watch) {}
+
+Runtime::~Runtime() {
+    if (watch_ && watch_->state.load() == state_.get()) watch_->state = nullptr;
+    tasks_.clear();
+    waiting_.clear();
+    state_.reset();
+}
+
+Runtime *Runtime::Of(lua_State *L) {
+    lua_getfield(L, LUA_REGISTRYINDEX, kRuntimeKey);
+    auto *r = static_cast<Runtime *>(lua_touserdata(L, -1));
+    lua_pop(L, 1);
+    return r;
+}
+
+void Runtime::Log(const std::string &line) {
+    // A run that prints without end is cut short: its first lines are enough to see what it does.
+    if (++logged_ > kMaxLogLines) {
+        if (logged_ != kMaxLogLines + 1) return;
+        Message cut;
+        cut.kind = Kind::Log;
+        cut.instance = instance_;
+        cut.text = L"(more lines from this run are left out)";
+        send_(cut);
+        return;
+    }
+    Message m;
+    m.kind = Kind::Log;
+    m.instance = instance_;
+    m.text = FromUtf8(line);
+    if (m.text.size() > kMaxText) m.text.resize(kMaxText);
+    send_(m);
+}
+
+void Runtime::Proxy(const char *name, const expr::Value &backing) {
+    state_->Protected([&](lua_State *L) {
+        lua_newtable(L);                    // the table the script sees
+        lua_createtable(L, 0, 5);           // its metatable
+        luaenv::Push(L, backing.table() ? backing : EmptyTable());
+        lua_setfield(L, -2, "__index");
+        lua_pushstring(L, name);
+        lua_pushcclosure(L, &Runtime::ReadOnly, 1);
+        lua_setfield(L, -2, "__newindex");
+        lua_pushcfunction(L, &Runtime::Pairs);
+        lua_setfield(L, -2, "__pairs");
+        lua_pushcfunction(L, &Runtime::Length);
+        lua_setfield(L, -2, "__len");
+        lua_pushstring(L, name);  // getmetatable gives this, and setmetatable refuses to change it
+        lua_setfield(L, -2, "__metatable");
+        lua_setmetatable(L, -2);
+        lua_pushvalue(L, -1);
+        proxies_[name] = luaL_ref(L, LUA_REGISTRYINDEX);
+        lua_setglobal(L, name);
+    });
+}
+
+void Runtime::Back(const char *name, const expr::Value &backing) {
+    const auto it = proxies_.find(name);
+    if (it == proxies_.end()) return;
+    const int ref = it->second;
+    state_->Protected([&](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+        if (!lua_getmetatable(L, -1)) return;
+        luaenv::Push(L, backing.table() ? backing : EmptyTable());
+        lua_setfield(L, -2, "__index");
+        lua_pop(L, 2);
+    });
+}
+
+void Runtime::OpenApi() {
+    state_->Protected([this](lua_State *L) {
+        lua_pushlightuserdata(L, this);
+        lua_setfield(L, LUA_REGISTRYINDEX, kRuntimeKey);
+        // pairs() of a read-only table walks what it stands for with the base library's next,
+        // whatever the script makes of the global.
+        lua_getglobal(L, "next");
+        lua_setfield(L, LUA_REGISTRYINDEX, kNextKey);
+        // service: its functions by name, and ready.
+        lua_newtable(L);
+        lua_createtable(L, 0, 3);
+        lua_pushcfunction(L, &Runtime::ServiceIndex);
+        lua_setfield(L, -2, "__index");
+        lua_pushstring(L, "service");
+        lua_pushcclosure(L, &Runtime::ReadOnly, 1);
+        lua_setfield(L, -2, "__newindex");
+        lua_pushstring(L, "service");
+        lua_setfield(L, -2, "__metatable");
+        lua_setmetatable(L, -2);
+        lua_setglobal(L, "service");
+        const struct {
+            const char *name;
+            lua_CFunction f;
+        } functions[] = {{"keep", &Runtime::Keep},           {"act", &Runtime::Act},         {"on_key", &Runtime::OnKey},
+                         {"on_signal", &Runtime::OnSignal},  {"on_data", &Runtime::OnData},  {"on_session", &Runtime::OnSession},
+                         {"every", &Runtime::Every},         {"after", &Runtime::After}};
+        for (const auto &f : functions) {
+            lua_pushcfunction(L, f.f);
+            lua_setglobal(L, f.name);
+        }
+        // Decoders that come later: their names are taken now, and say so.
+        for (const char *name : {"xml", "rss", "ics"}) {
+            lua_newtable(L);
+            lua_pushcfunction(L, &Runtime::Unsupported);
+            lua_setfield(L, -2, "decode");
+            lua_setglobal(L, name);
+        }
+    });
+}
+
+bool Runtime::Start(const Message &start, const PlacementScript &placement) {
+    instructions_ = start.instructions > 0 ? start.instructions : kDefaultInstructions;
+    watched_ = placement.watch;
+    kept_ = placement.kept.table() ? placement.kept : EmptyTable();
+    ready_ = start.ready;
+    auto fail = [&](const std::wstring &why) {
+        Message m;
+        m.kind = Kind::Failed;
+        m.instance = instance_;
+        m.text = why.size() > kMaxText ? why.substr(0, kMaxText) : why;
+        send_(m);
+        return false;
+    };
+    state_ = std::make_unique<luaenv::State>(start.memory ? (size_t)start.memory : kDefaultMemory);
+    if (!state_->ok()) return fail(L"the script's Lua state could not be made");
+    state_->SetModules(start.modules);
+    state_->SetPrint([this](const std::string &line) { Log(line); });
+    OpenApi();
+    Proxy("store", start.store);
+    Proxy("settings", placement.settings);
+    Proxy("data", start.data);
+    Proxy("session", SessionValue(start.locked, start.user));
+    std::string why;
+    int main = LUA_NOREF;
+    if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
+    mainError_.clear();
+    Run([main](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, main);
+        return 0;
+    });
+    state_->Protected([main](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, main); });
+    if (!mainError_.empty()) return fail(mainError_);
+    started_ = true;
+    return true;
+}
+
+bool Runtime::Run(const std::function<int(lua_State *)> &push) {
+    if (tasks_.size() >= kMaxWaiting) {
+        Log("too many handlers are waiting -- this one is not run");
+        return false;
+    }
+    lua_State *co = nullptr;
+    int ref = LUA_NOREF, args = -1;
+    std::string why;
+    const bool made = state_->Protected(
+        [&](lua_State *L) {
+            co = lua_newthread(L);
+            ref = luaL_ref(L, LUA_REGISTRYINDEX);
+            const int top = lua_gettop(L);
+            args = push(L);
+            if (args < 0) {
+                lua_settop(L, top);
+                return;
+            }
+            if (!lua_checkstack(co, args + 1)) luaL_error(L, "the handler's stack is full");
+            lua_xmove(L, co, args + 1);
+        },
+        &why);
+    if (!made || args < 0) {
+        if (ref != LUA_NOREF) state_->Protected([ref](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, ref); });
+        if (!made) Log("a handler could not be started: " + why);
+        return false;
+    }
+    auto task = std::make_unique<Task>();
+    task->co = co;
+    task->ref = ref;
+    task->main = !started_;
+    Task *t = task.get();
+    tasks_[co] = std::move(task);
+    Step(t, args);
+    return true;
+}
+
+void Runtime::Step(Task *task, int args) {
+    if (watch_) {
+        watch_->state = state_.get();
+        watch_->since = GetTickCount64();
+    }
+    logged_ = 0;
+    acted_ = 0;
+    state_->Arm(instructions_);
+    int results = 0;
+    const int status = lua_resume(task->co, state_->L(), args, &results);
+    const bool over = state_->OverBudget();
+    state_->Disarm();
+    if (watch_) watch_->since = 0;
+    // What the markup reads goes to the overlay at the end of every run.
+    Flush();
+    if (status == LUA_YIELD) {
+        lua_pop(task->co, results);
+        if (task->token) return;  // waiting for the backend
+        Log("a handler yielded without waiting for anything -- it is ended");
+        return End(task);
+    }
+    if (status == LUA_OK) return End(task);
+    std::string message = lua_type(task->co, -1) == LUA_TSTRING ? lua_tostring(task->co, -1) : "an error that is not a message";
+    std::string trace;
+    state_->Protected([&](lua_State *L) {
+        luaL_traceback(L, task->co, nullptr, 0);
+        trace = lua_tostring(L, -1) ? lua_tostring(L, -1) : "";
+        lua_pop(L, 1);
+    });
+    const bool stopped = message.find(luaenv::kStopped) != std::string::npos;
+    if (over || stopped) {
+        Message m;
+        m.kind = Kind::Timeout;
+        m.instance = instance_;
+        m.text = FromUtf8(message);
+        if (m.text.size() > kMaxText) m.text.resize(kMaxText);
+        send_(m);
+    }
+    Log("error: " + message + (trace.empty() ? "" : "\n" + trace));
+    if (task->main) mainError_ = FromUtf8(message);
+    End(task);
+}
+
+void Runtime::End(Task *task) {
+    lua_State *co = task->co;
+    const int ref = task->ref;
+    if (task->token) waiting_.erase(task->token);
+    lua_closethread(co, state_->L());
+    state_->Protected([ref](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, ref); });
+    tasks_.erase(co);
+}
+
+bool Runtime::Convert(lua_State *L, int index, expr::Value *out, std::wstring *why) {
+    index = lua_absindex(L, index);
+    // One of the read-only tables: what it stands for.
+    if (lua_type(L, index) == LUA_TTABLE)
+        for (const auto &[name, ref] : proxies_) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            const bool same = lua_rawequal(L, -1, index);
+            lua_pop(L, 1);
+            if (!same) continue;
+            lua_getmetatable(L, index);
+            lua_getfield(L, -1, "__index");
+            const bool ok = luaenv::ToValue(L, -1, out, why);
+            lua_pop(L, 2);
+            return ok;
+        }
+    return luaenv::ToValue(L, index, out, why);
+}
+
+void Runtime::Flush() {
+    FlushNames(watched_, &shown_, Kind::Vars);
+    FlushNames(keepNames_, &keptSent_, Kind::Keep);
+    if (keysChanged_) {
+        keysChanged_ = false;
+        Message m;
+        m.kind = Kind::Keys;
+        m.instance = instance_;
+        for (const auto &[key, ref] : keys_) m.names.push_back(key);
+        send_(m);
+    }
+}
+
+void Runtime::FlushNames(const std::vector<std::wstring> &names, std::map<std::wstring, expr::Value> *sent, Kind kind) {
+    if (names.empty()) return;
+    std::vector<Change> changes;
+    std::vector<std::pair<std::wstring, std::wstring>> problems;
+    state_->Protected([&](lua_State *L) {
+        // Read raw: a script's metatable on its globals runs nothing here.
+        lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+        const int globals = lua_gettop(L);
+        for (const std::wstring &name : names) {
+            const std::string key = ToUtf8(name);
+            lua_pushlstring(L, key.data(), key.size());
+            lua_rawget(L, globals);
+            expr::Value v;
+            std::wstring why;
+            if (!Convert(L, -1, &v, &why)) {
+                problems.emplace_back(name, why);
+                v = expr::Value();
+            }
+            lua_pop(L, 1);
+            const auto was = sent->find(name);
+            const expr::Value before = was == sent->end() ? expr::Value() : was->second;
+            if (luaenv::Same(before, v)) continue;
+            changes.push_back({name, v.nil(), v});
+        }
+        lua_pop(L, 1);
+    });
+    for (const auto &[name, why] : problems) {
+        if (unshown_[name] == why) continue;
+        unshown_[name] = why;
+        Log(ToUtf8(name) + " cannot be shown: " + ToUtf8(why));
+    }
+    if (changes.empty()) return;
+    Message m;
+    m.kind = kind;
+    m.instance = instance_;
+    m.changes = changes;
+    if (Encode(m).size() + kMessageRoom <= kMaxFromHost) {
+        for (const Change &c : changes) (*sent)[c.name] = c.value;
+        send_(m);
+        return;
+    }
+    // Too much for one message: each on its own, and one too large for a message is left out.
+    for (const Change &c : changes) {
+        Message one;
+        one.kind = kind;
+        one.instance = instance_;
+        one.changes = {c};
+        if (Encode(one).size() + kMessageRoom > kMaxFromHost) {
+            if (unshown_[c.name] != L"too large") {
+                unshown_[c.name] = L"too large";
+                Log(ToUtf8(c.name) + " cannot be shown: it is too large");
+            }
+            continue;
+        }
+        (*sent)[c.name] = c.value;
+        send_(one);
+    }
+}
+
+void Runtime::Handlers(const std::vector<int> &list, const std::function<int(lua_State *)> &push) {
+    const std::vector<int> refs = list;
+    for (int ref : refs)
+        Run([&](lua_State *L) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            return push(L);
+        });
+}
+
+void Runtime::Take(const Message &m) {
+    if (!started_) return;
+    switch (m.kind) {
+        case Kind::Event: {
+            const std::string name = ToUtf8(m.text);
+            const bool ran = expr::IsName(m.text) && Run([&](lua_State *L) -> int {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+                lua_pushlstring(L, name.data(), name.size());
+                lua_rawget(L, -2);  // raw: a metatable the script gave its globals runs nothing here
+                lua_remove(L, -2);
+                if (!lua_isfunction(L, -1)) return -1;
+                for (const expr::Value &v : m.values) luaenv::Push(L, v);
+                return (int)m.values.size();
+            });
+            if (!ran) Log("the markup calls " + name + ", which is not a function of the frontend script");
+            break;
+        }
+        case Kind::Key: {
+            const auto it = keys_.find(m.text);
+            if (it == keys_.end()) break;
+            const int ref = it->second;
+            const std::string key = ToUtf8(m.text);
+            Run([&](lua_State *L) {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+                lua_pushlstring(L, key.data(), key.size());
+                return 1;
+            });
+            break;
+        }
+        case Kind::Bind: {
+            // A slider on one of the variables the markup reads: it is set, and goes back as any change.
+            if (std::find(watched_.begin(), watched_.end(), m.text) == watched_.end() || m.values.size() != 1 ||
+                m.values[0].type() != expr::Value::Type::Number)
+                break;
+            const std::string name = ToUtf8(m.text);
+            state_->Protected([&](lua_State *L) {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+                lua_pushlstring(L, name.data(), name.size());
+                lua_pushnumber(L, std::clamp(m.values[0].number(), 0.0, 1.0));
+                lua_rawset(L, -3);
+                lua_pop(L, 1);
+            });
+            Flush();
+            break;
+        }
+        case Kind::Store:
+            Back("store", m.store);
+            Handlers(onData_, [](lua_State *L) {
+                lua_pushliteral(L, "store");
+                return 1;
+            });
+            break;
+        case Kind::Data:
+            Back("data", m.data);
+            Handlers(onData_, [](lua_State *L) {
+                lua_pushliteral(L, "data");
+                return 1;
+            });
+            break;
+        case Kind::Session:
+            Back("session", SessionValue(m.locked, m.user));
+            Handlers(onSession_, [this](lua_State *L) {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, proxies_["session"]);
+                return 1;
+            });
+            break;
+        case Kind::Ready: ready_ = m.ready; break;
+        case Kind::Reply:
+            if (waiting_.count(m.token)) {
+                std::wstring why = m.text;
+                if (why.size() > kMaxReason) why.resize(kMaxReason);
+                answered_[m.token] = {m.ok, m.values, why.empty() && !m.ok ? L"error" : why};
+            }
+            break;
+        case Kind::Signal: {
+            const auto it = signals_.find(m.text);
+            if (it == signals_.end()) break;
+            const expr::Value value = m.values.empty() ? expr::Value() : m.values[0];
+            Handlers(it->second, [&](lua_State *L) {
+                luaenv::Push(L, value);
+                return 1;
+            });
+            break;
+        }
+        default: break;
+    }
+}
+
+void Runtime::Advance() {
+    if (!started_) return;
+    while (!answered_.empty()) {
+        const auto first = answered_.begin();
+        const uint64_t token = first->first;
+        const Answer answer = std::move(first->second);
+        answered_.erase(first);
+        const auto it = waiting_.find(token);
+        if (it == waiting_.end()) continue;
+        Task *task = it->second;
+        waiting_.erase(it);
+        task->token = 0;
+        int n = 0;
+        const bool pushed = state_->Protected([&](lua_State *L) {
+            if (answer.ok) {
+                for (const expr::Value &v : answer.values) luaenv::Push(L, v);
+                n = (int)answer.values.size();
+            } else {
+                lua_pushnil(L);
+                const std::string why = ToUtf8(answer.why);
+                lua_pushlstring(L, why.data(), why.size());
+                n = 2;
+            }
+            if (!lua_checkstack(task->co, n + 1)) luaL_error(L, "the handler's stack is full");
+            lua_xmove(L, task->co, n);
+        });
+        if (!pushed) {
+            Log("a handler's wait ended with more than it could take -- it is ended");
+            End(task);
+            continue;
+        }
+        Step(task, n);
+    }
+    const double now = clock_();
+    std::vector<uint64_t> due;
+    for (const Timer &t : timers_)
+        if (t.due <= now) due.push_back(t.id);
+    for (uint64_t id : due) {
+        const auto it = std::find_if(timers_.begin(), timers_.end(), [&](const Timer &t) { return t.id == id; });
+        if (it == timers_.end()) continue;
+        const int ref = it->ref;
+        const bool once = it->period <= 0;
+        if (once) {
+            timers_.erase(it);
+        } else {
+            it->due += it->period;
+            if (it->due <= now) it->due = now + it->period;  // fallen behind: not caught up all at once
+        }
+        Run([ref](lua_State *L) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            return 0;
+        });
+        if (once) state_->Protected([ref](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, ref); });
+    }
+}
+
+double Runtime::Due() const {
+    if (!answered_.empty()) return 0;
+    double soonest = -1;
+    const double now = clock_();
+    for (const Timer &t : timers_) {
+        const double in = std::max(0.0, t.due - now);
+        if (soonest < 0 || in < soonest) soonest = in;
+    }
+    return soonest;
+}
+
+// --- the API ------------------------------------------------------------------------------------
+
+int Runtime::Keep(lua_State *L) {
+    Runtime *r = Of(L);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    const std::wstring name = FromUtf8(std::string_view(text, length));
+    if (!expr::IsName(name) || name.size() > kMaxNameLength) return luaL_argerror(L, 1, "the name of a global variable");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    const int globals = lua_gettop(L);
+    if (std::find(r->keepNames_.begin(), r->keepNames_.end(), name) == r->keepNames_.end()) {
+        if (r->keepNames_.size() >= kMaxKept) return luaL_error(L, "keep: a placement keeps at most %d names", (int)kMaxKept);
+        r->keepNames_.push_back(name);
+        // What it was when the screen last went, if anything was kept: that is where it starts.
+        const expr::Value kept = FieldOf(r->kept_, name);
+        if (!kept.nil()) {
+            lua_pushlstring(L, text, length);
+            luaenv::Push(L, kept);
+            lua_rawset(L, globals);
+            r->keptSent_[name] = kept;  // the overlay has it already
+        }
+    }
+    lua_pushlstring(L, text, length);
+    lua_rawget(L, globals);
+    return 1;
+}
+
+int Runtime::Act(lua_State *L) {
+    Runtime *r = Of(L);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    std::wstring action = FromUtf8(std::string_view(text, length));
+    if (!lua_isnoneornil(L, 2)) {
+        if (lua_type(L, 2) == LUA_TNUMBER) {
+            const double n = lua_tonumber(L, 2);
+            if (!std::isfinite(n) || n != std::floor(n) || std::fabs(n) > 100000) return luaL_argerror(L, 2, "a whole number");
+            const std::wstring family = action;
+            // A step or a seek goes one way or the other: +N or -N.
+            const bool withSign = (family.size() > 5 && family.compare(family.size() - 5, 5, L".step") == 0) || family == L"media.seek";
+            action += L":" + std::wstring(withSign && n >= 0 ? L"+" : L"") + std::to_wstring((long long)n);
+        } else if (lua_type(L, 2) == LUA_TSTRING) {
+            size_t n = 0;
+            const char *more = lua_tolstring(L, 2, &n);
+            action += L":" + FromUtf8(std::string_view(more, n));
+        } else {
+            return luaL_argerror(L, 2, "a number or a string");
+        }
+    }
+    if (action.empty() || action.size() > kMaxAction) return luaL_argerror(L, 1, "an action AnimeLogon carries out");
+    if (++r->acted_ > kMaxActsPerRun) return luaL_error(L, "act: at most %d actions in one run", (int)kMaxActsPerRun);
+    Message m;
+    m.kind = Kind::Act;
+    m.instance = r->instance_;
+    m.text = action;
+    r->send_(m);
+    return 0;
+}
+
+int Runtime::OnKey(lua_State *L) {
+    Runtime *r = Of(L);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    const std::wstring key = FromUtf8(std::string_view(text, length));
+    if (key == L"esc" || key == L"escape" || key == L"f11" || key == L"fn")
+        return luaL_argerror(L, 1, "that key always wakes the screen, and no component takes it");
+    if (!alc::KeyCode(key)) return luaL_argerror(L, 1, "a key a component may take, as <keys take> names it");
+    const auto it = r->keys_.find(key);
+    if (it == r->keys_.end() && r->keys_.size() >= alc::kMaxKeys) return luaL_error(L, "on_key: a component takes at most %d keys", (int)alc::kMaxKeys);
+    lua_settop(L, 2);
+    const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    if (it != r->keys_.end()) {
+        luaL_unref(L, LUA_REGISTRYINDEX, it->second);
+        it->second = ref;
+    } else {
+        r->keys_[key] = ref;
+        r->keysChanged_ = true;
+    }
+    return 0;
+}
+
+int Runtime::OnSignal(lua_State *L) {
+    Runtime *r = Of(L);
+    size_t length = 0;
+    const char *text = luaL_checklstring(L, 1, &length);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    const std::wstring name = FromUtf8(std::string_view(text, length));
+    if (!expr::IsName(name) || name.size() > kMaxNameLength) return luaL_argerror(L, 1, "a signal's name: a Lua name");
+    if (!r->signals_.count(name) && r->signals_.size() >= kMaxSignalNames)
+        return luaL_error(L, "on_signal: at most %d names", (int)kMaxSignalNames);
+    std::vector<int> &list = r->signals_[name];
+    if (list.size() >= kMaxHandlers) return luaL_error(L, "on_signal: at most %d functions for one name", (int)kMaxHandlers);
+    lua_settop(L, 2);
+    list.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
+    return 0;
+}
+
+int Runtime::OnData(lua_State *L) {
+    Runtime *r = Of(L);
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    if (r->onData_.size() >= kMaxHandlers) return luaL_error(L, "on_data takes at most %d functions", (int)kMaxHandlers);
+    lua_settop(L, 1);
+    r->onData_.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
+    return 0;
+}
+
+int Runtime::OnSession(lua_State *L) {
+    Runtime *r = Of(L);
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    if (r->onSession_.size() >= kMaxHandlers) return luaL_error(L, "on_session takes at most %d functions", (int)kMaxHandlers);
+    lua_settop(L, 1);
+    r->onSession_.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
+    return 0;
+}
+
+int Runtime::Every(lua_State *L) { return Of(L)->AddTimer(L, true); }
+int Runtime::After(lua_State *L) { return Of(L)->AddTimer(L, false); }
+
+int Runtime::AddTimer(lua_State *L, bool repeat) {
+    const double asked = luaL_checknumber(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    if (!(asked == asked)) return luaL_argerror(L, 1, "a number of seconds");
+    if (timers_.size() >= kMaxTimers) return luaL_error(L, "a frontend script has at most %d timers", (int)kMaxTimers);
+    const double seconds = std::max(kShortestTimer, asked);
+    lua_settop(L, 2);
+    Timer t;
+    t.id = ++timerId_;
+    t.ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    t.due = clock_() + seconds;
+    t.period = repeat ? seconds : 0;
+    timers_.push_back(t);
+    return 0;
+}
+
+int Runtime::ServiceIndex(lua_State *L) {
+    Runtime *r = Of(L);
+    if (lua_type(L, 2) != LUA_TSTRING) return 0;
+    size_t length = 0;
+    const char *name = lua_tolstring(L, 2, &length);
+    if (std::string_view(name, length) == "ready") {
+        lua_pushboolean(L, r->ready_);
+        return 1;
+    }
+    if (!expr::IsName(FromUtf8(std::string_view(name, length)))) return 0;
+    lua_pushvalue(L, 2);
+    lua_pushcclosure(L, &Runtime::ServiceCall, 1);
+    return 1;
+}
+
+int Runtime::ServiceCall(lua_State *L) {
+    Runtime *r = Of(L);
+    const auto it = r->tasks_.find(L);
+    if (it == r->tasks_.end() || !lua_isyieldable(L))
+        return luaL_error(L, "a call of the backend waits for its answer, so it is made from a handler, not from a coroutine of the script's own");
+    if (r->waiting_.size() >= kMaxWaiting) return luaL_error(L, "too many handlers are waiting");
+    std::vector<expr::Value> args;
+    for (int i = 1; i <= lua_gettop(L); ++i) {
+        expr::Value v;
+        std::wstring why;
+        if (!r->Convert(L, i, &v, &why)) return luaL_error(L, "argument %d: %s", i, ToUtf8(why).c_str());
+        args.push_back(std::move(v));
+    }
+    const uint64_t token = ++r->token_;
+    it->second->token = token;
+    r->waiting_[token] = it->second.get();
+    Message m;
+    m.kind = Kind::Call;
+    m.instance = r->instance_;
+    m.token = token;
+    m.text = FromUtf8(lua_tostring(L, lua_upvalueindex(1)));
+    m.values = std::move(args);
+    r->send_(m);
+    return lua_yield(L, 0);
+}
+
+int Runtime::ReadOnly(lua_State *L) { return luaL_error(L, "%s", ReadOnlyWords(lua_tostring(L, lua_upvalueindex(1)))); }
+
+int Runtime::Pairs(lua_State *L) {
+    if (!lua_getmetatable(L, 1)) return luaL_error(L, "not a read-only table");
+    lua_getfield(L, LUA_REGISTRYINDEX, kNextKey);
+    lua_getfield(L, -2, "__index");
+    lua_pushnil(L);
+    return 3;
+}
+
+int Runtime::Length(lua_State *L) {
+    if (!lua_getmetatable(L, 1)) return luaL_error(L, "not a read-only table");
+    lua_getfield(L, -1, "__index");
+    lua_pushinteger(L, (lua_Integer)lua_rawlen(L, -1));
+    return 1;
+}
+
+int Runtime::Unsupported(lua_State *L) {
+    lua_pushnil(L);
+    lua_pushliteral(L, "unsupported");
+    return 2;
+}
+
+}  // namespace animelogon::front

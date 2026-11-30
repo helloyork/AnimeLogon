@@ -35,6 +35,9 @@
 //                        the parent as a Fetch; the network process checks and sends it.
 //   ws.connect(url, options)  a WebSocket, waiting until it is open: a connection with :send(text),
 //                        :close(), :on_message(fn(text)), :on_close(fn(why)); or nil, why, detail
+//   signal(name, value, placement)   a one-time word to the frontend scripts (frontruntime.h's
+//                        on_signal): to the placement given (one of instances, or its id), or to every
+//                        placement of the component without one; at most kMaxSignalsPerSecond a second
 //
 // What may go wrong with a request is the network process's to say (backend/src/fetcher.cpp); here
 // only the shape of the arguments is looked at.
@@ -69,6 +72,8 @@ constexpr double kShortestTimer = 1.0;
 constexpr int kMaxLogLines = 100;    // lines one run may print
 constexpr size_t kMaxSockets = 8;          // WebSockets one backend has open at once
 constexpr size_t kMaxSocketBacklog = 64;   // messages kept for a socket until it has on_message
+constexpr int kMaxSignalsPerSecond = 20;
+constexpr size_t kMaxSignalBytes = 64 * 1024;  // a signal as its message is written
 
 class Runtime {
 public:
@@ -142,6 +147,7 @@ private:
     static int Offline(lua_State *L);
     static int Unsupported(lua_State *L);
     static int Waiting(lua_State *L);
+    static int Signal(lua_State *L);
     static Runtime *Of(lua_State *L);
 
     std::function<void(const Message &)> send_;
@@ -194,6 +200,9 @@ private:
     bool network_ = false;
     std::vector<std::wstring> secrets_;
     std::map<uint64_t, Socket> sockets_;
+    double signalsSince_ = 0;  // the second signals are counted in, and how many so far
+    int signalled_ = 0;
+    std::vector<Message> signals_;  // signals of the run going on, sent as it ends
 };
 
 }  // namespace animelogon::backend

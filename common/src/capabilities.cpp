@@ -41,6 +41,9 @@ Asks AsksOf(const Component &c) {
     };
     scan(c.markup);
     for (const KeyTake &k : c.keys) asks.actions.push_back(k.action);
+    // What the frontend script's act() names, each family made a whole action (system.volume.set:1).
+    for (const std::wstring &f : c.scriptActions)
+        asks.actions.push_back(IsAction(f, c.pages) ? f : IsAction(f + L":1", c.pages) ? f + L":1" : f + L":+1");
     return asks;
 }
 
@@ -101,7 +104,10 @@ const Rule kRules[] = {
     {"keys",
      [](const Component &c, const Reads &, const Asks &, Details *d) {
          for (const KeyTake &k : c.keys) d->push_back(k.key);
-         return !c.keys.empty();
+         // The keys the frontend script's on_key() takes, those <keys> does not already name.
+         for (const std::wstring &k : c.scriptKeys)
+             if (std::find(d->begin(), d->end(), k) == d->end()) d->push_back(k);
+         return !d->empty();
      }},
     {"sounds", [](const Component &, const Reads &, const Asks &a, Details *) { return a.sounds; }},
     // What the person fills in for it on the Feed page, which every person on the computer sees and
@@ -147,6 +153,8 @@ const Rule kRules[] = {
              if (ch.kind == Channel::Kind::Emit) d->push_back(ch.name);
          return !d->empty();
      }},
+    // Its own frontend script, run in a sandbox beside the lock screen while a placement shows.
+    {"frontend", [](const Component &c, const Reads &, const Asks &, Details *) { return c.frontend.has_value(); }},
 };
 
 }  // namespace

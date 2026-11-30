@@ -163,7 +163,8 @@ public:
         // "offline" here and no backend is told it may use the network.
         std::function<void(const std::wstring &component, const Message &)> net;
     };
-    // `report` gets, in order: Write (a backend's), Reply (to a call), Ready (whether a component's
+    // `report` gets, in order: Write (a backend's), Reply (to a call), Signal (for its frontend scripts),
+    // Ready (whether a component's
     // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log
     // (`ok`: the manager's own words about a backend starting or ending; otherwise what it printed),
     // Emit (an event it emitted on a channel, for the service to keep for listeners).
@@ -217,6 +218,8 @@ private:
         double writesSince = 0;              // the second its writes are counted in
         int writes = 0;
         std::vector<std::wstring> secrets;   // its secrets filled in, as it was last told
+        double signalsSince = 0;             // and its signals
+        int signals = 0;
     };
 
     void Start(const Run &run);

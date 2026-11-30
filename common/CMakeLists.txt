@@ -25,6 +25,7 @@ add_library(animelogon_common STATIC
     src/channels.cpp
     src/lockrestore.cpp
     src/log.cpp
+    src/luascan.cpp
     src/machine.cpp
     src/monitors.cpp
     src/netallow.cpp

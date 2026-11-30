@@ -58,6 +58,30 @@ void ServiceCalls::Call(size_t instance, const std::wstring &button, const std::
     link_.Send(m);
 }
 
+void ServiceCalls::CallScript(uint64_t tag, const std::wstring &component, const std::wstring &caller, const std::wstring &function,
+                              const std::vector<animelogon::expr::Value> &args) {
+    Connect();
+    if (!link_.Open()) {
+        Message r;
+        r.kind = Kind::Reply;
+        r.id = tag;
+        r.component = component;
+        r.text = L"unavailable";
+        unanswered_.push_back(std::move(r));
+        return;
+    }
+    const uint64_t id = ++next_;
+    scripted_[id] = {tag, GetTickCount64()};
+    Message m;
+    m.kind = Kind::Call;
+    m.id = id;
+    m.component = component;
+    m.caller = caller;
+    m.function = function;
+    m.values = args;
+    link_.Send(m);
+}
+
 void ServiceCalls::Answered(uint64_t id) {
     const auto it = out_.find(id);
     if (it == out_.end()) return;
@@ -66,27 +90,53 @@ void ServiceCalls::Answered(uint64_t id) {
 }
 
 std::vector<Message> ServiceCalls::Take() {
-    std::vector<Message> out;
+    std::vector<Message> out = std::move(unanswered_);
+    unanswered_.clear();
+    // A script's call that is not answered: made here, so its handler is not left waiting.
+    auto giveUp = [&](uint64_t tag, const wchar_t *why) {
+        Message r;
+        r.kind = Kind::Reply;
+        r.id = tag;
+        r.text = why;
+        out.push_back(std::move(r));
+    };
     if (covered_ && !link_.Open()) {
         // The link went: no answer is coming for what was asked over it.
         for (auto it = out_.begin(); it != out_.end();) {
             changed_.insert(it->second.instance);
             it = out_.erase(it);
         }
+        for (const auto &[id, s] : scripted_) giveUp(s.first, L"unavailable");
+        scripted_.clear();
         Connect();
     }
     for (Message &m : link_.Take()) {
-        if (m.kind == Kind::Reply) {
-            // The answer's values are kept for frontend scripts, which come later; a button only
-            // stops waiting. What the call changed in the store came before this, as a Store.
+        if (m.kind == Kind::Reply && scripted_.count(m.id)) {
+            // A script's: its answer, values and all, under the script's tag.
+            const auto s = scripted_.find(m.id);
+            const uint64_t tag = s->second.first;
+            scripted_.erase(s);
+            m.id = tag;
+            out.push_back(std::move(m));
+        } else if (m.kind == Kind::Reply) {
+            // A button's: it only stops waiting. What the call changed in the store came before this,
+            // as a Store.
             if (!m.ok && out_.count(m.id))
                 ALOG(L"components: a call of %s's backend failed -- %s", out_[m.id].component.c_str(), m.text.c_str());
             Answered(m.id);
-        } else if (m.kind == Kind::Store || m.kind == Kind::Ready) {
+        } else if (m.kind == Kind::Store || m.kind == Kind::Ready || m.kind == Kind::Signal) {
             out.push_back(std::move(m));
         }
     }
     const ULONGLONG now = GetTickCount64();
+    for (auto it = scripted_.begin(); it != scripted_.end();) {
+        if (now - it->second.second < kGiveUpMs) {
+            ++it;
+            continue;
+        }
+        giveUp(it->second.first, L"timeout");
+        it = scripted_.erase(it);
+    }
     for (auto it = out_.begin(); it != out_.end();) {
         if (now - it->second.since < kGiveUpMs) {
             ++it;
@@ -117,4 +167,6 @@ void ServiceCalls::End() {
     pipe_ = nullptr;
     covered_ = false;
     out_.clear();
+    scripted_.clear();
+    unanswered_.clear();
 }

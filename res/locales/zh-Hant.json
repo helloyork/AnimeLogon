@@ -78,6 +78,8 @@
   "capability.emit.detail": "此元件可以在這些頻道上傳送事件，例如在鎖定畫面上完成的操作。已登入使用者工作階段中的任何程式都可以接收這些事件。",
   "capability.push": "接收推送的資料",
   "capability.push.detail": "已登入使用者工作階段中的任何程式都可以透過這些頻道向此元件推送資料。推送的內容對本機所有使用者可見，也可能顯示在開機時的登入畫面上。",
+  "capability.frontend": "介面指令碼",
+  "capability.frontend.detail": "在隔離的處理程序中執行元件自帶的指令碼，由它決定元件在鎖定畫面上顯示什麼、如何回應點擊和按鍵。該指令碼無法存取你的檔案、其他應用程式或網路。",
   "capability.picture": "帳戶圖片",
   "capability.picture.detail": "讀取已登入使用者的帳戶圖片。僅在該使用者鎖定自己的帳戶時顯示。",
   "capability.notifications": "通知",

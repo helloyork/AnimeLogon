@@ -24,6 +24,9 @@
 #include <thread>
 #include <vector>
 
+#include "animelogon/backendhost.h"
+#include "animelogon/components.h"
+#include "animelogon/fronthost.h"
 #include "animelogon/instance.h"
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
@@ -254,6 +257,9 @@ std::vector<std::pair<std::wstring, std::wstring>> g_pressCallers;
 // that takes it, the primary display's theme's in its order first. The keyboard hook gives one
 // press of one of them to a component each time the screen comes up (keyhook.h).
 std::map<DWORD, press::Outcome> g_pressKeys;
+// The components' frontend scripts while the screen is up (fronthost.h): their buttons' handlers,
+// keys and sliders go to them.
+animelogon::front::Screen *g_pressFronts = nullptr;
 
 bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
 
@@ -289,10 +295,23 @@ void DoWallpaper(const animelogon::alc::WallpaperAction &a) {
 
 // Carries out what pressing answered; `what` names, for the log, what woke the screen. `key`: it is
 // a key press a component took, whose action is not logged, so that the log never says which key.
-void Act(const press::Outcome &o, const wchar_t *what, bool key = false) {
+// `script`: a frontend script asked for the action (act), already checked against what it names.
+void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool script = false) {
     if (o.wake) {
         g_press.Cancel();
         Wake(what);
+    } else if (!o.key.empty() && g_pressLayer) {
+        // A key the instance's frontend script takes: to the script, and the screen stays up.
+        ALOG(L"components: a key press went to a component -- the one this time");
+        if (g_pressFronts) g_pressFronts->Key(o.instance, o.key);
+    } else if (o.call.script && !o.call.function.empty() && g_pressLayer) {
+        // A function of the component's frontend script; its arguments may be someone's own words.
+        ALOG(L"components: a button -- the frontend script's %s", o.call.function.c_str());
+        if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
+        if (g_pressFronts) g_pressFronts->Event(o.instance, o.call.function, o.call.args);
+    } else if (!o.action.empty() && g_pressLayer && g_pressFronts && g_pressFronts->Bind(o.instance, o.action)) {
+        // A slider on a variable of the frontend script: it shows the new value at once.
+        g_pressLayer->SetScript(o.instance, g_pressFronts->Variables(o.instance));
     } else if (!o.call.function.empty() && g_pressLayer) {
         // A call of the component's backend: what it does comes back as the component's store, and
         // the button shows its pending: until the answer. Its arguments may be someone's own words:
@@ -315,12 +334,12 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false) {
                              (isMedia && media.what == animelogon::alc::MediaAction::What::Progress && !media.relative) ||
                              (isWallpaper && wallpaper.what == animelogon::alc::WallpaperAction::What::Volume && wallpaper.set);
         if (key) ALOG(L"components: a key press went to a component -- the one this time");
-        else if (!dragged) ALOG(L"components: a button -- %s", o.action.c_str());
+        else if (!dragged) ALOG(L"components: %s -- %s", script ? L"a frontend script" : L"a button", o.action.c_str());
         // The button's sound, as it does what it says (heard only when the settings let components be).
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (o.action == L"wake") {
             g_press.Cancel();
-            Wake(key ? L"a component's key" : L"a component's button");
+            Wake(key ? L"a component's key" : script ? L"a component's script" : L"a component's button");
         } else if (isSystem && system.what == animelogon::alc::SystemAction::What::Display) {
             // The window's default handling turns the displays off; the next input lights them.
             g_press.Cancel();
@@ -1152,6 +1171,17 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     StoreFeed stores;
     // The components' backends, run by the service while the screen is up.
     ServiceCalls calls;
+    // Their frontend scripts, run here in the sandbox while the screen is up (fronthost.h). What they
+    // keep is written only on the logon screen, as SYSTEM, never from the ordinary desktop.
+    animelogon::front::Screen::Options frontOptions;
+    frontOptions.keep = !opt.windowed;
+    if (!opt.windowed) frontOptions.health = animelogon::paths::DataDir() + L"\\frontend-health.ini";
+    frontOptions.log = [](const std::wstring &component, const std::wstring &line, bool notable) {
+        if (notable) ALOG(L"frontends: %s -- %s", component.c_str(), line.c_str());
+        const std::wstring logs = animelogon::paths::LogDir() + L"\\frontends";
+        if (animelogon::paths::CreateDirectories(logs)) animelogon::backend::AppendLog(logs + L"\\" + component + L".log", line);
+    };
+    animelogon::front::Screen fronts(frontOptions);
     animelogon::data::Snapshot snapshot;
     bool withComponents = false;
     // Every instance set up so far, by key; kept when the displays change, so an instance on the
@@ -1162,6 +1192,28 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // The instances drawn on some display now, whose <sound>s are heard.
     std::vector<size_t> drawnInstances;
     const animelogon::RegionalFormat format = clocktext::UserFormat();
+    // The keys the components take, unless the settings say every key wakes the screen: each
+    // instance's <keys>, then those its frontend script takes now, the primary display's theme's
+    // instances first; the first instance to take a key has it.
+    auto takeKeys = [&] {
+        g_pressKeys.clear();
+        wake::KeySet keys;
+        if (settings.componentInput)
+            for (size_t i = 0; i < shown.size(); ++i)
+                for (const plan::Component &c : shown[i]->components) {
+                    const auto it = byKey.find(c.key);
+                    if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
+                    for (const animelogon::alc::KeyTake &k : c.format2->component().keys)
+                        if (g_pressKeys.emplace((DWORD)k.code, press::Outcome{false, k.action, it->second}).second) keys.set(k.code);
+                    for (const auto &[code, name] : fronts.Keys(it->second)) {
+                        press::Outcome o{false, {}, it->second};
+                        o.key = name;
+                        if (g_pressKeys.emplace((DWORD)code, o).second) keys.set(code);
+                    }
+                }
+        keyhook::Subscribe(keys);
+        if (keys.any()) ALOG(L"components: %zu key(s) taken, one press each time the screen comes up", keys.count());
+    };
     auto setUpComponents = [&] {
         bool any = false;
         for (const plan::Display *d : shown) any = any || !d->components.empty();
@@ -1208,7 +1260,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         // The stores are there before the components are first drawn: they show their data at once.
         std::map<std::wstring, animelogon::expr::Value> storesNow;
         stores.Poll(&storesNow, true);
-        for (const auto &[component, block] : storesNow) layer.SetStore(component, block);
+        for (const auto &[component, block] : storesNow) {
+            layer.SetStore(component, block);
+            fronts.Store(component, block);
+        }
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
         drawnInstances.clear();
@@ -1217,19 +1272,23 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 if (std::find(drawnInstances.begin(), drawnInstances.end(), index) == drawnInstances.end()) drawnInstances.push_back(index);
         g_pressSystem = system.get();
         g_pressMedia = &mediaControl;
-        // The keys they take, unless the settings say every key wakes the screen.
-        g_pressKeys.clear();
-        wake::KeySet keys;
-        if (settings.componentInput)
+        // Their frontend scripts: those new start, and what the markup reads of them is there before
+        // the script has said anything (what it kept last time).
+        {
+            std::vector<animelogon::front::Placement> withScripts;
             for (size_t i = 0; i < shown.size(); ++i)
                 for (const plan::Component &c : shown[i]->components) {
                     const auto it = byKey.find(c.key);
-                    if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
-                    for (const animelogon::alc::KeyTake &k : c.format2->component().keys)
-                        if (g_pressKeys.emplace((DWORD)k.code, press::Outcome{false, k.action, it->second}).second) keys.set(k.code);
+                    if (!c.format2 || it == byKey.end() || it->second == kNone || !c.format2->component().frontend) continue;
+                    if (std::any_of(withScripts.begin(), withScripts.end(), [&](const auto &p) { return p.view == it->second; })) continue;
+                    withScripts.push_back({it->second, c.component, animelogon::ComponentDir(c.component), c.instance, shown[i]->themeId,
+                                           c.format2, c.values});
                 }
-        keyhook::Subscribe(keys);
-        if (keys.any()) ALOG(L"components: %zu key(s) taken, one press each time the screen comes up", keys.count());
+            const screen::Session at = screen::ReadSession(g_overlay.session);
+            fronts.Cover(at.signedIn, at.user, withScripts);
+            for (const animelogon::front::Placement &p : withScripts) layer.SetScript(p.view, fronts.Variables(p.view));
+        }
+        takeKeys();
         // The placements of components with a backend, for the service, which runs their backends
         // while the screen is up; not on the ordinary desktop (--windowed).
         g_pressCallers.assign(layer.size(), {});
@@ -1260,6 +1319,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             g_pressSystem = nullptr;
             g_pressMedia = nullptr;
             g_pressCalls = nullptr;
+            g_pressFronts = nullptr;
             g_pressCallers.clear();
             g_pressKeys.clear();
             keyhook::Subscribe({});
@@ -1269,6 +1329,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     if (withComponents && settings.componentInput) {
         g_pressPresenter = &presenter;
         g_pressLayer = &layer;
+        g_pressFronts = &fronts;
     }
     if (withComponents && feed.Poll(&snapshot)) layer.SetData(snapshot);
     if (withComponents) {
@@ -1746,21 +1807,48 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             w.paused = g_overlay.wallpaperPaused;
             feed.SetWallpaper(w);
         }
-        if (!emergency && feed.Poll(&snapshot) && withComponents) layer.SetData(snapshot);
+        if (!emergency && feed.Poll(&snapshot) && withComponents) {
+            layer.SetData(snapshot);
+            fronts.Data(snapshot);
+        }
         // What the service wrote to a component's data while the screen is up shows at once.
         if (!emergency && withComponents) {
             std::map<std::wstring, animelogon::expr::Value> storesNow;
             if (stores.Poll(&storesNow))
-                for (const auto &[component, block] : storesNow) layer.SetStore(component, block);
+                for (const auto &[component, block] : storesNow) {
+                    layer.SetStore(component, block);
+                    fronts.Store(component, block);
+                }
         }
         // The backends: whether each is up, what they wrote, then which buttons still wait -- so a
-        // call's change is shown before its button lets go of pending:.
+        // call's change is shown before its button lets go of pending:. The frontend scripts hear of
+        // it all in the same order: a call's change comes before its answer.
         if (!emergency && withComponents) {
+            using animelogon::backend::Kind;
             for (const animelogon::backend::Message &m : calls.Take()) {
-                if (m.kind == animelogon::backend::Kind::Store) layer.SetStore(m.component, m.whole);
-                else layer.SetReady(m.component, m.ok);
+                if (m.kind == Kind::Store) {
+                    layer.SetStore(m.component, m.whole);
+                    fronts.Store(m.component, m.whole);
+                } else if (m.kind == Kind::Ready) {
+                    layer.SetReady(m.component, m.ok);
+                    fronts.Ready(m.component, m.ok);
+                } else if (m.kind == Kind::Signal) {
+                    fronts.Signal(m.component, m.caller, m.text, m.function, m.values.empty() ? animelogon::expr::Value() : m.values[0]);
+                } else if (m.kind == Kind::Reply) {
+                    fronts.Reply(m.id, m.ok, m.values, m.text);
+                }
             }
             for (size_t i : calls.TakeChanged()) layer.SetPending(i, calls.Pending(i));
+        }
+        // The frontend scripts: what the markup reads of them, the calls of their backends, the
+        // actions they ask for (checked against what each names), and the keys they take.
+        if (!emergency && withComponents) {
+            animelogon::front::Out said = fronts.Tick();
+            for (size_t view : said.vars) layer.SetScript(view, fronts.Variables(view));
+            for (animelogon::front::Out::Call &c : said.calls) calls.CallScript(c.id, c.component, c.caller, c.function, c.args);
+            for (const animelogon::front::Out::Act &a : said.acts)
+                if (Pressing()) Act(press::Outcome{false, a.action, a.view}, L"", false, true);
+            if (said.keys) takeKeys();
         }
         const bool componentsChanged = withComponents && !emergency && layer.Tick();
         // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.

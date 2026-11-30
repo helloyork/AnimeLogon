@@ -14,6 +14,7 @@
 
 #include "animelogon/data.h"
 #include "animelogon/netallow.h"
+#include "animelogon/luascan.h"
 #include "animelogon/pattern.h"
 #include "animelogon/text.h"
 
@@ -205,6 +206,58 @@ bool IsAction(const std::wstring &action, int pages) {
         return true;
     const std::wstring set = L"component.page.set:";
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
+}
+
+std::wstring ActionFamily(const std::wstring &action) { return action.substr(0, action.find(L':')); }
+
+bool ScriptMayAct(const Component &component, const std::wstring &action) {
+    if (!component.frontend || !IsAction(action, component.pages)) return false;
+    const std::wstring family = ActionFamily(action);
+    return std::find(component.scriptActions.begin(), component.scriptActions.end(), family) != component.scriptActions.end();
+}
+
+const std::vector<std::wstring> &DataParts() {
+    static const std::vector<std::wstring> parts = {L"battery", L"power", L"media", L"system", L"network", L"keyboard", L"wallpaper", L"user"};
+    return parts;
+}
+
+std::vector<std::wstring> ScriptData(const Component &component) {
+    if (!component.frontend) return {};
+    bool whole = false;
+    const std::set<std::wstring> named = luascan::FieldsOf(component.frontend->source, L"data", &whole);
+    std::vector<std::wstring> out;
+    for (const std::wstring &part : DataParts())
+        if (whole || named.count(part)) out.push_back(part);
+    return out;
+}
+
+bool ScriptBind(const std::wstring &action, const expr::Value &current, std::wstring *name, double *value) {
+    // name.set:N or name.step:+N / -N, the name a Lua name alone (the values AnimeLogon sets all have
+    // a dot in them: system.volume.set:N).
+    const size_t dot = action.find(L'.');
+    if (dot == std::wstring::npos || !expr::IsName(action.substr(0, dot))) return false;
+    const std::wstring rest = action.substr(dot + 1);
+    const bool set = rest.compare(0, 4, L"set:") == 0, step = rest.compare(0, 5, L"step:") == 0;
+    if (!set && !step) return false;
+    std::wstring n = rest.substr(set ? 4 : 5);
+    int sign = 1;
+    if (step) {
+        if (n.empty() || (n[0] != L'+' && n[0] != L'-')) return false;
+        sign = n[0] == L'-' ? -1 : 1;
+        n.erase(0, 1);
+    }
+    if (n.empty() || n.size() > 3 || (n.size() > 1 && n[0] == L'0')) return false;
+    int amount = 0;
+    for (wchar_t c : n) {
+        if (c < L'0' || c > L'9') return false;
+        amount = amount * 10 + (c - L'0');
+    }
+    if (amount > 100 || (step && amount == 0)) return false;
+    const double was = current.type() == expr::Value::Type::Number ? current.number() : 0.0;
+    const double to = set ? amount / 100.0 : was + sign * amount / 100.0;
+    if (name) *name = action.substr(0, dot);
+    if (value) *value = std::clamp(to, 0.0, 1.0);
+    return true;
 }
 
 unsigned KeyCode(std::wstring_view name) {
@@ -892,6 +945,16 @@ public:
         if (!CheckChannels()) return Failed(error);
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
+        // A slider bound to a name alone binds a variable of the frontend script, which it keeps.
+        for (const auto &[at, name] : scriptBinds_) {
+            if (!out_->frontend) {
+                Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, or with a frontend "
+                         L"script one of its variables, not " + name);
+                return Failed(error);
+            }
+            if (std::find(out_->variables.begin(), out_->variables.end(), name) == out_->variables.end()) out_->variables.push_back(name);
+        }
+        if (out_->frontend && !ReadFrontend()) return Failed(error);
         for (const Node *p : PanelNodes(out_->markup)) {
             PanelInfo info;
             if (const Attribute *r = p->Find(L"resize"))
@@ -2113,7 +2176,46 @@ private:
         std::wstring path;
         for (wchar_t c : out_->expressions[index].source())
             if (!IsSpace(c)) path += c;
-        if (!IsBindable(path)) return Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, not " + path);
+        // A name alone may be a variable of the frontend script, which may be written after the
+        // markup: whether there is one is seen once the whole file is read.
+        if (!IsBindable(path) && expr::IsName(path) &&
+            std::find(DataRoots().begin(), DataRoots().end(), path) == DataRoots().end()) {
+            scriptBinds_.emplace_back(at, path);
+            return true;
+        }
+        if (!IsBindable(path))
+            return Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, not " + path +
+                            L" (with a frontend script, also one of its variables, written as its name alone)");
+        return true;
+    }
+
+    // The frontend script as the rest of the component reads it: the names it must not set, the
+    // actions its act() names and the keys its on_key() takes, each written out (luascan.h).
+    bool ReadFrontend() {
+        const Script &script = *out_->frontend;
+        const size_t at = script.line > 0 && (size_t)script.line <= starts_.size() ? starts_[script.line - 1] : 0;
+        // The markup reads these names as AnimeLogon's data: a global of the same name would be
+        // hidden from it, or hide it.
+        for (const std::wstring &name : luascan::Globals(script.source))
+            if (std::find(DataRoots().begin(), DataRoots().end(), name) != DataRoots().end())
+                return Fail(at, L"the frontend script sets " + name + L", a name the markup reads as AnimeLogon's data: call it something else");
+        for (const std::wstring &action : luascan::LiteralCalls(script.source, L"act")) {
+            // An action, or one waiting for its number: act("system.volume.set", 40).
+            const bool family = !IsAction(action, out_->pages) &&
+                                (IsAction(action + L":1", out_->pages) || IsAction(action + L":+1", out_->pages));
+            if (!IsAction(action, out_->pages) && !family)
+                return Fail(at, L"act(\"" + action + L"\") in the frontend script is not an action AnimeLogon carries out");
+            const std::wstring f = ActionFamily(action);
+            if (std::find(out_->scriptActions.begin(), out_->scriptActions.end(), f) == out_->scriptActions.end())
+                out_->scriptActions.push_back(f);
+        }
+        for (const std::wstring &key : luascan::LiteralCalls(script.source, L"on_key")) {
+            if (key == L"esc" || key == L"escape" || key == L"f11" || key == L"fn")
+                return Fail(at, L"on_key(\"" + key + L"\"): that key always wakes the screen, and no component takes it");
+            if (!KeyCode(key)) return Fail(at, L"on_key(\"" + key + L"\") does not name a key a component may take");
+            if (std::find(out_->scriptKeys.begin(), out_->scriptKeys.end(), key) == out_->scriptKeys.end()) out_->scriptKeys.push_back(key);
+        }
+        if (out_->scriptKeys.size() > kMaxKeys) return Fail(at, Format(L"the frontend script takes more than %zu keys", kMaxKeys));
         return true;
     }
 
@@ -2201,7 +2303,11 @@ private:
                 if (root == L"service" && path != L"service.ready") return Fail(at, L"service." + path.substr(std::min<size_t>(8, path.size())) + L" is called in a handler, not read");
                 continue;
             }
-            if (out_->frontend) continue;  // a variable of the frontend script
+            if (out_->frontend) {
+                // A variable of the frontend script: the screen keeps what the script gives it.
+                if (std::find(out_->variables.begin(), out_->variables.end(), root) == out_->variables.end()) out_->variables.push_back(root);
+                continue;
+            }
             return Fail(at, L"unknown name " + root);
         }
         return true;
@@ -2261,6 +2367,8 @@ private:
     Component *out_;
     std::vector<size_t> starts_;
     std::vector<size_t> where_;  // where each expression was written
+    // Sliders bound to a name alone, and where: a variable of the frontend script (CheckSlider).
+    std::vector<std::pair<size_t, std::wstring>> scriptBinds_;
     size_t pos_ = 0;
     size_t nodes_ = 0;
     bool metaSeen_ = false, seenOther_ = false;

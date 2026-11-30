@@ -45,6 +45,7 @@ include(cmake/AnimeLogon.cmake)
 
 add_subdirectory(common)
 add_subdirectory(backend)
+add_subdirectory(frontend)
 add_subdirectory(scene)
 add_subdirectory(render)
 add_subdirectory(overlay)

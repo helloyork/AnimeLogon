@@ -57,7 +57,7 @@ UTF-8, at most 512 KB.
 | `<channel .../>` | A push channel the component listens on or emits on ([Push channels](#push-channels)). |
 | `<sources>` | Declared sources (read; not used yet). |
 | `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
-| `<script lang="lua">` | Its frontend script (checked; not run yet). |
+| `<script lang="lua">` | Its frontend script ([The frontend script](#the-frontend-script)). |
 
 ## Settings
 
@@ -239,6 +239,7 @@ is no `io`, no other `os` function, no `debug`, no `package`, and no precompiled
 | `on_push`, `channels`, `emit` | Push channels ([Push channels](#push-channels)). |
 | `every(seconds, fn)`, `after(seconds, fn)` | `fn` every so many seconds, or once after so many; at least 1 second. |
 | `on_stop(fn)` | `fn()` as the backend ends. It has 5 seconds. |
+| `signal(name, value, placement)` | A one-time word to the frontend scripts, which hear it with `on_signal` ([The frontend script](#the-frontend-script)): to `placement` (one of `instances`, or its `id`), or to every placement without one. At most 20 a second; use the store for anything that should last. |
 | `session` | `state`: `"locked"` or `"startup"`; `user`, the account name of the person who locked the computer. |
 | `print(...)` | A line in the backend's log: `%LOCALAPPDATA%\AnimeLogon\backends\<id>.log` for a lock screen, `%ProgramData%\AnimeLogon\logs\backends\<id>.log` for the start-up screen; 256 KB each, then the older half is kept as `.old`. Errors and their place in the script go there too. |
 | `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
@@ -474,6 +475,89 @@ channel; a component shows on the lock screen whatever is pushed to it. AnimeLog
 against the component's rules and limits, and a push reaches only the store key the component names,
 never its backend's private block. A program cannot use a push to take keys or passwords: the lock
 screen gives components at most one key press each time it comes up ([Keys](#keys)).
+## The frontend script
+
+A component may also have a frontend script: Lua 5.4 in `<script lang="lua">`, without `context`. It
+holds the state of the component's interface -- which page it shows, whether a part is open, a
+little game -- and the markup reads its globals by their bare names, as Svelte reads a component's
+variables. Very few components need one: `<meta pages>`, the actions buttons name, the store and the
+backend do most things. Write one when what the interface does next depends on more than one button
+can say.
+
+```svelte
+<meta format="2" name="Notes" author="you"/>
+
+<script lang="lua">
+  page = 1                      -- the markup reads page, open and count by name
+  keep "page"                   -- the page it was on comes back at the next lock screen
+  open = false
+  count = #(store.notes or {})
+
+  function turn(by)             -- on:press={turn(1)} runs this
+    page = (page - 1 + by) % math.max(count, 1) + 1
+  end
+
+  on_key("space", function() open = not open end)
+  on_data(function(what) count = #(store.notes or {}) end)
+</script>
+
+<panel anchor="top-right" size="4">
+  <line>
+    <button on:press={turn(-1)}><text>‹</text></button>
+    <text>{page} / {count}</text>
+    <button on:press={turn(1)}><text>›</text></button>
+  </line>
+  {#if open}<line transition:fade><text>{store.notes and store.notes[page]}</text></line>{/if}
+</panel>
+```
+
+**Where it runs.** Each placement's script runs in a Lua state of its own; the placements of one
+component on the screen share one isolated process, beside the lock screen, with no access to files,
+other programs, the registry or the network. It starts as a screen with the component comes up --
+the start-up screen and a lock screen alike -- and ends as it goes. The markup is drawn at once,
+before the script has said anything: until it does, its variables read as `nil`, except those it
+kept last time, which read as kept. Write the markup so that `nil` draws something sensible.
+
+**What the markup reads.** Its globals, as they are at the end of each run of the script: the
+script's first run, a handler finishing, or a handler waiting for the backend. Only the names the
+markup reads are sent, and only when they changed. A local (`local page = 1`) is invisible to the
+markup. A global is a number, a string, `true` or `false`, or a table that is a list or a record;
+anything else (a function, a table holding itself) reads as `nil`, and the script's log says so. The
+markup's own names come first in what it reads, so a script may not set a global named after them --
+`store`, `settings`, `session`, `time`, `battery` and the rest of the data -- and the import refuses
+one that does.
+
+**What it may use.** The same Lua as the backend ([The backend](#the-backend)), `require` of its own
+`lib/` included, and:
+
+| Name | What it is |
+|---|---|
+| its globals | What the markup reads, by name. |
+| `keep "name"` | The global `name` is kept for the next lock screen: set at once to what it was when the screen last went, if anything was kept, and its value returned. At most 16 names, and 16 KB, for a placement. Kept for each placement (its theme and its place in it), on this computer only; a placement copied into another theme starts afresh. |
+| `store`, `settings`, `data`, `session` | Read-only: the component's store; this placement's settings; `data.battery`, `.power`, `.media`, `.system`, `.network`, `.keyboard`, `.wallpaper` and `.user`, each the same table the markup reads under that name; `session.state` and `session.user`. Writing to them is an error: the store changes through the backend. `data` holds only the parts the script names as `data.<part>` (all of them when it uses `data` any other way). There is no `data.time`: use `os.date`. |
+| `service.name(args...)` | Calls the backend and waits for the answer: what the backend returns, or `nil, "why"` (`unavailable`, `timeout`, `undefined`, `error`, or the backend's own reason). What the call changed in the store is there before the answer. Called from a handler or the script's first run, not from a coroutine of the script's own. `service.ready` is `true` while the backend is up. |
+| `act("name"[, n])` | Asks for an action, any a button may name ([Buttons](#buttons)); with `n` it is `name:n`, signed where the action is a step or a seek: `act("system.volume.set", 40)`, `act("media.seek", -10)`. Only actions whose name the script writes out as `act`'s first argument are carried out, and the AnimeLogon app lists them before the component is installed; at most 10 a second. |
+| `on_key("key", fn)` | `fn(key)` when the key is pressed and goes to this component: one key press in all each time the screen comes up, as with `<keys>` ([Keys](#keys)). The key is written out, as `<keys take>` names it. |
+| `on_signal("name", fn)` | `fn(value)` when the backend says `signal("name", value)`. |
+| `on_data(fn)` | `fn(what)` when the store (`"store"`) or the data the script reads (`"data"`) changed. |
+| `on_session(fn)` | `fn(session)` when who is at the screen changed. |
+| `every(seconds, fn)`, `after(seconds, fn)` | As the backend's: at least 1 second. The script never runs once a frame; for motion, use `tween`, `spring`, `<animate>` and transitions in the markup. |
+| `print(...)` | A line in `%ProgramData%\AnimeLogon\logs\frontends\<id>.log`. |
+
+**From the markup.** `on:press={name(args...)}` on a button runs the script's global function `name`
+with the arguments as the component shows them, and the same for `on:longpress`, `on:wheel-up` and
+`on:wheel-down` ([Buttons](#buttons)). A `<slider bind:value={name}/>` on one of the script's
+variables sets it from 0 to 1 as it is dragged; the slider follows at once ([Sliders](#sliders)).
+
+**Limits and failures.** Each placement's script has 16 MB of memory; each run of it a few million Lua
+instructions, a few hundredths of a second; one that takes more is stopped. An error stops only the
+function it happens in, and is logged. A frontend that crashes, cannot start, or runs too long three
+times in a row is not started again until the component is updated; its markup still shows, with what
+it kept. When the AnimeLogon app switches pressing off, the scripts still run but nothing is pressed,
+no key is taken and `act` does nothing.
+
+`component_check` refuses a script that does not compile and warns about variables the markup reads
+that the script does not seem to set, or declares local.
 
 ## Markup
 
@@ -694,7 +778,9 @@ pressed.
 
 A button needs at least one of them, or a call of its component's backend in their place:
 `on:press={service.name(...)}`, `on:longpress`, `on:wheel-up` and `on:wheel-down`, each instead of the
-attribute of the same moment ([The backend](#the-backend)). Each attribute names an action, as words:
+attribute of the same moment ([The backend](#the-backend)); with a frontend script, `on:press={name(...)}`
+runs one of its functions instead ([The frontend script](#the-frontend-script)). Each attribute names
+an action, as words:
 
 | Action | What it does |
 |---|---|
@@ -778,6 +864,7 @@ where it is drawn: `rotate="-90"` stands it up, empty at the bottom.
 | `{system.brightness}` | the built-in screen's brightness |
 | `{media.progress}` | where the track is: dragged, it moves there once the drag rests; empty for a track of no known length |
 | `{wallpaper.volume}` | the theme's background music, for as long as the screen is up, unmuting it; empty when there is none |
+| `{name}` | with a frontend script, its variable `name`, from 0 to 1, written as the name alone ([The frontend script](#the-frontend-script)) |
 
 Its value is empty while it is not known. `step` is a share of its length, 0.02 when not written.
 `hover:` and `pressed:` change its own attributes that can ease, `thumb` and `thickness` among them.
@@ -853,7 +940,8 @@ only lights it.
 volume and media keys. A component takes at most 8 keys, each once. When components on the screen
 take the same key, it goes to the one placed first in the primary display's theme. AnimeLogon does
 not promise that a key reaches a component, and when the AnimeLogon app switches pressing off, no
-component takes any key.
+component takes any key. A frontend script takes keys with `on_key("space", fn)` instead, under the
+same rules and the same one press ([The frontend script](#the-frontend-script)).
 
 ```svelte
 <meta format="2" name="Details on a key" pages="2"/>
@@ -1048,13 +1136,14 @@ nothing is installed unless the person goes on. A component that does none of th
 | Calendar | reads `calendar` |
 | Focus and Do not disturb | reads `focus` |
 | Media control | has a media action or a slider on `media.progress` |
-| System volume | has a `system.volume` or `system.mute` action, or a slider on `system.volume` |
+| System volume | has a `system.volume` or `system.mute` action (a frontend script's `act` too), or a slider on `system.volume` |
 | Screen brightness | has a `system.brightness` action, or a slider on `system.brightness` |
-| Keys | takes keys with `<keys>`, each named |
+| Keys | takes keys with `<keys>` or a frontend script's `on_key`, each named |
 | Sounds | has a `<sound>` or a button's `sound` |
 | Background script | has a backend script ([The backend](#the-backend)) |
 | Pushed data | listens on push channels, each named ([Push channels](#push-channels)) |
 | Events | emits on push channels, each named |
+| Interface script | has a frontend script ([The frontend script](#the-frontend-script)) |
 | Internet access | lists addresses on the internet in `<network>`, each with its `label` |
 | Local network access | lists addresses in the local network, apart, each with its `label` |
 | Your own server | names a `<host>` module in `<network>` |

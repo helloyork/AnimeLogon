@@ -342,6 +342,19 @@ void BackendService::Ready(const std::wstring &component, bool ready) {
     screen_.Send(m);
 }
 
+void BackendService::Signal(const Message &m) {
+    // To the lock screen, for the component's frontend scripts: its name, its value, which placement.
+    if (!covered_ || !screen_.Open() || !expr::IsName(m.function) || m.values.size() != 1) return;
+    Message s;
+    s.kind = Kind::Signal;
+    s.component = m.component;
+    s.function = m.function;
+    s.values = m.values;
+    s.caller = m.caller;
+    s.text = m.text;
+    screen_.Send(s);
+}
+
 void BackendService::Reply(const Message &m) {
     const auto it = passed_.find(m.id);
     if (it == passed_.end()) return;
@@ -416,6 +429,7 @@ void BackendService::TakeStartup(const Message &m) {
             break;
         case Kind::Strike: Strike(m.component, m.text); break;
         case Kind::Clean: Clean(m.component); break;
+        case Kind::Signal: Signal(m); break;
         case Kind::Log:
             if (m.ok) ALOG(L"backends: %s on the start-up screen: %s", m.component.c_str(), m.text.c_str());
             Log(m.component, m.text, true);
@@ -437,6 +451,9 @@ void BackendService::TakeAgent(Message &m) {
             break;
         case Kind::Clean:
             if (agentHas_.count(m.component)) Clean(m.component);
+            break;
+        case Kind::Signal:
+            if (identity_ == Identity::Locked && agentHas_.count(m.component)) Signal(m);
             break;
         case Kind::Emit: Emitted(m, true); break;
         default: break;

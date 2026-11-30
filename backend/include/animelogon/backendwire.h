@@ -5,13 +5,16 @@
 //   backend.exe <-> its parent (the agent, or the service on the start-up screen), over the two
 //                   anonymous pipes the sandbox gives it
 //       parent -> host   Start, Instances, Call, Changed, Refused, Push, Stop
-//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Emit, Stopped
+//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Emit, Stopped, Signal
 //   agent <-> service, over kAgentPipe
 //       service -> agent Run, Instances, Uncover, StopAll, Call, Changed, Refused, Push
-//       agent -> service Write, Reply, Ready, Strike, Clean, Emit
+//       agent -> service Write, Reply, Ready, Strike, Clean, Emit, Signal
 //   overlay <-> service, over kScreenPipe
 //       overlay -> service  Cover, Call
-//       service -> overlay  Ready, Reply, Store
+//       service -> overlay  Ready, Reply, Store, Signal
+//   A Signal is the backend's signal("name", value, placement) for the frontend scripts: `function`
+//   the name, values[0] the value, `caller` the placement's id and `text` its theme (both empty: every
+//   placement of the component).
 //
 // The network (fetch, ws.connect) goes the agent's way: a backend never touches it, nor the network
 // process (fetcher.exe) the backend. The agent relays, naming the component itself:
@@ -67,6 +70,9 @@ enum class Kind : uint8_t {
     // An event the backend emits on a channel it declares: `function` is the channel, `values` the
     // value alone (nil for none). Also agent -> service.
     Emit = 27,
+    // signal("name", value, placement) for the frontend scripts (see above). Also agent -> service and
+    // service -> overlay.
+    Signal = 28,
     // service -> agent
     Run = 40, Uncover = 41, StopAll = 42,
     // agent -> service

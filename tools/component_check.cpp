@@ -42,6 +42,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/capabilities.h"
 #include "animelogon/netallow.h"
+#include "animelogon/luascan.h"
 #include "animelogon/scriptcheck.h"
 #include "animelogon/componentimages.h"
 #include <iterator>
@@ -769,6 +770,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"secret", L"uses tokens the person fills in, each sent only to:"},
         {"push", L"takes data any program in a signed-in session pushes on the channel(s)"},
         {"emit", L"sends events any program in a signed-in session can listen to, on the channel(s)"},
+        {"frontend", L"runs an interface script"},
     };
     std::wstring listed;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
@@ -800,7 +802,33 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                 notes->push_back(L"warning: the markup calls service." + name + L", which the backend script does not seem to define (a call "
                                  L"of it answers \"undefined\")");
     }
-    if (c->frontend) notes->push_back(L"it has a frontend script, which this version of AnimeLogon does not run yet");
+    if (c->frontend) {
+        notes->push_back(L"it has a frontend script: each placement's runs, sandboxed, while the lock screen or the start-up screen shows it");
+        // Variables the markup reads that the script never seems to set: nil until it does. A local of
+        // that name is the likeliest mistake, as the markup sees only the script's globals.
+        const std::set<std::wstring> globals = luascan::Globals(c->frontend->source);
+        const std::set<std::wstring> locals = luascan::Locals(c->frontend->source);
+        for (const std::wstring &name : c->variables) {
+            if (globals.count(name)) continue;
+            if (locals.count(name))
+                notes->push_back(L"warning: the markup reads " + name + L", which the frontend script declares local: the markup reads only "
+                                 L"its globals, so it is always nil there");
+            else
+                notes->push_back(L"warning: the markup reads " + name + L", which the frontend script does not seem to set: it reads as nil "
+                                 L"until the script sets it");
+        }
+        if (!c->scriptActions.empty()) {
+            std::wstring acts;
+            for (const std::wstring &a : c->scriptActions) acts += (acts.empty() ? L"" : L", ") + a;
+            notes->push_back(L"its frontend script may ask for: " + acts + L" (only what act() names in so many words is carried out)");
+        }
+        if (!c->scriptKeys.empty()) {
+            std::wstring keys;
+            for (const std::wstring &k : c->scriptKeys) keys += (keys.empty() ? L"" : L", ") + k;
+            notes->push_back(L"its frontend script takes the key(s) " + keys +
+                             L": one key press in all each time the screen comes up goes to a component");
+        }
+    }
     if (!c->feed.empty()) {
         // What the person fills in on the Feed page, as the page lists it.
         static const wchar_t *const kKinds[] = {L"list", L"text", L"number", L"toggle", L"choice", L"date", L"time", L"place", L"status", L"note", L"secret", L"host"};

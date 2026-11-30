@@ -313,9 +313,18 @@ public:
         Put(component, L"page", Value::Number(std::clamp(m.page, 1, std::max(1, pages))));
         Put(component, L"pages", Value::Number(std::max(1, pages)));
         roots_[L"component"] = TableOf(std::move(component));
+        script_ = m.script ? m.script->table() : nullptr;
     }
 
     bool Lookup(std::wstring_view name, Value *out) const override {
+        // The frontend script's variables first; they never share a name with a root.
+        if (script_) {
+            const auto v = script_->fields.find(name);
+            if (v != script_->fields.end()) {
+                *out = v->second;
+                return true;
+            }
+        }
         const auto it = roots_.find(name);
         if (it == roots_.end()) return false;
         *out = it->second;
@@ -324,6 +333,7 @@ public:
 
 private:
     std::map<std::wstring, Value, std::less<>> roots_;
+    const expr::Table *script_ = nullptr;
 };
 
 // Names a block gives: an {#each}'s item and position, and the {@const}s of one list of nodes.
@@ -694,22 +704,25 @@ private:
         }
     }
 
-    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call of the backend,
-    // with their arguments as they are now (skin::Call).
+    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call -- a function of
+    // the backend (service.name) or of the frontend script -- with their arguments as they are now
+    // (skin::Call).
     void Calls(const Node &n, const expr::Scope &scope, skin::Button *button) {
         for (const Directive &d : n.directives) {
             if (d.kind != Directive::Kind::On || d.value.kind != Attribute::Kind::Expression || d.value.expression < 0 ||
                 (size_t)d.value.expression >= c_.expressions.size())
                 continue;
             const expr::Expression &e = c_.expressions[d.value.expression];
-            if (e.callee().compare(0, 8, L"service.") != 0) continue;  // the frontend script's, later
+            const bool service = e.callee().compare(0, 8, L"service.") == 0;
+            if (!service && !c_.frontend) continue;
             skin::Call *call = d.value.name == L"press"        ? &button->callPress
                                : d.value.name == L"longpress"  ? &button->callLongpress
                                : d.value.name == L"wheel-up"   ? &button->callWheelUp
                                : d.value.name == L"wheel-down" ? &button->callWheelDown
                                                                : nullptr;
             if (!call) continue;
-            call->function = e.callee().substr(8);
+            call->function = service ? e.callee().substr(8) : e.callee();
+            call->script = !service;
             if (!expr::Arguments(e, scope, &call->args, &budget_)) call->function.clear();
         }
     }
@@ -876,7 +889,9 @@ private:
         button.key = Key(n);
         for (wchar_t c : c_.expressions[bind->value.expression].source())
             if (c != L' ' && c != L'\t' && c != L'\r' && c != L'\n') button.binds += c;
-        if (!IsBindable(button.binds)) return;
+        // A value AnimeLogon sets, or a variable of the frontend script (alc::ScriptBind).
+        const bool variable = std::find(c_.variables.begin(), c_.variables.end(), button.binds) != c_.variables.end();
+        if (!IsBindable(button.binds) && !variable) return;
         for (const auto &[name, value] : *attributes)
             if (name == L"step" && skin::IsAttributeValue(L"slider", name, value)) button.step = (float)std::wcstod(value.c_str(), nullptr);
         std::vector<std::wstring> changes;
@@ -989,8 +1004,31 @@ Reads ReadsOf(const Component &c) {
         if (ParseSystemAction(k.action, nullptr)) r.system = true;
         if (ParseMediaAction(k.action, nullptr)) r.controlsMedia = true;
     }
+    // What the frontend script's act() names acts on the machine or what plays just as a button would
+    // (each family made a whole action to read it: system.volume.set:1).
+    for (const std::wstring &family : c.scriptActions) {
+        const std::wstring action = IsAction(family, c.pages) ? family : IsAction(family + L":1", c.pages) ? family + L":1" : family + L":+1";
+        if (ParseSystemAction(action, nullptr)) r.system = true;
+        if (ParseMediaAction(action, nullptr)) r.controlsMedia = true;
+    }
+    r.script = !c.variables.empty();
     if (r.controlsMedia) r.media = true;
     return r;
+}
+
+expr::Value DataOf(const Moment &m, const std::vector<std::wstring> &parts) {
+    expr::Table t;
+    for (const std::wstring &part : parts) {
+        if (part == L"battery") t.fields[part] = BatteryTable(m);
+        else if (part == L"power") t.fields[part] = PowerTable(m);
+        else if (part == L"media") t.fields[part] = MediaTable(m);
+        else if (part == L"system") t.fields[part] = SystemTable(m);
+        else if (part == L"network") t.fields[part] = NetworkTable(m);
+        else if (part == L"keyboard") t.fields[part] = KeyboardTable(m);
+        else if (part == L"wallpaper") t.fields[part] = WallpaperTable(m);
+        else if (part == L"user") t.fields[part] = UserTable(m);
+    }
+    return TableOf(std::move(t));
 }
 
 namespace {
