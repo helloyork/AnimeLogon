@@ -56,6 +56,7 @@ UTF-8, at most 512 KB.
 | `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
 | `<channel .../>` | A push channel the component listens on or emits on ([Push channels](#push-channels)). |
 | `<sources>` | Declared sources (read; not used yet). |
+| `<reflection .../>` | The component's reflection, which the person may change for each placement ([Reflection](#reflection)). |
 | `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
 | `<script lang="lua">` | Its frontend script ([The frontend script](#the-frontend-script)). |
 
@@ -245,7 +246,8 @@ is no `io`, no other `os` function, no `debug`, no `package`, and no precompiled
 | `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
 | `fetch(url, options)`, `ws.connect(url, options)` | The network: [The network](#the-network). On the start-up screen always `nil, "offline"`. |
 | `secret` | `secret.<id>` is `true` for each `<secret>` the person has filled in, `nil` otherwise; never the value. |
-| `xml.decode`, `rss.decode`, `ics.decode` | `nil, "unsupported"` in this version. |
+| `xml.decode`, `rss.decode`, `ics.decode` | XML, an RSS or Atom feed, an iCalendar file read into Lua values ([Decoding text](#decoding-text)). |
+| `picture(bytes, side)` | An image's bytes made into a picture the markup shows ([Pictures from the network](#pictures-from-the-network)). |
 
 The whole script runs once as the backend starts: set up there, then it waits for calls, timers and
 changes. Each of those runs as a coroutine of its own, so one that waits holds nothing else up.
@@ -315,12 +317,14 @@ confirmation lists every address with it, those in the local network apart. At m
 **fetch(url, options)** sends an HTTP request and waits for the answer, without holding up anything
 else the backend does. `options` may give `method` (`GET`, the default, `HEAD`, `POST`, `PUT`,
 `PATCH`, `DELETE`, `OPTIONS`), `headers` (a table of names and values), `body` (a string; not for `GET`
-or `HEAD`) and `timeout` (1 to 8 seconds, the default 8, so that a call waiting on a request is
-answered within the 10 seconds a call has). Headers that are AnimeLogon's to send (`Host`,
+or `HEAD`), `timeout` (1 to 8 seconds, the default 8, so that a call waiting on a request is
+answered within the 10 seconds a call has) and `binary` (`true`: the body comes back as the bytes it
+is, for `picture`). Headers that are AnimeLogon's to send (`Host`,
 `Content-Length`, `Connection` and the like) are refused.
 
 It answers `res`: `res.ok` (`true` for a status from 200 to 299), `res.status`, `res.headers` (by
-lowercase name), `res.body` (text: bytes that are not UTF-8 read as U+FFFD; at most 4 MB) and
+lowercase name), `res.body` (text: bytes that are not UTF-8 read as U+FFFD; with `binary`, the bytes
+as they came; at most 4 MB) and
 `res.url` (where it ended up). Redirects are followed, at most 5, and each one is checked against the
 list as the first address was. A request that gets no answer gives `nil, why, detail`:
 
@@ -382,6 +386,121 @@ All of this is checked when the component is imported and by `component_check`: 
 the public suffixes, that every `host` and `bind` names a `<host>` module, and that a component with
 secrets has a list. The backend's log gets a line for every request (the address as the script wrote
 it, with `{secret.<id>}`, never a value), what it answered and how long it took.
+
+## Declared sources
+
+Most data from the internet needs no script: declare where it comes from in `<sources>`, and
+AnimeLogon fetches it while a person's lock screen is up and keeps it in the store. The requests go
+the way a backend's `fetch` goes: to addresses on the `<network>` list, with secrets put in only where
+they are bound, and never on the start-up screen, which shows what was fetched last.
+
+```svelte
+<meta format="2" name="Weather" author="you"/>
+
+<settings>
+  <place id="where" label="Place" default="31.23,121.47"/>
+</settings>
+
+<network>
+  <allow url="https://api.open-meteo.com/v1/*" label="Reads the weather for the places you choose"/>
+</network>
+
+<sources>
+  <http id="wx" every="30m"
+        url="https://api.open-meteo.com/v1/forecast?latitude={settings.where.lat}&amp;longitude={settings.where.lon}&amp;current=temperature_2m">
+    <number id="temp" json="current.temperature_2m"/>
+  </http>
+</sources>
+
+<panel anchor="top-right" size="4">
+  <text>{store.wx and store.wx.temp and math.floor(store.wx.temp + 0.5) .. "°" or "--°"}</text>
+</panel>
+```
+
+| Source | What it keeps in `store.<id>` |
+|---|---|
+| `<http id url every>` | JSON. Each `<number>`, `<text>`, `<toggle>` or `<value>` child has an `id` and a `json` path into the answer, as JavaScript writes it (`current.temperature_2m`, `daily.time[0]`, items counted from 0), and keeps what it finds there under its `id`: a number (text that reads as one too), text (at most `max` characters, 1000 by default), `true` or `false`, or any value (a list cut to `max` items, 100 by default). At least one; at most 32. `<header name value>` children send headers (at most 8). |
+| `<rss id url every max>` | A feed: `title`, `link`, and `items`, at most `max` (20; at most 100), each `{title, link, date, summary, image}`, as `rss.decode` gives them with summaries cut to 300 characters. |
+| `<calendar id url every days max>` | An iCalendar file: `name`, and `events` from today's midnight for `days` days (7; at most 62), at most `max` (50; at most 200), each `{summary, location, start, finish, all_day}`, recurring events expanded. |
+| `<image-url id url every size>` | A picture: `picture` (for an `<image>`'s `src`), `width`, `height`; at most `size` pixels on its longer side (512; 16 to 1024). |
+
+Each also keeps `updated`, when it last succeeded (`os.time()` seconds), `checked`, when it was last
+tried, and while the last try failed, `error`, why. A failure leaves the rest as it was: the lock
+screen goes on showing the last values. `every` is how often to fetch: a whole number and `s`, `m`,
+`h` or `d`, from `5m` to `7d`, `30m` when it is not given. It counts across lock screens: a source
+tried ten minutes ago is not fetched again when the screen comes up, and a failed one is tried again
+after two minutes.
+
+**Addresses.** `url` is an address on the `<network>` list, with its scheme and host written out. After
+the host it may take values, put in when it is fetched:
+
+- `{settings.<id>}`, `{settings.<id>.<field>}`: the placement's setting; a place as `.lat`, `.lon` or
+  `.id`. A source that names a setting is fetched once for each different value among the placements
+  on the screens, and each placement reads its own as `store.<id>` (two placements showing two cities
+  read two temperatures from the same `store.wx`). A backend sees them as `store.<id>[<key>]`, one
+  entry for each value; at most 16 are kept.
+- `{feed.<id>}`, `{feed.<id>.<field>}`: the value of a Feed module (a text, number, toggle, choice,
+  date or time; a place as `.lat`, `.lon` or `.name`). When the person changes it, the source is
+  fetched again at once.
+- `{secret.<id>}`: a `<secret>` module, put in by AnimeLogon's network process only where its `bind`
+  allows. A private calendar link that is itself the secret is written `url="{secret.<id>}"`.
+
+Values are percent-encoded in an address and go into a header's value as they are. A `<host>`
+module's address may start the url: `url="{feed.ha}/api/states/sun.sun"`, with
+`<allow host="feed.ha"/>` on the list. `component_check` and the import refuse a source whose address
+is not on the list, that names a setting or module the component does not have, or whose `json` path
+or `every` is not one, and a source `id` that is also a Feed module or a channel's `into`.
+
+A component may have a backend script and sources together: one backend runs both, the sources
+first. A component with sources alone shows no "Background script" on the install confirmation; its
+addresses are listed as any backend's are.
+
+## Decoding text
+
+The backend and the frontend script read fetched text with these, besides `json.decode`. Each gives
+`nil` and why for text it cannot read, never guesses, and reads at most 8 MB. None reads a DTD,
+expands an entity of its own, or fetches anything.
+
+| Function | Gives |
+|---|---|
+| `xml.decode(text)` | The root element: `{name, attr = {name = value}, text, children = {elements...}}`. `text` is the element's own character data (CDATA included), `""` when it is only white space. Names keep their prefixes (`media:thumbnail`). UTF-8, or ISO 8859-1 and Windows-1252 when the document says so. At most 100000 elements, 64 deep. |
+| `rss.decode(text, {max})` | An RSS 0.9x, 1.0 or 2.0 feed, or an Atom feed: `{title, link, description, updated, items}`, each item `{title, link, id, date, summary, image}`, at most `max` (100; at most 1000) in the feed's order. Dates are `os.time()` seconds; titles and summaries are plain text, HTML taken out; `image` is the address of an enclosure, a thumbnail or the like. |
+| `ics.decode(text, {from, to, max})` | An iCalendar file: `{name, events}`, each event `{summary, location, description, uid, start, finish, all_day, recurring}` sorted by `start`. With `from` and `to` (`os.time()` seconds, at most a year apart) it gives each occurrence inside that window: recurring events expanded (`FREQ` from `DAILY` to `YEARLY`, with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `WKST`), with `RDATE` and `EXDATE`, and with changed and cancelled occurrences, at most `max` (200; at most 2000). Without them, each event once, as written. Times in a time zone the file defines are read in it; an all-day event starts at this computer's midnight of its day. A rule with other parts gives its first occurrence alone. |
+
+```lua
+local res = fetch("https://example.com/news.xml")
+if res and res.ok then
+  local feed, why = rss.decode(res.body, { max = 5 })
+  if feed then store.headlines = feed.items else print("no feed: " .. why) end
+end
+```
+
+## Pictures from the network
+
+A backend turns an image it fetched into a picture the markup shows. `picture(bytes, side)` decodes
+the bytes in the backend's own isolated process, as an imported image is decoded (PNG, JPEG, WebP,
+BMP, GIF's first frame; at most 24 million pixels before it is made smaller), and gives a value the
+store keeps, its width and height; or `nil` and why. `side` is the most pixels on the longer side,
+512 by default, from 16 to 1024. Fetch the bytes with `binary = true`:
+
+```lua
+local res = fetch("https://example.com/cover.jpg", { binary = true })
+if res and res.ok then
+  store.cover = picture(res.body, 256)   -- the store keeps the last one if this fails
+end
+```
+
+```svelte
+{#if store.cover}
+  <image src={store.cover} size="2" width="2" fit="cover" radius="0.2"/>
+{/if}
+```
+
+Only the picture's pixels leave the backend; AnimeLogon keeps them beside the component's store, for
+every person's lock screen and the start-up screen, so the last picture shows there too. A component
+keeps at most 64 pictures, 16 million pixels in all; one the store no longer names is let go after two
+minutes. A run of the backend makes at most 24. An `<image-url>` source does all of this without a
+script.
 
 ## Push channels
 
@@ -545,6 +664,7 @@ one that does.
 | `on_data(fn)` | `fn(what)` when the store (`"store"`) or the data the script reads (`"data"`) changed. |
 | `on_session(fn)` | `fn(session)` when who is at the screen changed. |
 | `every(seconds, fn)`, `after(seconds, fn)` | As the backend's: at least 1 second. The script never runs once a frame; for motion, use `tween`, `spring`, `<animate>` and transitions in the markup. |
+| `json`, `xml`, `rss`, `ics` | The backend's decoders ([Decoding text](#decoding-text)), for text the store holds. |
 | `print(...)` | A line in `%ProgramData%\AnimeLogon\logs\frontends\<id>.log`. |
 
 **From the markup.** `on:press={name(args...)}` on a button runs the script's global function `name`
@@ -606,7 +726,9 @@ such picture the value is `nil`, as any data without a value is, and the image d
 a fallback with `{#if media.cover}` or `src={media.cover or "assets/note.svg"}`. Both come from the
 person's own session, so they are there only on their own lock screen: never on the start-up screen,
 and the cover only while something plays and its app gives one. A picture from data is a value, not
-a path, so it is never written out in the markup.
+a path, so it is never written out in the markup. A picture the component's backend or an
+`<image-url>` source made is a value of its store, `src={store.cover}`, shown on every screen
+([Pictures from the network](#pictures-from-the-network)).
 
 ```svelte
 {#if media.cover}
@@ -967,6 +1089,32 @@ panel's `blend` lays all it draws over what is under it as `normal` (the default
 `screen` or `overlay`. Both see the wallpaper and the panels drawn before; the app's live preview,
 drawn apart from its wallpaper, shows a plate's tint without the blur and blends over nothing.
 
+## Reflection
+
+A component can stand on glass: each of its panels mirrored across one edge of its box, fading away
+from it. `<reflection/>` at the top of the file gives the component one as it comes; the person can
+turn it on, off or change any value for each placement in the theme editor (where it is the
+component's, not a panel's), so a component without `<reflection>` can have one too.
+
+```svelte
+<reflection edge="bottom" opacity="0.45" length="0.7" gap="0.05" angle="-20"/>
+```
+
+| Attribute | Default | What it is |
+|---|---|---|
+| `edge` | `none` | `bottom`, `top`, `left` or `right`: the edge of each panel's box the reflection appears beyond (the box around a plate backdrop, if it has one). `none` draws none. |
+| `opacity` | `0.4` | 0 to 1: how strong it is right at the edge. |
+| `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
+| `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
+| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
+| `blur` | `0` | 0 to 0.5 em: softens it. |
+
+Values are written out, not computed, and `<reflection>` is written once. The reflection shows all
+that a panel draws, its backdrop and shadows too, but not the blur of glass; it is not part of the
+panel's box, so it does not move the panel or take presses. A short, wide panel such as a spectrum
+reflects best; give the words above it a panel of their own if only the spectrum should be
+mirrored. `format2-reflection` is an example.
+
 ## Motion
 
 Format 2 elements can move on their own. The lock screen draws them as they move, no faster than
@@ -1147,7 +1295,7 @@ nothing is installed unless the person goes on. A component that does none of th
 | Pushed data | listens on push channels, each named ([Push channels](#push-channels)) |
 | Events | emits on push channels, each named |
 | Interface script | has a frontend script ([The frontend script](#the-frontend-script)) |
-| Internet access | lists addresses on the internet in `<network>`, each with its `label` |
+| Internet access | lists addresses on the internet in `<network>`, each with its `label` (a backend's and declared sources' requests go only there) |
 | Local network access | lists addresses in the local network, apart, each with its `label` |
 | Your own server | names a `<host>` module in `<network>` |
 | Access tokens | has `<secret>` modules, each with where it may be sent |

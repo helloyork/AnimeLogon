@@ -257,7 +257,7 @@ bool IsSetKey(const std::wstring &key) {
     // theme.<id>.<instance>.ref and .visible in settings.ini are the instance's own.
     if (key == L"ref" || key == L"visible") return false;
     // Format 2 setting ids may have _ in them (alc.h).
-    return skin::IsSettingId(key) || alc::IsSettingId(key) || skin::IsAdjustmentKey(key);
+    return skin::IsSettingId(key) || alc::IsSettingId(key) || skin::IsAdjustmentKey(key) || skin::IsReflectionKey(key);
 }
 
 bool IsPackageWallpaperRef(const std::wstring &ref) {

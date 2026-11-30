@@ -85,11 +85,12 @@ public:
         std::lock_guard<std::mutex> hold(lock_);
         if (!WriteFrame(h_, Encode(m))) ExitProcess(0);  // the agent has gone
     }
-    void Answer(uint64_t id, std::vector<expr::Value> values) {
+    void Answer(uint64_t id, std::vector<expr::Value> values, std::string bytes = {}) {
         Message m;
         m.kind = Kind::Fetched;
         m.id = id;
         m.values = std::move(values);
+        m.bytes = std::move(bytes);
         Send(m);
     }
     void Log(const std::wstring &component, const std::wstring &text) {
@@ -229,13 +230,13 @@ private:
     }
 
     // Answers once: false when the watchdog answered already.
-    bool Answer(const std::shared_ptr<Pending> &p, std::vector<expr::Value> values) {
+    bool Answer(const std::shared_ptr<Pending> &p, std::vector<expr::Value> values, std::string bytes = {}) {
         {
             std::lock_guard<std::mutex> hold(p->lock);
             if (p->answered) return false;
             p->answered = true;
         }
-        out_->Answer(p->id, std::move(values));
+        out_->Answer(p->id, std::move(values), std::move(bytes));
         return true;
     }
 
@@ -500,10 +501,14 @@ private:
             res->fields[L"ok"] = expr::Value::Boolean(status >= 200 && status <= 299);
             res->fields[L"status"] = expr::Value::Number((double)status);
             res->fields[L"headers"] = headersValue;
-            res->fields[L"body"] = expr::Value::String(net::Scrub(policy, FromBytes(bytes)));
+            // Text, or for a binary fetch the bytes beside the answer (the backend puts them in as body).
+            std::string raw;
+            if (o.binary) raw = net::ScrubBytes(policy, std::move(bytes));
+            else res->fields[L"body"] = expr::Value::String(net::Scrub(policy, FromBytes(bytes)));
             res->fields[L"url"] = expr::Value::String(net::Scrub(policy, url.Text()));
-            if (Answer(p, {expr::Value::Of(std::move(res))}))
-                out_->Log(p->component, Format(L"network: %s %s -- %lu, %zu bytes, %.0f ms", o.method.c_str(), written.c_str(), status, bytes.size(),
+            const size_t got = o.binary ? raw.size() : bytes.size();
+            if (Answer(p, {expr::Value::Of(std::move(res))}, std::move(raw)))
+                out_->Log(p->component, Format(L"network: %s %s -- %lu, %zu bytes, %.0f ms", o.method.c_str(), written.c_str(), status, got,
                                                (Now() - began) * 1000.0));
             return;
         }

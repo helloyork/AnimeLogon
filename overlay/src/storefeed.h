@@ -7,9 +7,11 @@
 #include <windows.h>
 
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 
+#include "animelogon/data.h"
 #include "animelogon/expr.h"
 
 class StoreFeed {
@@ -32,4 +34,19 @@ private:
     std::set<std::wstring> wanted_;
     std::map<std::wstring, Seen> seen_;
     ULONGLONG polledAt_ = 0;
+};
+
+// The pictures components' backends made that their stores name ("picture#..." values), as the
+// service keeps them (componentdata.h LoadPicture: SYSTEM's files, read with the strict reader of
+// canonical bitmaps; no image decoder runs here). Each is read once and kept while its component's
+// store names it.
+class StorePictures {
+public:
+    using Map = std::map<std::wstring, animelogon::data::Picture>;
+    // The pictures `block`, the store of `component`, names; the same map as last time while they
+    // are the same, null when it names none.
+    std::shared_ptr<const Map> For(const std::wstring &component, const animelogon::expr::Value &block);
+
+private:
+    std::map<std::wstring, std::shared_ptr<const Map>> kept_;
 };

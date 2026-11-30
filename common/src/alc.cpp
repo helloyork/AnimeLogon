@@ -16,6 +16,7 @@
 #include "animelogon/netallow.h"
 #include "animelogon/luascan.h"
 #include "animelogon/pattern.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
 namespace animelogon::alc {
@@ -341,7 +342,7 @@ bool IsDataPicture(const std::wstring &value, std::wstring *name) {
     const size_t hash = value.find(L'#');
     if (hash == std::wstring::npos || value.size() != hash + 17) return false;
     const std::wstring before = value.substr(0, hash);
-    if (before != L"media.cover" && before != L"user.picture") return false;
+    if (before != L"media.cover" && before != L"user.picture" && before != L"picture") return false;
     for (size_t i = hash + 1; i < value.size(); ++i)
         if (!((value[i] >= L'0' && value[i] <= L'9') || (value[i] >= L'a' && value[i] <= L'f'))) return false;
     if (name) *name = before;
@@ -352,6 +353,138 @@ std::wstring DataPictureValue(const std::wstring &name, uint64_t id) {
     wchar_t hex[17];
     swprintf_s(hex, L"%016llx", (unsigned long long)id);
     return name + L"#" + hex;
+}
+
+// --- declared sources -----------------------------------------------------------------------
+
+namespace {
+
+// What a setting or Feed part of a source puts in, as words; false when there is no such value.
+bool PartText(const SourcePart &p, const expr::Value &settings, const expr::Value &store, std::wstring *out) {
+    const expr::Value &from = p.kind == SourcePart::Kind::Setting ? settings : store;
+    expr::Value v = from.table() ? from.table()->Field(p.text) : expr::Value();
+    if (!p.field.empty()) v = v.table() ? v.table()->Field(p.field) : expr::Value();
+    switch (v.type()) {
+        case expr::Value::Type::Number: *out = expr::ToText(v); return true;
+        case expr::Value::Type::Boolean: *out = v.boolean() ? L"true" : L"false"; return true;
+        case expr::Value::Type::String: *out = v.string(); return !out->empty();
+        default: return false;
+    }
+}
+
+// Percent-encoded as UTF-8, all but the unreserved characters of RFC 3986.
+std::wstring Encoded(const std::wstring &s) {
+    std::wstring out;
+    for (unsigned char c : ToUtf8(s)) {
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+            out += (wchar_t)c;
+        } else {
+            wchar_t hex[4];
+            swprintf_s(hex, L"%%%02X", c);
+            out += hex;
+        }
+    }
+    return out;
+}
+
+std::wstring PartName(const SourcePart &p) {
+    const wchar_t *root = p.kind == SourcePart::Kind::Setting ? L"settings." : p.kind == SourcePart::Kind::Feed ? L"feed." : L"secret.";
+    return root + p.text + (p.field.empty() ? L"" : L"." + p.field);
+}
+
+bool IsHostPart(const Source &s, size_t i) { return i == 0 && !s.address.empty() && s.address[0].origin; }
+
+}  // namespace
+
+bool UsesSettings(const Source &source) {
+    auto uses = [](const std::vector<SourcePart> &parts) {
+        return std::any_of(parts.begin(), parts.end(), [](const SourcePart &p) { return p.kind == SourcePart::Kind::Setting; });
+    };
+    if (uses(source.address)) return true;
+    return std::any_of(source.headers.begin(), source.headers.end(), [&](const auto &h) { return uses(h.second); });
+}
+
+std::wstring SourceKey(const Source &source, const expr::Value &settings) {
+    if (!UsesSettings(source)) return {};
+    std::wstring joined;
+    auto add = [&](const std::vector<SourcePart> &parts) {
+        for (const SourcePart &p : parts) {
+            if (p.kind != SourcePart::Kind::Setting) continue;
+            std::wstring text;
+            PartText(p, settings, {}, &text);
+            joined += text;
+            joined += L'\x1f';
+        }
+    };
+    add(source.address);
+    for (const auto &h : source.headers) add(h.second);
+    const std::string bytes = ToUtf8(joined);
+    return Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
+}
+
+bool ExpandSource(const Source &source, const expr::Value &settings, const expr::Value &store, std::wstring *url,
+                  std::vector<std::pair<std::wstring, std::wstring>> *headers, std::wstring *why) {
+    auto expand = [&](const std::vector<SourcePart> &parts, bool address, std::wstring *out) {
+        out->clear();
+        for (size_t i = 0; i < parts.size(); ++i) {
+            const SourcePart &p = parts[i];
+            if (p.kind == SourcePart::Kind::Text) {
+                *out += p.text;
+                continue;
+            }
+            if (p.kind == SourcePart::Kind::Secret) {
+                *out += L"{secret." + p.text + L"}";
+                continue;
+            }
+            std::wstring text;
+            if (!PartText(p, settings, store, &text)) {
+                if (why) *why = PartName(p) + L" has no value";
+                return false;
+            }
+            if (address && IsHostPart(source, i)) {
+                while (!text.empty() && text.back() == L'/') text.pop_back();
+                *out += text;
+            } else if (address) {
+                *out += Encoded(text);
+            } else {
+                for (wchar_t c : text)
+                    if (c < 0x20 || c == 0x7F) {
+                        if (why) *why = PartName(p) + L" holds a line break, which a header cannot";
+                        return false;
+                    }
+                *out += text;
+            }
+        }
+        return true;
+    };
+    if (!expand(source.address, true, url)) return false;
+    headers->clear();
+    for (const auto &[name, value] : source.headers) {
+        std::wstring v;
+        if (!expand(value, false, &v)) return false;
+        headers->emplace_back(name, v);
+    }
+    return true;
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> SourceKeys(const std::vector<Source> &sources, const expr::Value &settings) {
+    std::vector<std::pair<std::wstring, std::wstring>> keys;
+    for (const Source &s : sources)
+        if (UsesSettings(s)) keys.emplace_back(s.id, SourceKey(s, settings));
+    return keys;
+}
+
+expr::Value StoreView(const expr::Value &store, const std::vector<std::pair<std::wstring, std::wstring>> &keys) {
+    if (keys.empty() || !store.table()) return store;
+    auto t = std::make_shared<expr::Table>(*store.table());
+    for (const auto &[id, key] : keys) {
+        const auto it = t->fields.find(id);
+        if (it == t->fields.end()) continue;
+        const expr::Value mine = it->second.table() ? it->second.table()->Field(key) : expr::Value();
+        if (mine.nil()) t->fields.erase(it);
+        else it->second = mine;
+    }
+    return expr::Value::Of(std::move(t));
 }
 
 // --- settings -------------------------------------------------------------------------------
@@ -876,7 +1009,113 @@ const wchar_t *const kChecked[] = {L"panel",    L"line",  L"text",  L"bar",     
 // The transitions transition:, in: and out: may name.
 const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
-const wchar_t *const kSources[] = {L"http", L"rss", L"calendar", L"image-url"};
+// A source's address or header value in pieces: words, and {settings.<id>[.<field>]},
+// {feed.<id>[.<field>]} or {secret.<id>}. What they name is checked once the file is read.
+bool ParseParts(const std::wstring &text, std::vector<SourcePart> *out, std::wstring *why) {
+    out->clear();
+    std::wstring words;
+    for (size_t i = 0; i < text.size(); ++i) {
+        const wchar_t c = text[i];
+        if (c == L'}') return *why = L"'}' without '{'", false;
+        if (c < 0x20 || c == 0x7F) return *why = L"a control character", false;
+        if (c != L'{') {
+            words += c;
+            continue;
+        }
+        const size_t close = text.find(L'}', i);
+        if (close == std::wstring::npos) return *why = L"'{' is not closed", false;
+        const std::wstring inner = text.substr(i + 1, close - i - 1);
+        std::vector<std::wstring> names;
+        size_t a = 0;
+        while (a <= inner.size()) {
+            size_t b = inner.find(L'.', a);
+            if (b == std::wstring::npos) b = inner.size();
+            names.push_back(inner.substr(a, b - a));
+            a = b + 1;
+        }
+        SourcePart p;
+        if (names[0] == L"settings") p.kind = SourcePart::Kind::Setting;
+        else if (names[0] == L"feed") p.kind = SourcePart::Kind::Feed;
+        else if (names[0] == L"secret") p.kind = SourcePart::Kind::Secret;
+        else return *why = L"{" + inner + L"} is not {settings.<id>}, {feed.<id>} or {secret.<id>}", false;
+        const size_t most = p.kind == SourcePart::Kind::Secret ? 2 : 3;
+        if (names.size() < 2 || names.size() > most || !IsSettingId(names[1]))
+            return *why = L"{" + inner + L"} is not {settings.<id>}, {settings.<id>.<field>}, {feed.<id>}, {feed.<id>.<field>} or {secret.<id>}", false;
+        p.text = names[1];
+        if (names.size() == 3) p.field = names[2];
+        if (!words.empty()) out->push_back({SourcePart::Kind::Text, words, L""}), words.clear();
+        out->push_back(std::move(p));
+        i = close;
+    }
+    if (!words.empty()) out->push_back({SourcePart::Kind::Text, words, L""});
+    return true;
+}
+
+// "30m": a number of seconds (s), minutes (m), hours (h) or days (d).
+bool ParseEvery(const std::wstring &text, double *out) {
+    if (text.size() < 2 || text.size() > 8) return false;
+    double unit = 0;
+    switch (text.back()) {
+        case L's': unit = 1; break;
+        case L'm': unit = 60; break;
+        case L'h': unit = 3600; break;
+        case L'd': unit = 86400; break;
+        default: return false;
+    }
+    double n = 0;
+    for (size_t i = 0; i + 1 < text.size(); ++i) {
+        if (text[i] < L'0' || text[i] > L'9') return false;
+        n = n * 10 + (text[i] - L'0');
+    }
+    *out = n * unit;
+    return true;
+}
+
+// A JSON path as JavaScript writes it: keys joined by '.', and [n] for an item counted from 0.
+bool ParseJsonPath(const std::wstring &text, std::vector<SourceField::Step> *out) {
+    out->clear();
+    auto keyChar = [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L'$'; };
+    size_t i = 0;
+    bool key = true;  // a key may come here (the start, or after '.')
+    while (i < text.size()) {
+        if (out->size() >= 16) return false;
+        if (text[i] == L'[') {
+            const size_t close = text.find(L']', i);
+            if (close == std::wstring::npos || close == i + 1 || close - i > 7) return false;
+            int n = 0;
+            for (size_t k = i + 1; k < close; ++k) {
+                if (text[k] < L'0' || text[k] > L'9') return false;
+                n = n * 10 + (text[k] - L'0');
+            }
+            out->push_back({L"", n});
+            i = close + 1;
+        } else if (key) {
+            const size_t start = i;
+            while (i < text.size() && keyChar(text[i])) ++i;
+            if (i == start) return false;
+            out->push_back({text.substr(start, i - start), -1});
+        } else {
+            return false;
+        }
+        key = false;
+        if (i < text.size() && text[i] == L'.') {
+            if (++i >= text.size() || !keyChar(text[i])) return false;
+            key = true;
+        }
+    }
+    return !out->empty();
+}
+
+// Header names a source may not set: the network process sends them itself.
+bool ForbiddenHeader(const std::wstring &name) {
+    std::wstring n = name;
+    for (wchar_t &c : n) c = (wchar_t)std::towlower(c);
+    static const wchar_t *const kOwn[] = {L"host",    L"content-length", L"transfer-encoding", L"connection", L"upgrade",
+                                          L"keep-alive", L"te",           L"trailer",           L"expect",     L"accept-encoding"};
+    for (const wchar_t *o : kOwn)
+        if (n == o) return true;
+    return n.rfind(L"proxy-", 0) == 0 || n.rfind(L"sec-websocket-", 0) == 0;
+}
 
 template <size_t N>
 bool OneOf(const std::wstring &name, const wchar_t *const (&list)[N]) {
@@ -942,7 +1181,7 @@ public:
                 message_ = L"the secret " + m.id + L" is bound to " + m.bind + L", which is no <host> module of the component's <feed>";
                 return Failed(error);
             }
-        if (!CheckChannels()) return Failed(error);
+        if (!CheckChannels() || !CheckSources()) return Failed(error);
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         // A slider bound to a name alone binds a variable of the frontend script, which it keeps.
@@ -1631,6 +1870,213 @@ private:
         return m && m->kind == ModuleKind::Host;
     }
 
+    // <sources> (alc.h): each source's form here; what it names of the rest of the file -- settings,
+    // Feed modules, the network list -- once the whole file is read (CheckSources).
+    bool Sources(const xml::Element &section, size_t at) {
+        if (!section.attributes.empty()) return Fail(at, L"<sources> has no attributes");
+        for (const xml::Element &e : section.children) {
+            const size_t eat = starts_[e.line - 1];
+            Source s;
+            if (e.name == L"http") s.kind = SourceKind::Http;
+            else if (e.name == L"rss") s.kind = SourceKind::Rss;
+            else if (e.name == L"calendar") s.kind = SourceKind::Calendar;
+            else if (e.name == L"image-url") s.kind = SourceKind::ImageUrl;
+            else return Fail(eat, L"unknown source <" + e.name + L">: <http>, <rss>, <calendar> or <image-url>");
+            bool attributes = false;
+            switch (s.kind) {
+                case SourceKind::Http: attributes = OnlyAttributes(e, {L"id", L"url", L"every"}); break;
+                case SourceKind::Rss: attributes = OnlyAttributes(e, {L"id", L"url", L"every", L"max"}); break;
+                case SourceKind::Calendar: attributes = OnlyAttributes(e, {L"id", L"url", L"every", L"days", L"max"}); break;
+                case SourceKind::ImageUrl: attributes = OnlyAttributes(e, {L"id", L"url", L"every", L"size"}); break;
+            }
+            if (!attributes) return false;
+            s.id = Get(e, L"id");
+            if (!IsSettingId(s.id))
+                return Fail(eat, L"<" + e.name + L"> needs an id, read as store.<id>: a lowercase letter, then lowercase letters, digits and _, "
+                                 L"32 at most");
+            for (const Source &o : out_->sources)
+                if (o.id == s.id) return Fail(eat, L"two sources are called " + s.id);
+            s.url = Get(e, L"url");
+            std::wstring why;
+            if (s.url.empty() || s.url.size() > netallow::kMaxEntryText) return Fail(eat, L"<" + e.name + L"> needs a url of at most 512 characters");
+            if (!ParseParts(s.url, &s.address, &why)) return Fail(eat, L"<" + e.name + L" url>: " + why);
+            if (e.Find(L"every") && (!ParseEvery(Get(e, L"every"), &s.every) || s.every < kShortestEvery || s.every > kLongestEvery))
+                return Fail(eat, L"every is how often to fetch, from 5m to 7d: a whole number and s, m, h or d (30m, 2h)");
+            auto whole = [&](const wchar_t *name, long long lo, long long hi, long long *v) {
+                if (!e.Find(name)) return true;
+                long long n = 0;
+                if (!ParseInt(Get(e, name), &n) || n < lo || n > hi)
+                    return Fail(eat, Format(L"%s is a whole number from %lld to %lld", name, lo, hi));
+                *v = n;
+                return true;
+            };
+            long long n = 0;
+            if (s.kind == SourceKind::Rss) {
+                n = 20;
+                if (!whole(L"max", 1, 100, &n)) return false;
+                s.items = (size_t)n;
+            } else if (s.kind == SourceKind::Calendar) {
+                n = 50;
+                if (!whole(L"max", 1, 200, &n)) return false;
+                s.items = (size_t)n;
+                n = 7;
+                if (!whole(L"days", 1, 62, &n)) return false;
+                s.days = (int)n;
+            } else if (s.kind == SourceKind::ImageUrl) {
+                n = kDefaultPictureSide;
+                if (!whole(L"size", 16, kMaxPictureSide, &n)) return false;
+                s.size = (int)n;
+            }
+            if (s.kind != SourceKind::Http && !e.children.empty()) return Fail(eat, L"<" + e.name + L"> holds nothing");
+            for (const xml::Element &f : e.children) {
+                const size_t fat = starts_[f.line - 1];
+                if (f.name == L"header") {
+                    if (!OnlyAttributes(f, {L"name", L"value"})) return false;
+                    const std::wstring header = Get(f, L"name");
+                    std::vector<SourcePart> value;
+                    if (header.empty() || header.size() > 64 ||
+                        std::any_of(header.begin(), header.end(), [](wchar_t c) { return !(std::iswalnum(c) && c < 0x80) && !wcschr(L"!#$%&'*+-.^_`|~", c); }))
+                        return Fail(fat, L"<header> needs a name of letters, digits and !#$%&'*+-.^_`|~");
+                    if (ForbiddenHeader(header)) return Fail(fat, L"the header " + header + L" is AnimeLogon's to send");
+                    if (Get(f, L"value").size() > 2048 || !ParseParts(Get(f, L"value"), &value, &why))
+                        return Fail(fat, L"<header value>: " + (why.empty() ? std::wstring(L"at most 2048 characters") : why));
+                    if (s.headers.size() >= kMaxSourceHeaders) return Fail(fat, L"a source sends at most 8 headers");
+                    s.headers.emplace_back(header, std::move(value));
+                    continue;
+                }
+                SourceField field;
+                if (f.name == L"number") field.kind = SourceField::Kind::Number;
+                else if (f.name == L"text") field.kind = SourceField::Kind::Text;
+                else if (f.name == L"toggle") field.kind = SourceField::Kind::Toggle;
+                else if (f.name == L"value") field.kind = SourceField::Kind::Value;
+                else return Fail(fat, L"<http> holds <number>, <text>, <toggle>, <value> and <header>, not <" + f.name + L">");
+                const bool sized = field.kind == SourceField::Kind::Text || field.kind == SourceField::Kind::Value;
+                if (!(sized ? OnlyAttributes(f, {L"id", L"json", L"max"}) : OnlyAttributes(f, {L"id", L"json"}))) return false;
+                field.id = Get(f, L"id");
+                if (!IsSettingId(field.id) || field.id == L"updated" || field.id == L"checked" || field.id == L"error")
+                    return Fail(fat, L"a field needs an id: a lowercase letter, then lowercase letters, digits and _; not updated, checked or error");
+                for (const SourceField &o : s.fields)
+                    if (o.id == field.id) return Fail(fat, L"two fields of " + s.id + L" are called " + field.id);
+                field.json = Get(f, L"json");
+                if (!ParseJsonPath(field.json, &field.path))
+                    return Fail(fat, L"json is a path in the answer as JavaScript writes it: current.temperature_2m, daily.time[0]");
+                if (sized) {
+                    n = field.kind == SourceField::Kind::Text ? 1000 : 100;
+                    if (f.Find(L"max") && (!ParseInt(Get(f, L"max"), &n) || n < 1 || n > (field.kind == SourceField::Kind::Text ? 4096 : 1000)))
+                        return Fail(fat, field.kind == SourceField::Kind::Text ? L"max is the most characters, from 1 to 4096"
+                                                                             : L"max is the most items of a list, from 1 to 1000");
+                    field.max = (size_t)n;
+                }
+                if (s.fields.size() >= kMaxSourceFields) return Fail(fat, L"a source keeps at most 32 fields");
+                s.fields.push_back(std::move(field));
+            }
+            if (s.kind == SourceKind::Http && s.fields.empty()) return Fail(eat, L"<http> keeps at least one field: <number>, <text>, <toggle> or <value>");
+            if (out_->sources.size() >= kMaxSources) return Fail(eat, L"a component has at most 16 sources");
+            out_->sources.push_back(std::move(s));
+        }
+        return true;
+    }
+
+    // What each source names: settings and Feed modules that are there and that an address can take,
+    // its key in the store free, its address on the network list.
+    bool CheckSources() {
+        for (Source &s : out_->sources) {
+            const std::wstring said = L"the source " + s.id + L": ";
+            if (const FeedModule *m = FindModule(out_->feed, s.id)) {
+                (void)m;
+                message_ = said + L"store." + s.id + L" is a Feed module too; a source keeps a key of its own";
+                return false;
+            }
+            for (const Channel &c : out_->channels)
+                if (c.into == s.id) {
+                    message_ = said + L"the channel " + c.name + L" goes into store." + s.id + L" too; a source keeps a key of its own";
+                    return false;
+                }
+            auto check = [&](std::vector<SourcePart> &parts, bool address) {
+                for (size_t i = 0; i < parts.size(); ++i) {
+                    SourcePart &p = parts[i];
+                    if (p.kind == SourcePart::Kind::Text) continue;
+                    const std::wstring name = PartName(p);
+                    if (p.kind == SourcePart::Kind::Setting) {
+                        const Setting *setting = out_->FindSetting(p.text);
+                        if (!setting) return message_ = said + L"{" + name + L"} names no setting", false;
+                        const bool place = setting->kind == SettingKind::Place;
+                        if (place ? !(p.field == L"lat" || p.field == L"lon" || p.field == L"id") : !p.field.empty())
+                            return message_ = said + (place ? L"a place is put in as {settings." + p.text + L".lat}, .lon or .id"
+                                                            : L"{" + name + L"}: only a place has fields"),
+                                   false;
+                        continue;
+                    }
+                    const FeedModule *m = FindModule(out_->feed, p.text);
+                    if (p.kind == SourcePart::Kind::Secret) {
+                        if (!m || m->kind != ModuleKind::Secret) return message_ = said + L"{" + name + L"} names no <secret> module of the Feed", false;
+                        continue;
+                    }
+                    if (!m) return message_ = said + L"{" + name + L"} names no module of the Feed", false;
+                    if (m->kind == ModuleKind::Host) {
+                        if (!address || i != 0 || !p.field.empty())
+                            return message_ = said + L"a <host> module's address starts the url: url=\"{feed." + p.text + L"}/path\"", false;
+                        p.origin = true;
+                        continue;
+                    }
+                    const bool place = m->kind == ModuleKind::Place;
+                    const bool plain = m->kind == ModuleKind::Text || m->kind == ModuleKind::Number || m->kind == ModuleKind::Toggle ||
+                                       m->kind == ModuleKind::Choice || m->kind == ModuleKind::Date || m->kind == ModuleKind::Time;
+                    if (!place && !plain) return message_ = said + L"{" + name + L"}: a list, a status, a note or a secret is not put into an address", false;
+                    if (place ? !(p.field == L"lat" || p.field == L"lon" || p.field == L"name") : !p.field.empty())
+                        return message_ = said + (place ? L"a place is put in as {feed." + p.text + L".lat}, .lon or .name"
+                                                        : L"{" + name + L"}: only a place has fields"),
+                               false;
+                }
+                return true;
+            };
+            if (!check(s.address, true)) return false;
+            for (auto &h : s.headers)
+                if (!check(h.second, false)) return false;
+            // The address: a secret alone, a Feed address and a path, or a written address on the list.
+            if (s.address.size() == 1 && s.address[0].kind == SourcePart::Kind::Secret) continue;
+            if (!s.address.empty() && s.address[0].origin) {
+                if (s.address.size() > 1 && (s.address[1].kind != SourcePart::Kind::Text || s.address[1].text[0] != L'/')) {
+                    message_ = said + L"after {feed." + s.address[0].text + L"} comes a path, starting with /";
+                    return false;
+                }
+                if (std::none_of(out_->network.begin(), out_->network.end(), [&](const Allow &a) { return a.module == s.address[0].text; })) {
+                    message_ = said + L"its address is the Feed's " + s.address[0].text + L", which the network list does not allow: <allow host=\"feed." +
+                               s.address[0].text + L"\" label=\"...\"/>";
+                    return false;
+                }
+                continue;
+            }
+            // Written out: its scheme and host are words, with nothing put into them.
+            const std::wstring first = s.address.empty() || s.address[0].kind != SourcePart::Kind::Text ? L"" : s.address[0].text;
+            const size_t scheme = first.find(L"://");
+            const bool web = first.rfind(L"https://", 0) == 0 || first.rfind(L"http://", 0) == 0;
+            if (!web || (s.address.size() > 1 && first.find_first_of(L"/?#", scheme + 3) == std::wstring::npos)) {
+                message_ = said + L"its url starts with http:// or https:// and a host written out, a Feed <host> module ({feed.<id>}/path) or is "
+                                  L"a Feed secret alone ({secret.<id>})";
+                return false;
+            }
+            std::wstring sample;
+            for (const SourcePart &p : s.address) sample += p.kind == SourcePart::Kind::Text ? p.text : L"x";
+            netallow::Url url;
+            std::wstring why;
+            if (!netallow::ParseUrl(sample, &url, &why)) {
+                message_ = said + L"its url " + s.url + L" is not an address: " + why;
+                return false;
+            }
+            bool listed = false;
+            for (const Allow &a : out_->network) {
+                netallow::Pattern pattern;
+                if (!a.url.empty() && netallow::ParsePattern(a.url, &pattern) && netallow::Matches(pattern, url)) listed = true;
+            }
+            if (!listed) {
+                message_ = said + L"its url " + s.url + L" is not on the component's network list: add <allow url=\"...\" label=\"...\"/> to <network>";
+                return false;
+            }
+        }
+        return true;
+    }
+
     // --- the file's top level and its markup -----------------------------------------------
 
     bool Section(const std::wstring &name, size_t at) {
@@ -1646,12 +2092,8 @@ private:
         if (name == L"feed") return Feed(e, at);
         if (name == L"network") return Network(e, at);
         if (name == L"channel") return ChannelOf(e, at);
-        if (name == L"sources") {
-            for (const xml::Element &s : e.children)
-                if (!OneOf(s.name, kSources)) return Fail(starts_[s.line - 1], L"unknown source <" + s.name + L">");
-            out_->sources = e.children;
-            return true;
-        }
+        if (name == L"reflection") return ReflectionOf(e, at);
+        if (name == L"sources") return Sources(e, at);
         // keys
         if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
             return Fail(at, L"<keys> needs take and action");
@@ -1669,6 +2111,32 @@ private:
         if (out_->keys.size() >= kMaxKeys) return Fail(at, L"a component takes at most 8 keys");
         out_->keys.push_back(std::move(take));
         return true;
+    }
+
+    // <reflection edge="bottom" opacity="0.4" .../>: the component's reflection (skin::Reflection),
+    // which the person may change on the theme page. Its values are written out, not computed.
+    bool ReflectionOf(const xml::Element &e, size_t at) {
+        if (!e.children.empty()) return Fail(at, L"<reflection> holds nothing: write it <reflection .../>");
+        for (const auto &[name, value] : e.attributes) {
+            const auto &names = skin::ReflectionAttributes();
+            if (std::find(names.begin(), names.end(), name) == names.end())
+                return Fail(at, L"<reflection> has no attribute " + name + L": it takes edge, opacity, length, gap, angle and blur");
+            if (!value.empty() && value[0] == L'{') return Fail(at, L"<reflection " + name + L"> is written out, not computed");
+            if (!skin::IsReflectionValue(name, value)) {
+                if (name == L"edge") return Fail(at, L"<reflection edge> is none, bottom, top, left or right, not " + value);
+                return Fail(at, L"<reflection " + name + L"> is a number from " + ReflectionRange(name) + L", not " + value);
+            }
+            out_->reflection[name] = value;
+        }
+        return true;
+    }
+
+    static std::wstring ReflectionRange(const std::wstring &name) {
+        return name == L"opacity" ? L"0 to 1"
+               : name == L"length" ? L"0.1 to 1"
+               : name == L"gap"    ? L"0 to 1"
+               : name == L"angle"  ? L"-75 to 75"
+                                   : L"0 to 0.5";
     }
 
     bool ReadScript(size_t at) {
@@ -1769,8 +2237,8 @@ private:
                 std::wstring name;
                 if (!ReadName(&name, false)) return false;
                 pos_ = at;
-                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed", L"network",
-                                                           L"channel", L"sources",  L"keys", L"script"};
+                static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed", L"network",   L"channel",
+                                                           L"sources", L"keys",     L"script", L"reflection"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;

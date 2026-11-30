@@ -58,8 +58,9 @@ public:
     // not make every other component evaluate each second.
     void SetData(const data::Snapshot &snapshot);
     // The component's store block (componentdata.h), for the next Tick: a format 2 component that
-    // reads store.* is evaluated again when it is another block than the last given.
-    void SetStore(const expr::Value &store);
+    // reads store.* is evaluated again when it is another block than the last given. `pictures` are
+    // those its backend made that the block names, by their "picture#..." value (alc::Moment::pictures).
+    void SetStore(const expr::Value &store, std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures = nullptr);
     // Whether the component's backend is up (service.ready), and the buttons whose call of it has
     // not been answered yet (their pending:), by key, for the next Tick.
     void SetService(bool ready, const std::vector<std::wstring> &pending);
@@ -309,6 +310,10 @@ private:
     bool Stale(const Built &built, size_t panel) const;
     // Draws one built panel onto the target being drawn, as far in and as faded as it is.
     void Composite(ID2D1Bitmap1 *target, const Built &b, size_t panel, float opacity);
+    // Draws the panel's reflection (skin::Reflection) onto `target`: what `paint` draws, mirrored,
+    // faded, folded and blurred, moved by `move` and as visible as `shown`.
+    void Reflect(ID2D1Bitmap1 *target, const Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown,
+                 const std::function<void()> &paint);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
     // Lays out a line at `px` to the em. Its spectra are laid out at `spectra` times their own
@@ -373,6 +378,7 @@ private:
     std::wstring hovered_, pressed_;
     unsigned sessionVersion_ = 0;
     expr::Value store_;
+    std::shared_ptr<const std::map<std::wstring, data::Picture>> storePictures_;
     unsigned storeVersion_ = 0, storeEvaluated_ = 0;
     bool ready_ = false;
     std::vector<std::wstring> pending_;

@@ -144,6 +144,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志，`backends\<组件 id>.log` 是组件后台在开机登录界面上输出的内容，`frontends\<组件 id>.log` 是组件前端脚本输出的内容。组件的崩溃和超时各占一行（`backend failure …`、`frontend failure …`）。 |
 | `%LOCALAPPDATA%\AnimeLogon\backends\` | 组件后台在你的锁屏上输出的内容，`<组件 id>.log`，以及其每次网络请求的记录。设置程序的组件库在组件详细信息的“疑难解答”中显示这些日志和最近一次崩溃。 |
 | `components\<组件 id>\secret.data`（在上面的组件文件夹里） | 在“数据”页中为组件填写的令牌，已加密。只有 SYSTEM 能读；不会导出，随组件一起删除。 |
+| `components\<组件 id>\pictures\`（在上面的组件文件夹里） | 组件从网络获取的图片，已转为普通位图，`<16 位十六进制>.bmp`。只有 SYSTEM 能读；由服务写入，组件数据不再引用时删除，不会导出，随组件一起删除。 |
 
 ## 从源码构建
 

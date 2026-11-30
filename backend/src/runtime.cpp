@@ -6,9 +6,16 @@
 #include "lauxlib.h"
 #include "lua.h"
 
+#include "animelogon/bitmap.h"
+#include "animelogon/data.h"
+#include "animelogon/image.h"
 #include "animelogon/text.h"
 
 namespace animelogon::backend {
+
+// AnimeLogon's own program for declared sources (sources.cpp).
+extern const char *const kSourcesScript;
+
 namespace {
 
 const char *const kRuntimeKey = "animelogon.runtime";
@@ -142,13 +149,9 @@ void Runtime::OpenApi() {
         lua_pushcfunction(L, &Runtime::Offline);
         lua_setfield(L, -2, "connect");
         lua_setglobal(L, "ws");
-        // Decoders that come later: their names are taken now, and say so.
-        for (const char *name : {"xml", "rss", "ics"}) {
-            lua_newtable(L);
-            lua_pushcfunction(L, &Runtime::Unsupported);
-            lua_setfield(L, -2, "decode");
-            lua_setglobal(L, name);
-        }
+        // Pictures from bytes (a fetch's binary body), for the markup to show.
+        lua_pushcfunction(L, &Runtime::Picture);
+        lua_setglobal(L, "picture");
     });
 }
 
@@ -170,6 +173,13 @@ bool Runtime::Start(const Message &start) {
         send_(m);
         return false;
     };
+    // Its declared sources, from component.alc as installed: read again here, in the sandbox.
+    if (!start.bytes.empty()) {
+        alc::Component c;
+        std::wstring error;
+        if (!alc::Parse(start.bytes, &c, &error)) return fail(L"component.alc: " + error);
+        sources_ = std::move(c.sources);
+    }
     state_ = std::make_unique<luaenv::State>(start.memory ? (size_t)start.memory : luaenv::kDefaultMemory);
     if (!state_->ok()) return fail(L"the script's Lua state could not be made");
     state_->SetModules(start.modules);
@@ -191,16 +201,21 @@ bool Runtime::Start(const Message &start) {
         luaenv::Push(L, last.table() ? last : EmptyTable());
         lua_setglobal(L, "channels");
     });
-    std::string why;
-    int main = LUA_NOREF;
-    if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
+    // AnimeLogon's program for the sources first, so it has the functions as they are given; then
+    // the component's own script, when it has one.
     mainError_.clear();
-    Run(What::Main, 0, [main](lua_State *L) {
-        lua_rawgeti(L, LUA_REGISTRYINDEX, main);
-        return 0;
-    });
-    state_->Protected([main](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, main); });
-    if (!mainError_.empty()) return fail(mainError_);
+    if (!sources_.empty() && !StartSources()) return fail(L"its sources could not be set up: " + mainError_);
+    if (!start.source.empty()) {
+        std::string why;
+        int main = LUA_NOREF;
+        if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
+        Run(What::Main, 0, [main](lua_State *L) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, main);
+            return 0;
+        });
+        state_->Protected([main](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, main); });
+        if (!mainError_.empty()) return fail(mainError_);
+    }
     started_ = true;
     Message ready;
     ready.kind = Kind::Ready;
@@ -251,6 +266,7 @@ bool Runtime::Run(What what, uint64_t call, const std::function<int(lua_State *)
 void Runtime::Step(Task *task, int args) {
     busy_ = GetTickCount64();
     logged_ = 0;
+    madePictures_ = 0;
     state_->Arm(instructions_);
     int results = 0;
     const int status = lua_resume(task->co, state_->L(), args, &results);
@@ -258,7 +274,10 @@ void Runtime::Step(Task *task, int args) {
     state_->Disarm();
     busy_ = 0;
     // What it changed goes out before anything else it says: an answer arrives after its writes,
-    // and so do the events it emitted and its signals.
+    // and so do the events it emitted and its signals. The pictures it made go before the writes
+    // that name them.
+    for (Message &m : pictures_) send_(m);
+    pictures_.clear();
     Flush();
     for (Message &m : emitted_) send_(m);
     emitted_.clear();
@@ -555,11 +574,19 @@ void Runtime::Advance() {
         Task *task = it->second;
         waiting_.erase(it);
         task->token = 0;
+        const auto body = bodies_.find(token);
         bool pushed = state_->Protected([&](lua_State *L) {
             for (const expr::Value &v : results) luaenv::Push(L, v);
+            // A binary body goes in as the bytes it is, which no value of AnimeLogon's holds.
+            if (body != bodies_.end() && !results.empty() && results[0].table()) {
+                const int first = lua_gettop(L) - (int)results.size() + 1;
+                lua_pushlstring(L, body->second.data(), body->second.size());
+                lua_setfield(L, first, "body");
+            }
             if (!lua_checkstack(task->co, (int)results.size() + 1)) luaL_error(L, "the handler's stack is full");
             lua_xmove(L, task->co, (int)results.size());
         });
+        if (body != bodies_.end()) bodies_.erase(body);
         if (!pushed) {
             Log("a handler's wait ended with more than it could take -- it is ended");
             End(task);
@@ -769,10 +796,164 @@ int Runtime::Offline(lua_State *L) {
     return 2;
 }
 
-int Runtime::Unsupported(lua_State *L) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "unsupported");
-    return 2;
+int Runtime::Picture(lua_State *L) {
+    Runtime *r = Of(L);
+    size_t n = 0;
+    const char *bytes = luaL_checklstring(L, 1, &n);
+    lua_Integer side = alc::kDefaultPictureSide;
+    if (!lua_isnoneornil(L, 2)) {
+        side = luaL_checkinteger(L, 2);
+        if (side < 16 || side > alc::kMaxPictureSide) return luaL_argerror(L, 2, "the longer side, from 16 to 1024 pixels");
+    }
+    auto refuse = [L](const std::string &why) {
+        lua_pushnil(L);
+        lua_pushlstring(L, why.data(), why.size());
+        return 2;
+    };
+    if (r->madePictures_ >= kMaxPicturesPerRun) return refuse("more than 24 pictures in one run");
+    // Decoded here, in the sandbox, by the decoder an imported image goes through; what leaves is
+    // pixels.
+    image::Picture p;
+    std::wstring why;
+    if (image::DecodeImage(reinterpret_cast<const uint8_t *>(bytes), n, (int)side, &p, &why, kMaxPictureSourcePixels) != image::Status::Ok)
+        return refuse("not a picture it can read: the image " + ToUtf8(why));
+    const std::vector<uint8_t> file = bitmap::BuildPremultiplied(p.width, p.height, p.bgra.data(), p.bgra.size());
+    if (file.size() != bitmap::kHeaderBytes + p.bgra.size()) return refuse("the picture could not be kept");
+    // Its id from the pixels as kept (each colour held at most its alpha), as the service reads them.
+    const uint64_t id = data::PictureId(p.width, p.height, file.data() + bitmap::kHeaderBytes, p.bgra.size());
+    ++r->madePictures_;
+    Message m;
+    m.kind = Kind::Picture;
+    m.component = r->component_;
+    m.text = Format(L"%016llx", (unsigned long long)id);
+    m.bytes.assign(file.begin(), file.end());
+    r->pictures_.push_back(std::move(m));
+    const std::string value = ToUtf8(alc::DataPictureValue(L"picture", id));
+    lua_pushlstring(L, value.data(), value.size());
+    lua_pushinteger(L, p.width);
+    lua_pushinteger(L, p.height);
+    return 3;
+}
+
+// The sources as AnimeLogon's program for them fetches them now: for each, what it is, the fields it
+// keeps, and its fetches -- one, or one for each different value its placements' settings put in --
+// each with its address and headers, or why it cannot be fetched.
+int Runtime::Requests(lua_State *L) {
+    Runtime *r = Of(L);
+    static const char *const kKinds[] = {"http", "rss", "calendar", "image"};
+    static const char *const kFieldKinds[] = {"number", "text", "toggle", "value"};
+    auto text = [L](const std::wstring &s) {
+        const std::string u = ToUtf8(s);
+        lua_pushlstring(L, u.data(), u.size());
+    };
+    lua_createtable(L, (int)r->sources_.size(), 0);
+    for (size_t i = 0; i < r->sources_.size(); ++i) {
+        const alc::Source &s = r->sources_[i];
+        lua_createtable(L, 0, 10);
+        text(s.id);
+        lua_setfield(L, -2, "id");
+        lua_pushstring(L, kKinds[(int)s.kind]);
+        lua_setfield(L, -2, "kind");
+        lua_pushnumber(L, s.every);
+        lua_setfield(L, -2, "every");
+        lua_pushinteger(L, (lua_Integer)s.items);
+        lua_setfield(L, -2, "items");
+        lua_pushinteger(L, s.days);
+        lua_setfield(L, -2, "days");
+        lua_pushinteger(L, s.size);
+        lua_setfield(L, -2, "size");
+        lua_pushboolean(L, alc::UsesSettings(s));
+        lua_setfield(L, -2, "keyed");
+        lua_createtable(L, (int)s.fields.size(), 0);
+        for (size_t f = 0; f < s.fields.size(); ++f) {
+            const alc::SourceField &field = s.fields[f];
+            lua_createtable(L, 0, 4);
+            text(field.id);
+            lua_setfield(L, -2, "id");
+            lua_pushstring(L, kFieldKinds[(int)field.kind]);
+            lua_setfield(L, -2, "kind");
+            lua_pushinteger(L, (lua_Integer)field.max);
+            lua_setfield(L, -2, "max");
+            lua_createtable(L, (int)field.path.size(), 0);
+            for (size_t k = 0; k < field.path.size(); ++k) {
+                if (field.path[k].index >= 0) lua_pushinteger(L, field.path[k].index);
+                else text(field.path[k].key);
+                lua_rawseti(L, -2, (lua_Integer)(k + 1));
+            }
+            lua_setfield(L, -2, "path");
+            lua_rawseti(L, -2, (lua_Integer)(f + 1));
+        }
+        lua_setfield(L, -2, "fields");
+        // The Feed modules its address and headers read, so that a change of one fetches it again.
+        std::set<std::wstring> feeds;
+        for (const alc::SourcePart &p : s.address)
+            if (p.kind == alc::SourcePart::Kind::Feed) feeds.insert(p.text);
+        for (const auto &[name, value] : s.headers)
+            for (const alc::SourcePart &p : value)
+                if (p.kind == alc::SourcePart::Kind::Feed) feeds.insert(p.text);
+        lua_createtable(L, 0, (int)feeds.size());
+        for (const std::wstring &f : feeds) {
+            text(f);
+            lua_pushboolean(L, 1);
+            lua_rawset(L, -3);
+        }
+        lua_setfield(L, -2, "feeds");
+        // Its fetches: one for each key among the placements, or a single one.
+        std::vector<std::pair<std::wstring, expr::Value>> wanted;
+        if (alc::UsesSettings(s)) {
+            for (const Instance &inst : r->instances_) {
+                const std::wstring key = alc::SourceKey(s, inst.settings);
+                if (std::none_of(wanted.begin(), wanted.end(), [&](const auto &w) { return w.first == key; })) wanted.emplace_back(key, inst.settings);
+            }
+        } else {
+            wanted.emplace_back(L"", r->instances_.empty() ? EmptyTable() : r->instances_.front().settings);
+        }
+        lua_createtable(L, (int)wanted.size(), 0);
+        for (size_t v = 0; v < wanted.size(); ++v) {
+            lua_createtable(L, 0, 4);
+            if (!wanted[v].first.empty()) {
+                text(wanted[v].first);
+                lua_setfield(L, -2, "key");
+            }
+            std::wstring url, why;
+            std::vector<std::pair<std::wstring, std::wstring>> headers;
+            if (alc::ExpandSource(s, wanted[v].second, r->store_, &url, &headers, &why)) {
+                text(url);
+                lua_setfield(L, -2, "url");
+                lua_createtable(L, 0, (int)headers.size());
+                for (const auto &[name, value] : headers) {
+                    text(name);
+                    text(value);
+                    lua_rawset(L, -3);
+                }
+                lua_setfield(L, -2, "headers");
+            } else {
+                text(why);
+                lua_setfield(L, -2, "error");
+            }
+            lua_rawseti(L, -2, (lua_Integer)(v + 1));
+        }
+        lua_setfield(L, -2, "fetches");
+        lua_rawseti(L, -2, (lua_Integer)(i + 1));
+    }
+    return 1;
+}
+
+bool Runtime::StartSources() {
+    std::string why;
+    int chunk = LUA_NOREF;
+    if (!state_->Load(kSourcesScript, "=sources", 1, &why, &chunk)) {
+        mainError_ = FromUtf8(why);
+        return false;
+    }
+    Run(What::Main, 0, [chunk](lua_State *L) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, chunk);
+        lua_pushcfunction(L, &Runtime::Requests);
+        lua_pushcfunction(L, &Runtime::Picture);
+        return 2;
+    });
+    state_->Protected([chunk](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, chunk); });
+    return mainError_.empty();
 }
 
 // --- the network (fetch, ws.connect) -------------------------------------------------------------
@@ -866,7 +1047,11 @@ void Runtime::OpenNetwork() {
                     m.component = component_;
                     m.id = token;
                     m.text = args[0].string();
-                    if (args.size() > 1 && args[1].table()) m.values.push_back(args[1]);
+                    if (args.size() > 1 && args[1].table()) {
+                        m.values.push_back(args[1]);
+                        const expr::Value binary = args[1].table()->Field(L"binary");
+                        if (binary.type() == expr::Value::Type::Boolean && binary.boolean()) binary_.insert(token);
+                    }
                     send_(m);
                 });
                 lua_setglobal(L, "fetch");
@@ -924,6 +1109,8 @@ void Runtime::TakeNetwork(const Message &m) {
                 }
                 break;
             }
+            // The body of a binary fetch came apart, as bytes.
+            if (binary_.erase(m.id) && !m.values.empty() && m.values[0].table() && waiting_.count(m.id)) bodies_[m.id] = m.bytes;
             Finish(m.id, m.values);
             break;
         }

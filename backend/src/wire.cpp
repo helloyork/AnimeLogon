@@ -16,7 +16,7 @@ bool KnownKind(uint8_t k) {
         case Kind::Stopped: case Kind::Run: case Kind::Uncover: case Kind::StopAll: case Kind::Strike: case Kind::Clean:
         case Kind::Cover: case Kind::Store: case Kind::Push: case Kind::Emit: case Kind::Signal:
         case Kind::Fetch: case Kind::Fetched: case Kind::WsOpen: case Kind::WsSend: case Kind::WsClose: case Kind::WsMessage:
-        case Kind::WsClosed: case Kind::Policy: case Kind::Secrets:
+        case Kind::WsClosed: case Kind::Policy: case Kind::Secrets: case Kind::Picture:
             return true;
     }
     return false;
@@ -242,6 +242,7 @@ std::string Encode(const Message &m) {
     w.Number(m.secrets.size());
     for (const std::wstring &s : m.secrets) w.Text(s);
     w.Value(m.policy);
+    w.Bytes(m.bytes);
     return w.take();
 }
 
@@ -308,7 +309,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Text(&s)) return done(false);
         m.secrets.push_back(std::move(s));
     }
-    if (!r.Value(&m.policy) || !r.End()) return done(false);
+    if (!r.Value(&m.policy) || !r.Bytes(&m.bytes) || !r.End()) return done(false);
 
     *out = std::move(m);
     return true;

@@ -400,6 +400,14 @@ void BackendService::Write(const Message &m, bool fromAgent) {
         else if (startup_) startup_->Refused(m.component, m.block, r.whole, why);
         return;
     }
+    // Pictures neither block names any more go, once they are old enough not to be waiting for a
+    // write that names them.
+    {
+        expr::Value store, priv;
+        componentdata::ReadBlock(componentdata::StorePath(m.component), &store);
+        componentdata::ReadBlock(componentdata::PrivatePath(m.component), &priv);
+        componentdata::CollectPictures(m.component, store, priv);
+    }
     // The lock screen has it before any answer that follows: the same pipe, in order.
     if (m.block == backend::Block::Store && covered_) {
         Message s;
@@ -422,8 +430,23 @@ void BackendService::Write(const Message &m, bool fromAgent) {
     }
 }
 
+void BackendService::Picture(const Message &m, bool fromAgent) {
+    if (fromAgent && !agentHas_.count(m.component)) return;
+    // Pixels alone, read with our own strict reader before they are kept (componentdata.h).
+    uint64_t id = 0;
+    std::wstring why;
+    const bool named = m.text.size() == 16 && m.text.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+    if (named) id = _wcstoui64(m.text.c_str(), nullptr, 16);
+    if (!named || !componentdata::KeepPicture(m.component, m.bytes, id, true, &why)) {
+        if (why.empty()) why = L"it is not named by its id";
+        ALOG(L"backends: a picture %s made was not kept -- %s", m.component.c_str(), why.c_str());
+        Log(m.component, L"a picture was not kept: " + why, !fromAgent);
+    }
+}
+
 void BackendService::TakeStartup(const Message &m) {
     switch (m.kind) {
+        case Kind::Picture: Picture(m, false); break;
         case Kind::Write: Write(m, false); break;
         case Kind::Reply: Reply(m); break;
         case Kind::Ready:
@@ -443,6 +466,7 @@ void BackendService::TakeStartup(const Message &m) {
 
 void BackendService::TakeAgent(Message &m) {
     switch (m.kind) {
+        case Kind::Picture: Picture(m, true); break;
         case Kind::Write: Write(m, true); break;
         case Kind::Reply: Reply(m); break;
         case Kind::Ready:

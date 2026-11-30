@@ -18,6 +18,7 @@
 #include "animelogon/skinpreview.h"
 #include "animelogon/skinview.h"
 #include "animelogon/text.h"
+#include "animelogon/theme.h"
 #include "check.h"
 
 using namespace animelogon;
@@ -694,8 +695,8 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     // the panel now, else the default.
     const skin::Skin s = skin::FromFormat2(c, L"");
     const std::vector<skin::Part> parts = skin::Parts(s);
-    CHECK(parts.size() == 3);
-    if (parts.size() != 3) return;
+    CHECK(parts.size() == 4 && parts[3].key == L"reflection");
+    if (parts.size() != 4) return;
     auto keys = [](const skin::Part &p) {
         std::wstring out;
         for (const skin::Adjustment &a : p.adjustments) out += a.key.substr(a.key.find(L'.') + 1) + L" ";
@@ -1074,4 +1075,113 @@ TEST(alcmotion_media_controls_read_what_plays) {
     if (r.buttons.size() != 3 || r.panels.size() != 1) return;
     CHECK(r.buttons[2].binds == L"media.progress" && Near(r.panels[0].lines[0].texts[2].fraction, 0.25f, 0.001f));
     CHECK(Fails(L"<panel><slider bind:value={media.position}/></panel>", L"media.progress or wallpaper.volume, not media.position"));
+}
+
+TEST(alcmotion_reflections_mirror_fade_and_fold) {
+    // Written once, at the top of the file, with written-out values.
+    CHECK(Fails(L"<reflection edge=\"bottom\"/><reflection edge=\"top\"/><panel><text>a</text></panel>", L"<reflection> is written twice"));
+    CHECK(Fails(L"<reflection edge=\"under\"/><panel><text>a</text></panel>", L"<reflection edge> is none, bottom, top, left or right"));
+    CHECK(Fails(L"<reflection angle=\"80\"/><panel><text>a</text></panel>", L"<reflection angle> is a number from -75 to 75"));
+    CHECK(Fails(L"<reflection opacity=\"{0.5}\"/><panel><text>a</text></panel>", L"is written out, not computed"));
+    CHECK(Fails(L"<reflection color=\"#FFFFFF\"/><panel><text>a</text></panel>", L"<reflection> has no attribute color"));
+    CHECK(Fails(L"<panel><reflection edge=\"bottom\"/><text>a</text></panel>", L"<reflection> belongs at the top of the file"));
+
+    // Every panel has the component's reflection: as written, with the user's values over it.
+    const auto c = Compile(L"<reflection edge=\"bottom\" opacity=\"0.5\" angle=\"-30\"/>"
+                           L"<panel><text>a</text></panel><panel><text>b</text></panel>");
+    CHECK(c && c->reflection.size() == 3);
+    if (!c) return;
+    const skin::Resolved r = alc::Instance(c, {{L"reflection.edge", L"left"}, {L"reflection.blur", L"0.1"}, {L"reflection.gap", L"9"}})
+                                 .Render(At());
+    CHECK(r.panels.size() == 2);
+    for (const skin::Panel &p : r.panels)
+        CHECK(p.reflection.edge == skin::Edge::Left && p.reflection.opacity == 0.5f && p.reflection.angle == -30.0f &&
+              p.reflection.blur == 0.1f && p.reflection.gap == 0.05f);  // a gap of 9 is out of range
+    CHECK(alc::Instance(Compile(L"<panel><text>a</text></panel>"), {}).Render(At()).panels[0].reflection == skin::Reflection{});
+
+    // The settings app offers it for the whole component, after the panels.
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    const std::vector<skin::Part> parts = skin::Parts(s);
+    CHECK(parts.size() == 3 && parts.back().key == L"reflection" && parts.back().adjustments.size() == 6);
+    if (parts.size() != 3) return;
+    std::map<std::wstring, skin::Adjustment> offered;
+    for (const skin::Adjustment &a : parts.back().adjustments) offered[a.key] = a;
+    CHECK(offered[L"reflection.edge"].control == skin::Control::Choice && offered[L"reflection.edge"].options.size() == 5);
+    CHECK(skin::Effective(s, {}, offered[L"reflection.edge"]) == L"bottom");
+    CHECK(skin::Effective(s, {{L"reflection.edge", L"top"}}, offered[L"reflection.edge"]) == L"top");
+    CHECK(skin::Effective(s, {}, offered[L"reflection.length"]) == L"0.6");
+    CHECK(skin::Accepts(s, L"reflection.angle", L"-75") && !skin::Accepts(s, L"reflection.angle", L"76"));
+    CHECK(skin::Accepts(s, L"reflection.edge", L"right") && !skin::Accepts(s, L"reflection.edge", L"middle"));
+    CHECK(!skin::Accepts(s, L"reflection.color", L"#FFFFFF"));
+    CHECK(theme::IsSetKey(L"reflection.opacity") && !theme::IsSetKey(L"reflection.shine"));
+
+    // Drawn: a red block 2 em by 1 em, mirrored right under its bottom edge, fading downwards.
+    const std::wstring block = L"<panel anchor=\"center\" margin=\"0\" size=\"20\"><shape kind=\"rect\" width=\"2\" height=\"1\" color=\"#FF0000\"/></panel>";
+    const std::map<std::wstring, std::wstring> strong = {
+        {L"reflection.edge", L"bottom"}, {L"reflection.opacity", L"1"}, {L"reflection.length", L"1"}, {L"reflection.gap", L"0"}};
+    Canvas flat;
+    CHECK(flat.Show(block, 50, nullptr, strong));
+    const std::vector<uint8_t> px = flat.Draw();
+    const D2D1_RECT_F box = flat.BoundOf(L"p1");
+    CHECK(px.size() == (size_t)Canvas::kWidth * Canvas::kHeight * 4 && box.bottom > box.top);
+    if (px.size() != (size_t)Canvas::kWidth * Canvas::kHeight * 4 || box.bottom <= box.top) return;
+    auto red = [&](int x, int y) {
+        return x >= 0 && y >= 0 && x < (int)Canvas::kWidth && y < (int)Canvas::kHeight ? (int)px[((size_t)y * Canvas::kWidth + x) * 4 + 2] : -1;
+    };
+    // How wide the red is in a row: its first and last columns redder than `over`.
+    auto span = [&](const std::vector<uint8_t> &p, int y, int over) {
+        int first = -1, last = -1;
+        for (int x = 0; x < (int)Canvas::kWidth; ++x)
+            if (p[((size_t)y * Canvas::kWidth + x) * 4 + 2] > over) {
+                if (first < 0) first = x;
+                last = x;
+            }
+        return first < 0 ? 0 : last - first + 1;
+    };
+    const int mid = (int)std::lround((box.left + box.right) / 2), bottom = (int)std::lround(box.bottom);
+    const int height = (int)std::lround(box.bottom - box.top);
+    CHECK(red(mid, bottom - 2) > 240);  // the block
+    const int close = red(mid, bottom + 1), half = red(mid, bottom + height / 2), beyond = red(mid, bottom + height + 2);
+    CHECK(close > 230 && half > 60 && half < 120 && beyond == 0);
+    // Fading all the way (the first row mirrors the block's own soft edge).
+    int falls = 0;
+    for (int y = bottom + 1; y < bottom + height; ++y) falls += red(mid, y + 1) > red(mid, y);
+    CHECK(falls == 0);
+    CHECK(span(px, bottom + 2, 20) == (int)std::lround(box.right - box.left));
+    CHECK(red(mid, (int)std::lround(box.top) - 3) == 0);  // nothing above
+    D2D1_RECT_F reach{};
+    CHECK(flat.view.Reach(0, &reach) && reach.bottom >= box.bottom + height);
+
+    // Folded towards the viewer its far end is wider than its near end; folded away, narrower and
+    // shorter. A wide block shows the perspective best.
+    const std::wstring wide =
+        L"<panel anchor=\"center\" margin=\"0\" size=\"20\"><shape kind=\"rect\" width=\"6\" height=\"1\" color=\"#FF0000\"/></panel>";
+    auto folded = [&](const wchar_t *angle, int *nearWidth, int *farWidth, int *rows) {
+        Canvas canvas;
+        std::map<std::wstring, std::wstring> values = strong;
+        values[L"reflection.angle"] = angle;
+        if (!canvas.Show(wide, 50, nullptr, values)) return false;
+        const std::vector<uint8_t> p = canvas.Draw();
+        if (p.empty() || std::lround(canvas.BoundOf(L"p1").bottom) != bottom) return false;
+        *rows = 0;
+        for (int y = bottom; y < (int)Canvas::kHeight && span(p, y, 8) > 0; ++y) ++*rows;
+        *nearWidth = span(p, bottom + 1, 8);
+        *farWidth = span(p, bottom + std::max(1, *rows * 2 / 3), 8);
+        return true;
+    };
+    int n0 = 0, f0 = 0, rows0 = 0, n1 = 0, f1 = 0, rows1 = 0;
+    CHECK(folded(L"45", &n0, &f0, &rows0) && folded(L"-45", &n1, &f1, &rows1));
+    std::printf("  folded +45: near %d far %d rows %d; -45: near %d far %d rows %d\n", n0, f0, rows0, n1, f1, rows1);
+    CHECK(f0 > n0 + 4 && f1 < n1 - 4);
+    CHECK(rows1 < height && rows1 > height / 3);
+
+    // Across the other edges too: to the left of the block, as strong as below it.
+    Canvas left;
+    std::map<std::wstring, std::wstring> sideways = strong;
+    sideways[L"reflection.edge"] = L"left";
+    CHECK(left.Show(block, 50, nullptr, sideways));
+    const std::vector<uint8_t> side = left.Draw();
+    const int y = (int)std::lround((box.top + box.bottom) / 2), x = (int)std::lround(box.left);
+    CHECK(side.size() == px.size() && side[((size_t)y * Canvas::kWidth + x - 2) * 4 + 2] > 220 &&
+          side[((size_t)y * Canvas::kWidth + x - 2 * height - 4) * 4 + 2] == 0);
 }
