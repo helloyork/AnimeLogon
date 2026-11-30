@@ -265,7 +265,9 @@ the script as it starts, a call, a timer -- may take some tens of millions of Lu
 fraction of a second; one that takes more is stopped and its call answered `timeout`. An error stops
 only the function it happens in: it is logged, and a call it was answering fails with `error`. A
 backend that crashes, cannot start, or runs too long three times in a row is not started again until
-the component is updated; the component still shows its store meanwhile.
+the component is updated; the component still shows its store meanwhile. Each of those failures is a
+line in its log, which the component library shows ([Troubleshooting on a computer](#troubleshooting-on-a-computer)).
+Try all of this on the desktop first with `component_dev` ([Developing with component_dev](#developing-with-component_dev)).
 
 `component_check` refuses a script that does not compile, giving its line in `component.alc`, and warns
 about functions the markup calls that the script does not seem to define. The import refuses it too.
@@ -1170,3 +1172,70 @@ confirmed like a new component.
   sandbox's copy).
 - `animelogon.exe --sandbox <folder> push <channel> <file.json | ->` pushes to a sandbox's components
   as the service would to installed ones ([Push channels](#push-channels)).
+
+### Developing with component_dev
+
+`component_dev <folder>` runs a component from its own folder on the desktop, without a lock screen
+and without installing it. Use it for any component with a backend, a frontend script, Feed modules,
+push channels or a network list.
+
+```powershell
+component_dev my-component                       # the folder that holds component.alc
+component_dev my-component --startup --wallpaper D:\pictures\sea.jpg --display 2560x1440 rows=4
+component_dev my-component --shot out.png --seconds 5   # no window: runs 5 seconds, writes the picture
+```
+
+- The window draws the component as the lock screen draws it, on a display of the given size (the
+  primary display's by default), over a dark, light or picture backdrop. Buttons hover, press, hold
+  and call the backend; sliders drag; the one key a component may take each time the screen comes up
+  goes to it. A press elsewhere, or any other key, would wake the lock screen: the log says so.
+- The backend, the frontend script and the requests run as on a lock screen: `backend.exe`,
+  `frontend.exe` and `fetcher.exe` in the same sandboxes, with the same network list and the same
+  `{secret.x}` substitution. They run from your account, on your desktop; AnimeLogon itself never runs
+  a component there.
+- Saving any file in the folder loads the component again and starts its scripts afresh; the store is
+  kept. A `component.alc` that does not read leaves the last good one on the screen and shows the
+  error. `component_check` checks each version as an import would.
+- The panel beside the picture switches between a lock screen and the start-up screen, a backend that
+  is down (calls answer `unavailable`, `service.ready` is false), and a computer without a network
+  (each request fails with `failed`; `network.*` says none). **Restart** brings the screen up again
+  and forgets the crash counts; **Empty store** empties the store and the private block, as for a
+  component just installed; **Sample data** writes the Feed modules' `sample` values.
+- **Store** shows both blocks and takes edits, as far as a backend could write them; a running backend
+  hears of an edit as a Feed change. **Feed** fills in each module as the Feed page does, with its
+  rules. **Push** pushes on the channels the component listens on and lists what its backend emits.
+  **Settings** sets the placement's settings; the backend hears of them in `on_instances`.
+- **Calls & requests** lists each call of the backend with its answer and how long it took, and each
+  request with its status, or the reason it failed: `blocked` when the network list does not cover
+  the address. **Log** has everything the scripts print and what the sandboxes and the screen say.
+  Each line is printed in the console too.
+- Actions the lock screen carries out for the machine (`system.volume.set:30`, `media.toggle`,
+  `wallpaper.mute.toggle`) change the sample data instead, so that what shows them moves; the rest
+  are only logged. `<sound>`s are not played.
+- The tool keeps the store, what the frontend keeps, the crash counts and the secrets you enter in
+  its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>` (`--scratch <dir>` for another),
+  never in AnimeLogon's data. Secrets there are encrypted for your Windows account.
+- `--shot` runs without a window or panel for `--seconds` (3 by default), then writes the picture as
+  a PNG and ends: what the component shows once its scripts have started, for looking at it from a
+  script or an AI assistant.
+
+`component_dev` is built with the other tools and needs `backend.exe`, `frontend.exe`, `fetcher.exe`,
+`component_check.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder.
+
+### Troubleshooting on a computer
+
+On an installed component, the component library in the AnimeLogon app shows **Troubleshooting** in
+a component's details when it has a backend or a frontend script: its last crash, with when, which
+script and why, and **View logs**, which shows each of its logs read-only, with **Copy**:
+
+| Log | File |
+|---|---|
+| Background script (lock screen) | `%LOCALAPPDATA%\AnimeLogon\backends\<id>.log`: your own lock screens only; another person's are in theirs |
+| Background script (sign-in screen at startup) | `%ProgramData%\AnimeLogon\logs\backends\<id>.log` |
+| Interface script | `%ProgramData%\AnimeLogon\logs\frontends\<id>.log` |
+
+A crash or timeout is a line of its own, `backend failure (2 in a row): a call was not answered within
+10 seconds` or `frontend failure: ...`; the details show the newest. When a script has failed three
+times in a row (`backend-health.ini`, `frontend-health.ini`) they say it will not start until the
+component is updated. A script's own `print` output never counts as a crash, unless it starts with
+the same words.

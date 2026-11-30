@@ -155,6 +155,15 @@ sample values (`paused`, `charging`, `mains`, `idle` show other states); `--time
 `--date 2027-01-01`, `--hours 12` and `--locale ja-JP` set the clock; `setting=value` and
 `p1.l1.t1.weight=300` set settings and adjustments. Look at the picture before you deliver.
 
+A format 2 component with a backend, a frontend script, Feed modules, push channels or a network
+list is developed with `component_dev <folder>` (build the `component_dev` target): it runs the
+scripts in AnimeLogon's own sandboxes on the desktop, draws the component as the lock screen does,
+loads it again on every save, and has a panel for the store, the Feed modules, push channels, every
+call and request, and the start-up screen, a backend that is down or no network. Without a window,
+`component_dev <folder> --shot out.png --seconds 5` prints the scripts' log and writes what the
+component shows once they have run. See "Developing with component_dev" in
+[reference/format-2.md](reference/format-2.md).
+
 Without a build, AnimeLogon itself checks the file when it is added (below) and shows the reader's
 message, with its line, when it refuses it. To try components without touching the user's themes,
 open a sandbox: `"C:\Program Files\AnimeLogon\animelogon.exe" --sandbox D:\component-test`. That
