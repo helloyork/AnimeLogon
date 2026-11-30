@@ -441,7 +441,8 @@ int App::Run(const Args &args) {
     }
     g_window = hwnd_;
     if (!host_->Load(&why)) Say(L"component_dev: waiting for component.alc to be fixed");
-    watch_ =FindFirstChangeNotificationW(args_.folder.c_str(), TRUE,
+    // Any file of the folder saved: the component is loaded again (Tick).
+    watch_ = FindFirstChangeNotificationW(args_.folder.c_str(), TRUE,
                                           FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE);
     SetConsoleCtrlHandler(OnConsoleBreak, TRUE);
     Layout();
@@ -738,6 +739,7 @@ void App::Tick() {
         Picture shot;
         if (picture_.Draw(*host_, &shot) && SavePicture(args_.shot, shot)) Say(L"component_dev: the picture is in " + args_.shot);
         else Say(L"component_dev: the picture could not be written to " + args_.shot);
+        args_.shot.clear();  // once
         PostMessageW(hwnd_, WM_CLOSE, 0, 0);
     }
 }
