@@ -52,6 +52,9 @@ struct Wallpaper {
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
     int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
     std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
+    // A plugin's still in the light its engine's first frame starts at (plugin.h <scene cover>): the
+    // light the screen is covered with it in, here and on the other displays, as its engine draws it.
+    float coverGain = 1.0f, coverOffset = 0.0f;
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
     // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A
     // plugin's: the still its engine draws for the room it has queued for the theme's next screen

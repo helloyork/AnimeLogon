@@ -182,9 +182,18 @@ private:
 
     bool Scene(const xml::Element &e) {
         const std::wstring *width = e.Find(L"width"), *height = e.Find(L"height"), *still = e.Find(L"still"), *thumb = e.Find(L"thumb");
+        const std::wstring *cover = e.Find(L"cover");
         long long w = 0, h = 0;
-        if (e.attributes.size() != 4 || !width || !height || !still || !thumb || !e.children.empty())
-            return Fail(e, L"<scene> has width, height, still and thumb");
+        if (e.attributes.size() != (cover ? 5u : 4u) || !width || !height || !still || !thumb || !e.children.empty())
+            return Fail(e, L"<scene> has width, height, still, thumb and, if it likes, cover");
+        if (cover) {
+            const size_t space = cover->find(L' ');
+            double gain = 0, offset = 0;
+            if (space == std::wstring::npos || !ParseNumber(cover->substr(0, space), &gain) ||
+                !ParseNumber(cover->substr(space + 1), &offset) || !(gain > 0 && gain <= 1) || offset < -64 || offset > 64)
+                return Fail(e, L"cover is a gain above 0 to 1 and an offset from -64 to 64");
+            m_.coverGain = (float)gain, m_.coverOffset = (float)offset;
+        }
         if (!ParsePositive(*width, 16384, &w) || !ParsePositive(*height, 16384, &h) || !w || !h)
             return Fail(e, L"width and height must be 1 to 16384");
         m_.width = (int)w, m_.height = (int)h;
@@ -264,7 +273,7 @@ private:
         else if (e.name == L"choice") b.kind = skin::SettingKind::Choice;
         else if (e.name == L"file") b.kind = skin::SettingKind::Text;
         else return Fail(e, L"unknown setting <" + e.name + L">");
-        const std::wstring *def = nullptr, *min = nullptr, *max = nullptr, *step = nullptr, *kind = nullptr;
+        const std::wstring *def = nullptr, *min = nullptr, *max = nullptr, *step = nullptr, *kind = nullptr, *image = nullptr;
         for (const auto &[name, value] : e.attributes) {
             if (name == L"id") b.id = value;
             else if (name == L"label") b.label = value;
@@ -275,12 +284,20 @@ private:
             else if (name == L"max" && e.name == L"number") max = &value;
             else if (name == L"step" && e.name == L"number") step = &value;
             else if (name == L"kind" && e.name == L"file") kind = &value;
+            else if (name == L"image" && e.name == L"toggle") image = &value;
             else return Fail(e, L"unknown attribute " + name);
         }
         if (!skin::IsSettingId(b.id)) return Fail(e, L"a setting id is 1 to 32 of a-z, 0-9 and '-'");
         if (m_.FindSetting(b.id)) return Fail(e, L"setting " + b.id + L" is repeated");
         if (!IsLabel(b.label, kMaxLabel)) return Fail(e, L"setting " + b.id + L" needs a label of up to 48 characters");
         if (!b.detail.empty() && !IsLabel(b.detail, kMaxDetail)) return Fail(e, L"setting " + b.id + L" has a bad detail");
+        if (image) {
+            s.image = ToUtf8(*image);
+            const size_t dot = s.image.find_last_of('.');
+            const std::string ext = dot == std::string::npos ? "" : s.image.substr(dot);
+            if (!(SameNoCase(ext, ".png") || SameNoCase(ext, ".jpg") || SameNoCase(ext, ".jpeg")) || !m_.Find(s.image))
+                return Fail(e, L"setting " + b.id + L"'s image must be a listed PNG or JPEG file");
+        }
         for (const xml::Element &c : e.children) {
             if (c.name == L"tr") {
                 if (!Translation(c, &s.texts, true)) return false;

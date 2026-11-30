@@ -50,6 +50,8 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         w.values = theme.wallpaperValues;
         w.pluginDir = info.pluginPath.substr(0, info.pluginPath.find_last_of(L'\\'));
         w.pluginVersion = info.pluginVersion;
+        w.coverGain = info.pluginCoverGain;
+        w.coverOffset = info.pluginCoverOffset;
         w.sceneWidth = info.width;
         w.sceneHeight = info.height;
         // Its engine draws the room it has queued for the theme's next screen (pluginstills.h); until

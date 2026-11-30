@@ -189,6 +189,41 @@ TEST(PluginManifestReads) {
     CHECK(music && plugin::Accepts(*music, L"") && !plugin::Accepts(*music, L"C:\\music.wav"));
 }
 
+// A plugin may say the light its program's first frame starts at (<scene cover>), and give a toggle a
+// picture, which the theme page shows it as a tile with.
+TEST(PluginManifestTakesACoverAndPictures) {
+    const std::string good = FakePlugin().Manifest();
+    const auto with = [](std::string x, const std::string &from, const std::string &to) {
+        const size_t at = x.find(from);
+        if (at != std::string::npos) x.replace(at, from.size(), to);
+        return x;
+    };
+    std::string x = with(good, "thumb=\"thumb.png\"/>", "thumb=\"thumb.png\" cover=\"0.8203 -3.36\"/>");
+    x = with(x, "<toggle id=\"room-a\"", "<toggle id=\"room-a\" image=\"thumb.png\"");
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(x, &m, &why));
+    CHECK(m.coverGain == 0.8203f && m.coverOffset == -3.36f);
+    const plugin::Setting *a = m.FindSetting(L"room-a"), *b = m.FindSetting(L"room-b");
+    CHECK(a && a->image == "thumb.png" && b && b->image.empty());
+    // Without them: the still as it is, and no pictures.
+    plugin::Manifest plain;
+    CHECK(plugin::ParseManifest(good, &plain, &why) && plain.coverGain == 1.0f && plain.coverOffset == 0.0f);
+    const auto refused = [](const std::string &y) {
+        plugin::Manifest r;
+        std::wstring w;
+        return !plugin::ParseManifest(y, &r, &w) && !w.empty();
+    };
+    CHECK(refused(with(x, "cover=\"0.8203 -3.36\"", "cover=\"0 -3.36\"")));
+    CHECK(refused(with(x, "cover=\"0.8203 -3.36\"", "cover=\"1.5 0\"")));
+    CHECK(refused(with(x, "cover=\"0.8203 -3.36\"", "cover=\"0.8203\"")));
+    CHECK(refused(with(x, "cover=\"0.8203 -3.36\"", "cover=\"0.8203 -90\"")));
+    CHECK(refused(with(x, "image=\"thumb.png\"", "image=\"missing.png\"")));
+    CHECK(refused(with(x, "image=\"thumb.png\"", "image=\"assets/room.bin\"")));
+    // Only a toggle has a picture.
+    CHECK(refused(with(x, "<number id=\"volume\"", "<number id=\"volume\" image=\"thumb.png\"")));
+}
+
 TEST(PluginManifestRefuses) {
     const std::string good = FakePlugin().Manifest();
     const auto refuses = [&](const std::string &from, const std::string &to) {

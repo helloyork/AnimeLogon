@@ -875,6 +875,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     std::wstring why;
     animelogon::Settings settings = animelogon::LoadSettings(false, &why);
     if (!why.empty()) ALOG(L"settings: %s -- using defaults", why.c_str());
+    // The restart sign-in policy follows the setting from the next logon screen on (settings.h); only
+    // here, as SYSTEM on a real one. It writes only on a change, and a value someone else set stays.
+    if (!opt.windowed) {
+        const bool before = animelogon::machine::RestartSignInApplied();
+        const DWORD e = animelogon::machine::ApplyRestartSignIn(settings.restartSignIn);
+        if (e != ERROR_SUCCESS)
+            ALOG(L"settings: restart_sign_in %s -- the policy could not be changed (%lu)", settings.restartSignIn ? L"on" : L"off", e);
+        else if (animelogon::machine::RestartSignInApplied() != before)
+            ALOG(L"settings: restart_sign_in %s -- the policy follows it", settings.restartSignIn ? L"on" : L"off");
+    }
     // A theme list that moves after each logon screen counts this one.
     animelogon::rotation::NoteScreen(settings);
     settings = animelogon::rotation::WithShown(std::move(settings));
@@ -978,7 +988,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         for (const Presenter::Target &t : targets)
             if ((t.wallpaper.source == plan::Source::Image || t.wallpaper.source == plan::Source::Scene ||
                  t.wallpaper.source == plan::Source::Plugin) && images.insert(t.wallpaper.path).second)
-                presenter.RequestImage(t.wallpaper.path, t.wallpaper.path);
+                presenter.RequestImage(t.wallpaper.path, t.wallpaper.path, t.wallpaper.coverGain, t.wallpaper.coverOffset);
         presenter.KeepImages(images);
     };
     requestImages();
@@ -990,7 +1000,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // there is a wallpaper to show.
     bool allReady = !targets.empty();
     for (const auto &target : targets) if (target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin)
-        presenter.LoadImageNow(target.wallpaper.path,target.wallpaper.path);
+        presenter.LoadImageNow(target.wallpaper.path, target.wallpaper.path, target.wallpaper.coverGain, target.wallpaper.coverOffset);
     for (const Presenter::Target &t : targets) {
         const plan::Source s = t.wallpaper.source;
         allReady = allReady && s != plan::Source::Video &&

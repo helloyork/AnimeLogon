@@ -884,6 +884,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     at(0.55, "uninstall.step.lock_screen");
     const DWORD restored = machine::RestoreWindowsLockScreen();
     if (restored != ERROR_SUCCESS) problem("uninstall.problem.lock_screen", restored);
+    const DWORD restart = machine::ApplyRestartSignIn(false);
+    if (restart != ERROR_SUCCESS) problem("uninstall.problem.lock_screen", restart);
 
     if (!keepData) {
         at(0.70, "uninstall.step.data");

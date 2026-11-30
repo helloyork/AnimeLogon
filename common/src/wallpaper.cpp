@@ -180,8 +180,11 @@ std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     std::wstring out = Format(L"type = %s\r\nname = %s\r\nsource = %s\r\nimported = %s\r\nwidth = %d\r\nheight = %d\r\n",
                               w.kind == WallpaperKind::Plugin ? L"plugin" : w.kind == WallpaperKind::Scene ? L"scene" : video ? L"video" : L"image",
                               OneLine(w.name).c_str(), OneLine(w.sourceName).c_str(), OneLine(w.importedAt).c_str(), w.width, w.height);
-    if (w.kind == WallpaperKind::Plugin)
+    if (w.kind == WallpaperKind::Plugin) {
         out += Format(L"plugin_version = %s\r\ncontract = %d\r\n", OneLine(w.pluginVersion).c_str(), w.pluginContract);
+        if (w.pluginCoverGain != 1.0f || w.pluginCoverOffset != 0.0f)
+            out += Format(L"plugin_cover = %g %g\r\n", w.pluginCoverGain, w.pluginCoverOffset);
+    }
     if (video)
         out += Format(L"frame_rate = %u/%u\r\nduration_ms = %lld\r\naudio = %s\r\n", w.frameRateNum, w.frameRateDen,
                       w.durationMs, w.hasAudio ? L"true" : L"false");
@@ -237,6 +240,11 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
             }
         }
         else if (key == L"plugin_version") w.pluginVersion = value;
+        else if (key == L"plugin_cover") {
+            float gain = 0, offset = 0;
+            if (swscanf_s(std::wstring(value).c_str(), L"%f %f", &gain, &offset) == 2 && gain > 0 && gain <= 1 && offset >= -64 && offset <= 64)
+                w.pluginCoverGain = gain, w.pluginCoverOffset = offset;
+        }
         else if (key == L"contract" && ParseInt(value, &n) && n > 0 && n <= 1000000) w.pluginContract = (int)n;
         else if (key == L"sha256") {
             badHash = !IsLowerHex(value, 64);
@@ -267,6 +275,7 @@ bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstr
         p.kind = w.kind, p.name = w.name, p.sourceName = w.sourceName, p.importedAt = w.importedAt;
         p.width = w.width, p.height = w.height, p.sha256 = w.sha256;
         p.pluginVersion = w.pluginVersion, p.pluginContract = w.pluginContract;
+        p.pluginCoverGain = w.pluginCoverGain, p.pluginCoverOffset = w.pluginCoverOffset;
         *info = std::move(p);
         return true;
     }

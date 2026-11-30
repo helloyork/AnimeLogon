@@ -273,6 +273,9 @@ export function SettingsPage() {
                 options={[{ value: '', label: t('settings.language.system') }, ...LANGUAGES.map(([value, label]) => ({ value, label }))]} />
             )}
           </Row>
+          <Row title={t('settings.restart_sign_in')} description={t('settings.restart_sign_in.detail')}>
+            {() => <Switch label={t('settings.restart_sign_in')} checked={set.restartSignIn} onChange={v => global('restartSignIn', v)} />}
+          </Row>
         </Group>
 
         <Group title={t('settings.clock')}>
