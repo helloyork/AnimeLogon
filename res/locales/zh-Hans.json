@@ -504,7 +504,7 @@
   "inspector.missing": "组件缺失",
   "inspector.missing_file": "找不到此组件的文件。",
   "inspector.parts": "逐项调整",
-  "inspector.place": "位置",
+  "inspector.place": "坐标",
   "inspector.remove": "删除",
   "inspector.reset_component": "恢复此组件",
   "inspector.reset_part": "恢复「{name}」",
