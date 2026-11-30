@@ -5,16 +5,18 @@
 //   backend.exe <-> its parent (the agent, or the service on the start-up screen), over the two
 //                   anonymous pipes the sandbox gives it
 //       parent -> host   Start, Instances, Call, Changed, Refused, Push, Stop
-//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Emit, Stopped, Signal
+//       host -> parent   Ready, Failed, Write, Reply, Log, Timeout, Emit, Stopped, Signal, Picture
 //   agent <-> service, over kAgentPipe
 //       service -> agent Run, Instances, Uncover, StopAll, Call, Changed, Refused, Push
-//       agent -> service Write, Reply, Ready, Strike, Clean, Emit, Signal
+//       agent -> service Write, Reply, Ready, Strike, Clean, Emit, Signal, Picture
 //   overlay <-> service, over kScreenPipe
 //       overlay -> service  Cover, Call
 //       service -> overlay  Ready, Reply, Store, Signal
 //   A Signal is the backend's signal("name", value, placement) for the frontend scripts: `function`
 //   the name, values[0] the value, `caller` the placement's id and `text` its theme (both empty: every
 //   placement of the component).
+//   A Picture is a picture the backend made (picture(), an <image-url> source): `bytes` the canonical
+//   bitmap its host decoded, `text` its id in 16 hex digits; it goes before the Write that names it.
 //
 // The network (fetch, ws.connect) goes the agent's way: a backend never touches it, nor the network
 // process (fetcher.exe) the backend. The agent relays, naming the component itself:
@@ -47,9 +49,9 @@
 namespace animelogon::backend {
 
 constexpr size_t kMaxMessage = 8ull * 1024 * 1024;
-// The most a backend may send in one message: a whole block (1 MiB as the store keeps it) and room
-// around it. Its parent reads nothing longer.
-constexpr size_t kMaxFromHost = 3ull * 1024 * 1024;
+// The most a backend may send in one message: a whole block (1 MiB as the store keeps it), or a picture
+// of 1024 x 1024 (4 MiB), and room around it. Its parent reads nothing longer.
+constexpr size_t kMaxFromHost = 6ull * 1024 * 1024;
 constexpr int kMaxValueDepth = 64;
 constexpr size_t kMaxValues = 1000000;  // values in one message, all told
 // The agent's link to the service: signed-in people may connect, the service checks it is the
@@ -73,6 +75,8 @@ enum class Kind : uint8_t {
     // signal("name", value, placement) for the frontend scripts (see above). Also agent -> service and
     // service -> overlay.
     Signal = 28,
+    // A picture the backend made (see above). Also agent -> service.
+    Picture = 29,
     // service -> agent
     Run = 40, Uncover = 41, StopAll = 42,
     // agent -> service
@@ -146,6 +150,10 @@ struct Message {
     // {last = {channel = the last value pushed}, listen = {channels...}, emit = {channels...}}; a
     // Run carries `last` alone, the Manager adds the rest from component.alc.
     expr::Value channels;
+    // Bytes that are not text. Start: component.alc as installed, for its <sources>; Picture: the
+    // picture as a canonical bitmap (componentdata.h); Fetched: the body of a fetch asked for as
+    // binary (its `body` left out of `values`).
+    std::string bytes;
 };
 
 std::string Encode(const Message &message);

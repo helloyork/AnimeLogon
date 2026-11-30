@@ -69,6 +69,7 @@ void AgentBackends::Run() {
             case Kind::Clean:
             case Kind::Signal:
             case Kind::Emit:
+            case Kind::Picture:
                 link.Send(m);
                 break;
             default: break;

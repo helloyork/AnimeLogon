@@ -29,11 +29,13 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "animelogon/alc.h"
+#include "animelogon/data.h"
 #include "animelogon/expr.h"
 
 namespace animelogon::componentdata {
@@ -172,5 +174,39 @@ bool DecodeAnswer(std::string_view bytes, Request::Op op, Answer *out, std::wstr
 // The answer the service gives `request`. `systemOnly` as for WriteBlock. The components that have a
 // store are those of components\ with a store file.
 Answer Serve(const Request &request, bool systemOnly);
+
+// --- pictures -------------------------------------------------------------------------------
+//
+// Pictures a component's backend made from bytes it fetched (picture(), an <image-url> source). The
+// backend's sandboxed process decodes them (image.h DecodeImage: the decoder and rules of an imported
+// image) into a canonical bitmap with its transparency (bitmap.h), and only that crosses: the service
+// checks it with the reader here and keeps it in <the component's folder>\pictures\<16 hex>.bmp,
+// readable by SYSTEM alone like the store, named by the hash of its pixels (data::PictureId). The
+// store names it "picture#<those digits>" (alc.h IsDataPicture), and the screen reads the files the
+// store names with the same reader: no encoded image is ever read as SYSTEM. A picture neither block
+// names is deleted once it is kPictureGrace seconds old; all of them go with the component, and none
+// is exported.
+constexpr size_t kMaxPictures = 64;                          // kept for one component
+constexpr uint64_t kMaxPicturePixels = 16ull * 1024 * 1024;  // all of one component's together
+constexpr double kPictureGrace = 120;  // seconds a new picture may wait for the store to name it
+constexpr size_t kMaxPictureFileBytes = 54 + (size_t)alc::kMaxPictureSide * alc::kMaxPictureSide * 4;
+
+std::wstring PicturesDir(const std::wstring &component);
+std::wstring PicturePath(const std::wstring &component, uint64_t id);
+// Whether `bytes` are a picture as kept: exactly the canonical layout, each side 1 to
+// alc::kMaxPictureSide, every colour at most its alpha. `out` (optional) gets its pixels and id.
+bool ReadPictureFile(const uint8_t *bytes, size_t size, data::Picture *out, std::wstring *why = nullptr);
+// The ids of the pictures `block` names ("picture#..." strings), at any depth.
+void PicturesIn(const expr::Value &block, std::set<uint64_t> *ids);
+// Keeps a picture `component`'s backend sent: `bytes` as above, `id` the id it says it has (it must be
+// the pixels' own). Within kMaxPictures and kMaxPicturePixels, after letting go of those nothing
+// names; false, with `why`, when it is refused. `systemOnly` as for WriteBlock.
+bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64_t id, bool systemOnly, std::wstring *why = nullptr);
+// Deletes `component`'s pictures that neither `store` nor `priv` names and that are older than
+// `grace` seconds.
+void CollectPictures(const std::wstring &component, const expr::Value &store, const expr::Value &priv, double grace = kPictureGrace);
+// The picture `id` of `component` as kept (an administrators' file, read with ReadPictureFile); false
+// when there is none or it is not one.
+bool LoadPicture(const std::wstring &component, uint64_t id, data::Picture *out, std::wstring *why = nullptr);
 
 }  // namespace animelogon::componentdata

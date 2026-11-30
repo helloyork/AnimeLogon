@@ -108,7 +108,7 @@ configure_file(component_dev/panel.rc.in ${CMAKE_CURRENT_BINARY_DIR}/component_d
 set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/component_dev_panel.rc PROPERTIES OBJECT_DEPENDS ${COMPONENT_DEV_PANEL})
 animelogon_add_executable(component_dev WIN32 LOCALES
     SOURCES component_dev/main.cpp component_dev/devhost.cpp ${CMAKE_CURRENT_BINARY_DIR}/component_dev_panel.rc
-        ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp
+        ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp
     DESCRIPTION "AnimeLogon Component Development"
     LIBS animelogon_render animelogon_lottie animelogon_frontend_link webview2::loader d3d11 dxgi d2d1 crypt32 ole32 shell32 delayimp)
 # A console program, so that what the scripts print shows where it was started, with the windows of

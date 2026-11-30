@@ -132,6 +132,18 @@ std::wstring Scrub(const Policy &policy, std::wstring text) {
     return text;
 }
 
+std::string ScrubBytes(const Policy &policy, std::string bytes) {
+    for (const auto &[id, secret] : policy.secrets) {
+        if (secret.value.size() < 4) continue;
+        const std::string value = ToUtf8(secret.value), stand = "{secret." + ToUtf8(id) + "}";
+        for (size_t at = 0; (at = bytes.find(value, at)) != std::string::npos;) {
+            bytes.replace(at, value.size(), stand);
+            at += stand.size();
+        }
+    }
+    return bytes;
+}
+
 bool ReadOptions(const expr::Value &options, bool socket, Options *out, std::wstring *why) {
     Options o;
     if (options.nil()) {
@@ -170,6 +182,9 @@ bool ReadOptions(const expr::Value &options, bool socket, Options *out, std::wst
             if (v.string().size() > kMaxRequestBody) return Fail(why, L"body is at most 1 MiB");
             o.body = v.string();
             o.hasBody = true;
+        } else if (key == L"binary" && !socket) {
+            if (v.type() != expr::Value::Type::Boolean) return Fail(why, L"binary is true or false");
+            o.binary = v.boolean();
         } else if (key == L"timeout") {
             if (v.type() != expr::Value::Type::Number || !(v.number() >= 1 && v.number() <= kDeadline))
                 return Fail(why, Format(L"timeout is from 1 to %g seconds", kDeadline));

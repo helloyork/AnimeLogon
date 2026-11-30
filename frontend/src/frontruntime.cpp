@@ -165,13 +165,6 @@ void Runtime::OpenApi() {
             lua_pushcfunction(L, f.f);
             lua_setglobal(L, f.name);
         }
-        // Decoders that come later: their names are taken now, and say so.
-        for (const char *name : {"xml", "rss", "ics"}) {
-            lua_newtable(L);
-            lua_pushcfunction(L, &Runtime::Unsupported);
-            lua_setfield(L, -2, "decode");
-            lua_setglobal(L, name);
-        }
     });
 }
 
@@ -744,12 +737,6 @@ int Runtime::Length(lua_State *L) {
     lua_getfield(L, -1, "__index");
     lua_pushinteger(L, (lua_Integer)lua_rawlen(L, -1));
     return 1;
-}
-
-int Runtime::Unsupported(lua_State *L) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "unsupported");
-    return 2;
 }
 
 }  // namespace animelogon::front

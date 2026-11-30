@@ -79,7 +79,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     const int pages = instance->component().pages;
     view->Set(std::move(instance), style, format);
     if (data_) view->SetData(*data_);
-    if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second);
+    if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second, storePictures_[component]);
     if (const auto it = ready_.find(component); it != ready_.end()) view->SetService(it->second, {});
     *index = views_.size();
     views_.push_back(std::move(view));
@@ -162,8 +162,11 @@ void ComponentLayer::SetScript(size_t instance, const animelogon::expr::Value &v
 void ComponentLayer::SetStore(const std::wstring &component, const animelogon::expr::Value &store) {
     if (component.empty()) return;
     stores_[component] = store;
+    // The pictures its backend made that it names, read once each.
+    const auto pictures = pictureFiles_.For(component, store);
+    storePictures_[component] = pictures;
     for (size_t i = 0; i < views_.size(); ++i)
-        if (components_[i] == component) views_[i]->SetStore(store);
+        if (components_[i] == component) views_[i]->SetStore(store, pictures);
 }
 
 void ComponentLayer::SetAudio(const animelogon::spectrum::Frame &frame) {

@@ -193,7 +193,14 @@ Value FocusTable(const Moment &m) {
 // id is not the picture's now.
 const data::Picture *PictureFor(const std::wstring &value, const Moment &m) {
     std::wstring name;
-    if (!IsDataPicture(value, &name) || !m.data) return nullptr;
+    if (!IsDataPicture(value, &name)) return nullptr;
+    if (name == L"picture") {
+        // One the component's backend made: the screen loaded the pictures its store names.
+        if (!m.pictures) return nullptr;
+        const auto it = m.pictures->find(value);
+        return it != m.pictures->end() && it->second.has() ? &it->second : nullptr;
+    }
+    if (!m.data) return nullptr;
     const bool cover = name == L"media.cover";
     if (cover && m.data->media.state == data::MediaState::None) return nullptr;
     if (!cover && !m.locked) return nullptr;
@@ -290,14 +297,15 @@ Value SessionTable(const Moment &m) {
 // The root names, as one moment gives them.
 class Roots : public expr::Scope {
 public:
-    Roots(const Moment &m, const Value &settings, int pages) {
+    Roots(const Moment &m, const Value &settings, int pages, const std::vector<std::pair<std::wstring, std::wstring>> &views) {
         roots_[L"time"] = TimeTable(m);
         roots_[L"battery"] = BatteryTable(m);
         roots_[L"power"] = PowerTable(m);
         roots_[L"media"] = MediaTable(m);
         roots_[L"session"] = SessionTable(m);
         roots_[L"settings"] = settings;
-        roots_[L"store"] = m.store && m.store->table() ? *m.store : TableOf({});
+        // A source fetched once per setting keeps one entry for each; the placement reads its own.
+        roots_[L"store"] = m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({});
         roots_[L"system"] = SystemTable(m);
         roots_[L"network"] = NetworkTable(m);
         roots_[L"keyboard"] = KeyboardTable(m);
@@ -1111,6 +1119,8 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
         settings.fields[s.id] = ValueOf(s, it == values.end() ? nullptr : &it->second);
     }
     settings_ = TableOf(std::move(settings));
+    // The entries of its sources this placement reads, for sources fetched once per setting.
+    views_ = SourceKeys(component_->sources, settings_);
     reads_ = ReadsOf(*component_);
     ids_ = NumberElements(component_->markup);
     const std::vector<const Node *> panels = PanelNodes(component_->markup);
@@ -1126,12 +1136,12 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
 }
 
 skin::Resolved Instance::Render(const Moment &moment) const {
-    const Roots roots(moment, settings_, component_->pages);
+    const Roots roots(moment, settings_, component_->pages, views_);
     return Renderer(*component_, ids_, placements_, moment).Run(roots);
 }
 
 std::map<std::wstring, std::wstring> Instance::Authored(const Moment &moment) const {
-    const Roots roots(moment, settings_, component_->pages);
+    const Roots roots(moment, settings_, component_->pages, views_);
     std::map<std::wstring, std::wstring> out;
     Renderer(*component_, ids_, placements_, moment, &out).Run(roots);
     return out;

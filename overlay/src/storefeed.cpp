@@ -40,3 +40,38 @@ bool StoreFeed::Poll(std::map<std::wstring, animelogon::expr::Value> *changed, b
     }
     return !changed->empty();
 }
+
+std::shared_ptr<const StorePictures::Map> StorePictures::For(const std::wstring &component, const animelogon::expr::Value &block) {
+    using namespace animelogon;
+    std::set<uint64_t> named;
+    componentdata::PicturesIn(block, &named);
+    std::shared_ptr<const Map> &kept = kept_[component];
+    if (named.empty()) {
+        kept.reset();
+        return nullptr;
+    }
+    // Fewer than a component may keep, read again only when the names changed.
+    if (kept && kept->size() <= named.size()) {
+        bool same = kept->size() == named.size();
+        for (uint64_t id : named) same = same && kept->count(alc::DataPictureValue(L"picture", id));
+        if (same) return kept;
+    }
+    auto next = std::make_shared<Map>();
+    for (uint64_t id : named) {
+        if (next->size() >= componentdata::kMaxPictures) break;
+        const std::wstring value = alc::DataPictureValue(L"picture", id);
+        if (kept) {
+            const auto it = kept->find(value);
+            if (it != kept->end()) {
+                (*next)[value] = it->second;
+                continue;
+            }
+        }
+        data::Picture p;
+        std::wstring why;
+        if (componentdata::LoadPicture(component, id, &p, &why)) (*next)[value] = std::move(p);
+        else ALOG(L"components: a picture of %s cannot be shown -- %s", component.c_str(), why.c_str());
+    }
+    kept = next;
+    return kept;
+}

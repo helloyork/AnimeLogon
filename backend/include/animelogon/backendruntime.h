@@ -26,9 +26,15 @@
 //                        waits in the service for a program listening to it (animelogon.exe
 //                        listen); goes out after what the same run wrote to the store
 //   session              {state = "locked" | "startup", user = the person's account name or nil}
-//   json.decode/encode   (luaenv.h); xml, rss, ics: .decode gives nil, "unsupported" for now
+//   json.decode/encode, xml.decode, rss.decode, ics.decode   (luaenv.h)
+//   picture(bytes [, side])   decodes an image's bytes (a fetch with binary = true) here, in the
+//                        sandbox, as an imported image is decoded (image.h DecodeImage), at most `side`
+//                        pixels on its longer side (512; 16 to 1024): "picture#<id>", width, height,
+//                        a value the store keeps and an <image src> shows; or nil, why. Its pixels go
+//                        to the parent as a Picture, before the run's writes.
 //   secret               {<id> = true} for each of the component's secrets filled in; never a value
 //   fetch(url, options)  an HTTP request, waiting for the answer: {ok, status, headers, body, url},
+//                        the body as bytes when options.binary is true,
 //                        or nil, why, detail. Only while the parent says the backend may use the
 //                        network (Start's network: a lock screen, the setting on); otherwise nil,
 //                        "offline" at once, as always on the start-up screen. The request goes to
@@ -38,6 +44,9 @@
 //   signal(name, value, placement)   a one-time word to the frontend scripts (frontruntime.h's
 //                        on_signal): to the placement given (one of instances, or its id), or to every
 //                        placement of the component without one; at most kMaxSignalsPerSecond a second
+//
+// A component with declared sources (<sources>, alc.h) runs AnimeLogon's own program for them first
+// (backend/src/sources.cpp) in the same state, then its own script, if any: one backend for both.
 //
 // What may go wrong with a request is the network process's to say (backend/src/fetcher.cpp); here
 // only the shape of the arguments is looked at.
@@ -57,6 +66,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/backendwire.h"
 #include "animelogon/luaenv.h"
 
@@ -74,6 +84,8 @@ constexpr size_t kMaxSockets = 8;          // WebSockets one backend has open at
 constexpr size_t kMaxSocketBacklog = 64;   // messages kept for a socket until it has on_message
 constexpr int kMaxSignalsPerSecond = 20;
 constexpr size_t kMaxSignalBytes = 64 * 1024;  // a signal as its message is written
+constexpr int kMaxPicturesPerRun = 24;         // pictures one run of the script makes
+constexpr uint64_t kMaxPictureSourcePixels = 24ull * 1024 * 1024;  // an image's pixels before it is made smaller
 
 class Runtime {
 public:
@@ -145,7 +157,8 @@ private:
     static int OnPush(lua_State *L);
     static int Emit(lua_State *L);
     static int Offline(lua_State *L);
-    static int Unsupported(lua_State *L);
+    static int Picture(lua_State *L);
+    static int Requests(lua_State *L);
     static int Waiting(lua_State *L);
     static int Signal(lua_State *L);
     static Runtime *Of(lua_State *L);
@@ -177,6 +190,12 @@ private:
     uint64_t token_ = 0;
     std::vector<std::unique_ptr<std::function<void(uint64_t, const std::vector<expr::Value> &)>>> waits_;
     std::atomic<ULONGLONG> busy_{0};
+    // Declared sources (alc.h), from the component.alc its Start carried; the pictures this run made,
+    // sent before its writes.
+    std::vector<alc::Source> sources_;
+    std::vector<Message> pictures_;
+    int madePictures_ = 0;
+    bool StartSources();
     int logged_ = 0;  // lines printed in the run going on
 
     // --- the network (fetch, ws.connect) -------------------------------------------------------
@@ -200,6 +219,9 @@ private:
     bool network_ = false;
     std::vector<std::wstring> secrets_;
     std::map<uint64_t, Socket> sockets_;
+    // Fetches asked for as binary, by token, and the bodies that came for them until they are handed on.
+    std::set<uint64_t> binary_;
+    std::map<uint64_t, std::string> bodies_;
     double signalsSince_ = 0;  // the second signals are counted in, and how many so far
     int signalled_ = 0;
     std::vector<Message> signals_;  // signals of the run going on, sent as it ends

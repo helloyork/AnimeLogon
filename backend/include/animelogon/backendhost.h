@@ -44,10 +44,12 @@ struct Script {
     int line = 1;                 // the file's line it starts on
     luaenv::Modules modules;      // lib\<name>.lua by name
     std::wstring hash;            // of component.alc, so a component that changed is known
+    std::string alc;              // component.alc, for a backend with declared sources
 };
 
 // Reads the backend of the component in `directory`: its component.alc and lib\ modules, each an
-// administrator's file (secure::IsTrusted) when `trusted`. False with `why` when it has no backend.
+// administrator's file (secure::IsTrusted) when `trusted`. False with `why` when it has no backend: no
+// script of its own and no declared sources (alc::HasBackend).
 bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::wstring *why);
 // Adds a line to a backend's log `file`, with the time; past `cap` bytes the file moves to <file>.old
 // (replacing the one before) and a new one starts.
@@ -181,7 +183,8 @@ public:
         // "offline" here and no backend is told it may use the network.
         std::function<void(const std::wstring &component, const Message &)> net;
     };
-    // `report` gets, in order: Write (a backend's), Reply (to a call), Signal (for its frontend scripts),
+    // `report` gets, in order: Picture (one a backend made, before the Write that names it), Write (a
+    // backend's), Reply (to a call), Signal (for its frontend scripts),
     // Ready (whether a component's
     // backend is up), Strike (it crashed or ran too long), Clean (it ended having done neither), Log
     // (`ok`: the manager's own words about a backend starting or ending; otherwise what it printed),
@@ -238,6 +241,8 @@ private:
         std::vector<std::wstring> secrets;   // its secrets filled in, as it was last told
         double signalsSince = 0;             // and its signals
         int signals = 0;
+        double picturesSince = 0;            // and the pictures it made
+        int pictures = 0;
     };
 
     void Start(const Run &run);

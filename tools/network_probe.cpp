@@ -6,7 +6,9 @@
 //   network_probe [--out <file>] [--allow <url pattern>]... [--secret <id>=<value>@<bind pattern>]...
 //                 [--fetch <url>]... [--header <name>=<value>] [--socket <url> --send <text>]
 //   network_probe [--out <file>] --component <folder> [--feed <key>=<text>]... [--secret <id>=<value>@-]
-//                 [--seconds <n>]   runs the component's backend as the agent would on a lock screen
+//                 [--seconds <n>] [--setting <id>=<value>]... [--second <id>=<value>]...
+//                 runs the component's backend as the agent would on a lock screen, for one placement
+//                 with those settings, and with --second for another with those
 //
 // Without arguments it runs a fixed set against public test services: a request on the list
 // (api.open-meteo.com), one off it (example.com, never sent), a secret put into a header and echoed
@@ -44,8 +46,19 @@ expr::Value List(const std::vector<std::wstring> &items) {
     return expr::Value::Of(std::move(t));
 }
 
+// A value as words, tables written out.
+std::wstring Written(const expr::Value &v, int depth = 0) {
+    if (v.type() == expr::Value::Type::String) return L"\"" + v.string() + L"\"";
+    if (!v.table()) return v.nil() ? L"nil" : expr::ToText(v);
+    if (depth > 6) return L"{...}";
+    std::wstring s = L"{";
+    for (const expr::Value &item : v.table()->list) s += (s.size() > 1 ? L", " : L"") + Written(item, depth + 1);
+    for (const auto &[key, item] : v.table()->fields) s += (s.size() > 1 ? L", " : L"") + key + L" = " + Written(item, depth + 1);
+    return s + L"}";
+}
+
 std::wstring Shown(const expr::Value &v, size_t most = 160) {
-    std::wstring s = v.type() == expr::Value::Type::String ? v.string() : expr::ToText(v);
+    std::wstring s = v.type() == expr::Value::Type::String ? v.string() : v.table() ? Written(v) : expr::ToText(v);
     for (wchar_t &c : s)
         if (c == L'\r' || c == L'\n') c = L' ';
     return s.size() > most ? s.substr(0, most) + L"..." : s;
@@ -142,7 +155,8 @@ void Socket(backend::NetworkClient &net, uint64_t id, const std::wstring &url, c
 // lock screen: its policy made as the service makes it, its requests relayed to the network process.
 // Prints what it writes and what it and the network process log, for `seconds`.
 int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstring> &feed,
-                 const std::map<std::wstring, std::pair<std::wstring, std::wstring>> &secrets, int seconds) {
+                 const std::map<std::wstring, std::pair<std::wstring, std::wstring>> &secrets, int seconds,
+                 const std::map<std::wstring, std::wstring> &first, const std::map<std::wstring, std::wstring> &second) {
     backend::Script script;
     std::wstring why;
     if (!backend::LoadScript(dir, false, &script, &why)) {
@@ -174,6 +188,7 @@ int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstr
             for (const backend::Change &c : m.changes) Say(L"write " + c.key + L" = " + (c.remove ? L"(removed)" : Shown(c.value, 200)));
         else if (m.kind == Kind::Log) Say(L"backend log: " + m.text);
         else if (m.kind == Kind::Strike) Say(L"strike: " + m.text);
+        else if (m.kind == Kind::Picture) Say(L"picture " + m.text + L": " + std::to_wstring(m.bytes.size()) + L" bytes of pixels");
     });
     backend::Run run;
     run.component = L"probecomp";
@@ -186,7 +201,13 @@ int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstr
     i.id = L"p1";
     i.theme = L"probe";
     i.display = L"probe";
+    i.values = first;
     run.instances = {i};
+    if (!second.empty()) {
+        i.id = L"p2";
+        i.values = second;
+        run.instances.push_back(i);
+    }
     manager.Cover({run});
     const ULONGLONG until = GetTickCount64() + (ULONGLONG)seconds * 1000;
     while (GetTickCount64() < until) {
@@ -217,7 +238,7 @@ int wmain(int argc, wchar_t **argv) {
     std::map<std::wstring, std::wstring> headers;
     std::wstring socket, sendText = L"probe";
     std::wstring component;
-    std::map<std::wstring, std::wstring> feed;
+    std::map<std::wstring, std::wstring> feed, first, second;
     int seconds = 25;
     for (int i = 1; i < argc; ++i) {
         const std::wstring a = argv[i];
@@ -249,10 +270,14 @@ int wmain(int argc, wchar_t **argv) {
             if (eq != std::wstring::npos) feed[s.substr(0, eq)] = s.substr(eq + 1);
         } else if (a == L"--seconds" && more) {
             seconds = _wtoi(argv[++i]);
+        } else if ((a == L"--setting" || a == L"--second") && more) {
+            const std::wstring s = argv[++i];
+            const size_t eq = s.find(L'=');
+            if (eq != std::wstring::npos) (a == L"--setting" ? first : second)[s.substr(0, eq)] = s.substr(eq + 1);
         }
     }
     if (!component.empty()) {
-        const int code = RunComponent(component, feed, secrets, seconds > 0 ? seconds : 25);
+        const int code = RunComponent(component, feed, secrets, seconds > 0 ? seconds : 25, first, second);
         if (out != stdout) std::fclose(out);
         return code;
     }

@@ -1298,7 +1298,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 const auto it = byKey.find(c.key);
                 if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
                 g_pressCallers[it->second] = {c.component, c.instance};
-                if (c.format2->component().backend)
+                if (animelogon::alc::HasBackend(c.format2->component()))
                     withBackends.push_back({c.component, c.instance, shown[i]->themeId, shown[i]->monitorKey, c.values, {}});
             }
         if (!opt.windowed) {
