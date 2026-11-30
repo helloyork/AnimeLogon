@@ -79,6 +79,10 @@ add_test(NAME scene_examples COMMAND scene_check ${scene_examples})
 add_test(NAME scene_reference COMMAND scene_check --check-reference ${scene_skill}/reference/attributes.md)
 
 add_executable(theme_fixture theme_fixture.cpp)
+# What a sandbox started from the signed-in person's token can reach: run on a test machine while that
+# person's computer is locked (the network process for components' backends depends on it).
+add_executable(backend_probe backend_probe.cpp)
+target_link_libraries(backend_probe PRIVATE animelogon_common ws2_32 winhttp iphlpapi wtsapi32)
 add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
