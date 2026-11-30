@@ -189,6 +189,7 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen, `frontends\<component id>.log` what its frontend scripts printed. |
 | `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`, and a line for each of its network requests. |
 | `components\<component id>\secret.data` (in the components folder above) | The tokens entered for a component on the Component data page, encrypted. Only SYSTEM can read it; never exported, and removed with the component. |
+| `components\<component id>\pictures\` (in the components folder above) | Pictures a component fetched from the network, as plain bitmaps, `<16 hex digits>.bmp`. Only SYSTEM can read them; written by the service, deleted when the component's data no longer names them, never exported, and removed with the component. |
 
 ## Building from source
 
