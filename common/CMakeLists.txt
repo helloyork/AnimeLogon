@@ -31,6 +31,7 @@ add_library(animelogon_common STATIC
     src/plugin.cpp
     src/resolve.cpp
     src/rotation.cpp
+    src/sandbox.cpp
     src/scenegraph.cpp
     src/texture.cpp
     src/secure.cpp
@@ -45,4 +46,4 @@ add_library(animelogon_common STATIC
     src/wallpaper.cpp
     src/xml.cpp)
 target_include_directories(animelogon_common PUBLIC include ${PROJECT_BINARY_DIR}/include)
-target_link_libraries(animelogon_common PUBLIC advapi32 bcrypt ole32 oleaut32 shell32 taskschd user32 windowscodecs)
+target_link_libraries(animelogon_common PUBLIC advapi32 bcrypt ole32 oleaut32 shell32 taskschd user32 userenv windowscodecs)

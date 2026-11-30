@@ -1,0 +1,272 @@
+#include "animelogon/sandbox.h"
+
+#include <aclapi.h>
+#include <sddl.h>
+#include <userenv.h>
+
+#include <atomic>
+#include <mutex>
+
+#include "animelogon/log.h"
+#include "animelogon/text.h"
+
+namespace animelogon::sandbox {
+namespace {
+
+// Whether `acl` has an entry allowing `sid` anything.
+bool Allows(PACL acl, PSID sid) {
+    for (DWORD i = 0; acl && i < acl->AceCount; ++i) {
+        void *ace = nullptr;
+        if (GetAce(acl, i, &ace) && static_cast<ACE_HEADER *>(ace)->AceType == ACCESS_ALLOWED_ACE_TYPE &&
+            EqualSid(&static_cast<ACCESS_ALLOWED_ACE *>(ace)->SidStart, sid))
+            return true;
+    }
+    return false;
+}
+
+// Gives what the processes of `token` create to its own account: an elevated administrator's
+// token gives those objects, the child's own process and thread among them, to the Administrators
+// group alone, which the child holds only to be denied, so it could not open itself and Windows
+// ended it with 0xC0000142 while it loaded. Such a token's account becomes the owner and gains full
+// access beside the rest of its default access list. A token whose default access list already
+// allows its account, as a standard user's and the system's do, is unchanged.
+bool OwnedByItsAccount(HANDLE token) {
+    DWORD n = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+    std::vector<BYTE> user(n);
+    if (!n || !GetTokenInformation(token, TokenUser, user.data(), n, &n)) return false;
+    PSID sid = reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid;
+    n = 0;
+    GetTokenInformation(token, TokenDefaultDacl, nullptr, 0, &n);
+    std::vector<BYTE> current(n);
+    if (!n || !GetTokenInformation(token, TokenDefaultDacl, current.data(), n, &n)) return false;
+    if (Allows(reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, sid)) return true;
+    TOKEN_OWNER owner{sid};
+    if (!SetTokenInformation(token, TokenOwner, &owner, sizeof(owner))) return false;
+    EXPLICIT_ACCESSW grant{};
+    grant.grfAccessPermissions = GENERIC_ALL;
+    grant.grfAccessMode = GRANT_ACCESS;
+    grant.grfInheritance = NO_INHERITANCE;
+    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    grant.Trustee.TrusteeType = TRUSTEE_IS_USER;
+    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+    PACL dacl = nullptr;
+    if (SetEntriesInAclW(1, &grant, reinterpret_cast<TOKEN_DEFAULT_DACL *>(current.data())->DefaultDacl, &dacl) != ERROR_SUCCESS)
+        return false;
+    TOKEN_DEFAULT_DACL given{dacl};
+    const bool ok = SetTokenInformation(token, TokenDefaultDacl, &given, sizeof(given)) != FALSE;
+    LocalFree(dacl);
+    return ok;
+}
+
+std::atomic<unsigned> serial{0};
+// Making a desktop selects another window station for the whole process for a moment.
+std::mutex stationMutex;
+
+}  // namespace
+
+std::wstring SharedSddl() {
+    HANDLE token = nullptr;
+    DWORD n = 0;
+    std::wstring sid;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+        GetTokenInformation(token, TokenUser, nullptr, 0, &n);
+        std::vector<BYTE> bytes(n);
+        if (GetTokenInformation(token, TokenUser, bytes.data(), n, &n)) {
+            LPWSTR text = nullptr;
+            if (ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(bytes.data())->User.Sid, &text)) {
+                sid = text;
+                LocalFree(text);
+            }
+        }
+        CloseHandle(token);
+    }
+    return L"D:(A;;GA;;;SY)(A;;GA;;;" + sid + L")(A;;GA;;;AC)S:(ML;;NW;;;LW)";
+}
+
+Process::~Process() {
+    End(0);
+    if (desktop_) CloseDesktop(desktop_);
+    if (station_) CloseWindowStation(station_);
+    if (!profile_.empty()) DeleteAppContainerProfile(profile_.c_str());
+}
+
+void Process::End(DWORD ms) {
+    if (process_ && WaitForSingleObject(process_, ms) != WAIT_OBJECT_0) TerminateProcess(process_, 0);
+    if (process_) WaitForSingleObject(process_, 1000);
+    if (job_) CloseHandle(job_);
+    job_ = nullptr;
+    if (process_) CloseHandle(process_);
+    process_ = nullptr;
+}
+
+bool Process::Running() const { return process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT; }
+
+DWORD Process::ExitCode() const {
+    DWORD code = STILL_ACTIVE;
+    if (process_) GetExitCodeProcess(process_, &code);
+    return code;
+}
+
+bool Process::Start(const Options &options, std::wstring *why) {
+    if (process_ || !profile_.empty()) {
+        if (why) *why = L"a sandbox starts one process";
+        return false;
+    }
+    std::lock_guard<std::mutex> stationLock(stationMutex);
+    std::wstring failure;
+    auto record = [&](bool ok, const wchar_t *stage) {
+        if (!ok && failure.empty()) failure = Format(L"%s (%lu)", stage, GetLastError());
+    };
+    HANDLE own = nullptr, token = nullptr;
+    PSID package = nullptr, low = nullptr;
+    BYTE admin[SECURITY_MAX_SID_SIZE];
+    DWORD n = sizeof(admin);
+    CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, admin, &n);
+    SID_AND_ATTRIBUTES deny{admin, 0};
+    bool ok = OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &own) != FALSE;
+    record(ok, L"opening the parent token");
+    if (ok) ok = CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE, 1, &deny, 0, nullptr, 0, nullptr, &token) != FALSE;
+    record(ok, L"restricting the parent token");
+    if (own) CloseHandle(own);
+    if (ok) ok = ConvertStringSidToSidW(L"S-1-16-4096", &low) != FALSE;
+    if (ok) {
+        TOKEN_MANDATORY_LABEL label{{low, SE_GROUP_INTEGRITY}};
+        ok = SetTokenInformation(token, TokenIntegrityLevel, &label, sizeof(label) + GetLengthSid(low)) != FALSE;
+    }
+    if (low) LocalFree(low);
+    if (ok) ok = OwnedByItsAccount(token);
+    record(ok, L"creating a restricted low-integrity token");
+    const std::wstring unique = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++serial);
+    profile_ = options.profile + L"." + unique;
+    if (ok)
+        ok = SUCCEEDED(CreateAppContainerProfile(profile_.c_str(), options.displayName.c_str(), options.description.c_str(), nullptr,
+                                                 0, &package));
+    record(ok, L"creating the AppContainer profile");
+    // The capabilities it is given, if any.
+    std::vector<PSID> capabilitySids;
+    std::vector<SID_AND_ATTRIBUTES> capabilities;
+    for (const std::wstring &text : options.capabilities) {
+        PSID sid = nullptr;
+        if (!ConvertStringSidToSidW(text.c_str(), &sid)) {
+            ok = false;
+            record(false, L"reading a capability");
+            break;
+        }
+        capabilitySids.push_back(sid);
+        capabilities.push_back({sid, SE_GROUP_ENABLED});
+    }
+    SECURITY_CAPABILITIES caps{};
+    caps.AppContainerSid = package;
+    caps.Capabilities = capabilities.empty() ? nullptr : capabilities.data();
+    caps.CapabilityCount = (DWORD)capabilities.size();
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &size);
+    std::vector<BYTE> storage(size);
+    auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    const bool initialized = InitializeProcThreadAttributeList(list, 2, 0, &size) != FALSE;
+    std::vector<HANDLE> inherit = options.inherit;
+    ok = ok && initialized && !inherit.empty() &&
+         UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit.data(), inherit.size() * sizeof(HANDLE), nullptr,
+                                   nullptr) &&
+         UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &caps, sizeof(caps), nullptr, nullptr);
+    record(ok, L"setting inherited handles and AppContainer attributes");
+    job_ = CreateJobObjectW(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
+    limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    limit.BasicLimitInformation.ActiveProcessLimit = 1;
+    if (options.memory) {
+        limit.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+        limit.ProcessMemoryLimit = (SIZE_T)options.memory;
+    }
+    ok = ok && job_ && SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
+    record(ok, L"setting the job limits");
+    if (ok && options.cpuPercent > 0 && options.cpuPercent < 100) {
+        // A hard cap: a script that spins never takes more than this of the machine. A Windows
+        // that refuses the cap (an older or nested job) still runs the child, without it.
+        JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};
+        cpu.ControlFlags = JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;
+        cpu.CpuRate = (DWORD)options.cpuPercent * 100;
+        if (!SetInformationJobObject(job_, JobObjectCpuRateControlInformation, &cpu, sizeof(cpu)))
+            ALOG(L"sandbox: the processor cap could not be set (%lu) -- running without it", GetLastError());
+    }
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr);
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, FALSE};
+    std::wstring stationName = options.stationPrefix + unique;
+    const std::wstring desktopName = options.desktopPrefix + unique;
+    HWINSTA original = GetProcessWindowStation();
+    BOOL adminMember = FALSE;
+    CheckTokenMembership(nullptr, admin, &adminMember);
+    // Windows permits only administrators to choose a station name. Ordinary users get a
+    // noninteractive station named by their authentication ID, plus a private desktop.
+    station_ = CreateWindowStationW(adminMember ? stationName.c_str() : nullptr, 0, WINSTA_ALL_ACCESS, &sa);
+    record(station_ != nullptr, L"creating the private window station");
+    if (station_) {
+        DWORD nameBytes = 0;
+        GetUserObjectInformationW(station_, UOI_NAME, nullptr, 0, &nameBytes);
+        std::vector<wchar_t> name(nameBytes / sizeof(wchar_t) + 1);
+        if (GetUserObjectInformationW(station_, UOI_NAME, name.data(), nameBytes, &nameBytes)) stationName = name.data();
+    }
+    if (station_ && SetProcessWindowStation(station_)) {
+        desktop_ = CreateDesktopW(desktopName.c_str(), nullptr, nullptr, 0, GENERIC_ALL, &sa);
+        record(desktop_ != nullptr, L"creating the private desktop");
+        if (!SetProcessWindowStation(original)) ok = false;
+    } else {
+        record(false, L"selecting the private window station");
+    }
+    if (sd) LocalFree(sd);
+    ok = ok && desktop_;
+    record(ok, L"creating a private window station and desktop");
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.lpAttributeList = list;
+    std::wstring desktopPath = stationName + L"\\" + desktopName;
+    si.StartupInfo.lpDesktop = desktopPath.data();
+    std::wstring cmd = L"\"" + options.program + L"\"";
+    if (!options.arguments.empty()) cmd += L" " + options.arguments;
+    PROCESS_INFORMATION pi{};
+    wchar_t system[MAX_PATH]{};
+    GetWindowsDirectoryW(system, MAX_PATH);
+    std::wstring environment;
+    // The LowBox launcher expands the standard profile directories. No application environment,
+    // credentials or custom PATH entries are inherited.
+    for (const wchar_t *name : {L"ALLUSERSPROFILE", L"APPDATA", L"LOCALAPPDATA", L"PATH", L"ProgramData", L"PUBLIC", L"SystemDrive",
+                                L"SystemRoot", L"TEMP", L"TMP", L"USERDOMAIN", L"USERNAME", L"USERPROFILE", L"WINDIR"}) {
+        wchar_t value[32768]{};
+        if (!wcscmp(name, L"PATH")) wcscpy_s(value, (std::wstring(system) + L"\\System32").c_str());
+        else if (!GetEnvironmentVariableW(name, value, (DWORD)std::size(value))) continue;
+        environment += name;
+        environment += L'=';
+        environment += value;
+        environment += L'\0';
+    }
+    environment += L'\0';
+    if (ok)
+        ok = CreateProcessAsUserW(token, options.program.c_str(), cmd.data(), nullptr, nullptr, TRUE,
+                                  EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
+                                      options.priorityClass,
+                                  environment.data(), system, &si.StartupInfo, &pi) != FALSE;
+    const DWORD error = GetLastError();
+    const std::wstring file = options.program.substr(options.program.find_last_of(L"\\/") + 1);
+    record(ok, (L"starting " + file).c_str());
+    if (ok) {
+        process_ = pi.hProcess;
+        id_ = pi.dwProcessId;
+        ok = AssignProcessToJobObject(job_, process_) != FALSE;
+        if (ok) ok = ResumeThread(pi.hThread) != (DWORD)-1;
+        if (!ok) TerminateProcess(process_, 0);
+        CloseHandle(pi.hThread);
+    }
+    if (initialized) DeleteProcThreadAttributeList(list);
+    if (package) FreeSid(package);
+    for (PSID sid : capabilitySids) LocalFree(sid);
+    if (token) CloseHandle(token);
+    if (!ok) {
+        if (why) *why = failure.empty() ? Format(L"the isolated renderer could not start (%lu)", error) : failure;
+        return false;
+    }
+    return true;
+}
+
+}  // namespace animelogon::sandbox
