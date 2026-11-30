@@ -24,6 +24,7 @@ if session.state ~= "locked" then return end
 local RETRY = 120     -- seconds before a fetch that failed is tried again (or its every, if sooner)
 local MAX_KEYS = 16   -- entries a source fetched once per setting keeps
 local MAX_WHY = 200   -- characters of an error
+local PER_ROUND = 8   -- fetches one check makes; the rest wait for the next, 30 seconds later
 
 local function cut(s, n)
   if type(s) ~= "string" then return s end
@@ -101,19 +102,23 @@ local function today()
   return time({year = t.year, month = t.month, day = t.day, hour = 0, min = 0, sec = 0})
 end
 
+-- Fetches one entry; false when the network is not to be asked again this round (it is offline or
+-- busy).
 local function get(src, f)
-  local e = entry(src, f, true)
   local now = time()
-  e.checked = now
   if f.error then
-    e.error = cut(f.error, MAX_WHY)
-    return
+    local e = entry(src, f, true)
+    e.checked, e.error = now, cut(f.error, MAX_WHY)
+    return true
   end
   local res, why, detail = fetch(f.url, {headers = f.headers, binary = src.kind == "image" or nil})
   -- The store may have changed while the request was out.
-  e = entry(src, f, true)
+  local e = entry(src, f, true)
   e.checked = now
-  if not res then e.error = why_of(why, detail) return end
+  if not res then
+    e.error = why_of(why, detail)
+    return why ~= "offline" and why ~= "busy"
+  end
   if not res.ok then e.error = "status " .. tostring(res.status) return end
   local kind = src.kind
   if kind == "http" then
@@ -183,14 +188,21 @@ local function check()
   repeat
     again = false
     local ok, problem = pcall(function()
+      local left = PER_ROUND
       for _, src in ipairs(requests()) do
         local forced = force[src.id]
-        force[src.id] = nil
-        local used = {}
+        local used, all = {}, true
         for _, f in ipairs(src.fetches) do
           if f.key then used[f.key] = true end
-          if forced or due(src, entry(src, f, false)) then get(src, f) end
+          if left > 0 and (forced or due(src, entry(src, f, false))) then
+            left = left - 1
+            if get(src, f) == false then left = 0 end
+          elseif left == 0 then
+            all = false
+          end
         end
+        -- A forced source not reached this round is forced again in the next.
+        if all then force[src.id] = nil end
         prune(src, used)
       end
     end)
