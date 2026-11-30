@@ -122,6 +122,7 @@ td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-n
   </div>
   <div class="pane" id="pane-records">
     <div class="section" id="netList"></div>
+    <div class="section" id="sourceList" hidden></div>
     <div class="scroll"><table><thead><tr><th>Time</th><th>What</th><th>Outcome</th><th class="num">Wait</th></tr></thead><tbody id="records"></tbody></table>
       <div class="empty" id="recordsEmpty">No calls or requests yet.</div></div>
   </div>
@@ -186,6 +187,9 @@ function drawState() {
   else if (comp) bits.push('no backend');
   if (comp && comp.frontend) bits.push('frontend script');
   if (state.keys.length) bits.push('takes ' + state.keys.join(', ') + (state.keySpent ? ' (the key this time is spent)' : ''));
+  if (state.pictures && state.pictures.count)
+    bits.push(state.pictures.count + ' of ' + state.pictures.most + ' pictures kept, ' + Math.round(state.pictures.pixels / 1000) / 1000 + ' of ' +
+              Math.round(state.pictures.mostPixels / 100000) / 10 + ' million pixels');
   $('status').textContent = bits.join(' · ');
   drawFeed();
 }
@@ -204,6 +208,36 @@ function drawComponent() {
   drawFeed();
   drawPush();
   drawSettings();
+  drawSources();
+}
+
+// Each declared source and what the store keeps of its last try: when it last succeeded, when it was
+// last tried and why that failed. A source that names a setting keeps an entry for each value; this
+// placement's is marked.
+const clock = t => typeof t === 'number' ? new Date(t * 1000).toLocaleTimeString() : 'never';
+function drawSources() {
+  const box = $('sourceList');
+  const list = (comp && comp.sources) || [];
+  box.hidden = !list.length;
+  if (!list.length) return;
+  const every = n => n % 86400 === 0 ? n / 86400 + 'd' : n % 3600 === 0 ? n / 3600 + 'h' : n % 60 === 0 ? n / 60 + 'm' : n + 's';
+  const store = blocks.store && !Array.isArray(blocks.store) ? blocks.store : {};
+  const kids = [el('h3', { text: 'Declared sources' })];
+  for (const src of list) {
+    kids.push(el('div', {}, el('b', { text: src.id }), el('span', { class: 'dim', text: '  ' + src.kind + ' · every ' + every(src.every) + (src.keyed ? ' · one entry per setting value' : '') })));
+    kids.push(el('div', { class: 'mono dim', text: src.url }));
+    const kept = store[src.id];
+    const entries = !kept || typeof kept !== 'object' ? [] : src.keyed ? Object.entries(kept) : [['', kept]];
+    if (!entries.length) kids.push(el('div', { class: 'dim', text: 'nothing in the store yet' }));
+    for (const [key, e] of entries) {
+      if (!e || typeof e !== 'object') continue;
+      const mine = src.keyed && key === src.key;
+      const words = (key ? key + (mine ? ' (this placement)' : '') + ': ' : '') + 'updated ' + clock(e.updated) + ' · checked ' + clock(e.checked);
+      kids.push(el('div', { class: 'mono' }, words, e.error ? el('span', { class: 'bad', text: ' · error: ' + e.error }) : null));
+    }
+    if (src.keyed && src.key && !(kept && kept[src.key])) kids.push(el('div', { class: 'dim', text: 'this placement (' + src.key + ') has no entry yet' }));
+  }
+  box.replaceChildren(...kids);
 }
 
 // --- the log ---
@@ -236,16 +270,21 @@ function addLines(lines) {
 }
 
 // --- calls and requests ---
+const size = n => n < 1024 ? n + ' bytes' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
 function drawRecords() {
   const rows = [...records.values()].sort((a, b) => a.seq - b.seq).slice(-2000);
   $('records').replaceChildren(...rows.map(r => {
     const call = r.function !== undefined;
-    const what = call ? 'service.' + r.function + '(' + r.args + ')' + '  — ' + r.from : (r.kind === 'socket' ? 'ws.connect ' : r.method + ' ') + r.url;
+    const what = call ? 'service.' + r.function + '(' + r.args + ')' + '  — ' + r.from
+      : (r.source ? 'source ' + r.source + ': ' : '') + (r.kind === 'socket' ? 'ws.connect ' : r.method + ' ') + r.url;
     const waiting = r.ended < 0;
     let outcome, cls = '';
     if (waiting) outcome = 'waiting…';
     else if (call) { outcome = r.ok ? 'ok ' + r.answer : r.answer; cls = r.ok ? 'ok' : 'bad'; }
-    else if (r.outcome === 'ok') { outcome = r.kind === 'socket' ? 'open' : String(r.status); cls = r.status >= 400 ? 'warn' : 'ok'; }
+    else if (r.outcome === 'ok') {
+      outcome = r.kind === 'socket' ? 'open' : r.status + ' · ' + size(r.bytes) + (r.binary ? ', binary' : '');
+      cls = r.status >= 400 ? 'warn' : 'ok';
+    }
     else { outcome = (r.outcome === 'blocked' ? 'blocked by the network list' : r.outcome) + (r.detail ? ': ' + r.detail : ''); cls = 'bad'; }
     const wait = waiting ? '' : Math.round((r.ended - r.started) * 1000) + ' ms';
     return el('tr', {}, el('td', { class: 'num', text: r.started.toFixed(2) }), el('td', { class: 'what', text: what }), el('td', { class: cls, text: outcome }), el('td', { class: 'num', text: wait }));
@@ -383,7 +422,7 @@ chrome.webview.addEventListener('message', e => {
   switch (m.type) {
     case 'component': comp = m; drawComponent(); drawState(); break;
     case 'state': state = m; drawState(); break;
-    case 'store': blocks = { store: m.store, private: m.private }; drawStore(); drawFeed(); break;
+    case 'store': blocks = { store: m.store, private: m.private }; drawStore(); drawFeed(); drawSources(); break;
     case 'log': addLines(m.lines); break;
     case 'records':
       for (const r of m.calls) records.set('c' + r.seq, r);

@@ -129,6 +129,7 @@ DevHost::DevHost(Options options)
     private_ = ReadPlainBlock(options_.scratch + L"\\private.data");
     health_.Load();
     LoadSecrets();
+    pictures_ = options_.scratch + L"\\pictures";
     data_ = data::Sample(UtcNow());
     if (situation_.networkOff) data_.network = {};
 }
@@ -236,7 +237,7 @@ void DevHost::Cover() {
     if (!component_) return;
     Log(L"tool", situation_.locked ? L"the screen is up: a lock screen, " + user_ + L" signed in" : L"the screen is up: the sign-in screen at startup", true);
     // The network process, as the agent starts it: for a backend on a lock screen that may use the network.
-    if (situation_.locked && !situation_.networkOff && component_->backend) StartNetwork();
+    if (situation_.locked && !situation_.networkOff && alc::HasBackend(*component_)) StartNetwork();
     StartBackend();
     StartFrontend();
 }
@@ -288,7 +289,13 @@ backend::Run DevHost::RunFor(const Generation &g) const {
 }
 
 void DevHost::StartBackend() {
-    if (!component_->backend) return;
+    // A script of its own or declared sources: one backend runs both (alc::HasBackend).
+    if (!alc::HasBackend(*component_)) return;
+    if (!situation_.locked && !component_->backend) {
+        // As the service does: the start-up screen never has the network, so nothing runs sources there.
+        Log(L"tool", L"no backend on the start-up screen: declared sources alone run only on a lock screen, which has the network", true);
+        return;
+    }
     if (situation_.backendDown) {
         Log(L"tool", L"the backend is not started: the screen is told it is down", true);
         return;
@@ -332,6 +339,7 @@ void DevHost::StartFrontend() {
 }
 
 void DevHost::StartNetwork() {
+    if (options_.network) return;
     if (net_ && net_->Running()) return;
     if (!net_) {
         backend::NetworkClient::Options o;
@@ -419,6 +427,7 @@ void DevHost::Reported(Generation &g, const backend::Message &m) {
         }
         case Kind::Clean: health_.Clean(id_); break;
         case Kind::Log: Log(L"backend", m.text, m.ok); break;
+        case Kind::Picture: KeepPicture(m); break;
         case Kind::Emit:
             Log(L"push", L"emitted on " + m.function + L": " + Json(m.values.empty() ? expr::Value() : m.values[0]), true);
             break;
@@ -445,6 +454,7 @@ void DevHost::BackendWrote(Generation &g, const backend::Message &m) {
     if (changed.empty()) return;
     block = next;
     SaveBlocks();
+    componentdata::CollectPicturesIn(pictures_, store_, private_);
     if (w.block == componentdata::Block::Store) {
         ++storeVersion_;
         if (fronts_) fronts_->Store(id_, store_);
@@ -519,8 +529,22 @@ void DevHost::Relay(Generation &g, const std::wstring &name, const backend::Mess
         if (!m.values.empty() && m.values[0].table()) {
             const expr::Value method = m.values[0].table()->Field(L"method");
             if (method.type() == expr::Value::Type::String) r.method = method.string();
+            const expr::Value binary = m.values[0].table()->Field(L"binary");
+            r.binary = binary.type() == expr::Value::Type::Boolean && binary.boolean();
         }
         r.url = m.text;
+        // A declared source's, when it is the address one of them comes to for this placement.
+        if (component_ && !component_->sources.empty()) {
+            const expr::Value settings = backend::SettingsOf(*component_, values_);
+            for (const alc::Source &source : component_->sources) {
+                std::wstring url, why;
+                std::vector<std::pair<std::wstring, std::wstring>> headers;
+                if (alc::ExpandSource(source, settings, store_, &url, &headers, &why) && url == m.text) {
+                    r.source = source.id;
+                    break;
+                }
+            }
+        }
         r.started = Now() - started_;
         r.rev = ++revision_;
         record = r.seq;
@@ -541,6 +565,18 @@ void DevHost::Relay(Generation &g, const std::wstring &name, const backend::Mess
     } else if (situation_.networkOff && m.kind != Kind::Stopped) {
         return;  // no socket is open
     }
+    if (options_.network && (m.kind == Kind::Fetch || m.kind == Kind::WsOpen)) {
+        backend::Message answer;
+        if (!options_.network(m, &answer)) {
+            answer = {};
+            answer.kind = Kind::Fetched;
+            answer.values = {expr::Value(), expr::Value::String(L"failed"), expr::Value::String(L"nothing answers here")};
+        }
+        answer.id = m.id;
+        Delivered(name, answer);
+        return;
+    }
+    if (options_.network) return;
     if (net_) net_->Request(name, m);
     else if (m.kind == Kind::Fetch || m.kind == Kind::WsOpen) {
         backend::Message r;
@@ -562,6 +598,8 @@ void DevHost::Delivered(const std::wstring &name, const backend::Message &m) {
                     const expr::Table *res = m.values[0].table();
                     r->outcome = L"ok";
                     r->status = (int)res->Field(L"status").number();
+                    const expr::Value body = res->Field(L"body");
+                    r->bytes = r->binary ? m.bytes.size() : body.type() == expr::Value::Type::String ? ToUtf8(body.string()).size() : 0;
                 } else {
                     r->outcome = m.values.size() > 1 && m.values[1].type() == expr::Value::Type::String ? m.values[1].string() : L"failed";
                     r->detail = m.values.size() > 2 && m.values[2].type() == expr::Value::Type::String ? m.values[2].string() : L"";
@@ -729,6 +767,7 @@ void DevHost::Key(unsigned vk) {
 
 void DevHost::StoreChanged(componentdata::Block block, const std::vector<componentdata::Change> &changes, backend::Source from) {
     SaveBlocks();
+    componentdata::CollectPicturesIn(pictures_, store_, private_);
     if (block == componentdata::Block::Store) {
         ++storeVersion_;
         if (fronts_) fronts_->Store(id_, store_);
@@ -796,6 +835,30 @@ bool DevHost::SetSecret(const std::wstring &module, const std::wstring &value, s
     return true;
 }
 
+void DevHost::KeepPicture(const backend::Message &m) {
+    // As the service keeps one (componentdata::KeepPicture): named by its id, read with the strict
+    // reader, within the same limits; here in the tool's own folder, as the author's plain files.
+    std::wstring why;
+    const bool named = m.text.size() == 16 && m.text.find_first_not_of(L"0123456789abcdef") == std::wstring::npos;
+    const uint64_t id = named ? _wcstoui64(m.text.c_str(), nullptr, 16) : 0;
+    if (!named) why = L"it is not named by its id";
+    if (!named || !componentdata::KeepPictureIn(pictures_, m.bytes, id, store_, private_, &why)) {
+        Log(L"backend", L"a picture was not kept: " + why, true);
+        return;
+    }
+    data::Picture p;
+    if (componentdata::ReadPictureFile((const uint8_t *)m.bytes.data(), m.bytes.size(), &p))
+        Log(L"tool", Format(L"a picture was kept: picture#%s, %d x %d", m.text.c_str(), p.width, p.height), true);
+    ++revision_;
+}
+
+void DevHost::PictureStats(size_t *count, uint64_t *pixels) const { componentdata::PicturesKeptIn(pictures_, count, pixels); }
+
+std::vector<std::pair<std::wstring, std::wstring>> DevHost::PlacementKeys() const {
+    if (!component_) return {};
+    return alc::SourceKeys(component_->sources, backend::SettingsOf(*component_, values_));
+}
+
 std::vector<std::wstring> DevHost::FilledSecrets() const {
     std::vector<std::wstring> ids;
     for (const auto &[id, value] : secrets_) ids.push_back(id);
@@ -833,6 +896,7 @@ void DevHost::EmptyStore() {
     store_ = componentdata::EmptyBlock();
     private_ = componentdata::EmptyBlock();
     SaveBlocks();
+    secure::RemoveTree(pictures_);
     ++storeVersion_;
     Log(L"tool", L"the store and the private block were emptied, as for a component just installed", true);
     Cover();
@@ -887,7 +951,7 @@ void DevHost::SetSituation(const Situation &s) {
         if (fronts_) fronts_->Data(data_);
         Log(L"tool", s.networkOff ? L"the network is off: every request fails" : L"the network is on again", true);
         if (s.networkOff && net_) net_->Stop();
-        if (!s.networkOff && s.locked && component_ && component_->backend) StartNetwork();
+        if (!s.networkOff && s.locked && component_ && alc::HasBackend(*component_)) StartNetwork();
     }
     // Another identity, or the backend down or back: the screen comes up again, as AnimeLogon starts
     // another backend for another identity.

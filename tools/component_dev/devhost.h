@@ -2,9 +2,10 @@
 // with its backend and frontend scripts run as AnimeLogon runs them -- backend.exe and frontend.exe
 // in their sandboxes, its requests through the network process (fetcher.exe) with the same network
 // list and secret substitution -- but on the author's own desktop, from their own token, as a tool
-// rather than a lock screen. Nothing here is installed or reaches AnimeLogon's own data: the
-// component's store, what its frontend keeps, the crash counts and the secrets entered for
-// development all live in the tool's own folder for the component (Options::scratch).
+// rather than a lock screen. Its declared sources run as on a lock screen too, in the same backend.
+// Nothing here is installed or reaches AnimeLogon's own data: the component's store, the pictures its
+// backend makes, what its frontend keeps, the crash counts and the secrets entered for development all
+// live in the tool's own folder for the component (Options::scratch).
 //
 // What it pretends, at a click (Situation): the sign-in screen at startup or a person's lock screen;
 // the backend not there (never started: service.ready false, every call "unavailable"); the machine
@@ -73,13 +74,16 @@ struct CallRecord {
     std::wstring answer;  // the values returned, or why it failed
 };
 
-// A request the backend made: fetch, or ws.connect's opening.
+// A request the backend made: fetch, or ws.connect's opening; a declared source's fetch too.
 struct RequestRecord {
     uint64_t seq = 0, rev = 0;
     std::wstring kind, method, url;  // url as the script wrote it, {secret.x} and all
+    std::wstring source;   // the declared source it is for (its id), when it is one's
+    bool binary = false;   // fetch(url, {binary = true}): the body comes back as bytes
     double started = 0, ended = -1;
     std::wstring outcome;  // "" while waiting; ok, or fetch's reason: blocked, secret, invalid, failed, timeout, too large, offline
     int status = 0;        // ok: the HTTP status
+    size_t bytes = 0;      // ok: the body's size (a text body's in UTF-8)
     std::wstring detail;   // a failure's words
 };
 
@@ -94,6 +98,10 @@ public:
         LottieBaker lottie;      // draws its Lottie images; none: they are not drawn
         std::wstring programs;   // where backend.exe, frontend.exe and fetcher.exe are; beside this program by default
         std::function<void(const LogLine &)> echo;  // each line as it is logged
+        // Answers the backend's requests (Fetch, WsOpen) in place of the network process, which is
+        // then never started: true with the answer, made as fetcher.exe makes one (a Fetched with
+        // the backend's id; a binary body in `bytes`). For tests, which never reach the network.
+        std::function<bool(const backend::Message &request, backend::Message *answer)> network;
     };
     explicit DevHost(Options options);
     ~DevHost();
@@ -137,6 +145,14 @@ public:
     double Now() const;
     const std::map<std::wstring, std::wstring> &values() const { return values_; }
     std::vector<std::wstring> FilledSecrets() const;
+    // Where the pictures its backend made are kept (<scratch>\pictures), read with the strict reader
+    // as the lock screen reads the service's (componentdata::LoadPictureFrom); how many there are and
+    // their pixels, all told.
+    const std::wstring &picturesDir() const { return pictures_; }
+    void PictureStats(size_t *count, uint64_t *pixels) const;
+    // Which entry of each declared source that names a setting the placement reads (alc::SourceKeys):
+    // (source id, key).
+    std::vector<std::pair<std::wstring, std::wstring>> PlacementKeys() const;
     // The keys the component takes now, with their virtual-key codes; whether this screen's one key
     // has gone to it.
     std::vector<std::pair<unsigned, std::wstring>> Keys() const;
@@ -196,6 +212,7 @@ private:
     void Relay(Generation &g, const std::wstring &name, const backend::Message &m);
     void Delivered(const std::wstring &name, const backend::Message &m);
     void BackendWrote(Generation &g, const backend::Message &m);
+    void KeepPicture(const backend::Message &m);
     void Answered(uint64_t id, bool ok, const std::vector<expr::Value> &values, const std::wstring &why);
     void Call(const std::wstring &function, const std::vector<expr::Value> &args, const std::wstring &button, bool script, uint64_t frontId);
     void Act(const std::wstring &action, const wchar_t *who);
@@ -213,7 +230,7 @@ private:
     std::wstring Json(const expr::Value &v) const;
 
     Options options_;
-    std::wstring id_, user_, hash_, problem_;
+    std::wstring id_, user_, hash_, problem_, pictures_;
     Situation situation_;
     std::shared_ptr<const alc::Component> component_;
     std::shared_ptr<const alc::Images> images_;

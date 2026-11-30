@@ -12,7 +12,8 @@
 //
 // Its backend and frontend scripts run as AnimeLogon runs them (devhost.h): backend.exe, frontend.exe
 // and fetcher.exe in their sandboxes, from beside this program, with the same network list and
-// secret substitution. The panel beside the picture shows and edits its store, fills in its Feed
+// secret substitution; its declared sources run in the backend as on a lock screen, and the pictures
+// the backend makes are kept in the tool's folder and drawn from there. The panel beside the picture shows and edits its store, fills in its Feed
 // modules, pushes on its channels, lists every call and request with its outcome and how long it
 // took, prints what the scripts print, and switches between the sign-in screen at startup and a lock
 // screen, a backend that is down, no network, an empty store. Saving any file in the folder loads the
@@ -45,6 +46,7 @@
 
 #include "WebView2.h"
 #include "animelogon/clock.h"
+#include "animelogon/componentdata.h"
 #include "animelogon/lottiebake.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -164,6 +166,10 @@ public:
         if (!host.instance() || !layer.Init(device_.Get())) return;
         layer.SetSession(host.situation().locked, host.user());
         layer.SetData(host.data());
+        // The pictures its store names, from the tool's own folder rather than the service's.
+        layer.SetPictureLoader([dir = host.picturesDir()](const std::wstring &, uint64_t id, data::Picture *out, std::wstring *why) {
+            return componentdata::LoadPictureFrom(dir, id, out, why);
+        });
         layer.SetStore(host.id(), host.store());
         layer.SetReady(host.id(), host.ready());
         size_t index = 0;
@@ -795,6 +801,19 @@ void App::SendComponent() {
         for (const alc::Allow &a : c->network)
             w.BeginObject().Member(L"url", a.url.empty() ? L"feed." + a.module : a.url).Member(L"label", a.label).EndObject();
         w.EndArray();
+        // Its declared sources, and which entry of each that names a setting this placement reads.
+        w.Key(L"sources").BeginArray();
+        const auto keys = host_->PlacementKeys();
+        for (const alc::Source &src : c->sources) {
+            const wchar_t *kind = src.kind == alc::SourceKind::Rss ? L"rss" : src.kind == alc::SourceKind::Calendar ? L"calendar"
+                                  : src.kind == alc::SourceKind::ImageUrl ? L"image-url" : L"http";
+            std::wstring key;
+            for (const auto &[id, k] : keys)
+                if (id == src.id) key = k;
+            w.BeginObject().Member(L"id", src.id).Member(L"kind", kind).Member(L"url", src.url).Member(L"every", src.every);
+            w.Member(L"keyed", alc::UsesSettings(src)).Member(L"key", key).EndObject();
+        }
+        w.EndArray();
     }
     w.EndObject();
     if (w.text() == sentComponent_) return;
@@ -827,6 +846,11 @@ void App::SendUpdates(bool all) {
         w.Key(L"secrets").BeginArray();
         for (const std::wstring &id : host_->FilledSecrets()) w.String(id);
         w.EndArray();
+        size_t pictures = 0;
+        uint64_t pixels = 0;
+        host_->PictureStats(&pictures, &pixels);
+        w.Key(L"pictures").BeginObject().Member(L"count", (int)pictures).Member(L"pixels", (double)pixels);
+        w.Member(L"most", (int)componentdata::kMaxPictures).Member(L"mostPixels", (double)componentdata::kMaxPicturePixels).EndObject();
         w.EndObject();
         if (w.text() != sentState_) {
             sentState_ = w.text();
@@ -881,6 +905,7 @@ void App::SendUpdates(bool all) {
             most = std::max(most, r.rev);
             w.BeginObject().Member(L"seq", (double)r.seq).Member(L"kind", r.kind).Member(L"method", r.method).Member(L"url", r.url);
             w.Member(L"started", r.started).Member(L"ended", r.ended).Member(L"outcome", r.outcome).Member(L"status", r.status).Member(L"detail", r.detail);
+            w.Member(L"source", r.source).Member(L"binary", r.binary).Member(L"bytes", (double)r.bytes);
             w.EndObject();
         }
         sentRequests_ = most;
