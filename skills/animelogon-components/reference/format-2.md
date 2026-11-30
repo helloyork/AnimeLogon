@@ -1298,8 +1298,8 @@ confirmed like a new component.
 ### Developing with component_dev
 
 `component_dev <folder>` runs a component from its own folder on the desktop, without a lock screen
-and without installing it. Use it for any component with a backend, a frontend script, Feed modules,
-push channels or a network list.
+and without installing it. Use it for any component with a backend, declared sources, a frontend
+script, Feed modules, push channels or a network list.
 
 ```powershell
 component_dev my-component                       # the folder that holds component.alc
@@ -1315,6 +1315,13 @@ component_dev my-component --shot out.png --seconds 5   # no window: runs 5 seco
   `frontend.exe` and `fetcher.exe` in the same sandboxes, with the same network list and the same
   `{secret.x}` substitution. They run from your account, on your desktop; AnimeLogon itself never runs
   a component there.
+- Declared sources run in the backend as on a lock screen, a component with sources and no script
+  included; on the start-up screen nothing starts for them, as on a computer. A source that names a
+  setting keeps an entry for each value, and the picture shows the placement's own: change the setting
+  under **Settings** and the source is fetched for the new value.
+- Pictures the backend makes (`picture()`, an `<image-url>` source) are checked, kept and let go as
+  AnimeLogon keeps them -- at most 64, 16 million pixels in all, one the store no longer names after two
+  minutes -- in the tool's folder rather than the computer's, and the picture draws them from there.
 - Saving any file in the folder loads the component again and starts its scripts afresh; the store is
   kept. A `component.alc` that does not read leaves the last good one on the screen and shows the
   error. `component_check` checks each version as an import would.
@@ -1328,15 +1335,19 @@ component_dev my-component --shot out.png --seconds 5   # no window: runs 5 seco
   rules. **Push** pushes on the channels the component listens on and lists what its backend emits.
   **Settings** sets the placement's settings; the backend hears of them in `on_instances`.
 - **Calls & requests** lists each call of the backend with its answer and how long it took, and each
-  request with its status, or the reason it failed: `blocked` when the network list does not cover
-  the address. **Log** has everything the scripts print and what the sandboxes and the screen say.
-  Each line is printed in the console too.
+  request with its status and size (`binary` for `fetch(url, {binary = true})`), or the reason it
+  failed: `blocked` when the network list does not cover the address. A declared source's requests
+  are listed as `source <id>`, and each source with when it last succeeded, when it was last tried and
+  its error, for each of its entries. The line under the switches says how many pictures are kept.
+  **Log** has everything the scripts print and what the sandboxes and the screen say. Each line is
+  printed in the console too.
 - Actions the lock screen carries out for the machine (`system.volume.set:30`, `media.toggle`,
   `wallpaper.mute.toggle`) change the sample data instead, so that what shows them moves; the rest
   are only logged. `<sound>`s are not played.
-- The tool keeps the store, what the frontend keeps, the crash counts and the secrets you enter in
-  its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>` (`--scratch <dir>` for another),
-  never in AnimeLogon's data. Secrets there are encrypted for your Windows account.
+- The tool keeps the store, the pictures (`pictures\`), what the frontend keeps, the crash counts and
+  the secrets you enter in its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>`
+  (`--scratch <dir>` for another), never in AnimeLogon's data. Secrets there are encrypted for your
+  Windows account.
 - `--shot` runs without a window or panel for `--seconds` (3 by default), then writes the picture as
   a PNG and ends: what the component shows once its scripts have started, for looking at it from a
   script or an AI assistant.
