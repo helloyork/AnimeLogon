@@ -51,7 +51,7 @@
 .winctl { display: flex; align-self: stretch; margin-left: auto; position: relative; z-index: 1001; }
 /* Fluent lifts every popup to z-index 1000000; a dialog, with its scrim, goes back under the buttons. */
 [data-portal-node]:has(.fui-DialogSurface) { z-index: 1000; }
-.busy + .winctl { margin-left: 0; }
+.busy ~ .winctl { margin-left: 0; }
 .winctl button {
   display: grid;
   place-items: center;

@@ -180,10 +180,13 @@
 .stage .layer.ghost { opacity: .6; }
 .stage.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; }
 
-/* The settings, as the gear at the app bar's end. */
+/* The settings, as the gear at the app bar's end. Only the first of the busy bar, the gear and the
+   window's buttons is pushed right. The general sibling combinator, not +, because the gear's
+   tooltip puts a hidden element after the gear while it shows: with +, the window's buttons took
+   their own auto margin then and the gear jumped left by half the free space. */
 .topbar .gear { margin-left: auto; margin-right: calc(var(--s3) * -1); }
-.topbar .busy + .gear { margin-left: 0; }
-.topbar .gear + .winctl { margin-left: 0; }
+.topbar .busy ~ .gear { margin-left: 0; }
+.topbar .gear ~ .winctl { margin-left: 0; }
 .topbar .gear.on { background: var(--surface-3); color: var(--text-1); }
 
 @media (max-width: 900px) {
