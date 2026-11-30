@@ -80,6 +80,8 @@ export function viewFor(key: string, step: number): View {
       case 'flow': return { factor: 1, digits: 1, unit: v => (v ? t('unit.seconds') : t('unit.none')) };
     }
   }
+  // A format 2 component's reflection folds by degrees.
+  if (key === 'reflection.angle') return plain('°', 0);
   switch (attr) {
     case 'offset-x': return plain(t('unit.screen_width'), 1);
     case 'offset-y': return plain(t('unit.screen_height'), 1);
