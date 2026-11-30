@@ -48,6 +48,7 @@ constexpr const wchar_t *kScreenPrefix = L"screen.";
 constexpr const wchar_t *kThemePrefix = L"theme.";
 const wchar_t *const kComponentDisplays[] = {L"auto", L"primary", L"all"};
 const wchar_t *const kOtherDisplays[] = {L"blur", L"picture", L"black"};
+const wchar_t *const kKeepDisplayOn[] = {L"off", L"always", L"plugged_in"};
 const wchar_t *const kRotationTriggers[] = {L"interval", L"lock", L"start"};
 constexpr const wchar_t *kRotationPeriodPrefix = L"rotation_period.";
 const wchar_t *const kDayNames[] = {L"mon", L"tue", L"wed", L"thu", L"fri", L"sat", L"sun"};
@@ -349,6 +350,14 @@ bool Parse(std::wstring_view text, OtherDisplays *out) {
     return false;
 }
 
+const wchar_t *ToString(KeepDisplayOn keep) { return kKeepDisplayOn[(int)keep]; }
+
+bool Parse(std::wstring_view text, KeepDisplayOn *out) {
+    for (size_t i = 0; i < ARRAYSIZE(kKeepDisplayOn); ++i)
+        if (EqualsNoCase(text, kKeepDisplayOn[i])) return *out = (KeepDisplayOn)i, true;
+    return false;
+}
+
 const wchar_t *ToString(RotationTrigger trigger) { return kRotationTriggers[(int)trigger]; }
 
 bool Parse(std::wstring_view text, RotationTrigger *out) {
@@ -560,6 +569,12 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseBool(value, &s.componentNetwork);
         } else if (key == L"restart_sign_in") {
             ok = ParseBool(value, &s.restartSignIn);
+        } else if (key == L"keep_display_on") {
+            ok = Parse(value, &s.keepDisplayOn);
+        } else if (key == L"password_return") {
+            long long n = 0;
+            ok = ParseInt(value, &n) && (n == 0 || (n >= kPasswordReturnMin && n <= kPasswordReturnMax));
+            if (ok) s.passwordReturn = (int)n;
         } else if (key.substr(0, wcslen(kThemePrefix)) == kThemePrefix) {
             ok = ParseThemeOverride(key.substr(wcslen(kThemePrefix)), value, &s);
         } else if (key == L"audio") {
@@ -719,6 +734,8 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"component_input = " + std::wstring(s.componentInput ? L"true" : L"false") + L"\r\n";
     out += L"component_network = " + std::wstring(s.componentNetwork ? L"true" : L"false") + L"\r\n";
     out += L"restart_sign_in = " + std::wstring(s.restartSignIn ? L"true" : L"false") + L"\r\n";
+    out += L"keep_display_on = " + std::wstring(ToString(s.keepDisplayOn)) + L"\r\n";
+    out += L"password_return = " + std::to_wstring(s.passwordReturn) + L"\r\n";
     const ClockStyle &style = s.clock;
     out += L"clock_hours = " + std::wstring(ToString(style.hours)) + L"\r\n";
     out += L"clock_ampm = " + std::wstring(style.ampm ? L"true" : L"false") + L"\r\n";

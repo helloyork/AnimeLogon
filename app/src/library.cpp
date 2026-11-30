@@ -1219,6 +1219,13 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = flag(&set_.componentNetwork);
     } else if (key == L"restartSignIn") {
         ok = flag(&set_.restartSignIn);
+    } else if (key == L"keepDisplayOn") {
+        KeepDisplayOn k;
+        if ((ok = Parse(value, &k))) set_.keepDisplayOn = k;
+    } else if (key == L"passwordReturn") {
+        double v = 0;
+        if ((ok = Number(value, &v) && v == std::floor(v) && (v == 0 || (v >= kPasswordReturnMin && v <= kPasswordReturnMax))))
+            set_.passwordReturn = (int)v;
     } else if (key == L"monitorMode") {
         for (MonitorMode m : {MonitorMode::Duplicate, MonitorMode::Span, MonitorMode::PerMonitor})
             if (value == ToString(m)) set_.monitorMode = m, ok = true;
@@ -1498,6 +1505,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"components", set_.components).Member(L"componentDisplays", ToString(set_.componentDisplays));
     w.Member(L"otherDisplays", ToString(set_.otherDisplays));
     w.Member(L"media", set_.media).Member(L"componentInput", set_.componentInput).Member(L"componentNetwork", set_.componentNetwork).Member(L"restartSignIn", set_.restartSignIn);
+    w.Member(L"keepDisplayOn", ToString(set_.keepDisplayOn)).Member(L"passwordReturn", set_.passwordReturn);
     w.Member(L"tray", set_.tray).Member(L"trayRecent", set_.trayRecent);
     // The favourites that are installed, in the order they were marked.
     w.Key(L"favorites").BeginArray();

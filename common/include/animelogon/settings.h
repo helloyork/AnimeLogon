@@ -84,6 +84,19 @@ enum class OtherDisplays {
     Black,    // nothing: black, as Windows leaves them
 };
 
+// `keep_display_on`: whether the display is held on while the lock screen is shown. Otherwise a
+// locked console goes dark on Windows' own timeout (about a minute; it is not the power plan's).
+enum class KeepDisplayOn {
+    Off,        // Windows' timeout decides, as without AnimeLogon
+    Always,     // held on, on the battery too
+    PluggedIn,  // held on only while the machine runs on mains power
+};
+
+// `password_return`: after a wake, the lock screen covers the password screen again once nobody
+// has touched the keyboard, mouse, pen or screen for this many seconds. 0 leaves Windows' password
+// screen up until the session is used, as before.
+constexpr int kPasswordReturnMin = 5, kPasswordReturnMax = 3600;
+
 // The icon in the notification area (animelogon.exe --tray) offers the themes most recently put on
 // the logon screen: `tray_recent` of them, between kTrayRecentMin and Max. settings.ini remembers
 // up to kRecentMax.
@@ -292,6 +305,8 @@ struct Settings {
     // screen follows a change to it, and turning AnimeLogon off or uninstalling it puts back what was
     // there (machine.h ApplyRestartSignIn).
     bool restartSignIn = true;
+    KeepDisplayOn keepDisplayOn = KeepDisplayOn::Off;  // `keep_display_on`
+    int passwordReturn = 0;                            // `password_return`: seconds, 0 for never
     // `clock_hours`, `clock_ampm`, `clock_date`, `clock_language`: what the clock says,
     // whichever theme and component show it.
     ClockStyle clock;
@@ -390,6 +405,8 @@ const wchar_t *ToString(ComponentDisplays displays);
 bool Parse(std::wstring_view text, ComponentDisplays *out);  // auto, primary or all
 const wchar_t *ToString(OtherDisplays displays);
 bool Parse(std::wstring_view text, OtherDisplays *out);  // blur, picture or black
+const wchar_t *ToString(KeepDisplayOn keep);
+bool Parse(std::wstring_view text, KeepDisplayOn *out);  // off, always or plugged_in
 const wchar_t *ToString(RotationTrigger trigger);
 bool Parse(std::wstring_view text, RotationTrigger *out);  // interval, lock or start
 const wchar_t *ToString(RotationOrder order);

@@ -43,6 +43,14 @@ function Group({ title, children }: { title?: string; children: ReactNode }) {
 
 const choices = (pairs: [string, Key][]): Choice[] => pairs.map(([value, key]) => ({ value, label: t(key) }));
 // 1 to 10 themes in the icon's menu, in the language shown.
+// How long the password screen stays up without input before the lock screen covers it again. A
+// value settings.ini holds that is not one of these is offered as well, so it shows as it is.
+const PASSWORD_RETURNS = [0, 15, 30, 60, 120, 300];
+const returnLabel = (s: number): string =>
+  s === 0 ? t('settings.password_return.never')
+    : s % 60 === 0 ? tn('settings.password_return.minutes_n', s / 60) : tn('settings.password_return.seconds_n', s);
+const passwordReturns = (now: number): Choice[] =>
+  [...new Set([...PASSWORD_RETURNS, now])].sort((a, b) => a - b).map(s => ({ value: String(s), label: returnLabel(s) }));
 const trayCounts = (): Choice[] => Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: tn('settings.tray.count_n', i + 1) }));
 
 // Scrolls to the row, puts the focus on its control and marks the row for a moment: an outline
@@ -281,6 +289,23 @@ export function SettingsPage() {
           </Row>
           <Row title={t('settings.restart_sign_in')} description={t('settings.restart_sign_in.detail')}>
             {() => <Switch label={t('settings.restart_sign_in')} checked={set.restartSignIn} onChange={v => global('restartSignIn', v)} />}
+          </Row>
+        </Group>
+
+        {/* What the lock screen does with the display: held on, or left to Windows' own timeout; and
+            whether it comes back over a password screen nobody used. */}
+        <Group title={t('settings.lock_screen')}>
+          <Row title={t('settings.keep_display_on')} description={t('settings.keep_display_on.detail')}>
+            {() => (
+              <Select label={t('settings.keep_display_on')} value={set.keepDisplayOn} onChange={v => global('keepDisplayOn', v)}
+                options={choices([['off', 'settings.keep_display_on.off'], ['always', 'settings.keep_display_on.always'], ['plugged_in', 'settings.keep_display_on.plugged_in']])} />
+            )}
+          </Row>
+          <Row title={t('settings.password_return')} description={t('settings.password_return.detail')}>
+            {() => (
+              <Select label={t('settings.password_return')} value={String(set.passwordReturn)} onChange={v => global('passwordReturn', v)}
+                options={passwordReturns(set.passwordReturn)} />
+            )}
           </Row>
         </Group>
 

@@ -1,0 +1,96 @@
+// keep_display_on and password_return: the settings keys, and the overlay's decisions on them
+// (overlay/src/displayhold.h, overlay/src/passwordreturn.h).
+#include "check.h"
+
+#include "animelogon/settings.h"
+#include "displayhold.h"
+#include "passwordreturn.h"
+
+using animelogon::KeepDisplayOn;
+using animelogon::ParseSettings;
+using animelogon::SerializeSettings;
+using animelogon::Settings;
+
+TEST(KeepDisplayOnAndPasswordReturnRoundTrip) {
+    Settings s;
+    s.keepDisplayOn = KeepDisplayOn::PluggedIn;
+    s.passwordReturn = 30;
+    std::vector<std::wstring> problems;
+    const Settings t = ParseSettings(SerializeSettings(s), &problems);
+    CHECK(problems.empty());
+    CHECK(t.keepDisplayOn == KeepDisplayOn::PluggedIn && t.passwordReturn == 30);
+    // Off and never unless settings.ini says otherwise: an upgraded machine behaves as before.
+    CHECK(Settings{}.keepDisplayOn == KeepDisplayOn::Off && Settings{}.passwordReturn == 0);
+    const Settings u = ParseSettings(L"", &problems);
+    CHECK(u.keepDisplayOn == KeepDisplayOn::Off && u.passwordReturn == 0);
+}
+
+TEST(KeepDisplayOnAndPasswordReturnRejectWhatTheyDoNotKnow) {
+    // One line read on its own: whether its value was taken, and what the setting is after it.
+    int bad = 0;
+    auto read = [&](const wchar_t *line) {
+        std::vector<std::wstring> problems;
+        const Settings s = ParseSettings(std::wstring(L"theme = default\r\n") + line + L"\r\n", &problems);
+        bad += (int)problems.size();
+        return s;
+    };
+    CHECK(read(L"keep_display_on = Always").keepDisplayOn == KeepDisplayOn::Always);
+    CHECK(read(L"keep_display_on = plugged_in").keepDisplayOn == KeepDisplayOn::PluggedIn);
+    CHECK(read(L"password_return = 0").passwordReturn == 0);
+    CHECK(read(L"password_return = 5").passwordReturn == 5);
+    CHECK(read(L"password_return = 3600").passwordReturn == 3600);
+    CHECK(bad == 0);
+    CHECK(read(L"keep_display_on = on").keepDisplayOn == KeepDisplayOn::Off);
+    // Too short to type a password in, too long to mean anything, or not a number: the default stays.
+    CHECK(read(L"password_return = 4").passwordReturn == 0);
+    CHECK(read(L"password_return = 3601").passwordReturn == 0);
+    CHECK(read(L"password_return = -30").passwordReturn == 0);
+    CHECK(read(L"password_return = soon").passwordReturn == 0);
+    CHECK(bad == 5);
+}
+
+TEST(DisplayIsHeldOnlyWhileCoveredAndAsTheModeSays) {
+    using displayhold::Wanted;
+    CHECK(!Wanted(KeepDisplayOn::Off, false, true));
+    CHECK(Wanted(KeepDisplayOn::Always, false, true));
+    CHECK(Wanted(KeepDisplayOn::Always, true, true));
+    CHECK(Wanted(KeepDisplayOn::PluggedIn, false, true));
+    CHECK(!Wanted(KeepDisplayOn::PluggedIn, true, true));
+    // Woken, or the panel already dark: never held, whatever the mode.
+    CHECK(!Wanted(KeepDisplayOn::Always, false, false));
+    CHECK(!Wanted(KeepDisplayOn::PluggedIn, false, false));
+}
+
+TEST(DisplayRequestIsTakenAndLetGo) {
+    // A real request, held by this test process for a moment: Windows grants it to any process.
+    displayhold::Request r;
+    CHECK(!r.Holding());
+    CHECK(r.Hold(true) && r.Holding());
+    CHECK(r.Hold(true) && r.Holding());  // again: nothing changes
+    CHECK(r.Hold(false) && !r.Holding());
+    CHECK(r.Hold(false) && !r.Holding());
+    CHECK(!r.Refused());
+}
+
+TEST(PasswordScreenIsCoveredAgainOnlyAfterAWakeLeftAlone) {
+    using passwordreturn::Due;
+    passwordreturn::Input in;
+    in.seconds = 30;
+    in.woke = true;
+    in.idleMs = 30000;
+    CHECK(Due(in));
+    in.idleMs = 29999;
+    CHECK(!Due(in));  // somebody touched something less than 30 s ago
+    in.idleMs = 120000;
+    in.seconds = 0;
+    CHECK(!Due(in));  // never
+    in.seconds = 30;
+    in.woke = false;
+    CHECK(!Due(in));  // started dismissed: after an abnormal end, or in a session "Switch user" opened
+    in.woke = true;
+    in.used = true;
+    CHECK(!Due(in));  // signed in
+    in.used = false;
+    in.pluginHasScreen = true;
+    CHECK(!Due(in));  // a plugin's engine has the password screen and decides for itself
+}

@@ -46,6 +46,7 @@
 #include "clocktext.h"
 #include "componentlayer.h"
 #include "datafeed.h"
+#include "displayhold.h"
 #include "displaylayout.h"
 #include "events.h"
 #include "inputsink.h"
@@ -53,6 +54,7 @@
 #include "otherdisplays.h"
 #include "overlayexit.h"
 #include "parkedplan.h"
+#include "passwordreturn.h"
 #include "plan.h"
 #include "player.h"
 #include "plugins.h"
@@ -91,6 +93,8 @@ constexpr ULONGLONG kBakeCheckMs = 5000;
 constexpr ULONGLONG kPlanCheckMs = 2000;
 // How often a parked overlay away from the logon desktop reads its session's state.
 constexpr ULONGLONG kSessionReadMs = 500;
+// How often the frame loop reads whether the machine runs on its battery, for `keep_display_on`.
+constexpr ULONGLONG kPowerReadMs = 500;
 // How long the windows stay hidden waiting for the first frame. Until they show, Windows'
 // own background -- that same frame -- is what is on the screen.
 constexpr ULONGLONG kFirstFrameWaitMs = 1500;
@@ -700,6 +704,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
     screen::Gate said = screen::Gate::Hold;  // the last reason to stay parked that was logged
     screen::Session s;
     ULONGLONG sessionAt = 0;
+    int returnAfter = -1;  // `password_return` once read; -1 not yet
     for (;;) {
         Beat();
         if (events::IsSet(events::kStop) || animelogon::machine::Paused()) return false;
@@ -784,6 +789,26 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             ALOG(L"overlay: the plugin's engine went back to its idle picture -- the logon screen is covered again");
             *dismissed = false;
             PublishDismissed(false);
+        }
+
+        // A wake that went nowhere: with `password_return` set, the password screen is covered again
+        // once nobody has given any input for that long (passwordreturn.h). The setting is read once
+        // per parked wait, and only after a wake in this process.
+        if (*dismissed && !used) {
+            if (returnAfter < 0) returnAfter = g_overlay.woke ? animelogon::LoadSettings(false).passwordReturn : 0;
+            LASTINPUTINFO li{sizeof(li), 0};
+            passwordreturn::Input back;
+            back.seconds = returnAfter;
+            back.woke = g_overlay.woke;
+            back.used = used;
+            back.pluginHasScreen = plugins.Watching();
+            back.idleMs = GetLastInputInfo(&li) ? GetTickCount() - li.dwTime : 0;
+            if (passwordreturn::Due(back)) {
+                ALOG(L"overlay: nobody used the password screen for %d s (password_return) -- the logon screen is covered again",
+                     returnAfter);
+                *dismissed = false;
+                PublishDismissed(false);
+            }
         }
 
         // A dismissed appearance stays dismissed until the screen is used again.
@@ -1416,6 +1441,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     }
     g_musicToDesktop = false;
     bool wokeAway = false;  // ended because a wake took the screen away
+    // `keep_display_on` (displayhold.h): held on the frame loop's ticks, let go at the wake and,
+    // whatever ends the appearance, when this goes out of scope.
+    displayhold::Request displayHold;
+    bool onBattery = false;
+    ULONGLONG powerReadAt = 0;
 
     // A spectrum listens to the output device while the screen is up, and is drawn every frame
     // while its bands move (animelogon/audiocapture.h). It listens to the signed-in person's output.
@@ -1756,6 +1786,22 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         }
 
         const ULONGLONG now = GetTickCount64();
+        if (settings.keepDisplayOn != animelogon::KeepDisplayOn::Off) {
+            if (!powerReadAt || now - powerReadAt >= kPowerReadMs) {
+                powerReadAt = now;
+                onBattery = animelogon::data::ReadBattery().state == animelogon::data::BatteryState::Discharging;
+            }
+            const bool hold = displayhold::Wanted(settings.keepDisplayOn, onBattery, !g_overlay.woke && g_overlay.displayOn);
+            if (hold != displayHold.Holding() && !(hold && displayHold.Refused())) {
+                if (!displayHold.Hold(hold))
+                    ALOG(L"power: Windows would not hold the display on (%lu) -- it goes dark on its own timeout", GetLastError());
+                else if (hold)
+                    ALOG(L"power: holding the display on while the lock screen is up (keep_display_on = %s, battery %s)",
+                         animelogon::ToString(settings.keepDisplayOn), onBattery ? L"yes" : L"no");
+                else
+                    ALOG(L"power: let the display go -- it goes dark on Windows' own timeout again");
+            }
+        }
         // The moment the picture drawn on this turn is first seen: the compositor's next frame.
         // Transitions are drawn for that moment, so a movement steps on by one whole frame each
         // time whatever the timer's own jitter.

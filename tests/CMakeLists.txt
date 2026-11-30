@@ -109,6 +109,8 @@ target_sources(animelogon_tests PRIVATE greeting_tests.cpp)
 # Which of the other displays get a still after a wake, what each is cut from, and the blur.
 target_sources(animelogon_tests PRIVATE stills_tests.cpp ${PROJECT_SOURCE_DIR}/overlay/src/stills.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src)
+# The lock screen holding the display on, and covering a password screen nobody used again.
+target_sources(animelogon_tests PRIVATE lockstay_tests.cpp)
 # The installer taking back an uninstall's deletions at the next restart.
 target_sources(animelogon_tests PRIVATE restart_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/restart.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/installer/src)
