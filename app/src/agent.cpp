@@ -57,7 +57,8 @@ uint64_t NowTicks() {
 }
 
 // What the themes in use show of this person's session: what is playing, its cover, their account
-// picture. None while settings.ini's `media` is off: the service takes nothing from the agent then.
+// picture. While settings.ini's `media` is off, only the account picture: the service takes neither
+// what plays nor its cover then.
 struct Shows {
     bool media = false, cover = false, picture = false;
     bool operator!=(const Shows &o) const { return media != o.media || cover != o.cover || picture != o.picture; }
@@ -66,7 +67,6 @@ struct Shows {
 Shows ThemeShows() {
     Shows shows;
     const Settings settings = rotation::LoadShown();
-    if (!settings.media) return shows;
     std::vector<std::wstring> monitors{L""};
     if (settings.monitorMode == MonitorMode::PerMonitor)
         for (const auto &[monitor, theme] : settings.screens) monitors.push_back(monitor);
@@ -85,6 +85,7 @@ Shows ThemeShows() {
     }
     // The cover is of what plays, so what plays is read for it.
     shows.media = shows.media || shows.cover;
+    if (!settings.media) shows.media = shows.cover = false;
     return shows;
 }
 

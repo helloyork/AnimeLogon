@@ -71,5 +71,7 @@ private:
     AgentLogonGuard logonGuard_;
     ULONGLONG agentAt_ = 0, nextTry_ = 0, settingsAt_ = 0, tickAt_ = 0;
     DWORD backoff_ = 0;
-    bool media_ = true;  // settings.ini's `media`
+    // settings.ini's `media`: what plays, its cover and control of what plays are taken from the
+    // agent only while it is on. The account picture is taken either way.
+    std::atomic<bool> media_{true};
 };
