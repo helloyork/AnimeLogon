@@ -1788,7 +1788,7 @@ private:
     bool Meta(const xml::Element &e, size_t at) {
         if (metaSeen_ || seenOther_) return Fail(at, L"<meta> must come first, once");
         metaSeen_ = true;
-        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages", L"category", L"preview"})) return false;
+        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages", L"category", L"preview", L"paused"})) return false;
         const std::wstring format = Get(e, L"format");
         if (format == L"1") return Fail(at, L"format 1 components are written as component.xml");
         if (format != L"2") return Fail(at, format.empty() ? L"<meta> needs format=\"2\"" : L"format " + format + L" needs a newer AnimeLogon");
@@ -1810,6 +1810,13 @@ private:
         if (const std::wstring *p = e.Find(L"preview")) {
             if (!IsImagePath(*p)) return Fail(at, L"preview names an image in the component's assets, such as assets/preview.png");
             out_->preview = *p;
+        }
+        // What it does while energy saver pauses the components' animation.
+        if (const std::wstring *paused = e.Find(L"paused")) {
+            if (*paused == L"none") out_->paused = Paused::None;
+            else if (*paused == L"pause") out_->paused = Paused::Pause;
+            else if (*paused == L"use-battery-fps") out_->paused = Paused::BatteryRate;
+            else return Fail(at, L"paused is none, pause or use-battery-fps, not \"" + *paused + L"\"");
         }
         return true;
     }

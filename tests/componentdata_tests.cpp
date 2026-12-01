@@ -221,7 +221,7 @@ TEST(FeedSectionRefusesWhatItDoesNotTake) {
     CHECK(ReadError(kMeta + L"<settings><choice id=\"c\" label=\"c\" from={Feed.tags}/></settings>").empty());
 }
 
-TEST(MetaSaysTheComponentsKindAndPreview) {
+TEST(MetaSaysTheComponentsKindPreviewAndPause) {
     alc::Component c;
     CHECK(ReadError(L"<meta format=\"2\" name=\"t\" category=\"weather\" preview=\"assets/preview.png\"/>\n", &c).empty());
     CHECK(c.category == L"weather" && c.preview == L"assets/preview.png");
@@ -232,6 +232,13 @@ TEST(MetaSaysTheComponentsKindAndPreview) {
     CHECK(Refused(L"<meta format=\"2\" name=\"t\" category=\"\"/>\n", L"lowercase letters"));
     CHECK(Refused(L"<meta format=\"2\" name=\"t\" preview=\"preview.png\"/>\n", L"names an image"));
     CHECK(Refused(L"<meta format=\"2\" name=\"t\" preview=\"assets/sound.wav\"/>\n", L"names an image"));
+    // What it does while energy saver pauses the components' animation: none unless it says.
+    CHECK(c.paused == alc::Paused::None);
+    CHECK(ReadError(L"<meta format=\"2\" name=\"t\" paused=\"pause\"/>\n", &c).empty() && c.paused == alc::Paused::Pause);
+    CHECK(ReadError(L"<meta format=\"2\" name=\"t\" paused=\"use-battery-fps\"/>\n", &c).empty() && c.paused == alc::Paused::BatteryRate);
+    CHECK(ReadError(L"<meta format=\"2\" name=\"t\" paused=\"none\"/>\n", &c).empty() && c.paused == alc::Paused::None);
+    CHECK(Refused(L"<meta format=\"2\" name=\"t\" paused=\"stop\"/>\n", L"paused is none, pause or use-battery-fps, not \"stop\""));
+    CHECK(Refused(L"<meta format=\"2\" name=\"t\" paused={x}/>\n", L"is written out, not computed"));
     // The built-in ones, which cannot say it, have their kinds all the same.
     for (const ComponentEntry &e : ListComponents())
         if (e.builtIn) CHECK(IsComponentCategory(e.category) && e.installed == 0);
