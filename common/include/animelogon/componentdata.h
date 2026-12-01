@@ -1,5 +1,5 @@
 // A format 2 component's own data, its store (alc.h): what its markup reads as store.<key>, what the
-// person fills in on the AnimeLogon app's Feed page, and later what its backend and push channels
+// person fills in on the AnimeLogon app's Feed page, and later what its backend and frontend scripts
 // write. One copy for each component on the machine, the same on every person's lock screen and on
 // the start-up screen.
 //
@@ -11,7 +11,7 @@
 // nil. A table and a list are told apart by what they hold (an empty one is a list).
 //
 // The AnimeLogon service is the only writer: it takes each write -- whose it is, the Feed page's, the
-// backend's or a push channel's, and the keys it sets or removes -- checks it against the limits and
+// backend's or a frontend script's, and the keys it sets or removes -- checks it against the limits and
 // the component's Feed modules (Apply), and keeps each block in the component's folder in the
 // library, readable by SYSTEM alone (StorePath, PrivatePath), so it goes when the component goes. The
 // lock screen reads the store file itself; the settings app reads and writes through the service's
@@ -49,9 +49,9 @@ constexpr size_t kMaxItems = 10000;             // values of one list or table
 constexpr size_t kMaxValues = 100000;           // values of one block, all told
 
 enum class Block { Store, Private };
-// Who writes: the person on the Feed page, the component's backend, a push channel, or its
-// frontend script on the lock screen.
-enum class Source { Feed, Backend, Push, Screen };
+// Who writes: the person on the Feed page, the component's backend, or its frontend script on the
+// lock screen.
+enum class Source { Feed, Backend, Screen };
 
 // A key set to a value, or removed.
 struct Change {
@@ -159,7 +159,7 @@ constexpr size_t kMaxMessage = kMaxBlockBytes + 64 * 1024;
 // id is the component's 16 hex digits, as a length and UTF-8. An answer is 'K' and what was asked
 // for (R and W: the store block as it is now; S and Q: count, the ids of the secrets filled in), or
 // 'E' and why it was refused, in UTF-8. Writes through the pipe are the Feed's: the service takes
-// the backend's and push channels' from them, not from here. No request reads a secret's value.
+// the backend's and the frontend scripts' from them, not from here. No request reads a secret's value.
 struct Request {
     enum class Op { Read, Write, List, Secret, Secrets } op = Op::Read;
     std::wstring component;

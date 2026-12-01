@@ -4,9 +4,10 @@
 
 .DESCRIPTION
     Reads the tasks of a Markdown file -- lines such as "- [ ] Buy milk" and "- [x] Call Sam" -- and
-    pushes them on the channel todo with animelogon.exe push. With -Listen it then stays running:
-    each task pressed on the lock screen arrives as an event on the channel todo.done, the task is
-    ticked or unticked in the file, and the list is pushed again. Events emitted while it is not
+    sends them to the component with animelogon.exe call, which works while the computer is locked
+    with the component on the screen. With -Listen it then stays running: the component asks for the
+    tasks each time the lock screen comes up, and each task pressed on the lock screen arrives as an
+    event, is ticked or unticked in the file, and the list is sent again. Events sent while it is not
     running wait in AnimeLogon and arrive when it next listens.
 
     Run it in the session of the person whose tasks they are, for example at sign-in from Task
@@ -42,24 +43,20 @@ function Read-Tasks {
     return $tasks
 }
 
-# Pushes the tasks through a file of their own: animelogon.exe reads JSON as UTF-8.
-function Push-Tasks {
+# Sends the tasks as JSON on standard input, which animelogon.exe reads as UTF-8.
+function Send-Tasks {
     # What animelogon.exe writes to standard error is read as words, not thrown.
     $ErrorActionPreference = 'Continue'
     $json = ConvertTo-Json -InputObject @(Read-Tasks) -Compress -Depth 3
-    $temp = [System.IO.Path]::GetTempFileName()
-    try {
-        [System.IO.File]::WriteAllText($temp, $json, $utf8)
-        # Piping the output makes PowerShell wait for animelogon.exe and set $LASTEXITCODE.
-        $said = & $AnimeLogon push todo $temp 2>&1 | ForEach-Object { "$_" }
-        switch ($LASTEXITCODE) {
-            0 { Write-Host "Pushed $((@(Read-Tasks)).Count) task(s)." }
-            4 { Write-Warning 'No installed component listens on todo. Install the Pushed tasks component.' }
-            7 { Start-Sleep -Seconds 2; Push-Tasks }
-            default { Write-Warning "animelogon.exe push ended with code ${LASTEXITCODE}: $said" }
-        }
-    } finally {
-        Remove-Item -LiteralPath $temp -ErrorAction SilentlyContinue
+    $OutputEncoding = $utf8
+    # Piping the output makes PowerShell wait for animelogon.exe and set $LASTEXITCODE.
+    $said = $json | & $AnimeLogon call pushed-todo set-tasks - 2>&1 | ForEach-Object { "$_" }
+    switch ($LASTEXITCODE) {
+        0 { Write-Host "Sent $said task(s)." }
+        4 { Write-Warning 'No installed component has the namespace pushed-todo. Install the Pushed tasks component.' }
+        6 { Write-Host 'The component is not on a lock screen now; it asks for the tasks when it is.' }
+        7 { Start-Sleep -Seconds 2; Send-Tasks }
+        default { Write-Warning "animelogon.exe call ended with code ${LASTEXITCODE}: $said" }
     }
 }
 
@@ -77,12 +74,14 @@ function Set-Task([string]$title, [bool]$done) {
     return $false
 }
 
-Push-Tasks
+Send-Tasks
 if (-not $Listen) { return }
 
-# One line of JSON for each task pressed on the lock screen: {"done":true,"title":"Buy milk"}.
-& $AnimeLogon listen todo.done | ForEach-Object {
-    $pressed = $_ | ConvertFrom-Json
-    if (Set-Task $pressed.title ([bool]$pressed.done)) { Push-Tasks }
+# Each event is one line, a JSON string holding what the component sent: {"want":"tasks"} as the lock
+# screen comes up, or {"done":true,"title":"Buy milk"} for a task pressed on it.
+& $AnimeLogon listen pushed-todo sync | ForEach-Object {
+    $said = ($_ | ConvertFrom-Json) | ConvertFrom-Json
+    if ($said.want -eq 'tasks') { Send-Tasks }
+    elseif ($said.title -and (Set-Task $said.title ([bool]$said.done))) { Send-Tasks }
 }
 Write-Warning "animelogon.exe listen ended with code $LASTEXITCODE."

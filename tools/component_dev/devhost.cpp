@@ -282,9 +282,6 @@ backend::Run DevHost::RunFor(const Generation &g) const {
     // The setting that lets components use the network is on here; the start-up screen never has it.
     run.network = situation_.locked;
     run.secrets = FilledSecrets();
-    auto last = std::make_shared<expr::Table>();
-    for (const auto &[channel, value] : lastPushed_) last->fields[channel] = value;
-    run.channels = expr::Value::Of(std::move(last));
     return run;
 }
 
@@ -428,7 +425,7 @@ void DevHost::Reported(Generation &g, const backend::Message &m) {
         case Kind::Log: Log(L"backend", m.text, m.ok); break;
         case Kind::Picture: KeepPicture(m); break;
         case Kind::Emit:
-            Log(L"push", L"emitted on " + m.function + L": " + Json(m.values.empty() ? expr::Value() : m.values[0]), true);
+            Log(L"namespace", L"sent " + m.function + L": " + Json(m.values.empty() ? expr::Value() : m.values[0]), true);
             break;
         default: break;
     }
@@ -856,30 +853,19 @@ std::vector<std::wstring> DevHost::FilledSecrets() const {
     return ids;
 }
 
-bool DevHost::Push(const std::wstring &channel, const std::optional<expr::Value> &value, std::wstring *why) {
+bool DevHost::CallAction(const std::wstring &action, const std::wstring &text, std::wstring *why) {
     if (!component_) return false;
-    const alc::Channel *c = component_->FindChannel(alc::Channel::Kind::Listen, channel);
-    if (!c) {
-        if (why) *why = L"the component does not listen on " + channel;
+    const alc::Namespace::Action *a = component_->space.FindAction(action);
+    if (!a) {
+        if (why) *why = L"the namespace has no action " + action;
         return false;
     }
-    if (value && !componentdata::IsValue(*value, why)) return false;
-    // Into the store first, checked as any write is, so that onChange hears of it before on_push.
-    if (!c->into.empty()) {
-        componentdata::Write w;
-        w.source = componentdata::Source::Push;
-        w.block = componentdata::Block::Store;
-        w.changes.push_back({c->into, !value.has_value(), value ? *value : expr::Value()});
-        expr::Value next;
-        std::vector<std::wstring> changed;
-        if (!componentdata::Apply(*component_, store_, w, &next, &changed, why)) return false;
-        store_ = next;
-        StoreChanged(componentdata::Block::Store, changed.empty() ? std::vector<componentdata::Change>{} : w.changes, backend::Source::Push);
+    if (ToUtf8(text).size() > 64 * 1024) {
+        if (why) *why = L"the text is longer than 64 KB";
+        return false;
     }
-    lastPushed_[channel] = value ? *value : expr::Value();
-    Log(L"push", L"pushed on " + channel + L": " + (value ? Json(*value) : std::wstring(L"null")), true);
-    for (auto &g : generations_)
-        if (g->current) g->manager->Push(g->name, channel, value ? *value : expr::Value());
+    Log(L"namespace", L"call " + component_->space.name + L" " + action + L" (Service." + a->handler + L")", true);
+    Call(a->handler, {expr::Value::String(text)}, L"", false, 0);
     return true;
 }
 

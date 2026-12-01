@@ -283,7 +283,7 @@ private:
 };
 
 const wchar_t *SourceName(Source s) {
-    return s == Source::Feed ? L"the Feed page" : s == Source::Backend ? L"the backend" : s == Source::Screen ? L"the frontend script" : L"a push channel";
+    return s == Source::Feed ? L"the Feed page" : s == Source::Backend ? L"the backend" : L"the frontend script";
 }
 
 }  // namespace

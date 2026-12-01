@@ -215,19 +215,55 @@ void BackendService::TakeSecrets(const std::wstring &component) {
     SendPolicy(component, store);
 }
 
-void BackendService::Pushed(const std::wstring &component, const std::wstring &channel, const expr::Value &value) {
-    std::lock_guard<std::mutex> hold(lock_);
-    pushes_.emplace_back(component, channel, value);
+channels::CallAnswer BackendService::CallFromOutside(const std::wstring &component, const std::wstring &handler, const std::wstring &text) {
+    auto answer = std::make_shared<OutsideAnswer>();
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        outsideQueue_.push_back({component, handler, text, answer});
+    }
+    channels::CallAnswer a;
+    if (!answer->done || WaitForSingleObject(answer->done, (DWORD)kPassedMs + 3000) != WAIT_OBJECT_0) {
+        a.status = channels::CallStatus::Timeout;
+        return a;
+    }
+    std::lock_guard<std::mutex> hold(answer->lock);
+    return answer->answer;
+}
+
+void BackendService::PassOutside(Outside &call) {
+    std::vector<unsigned char> sid;
+    const Identity now = Now(&sid, nullptr);
+    const bool shown = covered_ && std::any_of(instances_.begin(), instances_.end(), [&](const backend::Instance &i) { return i.component == call.component; });
+    if (!shown || now == Identity::None || now != identity_ || (now == Identity::Locked && sid != sid_))
+        return call.answer->Set(channels::CallStatus::NotRunning, L"");
+    const uint64_t id = ++nextId_;
+    if (now == Identity::Startup) {
+        if (!startup_) return call.answer->Set(channels::CallStatus::NotRunning, L"");
+        outside_[id] = {call.answer, GetTickCount64(), false};
+        startup_->Call(id, call.component, call.handler, {expr::Value::String(call.text)}, L"");
+        return;
+    }
+    if (!agentRuns_ || !agent_.Open() || !agentHas_.count(call.component)) return call.answer->Set(channels::CallStatus::NotRunning, L"");
+    outside_[id] = {call.answer, GetTickCount64(), true};
+    Message c;
+    c.kind = Kind::Call;
+    c.component = call.component;
+    c.id = id;
+    c.function = call.handler;
+    c.values = {expr::Value::String(call.text)};
+    agent_.Send(c);
 }
 
 void BackendService::Emitted(const Message &m, bool fromAgent) {
     if (fromAgent && !agentHas_.count(m.component)) return;
     // The agent runs backends only for the locked person: their events are theirs.
     const std::wstring user = fromAgent ? SidText(sid_) : std::wstring();
-    std::wstring why = L"push channels are not running";
-    if (!emit_ || !emit_(m.component, m.function, m.values.empty() ? expr::Value() : m.values[0], user, &why)) {
-        ALOG(L"backends: an event %s emitted on %s was not kept -- %s", m.component.c_str(), m.function.c_str(), why.c_str());
-        Log(m.component, L"an event on " + m.function + L" was not kept: " + why, !fromAgent);
+    std::wstring why = L"namespaces are not running";
+    const bool text = m.values.size() == 1 && m.values[0].type() == expr::Value::Type::String;
+    if (!text) why = L"an event is text";
+    if (!text || !emit_ || !emit_(m.component, m.function, m.values[0].string(), user, &why)) {
+        ALOG(L"backends: the event %s of %s was not kept -- %s", m.function.c_str(), m.component.c_str(), why.c_str());
+        Log(m.component, L"the event " + m.function + L" was not kept: " + why, !fromAgent);
     }
 }
 
@@ -358,6 +394,18 @@ void BackendService::Signal(const Message &m) {
 }
 
 void BackendService::Reply(const Message &m) {
+    // A program's call: its answer, text alone; a backend that could not take it, as not running.
+    if (const auto o = outside_.find(m.id); o != outside_.end()) {
+        const std::shared_ptr<OutsideAnswer> answer = o->second.answer;
+        outside_.erase(o);
+        const expr::Value said = m.values.empty() ? expr::Value() : m.values[0];
+        if (m.ok && (said.nil() || said.type() == expr::Value::Type::String)) answer->Set(channels::CallStatus::Answered, said.nil() ? L"" : said.string());
+        else if (m.ok) answer->Set(channels::CallStatus::Failed, L"the handler answered something that is not text");
+        else if (m.text == L"unavailable") answer->Set(channels::CallStatus::NotRunning, L"");
+        else if (m.text == L"timeout") answer->Set(channels::CallStatus::Timeout, L"");
+        else answer->Set(channels::CallStatus::Failed, m.text);
+        return;
+    }
     const auto it = passed_.find(m.id);
     if (it == passed_.end()) return;
     const Passed p = it->second;
@@ -593,7 +641,6 @@ std::vector<backend::Run> BackendService::Runs() const {
                 ALOG(L"backends: %s's store cannot be read -- it starts empty (%s)", i.component.c_str(), why.c_str());
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
             r.secrets = componentdata::FilledSecrets(i.component);
-            if (last_) r.channels = last_(i.component, identity_ == Identity::Locked ? SidText(sid_) : std::wstring());
             runs.push_back(std::move(r));
             it = runs.end() - 1;
         }
@@ -625,7 +672,6 @@ void BackendService::SendRuns() {
         m.store = std::move(r.store);
         m.priv = std::move(r.priv);
         m.instances = r.instances;
-        m.channels = std::move(r.channels);
         agent_.Send(m);
         agentHas_.insert(r.component);
         cover.instances.insert(cover.instances.end(), r.instances.begin(), r.instances.end());
@@ -677,6 +723,14 @@ void BackendService::Begin() {
             ++it;
             Reply(r);
         }
+        for (auto it = outside_.begin(); it != outside_.end();) {
+            if (!it->second.agent) {
+                ++it;
+                continue;
+            }
+            it->second.answer->Set(channels::CallStatus::NotRunning, L"");
+            it = outside_.erase(it);
+        }
         for (auto &[component, ready] : ready_)
             if (ready) Ready(component, false);
         dirty_ = true;
@@ -705,13 +759,13 @@ void BackendService::Run() {
         unsigned connection = 0;
         std::deque<std::tuple<std::wstring, componentdata::Write, expr::Value>> changes;
         std::deque<std::wstring> secretChanges;
-        std::deque<std::tuple<std::wstring, std::wstring, expr::Value>> pushes;
+        std::deque<Outside> outside;
         {
             std::lock_guard<std::mutex> hold(lock_);
             connection = screenConnection_;
             changes.swap(changes_);
             secretChanges.swap(secretChanges_);
-            pushes.swap(pushes_);
+            outside.swap(outsideQueue_);
         }
         for (const std::wstring &component : secretChanges) TakeSecrets(component);
         // The screen went away: its backends linger, for a screen that comes back soon.
@@ -729,12 +783,12 @@ void BackendService::Run() {
         }
         for (Message &m : screen_.Take()) TakeScreen(m);
         for (Message &m : agent_.Take()) TakeAgent(m);
-        // What the Feed page or a push channel wrote, for the backends running and the screen.
+        // What the Feed page wrote, for the backends running and the screen.
         for (auto &[component, write, after] : changes) {
             std::vector<backend::Change> list;
             for (const componentdata::Change &c : write.changes)
                 list.push_back({c.key, c.remove, c.remove ? expr::Value() : FieldOf(after, c.key)});
-            const backend::Source from = write.source == componentdata::Source::Push ? backend::Source::Push : backend::Source::Feed;
+            const backend::Source from = backend::Source::Feed;
             const backend::Block block = write.block == componentdata::Block::Store ? backend::Block::Store : backend::Block::Private;
             if (startup_) startup_->Changed(component, block, list, from);
             // A Feed address the component declares may have changed.
@@ -749,22 +803,21 @@ void BackendService::Run() {
                 agent_.Send(m);
             }
         }
-        // Values pushed on channels, after the store changes they made (both queued in that order).
-        for (auto &[component, channel, value] : pushes) {
-            if (startup_) startup_->Push(component, channel, value);
-            if (agent_.Open() && agentHas_.count(component)) {
-                Message m;
-                m.kind = Kind::Push;
-                m.component = component;
-                m.function = channel;
-                m.values = {value};
-                agent_.Send(m);
-            }
-        }
+        // Programs' calls, after the screen's word on what it shows and the store changes before them.
+        for (Outside &call : outside) PassOutside(call);
         if (covered_) Begin();
         if (startup_) startup_->Tick();
-        // Calls whose answer never came: the lock screen hears so instead of waiting for ever.
+        // Calls whose answer never came: the lock screen, or the program, hears so instead of waiting
+        // for ever.
         const ULONGLONG now = GetTickCount64();
+        for (auto it = outside_.begin(); it != outside_.end();) {
+            if (now - it->second.since < kPassedMs) {
+                ++it;
+                continue;
+            }
+            it->second.answer->Set(channels::CallStatus::Timeout, L"");
+            it = outside_.erase(it);
+        }
         for (auto it = passed_.begin(); it != passed_.end();) {
             if (now - it->second.since < kPassedMs) {
                 ++it;
@@ -778,5 +831,8 @@ void BackendService::Run() {
             Reply(r);
         }
     }
+    // Stopping: whoever still waits hears the backend is not running.
+    for (auto &[id, o] : outside_) o.answer->Set(channels::CallStatus::NotRunning, L"");
+    outside_.clear();
     startup_.reset();
 }

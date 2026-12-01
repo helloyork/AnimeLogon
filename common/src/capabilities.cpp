@@ -49,7 +49,7 @@ bool NetworkRows(const Component &c, Where where, Details *d) {
 }
 
 // One row a capability: its id and whether the component has it. A new kind of thing to list --
-// the Feed's modules, the addresses the backend connects to, push channels -- is one more row, with
+// the Feed's modules, the addresses the backend connects to, its namespace -- is one more row, with
 // its words under capability.<id> in res/locales.
 struct Rule {
     const char *id;
@@ -107,19 +107,17 @@ const Rule kRules[] = {
          }
          return !d->empty();
      }},
-    // Push channels (<channel>): data any program in a signed-in person's session may push to it,
-    // and events its backend sends that any such program may listen to. The details are the
-    // channels' names.
-    {"push",
+    // Its namespace (<namespace>): what any program in a signed-in person's session may call of its
+    // backend, and the events the backend sends that any such program may listen to. Each detail is
+    // "<name>	<description>".
+    {"call",
      [](const Component &c, const Reads &, Details *d) {
-         for (const Channel &ch : c.channels)
-             if (ch.kind == Channel::Kind::Listen) d->push_back(ch.name);
+         for (const Namespace::Action &a : c.space.actions) d->push_back(c.space.name + L" " + a.name + L"	" + a.description);
          return !d->empty();
      }},
-    {"emit",
+    {"events",
      [](const Component &c, const Reads &, Details *d) {
-         for (const Channel &ch : c.channels)
-             if (ch.kind == Channel::Kind::Emit) d->push_back(ch.name);
+         for (const Namespace::Event &e : c.space.events) d->push_back(c.space.name + L" " + e.name + L"	" + e.description);
          return !d->empty();
      }},
     // Its own frontend script, run in a sandbox beside the lock screen while a placement shows.

@@ -222,8 +222,8 @@ TEST(NetworkHostsAreThePersonsAndSecretsStayOutOfTheStore) {
     };
     CHECK(apply(componentdata::Source::Feed, L"ha", Str(L"http://ha.local:8123")));
     CHECK(!apply(componentdata::Source::Backend, L"ha", Str(L"http://evil.example")));
-    CHECK(!apply(componentdata::Source::Push, L"ha", Str(L"http://evil.example")));
-    for (auto source : {componentdata::Source::Feed, componentdata::Source::Backend, componentdata::Source::Push})
+    CHECK(!apply(componentdata::Source::Screen, L"ha", Str(L"http://evil.example")));
+    for (auto source : {componentdata::Source::Feed, componentdata::Source::Backend, componentdata::Source::Screen})
         CHECK(!apply(source, L"token", Str(L"abcd")));
 }
 

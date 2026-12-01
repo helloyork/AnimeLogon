@@ -15,6 +15,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/channels.h"
 #include "animelogon/componentimages.h"
 #include "animelogon/netallow.h"
 #include "animelogon/scriptcheck.h"
@@ -792,8 +793,17 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     for (const auto &[name, bytes] : files)
         if (name.compare(0, 4, L"lib/") == 0) modules.emplace_back(name, std::string(bytes.begin(), bytes.end()));
     if (!scriptcheck::Compiles(parsed, modules, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
-    // Its network list keeps to the rules, public suffixes and all (the reader checked the rest).
+    // The addresses it declares keep to the rules, public suffixes and all (the reader checked the rest).
     if (!netallow::CheckComponent(parsed, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    // Its namespace is its own: one an installed component has already is not taken from it.
+    if (!parsed.space.name.empty()) {
+        animelogon::channels::Directory installed;
+        installed.Refresh();
+        if (const animelogon::channels::Directory::Entry *owner = installed.Owner(parsed.space.name))
+            return Error(animelogon::i18n::Tr(
+                "component.error.invalid",
+                {{L"why", L"the namespace " + parsed.space.name + L" is that of " + owner->name + L", a component installed already"}}));
+    }
     for (const auto &[name, bytes] : files) {
         if (!MakeParents(dir, name) || !WriteNew(dir + L"\\" + Native(name), bytes.data(), bytes.size()))
             return Error(animelogon::i18n::Tr("error.temp_file"));

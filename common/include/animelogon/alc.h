@@ -6,7 +6,7 @@
 //   <feed> ... </feed>                         data the person keeps for the component (the Feed page)
 //   <permissions> ... </permissions>           what it may do beyond showing things: the addresses
 //                                              it reaches, the keys it takes, the volume, what plays
-//   <channel listen="todo" into="tasks"/>      push channels
+//   <namespace name="you.today"> ...          what other programs may call, and its events
 //   <fetch id="wx" type="json" url="..."/>     what a built-in backend fetches, read as wx
 //   <script lang="lua" context="service">      its backend
 //   <script lang="lua">                        its frontend script
@@ -86,7 +86,7 @@ std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store
 //
 // Each module is a part of the component's store (componentdata.h) the AnimeLogon app's Feed page
 // lets the person fill in, read as Feed.<id>. Whoever writes a module's key -- the Feed page, the
-// component's backend, a push channel -- the value is checked against the module's rules.
+// component's backend, its frontend script -- the value is checked against the module's rules.
 
 enum class ModuleKind {
     List,    // a list of items, each a table of the module's fields (scalar modules)
@@ -107,7 +107,7 @@ enum class ModuleKind {
     Secret,
     // The address of the person's own service (Home Assistant, a NAS): "scheme://host[:port]".
     // <permissions> may name it (<http host={Feed.<id>} .../>); so only the person writes it, on the
-    // Feed page, never the backend or a push channel.
+    // Feed page, never the backend or a script.
     Host,
 };
 
@@ -116,7 +116,7 @@ struct FeedModule {
     std::wstring id;             // all but a note
     std::wstring label, detail;  // a note may have no label
     std::wstring text;           // Note: its words; http:// and https:// addresses in them are links
-    // Its value comes from the component's backend or a push channel: the Feed page shows it and
+    // Its value comes from the component's backend: the Feed page shows it and
     // does not change it. Never on a list's fields.
     bool readonly = false;
     // Never empty once written: a list with an item, a text with a character, any other value there.
@@ -319,27 +319,46 @@ struct Permissions {
     static bool Needs(std::wstring_view callee);
 };
 constexpr size_t kMaxDescription = 200;  // characters of a permission's description
-// A push channel the component declares (<channel>): a name any program in a signed-in person's
-// session pushes data on (animelogon.exe push) or listens to (animelogon.exe listen). Channels are
-// shared by every component that names one, so that a tool and the components it feeds agree on it.
-//   <channel listen="todo" into="tasks" label="..."/>  values pushed on todo go into store.tasks,
-//       checked as anything else that writes the store is (a Feed module's rules where tasks is
-//       one); without `into`, only the component's backend sees them (on_push, channels.todo)
-//   <channel emit="todo.done" label="..."/>  the component's backend may send events on todo.done
-//       (emit), which wait for a program listening to it
-// `label` says what the channel carries, for the confirmation before the component is installed.
-struct Channel {
-    enum class Kind { Listen, Emit } kind = Kind::Listen;
-    std::wstring name;
-    std::wstring into;  // Listen: the store key pushed values go into; empty for none
-    std::wstring label;
+// --- what other programs may call (<namespace>) ---------------------------------------------
+//
+// What a program in a signed-in person's session may call of the component's backend, and the events
+// the backend sends such programs (animelogon/channels.h); always text, both ways:
+//   <namespace name="you.today">
+//     <action name="set-tasks" handler={Service.setTasks} description="..."/>
+//     <event name="ticked" description="..."/>
+//   </namespace>
+//   animelogon.exe call you.today set-tasks "<text>"   the handler gets the text and answers text, or
+//                                                      nil and why; only while its backend runs, else
+//                                                      the call says so at once
+//   animelogon.exe listen you.today ticked             prints each text the backend sends with
+//                                                      Events.ticked(text)
+// A component has one namespace at most, and an installed component's is its own: another with the
+// same name is not installed. Each action and event has a description, for the install confirmation.
+struct Namespace {
+    struct Action {
+        std::wstring name;
+        std::wstring handler;  // the backend's function, Service.<handler>
+        std::wstring description;
+    };
+    struct Event {
+        std::wstring name;  // a Lua name: the backend sends it as Events.<name>(text)
+        std::wstring description;
+    };
+    std::wstring name;  // empty: the component has none
+    std::vector<Action> actions;
+    std::vector<Event> events;
+    const Action *FindAction(std::wstring_view action) const;
+    bool HasEvent(std::wstring_view event) const;
 };
-constexpr size_t kMaxChannels = 16;      // channels one component declares
-constexpr size_t kMaxChannelName = 64;   // characters of a channel's name
-// Whether `name` may name a channel: a lowercase letter, then lowercase letters, digits, '.', '-' and
-// '_', at most kMaxChannelName characters, with no two '.' together and no '.' at the end; for
-// example todo, todo.done, com.example.sync.
-bool IsChannelName(std::wstring_view name);
+constexpr size_t kMaxNamespaceName = 64;  // characters of a namespace's name, its parts and dots
+constexpr size_t kMaxActionName = 64;
+constexpr size_t kMaxActions = 16;        // actions one namespace has
+constexpr size_t kMaxEvents = 16;         // and events
+// Whether `name` may name a namespace: parts of lowercase letters, digits and '-', each starting with
+// a letter, joined by '.'; at most kMaxNamespaceName characters. For example you.today, todo.
+bool IsNamespaceName(std::wstring_view name);
+// Whether `name` may name an action: a lowercase letter, then lowercase letters, digits and '-'.
+bool IsActionName(std::wstring_view name);
 
 // --- what a component fetches (<fetch>) -----------------------------------------------------
 //
@@ -452,8 +471,8 @@ struct Component {
     Permissions permissions;
     // What it fetches (<fetch>), in the order written.
     std::vector<Source> sources;
-    // Its push channels, in the order written.
-    std::vector<Channel> channels;
+    // What other programs may call, and its events (<namespace>); its name empty when it has none.
+    Namespace space;
 
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;
@@ -469,7 +488,6 @@ struct Component {
 
     const Setting *FindSetting(std::wstring_view id) const;
     // The channel of `kind` named `channel` it declares; null for none.
-    const Channel *FindChannel(Channel::Kind kind, std::wstring_view channel) const;
 };
 
 // Whether the component has a backend to run: a script of its own, <fetch>es, or both (one

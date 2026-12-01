@@ -59,7 +59,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/livespectrum.cpp
         src/lockscreen.cpp
         src/pictures.cpp
-        src/pushcli.cpp
+        src/callcli.cpp
         src/json.cpp
         src/resources.cpp
         src/stagedcapabilities.cpp

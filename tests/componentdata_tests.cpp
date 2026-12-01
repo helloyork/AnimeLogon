@@ -383,9 +383,9 @@ TEST(EveryWriterKeepsToTheModulesRules) {
     CHECK(Applied(c, empty, {Set(L"left", Num(3)), Set(L"sync", Str(L"10:32")), Set(L"mirror", Str(L"x"))}, &next, Source::Backend).empty());
     CHECK(next.table()->Field(L"left").number() == 3);
     CHECK(!Applied(c, empty, {Set(L"count", Num(99))}, nullptr, Source::Backend).empty());
-    CHECK(!Applied(c, empty, {Set(L"tasks", List({Str(L"x")}))}, nullptr, Source::Push).empty());
-    CHECK(Applied(c, empty, {Set(L"tasks", List({Map({{L"title", Str(L"x")}})}))}, nullptr, Source::Push).empty());
-    CHECK(!Applied(c, empty, {Set(L"x", Num(1))}, nullptr, Source::Push, Block::Private).empty());
+    CHECK(!Applied(c, empty, {Set(L"tasks", List({Str(L"x")}))}, nullptr, Source::Screen).empty());
+    CHECK(Applied(c, empty, {Set(L"tasks", List({Map({{L"title", Str(L"x")}})}))}, nullptr, Source::Screen).empty());
+    CHECK(!Applied(c, empty, {Set(L"x", Num(1))}, nullptr, Source::Screen, Block::Private).empty());
     // Its private block has no modules to keep to.
     CHECK(Applied(c, empty, {Set(L"count", Str(L"cursor-77"))}, &next, Source::Backend, Block::Private).empty());
     // The store holds what the component declares, nothing else, whoever writes; its frontend writes

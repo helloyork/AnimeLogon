@@ -12,11 +12,12 @@
 //
 // What backends write to their component's data goes through ComponentData, the one writer, checked
 // against the component's Feed modules. A change to the store reaches the lock screen on its own
-// pipe before the answer to the call that made it. Writes from the Feed page or a push channel go to
-// the running backends (on_change). Values pushed on a channel a component listens on go to its
-// running backend too (on_push), and the events backends emit go to the push channels' queue
-// (pushchannels.h), as the start-up screen's or the locked person's. A backend that crashes or runs too long three times in a row is
-// not started again until its component.alc changes (backend-health.ini).
+// pipe before the answer to the call that made it. Writes from the Feed page go to the running
+// backends (onChange). A program's call of a component's <namespace> (namespaces.h) goes to its
+// backend while it runs, checked as the screen's calls are, and the events backends send go to the
+// namespaces' queue, as the start-up screen's or the locked person's. A backend that crashes or runs
+// too long three times in a row is not started again until its component.alc changes
+// (backend-health.ini).
 //
 // The network: on a lock screen, while settings.ini's component_network is on, the service tells the
 // agent each component's policy (backend/netpolicy.h: its network list with the Feed addresses put in,
@@ -39,6 +40,7 @@
 #include <vector>
 
 #include "animelogon/backendhost.h"
+#include "animelogon/channels.h"
 #include "animelogon/backendlink.h"
 #include "animelogon/componentdata.h"
 
@@ -52,24 +54,22 @@ public:
     bool Start(ComponentData *data);
     void Stop();
 
-    // A write the Feed page or a push channel made (ComponentData::Observe). Any thread.
+    // A write the Feed page made (ComponentData::Observe). Any thread.
     void Changed(const std::wstring &component, const animelogon::componentdata::Write &write, const animelogon::expr::Value &after);
     // The Feed page changed one of component's secrets (ComponentData::ObserveSecrets). Any thread.
     void SecretsChanged(const std::wstring &component);
 
-    // Push channels: where an event a backend emits goes, from the lock screen of `user` (a SID) or
-    // the start-up screen (empty), false with why when it is refused; and the last values pushed on
-    // the channels `component` listens on, for its backend starting for `user`. Set before Start.
-    using EmitFn = std::function<bool(const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value,
+    // Namespaces: where an event a backend sends goes (Namespaces::Emit), from the lock screen of
+    // `user` (a SID) or the start-up screen (empty), false with why when it is refused. Set before
+    // Start.
+    using EmitFn = std::function<bool(const std::wstring &component, const std::wstring &event, const std::wstring &text,
                                       const std::wstring &user, std::wstring *why)>;
-    using LastFn = std::function<animelogon::expr::Value(const std::wstring &component, const std::wstring &user)>;
-    void UseChannels(EmitFn emit, LastFn last) {
-        emit_ = std::move(emit);
-        last_ = std::move(last);
-    }
-    // A value pushed on `channel`, which `component` listens on, after its store took it: the
-    // backend running for it gets on_push. Any thread.
-    void Pushed(const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value);
+    void UseNamespaces(EmitFn emit) { emit_ = std::move(emit); }
+    // A program's call of the function Service.<handler> of `component`'s backend, with `text`
+    // (animelogon.exe call): passed on while that backend runs for the screen shown now, and answered
+    // once it answers; answered at once when it does not run. Any thread; waits a little longer than
+    // a call of the screen's may take.
+    animelogon::channels::CallAnswer CallFromOutside(const std::wstring &component, const std::wstring &handler, const std::wstring &text);
 
 private:
     enum class Identity { None, Startup, Locked };
@@ -108,7 +108,7 @@ private:
     void Strike(const std::wstring &component, const std::wstring &why, bool startup);
     void Clean(const std::wstring &component);
     void Log(const std::wstring &component, const std::wstring &line, bool startup);
-    // An event a backend emitted (Kind::Emit), to the push channels' queue.
+    // An event a backend sent (Kind::Emit), to the namespaces' queue.
     void Emitted(const animelogon::backend::Message &m, bool fromAgent);
     std::wstring HashOf(const std::wstring &component) const;
     bool Disabled(const std::wstring &component);
@@ -126,9 +126,30 @@ private:
     std::vector<unsigned char> agentSid_;                  // the person the connected agent runs as
     std::deque<std::tuple<std::wstring, animelogon::componentdata::Write, animelogon::expr::Value>> changes_;
     std::deque<std::wstring> secretChanges_;
-    std::deque<std::tuple<std::wstring, std::wstring, animelogon::expr::Value>> pushes_;  // component, channel, value
+    // A program's call, handed to the worker, and its answer, which the caller waits for.
+    struct OutsideAnswer {
+        OutsideAnswer() : done(CreateEventW(nullptr, TRUE, FALSE, nullptr)) {}
+        ~OutsideAnswer() {
+            if (done) CloseHandle(done);
+        }
+        void Set(animelogon::channels::CallStatus status, const std::wstring &text) {
+            std::lock_guard<std::mutex> hold(lock);
+            answer.status = status;
+            answer.text = text;
+            SetEvent(done);
+        }
+        HANDLE done;
+        std::mutex lock;
+        animelogon::channels::CallAnswer answer;
+    };
+    struct Outside {
+        std::wstring component, handler, text;
+        std::shared_ptr<OutsideAnswer> answer;
+    };
+    std::deque<Outside> outsideQueue_;
     EmitFn emit_;
-    LastFn last_;
+    // Passes a program's call on to the backend that runs for it, or answers it now.
+    void PassOutside(Outside &call);
 
     // The worker's own.
     bool covered_ = false;                 // the overlay has said what is on the screen
@@ -141,6 +162,12 @@ private:
     unsigned agentToldOn_ = 0;             // on which agent connection
     std::set<std::wstring> agentHas_;      // components the agent may write for
     std::map<uint64_t, Passed> passed_;    // by the service's own id
+    struct OutsidePassed {
+        std::shared_ptr<OutsideAnswer> answer;
+        ULONGLONG since = 0;
+        bool agent = false;
+    };
+    std::map<uint64_t, OutsidePassed> outside_;  // programs' calls passed on, by the same ids
     uint64_t nextId_ = 0;
     std::map<std::wstring, bool> ready_;   // what the overlay was told
     std::unique_ptr<animelogon::backend::Health> health_;

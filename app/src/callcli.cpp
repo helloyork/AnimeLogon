@@ -1,14 +1,12 @@
-#include "pushcli.h"
+#include "callcli.h"
 
 #include <windows.h>
 
 #include "animelogon/channels.h"
-#include "animelogon/componentdata.h"
 #include "animelogon/i18n.h"
-#include "animelogon/paths.h"
 #include "animelogon/text.h"
 
-namespace app::pushcli {
+namespace app::callcli {
 namespace {
 
 using namespace animelogon;
@@ -27,7 +25,7 @@ struct Pipe {
 bool Connect(const Link &link, Pipe *pipe, DWORD *error) {
     const wchar_t *name = link.pipe ? link.pipe : ch::kPipeName;
     for (int tries = 0; tries < 20; ++tries) {
-        // The service needs to know who is pushing, nothing more: it may identify the caller, not
+        // The service needs to know who is calling, nothing more: it may identify the caller, not
         // act as it.
         pipe->h = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
                               nullptr);
@@ -38,7 +36,7 @@ bool Connect(const Link &link, Pipe *pipe, DWORD *error) {
     }
     if (pipe->h == INVALID_HANDLE_VALUE) return false;
     // Only a service runs in session 0: a program that made a pipe of the same name first is not
-    // told what is pushed.
+    // told what is sent.
     ULONG server = 0;
     DWORD mode = PIPE_READMODE_MESSAGE;
     if ((link.serviceOnly && (!GetNamedPipeServerSessionId(pipe->h, &server) || server != 0)) ||
@@ -108,14 +106,15 @@ public:
         DWORD wrote = 0;
         return WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size();
     }
-    bool Ascii(const std::string &line) {
+    // A line of UTF-8 on standard output: to a console as the text it is, elsewhere as its bytes.
+    bool Out(const std::string &line) {
         if (!Usable(out_)) return false;
-        const std::string text = line + "\n";
         DWORD wrote = 0;
         if (IsConsole(out_)) {
-            const std::wstring wide(text.begin(), text.end());
+            const std::wstring wide = FromUtf8(line) + L"\n";
             return WriteConsoleW(out_, wide.data(), (DWORD)wide.size(), &wrote, nullptr) != 0;
         }
+        const std::string text = line + "\n";
         return WriteFile(out_, text.data(), (DWORD)text.size(), &wrote, nullptr) && wrote == text.size();
     }
 
@@ -128,44 +127,45 @@ private:
     std::vector<HANDLE> owned_;
 };
 
-// The bytes of `file`, or of standard input for "-": 0, or the exit code with what to say.
-int ReadInput(const std::wstring &file, std::string *out, std::wstring *say) {
-    out->clear();
-    HANDLE h = INVALID_HANDLE_VALUE;
-    bool own = false;
-    if (file == L"-") {
-        h = GetStdHandle(STD_INPUT_HANDLE);
+// The text a call sends: as given, or standard input's for "-". 0, or the exit code with what to say.
+int ReadText(const std::wstring &given, std::wstring *out, std::wstring *say) {
+    if (given != L"-") {
+        *out = given;
+    } else {
+        HANDLE h = GetStdHandle(STD_INPUT_HANDLE);
         // Standard input at a console would wait on what the person types, in a console whose
         // shell has already moved on: only a pipe or a file is read.
         if (!Usable(h) || IsConsole(h)) {
             *say = i18n::Tr("cli.stdin");
             return ch::kExitUsage;
         }
-    } else {
-        h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                        FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) {
-            *say = i18n::Tr("cli.unreadable", {{L"file", file}});
-            return ch::kExitBadJson;
+        std::string bytes;
+        char chunk[16 * 1024];
+        while (bytes.size() <= ch::kMaxText) {
+            DWORD got = 0;
+            if (!ReadFile(h, chunk, sizeof(chunk), &got, nullptr)) {
+                if (GetLastError() == ERROR_BROKEN_PIPE) break;  // the end of a pipe
+                *say = i18n::Tr("cli.unreadable");
+                return ch::kExitBadText;
+            }
+            if (!got) break;
+            bytes.append(chunk, got);
         }
-        own = true;
-    }
-    char chunk[64 * 1024];
-    bool ok = true;
-    while (true) {
-        DWORD got = 0;
-        if (!ReadFile(h, chunk, sizeof(chunk), &got, nullptr)) {
-            ok = GetLastError() == ERROR_BROKEN_PIPE;  // the end of a pipe
-            break;
+        // A byte order mark is not the text's, and a pipe's last line break seldom is.
+        if (bytes.size() >= 3 && (uint8_t)bytes[0] == 0xEF && (uint8_t)bytes[1] == 0xBB && (uint8_t)bytes[2] == 0xBF) bytes.erase(0, 3);
+        if (bytes.size() <= ch::kMaxText) {
+            const std::wstring text = FromUtf8(bytes);
+            if (ToUtf8(text) != bytes) {
+                *say = i18n::Tr("cli.unreadable");
+                return ch::kExitBadText;
+            }
+            *out = text;
+            while (!out->empty() && (out->back() == L'\n' || out->back() == L'\r')) out->pop_back();
         }
-        if (!got) break;
-        out->append(chunk, got);
-        if (out->size() > ch::kMaxJsonBytes) break;
     }
-    if (own) CloseHandle(h);
-    if (!ok) {
-        *say = i18n::Tr("cli.unreadable", {{L"file", file}});
-        return ch::kExitBadJson;
+    if (ToUtf8(*out).size() > ch::kMaxText) {
+        *say = i18n::Tr("cli.too_long");
+        return ch::kExitBadText;
     }
     return 0;
 }
@@ -179,37 +179,39 @@ bool ParseCommand(const std::vector<std::wstring> &args, Command *out, std::wstr
     };
     if (args.empty()) return fail(L"no command");
     Command c;
-    if (args[0] == L"push") {
-        c.verb = Command::Verb::Push;
-        if (args.size() != 3) return fail(L"push takes a channel and a file, or - for standard input");
-        c.channel = args[1];
-        c.file = args[2];
-        if (c.file.empty()) return fail(L"push takes a file, or - for standard input");
+    if (args[0] == L"call") {
+        c.verb = Command::Verb::Call;
+        if (args.size() != 4) return fail(L"call takes a namespace, an action and a text, or - for standard input");
+        c.space = args[1];
+        c.name = args[2];
+        c.text = args[3];
+        if (!alc::IsActionName(c.name)) return fail(L"that is not an action's name");
     } else if (args[0] == L"listen") {
         c.verb = Command::Verb::Listen;
+        std::vector<std::wstring> names;
         for (size_t i = 1; i < args.size(); ++i) {
             if (args[i] == L"--once" && !c.once) c.once = true;
-            else if (c.channel.empty() && !args[i].empty() && args[i][0] != L'-') c.channel = args[i];
-            else return fail(L"listen takes a channel and --once");
+            else if (names.size() < 2 && !args[i].empty() && args[i][0] != L'-') names.push_back(args[i]);
+            else return fail(L"listen takes a namespace, an event and --once");
         }
-        if (c.channel.empty()) return fail(L"listen takes a channel");
+        if (names.size() != 2) return fail(L"listen takes a namespace and an event");
+        c.space = names[0];
+        c.name = names[1];
+        if (!ch::IsChannel(ch::ChannelOf(c.space, c.name))) return fail(L"that is not an event's name");
     } else {
-        return fail(L"the command is push or listen");
+        return fail(L"the command is call or listen");
     }
-    if (!alc::IsChannelName(c.channel)) return fail(L"that is not a channel's name");
+    if (!alc::IsNamespaceName(c.space)) return fail(L"that is not a namespace's name");
     *out = std::move(c);
     return true;
 }
 
-int Push(const std::wstring &channel, const std::string &json, const std::wstring &source, const Io &io, const Link &link) {
+int Call(const std::wstring &space, const std::wstring &action, const std::wstring &text, const Io &io, const Link &link) {
     ch::Request q;
-    q.kind = ch::Request::Kind::Push;
-    q.push.channel = channel;
-    std::wstring why;
-    if (!ch::DecodeJson(json, &q.push.value, &why)) {
-        io.err(i18n::Tr("cli.bad_json", {{L"file", source}, {L"why", why}}));
-        return ch::kExitBadJson;
-    }
+    q.kind = ch::Request::Kind::Call;
+    q.call.space = space;
+    q.call.action = action;
+    q.call.text = text;
     Pipe pipe;
     DWORD error = 0;
     if (!Connect(link, &pipe, &error)) {
@@ -217,29 +219,30 @@ int Push(const std::wstring &channel, const std::string &json, const std::wstrin
         return ch::kExitFailed;
     }
     std::string bytes;
-    ch::PushAnswer a;
-    if (!Send(pipe.h, ch::EncodeRequest(q)) || !Receive(pipe.h, &bytes) || !ch::DecodePushAnswer(bytes, &a, &why)) {
+    std::wstring why;
+    ch::CallAnswer a;
+    if (!Send(pipe.h, ch::EncodeRequest(q)) || !Receive(pipe.h, &bytes) || !ch::DecodeCallAnswer(bytes, &a, &why)) {
         io.err(i18n::Tr("cli.lost"));
         return ch::kExitFailed;
     }
     switch (a.status) {
-    case ch::PushStatus::Delivered:
-        for (const ch::Delivery &d : a.deliveries) {
-            if (d.ok) io.say(i18n::Tr("cli.pushed", {{L"name", d.name}}));
-            else io.err(i18n::Tr("cli.refused", {{L"name", d.name}, {L"why", d.why}}));
-        }
+    case ch::CallStatus::Answered:
+        if (!a.text.empty() && !io.out(ToUtf8(a.text))) return ch::kExitFailed;
         break;
-    case ch::PushStatus::Nobody: io.err(i18n::Tr("cli.nobody", {{L"channel", channel}})); break;
-    case ch::PushStatus::TooMany: io.err(i18n::Tr("cli.too_many", {{L"channel", channel}})); break;
-    case ch::PushStatus::Refused: io.err(i18n::Tr("cli.failed", {{L"why", a.why}})); break;
+    case ch::CallStatus::Failed: io.err(i18n::Tr("cli.call_failed", {{L"why", a.text}})); break;
+    case ch::CallStatus::NotRunning: io.err(i18n::Tr("cli.not_shown")); break;
+    case ch::CallStatus::Nobody: io.err(i18n::Tr("cli.nobody", {{L"namespace", space}, {L"action", action}})); break;
+    case ch::CallStatus::TooMany: io.err(i18n::Tr("cli.too_many", {{L"namespace", space}})); break;
+    case ch::CallStatus::Timeout: io.err(i18n::Tr("cli.timeout")); break;
+    case ch::CallStatus::Refused: io.err(i18n::Tr("cli.failed", {{L"why", a.text}})); break;
     }
     return ch::ExitCodeOf(a);
 }
 
-int Listen(const std::wstring &channel, bool once, const Io &io, const Link &link) {
+int Listen(const std::wstring &space, const std::wstring &event, bool once, const Io &io, const Link &link) {
     ch::Request q;
     q.kind = ch::Request::Kind::Listen;
-    q.listen.channel = channel;
+    q.listen.channel = ch::ChannelOf(space, event);
     q.listen.once = once;
     bool everConnected = false;
     ULONGLONG lostAt = 0;
@@ -274,10 +277,11 @@ int Listen(const std::wstring &channel, bool once, const Io &io, const Link &lin
             io.err(i18n::Tr("cli.failed", {{L"why", m.why}}));
             return ch::kExitFailed;
         }
-        if (m.kind == ch::ServiceMessage::Kind::Hello && !m.emitters && !everConnected) io.err(i18n::Tr("cli.no_emitters", {{L"channel", channel}}));
+        if (m.kind == ch::ServiceMessage::Kind::Hello && !m.emitters && !everConnected)
+            io.err(i18n::Tr("cli.no_event", {{L"namespace", space}, {L"event", event}}));
         everConnected = true;
         // Events, each printed before it is acknowledged: one the output could not take stays in
-        // the service for the next listener.
+        // the service for the next listener. One JSON string a line, whatever line breaks the text has.
         while (Receive(pipe.h, &bytes)) {
             if (!ch::DecodeServiceMessage(bytes, &m, &why) || m.kind != ch::ServiceMessage::Kind::Event) break;
             if (!io.out(ch::EncodeJson(m.value))) return ch::kExitFailed;
@@ -292,8 +296,7 @@ int Run(const std::vector<std::wstring> &args, const std::wstring &sandbox) {
     i18n::Use(i18n::Preferred());
     Console console;
     Io io;
-    io.out = [&](const std::string &line) { return console.Ascii(line); };
-    io.say = [&](const std::wstring &line) { return console.Line(false, line); };
+    io.out = [&](const std::string &line) { return console.Out(line); };
     io.err = [&](const std::wstring &line) { return console.Line(true, line); };
     Command c;
     std::wstring why;
@@ -301,44 +304,18 @@ int Run(const std::vector<std::wstring> &args, const std::wstring &sandbox) {
         io.err(i18n::Tr("cli.usage"));
         return ch::kExitUsage;
     }
-    if (c.verb == Command::Verb::Listen) {
-        if (!sandbox.empty()) {
-            io.err(i18n::Tr("cli.listen_sandbox"));
-            return ch::kExitUsage;
-        }
-        return Listen(c.channel, c.once, io, Link{});
+    // A sandbox has no service and no backend running for it to call or hear from.
+    if (!sandbox.empty()) {
+        io.err(i18n::Tr("cli.sandbox"));
+        return ch::kExitUsage;
     }
-    std::string json;
-    std::wstring say;
-    if (const int code = ReadInput(c.file, &json, &say)) {
+    if (c.verb == Command::Verb::Listen) return Listen(c.space, c.name, c.once, io, Link{});
+    std::wstring text, say;
+    if (const int code = ReadText(c.text, &text, &say)) {
         io.err(say);
         return code;
     }
-    if (sandbox.empty()) return Push(c.channel, json, c.file, io, Link{});
-    // A sandbox's components take the push here, as the service would take it for installed ones.
-    if (!paths::IsPlainAbsolute(sandbox)) {
-        io.err(i18n::Tr("app.error.sandbox_arg"));
-        return ch::kExitUsage;
-    }
-    paths::UseSandbox(sandbox);
-    ch::Push push;
-    push.channel = c.channel;
-    if (!ch::DecodeJson(json, &push.value, &why)) {
-        io.err(i18n::Tr("cli.bad_json", {{L"file", c.file}, {L"why", why}}));
-        return ch::kExitBadJson;
-    }
-    ch::Directory directory;
-    directory.Refresh();
-    const ch::PushAnswer a = ch::Deliver(
-        directory, push,
-        [](const std::wstring &id, const componentdata::Write &w, std::wstring *reason) { return componentdata::Commit(id, w, false, nullptr, reason); },
-        nullptr);
-    if (a.status == ch::PushStatus::Nobody) io.err(i18n::Tr("cli.nobody", {{L"channel", c.channel}}));
-    for (const ch::Delivery &d : a.deliveries) {
-        if (d.ok) io.say(i18n::Tr("cli.pushed", {{L"name", d.name}}));
-        else io.err(i18n::Tr("cli.refused", {{L"name", d.name}, {L"why", d.why}}));
-    }
-    return ch::ExitCodeOf(a);
+    return Call(c.space, c.name, text, io, Link{});
 }
 
-}  // namespace app::pushcli
+}  // namespace app::callcli

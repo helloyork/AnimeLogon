@@ -14,7 +14,7 @@
 // and fetcher.exe in their sandboxes, from beside this program, with the same addresses and secret
 // substitution; its <fetch>es run in the backend as on a lock screen, and the pictures
 // the backend makes are kept in the tool's folder and drawn from there. The panel beside the picture shows and edits its store, fills in its Feed
-// modules, pushes on its channels, lists every call and request with its outcome and how long it
+// modules, calls the actions of its namespace, lists every call and request with its outcome and how long it
 // took, prints what the scripts print, and switches between the sign-in screen at startup and a lock
 // screen, a backend that is down, no network, an empty store. Saving any file in the folder loads the
 // component again; component_check checks it each time, as an import would.
@@ -788,15 +788,15 @@ void App::SendComponent() {
             w.EndArray().EndObject();
         }
         w.EndArray();
-        w.Key(L"channels").BeginArray();
-        for (const alc::Channel &ch : c->channels)
-            w.BeginObject()
-                .Member(L"kind", ch.kind == alc::Channel::Kind::Listen ? L"listen" : L"emit")
-                .Member(L"name", ch.name)
-                .Member(L"into", ch.into)
-                .Member(L"label", ch.label)
-                .EndObject();
+        // Its namespace: what a program may call, and the events it sends.
+        w.Key(L"namespace").BeginObject().Member(L"name", c->space.name);
+        w.Key(L"actions").BeginArray();
+        for (const alc::Namespace::Action &a : c->space.actions)
+            w.BeginObject().Member(L"name", a.name).Member(L"handler", a.handler).Member(L"description", a.description).EndObject();
         w.EndArray();
+        w.Key(L"events").BeginArray();
+        for (const alc::Namespace::Event &e : c->space.events) w.BeginObject().Member(L"name", e.name).Member(L"description", e.description).EndObject();
+        w.EndArray().EndObject();
         w.Key(L"network").BeginArray();
         for (const alc::Allow &a : c->network)
             w.BeginObject().Member(L"url", a.url.empty() ? L"Feed." + a.module : a.url).Member(L"label", a.label).EndObject();
@@ -960,14 +960,8 @@ void App::OnPanel(const json::Value &m) {
         if (ok) ok = host_->WriteFeed(m[L"id"].Str(), value, &why);
     } else if (op == L"secret") {
         ok = host_->SetSecret(m[L"id"].Str(), m[L"value"].Str(), &why);
-    } else if (op == L"push") {
-        std::optional<expr::Value> value;
-        if (!m[L"value"].IsNull()) {
-            expr::Value v;
-            if (!app::StoreValueOf(m[L"value"], &v)) ok = false, why = L"null is only for the whole value, which removes the key it goes into";
-            else value = v;
-        }
-        if (ok) ok = host_->Push(m[L"channel"].Str(), value, &why);
+    } else if (op == L"call") {
+        ok = host_->CallAction(m[L"action"].Str(), m[L"text"].Str(), &why);
     } else if (op == L"setting") {
         ok = host_->SetValue(m[L"id"].Str(), m[L"value"].Str(), &why);
     } else if (op == L"backdrop") {

@@ -26,247 +26,6 @@ Value TableOf(expr::Table t) { return Value::Of(std::make_shared<const expr::Tab
 
 // --- JSON ------------------------------------------------------------------------------------
 
-// RFC 8259 over the text already turned into UTF-16 (which proves it was UTF-8).
-class JsonReader {
-public:
-    explicit JsonReader(std::wstring_view s) : s_(s) {}
-
-    bool Read(Value *out, std::wstring *why) {
-        Space();
-        bool null = false;
-        if (!Element(out, 0, &null)) return Refuse(why, why_);
-        Space();
-        if (pos_ != s_.size()) return Refuse(why, Where(L"something follows the value"));
-        if (null) *out = Value();
-        return true;
-    }
-
-private:
-    std::wstring Where(const std::wstring &what) const {
-        // The line the problem is on, counted the way an editor counts them.
-        size_t line = 1;
-        for (size_t i = 0; i < pos_ && i < s_.size(); ++i) line += s_[i] == L'\n';
-        return Format(L"line %zu: %s", line, what.c_str());
-    }
-    bool Fail(const std::wstring &what) {
-        if (why_.empty()) why_ = Where(what);
-        return false;
-    }
-    void Space() {
-        while (pos_ < s_.size() && (s_[pos_] == L' ' || s_[pos_] == L'\t' || s_[pos_] == L'\n' || s_[pos_] == L'\r')) ++pos_;
-    }
-    bool Word(const wchar_t *word) {
-        const size_t n = std::wcslen(word);
-        if (s_.substr(pos_, n) != word) return Fail(L"this is not JSON");
-        pos_ += n;
-        return true;
-    }
-    // A value; `null` says it was null, which only the top level may be.
-    bool Element(Value *out, int depth, bool *null) {
-        if (++values_ > componentdata::kMaxValues) return Fail(L"the JSON holds more than 100000 values");
-        if (pos_ >= s_.size()) return Fail(L"the JSON ends early");
-        const wchar_t c = s_[pos_];
-        if (c == L'{' || c == L'[') {
-            if (depth >= kMaxJsonDepth) return Fail(L"arrays and objects nest more than 15 deep");
-            return c == L'{' ? Object(out, depth + 1) : Array(out, depth + 1);
-        }
-        if (c == L'"') {
-            std::wstring text;
-            if (!String(&text)) return false;
-            *out = Value::String(std::move(text));
-            return true;
-        }
-        if (c == L't') {
-            if (!Word(L"true")) return false;
-            *out = Value::Boolean(true);
-            return true;
-        }
-        if (c == L'f') {
-            if (!Word(L"false")) return false;
-            *out = Value::Boolean(false);
-            return true;
-        }
-        if (c == L'n') {
-            if (!Word(L"null")) return false;
-            if (!null) return Fail(L"null is not a value a component's data holds: leave the key out");
-            *null = true;
-            *out = Value();
-            return true;
-        }
-        if (c == L'-' || (c >= L'0' && c <= L'9')) return Number(out);
-        if (c == L']' || c == L'}') return Fail(L"a value is expected before this; JSON has no ',' after the last item");
-        return Fail(L"this is not JSON");
-    }
-    bool Object(Value *out, int depth) {
-        ++pos_;
-        expr::Table t;
-        Space();
-        if (pos_ < s_.size() && s_[pos_] == L'}') {
-            ++pos_;
-            *out = TableOf(std::move(t));
-            return true;
-        }
-        while (true) {
-            Space();
-            if (pos_ >= s_.size() || s_[pos_] != L'"') return Fail(L"an object's key is a string");
-            std::wstring key;
-            if (!String(&key)) return false;
-            if (t.fields.count(key)) return Fail(L"the key \"" + key.substr(0, 64) + L"\" is written twice");
-            Space();
-            if (pos_ >= s_.size() || s_[pos_] != L':') return Fail(L"':' is expected after a key");
-            ++pos_;
-            Space();
-            Value v;
-            if (!Element(&v, depth, nullptr)) return false;
-            t.fields.emplace(std::move(key), std::move(v));
-            if (t.fields.size() > componentdata::kMaxItems) return Fail(L"an object holds more than 10000 keys");
-            Space();
-            if (pos_ < s_.size() && s_[pos_] == L',') {
-                ++pos_;
-                continue;
-            }
-            if (pos_ < s_.size() && s_[pos_] == L'}') {
-                ++pos_;
-                break;
-            }
-            return Fail(L"',' or '}' is expected");
-        }
-        *out = TableOf(std::move(t));
-        return true;
-    }
-    bool Array(Value *out, int depth) {
-        ++pos_;
-        expr::Table t;
-        Space();
-        if (pos_ < s_.size() && s_[pos_] == L']') {
-            ++pos_;
-            *out = TableOf(std::move(t));
-            return true;
-        }
-        while (true) {
-            Space();
-            Value v;
-            if (!Element(&v, depth, nullptr)) return false;
-            t.list.push_back(std::move(v));
-            if (t.list.size() > componentdata::kMaxItems) return Fail(L"an array holds more than 10000 values");
-            Space();
-            if (pos_ < s_.size() && s_[pos_] == L',') {
-                ++pos_;
-                continue;
-            }
-            if (pos_ < s_.size() && s_[pos_] == L']') {
-                ++pos_;
-                break;
-            }
-            return Fail(L"',' or ']' is expected");
-        }
-        *out = TableOf(std::move(t));
-        return true;
-    }
-    static int Hex(wchar_t c) {
-        if (c >= L'0' && c <= L'9') return c - L'0';
-        if (c >= L'a' && c <= L'f') return c - L'a' + 10;
-        if (c >= L'A' && c <= L'F') return c - L'A' + 10;
-        return -1;
-    }
-    bool Unit(unsigned *out) {
-        if (s_.size() - pos_ < 4) return Fail(L"\\u needs four hex digits");
-        unsigned v = 0;
-        for (int i = 0; i < 4; ++i) {
-            const int h = Hex(s_[pos_ + i]);
-            if (h < 0) return Fail(L"\\u needs four hex digits");
-            v = v * 16 + (unsigned)h;
-        }
-        pos_ += 4;
-        *out = v;
-        return true;
-    }
-    bool String(std::wstring *out) {
-        ++pos_;
-        out->clear();
-        while (true) {
-            if (pos_ >= s_.size()) return Fail(L"a string is not closed");
-            const wchar_t c = s_[pos_++];
-            if (c == L'"') break;
-            if (c < 0x20) return Fail(L"a string holds a control character; write it as an escape");
-            if (c != L'\\') {
-                out->push_back(c);
-            } else {
-                if (pos_ >= s_.size()) return Fail(L"a string is not closed");
-                const wchar_t e = s_[pos_++];
-                switch (e) {
-                case L'"': out->push_back(L'"'); break;
-                case L'\\': out->push_back(L'\\'); break;
-                case L'/': out->push_back(L'/'); break;
-                case L'b': out->push_back(L'\b'); break;
-                case L'f': out->push_back(L'\f'); break;
-                case L'n': out->push_back(L'\n'); break;
-                case L'r': out->push_back(L'\r'); break;
-                case L't': out->push_back(L'\t'); break;
-                case L'u': {
-                    unsigned u = 0;
-                    if (!Unit(&u)) return false;
-                    if (u == 0) return Fail(L"a string holds \\u0000, which the data cannot keep");
-                    if (u >= 0xDC00 && u <= 0xDFFF) return Fail(L"a string holds half of a surrogate pair");
-                    if (u >= 0xD800 && u <= 0xDBFF) {
-                        unsigned low = 0;
-                        if (s_.substr(pos_, 2) != L"\\u") return Fail(L"a string holds half of a surrogate pair");
-                        pos_ += 2;
-                        if (!Unit(&low)) return false;
-                        if (low < 0xDC00 || low > 0xDFFF) return Fail(L"a string holds half of a surrogate pair");
-                        out->push_back((wchar_t)u);
-                        out->push_back((wchar_t)low);
-                    } else {
-                        out->push_back((wchar_t)u);
-                    }
-                    break;
-                }
-                default: return Fail(L"a string holds an escape JSON does not have");
-                }
-            }
-            if (out->size() > componentdata::kMaxString) return Fail(L"a string is longer than 64 KB");
-        }
-        return true;
-    }
-    bool Number(Value *out) {
-        const size_t start = pos_;
-        auto digit = [&] { return pos_ < s_.size() && s_[pos_] >= L'0' && s_[pos_] <= L'9'; };
-        if (s_[pos_] == L'-') ++pos_;
-        if (!digit()) return Fail(L"a number is written as JSON writes it");
-        if (s_[pos_] == L'0') {
-            ++pos_;
-            if (digit()) return Fail(L"a number has no leading zeros");
-        } else {
-            while (digit()) ++pos_;
-        }
-        if (pos_ < s_.size() && s_[pos_] == L'.') {
-            ++pos_;
-            if (!digit()) return Fail(L"a number's fraction needs digits");
-            while (digit()) ++pos_;
-        }
-        if (pos_ < s_.size() && (s_[pos_] == L'e' || s_[pos_] == L'E')) {
-            ++pos_;
-            if (pos_ < s_.size() && (s_[pos_] == L'+' || s_[pos_] == L'-')) ++pos_;
-            if (!digit()) return Fail(L"a number's exponent needs digits");
-            while (digit()) ++pos_;
-        }
-        if (pos_ - start > 400) return Fail(L"a number is too long");
-        std::string text;
-        for (size_t i = start; i < pos_; ++i) text.push_back((char)s_[i]);
-        double d = 0;
-        const auto r = std::from_chars(text.data(), text.data() + text.size(), d);
-        if (r.ec != std::errc() || r.ptr != text.data() + text.size() || !std::isfinite(d))
-            return Fail(L"the number " + std::wstring(text.begin(), text.end()) + L" is too large");
-        *out = Value::Number(d == 0 ? 0.0 : d);
-        return true;
-    }
-
-    std::wstring_view s_;
-    size_t pos_ = 0;
-    size_t values_ = 0;
-    std::wstring why_;
-};
-
 void Escape(std::string *out, std::wstring_view s) {
     out->push_back('"');
     static const char kHex[] = "0123456789abcdef";
@@ -469,42 +228,28 @@ bool Whole(const Value &v, double least) {
 
 }  // namespace
 
-bool DecodeJson(std::string_view utf8, Value *out, std::wstring *why) {
-    if (utf8.size() > kMaxJsonBytes) return Refuse(why, L"the JSON is larger than 1 MB");
-    if (utf8.size() >= 3 && (uint8_t)utf8[0] == 0xEF && (uint8_t)utf8[1] == 0xBB && (uint8_t)utf8[2] == 0xBF) utf8.remove_prefix(3);
-    if (utf8.empty()) return Refuse(why, L"the file is empty");
-    std::wstring text;
-    const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), (int)utf8.size(), nullptr, 0);
-    if (n <= 0) return Refuse(why, L"the file is not UTF-8 text");
-    text.resize((size_t)n);
-    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), (int)utf8.size(), text.data(), n);
-    JsonReader reader(text);
-    Value v;
-    if (!reader.Read(&v, why)) return false;
-    if (!v.nil()) {
-        // What the store checks of a key's value: string lengths, keys, counts.
-        expr::Table t;
-        t.fields.emplace(L"v", v);
-        std::wstring inner;
-        if (!componentdata::IsValue(TableOf(std::move(t)), &inner)) return Refuse(why, inner);
-    }
-    *out = std::move(v);
-    return true;
-}
-
 std::string EncodeJson(const Value &value) {
     std::string out;
     Json(&out, value);
     return out;
 }
 
+std::wstring ChannelOf(const std::wstring &space, const std::wstring &event) { return space + L"." + event; }
+
+bool IsChannel(const std::wstring &channel) {
+    const size_t dot = channel.rfind(L'.');
+    return dot != std::wstring::npos && alc::IsNamespaceName(channel.substr(0, dot)) && expr::IsName(channel.substr(dot + 1)) &&
+           channel.size() - dot - 1 <= alc::kMaxActionName;
+}
+
 std::string EncodeRequest(const Request &request) {
     Writer w;
     w.Raw(kMagic, 4);
-    if (request.kind == Request::Kind::Push) {
-        w.Byte('P');
-        w.Text(request.push.channel);
-        w.Blob(ValueBytes(request.push.value));
+    if (request.kind == Request::Kind::Call) {
+        w.Byte('C');
+        w.Text(request.call.space);
+        w.Text(request.call.action);
+        w.Text(request.call.text);
     } else {
         w.Byte('L');
         w.Text(request.listen.channel);
@@ -519,15 +264,18 @@ bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why) {
     char kind;
     if (!r.Magic() || !r.Byte(&kind)) return Refuse(why, r.why());
     Request q;
-    if (kind == 'P') {
-        q.kind = Request::Kind::Push;
-        if (!r.Text(&q.push.channel, alc::kMaxChannelName) || !r.Item(&q.push.value)) return Refuse(why, r.why());
-        if (!alc::IsChannelName(q.push.channel)) return Refuse(why, L"the request names no channel");
+    if (kind == 'C') {
+        q.kind = Request::Kind::Call;
+        if (!r.Text(&q.call.space, alc::kMaxNamespaceName) || !r.Text(&q.call.action, alc::kMaxActionName) || !r.Text(&q.call.text, kMaxText))
+            return Refuse(why, r.why());
+        if (!alc::IsNamespaceName(q.call.space)) return Refuse(why, L"the request names no namespace");
+        if (!alc::IsActionName(q.call.action)) return Refuse(why, L"the request names no action");
+        if (ToUtf8(q.call.text).size() > kMaxText) return Refuse(why, L"the text is longer than 64 KB");
     } else if (kind == 'L') {
         q.kind = Request::Kind::Listen;
         char once;
-        if (!r.Text(&q.listen.channel, alc::kMaxChannelName) || !r.Byte(&once)) return Refuse(why, r.why());
-        if (!alc::IsChannelName(q.listen.channel)) return Refuse(why, L"the request names no channel");
+        if (!r.Text(&q.listen.channel, alc::kMaxNamespaceName + 1 + alc::kMaxActionName) || !r.Byte(&once)) return Refuse(why, r.why());
+        if (!IsChannel(q.listen.channel)) return Refuse(why, L"the request names no event");
         if (once != 0 && once != 1) return Refuse(why, L"once is 0 or 1");
         q.listen.once = once == 1;
     } else {
@@ -538,45 +286,25 @@ bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why) {
     return true;
 }
 
-std::string EncodePushAnswer(const PushAnswer &answer) {
+std::string EncodeCallAnswer(const CallAnswer &answer) {
     Writer w;
     w.Byte('R');
     w.Byte((char)answer.status);
-    if (answer.status == PushStatus::Refused) w.Text(answer.why.substr(0, 1000));
-    if (answer.status == PushStatus::Delivered) {
-        w.Count(answer.deliveries.size());
-        for (const Delivery &d : answer.deliveries) {
-            w.Text(d.component);
-            w.Text(d.name.substr(0, 256));
-            w.Byte(d.ok ? 1 : 0);
-            if (!d.ok) w.Text(d.why.substr(0, 1000));
-        }
-    }
+    std::wstring text = answer.text;
+    while (ToUtf8(text).size() > kMaxText) text.resize(text.size() / 2);
+    w.Text(text);
     return std::move(w.out());
 }
 
-bool DecodePushAnswer(std::string_view bytes, PushAnswer *out, std::wstring *why) {
+bool DecodeCallAnswer(std::string_view bytes, CallAnswer *out, std::wstring *why) {
     if (bytes.size() > kMaxMessage) return Refuse(why, L"the answer is too large");
     Reader r(bytes);
     char tag, status;
-    if (!r.Byte(&tag) || tag != 'R' || !r.Byte(&status)) return Refuse(why, L"the answer is not a push's");
-    PushAnswer a;
-    if (status < 0 || status > 3) return Refuse(why, L"the answer's status is unknown");
-    a.status = (PushStatus)status;
-    if (a.status == PushStatus::Refused && !r.Text(&a.why, 1000)) return Refuse(why, r.why());
-    if (a.status == PushStatus::Delivered) {
-        uint64_t n = 0;
-        if (!r.Count(&n, 100000)) return Refuse(why, r.why());
-        for (uint64_t i = 0; i < n; ++i) {
-            Delivery d;
-            char ok;
-            if (!r.Text(&d.component, 64) || !r.Text(&d.name, 256) || !r.Byte(&ok)) return Refuse(why, r.why());
-            if (ok != 0 && ok != 1) return Refuse(why, L"a delivery is neither taken nor refused");
-            d.ok = ok == 1;
-            if (!d.ok && !r.Text(&d.why, 1000)) return Refuse(why, r.why());
-            a.deliveries.push_back(std::move(d));
-        }
-    }
+    if (!r.Byte(&tag) || tag != 'R' || !r.Byte(&status)) return Refuse(why, L"the answer is not a call's");
+    if (status < 0 || status > (char)CallStatus::Refused) return Refuse(why, L"the answer's status is unknown");
+    CallAnswer a;
+    a.status = (CallStatus)status;
+    if (!r.Text(&a.text, kMaxText)) return Refuse(why, r.why());
     if (!r.AtEnd()) return Refuse(why, L"the answer goes on after its end");
     *out = std::move(a);
     return true;
@@ -638,15 +366,14 @@ bool DecodeAck(std::string_view bytes, uint64_t *seq) {
     return r.Byte(&tag) && tag == 'A' && r.Count(seq, ~0ull >> 1) && r.AtEnd();
 }
 
-int ExitCodeOf(const PushAnswer &answer) {
+int ExitCodeOf(const CallAnswer &answer) {
     switch (answer.status) {
-    case PushStatus::Delivered: {
-        const size_t ok = (size_t)std::count_if(answer.deliveries.begin(), answer.deliveries.end(), [](const Delivery &d) { return d.ok; });
-        if (answer.deliveries.empty()) return kExitNobody;
-        return ok == answer.deliveries.size() ? kExitDone : ok == 0 ? kExitRefused : kExitPartly;
-    }
-    case PushStatus::Nobody: return kExitNobody;
-    case PushStatus::TooMany: return kExitTooMany;
+    case CallStatus::Answered: return kExitDone;
+    case CallStatus::Failed: return kExitHandler;
+    case CallStatus::NotRunning: return kExitNotRunning;
+    case CallStatus::Nobody: return kExitNobody;
+    case CallStatus::TooMany: return kExitTooMany;
+    case CallStatus::Timeout: return kExitTimeout;
     default: return kExitFailed;
     }
 }
@@ -677,7 +404,7 @@ void Directory::Refresh() {
                 k.format2 = true;
                 k.entry.id = id;
                 k.entry.name = s.format2->name;
-                k.entry.channels = s.format2->channels;
+                k.entry.space = s.format2->space;
             }
             kept_[id] = std::move(k);
         } while (FindNextFileW(find, &fd) && seen.size() < 100000);
@@ -686,52 +413,15 @@ void Directory::Refresh() {
     for (auto it = kept_.begin(); it != kept_.end();) it = seen.count(it->first) ? std::next(it) : kept_.erase(it);
 }
 
-std::vector<std::pair<const Directory::Entry *, const alc::Channel *>> Directory::Declaring(alc::Channel::Kind kind,
-                                                                                           const std::wstring &name) const {
-    std::vector<std::pair<const Entry *, const alc::Channel *>> out;
-    for (const auto &[id, k] : kept_) {
-        if (!k.format2) continue;
-        for (const alc::Channel &c : k.entry.channels)
-            if (c.kind == kind && c.name == name) out.emplace_back(&k.entry, &c);
-    }
-    return out;
+const Directory::Entry *Directory::Owner(const std::wstring &space) const {
+    for (const auto &[id, k] : kept_)
+        if (k.format2 && !space.empty() && k.entry.space.name == space) return &k.entry;
+    return nullptr;
 }
 
 const Directory::Entry *Directory::Find(const std::wstring &id) const {
     const auto it = kept_.find(id);
     return it != kept_.end() && it->second.format2 ? &it->second.entry : nullptr;
-}
-
-PushAnswer Deliver(const Directory &directory, const Push &push, const WriteFn &write, const TellFn &tell) {
-    PushAnswer a;
-    const auto listening = directory.Declaring(alc::Channel::Kind::Listen, push.channel);
-    if (listening.empty()) {
-        a.status = PushStatus::Nobody;
-        return a;
-    }
-    a.status = PushStatus::Delivered;
-    for (const auto &[entry, channel] : listening) {
-        Delivery d;
-        d.component = entry->id;
-        d.name = entry->name;
-        if (channel->into.empty()) {
-            d.ok = true;
-        } else {
-            componentdata::Write w;
-            w.source = componentdata::Source::Push;
-            w.block = componentdata::Block::Store;
-            componentdata::Change c;
-            c.key = channel->into;
-            c.remove = push.value.nil();
-            c.value = push.value;
-            w.changes.push_back(std::move(c));
-            d.ok = write && write(entry->id, w, &d.why);
-            if (!d.ok && d.why.empty()) d.why = L"the data could not be kept";
-        }
-        if (d.ok && tell) tell(entry->id, push.channel, push.value);
-        a.deliveries.push_back(std::move(d));
-    }
-    return a;
 }
 
 // --- limits ----------------------------------------------------------------------------------
@@ -750,37 +440,6 @@ bool RateLimiter::Take(const std::wstring &key, double now) {
     if (b.tokens < 1) return false;
     b.tokens -= 1;
     return true;
-}
-
-void LastValues::Keep(const std::wstring &user, const std::wstring &channel, const Value &value) {
-    const auto key = std::make_pair(user, channel);
-    if (auto it = kept_.find(key); it != kept_.end()) {
-        bytes_ -= it->second.bytes;
-        kept_.erase(it);
-    }
-    if (value.nil()) return;
-    Kept k;
-    k.value = value;
-    k.bytes = ValueBytes(value).size();
-    k.order = ++order_;
-    bytes_ += k.bytes;
-    kept_.emplace(key, std::move(k));
-    while (!kept_.empty() && (kept_.size() > kMaxLast || bytes_ > kMaxLastBytes)) {
-        auto oldest = std::min_element(kept_.begin(), kept_.end(), [](const auto &a, const auto &b) { return a.second.order < b.second.order; });
-        bytes_ -= oldest->second.bytes;
-        kept_.erase(oldest);
-    }
-}
-
-Value LastValues::Last(const std::wstring &user, const std::wstring &channel) const {
-    if (!user.empty()) {
-        const auto it = kept_.find(std::make_pair(user, channel));
-        return it == kept_.end() ? Value() : it->second.value;
-    }
-    const Kept *latest = nullptr;
-    for (const auto &[key, k] : kept_)
-        if (key.second == channel && (!latest || k.order > latest->order)) latest = &k;
-    return latest ? latest->value : Value();
 }
 
 // --- events ----------------------------------------------------------------------------------
@@ -883,7 +542,7 @@ bool EventQueue::FromBlock(const Value &block, EventQueue *out, std::wstring *wh
             e.channel = f.Field(L"channel").string();
             e.component = f.Field(L"component").string();
             e.value = f.Field(L"value");
-            if ((!e.user.empty() && !IsSidText(e.user)) || !alc::IsChannelName(e.channel) || !IsComponentId(e.component) || IsBuiltInComponent(e.component))
+            if ((!e.user.empty() && !IsSidText(e.user)) || !IsChannel(e.channel) || !IsComponentId(e.component) || IsBuiltInComponent(e.component))
                 return Refuse(why, L"an event names no person, channel or component it could");
             if (ValueBytes(e.value).size() > kMaxEventBytes) return Refuse(why, L"an event's value is too large");
             last = e.seq;

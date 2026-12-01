@@ -1,4 +1,4 @@
-#include "pushchannels.h"
+#include "namespaces.h"
 
 #include <sddl.h>
 
@@ -93,16 +93,16 @@ bool WriteMessage(HANDLE pipe, OVERLAPPED *ov, HANDLE stop, const std::string &m
 
 }  // namespace
 
-bool PushChannels::Start(const wchar_t *pipe) {
+bool Namespaces::Start(const wchar_t *pipe) {
     pipeName_ = pipe;
     {
         std::lock_guard<std::mutex> hold(stateLock_);
         Value block;
         std::wstring why;
         if (componentdata::ReadBlock(channels::EventsPath(), &block, &why)) {
-            if (!channels::EventQueue::FromBlock(block, &queue_, &why)) ALOG(L"push: the waiting events could not be read -- %s; starting with none", why.c_str());
+            if (!channels::EventQueue::FromBlock(block, &queue_, &why)) ALOG(L"namespaces: the waiting events could not be read -- %s; starting with none", why.c_str());
         } else {
-            ALOG(L"push: the waiting events could not be read -- %s; starting with none", why.c_str());
+            ALOG(L"namespaces: the waiting events could not be read -- %s; starting with none", why.c_str());
         }
     }
     stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -117,7 +117,7 @@ bool PushChannels::Start(const wchar_t *pipe) {
     const DWORD e = GetLastError();
     LocalFree(sd);
     if (first == INVALID_HANDLE_VALUE) {
-        ALOG(L"push: cannot make the pipe (%lu) -- programs cannot push to components or listen to them", e);
+        ALOG(L"namespaces: cannot make the pipe (%lu) -- programs cannot call components or listen to them", e);
         CloseHandle(stop_);
         stop_ = nullptr;
         return false;
@@ -183,7 +183,7 @@ bool PushChannels::Start(const wchar_t *pipe) {
     return true;
 }
 
-void PushChannels::Stop() {
+void Namespaces::Stop() {
     if (!stop_) return;
     SetEvent(stop_);
     if (accept_.joinable()) accept_.join();
@@ -197,97 +197,84 @@ void PushChannels::Stop() {
     stop_ = nullptr;
 }
 
-void PushChannels::Persist() {
+void Namespaces::Persist() {
     const DWORD e = componentdata::WriteBlock(channels::EventsPath(), queue_.ToBlock(), systemOnly_);
-    if (e != ERROR_SUCCESS) ALOG(L"push: the waiting events could not be kept (%lu)", e);
+    if (e != ERROR_SUCCESS) ALOG(L"namespaces: the waiting events could not be kept (%lu)", e);
 }
 
-size_t PushChannels::Waiting() {
+size_t Namespaces::Waiting() {
     std::lock_guard<std::mutex> hold(stateLock_);
     return queue_.size();
 }
 
-channels::PushAnswer PushChannels::Take(const channels::Push &push, const std::wstring &user) {
-    channels::PushAnswer answer;
-    if (!alc::IsChannelName(push.channel)) {
-        answer.why = L"that is not a channel's name";
+channels::CallAnswer Namespaces::Take(const channels::Call &call, const std::wstring &user) {
+    channels::CallAnswer answer;
+    if (!alc::IsNamespaceName(call.space) || !alc::IsActionName(call.action)) {
+        answer.text = L"that is not a namespace and an action";
         return answer;
     }
     {
         std::lock_guard<std::mutex> hold(stateLock_);
-        if (!pushes_.Take(user + L"|" + push.channel, Seconds())) {
-            answer.status = channels::PushStatus::TooMany;
+        if (!calls_.Take(user + L"|" + call.space, Seconds())) {
+            answer.status = channels::CallStatus::TooMany;
             return answer;
         }
     }
-    std::vector<std::wstring> told;
+    std::wstring component, handler;
     {
         std::lock_guard<std::mutex> hold(dirLock_);
         directory_.Refresh();
-        answer = channels::Deliver(directory_, push, write_,
-                                   [&](const std::wstring &component, const std::wstring &, const Value &) { told.push_back(component); });
+        const channels::Directory::Entry *owner = directory_.Owner(call.space);
+        const alc::Namespace::Action *action = owner ? owner->space.FindAction(call.action) : nullptr;
+        if (!action) {
+            answer.status = channels::CallStatus::Nobody;
+            answer.text = owner ? L"the namespace " + call.space + L" has no action " + call.action
+                                : L"no installed component has the namespace " + call.space;
+            return answer;
+        }
+        component = owner->id;
+        handler = action->handler;
     }
-    if (!told.empty()) {
-        std::lock_guard<std::mutex> hold(stateLock_);
-        last_.Keep(user, push.channel, push.value);
+    if (!call_) {
+        answer.status = channels::CallStatus::NotRunning;
+        return answer;
     }
-    if (onPush_)
-        for (const std::wstring &component : told) onPush_(component, push.channel, push.value, user);
-    return answer;
+    return call_(component, handler, call.text);
 }
 
-bool PushChannels::Emit(const std::wstring &component, const std::wstring &channel, const Value &value, const std::wstring &user,
-                        std::wstring *why) {
+bool Namespaces::Emit(const std::wstring &component, const std::wstring &event, const std::wstring &text, const std::wstring &user,
+                      std::wstring *why) {
+    std::wstring channel;
     {
         std::lock_guard<std::mutex> hold(dirLock_);
         directory_.Refresh();
         const channels::Directory::Entry *entry = directory_.Find(component);
-        bool declared = false;
-        if (entry)
-            for (const alc::Channel &c : entry->channels) declared = declared || (c.kind == alc::Channel::Kind::Emit && c.name == channel);
-        if (!declared) {
-            if (why) *why = L"the component does not declare <channel emit=\"" + channel + L"\">";
+        if (!entry || !entry->space.HasEvent(event)) {
+            if (why) *why = L"the component's <namespace> has no <event name=\"" + event + L"\">";
             return false;
         }
+        channel = channels::ChannelOf(entry->space.name, event);
     }
     std::lock_guard<std::mutex> hold(stateLock_);
     if (!emits_.Take(component + L"|" + channel, Seconds())) {
-        if (why) *why = L"the component emits on " + channel + L" too often";
+        if (why) *why = L"the component sends " + event + L" too often";
         return false;
     }
     channels::Event e;
     e.user = user;
     e.channel = channel;
     e.component = component;
-    e.value = value;
+    e.value = Value::String(text);
     e.at = NowTicks();
     if (!queue_.Add(std::move(e), why)) return false;
     Persist();
     for (auto &[id, l] : listeners_)
         if (l.channel == channel && (user.empty() || l.user == user)) SetEvent(l.wake);
-    ALOG(L"push: %s emitted an event on %s; %zu event(s) wait for listeners", component.c_str(), channel.c_str(), queue_.size());
+    ALOG(L"namespaces: %s sent %s; %zu event(s) wait for listeners", component.c_str(), channel.c_str(), queue_.size());
     return true;
 }
 
-Value PushChannels::Last(const std::wstring &component, const std::wstring &user) {
-    std::vector<std::wstring> names;
-    {
-        std::lock_guard<std::mutex> hold(dirLock_);
-        directory_.Refresh();
-        if (const channels::Directory::Entry *entry = directory_.Find(component))
-            for (const alc::Channel &c : entry->channels)
-                if (c.kind == alc::Channel::Kind::Listen) names.push_back(c.name);
-    }
-    expr::Table t;
-    std::lock_guard<std::mutex> hold(stateLock_);
-    for (const std::wstring &name : names) {
-        Value v = last_.Last(user, name);
-        if (!v.nil()) t.fields.emplace(name, std::move(v));
-    }
-    return Value::Of(std::make_shared<const expr::Table>(std::move(t)));
-}
-
-void PushChannels::Serve(HANDLE pipe) {
+void Namespaces::Serve(HANDLE pipe) {
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     ULONG session = 0;
@@ -300,22 +287,19 @@ void PushChannels::Serve(HANDLE pipe) {
         if (!known || !channels::DecodeRequest(bytes, &q, &why)) {
             if (known) why = L"the request is not one the service takes: " + why;
             else why = L"the person who sent it could not be told";
-            ALOG(L"push: a request from session %lu was refused -- %s", session, why.c_str());
-            // A push expects a push's answer, a listener any service message.
-            channels::PushAnswer refused;
-            refused.why = why;
+            ALOG(L"namespaces: a request from session %lu was refused -- %s", session, why.c_str());
+            // A call expects a call's answer, a listener any service message.
+            channels::CallAnswer refused;
+            refused.text = why;
             WriteMessage(pipe, &ov, stop_, bytes.size() > 4 && bytes[4] == 'L' ? channels::EncodeServiceMessage({channels::ServiceMessage::Kind::Refused, 0, 0, Value(), why})
-                                                                                : channels::EncodePushAnswer(refused));
-        } else if (q.kind == channels::Request::Kind::Push) {
-            const channels::PushAnswer a = Take(q.push, user);
-            size_t took = 0;
-            for (const channels::Delivery &d : a.deliveries) took += d.ok;
-            if (a.status == channels::PushStatus::Delivered)
-                ALOG(L"push: a push on %s from session %lu went to %zu of %zu component(s)", q.push.channel.c_str(), session, took, a.deliveries.size());
-            else
-                ALOG(L"push: a push on %s from session %lu was not taken -- %s", q.push.channel.c_str(), session,
-                     a.status == channels::PushStatus::Nobody ? L"no component listens on it" : a.status == channels::PushStatus::TooMany ? L"too many pushes" : a.why.c_str());
-            if (WriteMessage(pipe, &ov, stop_, channels::EncodePushAnswer(a))) {
+                                                                                : channels::EncodeCallAnswer(refused));
+        } else if (q.kind == channels::Request::Kind::Call) {
+            const channels::CallAnswer a = Take(q.call, user);
+            static const wchar_t *const kOutcomes[] = {L"answered", L"failed", L"not running", L"no such namespace or action", L"too many calls",
+                                                       L"not answered in time", L"refused"};
+            ALOG(L"namespaces: a call of %s %s from session %lu -- %s", q.call.space.c_str(), q.call.action.c_str(), session,
+                 kOutcomes[(int)a.status]);
+            if (WriteMessage(pipe, &ov, stop_, channels::EncodeCallAnswer(a))) {
                 // The client closes its end once it has the answer, which ends this read.
                 std::string spare;
                 ReadMessage(pipe, &ov, stop_, kWriteMs, 16, &spare);
@@ -329,12 +313,14 @@ void PushChannels::Serve(HANDLE pipe) {
     CloseHandle(ov.hEvent);
 }
 
-void PushChannels::ServeListen(HANDLE pipe, OVERLAPPED *ov, const std::wstring &user, const channels::Listen &listen, ULONG session) {
+void Namespaces::ServeListen(HANDLE pipe, OVERLAPPED *ov, const std::wstring &user, const channels::Listen &listen, ULONG session) {
     size_t emitters = 0;
     {
         std::lock_guard<std::mutex> hold(dirLock_);
         directory_.Refresh();
-        emitters = directory_.Declaring(alc::Channel::Kind::Emit, listen.channel).size();
+        const size_t dot = listen.channel.rfind(L'.');
+        const channels::Directory::Entry *owner = directory_.Owner(listen.channel.substr(0, dot));
+        emitters = owner && owner->space.HasEvent(listen.channel.substr(dot + 1)) ? 1 : 0;
     }
     channels::ServiceMessage hello;
     hello.kind = channels::ServiceMessage::Kind::Hello;
@@ -347,7 +333,7 @@ void PushChannels::ServeListen(HANDLE pipe, OVERLAPPED *ov, const std::wstring &
         me = nextListener_++;
         listeners_[me] = {user, listen.channel, wake};
     }
-    ALOG(L"push: a program in session %lu listens on %s", session, listen.channel.c_str());
+    ALOG(L"namespaces: a program in session %lu listens to %s", session, listen.channel.c_str());
     // Acks arrive while events go out: a read stays pending on its own OVERLAPPED the whole time.
     OVERLAPPED rov{};
     rov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);

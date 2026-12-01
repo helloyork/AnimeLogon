@@ -23,7 +23,7 @@
 #include "componentdata.h"
 #include "events.h"
 #include "livedata.h"
-#include "pushchannels.h"
+#include "namespaces.h"
 #include "overlayexit.h"
 #include "sessionrecord.h"
 #include "winlogonwatch.h"
@@ -240,21 +240,16 @@ void Supervise() {
                                       const animelogon::expr::Value &after) { backends.Changed(component, write, after); });
     componentData.ObserveSecrets([&backends](const std::wstring &component) { backends.SecretsChanged(component); });
     componentData.Start();
-    // Push channels: programs in signed-in sessions pushing data to components and listening to
-    // them (animelogon.exe push / listen). Pushes are written through componentData, whose observer
-    // tells running backends of the change (on_change); each push then reaches the backends of the
-    // components listening (on_push), and the events backends emit wait here for listeners.
-    PushChannels pushChannels([&componentData](const std::wstring &component, const animelogon::componentdata::Write &w, std::wstring *why) {
-        return componentData.Write(component, w, nullptr, why);
+    // Namespaces: programs in signed-in sessions calling components' backends and listening to them
+    // (animelogon.exe call / listen). A call goes to the component's backend while it runs; the events
+    // backends send wait here for listeners.
+    Namespaces namespaces([&backends](const std::wstring &component, const std::wstring &handler, const std::wstring &text) {
+        return backends.CallFromOutside(component, handler, text);
     });
-    pushChannels.OnPush([&backends](const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value,
-                                    const std::wstring &) { backends.Pushed(component, channel, value); });
-    backends.UseChannels(
-        [&pushChannels](const std::wstring &component, const std::wstring &channel, const animelogon::expr::Value &value,
-                        const std::wstring &user, std::wstring *why) { return pushChannels.Emit(component, channel, value, user, why); },
-        [&pushChannels](const std::wstring &component, const std::wstring &user) { return pushChannels.Last(component, user); });
+    backends.UseNamespaces([&namespaces](const std::wstring &component, const std::wstring &event, const std::wstring &text,
+                                         const std::wstring &user, std::wstring *why) { return namespaces.Emit(component, event, text, user, why); });
     backends.Start(&componentData);
-    pushChannels.Start();
+    namespaces.Start();
 
     // Winlogon's word that the machine is going down (winlogonwatch.h).
     winlogonwatch::Watch winlogon;
@@ -404,7 +399,7 @@ void Supervise() {
         WaitForSingleObject(g_stopEvent, 100);
     }
     live.Stop();
-    pushChannels.Stop();
+    namespaces.Stop();
     backends.Stop();
     componentData.Stop();
     winlogon.Stop();

@@ -342,7 +342,7 @@ TEST(BackendMessagesReadBackExactly) {
     m.ok = true;
     m.text = L"why";
     m.block = backend::Block::Private;
-    m.from = backend::Source::Push;
+    m.from = backend::Source::Screen;
     m.changes = {{L"a", false, Num(1)}, {L"b", true, {}}};
     m.whole = Record({{L"a", Num(1)}});
     const std::string bytes = backend::Encode(m);
@@ -353,7 +353,7 @@ TEST(BackendMessagesReadBackExactly) {
     CHECK(expr::Equal(back.store, m.store) && expr::Equal(back.priv, m.priv) && expr::Equal(back.whole, m.whole));
     CHECK(back.instances.size() == 1 && back.instances[0].display == L"\\\\.\\DISPLAY1" && back.instances[0].values.at(L"rows") == L"6");
     CHECK(back.id == 99 && back.function == L"finish" && back.values.size() == 3 && back.values[1].nil() && back.ok && back.text == L"why");
-    CHECK(back.block == backend::Block::Private && back.from == backend::Source::Push && back.changes.size() == 2 && back.changes[1].remove);
+    CHECK(back.block == backend::Block::Private && back.from == backend::Source::Screen && back.changes.size() == 2 && back.changes[1].remove);
     std::wstring why;
     CHECK(!backend::Decode(bytes.substr(0, bytes.size() - 1), &back, &why));
     CHECK(!backend::Decode(bytes + "x", &back, &why) && why.find(L"after") != std::wstring::npos);

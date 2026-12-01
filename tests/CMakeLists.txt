@@ -251,5 +251,5 @@ target_sources(animelogon_tests PRIVATE autocolor_tests.cpp)
 target_sources(animelogon_tests PRIVATE sessiondata_tests.cpp)
 # Push channels: the declarations, the JSON pushed and printed, the pipe's messages, the limits, the
 # events waiting for listeners, and animelogon.exe push and listen against the service over a pipe.
-target_sources(animelogon_tests PRIVATE channels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pushcli.cpp
-                                        ${PROJECT_SOURCE_DIR}/overlay/src/pushchannels.cpp)
+target_sources(animelogon_tests PRIVATE channels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/callcli.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/namespaces.cpp)

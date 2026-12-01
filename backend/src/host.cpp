@@ -407,16 +407,6 @@ void Manager::Start(const Run &run) {
     start.instances = e.instances;
     start.network = options_.locked && run.network && options_.net != nullptr;
     start.secrets = run.secrets;
-    // Its push channels: what was last pushed on those it listens on, and which it may emit on.
-    {
-        expr::Table channels, listen, emit;
-        for (const alc::Channel &c : e.component.channels)
-            (c.kind == alc::Channel::Kind::Listen ? listen : emit).list.push_back(expr::Value::String(c.name));
-        channels.fields[L"last"] = run.channels.table() ? run.channels : expr::Value::Of(std::make_shared<const expr::Table>());
-        channels.fields[L"listen"] = expr::Value::Of(std::make_shared<const expr::Table>(std::move(listen)));
-        channels.fields[L"emit"] = expr::Value::Of(std::make_shared<const expr::Table>(std::move(emit)));
-        start.channels = expr::Value::Of(std::make_shared<const expr::Table>(std::move(channels)));
-    }
     e.host = std::make_unique<Host>();
     if (!e.host->Start(options_.program, start, options_.limits, &why)) {
         e.host.reset();
@@ -567,17 +557,6 @@ void Manager::Gone(const std::wstring &component) {
     m.kind = Kind::Stopped;
     m.component = component;
     options_.net(component, m);
-}
-
-void Manager::Push(const std::wstring &component, const std::wstring &channel, const expr::Value &value) {
-    const auto it = entries_.find(component);
-    if (it == entries_.end() || !it->second.host || (it->second.state != Entry::State::Starting && it->second.state != Entry::State::Ready))
-        return;
-    Message m;
-    m.kind = Kind::Push;
-    m.function = channel;
-    m.values = {value};
-    it->second.host->Send(m);
 }
 
 void Manager::Strike(const std::wstring &component, Entry &e, const std::wstring &why) {

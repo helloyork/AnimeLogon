@@ -33,21 +33,35 @@ const Setting *Component::FindSetting(std::wstring_view id) const {
     return nullptr;
 }
 
-const Channel *Component::FindChannel(Channel::Kind kind, std::wstring_view channel) const {
-    for (const Channel &c : channels)
-        if (c.kind == kind && c.name == channel) return &c;
+const Namespace::Action *Namespace::FindAction(std::wstring_view action) const {
+    for (const Action &a : actions)
+        if (a.name == action) return &a;
     return nullptr;
 }
 
-bool IsChannelName(std::wstring_view name) {
-    if (name.empty() || name.size() > kMaxChannelName || name[0] < L'a' || name[0] > L'z' || name.back() == L'.') return false;
-    wchar_t last = 0;
+bool Namespace::HasEvent(std::wstring_view event) const {
+    return std::any_of(events.begin(), events.end(), [&](const Event &e) { return e.name == event; });
+}
+
+bool IsNamespaceName(std::wstring_view name) {
+    if (name.empty() || name.size() > kMaxNamespaceName) return false;
+    bool start = true;  // a part starts here
     for (wchar_t c : name) {
-        const bool ok = (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'.' || c == L'-' || c == L'_';
-        if (!ok || (c == L'.' && last == L'.')) return false;
-        last = c;
+        if (c == L'.') {
+            if (start) return false;
+            start = true;
+            continue;
+        }
+        const bool letter = c >= L'a' && c <= L'z';
+        if (start ? !letter : !(letter || (c >= L'0' && c <= L'9') || c == L'-')) return false;
+        start = false;
     }
-    return true;
+    return !start;
+}
+
+bool IsActionName(std::wstring_view name) {
+    if (name.empty() || name.size() > kMaxActionName || name[0] < L'a' || name[0] > L'z') return false;
+    return std::all_of(name.begin(), name.end(), [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-'; });
 }
 
 namespace {
@@ -1446,7 +1460,7 @@ public:
                 message_ = L"the secret " + m.id + L" is bound to " + m.bind + L", which is no <host> module of the component's <feed>";
                 return Failed(error);
             }
-        if (!CheckChannels() || !CheckSources()) return Failed(error);
+        if (!CheckNamespace() || !CheckSources()) return Failed(error);
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         // A slider bound to a name alone binds a variable of the frontend script, which it keeps.
@@ -2243,66 +2257,57 @@ private:
         return true;
     }
 
-    // <channel listen="name" into="key" label="..."/> or <channel emit="name" label="..."/>. What
-    // depends on the rest of the file (the backend, the settings) is checked once it is all read
-    // (CheckChannels).
-    bool ChannelOf(const xml::Element &e, size_t at) {
-        if (!OnlyAttributes(e, {L"listen", L"emit", L"into", L"label"})) return false;
-        if (!e.children.empty()) return Fail(at, L"a <channel> holds nothing");
-        if (!e.Find(L"listen") == !e.Find(L"emit") || Get(e, L"label").empty() || (e.Find(L"into") && !e.Find(L"listen")))
-            return Fail(at, L"a <channel> listens or emits, with a label; into goes with listen");
-        Channel c;
-        c.kind = e.Find(L"listen") ? Channel::Kind::Listen : Channel::Kind::Emit;
-        c.name = Get(e, c.kind == Channel::Kind::Listen ? L"listen" : L"emit");
-        c.label = Get(e, L"label");
-        if (!IsChannelName(c.name))
-            return Fail(at, L"a channel's name is a lowercase letter, then lowercase letters, digits, '.', '-' and '_', at most 64 "
-                            L"characters, with no '..' and no '.' at the end; not \"" + c.name + L"\"");
-        if (c.label.size() > kMaxLabel || HasControl(c.label)) return Fail(at, L"a channel's label has at most 80 characters");
-        if (const std::wstring *into = e.Find(L"into")) {
-            if (!IsSettingId(*into))
-                return Fail(at, L"into names a key of the store, read as store.<key>: a lowercase letter, then lowercase letters, digits "
-                                L"and _, 32 at most; not \"" + *into + L"\"");
-            c.into = *into;
+    // <namespace name="..."> with its <action>s and <event>s. Nothing in it is computed; a handler is a
+    // reference to a function of the backend.
+    bool NamespaceOf(const xml::Element &section, size_t at) {
+        if (!OnlyAttributes(section, {L"name"})) return false;
+        Namespace &ns = out_->space;
+        ns.name = Get(section, L"name");
+        if (!IsNamespaceName(ns.name))
+            return Fail(at, L"a namespace's name is parts of lowercase letters, digits and '-', each starting with a letter, joined by '.', "
+                            L"at most 64 characters (you.today); not \"" + ns.name + L"\"");
+        for (const xml::Element &e : section.children) {
+            const size_t eat = starts_[e.line - 1];
+            std::wstring description;
+            if (e.name == L"action") {
+                if (!OnlyAttributes(e, {L"name", L"handler", L"description"}, {L"handler"}) || !Description(e, &description)) return false;
+                Namespace::Action a;
+                a.name = Get(e, L"name");
+                a.description = description;
+                if (!IsActionName(a.name))
+                    return Fail(eat, L"an action's name is a lowercase letter, then lowercase letters, digits and '-' (set-tasks); not \"" + a.name + L"\"");
+                if (ns.FindAction(a.name)) return Fail(eat, L"the namespace has two actions called " + a.name);
+                std::wstring handler;
+                if (!Reference(e, L"handler", &handler) || handler.compare(0, 8, L"Service.") != 0 || !expr::IsName(handler.substr(8)))
+                    return Fail(eat, L"an action's handler is a function of the backend: handler={Service.<name>}");
+                a.handler = handler.substr(8);
+                if (ns.actions.size() >= kMaxActions) return Fail(eat, L"a namespace has at most 16 actions");
+                ns.actions.push_back(std::move(a));
+            } else if (e.name == L"event") {
+                if (!OnlyAttributes(e, {L"name", L"description"}) || !Description(e, &description)) return false;
+                Namespace::Event ev;
+                ev.name = Get(e, L"name");
+                ev.description = description;
+                if (!expr::IsName(ev.name) || ev.name.size() > kMaxActionName)
+                    return Fail(eat, L"an event's name is a name the backend calls it by, Events.<name>: a letter, then letters, digits and _ "
+                                     L"(taskDone); not \"" + ev.name + L"\"");
+                if (ns.HasEvent(ev.name)) return Fail(eat, L"the namespace has two events called " + ev.name);
+                if (ns.events.size() >= kMaxEvents) return Fail(eat, L"a namespace has at most 16 events");
+                ns.events.push_back(std::move(ev));
+            } else {
+                return Fail(eat, L"<namespace> holds <action>s and <event>s, not <" + e.name + L">");
+            }
         }
-        if (out_->FindChannel(c.kind, c.name))
-            return Fail(at, std::wstring(L"the component ") + (c.kind == Channel::Kind::Listen ? L"listens on " : L"emits on ") + c.name +
-                                L" twice");
-        if (out_->channels.size() >= kMaxChannels) return Fail(at, L"a component declares at most 16 channels");
-        out_->channels.push_back(std::move(c));
+        if (ns.actions.empty() && ns.events.empty()) return Fail(at, L"<namespace> holds at least one <action> or <event>");
         return true;
     }
 
-    // What a channel needs of the rest of the file: `into` is the component's data, never one of its
-    // placements' settings; and what only a backend does needs one -- emitting, and listening with no
-    // key to write into.
-    bool CheckChannels() {
-        for (const Channel &c : out_->channels) {
-            if (!c.into.empty() && out_->FindSetting(c.into)) {
-                message_ = L"the channel " + c.name + L" goes into " + c.into +
-                           L", which is a setting: a setting is each placement's, a channel writes the component's data (store)";
-                return false;
-            }
-            if (out_->backend) continue;
-            if (c.kind == Channel::Kind::Emit) {
-                message_ = L"the channel " + c.name + L" is emitted by a backend: the component needs <script lang=\"lua\" context=\"service\">";
-                return false;
-            }
-            if (c.into.empty()) {
-                message_ = L"the channel " + c.name +
-                           L" goes into no key of the store: give it into=\"key\", or a backend that takes it (on_push)";
-                return false;
-            }
-        }
-        // Two channels that write one key would leave it to whichever pushed last.
-        for (size_t i = 0; i < out_->channels.size(); ++i)
-            for (size_t j = i + 1; j < out_->channels.size(); ++j)
-                if (!out_->channels[i].into.empty() && out_->channels[i].into == out_->channels[j].into) {
-                    message_ = L"the channels " + out_->channels[i].name + L" and " + out_->channels[j].name + L" both go into " +
-                               out_->channels[i].into;
-                    return false;
-                }
-        return true;
+    // A namespace's handlers and events are the backend's.
+    bool CheckNamespace() {
+        if (out_->space.name.empty() || out_->backend) return true;
+        message_ = L"the namespace " + out_->space.name + L"'s actions and events are its backend's: the component needs "
+                   L"<script lang=\"lua\" context=\"service\">";
+        return false;
     }
 
     // The addresses <permissions> declares (netallow.h): each entry's form here; whether a wildcard covers a public
@@ -2402,8 +2407,6 @@ private:
             if (FindModule(out_->feed, s.id)) return message_ = said + L"the Feed has a module " + s.id + L" too; give one another id", false;
             if (FindEntry(out_->store, s.id)) return message_ = said + L"<store> has a key " + s.id + L" too; give one another id", false;
             if (FindEntry(out_->vars, s.id)) return message_ = said + L"<var> has a variable " + s.id + L" too; give one another id", false;
-            for (const Channel &c : out_->channels)
-                if (c.into == s.id) return message_ = said + L"the channel " + c.name + L" goes into " + s.id + L" too; give one another id", false;
             auto check = [&](std::vector<SourcePart> &parts, bool address) {
                 for (size_t i = 0; i < parts.size(); ++i) {
                     SourcePart &p = parts[i];
@@ -2498,13 +2501,16 @@ private:
         if (!Plain(&e, 0)) return false;
         if (name == L"meta") return Meta(e, at);
         seenOther_ = true;
-        const bool repeats = name == L"channel" || name == L"permissions" || name == L"fetch";
+        const bool repeats = name == L"permissions" || name == L"fetch";
         if (!repeats && !sections_.insert(name).second) return Fail(at, L"<" + name + L"> is written twice");
         if (name == L"settings") return Settings(e, at);
         if (name == L"feed") return Feed(e, at);
         if (name == L"store" || name == L"var") return Entries(e, at, name == L"store" ? &out_->store : &out_->vars);
         if (name == L"permissions") return PermissionsOf(e, at);
-        if (name == L"channel") return ChannelOf(e, at);
+        if (name == L"namespace") return NamespaceOf(e, at);
+        if (name == L"channel")
+            return Fail(at, L"what other programs may call is declared in <namespace name=\"...\">, with an <action> or an <event> "
+                            L"for each thing");
         if (name == L"reflection") return ReflectionOf(e, at);
         if (name == L"fetch") return FetchOf(e, at);
         if (name == L"sources")
@@ -2771,7 +2777,7 @@ private:
                 pos_ = at;
                 static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
                                                            L"sources", L"keys",     L"script", L"reflection", L"actions",
-                                                           L"store",   L"var",      L"permissions", L"fetch"};
+                                                           L"store",   L"var",      L"permissions", L"fetch", L"namespace"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;

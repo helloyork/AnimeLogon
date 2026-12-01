@@ -769,8 +769,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"network_lan", L"connects to the local network:"},
         {"network_feed", L"connects to an address the person fills in:"},
         {"secret", L"uses tokens the person fills in, each sent only to:"},
-        {"push", L"takes data any program in a signed-in session pushes on the channel(s)"},
-        {"emit", L"sends events any program in a signed-in session can listen to, on the channel(s)"},
+        {"call", L"may be called by any program in a signed-in session:"},
+        {"events", L"sends events any program in a signed-in session can listen to:"},
         {"frontend", L"runs an interface script"},
     };
     std::wstring listed;
@@ -855,7 +855,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                          L". What is filled in there is shared by every person on the computer and shows on the start-up screen too");
     }
     // Keys the markup reads from the Feed and the Store that nothing here writes: a Feed module, a
-    // backend, a push channel (into), a source. Written only by something to come, they read as nil.
+    // backend. Written only by something to come, they read as nil.
     {
         std::set<std::wstring> read;  // as written: Feed.<id> or Store.<key>
         for (const expr::Expression &e : c->expressions)
@@ -866,12 +866,10 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                 }
         for (const alc::Setting &s : c->settings)
             if (!s.from.empty()) read.insert(s.from.substr(0, s.from.find(L'.', 5)));
-        for (const alc::Channel &ch : c->channels)
-            if (!ch.into.empty()) read.erase(L"Feed." + ch.into), read.erase(L"Store." + ch.into);
         for (const alc::FeedModule &m : c->feed) read.erase(L"Feed." + m.id);
         if (!c->backend)
             for (const std::wstring &name : read)
-                notes->push_back(L"the markup reads " + name + L", which no Feed module, backend or push channel writes: it is always nil");
+                notes->push_back(L"the markup reads " + name + L", which no Feed module or backend writes: it is always nil");
     }
     // The addresses it declares keep to the rules, public suffixes and all, as the import requires.
     if (!netallow::CheckComponent(*c, &why)) problems->push_back(why);
@@ -890,26 +888,18 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         if (alc::UsesSettings(src)) line += L", once for each different setting among the placements (each placement reads its own)";
         notes->push_back(line + L"; Fetch." + src.id + L" says when it was updated and checked, and why it failed");
     }
-    // Its push channels, as a tool that feeds it needs to know them.
-    for (const alc::Channel &ch : c->channels) {
-        if (ch.kind == alc::Channel::Kind::Emit) {
-            notes->push_back(L"its backend may emit events on the channel " + ch.name + L", which `animelogon.exe listen " + ch.name +
-                             L"` prints");
-            continue;
-        }
-        std::wstring line = L"it listens on the channel " + ch.name + L": `animelogon.exe push " + ch.name + L" <file.json>` ";
-        if (ch.into.empty()) {
-            line += L"reaches its backend (on_push, channels." + ch.name + L")";
-        } else {
-            line += L"writes " + std::wstring(alc::FindModule(c->feed, ch.into) ? L"Feed." : L"Store.") + ch.into;
-            if (const alc::FeedModule *m = alc::FindModule(c->feed, ch.into))
-                line += m->readonly || m->kind == alc::ModuleKind::Status
-                            ? L", the Feed module it fills (checked by its rules)"
-                            : L"; the Feed page writes it too, and whichever writes last wins";
-            if (c->backend) line += L"; its backend may take each push too (on_push)";
-        }
-        notes->push_back(line);
-    }
+    // Its namespace, as a program that calls it needs to know it.
+    for (const alc::Namespace::Action &a : c->space.actions)
+        notes->push_back(L"`animelogon.exe call " + c->space.name + L" " + a.name + L" <text>` calls its backend's Service." + a.handler +
+                         L" while it runs (on a lock screen or the start-up screen that shows it), and prints what it answers");
+    for (const alc::Namespace::Event &e : c->space.events)
+        notes->push_back(L"its backend may send Events." + e.name + L"(text), which `animelogon.exe listen " + c->space.name + L" " + e.name +
+                         L"` prints");
+    if (c->backend)
+        for (const alc::Namespace::Action &a : c->space.actions)
+            if (!scriptcheck::Defined(c->backend->source).count(a.handler))
+                notes->push_back(L"warning: the action " + a.name + L" calls Service." + a.handler +
+                                 L", which the backend script does not seem to define (a call of it fails with \"undefined\")");
     if (plays)
         notes->push_back(L"it plays sounds, heard only where the AnimeLogon app lets components make sound (off until switched on); "
                          L"each is decoded as it is imported and may last 10 seconds");

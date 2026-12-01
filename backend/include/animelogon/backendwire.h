@@ -64,13 +64,10 @@ constexpr const wchar_t *kScreenPipeSddl = L"D:P(A;;GA;;;SY)";
 enum class Kind : uint8_t {
     // to a host
     Start = 1, Instances = 2, Call = 3, Changed = 4, Refused = 5, Stop = 6,
-    // A value pushed on a channel the component listens on (channels.h): `function` is the
-    // channel, `values` the value alone (nil for none). Also service -> agent.
-    Push = 7,
     // from a host
     Ready = 20, Failed = 21, Write = 22, Reply = 23, Log = 24, Timeout = 25, Stopped = 26,
-    // An event the backend emits on a channel it declares: `function` is the channel, `values` the
-    // value alone (nil for none). Also agent -> service.
+    // An event the backend sends with Events.<name>(text) (its <namespace>'s): `function` is the
+    // event's name, `values` the text alone. Also agent -> service.
     Emit = 27,
     // signal("name", value, placement) for the frontend scripts (see above). Also agent -> service and
     // service -> overlay.
@@ -92,7 +89,7 @@ enum class Kind : uint8_t {
 // backend's private block.
 enum class Block : uint8_t { Store = 0, Private = 1 };
 // Who wrote to a block.
-enum class Source : uint8_t { Feed = 0, Backend = 1, Push = 2, Screen = 3 };
+enum class Source : uint8_t { Feed = 0, Backend = 1, Screen = 3 };
 
 // A key set to a value, or removed.
 struct Change {
@@ -146,10 +143,6 @@ struct Message {
     // Policy: {allow = {address pattern...}, secrets = {<id> = {value = ..., bind = {pattern...}}}},
     // the Feed addresses already put in as patterns (netallow.h).
     expr::Value policy;
-    // Start, Run: the component's push channels as its backend sees them (backendruntime.h):
-    // {last = {channel = the last value pushed}, listen = {channels...}, emit = {channels...}}; a
-    // Run carries `last` alone, the Manager adds the rest from component.alc.
-    expr::Value channels;
     // Bytes that are not text. Start: component.alc as installed, for its <fetch>es; Picture: the
     // picture as a canonical bitmap (componentdata.h); Fetched: the body of a fetch asked for as
     // binary (its `body` left out of `values`).

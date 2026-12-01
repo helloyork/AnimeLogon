@@ -5,7 +5,7 @@
 // keeping it, readable by SYSTEM alone, in the component's folder. The lock screen reads the files
 // itself as they change.
 //
-// Writes from elsewhere -- a component's backend, a push channel -- come in through Write, from
+// Writes from elsewhere -- a component's backend, its frontend script -- come in through Write, from
 // whichever part of the service takes them, and are checked and kept the same way, one at a time
 // with the Feed's. The Feed page's lock (settings app) is not looked at here: it only keeps the page
 // from opening in a window without an administrator's rights.
@@ -32,8 +32,8 @@ public:
     // refused. `after` gets the block as it is now (null: not wanted).
     bool Write(const std::wstring &component, const animelogon::componentdata::Write &write,
                animelogon::expr::Value *after, std::wstring *why);
-    // Told of each write the Feed page or a push channel made, once it is kept, with the block as it
-    // is now: the components' running backends hear of it (on_change). Set before Start.
+    // Told of each write the Feed page made, once it is kept, with the block as it
+    // is now: the components' running backends hear of it (onChange). Set before Start.
     using Observer = std::function<void(const std::wstring &component, const animelogon::componentdata::Write &write,
                                         const animelogon::expr::Value &after)>;
     void Observe(Observer observer) { observer_ = std::move(observer); }

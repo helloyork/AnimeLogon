@@ -15,18 +15,12 @@
 //                        what it returns is the answer, `return nil, "why"` a failure. `caller` is
 //                        the placement that called ({id, theme, display, settings}) or nil.
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
-//   onChange(fn)         fn(keys, from) when the Feed page or a push channel changed the store while
-//                        the backend runs; `from` is "feed" or "push"
+//   onChange(fn)         fn(keys, from) when the Feed page or the lock screen's frontend script
+//                        changed the store while the backend runs; `from` is "page" or "screen"
 //   onStop(fn)           fn() as the backend ends; it has 5 seconds
-//   on_push("name", fn)  fn(value, name) for each value pushed on the channel `name` while the
-//                        backend runs (a channel it declares with <channel listen>); a push that
-//                        goes into the store reaches onChange first, as "push"
-//   channels             the last value pushed on each channel it listens on, by name: those the
-//                        locked person pushed since the computer started (on the start-up screen,
-//                        the last anybody pushed), kept up as pushes arrive
-//   emit("name", value)  sends an event on `name` (a channel it declares with <channel emit>), which
-//                        waits in the service for a program listening to it (animelogon.exe
-//                        listen); goes out after what the same run wrote to the store
+//   Events.<name>(text)  sends the event <name> of its <namespace> with `text`, which waits in the
+//                        service for a program listening to it (animelogon.exe listen); goes out
+//                        after what the same run wrote to the store
 //   Session              {state = "locked" | "startup", user = the person's account name or nil}
 //   json.decode/encode, xml.decode, rss.decode, ics.decode   (luaenv.h)
 //   picture(bytes [, side])   decodes an image's bytes (a fetch with binary = true) here, in the
@@ -80,7 +74,8 @@ constexpr size_t kMaxTimers = 256;
 constexpr size_t kMaxHandlers = 32;  // on_change, on_instances, on_stop: each
 constexpr size_t kMaxReturns = 16;   // values a service function answers with
 constexpr size_t kMaxWaiting = 256;  // handlers waiting at once
-constexpr size_t kMaxEmits = 16;     // events one run of the script emits
+constexpr size_t kMaxEmits = 16;     // events one run of the script sends
+constexpr size_t kMaxEventText = 16 * 1024;  // bytes of an event's text
 constexpr double kShortestTimer = 1.0;
 constexpr int kMaxLogLines = 100;    // lines one run may print
 constexpr size_t kMaxSockets = 8;          // WebSockets one backend has open at once
@@ -128,7 +123,7 @@ public:
 
 private:
     struct Task;
-    enum class What { Main, Call, Timer, Change, Instances, Stop, Push, Socket };
+    enum class What { Main, Call, Timer, Change, Instances, Stop, Socket };
 
     struct Timer {
         uint64_t id = 0;
@@ -173,8 +168,7 @@ private:
     static int OnChange(lua_State *L);
     static int OnInstances(lua_State *L);
     static int OnStop(lua_State *L);
-    static int OnPush(lua_State *L);
-    static int Emit(lua_State *L);
+    static int SendEvent(lua_State *L);
     static int Offline(lua_State *L);
     static int Picture(lua_State *L);
     static int Requests(lua_State *L);
@@ -199,11 +193,7 @@ private:
     std::vector<Timer> timers_;
     uint64_t timerId_ = 0;
     std::vector<int> onChange_, onInstances_, onStop_;
-    // Push channels: handlers by the channel they listen to, the channels it declares, and the
-    // events this run emitted, sent once its writes have gone.
-    std::map<std::string, std::vector<int>> onPush_;
-    size_t pushHandlers_ = 0;
-    std::set<std::string> listens_, emits_;
+    // The events this run sent (Events.<name>), sent once its writes have gone.
     std::vector<Message> emitted_;
     std::map<lua_State *, std::unique_ptr<Task>> tasks_;
     std::map<uint64_t, Task *> waiting_;

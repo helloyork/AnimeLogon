@@ -26,10 +26,10 @@ bool ProcessIdOf(const std::wstring &text, unsigned long *out) {
 Role ReadArguments(const std::vector<std::wstring> &args, Arguments *out) {
     if (args.size() == 1 && args[0] == L"--agent") return Role::Agent;
     if (args.size() == 1 && args[0] == L"--restore-lock-screen") return Role::RestoreLockScreen;
-    // push and listen, with nothing but a sandbox before them. A file the shell passes is a full
+    // call and listen, with nothing but a sandbox before them. A file the shell passes is a full
     // path, never these words.
     const size_t verb = args.size() >= 3 && args[0] == L"--sandbox" ? 2 : 0;
-    if (args.size() > verb && (args[verb] == L"push" || args[verb] == L"listen")) {
+    if (args.size() > verb && (args[verb] == L"call" || args[verb] == L"listen")) {
         if (verb) {
             out->sandbox = true;
             out->dir = args[1];

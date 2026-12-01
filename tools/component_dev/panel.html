@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- component_dev's panel (main.cpp): the component's situation, store, Feed modules, push channels,
+<!-- component_dev's panel (main.cpp): the component's situation, store, Feed modules, namespace,
      settings, and what its scripts print and do. Talks to the program by chrome.webview messages
      only; it loads nothing from anywhere. -->
 <html lang="en">
@@ -59,7 +59,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ln { display: grid; grid-template-columns: 58px 64px 1fr; gap: 6px; padding: 0 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ln .t, .ln .s { color: var(--dim); }
 .ln.notable .x { color: var(--dim); }
-.ln.notable.src-screen .x, .ln.notable.src-push .x { color: var(--text); }
+.ln.notable.src-screen .x, .ln.notable.src-namespace .x { color: var(--text); }
 .ln .x.fail { color: var(--bad); }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; font-size: 12px; }
@@ -104,7 +104,7 @@ td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-n
   <button role="tab" data-tab="records">Calls &amp; requests</button>
   <button role="tab" data-tab="store">Store</button>
   <button role="tab" data-tab="feed">Feed</button>
-  <button role="tab" data-tab="push">Push</button>
+  <button role="tab" data-tab="namespace">Namespace</button>
   <button role="tab" data-tab="settings">Settings</button>
 </nav>
 <main>
@@ -113,7 +113,7 @@ td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-n
       <select id="logFilter" aria-label="Show">
         <option value="">Everything</option><option value="print">Script output only</option>
         <option value="backend">Backend</option><option value="frontend">Frontend</option><option value="network">Network</option>
-        <option value="screen">Screen</option><option value="push">Push</option><option value="tool">Tool</option>
+        <option value="screen">Screen</option><option value="namespace">Namespace</option><option value="tool">Tool</option>
       </select>
       <span class="grow"></span>
       <button id="clearLog">Clear</button>
@@ -138,7 +138,7 @@ td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-n
     </div>
   </div>
   <div class="pane" id="pane-feed"><div class="scroll" id="feed"></div></div>
-  <div class="pane" id="pane-push"><div class="scroll" id="push"></div></div>
+  <div class="pane" id="pane-namespace"><div class="scroll" id="namespace"></div></div>
   <div class="pane" id="pane-settings"><div class="scroll" id="settings"></div></div>
 </main>
 <script>
@@ -206,7 +206,7 @@ function drawComponent() {
   if (!comp.network || !comp.network.length) net.append(el('div', { class: 'dim', text: 'The component lists no address: every request it makes is refused (blocked).' }));
   else for (const a of comp.network) net.append(el('div', {}, el('span', { class: 'mono', text: a.url }), el('span', { class: 'dim', text: a.label ? '  ' + a.label : '' })));
   drawFeed();
-  drawPush();
+  drawNamespace();
   drawSettings();
   drawSources();
 }
@@ -253,7 +253,7 @@ function drawLog() {
   const box = $('log');
   box.replaceChildren(...logLines.filter(shownSource).slice(-3000).map(lineEl));
   $('logScroll').scrollTop = $('logScroll').scrollHeight;
-  drawEmits();
+  drawEvents();
 }
 function addLines(lines) {
   const scroller = $('logScroll');
@@ -265,7 +265,7 @@ function addLines(lines) {
   while (logLines.length > 20000) logLines.shift();
   while ($('log').childElementCount > 3000) $('log').firstElementChild.remove();
   if (atEnd) scroller.scrollTop = scroller.scrollHeight;
-  if (lines.some(l => l.source === 'push')) drawEmits();
+  if (lines.some(l => l.source === 'namespace')) drawEvents();
 }
 
 // --- calls and requests ---
@@ -370,30 +370,25 @@ function feedField(m) {
   return el('div', { class: 'field' }, ...kids);
 }
 
-// --- push channels ---
-function drawPush() {
-  const box = $('push');
-  const listen = (comp.channels || []).filter(c => c.kind === 'listen'), emit = (comp.channels || []).filter(c => c.kind === 'emit');
-  if (!listen.length && !emit.length) { box.replaceChildren(el('div', { class: 'empty', text: 'The component declares no push channel.' })); return; }
+// --- its namespace ---
+function drawNamespace() {
+  const box = $('namespace');
+  const ns = comp.namespace || { name: '', actions: [], events: [] };
+  if (!ns.name) { box.replaceChildren(el('div', { class: 'empty', text: 'The component has no namespace.' })); return; }
   const kids = [];
-  if (listen.length) {
-    const sel = el('select', {}, ...listen.map(c => el('option', { value: c.name, text: c.name + (c.into ? ' → store.' + c.into : ' (to the backend only)') })));
-    const area = el('textarea', { rows: 6, spellcheck: 'false' });
-    area.value = '{}';
+  for (const a of ns.actions) {
+    const area = el('textarea', { rows: 4, spellcheck: 'false' });
     const err = el('div', { class: 'err' });
-    const send = value => { pending['push'] = err; err.textContent = ''; post('push', { channel: sel.value, value }); };
-    kids.push(el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: 'Push' }), el('span', { class: 'dim', text: 'as animelogon.exe push <channel> would' })),
-      sel, area, el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Push', onclick: () => {
-        try { send(JSON.parse(area.value)); } catch (e) { err.textContent = 'Not JSON: ' + e.message; }
-      } }), el('button', { text: 'Push null', title: 'Removes the key the channel goes into', onclick: () => send(null) })), err));
+    kids.push(el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: a.name }), el('span', { class: 'dim', text: 'Service.' + a.handler + ' · as animelogon.exe call ' + ns.name + ' ' + a.name + ' would · ' + a.description })),
+      area, el('div', { class: 'row' }, el('button', { class: 'primary', text: 'Call', onclick: () => { pending['call'] = err; err.textContent = ''; post('call', { action: a.name, text: area.value }); } })), err));
   }
-  if (emit.length) kids.push(el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: 'Emitted' }), el('span', { class: 'dim', text: emit.map(c => c.name).join(', ') })), el('div', { class: 'now', id: 'emits' })));
+  if (ns.events.length) kids.push(el('div', { class: 'field' }, el('div', { class: 'head' }, el('b', { text: 'Events sent' }), el('span', { class: 'dim', text: ns.events.map(e => e.name).join(', ') })), el('div', { class: 'now', id: 'events' })));
   box.replaceChildren(...kids);
-  drawEmits();
+  drawEvents();
 }
-function drawEmits() {
-  const box = document.getElementById('emits');
-  if (box) box.textContent = logLines.filter(l => l.source === 'push' && l.text.startsWith('emitted')).slice(-50).map(l => l.at.toFixed(2) + '  ' + l.text).join('\n') || 'nothing yet';
+function drawEvents() {
+  const box = document.getElementById('events');
+  if (box) box.textContent = logLines.filter(l => l.source === 'namespace' && l.text.startsWith('sent')).slice(-50).map(l => l.at.toFixed(2) + '  ' + l.text).join('\n') || 'nothing yet';
 }
 
 // --- settings ---

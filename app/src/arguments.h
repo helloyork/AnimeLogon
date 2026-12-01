@@ -7,7 +7,7 @@
 //   --tray           the icon instead of the window, in the sandbox if one is given (tray.h)
 //   --after <pid>    waits for that process to end before it starts: the window opening itself
 //                    again with an administrator's rights, at a page only such a window opens
-//   push, listen     a push channel's command line instead of the window (pushcli.h); only
+//   call, listen     a namespace's command line instead of the window (callcli.h); only
 //                    --sandbox <dir> may come before it
 //   <file>           a theme package or a component package to import, or a plugin to install, as
 //                    a double click on an .altheme, .alcomp or .alplugin file asks for
@@ -25,7 +25,7 @@ enum class Role {
     Agent,         // --agent, alone: the service's agent in the signed-in person's session (agent.h)
     RestoreLockScreen,  // --restore-lock-screen, alone: puts back the person's own lock screen picture (lockscreen.h)
     Helper,        // the elevated helper: a first argument that starts with '-' and is none of the app's (commit.h)
-    Command,       // push or listen, after --sandbox <dir> or not: a push channel's command line (pushcli.h)
+    Command,       // call or listen, after --sandbox <dir> or not: a namespace's command line (callcli.h)
     Unrecognized,  // the app's arguments, but not as it takes them
 };
 
@@ -36,7 +36,7 @@ struct Arguments {
     std::wstring show;  // what to come up at
     std::wstring open;  // the file to import or install, as given
     unsigned long after = 0;  // the process to wait for, 0 for none
-    std::vector<std::wstring> command;  // Role::Command: the arguments from push or listen on
+    std::vector<std::wstring> command;  // Role::Command: the arguments from call or listen on
 };
 
 // The arguments after the program's own name. `out` is filled for Role::App.

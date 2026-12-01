@@ -10,7 +10,7 @@
 // What it pretends, at a click (Situation): the sign-in screen at startup or a person's lock screen;
 // the backend not there (never started: service.ready false, every call "unavailable"); the machine
 // off the network (every request fails). Besides those it fills in the Feed modules as the Feed page
-// would, pushes on the channels the component listens to as a program would, edits the store, empties
+// would, calls the actions of its <namespace> as a program would, edits the store, empties
 // it, and keeps a log of everything the scripts print and do: each call with how long its answer took,
 // each request with its outcome -- sent, or refused by the network list -- and what the screen would
 // do for the actions it is asked.
@@ -59,7 +59,7 @@ struct Situation {
 struct LogLine {
     uint64_t seq = 0;
     double at = 0;          // seconds since the tool started
-    std::wstring source;    // backend, frontend, network, screen, push, tool
+    std::wstring source;    // backend, frontend, network, screen, namespace, tool
     std::wstring text;
     bool notable = false;
 };
@@ -175,9 +175,9 @@ public:
     bool WriteFeed(const std::wstring &module, const std::optional<expr::Value> &value, std::wstring *why);
     // A secret module's value for development (empty clears it), kept in the scratch folder only.
     bool SetSecret(const std::wstring &module, const std::wstring &value, std::wstring *why);
-    // A value pushed on a channel the component listens on, as animelogon.exe push would; none removes
-    // the key it goes into.
-    bool Push(const std::wstring &channel, const std::optional<expr::Value> &value, std::wstring *why);
+    // A call of an action of its <namespace> with `text`, as animelogon.exe call would; its answer is
+    // logged as a call's.
+    bool CallAction(const std::wstring &action, const std::wstring &text, std::wstring *why);
     // Both blocks emptied, as for a component just installed, and the screen up again.
     void EmptyStore();
     // The Feed modules' sample values (<feed> sample) written into the store.
@@ -238,7 +238,6 @@ private:
     std::map<std::wstring, std::wstring> values_;
     expr::Value store_, private_;
     std::map<std::wstring, std::wstring> secrets_;
-    std::map<std::wstring, expr::Value> lastPushed_;
     data::Snapshot data_;
     backend::Health health_;
 

@@ -163,8 +163,7 @@ void Runtime::OpenApi() {
             const char *name;
             lua_CFunction f;
         } functions[] = {{"every", &Runtime::Every},         {"after", &Runtime::After},       {"onChange", &Runtime::OnChange},
-                         {"onInstances", &Runtime::OnInstances}, {"onStop", &Runtime::OnStop}, {"fetch", &Runtime::Offline},
-                         {"on_push", &Runtime::OnPush},        {"emit", &Runtime::Emit}};
+                         {"onInstances", &Runtime::OnInstances}, {"onStop", &Runtime::OnStop}, {"fetch", &Runtime::Offline}};
         for (const auto &f : functions) {
             lua_pushcfunction(L, f.f);
             luaenv::SetGlobal(L, f.name);
@@ -176,6 +175,16 @@ void Runtime::OpenApi() {
         // Pictures from bytes (a fetch's binary body), for the markup to show.
         lua_pushcfunction(L, &Runtime::Picture);
         luaenv::SetGlobal(L, "picture");
+        // Events: a function for each event its <namespace> has, which sends it.
+        lua_newtable(L);
+        if (decl_)
+            for (const alc::Namespace::Event &e : decl_->space.events) {
+                const std::string name = ToUtf8(e.name);
+                lua_pushlstring(L, name.data(), name.size());
+                lua_pushcclosure(L, &Runtime::SendEvent, 1);
+                lua_setfield(L, -2, name.c_str());
+            }
+        luaenv::SetGlobal(L, "Events");
     });
 }
 
@@ -219,19 +228,6 @@ bool Runtime::Start(const Message &start) {
     SetSecrets(secrets_);
     if (network_) OpenNetwork();
     SetInstances(start.instances);
-    // Its push channels: those it declares, and the last value pushed on each it listens on.
-    expr::Value last;
-    if (const expr::Table *c = start.channels.table()) {
-        for (const auto &[key, set] : {std::pair<const wchar_t *, std::set<std::string> *>{L"listen", &listens_}, {L"emit", &emits_}})
-            if (const expr::Table *names = c->Field(key).table())
-                for (const expr::Value &n : names->list)
-                    if (n.type() == expr::Value::Type::String) set->insert(ToUtf8(n.string()));
-        last = c->Field(L"last");
-    }
-    state_->Protected([&](lua_State *L) {
-        luaenv::Push(L, last.table() ? last : EmptyTable());
-        luaenv::SetGlobal(L, "channels");
-    });
     // AnimeLogon's program for the sources first, so it has the functions as they are given; then
     // the component's own script, when it has one.
     mainError_.clear();
@@ -652,7 +648,7 @@ void Runtime::Take(const Message &m) {
             if (m.from == Source::Backend || m.block != Block::Store || m.changes.empty()) break;
             std::vector<std::string> keys;
             for (const Change &c : m.changes) keys.push_back(ToUtf8(c.key));
-            const char *from = m.from == Source::Feed ? "page" : m.from == Source::Screen ? "screen" : "push";
+            const char *from = m.from == Source::Feed ? "page" : "screen";
             Handlers(onChange_, What::Change, [&](lua_State *L) {
                 lua_createtable(L, (int)keys.size(), 0);
                 for (size_t i = 0; i < keys.size(); ++i) {
@@ -660,27 +656,6 @@ void Runtime::Take(const Message &m) {
                     lua_rawseti(L, -2, (lua_Integer)(i + 1));
                 }
                 lua_pushstring(L, from);
-                return 2;
-            });
-            break;
-        }
-        case Kind::Push: {
-            const std::string name = ToUtf8(m.function);
-            const expr::Value value = m.values.empty() ? expr::Value() : m.values[0];
-            if (!listens_.count(name)) break;
-            // channels.<name> follows, whether or not anything listens to it.
-            state_->Protected([&](lua_State *L) {
-                if (lua_getglobal(L, "channels") == LUA_TTABLE) {
-                    luaenv::Push(L, value);
-                    lua_setfield(L, -2, name.c_str());
-                }
-                lua_pop(L, 1);
-            });
-            const auto it = onPush_.find(name);
-            if (it == onPush_.end()) break;
-            Handlers(it->second, What::Push, [&](lua_State *L) {
-                luaenv::Push(L, value);
-                lua_pushlstring(L, name.data(), name.size());
                 return 2;
             });
             break;
@@ -894,37 +869,23 @@ int Runtime::Signal(lua_State *L) {
     return 0;
 }
 
-int Runtime::OnPush(lua_State *L) {
+// Events.<name>(text) (upvalue: the name): the event goes to the service once this run's writes
+// have, for a program listening to it.
+int Runtime::SendEvent(lua_State *L) {
     Runtime *r = Of(L);
-    const std::string name = luaL_checkstring(L, 1);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
-    if (!r->listens_.count(name))
-        return luaL_error(L, "the component does not listen on the channel %s: declare <channel listen=\"%s\">", name.c_str(), name.c_str());
-    if (r->pushHandlers_ >= kMaxHandlers) return luaL_error(L, "on_push takes at most %d functions", (int)kMaxHandlers);
-    lua_settop(L, 2);
-    r->onPush_[name].push_back(luaL_ref(L, LUA_REGISTRYINDEX));
-    ++r->pushHandlers_;
-    return 0;
-}
-
-int Runtime::Emit(lua_State *L) {
-    Runtime *r = Of(L);
-    const std::string name = luaL_checkstring(L, 1);
-    if (!r->emits_.count(name))
-        return luaL_error(L, "the component does not emit on the channel %s: declare <channel emit=\"%s\">", name.c_str(), name.c_str());
-    expr::Value value;
-    std::wstring why;
-    if (!lua_isnoneornil(L, 2) && !luaenv::ToValue(L, 2, &value, &why))
-        return luaL_error(L, "an event's value is data: %s", ToUtf8(why).c_str());
-    if (r->emitted_.size() >= kMaxEmits) return luaL_error(L, "a backend emits at most %d events at a time", (int)kMaxEmits);
+    size_t n = 0;
+    const char *text = luaL_checklstring(L, 1, &n);
+    if (n > kMaxEventText) return luaL_argerror(L, 1, "an event's text is at most 16 KB");
+    const std::wstring words = FromUtf8(std::string_view(text, n));
+    if (ToUtf8(words) != std::string(text, n)) return luaL_argerror(L, 1, "an event's text is UTF-8 text");
+    if (r->emitted_.size() >= kMaxEmits) return luaL_error(L, "a backend sends at most %d events at a time", (int)kMaxEmits);
     Message m;
     m.kind = Kind::Emit;
     m.component = r->component_;
-    m.function = FromUtf8(name);
-    m.values = {value};
+    m.function = FromUtf8(lua_tostring(L, lua_upvalueindex(1)));
+    m.values = {expr::Value::String(words)};
     r->emitted_.push_back(std::move(m));
-    lua_pushboolean(L, 1);
-    return 1;
+    return 0;
 }
 
 int Runtime::Offline(lua_State *L) {

@@ -14,7 +14,7 @@ bool KnownKind(uint8_t k) {
         case Kind::Start: case Kind::Instances: case Kind::Call: case Kind::Changed: case Kind::Refused: case Kind::Stop:
         case Kind::Ready: case Kind::Failed: case Kind::Write: case Kind::Reply: case Kind::Log: case Kind::Timeout:
         case Kind::Stopped: case Kind::Run: case Kind::Uncover: case Kind::StopAll: case Kind::Strike: case Kind::Clean:
-        case Kind::Cover: case Kind::Store: case Kind::Push: case Kind::Emit: case Kind::Signal:
+        case Kind::Cover: case Kind::Store: case Kind::Emit: case Kind::Signal:
         case Kind::Fetch: case Kind::Fetched: case Kind::WsOpen: case Kind::WsSend: case Kind::WsClose: case Kind::WsMessage:
         case Kind::WsClosed: case Kind::Policy: case Kind::Secrets: case Kind::Picture:
             return true;
@@ -236,7 +236,6 @@ std::string Encode(const Message &m) {
         w.Value(c.value);
     }
     w.Value(m.whole);
-    w.Value(m.channels);
     // The network's.
     w.Byte(m.network ? 1 : 0);
     w.Number(m.secrets.size());
@@ -291,7 +290,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
     for (size_t i = 0; i < n; ++i)
         if (!r.Value(&m.values[i])) return done(false);
     if (!r.Flag(&m.ok) || !r.Text(&m.text) || !r.Byte(&block) || !r.Byte(&from)) return done(false);
-    if (block > 1 || from > 3) return done(r.Fail(L"not a block or source"));
+    if (block > 1 || from > 3 || from == 2) return done(r.Fail(L"not a block or source"));
     m.block = (Block)block;
     m.from = (Source)from;
     if (!r.Count(&n)) return done(false);
@@ -300,7 +299,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Text(&c.key) || !r.Flag(&c.remove) || !r.Value(&c.value)) return done(false);
         m.changes.push_back(std::move(c));
     }
-    if (!r.Value(&m.whole) || !r.Value(&m.channels)) return done(false);
+    if (!r.Value(&m.whole)) return done(false);
     // The network's.
     if (!r.Flag(&m.network) || !r.Count(&n)) return done(false);
     if (n > 256) return done(r.Fail(L"too many secrets"));

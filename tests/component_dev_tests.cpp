@@ -60,16 +60,16 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
   <text id="name" label="Name" pattern="[a-z]+"/>
   <secret id="token" label="Token" bind="https://example.invalid/*"/>
 </feed>
-<channel listen="dev.in" into="pushed" label="In"/>
-<channel listen="dev.raw" label="Raw"/>
-<channel emit="dev.out" label="Out"/>
+<namespace name="dev.test">
+  <action name="raw" handler={Service.raw} description="Takes a text"/>
+  <event name="out" description="Says what came in"/>
+</namespace>
 <permissions><http url="https://example.invalid/*" description="Test"/></permissions>
 <store>
   <number id="starts" default="0"/>
   <text id="session"/>
   <text id="secret"/>
   <text id="changed" max="200"/>
-  <record id="pushed"><number id="a"/></record>
   <text id="raw"/>
   <toggle id="extra"/>
 </store>
@@ -83,7 +83,7 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
     return r and "ok" or why
   end
   onChange(function(keys, from) Store.changed = from .. ":" .. table.concat(keys, ",") end)
-  on_push("dev.raw", function(v) Store.raw = v; emit("dev.out", {got = v}) end)
+  function Service.raw(text) Store.raw = text; Events.out("got " .. text) return "took " .. text end
   print("started on the " .. Session.state)
 </script>
 <panel><line><button on:press={Service.ping(1)}><text>{Store.starts}</text></button></line></panel>
@@ -423,15 +423,10 @@ TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     CHECK(b.host->WriteFeed(L"name", expr::Value::String(L"abc"), &why));
     CHECK(b.StoreSays(L"name", L"abc"));
     CHECK(b.Until([&] { return b.StoreSays(L"changed", L"page:name"); }));
-    // A push into the store reaches on_change; one without `into` reaches on_push, which emits.
-    auto t = std::make_shared<expr::Table>();
-    t->fields[L"a"] = expr::Value::Number(1);
-    CHECK(b.host->Push(L"dev.in", expr::Value::Of(t), &why));
-    CHECK(b.Store(L"pushed").table() != nullptr);
-    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"push:pushed"); }));
-    CHECK(b.host->Push(L"dev.raw", expr::Value::String(L"hi"), &why));
-    CHECK(b.Until([&] { return b.StoreSays(L"raw", L"hi") && b.Logged(L"emitted on dev.out"); }));
-    CHECK(!b.host->Push(L"dev.out", expr::Value::String(L"x"), &why));
+    // An action of its namespace, called as a program would: its handler takes the text and sends an event.
+    CHECK(b.host->CallAction(L"raw", L"hi", &why));
+    CHECK(b.Until([&] { return b.StoreSays(L"raw", L"hi") && b.Logged(L"sent out: \"got hi\""); }));
+    CHECK(!b.host->CallAction(L"out", L"x", &why));
     // A store edit as far as a backend could write one; the backend hears of it as a Feed change.
     auto edited = std::make_shared<expr::Table>(*b.host->store().table());
     edited->fields[L"extra"] = expr::Value::Boolean(true);
