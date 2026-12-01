@@ -1,6 +1,7 @@
 # Drawing skins with Direct2D: on the logon screen, and in previews.
 add_library(animelogon_render STATIC
     src/autocolor.cpp
+    src/boxview.cpp
     src/componentimages.cpp
     src/skinpreview.cpp
     src/skinview.cpp)

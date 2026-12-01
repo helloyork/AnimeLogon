@@ -14,6 +14,7 @@
 
 #include "animelogon/files.h"
 #include "animelogon/log.h"
+#include "skinparts.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -852,6 +853,24 @@ std::wstring Cased(const std::wstring &text, skin::Case textCase, const std::wst
 
 }  // namespace
 
+namespace parts {
+
+D2D1_COLOR_F Color(uint32_t argb, float opacity) { return ColorOf(argb, opacity); }
+bool HasFamily(IDWriteFactory *write, const std::wstring &family) { return animelogon::HasFamily(write, family); }
+void Image(ID2D1DeviceContext *dc, ID2D1Bitmap1 *bitmap, const D2D1_RECT_F &box, float radius, float opacity, skin::Fit fit, bool ellipse) {
+    PaintImage(dc, bitmap, box, radius, opacity, fit, ellipse);
+}
+void Figure(ID2D1DeviceContext *dc, ID2D1Factory *factory, const skin::Text &text, float px, const D2D1_RECT_F &box) {
+    // The shape drawn as a line would draw it in place: an inline object at the box's top left.
+    skin::Text t = text;
+    t.live = skin::Live{};
+    auto *figure = new animelogon::Figure(dc, factory, t, px, 0.0f, box.right - box.left, box.bottom - box.top, 0.0f);
+    figure->Draw(nullptr, nullptr, box.left, box.top, FALSE, FALSE, nullptr);
+    figure->Release();
+}
+
+}  // namespace parts
+
 float PanelShift(float lo, float hi, float limit) {
     const float size = hi - lo;
     if (size >= limit) return std::round((limit - size) / 2.0f - lo);  // centred
@@ -907,7 +926,31 @@ void SkinView::Release() {
 
 namespace {
 
-// Whether anything in `skin` moves on its own: eases, plays an <animate>, comes in or goes out.
+// Calls `f` with the Live of each element box `b` holds, and of those they hold.
+template <class F>
+void EachBoxLive(const skin::Box &b, F &f) {
+    for (const skin::Box &c : b.children) {
+        if (c.kind != skin::Box::Kind::Element) continue;
+        f(c.live);
+        EachBoxLive(c, f);
+    }
+}
+
+// Whether a box `b` holds, or one of those, moves on its own: plays a CSS animation, counts,
+// comes in or goes out.
+bool BoxesMove(const skin::Box &b) {
+    for (const skin::Box &c : b.children) {
+        if (c.kind != skin::Box::Kind::Element) continue;
+        const skin::Live &l = c.live;
+        if (!c.animations.empty() || !l.motions.empty() || l.in.kind != skin::Enter::None || l.out.kind != skin::Enter::None ||
+            l.leaving >= 0.0 || BoxesMove(c))
+            return true;
+    }
+    return false;
+}
+
+// Whether anything in `skin` moves on its own: eases, plays an <animate> or a CSS animation, comes
+// in or goes out.
 bool Moves(const skin::Resolved &skin) {
     auto moves = [](const skin::Live &l) {
         return !l.motions.empty() || !l.animations.empty() || l.in.kind != skin::Enter::None ||
@@ -915,6 +958,7 @@ bool Moves(const skin::Resolved &skin) {
     };
     for (const skin::Panel &p : skin.panels) {
         if (moves(p.live)) return true;
+        if (p.root && BoxesMove(*p.root)) return true;
         for (const skin::Line &l : p.lines) {
             if (moves(l.live)) return true;
             for (const skin::Text &t : l.texts)
@@ -924,15 +968,27 @@ bool Moves(const skin::Resolved &skin) {
     return false;
 }
 
-// Calls `f` with each panel's, line's and element's Live in `skin`.
+// Calls `f` with each panel's, line's and element's Live in `skin`, boxes' included (a box
+// panel's root box is the panel's own Live).
 template <class R, class F>
 void EachLive(R &skin, F f) {
     for (auto &p : skin.panels) {
         f(p.live);
+        if (p.root) EachBoxLive(*p.root, f);
         for (auto &l : p.lines) {
             f(l.live);
             for (auto &t : l.texts) f(t.live);
         }
+    }
+}
+
+// Calls `f` with each box `b` holds, and each of those holds, before what it holds (the order
+// a box panel's spectra are counted in).
+template <class F>
+void EachBox(const skin::Box &b, F &f) {
+    for (const skin::Box &c : b.children) {
+        f(c);
+        EachBox(c, f);
     }
 }
 
@@ -1000,10 +1056,18 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
     std::vector<Audio> before = std::move(spectra_);
     skin_ = skin;
     drawn_ = skin_;
-    animated_ = Moves(skin_);
+    animated_ = Moves(skin_) || !transitions_.empty();
     everySecond_ = false;
     spectra_.clear();
-    for (size_t p = 0; p < skin_.panels.size(); ++p)
+    for (size_t p = 0; p < skin_.panels.size(); ++p) {
+        // A box panel's spectra, counted in the order its boxes are written.
+        if (skin_.panels[p].root) {
+            size_t n = 0;
+            auto spectrum = [&](const skin::Box &b) {
+                if (b.tag == L"spectrum" && b.item) spectra_.push_back({p, kBoxLine, n++, {}, &*b.item});
+            };
+            EachBox(*skin_.panels[p].root, spectrum);
+        }
         for (size_t l = 0; l < skin_.panels[p].lines.size(); ++l) {
             const skin::Line &line = skin_.panels[p].lines[l];
             for (size_t t = 0; t < line.texts.size(); ++t) {
@@ -1012,6 +1076,7 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
                 if (line.texts[t].spectrum) spectra_.push_back({p, l, t, {}});
             }
         }
+    }
     // A format 2 component evaluated again keeps its spectra where they were: their bands go on
     // moving rather than dropping to rest.
     if (keepBands && before.size() == spectra_.size())
@@ -1032,14 +1097,38 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
     for (auto it = playing_.begin(); it != playing_.end();) it = keys.count(it->first) ? std::next(it) : playing_.erase(it);
     for (auto it = eased_.begin(); it != eased_.end();)
         it = keys.count(it->first.substr(0, it->first.find(L'|'))) ? std::next(it) : eased_.erase(it);
+    for (auto it = transitions_.begin(); it != transitions_.end();)
+        it = keys.count(it->first.substr(0, it->first.find(L'|'))) ? std::next(it) : transitions_.erase(it);
+    // A box's CSS animations run from when it first plays each; one it no longer plays starts
+    // again if it comes back.
+    std::set<std::wstring> plays;
+    for (const skin::Panel &p : skin_.panels) {
+        if (!p.root) continue;
+        auto note = [&](const skin::Box &b) {
+            if (b.kind != skin::Box::Kind::Element || b.live.key.empty()) return;
+            for (const skin::BoxAnimation &a : b.animations) {
+                const std::wstring id = b.live.key + L"|@" + a.animation.name;
+                plays.insert(id);
+                played_.emplace(id, Played{now, -1.0});
+            }
+        };
+        EachBox(*p.root, note);
+    }
+    for (auto it = played_.begin(); it != played_.end();) it = plays.count(it->first) ? std::next(it) : played_.erase(it);
     // The pictures from data it shows, elements going out included, and only those: the bitmaps of
     // pictures it no longer shows are let go.
     for (const auto &[value, picture] : skin.pictures) pictures_[value] = picture;
     std::set<std::wstring> shows;
-    for (const skin::Panel &p : skin_.panels)
+    for (const skin::Panel &p : skin_.panels) {
         for (const skin::Line &l : p.lines)
             for (const skin::Text &t : l.texts)
                 if (t.image && alc::IsDataPicture(t.value)) shows.insert(t.value);
+        if (!p.root) continue;
+        auto picture = [&](const skin::Box &b) {
+            if (b.tag == L"img" && b.item && alc::IsDataPicture(b.item->value)) shows.insert(b.item->value);
+        };
+        EachBox(*p.root, picture);
+    }
     for (auto it = pictures_.begin(); it != pictures_.end();) it = shows.count(it->first) ? std::next(it) : pictures_.erase(it);
     for (auto it = images_.begin(); it != images_.end();)
         it = alc::IsDataPicture(it->first) && !shows.count(it->first) ? images_.erase(it) : std::next(it);
@@ -1249,6 +1338,7 @@ void SkinView::Carry(skin::Resolved *next, double now) {
         const auto same = std::find_if(next->panels.begin(), next->panels.end(),
                                        [&](const skin::Panel &p) { return !old.live.key.empty() && p.live.key == old.live.key; });
         if (same == next->panels.end()) continue;
+        if (old.root && same->root) CarryBoxes(old, &*same, now, after);
         for (size_t l = 0; l < old.lines.size(); ++l) {
             const skin::Line &line = old.lines[l];
             if (carried(line.live)) {
@@ -1313,92 +1403,97 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
         sounds.insert(sound.key);
     }
     soundKeys_ = std::move(sounds);
-    if (!first) Carry(&drawn, Now());
+    if (!first) {
+        const double at = Now();
+        Carry(&drawn, at);
+        StartTransitions(drawn, at);
+    }
     if (drawn == skin_) return false;
     Apply(drawn, true);
     return true;
+}
+
+bool SkinView::Transit(const skin::Live &l, double now, double *k, skin::Enter *kind, bool *gone) {
+    if (l.leaving >= 0.0) {
+        const double t = (now - l.leaving - l.out.delay) / std::max(1e-3, (double)l.out.duration);
+        if (t >= 1.0) *gone = true;
+        *k = 1.0 - std::clamp(t, 0.0, 1.0);
+        *kind = l.out.kind;
+        return true;
+    }
+    const auto it = arrived_.find(l.key);
+    if (it == arrived_.end()) return false;
+    const double t = (now - it->second - l.in.delay) / std::max(1e-3, (double)l.in.duration);
+    if (t >= 1.0) {
+        arrived_.erase(it);
+        return false;
+    }
+    *k = std::clamp(t, 0.0, 1.0);
+    *kind = l.in.kind;
+    return true;
+}
+
+void SkinView::EaseTo(const std::wstring &id, const skin::Motion &m, double now, double *target, int channels) {
+    Eased &e = eased_[id];
+    auto same = [&](const double *a, const double *b) {
+        for (int c = 0; c < channels; ++c)
+            if (a[c] != b[c]) return false;
+        return true;
+    };
+    if (!e.started) {
+        e.started = true;
+        std::copy(target, target + channels, e.value);
+        std::copy(target, target + channels, e.to);
+        e.settled = true;
+        e.last = now;
+        return;
+    }
+    if (!same(target, e.to)) {
+        std::copy(e.value, e.value + channels, e.from);
+        std::copy(target, target + channels, e.to);
+        e.start = now;
+        e.settled = false;
+    }
+    if (!e.settled) {
+        if (!m.spring) {
+            const double k = std::clamp((now - e.start) / std::max(1e-3, (double)m.seconds), 0.0, 1.0);
+            const double eased = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);
+            for (int c = 0; c < channels; ++c) e.value[c] = e.from[c] + (e.to[c] - e.from[c]) * eased;
+            e.settled = k >= 1.0;
+        } else {
+            // Svelte's spring, its steps a sixtieth of a second each.
+            double frames = std::clamp(now - e.last, 0.0, 0.25) * 60.0;
+            while (frames > 0.0) {
+                const double h = std::min(1.0, frames);
+                for (int c = 0; c < channels; ++c) {
+                    const double a = m.stiffness * (e.to[c] - e.value[c]) - m.damping * e.velocity[c];
+                    e.velocity[c] += a * h;
+                    e.value[c] += e.velocity[c] * h;
+                }
+                frames -= h;
+            }
+            bool still = true;
+            for (int c = 0; c < channels; ++c) {
+                const double eps = channels == 4 ? 0.5 : 1e-3 * std::max(1.0, std::fabs(e.to[c]));
+                still = still && std::fabs(e.to[c] - e.value[c]) < eps && std::fabs(e.velocity[c]) < eps;
+            }
+            if (still) {
+                std::copy(e.to, e.to + channels, e.value);
+                std::fill(e.velocity, e.velocity + channels, 0.0);
+                e.settled = true;
+            }
+        }
+    }
+    e.last = now;
+    std::copy(e.value, e.value + channels, target);
 }
 
 void SkinView::Animate(double now) {
     if (!animated_) return;
     drawn_ = skin_;
     bool gone = false;
-    // How far along its transition an element is, from 0 (out of sight) to 1 (in place); false
-    // when it is not coming in or going out.
-    auto transit = [&](const skin::Live &l, double *k, skin::Enter *kind) {
-        if (l.leaving >= 0.0) {
-            const double t = (now - l.leaving - l.out.delay) / std::max(1e-3, (double)l.out.duration);
-            if (t >= 1.0) gone = true;
-            *k = 1.0 - std::clamp(t, 0.0, 1.0);
-            *kind = l.out.kind;
-            return true;
-        }
-        const auto it = arrived_.find(l.key);
-        if (it == arrived_.end()) return false;
-        const double t = (now - it->second - l.in.delay) / std::max(1e-3, (double)l.in.duration);
-        if (t >= 1.0) {
-            arrived_.erase(it);
-            return false;
-        }
-        *k = std::clamp(t, 0.0, 1.0);
-        *kind = l.in.kind;
-        return true;
-    };
-    // An attribute easing toward `target`, one number or a colour's four channels.
-    auto ease = [&](const std::wstring &id, const skin::Motion &m, double *target, int channels) {
-        Eased &e = eased_[id];
-        auto same = [&](const double *a, const double *b) {
-            for (int c = 0; c < channels; ++c)
-                if (a[c] != b[c]) return false;
-            return true;
-        };
-        if (!e.started) {
-            e.started = true;
-            std::copy(target, target + channels, e.value);
-            std::copy(target, target + channels, e.to);
-            e.settled = true;
-            e.last = now;
-            return;
-        }
-        if (!same(target, e.to)) {
-            std::copy(e.value, e.value + channels, e.from);
-            std::copy(target, target + channels, e.to);
-            e.start = now;
-            e.settled = false;
-        }
-        if (!e.settled) {
-            if (!m.spring) {
-                const double k = std::clamp((now - e.start) / std::max(1e-3, (double)m.seconds), 0.0, 1.0);
-                const double eased = 1.0 - (1.0 - k) * (1.0 - k) * (1.0 - k);
-                for (int c = 0; c < channels; ++c) e.value[c] = e.from[c] + (e.to[c] - e.from[c]) * eased;
-                e.settled = k >= 1.0;
-            } else {
-                // Svelte's spring, its steps a sixtieth of a second each.
-                double frames = std::clamp(now - e.last, 0.0, 0.25) * 60.0;
-                while (frames > 0.0) {
-                    const double h = std::min(1.0, frames);
-                    for (int c = 0; c < channels; ++c) {
-                        const double a = m.stiffness * (e.to[c] - e.value[c]) - m.damping * e.velocity[c];
-                        e.velocity[c] += a * h;
-                        e.value[c] += e.velocity[c] * h;
-                    }
-                    frames -= h;
-                }
-                bool still = true;
-                for (int c = 0; c < channels; ++c) {
-                    const double eps = channels == 4 ? 0.5 : 1e-3 * std::max(1.0, std::fabs(e.to[c]));
-                    still = still && std::fabs(e.to[c] - e.value[c]) < eps && std::fabs(e.velocity[c]) < eps;
-                }
-                if (still) {
-                    std::copy(e.to, e.to + channels, e.value);
-                    std::fill(e.velocity, e.velocity + channels, 0.0);
-                    e.settled = true;
-                }
-            }
-        }
-        e.last = now;
-        std::copy(e.value, e.value + channels, target);
-    };
+    auto transit = [&](const skin::Live &l, double *k, skin::Enter *kind) { return Transit(l, now, k, kind, &gone); };
+    auto ease = [&](const std::wstring &id, const skin::Motion &m, double *target, int channels) { EaseTo(id, m, now, target, channels); };
     auto channels = [](uint32_t c, double *out) {
         for (int i = 0; i < 4; ++i) out[i] = (double)((c >> (24 - 8 * i)) & 0xFF);
     };
@@ -1454,6 +1549,7 @@ void SkinView::Animate(double now) {
         }
     };
     for (skin::Panel &p : drawn_.panels) {
+        if (p.root) AnimateBoxes(p, now, &gone);
         play(p.live,
              [&](const std::wstring &a) {
                  return a.compare(0, 9, L"backdrop.") == 0 ? skin::NumberOf(p, L"backdrop", a.substr(9)) : skin::NumberOf(p, L"panel", a);
@@ -1492,6 +1588,7 @@ void SkinView::Animate(double now) {
             for (skin::Line &l : p.lines)
                 l.texts.erase(std::remove_if(l.texts.begin(), l.texts.end(), [&](const skin::Text &t) { return over(t.live); }),
                               l.texts.end());
+            if (p.root) PruneBoxes(p, now);
         }
         Apply(left, true);  // which animates again
         Refresh(shown_, utcShown_, true);
@@ -1567,16 +1664,16 @@ spectrum::Shape SkinView::ShapeOf(const skin::Text &text) {
 }
 
 void SkinView::SetAudio(const spectrum::Frame &frame) {
-    for (Audio &a : spectra_) a.bands.Follow(frame, ShapeOf(skin_.panels[a.panel].lines[a.line].texts[a.text]));
+    for (Audio &a : spectra_) a.bands.Follow(frame, ShapeOf(SpectrumOf(a)));
 }
 
 void SkinView::SettleAudio(const spectrum::Frame &frame) {
-    for (Audio &a : spectra_) a.bands.Settle(frame, ShapeOf(skin_.panels[a.panel].lines[a.line].texts[a.text]));
+    for (Audio &a : spectra_) a.bands.Settle(frame, ShapeOf(SpectrumOf(a)));
 }
 
 bool SkinView::Moving() const {
     for (const Audio &a : spectra_)
-        if (a.bands.Moving() || skin_.panels[a.panel].lines[a.line].texts[a.text].audio.flow > 0.0f) return true;
+        if (a.bands.Moving() || SpectrumOf(a).audio.flow > 0.0f) return true;
     return false;
 }
 
@@ -1594,6 +1691,7 @@ bool SkinView::Animating() const {
     for (const auto &[id, e] : eased_)
         if (!e.settled) return true;
     const double now = Now();
+    if (BoxesPlaying(now)) return true;
     bool moving = false;
     EachLive(skin_, [&](const skin::Live &l) {
         if (moving || l.key.empty()) return;
@@ -2172,6 +2270,7 @@ bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
     built.source = panel;
     built.words = words_[index];
     if (panel.free) return BuildFree(built, index, width, height);
+    if (panel.root) return BuildBoxes(built, index, width, height);
     const auto &words = words_[index];
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const int alignColumn = panel.align == skin::Align::Auto     ? column
@@ -2930,6 +3029,27 @@ void SkinView::Composite(ID2D1Bitmap1 *target, const Built &b, size_t i, float o
     // Its reflection, under it and under its glass.
     if (panel.reflection.edge != skin::Edge::None) Reflect(target, b, panel, move, shown, paint);
 
+    // Format 2 boxes with a backdrop-filter: what is under each, through its filters, cut to its
+    // corners, under the panel's ink.
+    if (!b.glasses.empty()) {
+        if (const ComPtr<ID2D1Bitmap1> behind = copyUnder()) {
+            for (const Built::Glass &g : b.glasses) {
+                ComPtr<ID2D1RoundedRectangleGeometry> corners;
+                if (!factory_ || FAILED(factory_->CreateRoundedRectangleGeometry(g.area, &corners))) continue;
+                std::vector<ComPtr<ID2D1Effect>> chain;
+                const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)targetSize.width, (float)targetSize.height); };
+                const ComPtr<ID2D1Image> image = parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true);
+                dc_->SetTransform(move);
+                dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), corners.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                                                      D2D1::IdentityMatrix(), shown),
+                               nullptr);
+                dc_->SetTransform(D2D1::IdentityMatrix());
+                dc_->DrawImage(image.Get(), D2D1::Point2F((float)under.left, (float)under.top));
+                dc_->PopLayer();
+            }
+        }
+    }
+
     // Glass: what is under the plate, blurred, cut to the plate, under its tint.
     if (b.glass && b.plate && panel.glass > 0.0f) {
         if (const ComPtr<ID2D1Bitmap1> behind = copyUnder()) {
@@ -2967,9 +3087,7 @@ void SkinView::Composite(ID2D1Bitmap1 *target, const Built &b, size_t i, float o
             own->Close();
             dc_->SetTarget(target);
             dc_->BeginDraw();
-            const D2D1_BLEND_MODE mode = panel.blend == skin::Blend::Multiply ? D2D1_BLEND_MODE_MULTIPLY
-                                         : panel.blend == skin::Blend::Screen ? D2D1_BLEND_MODE_SCREEN
-                                                                              : D2D1_BLEND_MODE_OVERLAY;
+            const D2D1_BLEND_MODE mode = parts::BlendMode(static_cast<css::BlendMode>(panel.blend));
             blend->SetInput(0, behind.Get());  // what is under it
             blend->SetInput(1, own.Get());     // the panel
             blend->SetValue(D2D1_BLEND_PROP_MODE, mode);
@@ -3096,7 +3214,7 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         dc_->BeginDraw();
         dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
         for (const Built::Spectrum &place : b.spectra)
-            DrawSpectrum(place, drawn_.panels[i].lines[place.line].texts[place.text], b.px);
+            DrawSpectrum(place, place.own ? *place.own : drawn_.panels[i].lines[place.line].texts[place.text], b.px);
         for (const Built::Ticker &t : b.tickers) {
             // Round and round, with a pause where the words begin and a gap before they come again.
             const float gap = std::max(1.0f, 1.5f * b.px), pause = 1.5f;
@@ -3119,10 +3237,12 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
             }
             m.shown = MovieFrame(m.text, *set, now);
             const skin::Text &t = m.text;
+            dc_->SetTransform(m.world);
             const Turned turned(dc_.Get(), TurnOf(t.live, m.box, b.px));
             PaintImage(dc_.Get(), set->frames[std::min(m.shown, set->frames.size() - 1)].Get(), m.box, t.radius * b.px,
                        t.opacity * t.live.fade, t.fit, t.ellipse);
         }
+        dc_->SetTransform(D2D1::IdentityMatrix());
         if (FAILED(dc_->EndDraw())) ALOG(L"skin: could not draw the moving parts of panel %zu", i);
     }
     dc_->SetTarget(target);

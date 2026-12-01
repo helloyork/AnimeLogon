@@ -12,6 +12,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <memory>
 #include <string>
@@ -176,6 +177,9 @@ private:
             Microsoft::WRL::ComPtr<ID2D1Brush> fill, peak;
             bool linear = false;
             D2D1_POINT_2F start{}, end{};
+            // A <spectrum> box's own (format 2 with HTML elements): `line` and `text` then name
+            // nothing.
+            std::optional<skin::Text> own;
         };
         std::vector<Spectrum> spectra;
         // Words wider than their room scrolling round in it, drawn into `live` each frame too.
@@ -189,10 +193,12 @@ private:
         std::vector<Ticker> tickers;
         // Animated images, drawn into `live` when their frame changes.
         struct Movie {
-            D2D1_RECT_F box{};  // in `text`'s pixels
+            D2D1_RECT_F box{};  // in `text`'s pixels, or under `world` for a box panel's
             std::wstring asset;
             skin::Text text;
             size_t shown = (size_t)-1;  // the frame last drawn
+            // A box panel's <img>: how its box is turned and moved into `text`'s pixels.
+            D2D1_MATRIX_3X2_F world = D2D1::IdentityMatrix();
         };
         std::vector<Movie> movies;
         Microsoft::WRL::ComPtr<ID2D1Bitmap1> live;
@@ -201,6 +207,13 @@ private:
         std::vector<std::vector<std::wstring>> words;
         // A blurred plate (glass), in the target's pixels before the panel is moved.
         bool glass = false;
+        // Format 2 with HTML elements: each box with a backdrop-filter, where it is in the target's
+        // pixels before the panel is moved, cut to its corners, and what it does to what is under it.
+        struct Glass {
+            D2D1_ROUNDED_RECT area{};
+            std::vector<css::Filter> filters;
+        };
+        std::vector<Glass> glasses;
         // Where its buttons are (Regions).
         std::vector<Region> regions;
     };
@@ -254,7 +267,12 @@ private:
     struct Audio {
         size_t panel = 0, line = 0, text = 0;
         spectrum::Bands bands;
+        const skin::Text *own = nullptr;  // a <spectrum> box's, in skin_ (line kBoxLine)
     };
+    // The spectrum an entry of spectra_ is, in skin_.
+    const skin::Text &SpectrumOf(const Audio &a) const {
+        return a.own ? *a.own : skin_.panels[a.panel].lines[a.line].texts[a.text];
+    }
 
     // Takes `skin` as what is drawn. With `keepBands`, spectra that are where they were keep their
     // bands moving; otherwise every spectrum starts at rest.
@@ -286,6 +304,29 @@ private:
     bool Build(Built &built, size_t panel, UINT width, UINT height);
     // A free panel: each line where its x and y say.
     bool BuildFree(Built &built, size_t panel, UINT width, UINT height);
+    // A panel of format 2 written with HTML elements: its boxes laid out and painted (boxview.cpp).
+    bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height);
+    // Its boxes as their motion has them at `now`: CSS transitions and animations, ways in and
+    // out, numbers counting (boxview.cpp). `gone` is set when a box has gone all the way out.
+    void AnimateBoxes(skin::Panel &panel, double now, bool *gone);
+    // The CSS transitions a new evaluation starts: each property a transition names whose value
+    // differs from what was drawn (boxview.cpp).
+    void StartTransitions(const skin::Resolved &next, double now);
+    // Whether a CSS animation or transition in skin_'s boxes still has to go at `now`.
+    bool BoxesPlaying(double now) const;
+    // Keeps the boxes that went out of `next` since `old` going out where they were (Carry), and
+    // drops those that have gone all the way out by `now` (Animate).
+    void CarryBoxes(const skin::Panel &old, skin::Panel *next, double now, const std::set<std::wstring> &after) const;
+    static void PruneBoxes(skin::Panel &panel, double now);
+    // An attribute easing toward `target` (one number, or a colour's four channels), by `id`.
+    void EaseTo(const std::wstring &id, const skin::Motion &m, double now, double *target, int channels);
+    // How far along its way in or out an element is at `now`, from 0 (out of sight) to 1 (in
+    // place), and which way; false when it is neither coming in nor going out. Sets `gone` when it
+    // has gone all the way out.
+    bool Transit(const skin::Live &l, double now, double *k, skin::Enter *kind, bool *gone);
+    // A spectrum in a box panel is spectra_'s entry with this line, and its place among the
+    // panel's spectra as `text`.
+    static constexpr size_t kBoxLine = (size_t)-1;
     // Adds `box` to where `button` can be pressed; then puts each button found in `built`.
     static void Press(std::map<int, D2D1_RECT_F> *pressable, int button, const D2D1_RECT_F &box);
     void Pressable(Built &built, const std::map<int, D2D1_RECT_F> &pressable) const;
@@ -324,10 +365,13 @@ private:
              float px, float spectra = 1.0f);
     // The font a text names: a family installed for all users, or by its id a font file the library
     // keeps (files.h), each with the collection it is in; for anything else the default font.
+public:
     struct Font {
         std::wstring family;
         Microsoft::WRL::ComPtr<IDWriteFontCollection> collection;
     };
+
+private:
     Font FontOf(const std::wstring &wanted) const;
     // The library's font file `id` as a collection of its own and the first family in it; no family
     // when it cannot be loaded.
@@ -358,6 +402,21 @@ private:
     std::map<std::wstring, Eased> eased_;
     std::map<std::wstring, double> born_;     // when each element with <animate>s was first drawn
     std::map<std::wstring, double> arrived_;  // when each element coming in began to
+    // A box's CSS transition running, by its key and property: between which styles, from when.
+    struct Running {
+        css::Style from, to;
+        double start = 0.0;
+        float duration = 0.0f, delay = 0.0f;
+        css::Timing timing;
+    };
+    std::map<std::wstring, Running> transitions_;
+    static constexpr size_t kMaxTransitions = 512;
+    // A box's CSS animation, by its key and the animation's name: when it began, and while it is
+    // paused, when it was paused.
+    struct Played {
+        double start = 0.0, paused = -1.0;
+    };
+    std::map<std::wstring, Played> played_;
     std::function<double()> clock_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
     std::map<std::wstring, Frameset> images_;  // by asset, as Frames made them
