@@ -42,16 +42,17 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
     if (!secure::ReadFileBytes(alcPath, &bytes, alc::kMaxBytes)) return Fail(why, L"component.alc cannot be read");
     Script s;
     std::wstring error;
-    if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &s.component, &error))
+    if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &s.component, &error, alc::ImportsFrom(directory, trusted), &s.alc))
         return Fail(why, L"component.alc: " + error);
     if (!alc::HasBackend(s.component)) return Fail(why, L"the component has no backend");
     if (s.component.backend) {
         s.source = ToUtf8(s.component.backend->source);
         s.line = s.component.backend->line;
+        s.file = s.component.backend->file;
     }
-    // The backend reads it again in the sandbox: its sources, and which store keys are the Feed's.
-    s.alc.assign(bytes.begin(), bytes.end());
-    s.hash = Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
+    // The backend reads it again in the sandbox, as read here with the files it imports in place: its
+    // sources, and which store keys are the Feed's.
+    s.hash = Sha256Of(s.alc.data(), s.alc.size()).substr(0, 16);
     size_t total = s.source.size();
     WIN32_FIND_DATAW found{};
     HANDLE find = FindFirstFileW((directory + L"\\lib\\*.lua").c_str(), &found);
@@ -400,6 +401,7 @@ void Manager::Start(const Run &run) {
     start.user = options_.locked ? options_.user : L"";
     start.source = std::move(script.source);
     start.line = script.line;
+    start.file = script.file;
     start.modules = std::move(script.modules);
     start.bytes = std::move(script.alc);
     start.store = run.store;

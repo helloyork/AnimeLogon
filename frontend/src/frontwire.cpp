@@ -224,6 +224,7 @@ std::string Encode(const Message &m) {
     w.Bytes(m.source);
     w.Bytes(m.alc);
     w.Number((uint64_t)std::max(0, m.line));
+    w.Text(m.file);
     w.Number(m.modules.size());
     for (const auto &[name, text] : m.modules) {
         w.Bytes(name);
@@ -278,6 +279,8 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         return done(false);
     if (number > 100000000) return done(r.Fail(L"a line number is too large"));
     m.line = (int)number;
+    if (!r.Text(&m.file, 64)) return done(false);
+    if (!m.file.empty() && !alc::IsImportName(m.file)) return done(r.Fail(L"not a file a component imports"));
     if (!r.Count(&n, kMaxModules)) return done(false);
     for (size_t i = 0; i < n; ++i) {
         std::string name, text;

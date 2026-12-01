@@ -228,6 +228,10 @@ TEST(PackageNames) {
     CHECK(package::Classify("theme.xml", &k) && k == package::Kind::Theme);
     CHECK(package::Classify("wallpaper.webp", &k) && k == package::Kind::Wallpaper);
     CHECK(package::Classify("preview.png", &k) && k == package::Kind::Preview);
+    // The files a component.alc imports, beside it in its archive.
+    CHECK(package::Classify("component.alc", &k) && k == package::Kind::Alc);
+    CHECK(package::Classify("feed.alc", &k) && k == package::Kind::Part);
+    CHECK(!package::Classify("Feed.alc", nullptr) && !package::Classify("lib/feed.alc", nullptr));
     CHECK(package::Classify("components/clock.xml", &k) && k == package::Kind::Component);
     CHECK(package::Classify("components/a_b-9.xml", nullptr));
     CHECK(package::Classify("components/" + std::string(32, 'a') + ".xml", nullptr));

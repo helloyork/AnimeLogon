@@ -737,6 +737,28 @@ bool IsModule(const std::wstring &name) {
 
 bool IsAsset(const std::wstring &name) { return alc::IsAssetPath(name); }
 
+// The .alc files beside component.alc in `folder` (alc::IsImportName), each at most alc::kMaxBytes.
+bool GatherImports(const std::wstring &folder, std::vector<std::pair<std::wstring, std::vector<uint8_t>>> *out, uint64_t *total,
+                   std::wstring *why) {
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileExW((folder + L"\\*.alc").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE) return true;
+    bool ok = true;
+    do {
+        const std::wstring name = fd.cFileName;
+        if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !alc::IsImportName(name)) continue;
+        std::vector<uint8_t> bytes;
+        if (!secure::ReadFileBytes(folder + L"\\" + name, &bytes, alc::kMaxBytes) || (*total += bytes.size()) > kMaxComponentTotal) {
+            *why = name + L" cannot be read, or is too large";
+            ok = false;
+            break;
+        }
+        out->emplace_back(name, std::move(bytes));
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    return ok;
+}
+
 using Files = std::vector<std::pair<std::wstring, std::vector<uint8_t>>>;
 
 // component.alc and the assets and modules of a component archive (package.h).
@@ -775,18 +797,29 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
     const std::wstring folder = source.substr(0, source.find_last_of(L"\\/"));
     uint64_t total = 0;
     if (!secure::ReadFileBytes(source, &alcBytes, alc::kMaxBytes)) return Error(animelogon::i18n::Tr("component.error.read"));
-    if (!Gather(folder, L"assets", IsAsset, &files, &total, &why) || !Gather(folder, L"lib", IsModule, &files, &total, &why))
+    if (!GatherImports(folder, &files, &total, &why) || !Gather(folder, L"assets", IsAsset, &files, &total, &why) ||
+        !Gather(folder, L"lib", IsModule, &files, &total, &why))
         return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
     return WriteFormatTwo(alcBytes, files, dir);
 }
 
-// The component as --commit-component takes it: component.alc, its assets and modules, and each
-// asset decoded into the canonical bitmap the logon screen reads.
+// The component as --commit-component takes it: component.alc, the files it imports, its assets and
+// modules, and each asset decoded into the canonical bitmap the logon screen reads.
 Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir) {
     std::wstring why;
     alc::Component parsed;
-    if (!alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why))
+    const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
+        for (const auto &[file, bytes] : files)
+            if (file == name) return utf8->assign(bytes.begin(), bytes.end()), true;
+        if (said) *said = L"there is no such file beside component.alc";
+        return false;
+    };
+    if (!alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why, imports))
         return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    // A .alc file beside it that it does not import is a mistake, not something to carry along.
+    for (const auto &[name, bytes] : files)
+        if (alc::IsImportName(name) && std::find(parsed.imports.begin(), parsed.imports.end(), name) == parsed.imports.end())
+            return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", name + L" is beside component.alc, which does not import it"}}));
     // Its scripts and modules compile, or it is not installed: a script that cannot run is no
     // better found on the lock screen. Only compiled here, as the person; nothing runs.
     std::vector<std::pair<std::wstring, std::string>> modules;

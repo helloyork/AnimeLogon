@@ -31,6 +31,8 @@
 // .alcomp, a format 2 component packed for sharing (alc.h), is the same kind of archive
 // holding instead:
 //   component.alc                   exactly one; at most alc::kMaxBytes
+//   <name>.alc                      the files component.alc imports (alc::IsImportName); each at
+//                                   most alc::kMaxBytes
 //   assets/...                      its images and sounds (alc::IsAssetPath); each at most kMaxPartBytes
 //   lib/<name>.lua                  modules its scripts require, <name> matching [a-z0-9_]{1,32};
 //                                   each at most kMaxLuaBytes
@@ -92,7 +94,7 @@ constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
 // A format 2 component inside a theme package: what importing one on its own stages at most.
 constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 
-// Alc and Part: a component archive's component.alc, and its assets and modules.
+// Alc and Part: a component archive's component.alc, and the files it imports, its assets and modules.
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
 // Font: a theme package's font file.

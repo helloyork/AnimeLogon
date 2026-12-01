@@ -223,7 +223,7 @@ bool LoadStored(const std::wstring &id, skin::Skin *component, std::wstring *why
         if (!secure::IsTrusted(alcPath, &reason)) return *why = L"component.alc " + reason, false;
         if (!secure::ReadFileBytes(alcPath, &bytes, alc::kMaxBytes)) return *why = L"component.alc could not be read", false;
         auto parsed = std::make_shared<alc::Component>();
-        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), parsed.get(), &reason))
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), parsed.get(), &reason, alc::ImportsFrom(ComponentDir(id), true)))
             return *why = L"component.alc " + reason, false;
         *component = skin::FromFormat2(std::move(parsed), ComponentDir(id));
         return true;
@@ -340,6 +340,22 @@ std::vector<ComponentEntry> ListComponents() {
 
 bool Format2Files(const std::wstring &dir, std::vector<std::wstring> *names, size_t maxFiles) {
     names->clear();
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((dir + L"\\*.alc").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring name = fd.cFileName;
+                if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) || !alc::IsImportName(name)) continue;
+                if (names->size() >= maxFiles) {
+                    FindClose(find);
+                    return false;
+                }
+                names->push_back(name);
+            } while (FindNextFileW(find, &fd));
+            FindClose(find);
+        }
+    }
     std::vector<std::wstring> pending{L"assets", L"lib"};
     while (!pending.empty()) {
         const std::wstring rel = pending.back();

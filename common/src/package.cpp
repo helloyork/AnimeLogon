@@ -152,7 +152,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Music: return kMaxMusicBytes;
     case Kind::Font: return files::kMaxFontBytes;
     case Kind::Alc: return alc::kMaxBytes;
-    case Kind::Part: return extension == "lua" ? kMaxLuaBytes : kMaxPartBytes;
+    case Kind::Part: return extension == "lua" ? kMaxLuaBytes : extension == "alc" ? alc::kMaxBytes : kMaxPartBytes;
     case Kind::Asset:
         if (extension == "hlsl") return scenegraph::kMaxShaderBytes;
         if (extension == "json") return scenegraph::kMaxLottieBytes;
@@ -251,7 +251,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
             return true;
         *why = alcs != 1 ? L"component files require one component.alc"
                : kinds.size() > kMaxComponentEntries ? Format(L"has %zu entries, more than %zu", kinds.size(), kMaxComponentEntries)
-                                                     : L"a component archive holds only component.alc, assets/, lib/ and preview.png";
+                                                     : L"a component archive holds only component.alc, the .alc files it imports, assets/, lib/ and preview.png";
         return false;
     }
     if (scenes == 1 && themes == 0 && components == 0 && fonts == 0) return true;
@@ -552,6 +552,7 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (IsFontEntry(name)) k = Kind::Font;
     else if (name.size() > 64) return false;
     else if (wide == L"component.alc") k = Kind::Alc;
+    else if (alc::IsImportName(wide)) k = Kind::Part;
     else if (IsModuleName(wide)) k = Kind::Part;
     else if (wide == L"theme.xml") k = Kind::Theme;
     else if (wide == L"scene.xml") k = Kind::Scene;

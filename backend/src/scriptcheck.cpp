@@ -12,12 +12,16 @@ bool NameChar(wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <=
 
 bool Compiles(const alc::Component &component, const std::vector<std::pair<std::wstring, std::string>> &modules, std::wstring *why) {
     std::wstring error;
+    // "line 3: ..." of a script in a file component.alc imports reads "feed.alc:3: ...".
+    auto where = [](const alc::Script &s, const std::wstring &e) {
+        return s.file.empty() || e.compare(0, 5, L"line ") != 0 ? e : s.file + L":" + e.substr(5);
+    };
     if (component.backend && !luaenv::Check(ToUtf8(component.backend->source), component.backend->line, &error)) {
-        if (why) *why = L"the backend script does not compile: " + error;
+        if (why) *why = L"the backend script does not compile: " + where(*component.backend, error);
         return false;
     }
     if (component.frontend && !luaenv::Check(ToUtf8(component.frontend->source), component.frontend->line, &error)) {
-        if (why) *why = L"the frontend script does not compile: " + error;
+        if (why) *why = L"the frontend script does not compile: " + where(*component.frontend, error);
         return false;
     }
     for (const auto &[name, text] : modules) {

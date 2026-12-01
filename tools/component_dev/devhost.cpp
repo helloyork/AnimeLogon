@@ -184,7 +184,7 @@ bool DevHost::Load(std::wstring *why) {
     auto c = std::make_shared<alc::Component>();
     if (!secure::ReadFileBytes(options_.folder + L"\\component.alc", &bytes, alc::kMaxBytes)) {
         error = L"component.alc cannot be read";
-    } else if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), c.get(), &error)) {
+    } else if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), c.get(), &error, alc::ImportsFrom(options_.folder, false))) {
         error = L"component.alc: " + error;
     }
     if (!error.empty()) {

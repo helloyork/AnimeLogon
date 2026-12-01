@@ -77,8 +77,9 @@ struct Limits {
 // `problem` says why it cannot be started, if it cannot.
 struct Script {
     std::string source;
-    std::string alc;  // component.alc as installed
+    std::string alc;  // component.alc as installed, the files it imports in place
     int line = 1;
+    std::wstring file;  // the file the script is in: empty for component.alc
     luaenv::Modules modules;
     std::wstring hash;
     std::wstring problem;

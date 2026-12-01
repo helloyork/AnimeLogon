@@ -127,7 +127,7 @@ Report Read(const std::wstring &id) {
     animelogon::alc::Component c;
     std::wstring why;
     if (!animelogon::secure::ReadFileBytes(dir + L"\\component.alc", &source, animelogon::alc::kMaxBytes) ||
-        !animelogon::alc::Parse(std::string_view((const char *)source.data(), source.size()), &c, &why))
+        !animelogon::alc::Parse(std::string_view((const char *)source.data(), source.size()), &c, &why, animelogon::alc::ImportsFrom(dir, false)))
         return r;
     const bool hasBackend = c.backend.has_value(), hasFrontend = c.frontend.has_value();
     const auto add = [&](Side side, const std::wstring &path) {

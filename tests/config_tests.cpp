@@ -1289,6 +1289,52 @@ TEST(ImportFormat2Component) {
     secure::RemoveTree(scratch);
 }
 
+TEST(ImportFormat2ComponentCarriesTheFilesItImports) {
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::string alcText = "<meta format=\"2\" name=\"Split\" author=\"someone\"/>\n<import file=\"feed.alc\"/>\n"
+                                "<panel><line><text>{Feed.city}</text></line></panel>\n";
+    const std::string feedText = "<feed><text id=\"city\" label=\"City\"/></feed>\n";
+    const std::string stray = "<store><number id=\"n\"/></store>";
+    const std::wstring src = scratch + L"\\src";
+    paths::CreateDirectories(src);
+    WriteAll(src + L"\\component.alc", alcText);
+    WriteAll(src + L"\\feed.alc", feedText);
+    const std::wstring staged = ImportDir(scratch);
+    const staging::Result r = staging::Component(src + L"\\component.alc", staged);
+    CHECK(r.ok && r.name == L"Split" && Exists(staged + L"\\feed.alc"));
+    // The elevated helper reads the file it imports with it, and installs both.
+    CHECK(store::CommitComponent(t, kIdA, staged) == commit::kOk);
+    const std::wstring installed = store::In(t, ComponentDir(kIdA));
+    CHECK(Text(ReadAll(installed + L"\\feed.alc")) == feedText);
+    // What an export packs and copies are told apart by: the file it imports among them.
+    std::vector<std::wstring> names;
+    CHECK(Format2Files(installed, &names) && names == std::vector<std::wstring>{L"feed.alc"});
+    // A .alc file beside it that it does not import is refused, by the import and by the elevated helper.
+    WriteAll(src + L"\\stray.alc", stray);
+    CHECK(!staging::Component(src + L"\\component.alc", ImportDir(scratch)).ok);
+    DeleteFileW((src + L"\\stray.alc").c_str());
+    const std::wstring extra = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", extra).ok);
+    WriteAll(extra + L"\\stray.alc", stray);
+    CHECK(store::CommitComponent(t, kIdB, extra) == commit::kFailed && !Exists(store::In(t, ComponentDir(kIdB))));
+    // Without the file it imports, it is not installed.
+    const std::wstring missing = ImportDir(scratch);
+    CHECK(staging::Component(src + L"\\component.alc", missing).ok);
+    DeleteFileW((missing + L"\\feed.alc").c_str());
+    CHECK(store::CommitComponent(t, kIdB, missing) == commit::kFailed);
+    // Packed, the same.
+    const std::vector<package::Item> items = {{"component.alc", L"", Bytes(alcText)}, {"feed.alc", L"", Bytes(feedText)}};
+    std::vector<uint8_t> zip;
+    std::wstring why;
+    CHECK(package::WriteToMemory(items, &zip, &why));
+    const std::wstring packed = scratch + L"\\split.alcomp";
+    WriteAll(packed, zip.data(), zip.size());
+    const std::wstring fromZip = ImportDir(scratch);
+    CHECK(staging::Component(packed, fromZip).ok && Exists(fromZip + L"\\feed.alc"));
+    secure::RemoveTree(scratch);
+}
+
 namespace {
 
 // A WAV of a tone: `rate` samples a second, `channels` of them, 16-bit, `seconds` long.

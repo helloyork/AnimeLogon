@@ -350,7 +350,12 @@ std::wstring BackendService::HashOf(const std::wstring &component) const {
     std::vector<uint8_t> bytes;
     std::wstring why;
     if (!secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes)) return {};
-    return Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
+    // As the backend reads it, the files it imports in place: a change to one of them is a change too.
+    alc::Component c;
+    std::string text;
+    if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &why, alc::ImportsFrom(ComponentDir(component), true), &text))
+        text.assign(bytes.begin(), bytes.end());
+    return Sha256Of(text.data(), text.size()).substr(0, 16);
 }
 
 bool BackendService::Disabled(const std::wstring &component) { return health_->Disabled(component, HashOf(component)); }

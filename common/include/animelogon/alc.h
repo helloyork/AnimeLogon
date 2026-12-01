@@ -23,6 +23,7 @@
 // never reads the text. Scripts are kept as text for the script hosts; nothing here runs them.
 #pragma once
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -34,7 +35,8 @@
 
 namespace animelogon::alc {
 
-constexpr size_t kMaxBytes = 512 * 1024;  // the whole file
+constexpr size_t kMaxBytes = 512 * 1024;  // the whole file, with the files it imports
+constexpr size_t kMaxImportDepth = 8;      // files imported through one another
 constexpr size_t kMaxNodes = 4096;        // markup nodes
 constexpr int kMaxDepth = 32;             // markup nesting
 constexpr size_t kMaxExpressions = 4096;
@@ -247,6 +249,8 @@ struct Script {
     // The file's line the source's first line is on (the rest of the <script> line), so line N
     // of the script is line + N - 1 of the file.
     int line = 0;
+    // The file it is written in: empty for component.alc itself, or one it imports ("feed.alc").
+    std::wstring file;
 };
 
 // How a user may resize a <panel> on the theme page, as its `resize` says: scale it with its shape
@@ -502,6 +506,8 @@ struct Component {
     // written, each a value skin::IsReflectionValue takes. Empty: none written.
     std::map<std::wstring, std::wstring> reflection;
     std::optional<Script> backend, frontend;
+    // The files it imports (<import file>), each once, in the order first read.
+    std::vector<std::wstring> imports;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;
     // The frontend script's globals the markup reads (and a <slider> binds), in the order first
@@ -732,7 +738,21 @@ const Source *FindSource(const Component &component, std::wstring_view id);
 // value the entry takes. A table.
 expr::Value VarsOf(const Component &component, const expr::Value &kept);
 
-// Reads component.alc. On failure `error` says what and on which line.
-bool Parse(std::string_view utf8, Component *out, std::wstring *error);
+// The files a component.alc imports (<import file="feed.alc"/>), by name: the file's bytes, or
+// false, with `why`, when it cannot be read.
+using Imports = std::function<bool(const std::wstring &name, std::string *utf8, std::wstring *why)>;
+// Whether `name` is one an import names: a file beside component.alc, 1 to 60 lowercase letters,
+// digits, - and _, then .alc; never component.alc itself.
+bool IsImportName(const std::wstring &name);
+// The files beside component.alc in `dir`; with `trusted`, only administrators' (secure.h).
+Imports ImportsFrom(const std::wstring &dir, bool trusted);
+
+// Reads component.alc. On failure `error` says what and on which line: "line 12: ..." for
+// component.alc itself, "feed.alc:12: ..." for a file it imports. Each <import file="x.alc"/> is
+// that file's text in its place, read with `imports` (none given: an import is refused); a file
+// imported holds whole elements, nests at most kMaxImportDepth deep and never imports itself, and
+// component.alc and every file it imports hold at most kMaxBytes together. `expanded` gets the
+// text as read, every import in place, as UTF-8: what a sandbox reads again without the files.
+bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports = {}, std::string *expanded = nullptr);
 
 }  // namespace animelogon::alc

@@ -47,7 +47,8 @@ std::vector<ComponentCapabilities> StagedCapabilities(const std::vector<std::wst
             std::wstring why;
             // Staged by this program a moment ago from what it checked; read again all the same.
             if (!secure::ReadFileBytes(file, &bytes, alc::kMaxBytes) ||
-                !alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &why))
+                !alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &why,
+                            alc::ImportsFrom(file.substr(0, file.find_last_of(L"\\/")), false)))
                 continue;
             ComponentCapabilities one{c.name.empty() ? folder : c.name, alc::CapabilitiesOf(c)};
             if (one.capabilities.empty()) continue;

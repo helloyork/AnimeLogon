@@ -640,8 +640,20 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (alcFile == files.end()) return problems->push_back(L"there is no component.alc");
     auto c = std::make_shared<alc::Component>();
     std::wstring why;
-    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why))
+    const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
+        const auto it = files.find(ToUtf8(name));
+        if (it == files.end()) {
+            if (said) *said = L"there is no such file beside component.alc";
+            return false;
+        }
+        utf8->assign(it->second.begin(), it->second.end());
+        return true;
+    };
+    if (!alc::Parse(std::string_view((const char *)alcFile->second.data(), alcFile->second.size()), c.get(), &why, imports))
         return problems->push_back(L"component.alc: " + why);
+    for (const auto &[name, bytes] : files)
+        if (alc::IsImportName(FromUtf8(name)) && std::find(c->imports.begin(), c->imports.end(), FromUtf8(name)) == c->imports.end())
+            problems->push_back(FromUtf8(name) + L" is beside component.alc, which does not import it: the import refuses it");
     size_t images = 0, sounds = 0;
     // A Lottie animation drawn here, as the import draws it in the sandboxed renderer.
     const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *problem) {

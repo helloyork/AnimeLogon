@@ -1,5 +1,7 @@
 // Reading format 2 components (component.alc): sections, markup, blocks and the names they use.
+#include <map>
 #include <string>
+#include <vector>
 
 #include "animelogon/alc.h"
 #include "animelogon/text.h"
@@ -340,4 +342,113 @@ TEST(alc_chart_needs_values_it_can_read) {
     CHECK(Read(kMeta + L"<panel><line><chart values=\"1, 2 - 4\" kind=\"area\" smooth=\"true\" count=\"60\" min=\"0\" max=\"5\"/>"
                        L"<chart values={System.cpuHistory}/></line></panel>",
                &c));
+}
+
+// --- <import> -------------------------------------------------------------------------------------
+
+namespace {
+
+// Reads `main` with the files of `files` beside it.
+bool ReadWith(const std::wstring &main, const std::map<std::wstring, std::wstring> &files, alc::Component *out, std::wstring *error,
+              std::string *expanded = nullptr) {
+    const alc::Imports imports = [&](const std::wstring &name, std::string *utf8, std::wstring *why) {
+        const auto it = files.find(name);
+        if (it == files.end()) {
+            *why = L"there is no such file beside component.alc";
+            return false;
+        }
+        *utf8 = ToUtf8(it->second);
+        return true;
+    };
+    std::wstring local;
+    return alc::Parse(ToUtf8(main), out, error ? error : &local, imports, expanded);
+}
+
+bool ImportFails(const std::wstring &main, const std::map<std::wstring, std::wstring> &files, const wchar_t *expected) {
+    alc::Component c;
+    std::wstring error;
+    if (ReadWith(main, files, &c, &error)) return false;
+    if (error.find(expected) == std::wstring::npos) {
+        std::printf("  unexpected error: %ls\n", error.c_str());
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST(alc_imports_put_a_files_text_in_its_place) {
+    const std::map<std::wstring, std::wstring> files = {
+        {L"feed.alc", L"<feed>\n  <text id=\"city\" label=\"City\"/>\n  <import file=\"more.alc\"/>\n</feed>\n"},
+        {L"more.alc", L"<secret id=\"token\" label=\"Token\"/>\n"},
+        {L"service.alc", L"<script lang=\"lua\" context=\"service\">\nStore.n = 1\n</script>\n"},
+        {L"row.alc", L"<line><text>{Feed.city}</text></line>\n"},
+    };
+    const std::wstring main = kMeta + L"<import file=\"feed.alc\"/>\n<store><number id=\"n\"/></store>\n<import file=\"service.alc\"/>\n"
+                                      L"<permissions><http url=\"https://a.example/*\" description=\"a\"/></permissions>\n"
+                                      L"<panel>\n  <import file=\"row.alc\"/>\n  <import file=\"row.alc\"/>\n</panel>\n";
+    alc::Component c;
+    std::wstring error;
+    std::string expanded;
+    CHECK(ReadWith(main, files, &c, &error, &expanded));
+    if (!error.empty()) std::printf("  %ls\n", error.c_str());
+    // A section's children, a whole section, the scripts and the markup, each where it is imported.
+    CHECK(c.feed.size() == 2 && c.feed[0].id == L"city" && c.feed[1].id == L"token");
+    CHECK(c.backend && c.backend->file == L"service.alc" && c.backend->line == 1 && c.backend->source.find(L"Store.n = 1") != std::wstring::npos);
+    CHECK((c.imports == std::vector<std::wstring>{L"feed.alc", L"more.alc", L"service.alc", L"row.alc"}));
+    CHECK(c.markup.size() == 1 && c.markup[0].children.size() == 2);
+    // What a sandbox reads again: every import in place, read without the files.
+    CHECK(expanded.find("<import") == std::string::npos && expanded.find("Store.n = 1") != std::string::npos);
+    alc::Component again;
+    CHECK(alc::Parse(expanded, &again, &error) && again.feed.size() == 2 && again.imports.empty() && again.backend && again.backend->file.empty());
+    // Nothing in a script is an import.
+    alc::Component script;
+    CHECK(Read(kMeta + L"<script lang=\"lua\" context=\"service\">\nlocal s = '<import file=\"x.alc\"/>'\n</script>\n<panel><line><text>x</text></line></panel>",
+               &script) &&
+          script.backend && script.backend->source.find(L"<import") != std::wstring::npos && script.imports.empty());
+}
+
+TEST(alc_imports_say_which_file_and_line_is_wrong) {
+    // In a file imported, its own line; after an import, component.alc's.
+    CHECK(ImportFails(kMeta + L"<import file=\"bad.alc\"/>\n<panel><line><text>x</text></line></panel>",
+                      {{L"bad.alc", L"<feed>\n  <nonsense id=\"x\" label=\"x\"/>\n</feed>\n"}}, L"bad.alc:2: "));
+    CHECK(ImportFails(kMeta + L"<import file=\"three.alc\"/>\n<panel><line><text>{nope}</text></line></panel>",
+                      {{L"three.alc", L"<store>\n<number id=\"a\"/>\n</store>\n"}}, L"line 3: "));
+    // Whole elements only, read where they stand.
+    CHECK(ImportFails(kMeta + L"<import file=\"open.alc\"/>\n", {{L"open.alc", L"<panel><line><text>x</text></line>"}}, L"open.alc:1: "));
+    CHECK(ImportFails(kMeta + L"<panel><line><text>x</text></line><import file=\"close.alc\"/>\n",
+                      {{L"close.alc", L"</panel>"}}, L"closes what the file did not open"));
+    CHECK(ImportFails(kMeta + L"<feed><import file=\"close.alc\"/></feed><panel><line><text>x</text></line></panel>",
+                      {{L"close.alc", L"</feed>"}}, L"closes what the file did not open"));
+    CHECK(ImportFails(kMeta + L"<import file=\"meta.alc\"/>\n<panel><line><text>x</text></line></panel>",
+                      {{L"meta.alc", L"<meta format=\"2\" name=\"x\" author=\"x\"/>"}}, L"meta.alc:1: <meta> must come first"));
+    CHECK(ImportFails(L"<import file=\"a.alc\"/>\n" + kMeta, {{L"a.alc", L""}}, L"must start with <meta"));
+}
+
+TEST(alc_imports_are_files_beside_it_never_itself) {
+    const std::wstring panel = L"<panel><line><text>x</text></line></panel>";
+    for (const wchar_t *name : {L"../x.alc", L"Feed.alc", L"x.xml", L"sub/x.alc", L"component.alc", L"x y.alc", L".alc"})
+        CHECK(ImportFails(kMeta + L"<import file=\"" + name + L"\"/>" + panel, {}, L"names a .alc file beside component.alc"));
+    CHECK(ImportFails(kMeta + L"<import file=\"\"/>" + panel, {}, L"<import> names a file"));
+    CHECK(ImportFails(kMeta + L"<import file={Settings.x}/>" + panel, {}, L"<import file> is written out, not computed"));
+    CHECK(ImportFails(kMeta + L"<import file=\"a.alc\" x=\"1\"/>" + panel, {{L"a.alc", L""}}, L"has no attribute x"));
+    CHECK(ImportFails(kMeta + L"<import file=\"a.alc\"></import>" + panel, {{L"a.alc", L""}}, L"<import> holds nothing"));
+    CHECK(ImportFails(kMeta + L"<import file=\"nothing.alc\"/>" + panel, {}, L"nothing.alc cannot be read: there is no such file"));
+    // Without the files: refused, not passed over.
+    CHECK(Fails(kMeta + L"<import file=\"a.alc\"/>" + panel, L"which are not here"));
+    // Never through itself, nor deeper than 8.
+    CHECK(ImportFails(kMeta + L"<import file=\"a.alc\"/>" + panel, {{L"a.alc", L"<import file=\"a.alc\"/>"}}, L"a.alc imports itself"));
+    CHECK(ImportFails(kMeta + L"<import file=\"a.alc\"/>" + panel, {{L"a.alc", L"<import file=\"b.alc\"/>"}, {L"b.alc", L"<import file=\"a.alc\"/>"}},
+                      L"b.alc:1: a.alc imports itself"));
+    auto chain = [](int n) {
+        std::map<std::wstring, std::wstring> files;
+        for (int i = 1; i < n; ++i) files[L"f" + std::to_wstring(i) + L".alc"] = L"<import file=\"f" + std::to_wstring(i + 1) + L".alc\"/>";
+        files[L"f" + std::to_wstring(n) + L".alc"] = L"<store><number id=\"a\"/></store>";
+        return files;
+    };
+    alc::Component deep;
+    CHECK(ReadWith(kMeta + L"<import file=\"f1.alc\"/>" + panel, chain(8), &deep, nullptr) && deep.store.size() == 1 && deep.imports.size() == 8);
+    CHECK(ImportFails(kMeta + L"<import file=\"f1.alc\"/>" + panel, chain(9), L"imports nest at most 8 deep"));
+    // 512 KB in all.
+    CHECK(ImportFails(kMeta + L"<import file=\"big.alc\"/>" + panel, {{L"big.alc", std::wstring(520 * 1024, L' ')}}, L"at most 512 KB together"));
 }

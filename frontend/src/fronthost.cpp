@@ -234,6 +234,7 @@ struct Screen::Entry {
     std::wstring sessionUser;
     bool disabled = false, dead = false, struck = false, said = false;
     std::string source, alc;
+    std::wstring file;  // the file the script is in
     int line = 1;
     luaenv::Modules modules;
     // keep.data: as read when the screen came up, and whether a placement's has changed since it was
@@ -426,16 +427,19 @@ Script ReadScript(const alc::Component &c, const std::wstring &directory, bool t
     }
     s.source = ToUtf8(c.frontend->source);
     s.line = c.frontend->line;
-    // The sandbox reads component.alc again for what the Feed, the Store and the variables take.
+    s.file = c.frontend->file;
+    // The sandbox reads component.alc again for what the Feed, the Store and the variables take, as
+    // read here, the files it imports in place.
     {
         std::vector<uint8_t> bytes;
         std::wstring why;
         const std::wstring path = directory + L"\\component.alc";
-        if ((trusted && !secure::IsTrusted(path, &why)) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes)) {
+        alc::Component again;
+        if ((trusted && !secure::IsTrusted(path, &why)) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes) ||
+            !alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &again, &why, alc::ImportsFrom(directory, trusted), &s.alc)) {
             s.problem = L"component.alc cannot be read " + why;
             return s;
         }
-        s.alc.assign(bytes.begin(), bytes.end());
     }
     // Its lib\ modules, as the backend reads them: administrators' files, within limits.
     size_t total = s.source.size();
@@ -460,7 +464,7 @@ Script ReadScript(const alc::Component &c, const std::wstring &directory, bool t
         } while (FindNextFileW(find, &found));
         FindClose(find);
     }
-    std::string hashed = s.source;
+    std::string hashed = ToUtf8(s.file) + "\n" + s.source;
     for (const auto &[name, text] : s.modules) hashed += "\n--" + name + "\n" + text;
     s.hash = Sha256Of(hashed.data(), hashed.size()).substr(0, 16);
     return s;
@@ -472,6 +476,7 @@ void Screen::Start(Entry &e) {
     e.source = std::move(script.source);
     e.alc = std::move(script.alc);
     e.line = script.line;
+    e.file = script.file;
     e.modules = std::move(script.modules);
     e.hash = script.hash;
     const std::wstring problem = script.problem;
@@ -496,6 +501,7 @@ void Screen::Start(Entry &e) {
     start.source = e.source;
     start.alc = e.alc;
     start.line = e.line;
+    start.file = e.file;
     start.modules = e.modules;
     const auto store = stores_.find(e.component);
     e.storeSent = store != stores_.end() ? store->second : componentdata::EmptyBlock();

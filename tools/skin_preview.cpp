@@ -179,7 +179,8 @@ int wmain(int argc, wchar_t **argv) {
             const std::wstring path = argv[i];
             if (path.size() > 4 && _wcsicmp(path.c_str() + path.size() - 4, L".alc") == 0) {
                 auto c = std::make_shared<alc::Component>();
-                if (!alc::Parse(text, c.get(), &error)) {
+                const size_t cut = path.find_last_of(L"\\/");
+                if (!alc::Parse(text, c.get(), &error, alc::ImportsFrom(cut == std::wstring::npos ? L"." : path.substr(0, cut), false))) {
                     std::fwprintf(stderr, L"%s: %s\n", argv[i], error.c_str());
                     return 1;
                 }

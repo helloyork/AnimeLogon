@@ -40,8 +40,9 @@ std::wstring ComponentAlcPath(const std::wstring &id);   // component.alc: a for
 bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why = nullptr);
 
 // The files of a format 2 component's folder besides component.alc and the bitmaps decoded from
-// its assets: assets/... (alc::IsAssetPath) and lib/<name>.lua, as names with '/', sorted. Links
-// and any other file are passed over. False when there are more than `maxFiles`.
+// its assets: the .alc files beside it (alc::IsImportName), assets/... (alc::IsAssetPath) and
+// lib/<name>.lua, as names with '/', sorted. Links and any other file are passed over. False when
+// there are more than `maxFiles`.
 bool Format2Files(const std::wstring &dir, std::vector<std::wstring> *names, size_t maxFiles = 1024);
 
 // What tells copies of a format 2 component apart when a theme package is installed: "format 2 "

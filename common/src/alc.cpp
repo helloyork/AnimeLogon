@@ -16,6 +16,7 @@
 #include "animelogon/netallow.h"
 #include "animelogon/luascan.h"
 #include "animelogon/pattern.h"
+#include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
@@ -1427,13 +1428,41 @@ struct Stop {
     size_t at = 0;
 };
 
+// UTF-8, without a byte order mark, as text; false, with `why` ("is not UTF-8 text", "holds a null
+// character"), for anything else.
+bool Widen(std::string_view utf8, std::wstring *out, std::wstring *why) {
+    if (utf8.size() >= 3 && static_cast<unsigned char>(utf8[0]) == 0xEF && static_cast<unsigned char>(utf8[1]) == 0xBB &&
+        static_cast<unsigned char>(utf8[2]) == 0xBF)
+        utf8.remove_prefix(3);
+    out->clear();
+    if (!utf8.empty()) {
+        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+        if (n <= 0) return *why = L"is not UTF-8 text", false;
+        out->resize(static_cast<size_t>(n));
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), out->data(), n);
+    }
+    if (out->find(L'\0') != std::wstring::npos) return *why = L"holds a null character", false;
+    return true;
+}
+
 class Reader {
 public:
-    Reader(std::wstring text, Component *out) : text_(std::move(text)), out_(out) {
-        starts_.push_back(0);
-        for (size_t i = 0; i < text_.size(); ++i)
-            if (text_[i] == L'\n') starts_.push_back(i + 1);
+    struct Span {
+        size_t begin = 0;
+        std::wstring file;  // empty: component.alc
+        int line = 1;
+        std::vector<std::wstring> chain;
+    };
+
+    Reader(std::wstring text, Component *out) : text_(std::move(text)), out_(out) { Lines(); }
+
+    // The files imports read, and how many bytes component.alc holds.
+    void Imported(const Imports *imports, size_t bytes) {
+        imports_ = imports;
+        bytes_ = bytes;
     }
+    // The text as read, every import in place.
+    const std::wstring &Text() const { return text_; }
 
     bool Run(std::wstring *error) {
         Stop stop;
@@ -1515,14 +1544,132 @@ public:
     }
 
 private:
+    void Lines() {
+        starts_.assign(1, 0);
+        for (size_t i = 0; i < text_.size(); ++i)
+            if (text_[i] == L'\n') starts_.push_back(i + 1);
+    }
+
+    // --- imports ---------------------------------------------------------------------------
+
+    bool AtImport() const {
+        if (!At(L"<import")) return false;
+        const size_t after = pos_ + 7;
+        return after >= text_.size() || IsSpace(text_[after]) || text_[after] == L'/' || text_[after] == L'>';
+    }
+
+    // <import file="feed.alc"/> at `at`: the file's text in place of the tag, read from there on as
+    // if written there -- once the file alone is known to hold whole elements where it stands, read
+    // as `parent`'s children (`plain`: a section's), with its own lines in what it is refused for.
+    bool Import(size_t at, const std::wstring &parent, bool inText, int depth, bool plain) {
+        pos_ = at;
+        xml::Element e;
+        if (!Plain(&e, 0)) return false;
+        const size_t end = pos_;
+        if (!e.children.empty() || text_.compare(end - 2, 2, L"/>") != 0) return Fail(at, L"<import> holds nothing: <import file=\"feed.alc\"/>");
+        if (!OnlyAttributes(e, {L"file"})) return false;
+        const std::wstring file = Get(e, L"file");
+        if (file.empty()) return Fail(at, L"<import> names a file: <import file=\"feed.alc\"/>");
+        if (!IsImportName(file))
+            return Fail(at, L"<import file> names a .alc file beside component.alc, other than component.alc: lowercase letters, digits, - and _, "
+                            L"then .alc");
+        std::vector<std::wstring> chain = SpanAt(at).chain;
+        if (std::find(chain.begin(), chain.end(), file) != chain.end()) return Fail(at, file + L" imports itself, through the files it imports");
+        if (chain.size() >= kMaxImportDepth) return Fail(at, L"imports nest at most 8 deep");
+        if (!imports_ || !*imports_) return Fail(at, L"<import> reads the files beside component.alc, which are not here");
+        std::string utf8;
+        std::wstring why;
+        if (!(*imports_)(file, &utf8, &why)) return Fail(at, file + L" cannot be read" + (why.empty() ? L"" : L": " + why));
+        if ((bytes_ += utf8.size()) > kMaxBytes) return Fail(at, L"component.alc and the files it imports hold at most 512 KB together");
+        std::wstring text;
+        if (!Widen(utf8, &text, &why)) return Fail(at, file + L" " + why);
+        chain.push_back(file);
+        {
+            Component scratch;
+            Reader alone(text, &scratch);
+            alone.spans_[0].file = file;
+            alone.spans_[0].chain = chain;
+            alone.imports_ = imports_;
+            alone.bytes_ = bytes_;
+            alone.metaSeen_ = alone.seenOther_ = true;
+            if (!alone.Fragment(parent, inText, depth, plain)) {
+                message_ = alone.message_.empty() ? file + L" could not be read" : alone.message_;
+                return false;
+            }
+        }
+        // The span the tag is in splits around the file's text: before it, the file, and the rest.
+        size_t i = static_cast<size_t>(&SpanAt(at) - spans_.data());
+        Span rest = spans_[i];
+        Origin(end, &rest.file, &rest.line);
+        const size_t removed = end - at;
+        for (size_t k = i + 1; k < spans_.size(); ++k) spans_[k].begin = spans_[k].begin - removed + text.size();
+        rest.begin = at + text.size();
+        Span imported;
+        imported.begin = at;
+        imported.file = file;
+        imported.chain = std::move(chain);
+        spans_.insert(spans_.begin() + static_cast<std::ptrdiff_t>(i) + 1, {std::move(imported), std::move(rest)});
+        if (spans_[i].begin == at) spans_.erase(spans_.begin() + static_cast<std::ptrdiff_t>(i));
+        if (std::find(out_->imports.begin(), out_->imports.end(), file) == out_->imports.end()) out_->imports.push_back(file);
+        text_.replace(at, removed, text);
+        Lines();
+        pos_ = at;
+        return true;
+    }
+
+    // An imported file read alone, as `parent`'s children: whole elements and blocks, nothing left open
+    // and nothing closed that it did not open.
+    bool Fragment(const std::wstring &parent, bool inText, int depth, bool plain) {
+        if (!plain) {
+            Stop stop;
+            std::vector<Node> nodes;
+            if (!Children(&nodes, parent, inText, depth, &stop)) return false;
+            if (stop.kind == Stop::Kind::Close) return Fail(stop.at, L"</" + stop.text + L"> closes what the file did not open: a file imported holds whole elements");
+            if (stop.kind == Stop::Kind::Delimiter) return Fail(stop.at, L"{" + stop.text + L"} belongs to a block the file did not open: a file imported holds whole blocks");
+            return true;
+        }
+        while (true) {
+            SkipSpace();
+            if (!SkipComment()) return false;
+            SkipSpace();
+            if (pos_ >= text_.size()) return true;
+            if (At(L"<!--")) continue;
+            if (At(L"</")) return Fail(pos_, L"this closes what the file did not open: a file imported holds whole elements");
+            if (!At(L"<")) return Fail(pos_, L"<" + parent + L"> holds elements only");
+            if (AtImport()) {
+                if (!Import(pos_, parent, false, depth, true)) return false;
+                continue;
+            }
+            xml::Element child;
+            if (!Plain(&child, depth)) return false;
+        }
+    }
+
     // --- errors ----------------------------------------------------------------------------
 
     int LineAt(size_t at) const {
         return static_cast<int>(std::upper_bound(starts_.begin(), starts_.end(), at) - starts_.begin());
     }
 
+    const Span &SpanAt(size_t at) const {
+        const auto it = std::upper_bound(spans_.begin(), spans_.end(), at, [](size_t a, const Span &s) { return a < s.begin; });
+        return *(it - 1);
+    }
+
+    // The file and the line of it that `at` of the text came from.
+    void Origin(size_t at, std::wstring *file, int *line) const {
+        const Span &s = SpanAt(at);
+        *file = s.file;
+        *line = s.line + (LineAt(at) - LineAt(s.begin));
+    }
+
     bool Fail(size_t at, const std::wstring &message) {
-        if (message_.empty()) message_ = Format(L"line %d: %s", LineAt(at), message.c_str());
+        if (message_.empty()) {
+            std::wstring file;
+            int line = 0;
+            Origin(at, &file, &line);
+            message_ = file.empty() ? Format(L"line %d: %s", line, message.c_str()) : Format(L"%s:%d: %s", file.c_str(), line, message.c_str());
+        }
         return false;
     }
 
@@ -1721,6 +1868,10 @@ private:
             }
             if (At(L"<!--")) continue;
             if (!At(L"<")) return Fail(pos_, L"<" + out->name + L"> holds elements only");
+            if (AtImport()) {
+                if (!Import(pos_, out->name, false, depth + 1, true)) return false;
+                continue;
+            }
             xml::Element child;
             if (!Plain(&child, depth + 1)) return false;
             out->children.push_back(std::move(child));
@@ -2728,7 +2879,9 @@ private:
         if (!context.empty() && context != L"service") return Fail(at, L"a script's context is \"service\" or none");
         const size_t end = text_.find(L"</script>", pos_);
         if (end == std::wstring::npos) return Fail(at, L"<script> is not closed");
-        Script script{text_.substr(pos_, end - pos_), LineAt(pos_)};
+        Script script;
+        script.source = text_.substr(pos_, end - pos_);
+        Origin(pos_, &script.file, &script.line);
         pos_ = end + 9;
         std::optional<Script> &slot = context.empty() ? out_->frontend : out_->backend;
         if (slot) return Fail(at, context.empty() ? L"a component has one frontend script" : L"a component has one backend script");
@@ -2789,6 +2942,11 @@ private:
                 if (!At(L">")) return Fail(pos_, L"'>' is expected");
                 ++pos_;
                 return true;
+            }
+            if (AtImport()) {
+                if (!metaSeen_) return Fail(pos_, L"the file must start with <meta format=\"2\" name=\"...\"/>");
+                if (!Import(pos_, parent, inText, depth, false)) return false;
+                continue;
             }
             if (text_[pos_] == L'<') {
                 if (!Flush(&words, out, inText)) return false;
@@ -3439,32 +3597,59 @@ private:
     size_t pos_ = 0;
     size_t nodes_ = 0;
     bool metaSeen_ = false, seenOther_ = false;
+    // Where the text came from: each span, from its `begin` to the next one's, is a run of one file's
+    // text starting on its `line`; `chain` the files imported to reach it, none for component.alc's
+    // own. An import puts a file's text in place of its tag (Import), splitting the span it is in.
+    std::vector<Span> spans_{Span{}};
+    const Imports *imports_ = nullptr;
+    size_t bytes_ = 0;  // of component.alc and the files imported into it, as UTF-8
     std::set<std::wstring> sections_;
     std::wstring message_;
 };
 
 }  // namespace
 
-bool Parse(std::string_view utf8, Component *out, std::wstring *error) {
-    auto fail = [&](const wchar_t *what) {
+bool IsImportName(const std::wstring &name) {
+    if (name.size() < 5 || name.size() > 64 || name.compare(name.size() - 4, 4, L".alc") != 0 || name == L"component.alc") return false;
+    for (size_t i = 0; i + 4 < name.size(); ++i) {
+        const wchar_t c = name[i];
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-' || c == L'_')) return false;
+    }
+    return true;
+}
+
+Imports ImportsFrom(const std::wstring &dir, bool trusted) {
+    return [dir, trusted](const std::wstring &name, std::string *utf8, std::wstring *why) {
+        if (!IsImportName(name)) return false;
+        const std::wstring path = dir + L"\\" + name;
+        if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            if (why) *why = L"there is no such file beside component.alc";
+            return false;
+        }
+        if (trusted && !secure::IsTrusted(path, why)) return false;
+        std::vector<uint8_t> bytes;
+        if (!secure::ReadFileBytes(path, &bytes, kMaxBytes)) {
+            if (why) *why = L"it is larger than 512 KB, or cannot be opened";
+            return false;
+        }
+        utf8->assign(bytes.begin(), bytes.end());
+        return true;
+    };
+}
+
+bool Parse(std::string_view utf8, Component *out, std::wstring *error, const Imports &imports, std::string *expanded) {
+    auto fail = [&](const std::wstring &what) {
         if (error) *error = what;
         return false;
     };
     if (utf8.size() > kMaxBytes) return fail(L"the component is too large");
-    if (utf8.size() >= 3 && static_cast<unsigned char>(utf8[0]) == 0xEF && static_cast<unsigned char>(utf8[1]) == 0xBB &&
-        static_cast<unsigned char>(utf8[2]) == 0xBF)
-        utf8.remove_prefix(3);
-    std::wstring text;
-    if (!utf8.empty()) {
-        const int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
-        if (n <= 0) return fail(L"the component is not UTF-8 text");
-        text.resize(static_cast<size_t>(n));
-        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), static_cast<int>(utf8.size()), text.data(), n);
-    }
-    if (text.find(L'\0') != std::wstring::npos) return fail(L"the component holds a null character");
+    std::wstring text, why;
+    if (!Widen(utf8, &text, &why)) return fail(L"the component " + why);
     Component component;
     Reader reader(std::move(text), &component);
+    reader.Imported(&imports, utf8.size());
     if (!reader.Run(error)) return false;
+    if (expanded) *expanded = ToUtf8(reader.Text());
     *out = std::move(component);
     return true;
 }

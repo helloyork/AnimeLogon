@@ -76,8 +76,9 @@ struct Message {
     // Start
     std::wstring component, name;    // the component's id and name
     std::string source;              // the frontend script, UTF-8
-    std::string alc;                 // Start: the component's component.alc, read again in the sandbox
+    std::string alc;                 // Start: the component's component.alc as read, imports in place, read again in the sandbox
     int line = 1;                    // the file's line it starts on
+    std::wstring file;               // that file: empty for component.alc, or one it imports
     std::map<std::string, std::string> modules;  // lib\ modules by require name
     uint64_t memory = 0;             // each placement's memory limit in bytes
     int64_t instructions = 0;        // a callback's instruction budget

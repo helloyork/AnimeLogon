@@ -120,6 +120,7 @@ struct Message {
     std::wstring user;        // Start, Cover: session.user, the person's account name while locked
     std::string source;       // Start: the backend script, UTF-8
     int line = 1;             // Start: the file's line the script starts on
+    std::wstring file;        // Start: that file, empty for component.alc (one it imports: "feed.alc")
     std::map<std::string, std::string> modules;  // Start: lib\ modules by require name
     uint64_t memory = 0;      // Start: the script's memory limit in bytes
     int64_t instructions = 0; // Start: a callback's instruction budget

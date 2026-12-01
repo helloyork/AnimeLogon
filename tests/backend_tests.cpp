@@ -793,6 +793,39 @@ TEST(BackendRefusesToRunOutsideItsSandbox) {
     CloseHandle(pi.hProcess);
 }
 
+TEST(BackendScriptsInImportedFilesKeepTheirOwnLines) {
+    const std::wstring dir = Scratch(L"imports");
+    WriteText(dir + L"\\component.alc", "<meta format=\"2\" name=\"Imports\" author=\"t\"/>\n<import file=\"service.alc\"/>\n"
+                                        "<panel><line><text>x</text></line></panel>\n");
+    WriteText(dir + L"\\service.alc", "<store><number id=\"n\"/></store>\n<script lang=\"lua\" context=\"service\">\nStore.n = 1\n</script>\n");
+    backend::Script s;
+    std::wstring why;
+    CHECK(backend::LoadScript(dir, false, &s, &why));
+    if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    // What the backend reads again is the whole of it, without the files.
+    CHECK(s.file == L"service.alc" && s.line == 2 && s.alc.find("<import") == std::string::npos && s.alc.find("<store>") != std::string::npos);
+    // An error in it names that file and its line.
+    Bench b;
+    Message m;
+    m.kind = Kind::Start;
+    m.component = L"c1";
+    m.source = "\nlocal x = = 1\n";
+    m.line = 2;
+    m.file = L"service.alc";
+    m.instructions = 2'000'000;
+    m.memory = 32ull * 1024 * 1024;
+    CHECK(!b.runtime.Start(m));
+    CHECK(b.Of(Kind::Failed).size() == 1 && b.Of(Kind::Failed)[0].text.find(L"service.alc:3:") != std::wstring::npos);
+    // Through the wire too; a name that is no file a component imports is not taken.
+    Message read;
+    CHECK(backend::Decode(backend::Encode(m), &read) && read.file == L"service.alc");
+    m.file = L"..\\x.alc";
+    CHECK(!backend::Decode(backend::Encode(m), &read));
+    DeleteFileW((dir + L"\\component.alc").c_str());
+    DeleteFileW((dir + L"\\service.alc").c_str());
+    RemoveDirectoryW(dir.c_str());
+}
+
 TEST(BackendRunsSandboxedAndAnswersInOrder) {
     const std::wstring dir = Scratch(L"host");
     CreateDirectoryW((dir + L"\\lib").c_str(), nullptr);

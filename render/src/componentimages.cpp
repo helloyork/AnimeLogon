@@ -554,7 +554,8 @@ public:
         if (secure::ReadFileBytes(dir_ + L"\\component.alc", &bytes, alc::kMaxBytes)) {
             auto c = std::make_shared<alc::Component>();
             std::wstring why;
-            if (alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), c.get(), &why)) component_ = std::move(c);
+            if (alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), c.get(), &why, alc::ImportsFrom(dir_, false)))
+                component_ = std::move(c);
         }
     }
 

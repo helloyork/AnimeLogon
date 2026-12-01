@@ -42,9 +42,10 @@ struct Script {
     alc::Component component;     // as parsed, for its settings
     std::string source;           // the backend script, UTF-8
     int line = 1;                 // the file's line it starts on
+    std::wstring file;            // that file: empty for component.alc, or one it imports
     luaenv::Modules modules;      // lib\<name>.lua by name
-    std::wstring hash;            // of component.alc, so a component that changed is known
-    std::string alc;              // component.alc, which the backend reads again
+    std::wstring hash;            // of component.alc as read, imports in place, so a component that changed is known
+    std::string alc;              // component.alc as read, every import in place, which the backend reads again
 };
 
 // Reads the backend of the component in `directory`: its component.alc and lib\ modules, each an

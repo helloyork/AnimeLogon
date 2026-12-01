@@ -242,7 +242,7 @@ bool Runtime::Start(const Message &start) {
     if (!start.source.empty()) {
         std::string why;
         int main = LUA_NOREF;
-        if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
+        if (!state_->Load(start.source, start.file.empty() ? "component.alc" : ToUtf8(start.file), start.line, &why, &main)) return fail(FromUtf8(why));
         Run(What::Main, 0, [main](lua_State *L) {
             lua_rawgeti(L, LUA_REGISTRYINDEX, main);
             return 0;

@@ -272,7 +272,7 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     Proxy("Session", SessionValue(start.locked, start.user));
     std::string why;
     int main = LUA_NOREF;
-    if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
+    if (!state_->Load(start.source, start.file.empty() ? "component.alc" : ToUtf8(start.file), start.line, &why, &main)) return fail(FromUtf8(why));
     mainError_.clear();
     Run([main](lua_State *L) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, main);

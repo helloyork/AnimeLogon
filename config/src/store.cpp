@@ -381,17 +381,51 @@ bool ReadStagedFormat2(const std::wstring &dir, StagedFormat2 *out, std::wstring
     std::vector<std::wstring> dirs;
     for (const wchar_t *d : {L"assets", L"images", L"sounds", L"lib"})
         if (Exists(dir + L"\\" + d)) dirs.push_back(d);
-    if (!HoldsExactly(dir, {L"component.alc"}, dirs, why)) return false;
+    // component.alc, and beside it the .alc files it imports.
+    std::vector<std::wstring> top{L"component.alc"};
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE find = FindFirstFileExW((dir + L"\\*.alc").c_str(), FindExInfoBasic, &fd, FindExSearchNameMatch, nullptr, 0);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring name = fd.cFileName;
+                if (!(fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && alc::IsImportName(name)) top.push_back(name);
+            } while (FindNextFileW(find, &fd));
+            FindClose(find);
+        }
+    }
+    if (!HoldsExactly(dir, top, dirs, why)) return false;
     {
         Handle h = OpenSource(dir + L"\\component.alc", why);
         if (!h) return false;
         if (!secure::ReadHandleBytes(h.get(), &out->alc, alc::kMaxBytes)) return Fail(why, L"component.alc is unreadable or too large");
     }
+    std::map<std::wstring, std::vector<uint8_t>> imported;
+    for (size_t i = 1; i < top.size(); ++i) {
+        Handle h = OpenSource(dir + L"\\" + top[i], why);
+        if (!h) return false;
+        if (!secure::ReadHandleBytes(h.get(), &imported[top[i]], alc::kMaxBytes)) return Fail(why, top[i] + L" is unreadable or too large");
+    }
+    const alc::Imports imports = [&imported](const std::wstring &name, std::string *utf8, std::wstring *said) {
+        const auto it = imported.find(name);
+        if (it == imported.end()) {
+            if (said) *said = L"there is no such file beside component.alc";
+            return false;
+        }
+        utf8->assign(it->second.begin(), it->second.end());
+        return true;
+    };
     alc::Component parsed;
     std::wstring reason;
-    if (!alc::Parse(std::string_view((const char *)out->alc.data(), out->alc.size()), &parsed, &reason))
+    if (!alc::Parse(std::string_view((const char *)out->alc.data(), out->alc.size()), &parsed, &reason, imports))
         return Fail(why, L"component.alc " + reason);
     uint64_t total = out->alc.size();
+    for (auto &[name, bytes] : imported) {
+        if (std::find(parsed.imports.begin(), parsed.imports.end(), name) == parsed.imports.end())
+            return Fail(why, name + L" should not be there: component.alc does not import it");
+        total += bytes.size();
+        out->files.emplace_back(name, std::move(bytes));
+    }
     std::vector<std::wstring> pending(dirs.begin(), dirs.end());
     while (!pending.empty()) {
         const std::wstring rel = pending.back();
@@ -690,9 +724,15 @@ bool InstalledComponent(const Target &t, const std::wstring &id, std::string *no
     // A format 2 component: its component.alc must read; `normalized` is then left empty.
     if (Exists(In(t, ComponentAlcPath(id)))) {
         if (!ReadInstalled(t, In(t, ComponentAlcPath(id)), alc::kMaxBytes, &bytes, why)) return false;
+        const alc::Imports imports = [&](const std::wstring &name, std::string *utf8, std::wstring *said) {
+            std::vector<uint8_t> text;
+            if (!ReadInstalled(t, In(t, ComponentDir(id) + L"\\" + name), alc::kMaxBytes, &text, said)) return false;
+            utf8->assign(text.begin(), text.end());
+            return true;
+        };
         alc::Component parsed;
         std::wstring reason;
-        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &reason))
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &parsed, &reason, imports))
             return Fail(why, L"component.alc " + reason);
         if (normalized) normalized->clear();
         return true;
