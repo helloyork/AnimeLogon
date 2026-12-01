@@ -34,7 +34,7 @@ Windows N and KN editions are not supported.
 
 1. Download the setup program, `AnimeLogon-<version>-setup.exe`, from [Releases](https://github.com/helloyork/AnimeLogon/releases). The same setup program is used on x64 and ARM64 PCs; it installs the version for your PC's processor. If GitHub is slow to reach, the same file is on the [GitCode mirror](https://gitcode.com/nominaawa/AnimeLogon/releases).
 2. Run it and follow the wizard. Its first page lets you choose the language. If Windows says "Windows protected your PC", select **More info > Run anyway**.
-3. Open AnimeLogon from the Start menu and select **Import…** to add a video or picture.
+3. Open AnimeLogon from the Start menu and select **Import… > Theme** to add a video or picture.
 
 For silent installation and uninstallation, see [Command line](#command-line).
 
@@ -44,9 +44,11 @@ Lock the computer (<kbd>Win</kbd>+<kbd>L</kbd>) or restart it. The lock screen s
 until you press a key or click, and the Windows sign-in screen appears.
 
 To change it, click a theme in the theme library. Videos, pictures and theme packages
-(.altheme) are added with **Import…**, and an imported theme is put in use at once.
-Double-clicking a .altheme file imports it the same way. Select **Customize** on a theme to change
-its wallpaper and widgets. Themes can be exported as .altheme files to share.
+(.altheme) are added with **Import… > Theme**, and an imported theme is put in use at once.
+Double-clicking a .altheme file imports it the same way. Widgets are added with
+**Import… > Component** or in the component library, and double-clicking a .alcomponent file
+imports one the same way. Select **Customize** on a theme to change its wallpaper and widgets.
+Themes can be exported as .altheme files to share.
 
 Add several themes under **Rotation** in the theme library and turn it on, and the lock screen
 switches between them at the interval you set (at least 5 minutes) or after each lock. The sign-in
@@ -76,8 +78,8 @@ and the number of themes in its menu changed.
   Themes the uninstall keeps stay on the drive they are on.
 - **The system tray icon runs at sign-in.** The installer adds a startup entry for every account
   and uninstalling removes it. It can also be disabled under **Startup apps** in Task Manager.
-- **.altheme files open with AnimeLogon.** The installer registers the file type for every account
-  and uninstalling removes it.
+- **.altheme, .alcomponent and .alplugin files open with AnimeLogon.** The installer registers the
+  file types for every account and uninstalling removes them.
 - **A Windows service named AnimeLogon is installed.** It runs as the local system account, starts
   with Windows and shows the lock screen. Turning off **Enable AnimeLogon** stops it and sets it to
   start manually; uninstalling removes it.
@@ -163,6 +165,7 @@ Exit codes: `0` removed, `1` a change could not be undone, `1223` cancelled.
 | `--show switch`, `--show lock`, `--show feed` | Opens the window, or brings it forward, at the **Enable AnimeLogon** switch, at the lock screen preview of the theme in use, or at the **Component data** page. |
 | `--sandbox <folder>` | Opens a window that works on separate data (themes, components, settings) in `<folder>`, for testing. Imports there need no administrator approval, and the lock screen does not use them. |
 | `<file>.altheme` | Imports the theme package, as **Import…** does, in the window already open if there is one. Double-clicking a .altheme file runs AnimeLogon this way. Can be combined with `--sandbox`. |
+| `<file>.alcomponent` | Imports the component package into the component library, as **Import… > Component** does, in the window already open if there is one. Double-clicking a .alcomponent file runs AnimeLogon this way. Can be combined with `--sandbox`. |
 | `<file>.alplugin` | Installs the plug-in, after its warning, as **Settings › Plug-ins › Install a plug-in** does. Double-clicking a .alplugin file runs AnimeLogon this way. Can be combined with `--sandbox`. |
 | `--switch-on`, `--switch-off` | Turns AnimeLogon on or off, as the switch in the settings does. Requires administrator rights. Exit codes: `0` done, `1` failed, `4` not run as administrator. |
 | `--lock-feed`, `--unlock-feed` | Locks the **Component data** page, so that the window opens it only with administrator rights, or unlocks it. Requires administrator rights; exit codes as above. |

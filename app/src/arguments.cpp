@@ -75,4 +75,6 @@ bool IsPackagePath(std::wstring_view path) { return EndsWithExtension(path, L".a
 
 bool IsPluginPath(std::wstring_view path) { return EndsWithExtension(path, L".alplugin"); }
 
+bool IsComponentPackagePath(std::wstring_view path) { return EndsWithExtension(path, L".alcomponent"); }
+
 }  // namespace app

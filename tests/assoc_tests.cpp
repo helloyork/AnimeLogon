@@ -120,6 +120,21 @@ TEST(InstallRegistersAlpluginBesideAltheme) {
     CHECK(c.keys.empty());
 }
 
+TEST(InstallRegistersAlcomponentBesideAltheme) {
+    MemoryClasses c;
+    CHECK(assoc::Register(c, kDir, L"AnimeLogon \u4e3b\u9898\u5305") == ERROR_SUCCESS);
+    CHECK(assoc::Register(c, kDir, L"AnimeLogon \u7ec4\u4ef6\u5305", assoc::kComponent) == ERROR_SUCCESS);
+    // Opened by the settings app as a theme package is, which imports it into the component library.
+    CHECK(Value(c, L"AnimeLogon.Component") == L"AnimeLogon \u7ec4\u4ef6\u5305");
+    CHECK(Value(c, L"AnimeLogon.Component\\shell\\open\\command") ==
+          L"\"C:\\Program Files\\AnimeLogon\\animelogon.exe\" \"%1\"");
+    CHECK(Value(c, L".alcomponent") == L"AnimeLogon.Component");
+    CHECK(assoc::IsDefault(c, assoc::kComponent) && assoc::IsDefault(c));
+    CHECK(assoc::Unregister(c, assoc::kComponent) == ERROR_SUCCESS);
+    CHECK(c.keys.count(L".alcomponent") == 0 && c.keys.count(L"animelogon.component") == 0);
+    CHECK(assoc::IsDefault(c));
+}
+
 TEST(UninstallTakesAwayWhatInstallWrote) {
     MemoryClasses c;
     assoc::Register(c, kDir, L"AnimeLogon Theme Package");
@@ -246,6 +261,11 @@ TEST(AppReadsAFileToImportOnItsCommandLine) {
     CHECK(Read({L"C:\\Users\\a\\Downloads\\Room.alplugin"}, &a) == app::Role::App && a.open == L"C:\\Users\\a\\Downloads\\Room.alplugin");
     CHECK(app::IsPluginPath(a.open) && !app::IsPackagePath(a.open) && app::IsPluginPath(L"D:\\ROOM.ALPLUGIN"));
     CHECK(!app::IsPluginPath(L"C:\\x\\Rain.altheme") && !app::IsPluginPath(L"C:\\x\\Room.alplugin.zip") && !app::IsPluginPath(L".alplugin"));
+    // So is a component package.
+    CHECK(Read({L"C:\\Users\\a\\Downloads\\Todo.alcomponent"}, &a) == app::Role::App && app::IsComponentPackagePath(a.open));
+    CHECK(!app::IsPackagePath(a.open) && !app::IsPluginPath(a.open) && app::IsComponentPackagePath(L"D:\\TODO.ALCOMPONENT"));
+    CHECK(!app::IsComponentPackagePath(L"C:\\x\\Rain.altheme") && !app::IsComponentPackagePath(L"C:\\x\\clock.xml") &&
+          !app::IsComponentPackagePath(L".alcomponent"));
     // One file only; not with the icon, nor at a setting.
     CHECK(Read({L"D:\\a.altheme", L"D:\\b.altheme"}, &a) == app::Role::Unrecognized);
     CHECK(Read({L"--tray", L"D:\\a.altheme"}, &a) == app::Role::Unrecognized);

@@ -726,13 +726,14 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
         e = i18n::SetMachineChoice(options.language);
         if (e != ERROR_SUCCESS) ALOG(L"install: language not recorded (%lu)", e);
     }
-    // Theme packages and plugins open in the settings app, which imports or installs them
-    // (assoc.h). Without it they are still imported from the library and installed from the
-    // settings page, so a failure is logged and the install goes on.
+    // Theme packages, component packages and plugins open in the settings app, which imports or
+    // installs them (assoc.h). Without it they are still imported from the library and the component
+    // library and installed from the settings page, so a failure is logged and the install goes on.
     {
         const std::unique_ptr<assoc::Classes> classes = assoc::MachineClasses();
         const std::pair<assoc::Type, const char *> types[] = {{assoc::kTheme, "install.file_type"},
-                                                              {assoc::kPlugin, "install.file_type.plugin"}};
+                                                              {assoc::kPlugin, "install.file_type.plugin"},
+                                                              {assoc::kComponent, "install.file_type.component"}};
         for (const auto &[type, name] : types) {
             e = assoc::Register(*classes, targetDir, Tr(name), type);
             if (e != ERROR_SUCCESS) ALOG(L"install: %s files not registered (%lu)", type.extension, e);
@@ -869,6 +870,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
     if (e != ERROR_SUCCESS) problem("uninstall.problem.file_type", e);
     e = assoc::Unregister(*assoc::MachineClasses(), assoc::kPlugin);
     if (e != ERROR_SUCCESS) problem("uninstall.problem.file_type.plugin", e);
+    e = assoc::Unregister(*assoc::MachineClasses(), assoc::kComponent);
+    if (e != ERROR_SUCCESS) problem("uninstall.problem.file_type.component", e);
     assoc::Notify();
 
     // Only the service can write these back, so before it goes.
