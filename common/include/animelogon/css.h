@@ -486,6 +486,13 @@ const Sheet &UserAgentSheet();
 // for transitions and keyframes. False when the two values cannot be blended (they then change at
 // the halfway point, as CSS discretely animates them).
 bool Blend(std::wstring_view property, const Style &from, const Style &to, float t, Style *out);
+// Whether `a` and `b` have the same computed value for `property` (all its longhands', for a
+// shorthand); true for a name that is not a property.
+bool SameValue(std::wstring_view property, const Style &a, const Style &b);
+// Whether `property` is inherited.
+bool IsInherited(std::wstring_view property);
+// What `transition-property: all` transitions: every animatable longhand, physical names only.
+const std::vector<std::wstring> &AnimatableLonghands();
 // Applies one declaration to `style` as the cascade would, over `parent`'s values (keyframes).
 bool Apply(Style *style, const Declaration &declaration, const Style &parent, std::wstring *why = nullptr);
 

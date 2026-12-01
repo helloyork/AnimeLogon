@@ -653,6 +653,39 @@ bool IsAnimatable(std::wstring_view property) {
     return p && p->animatable;
 }
 
+bool IsInherited(std::wstring_view property) {
+    const detail::Property *p = detail::FindProperty(property);
+    return p && p->inherited;
+}
+
+bool SameValue(std::wstring_view property, const Style &a, const Style &b) {
+    const detail::Property *p = detail::FindProperty(property);
+    if (!p) return true;
+    Style x = b;
+    p->copy(x, a);
+    return x == b;
+}
+
+const std::vector<std::wstring> &AnimatableLonghands() {
+    static const std::vector<std::wstring> kNames = [] {
+        // Shorthands set what their longhands do, and logical names are physical ones under
+        // another name: each field is transitioned once, by its physical longhand.
+        static const wchar_t *const kShorthands[] = {L"margin", L"padding", L"inset", L"border-width", L"border-color", L"border-top",
+                                                     L"border-right", L"border-bottom", L"border-left", L"border", L"border-radius",
+                                                     L"gap", L"flex", L"font", L"-webkit-text-stroke", L"text-decoration", L"background"};
+        std::vector<std::wstring> out;
+        for (const detail::Property &p : detail::Properties()) {
+            if (!p.animatable) continue;
+            const std::wstring name = p.name;
+            if (name.find(L"-block") != std::wstring::npos || name.find(L"-inline") != std::wstring::npos) continue;
+            if (std::any_of(std::begin(kShorthands), std::end(kShorthands), [&](const wchar_t *s) { return name == s; })) continue;
+            out.push_back(name);
+        }
+        return out;
+    }();
+    return kNames;
+}
+
 std::vector<std::wstring> PropertyNames() {
     std::vector<std::wstring> out;
     for (const detail::Property &p : detail::Properties()) out.push_back(p.name);

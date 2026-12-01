@@ -1695,6 +1695,74 @@ bool ParsePath(const std::wstring &data, std::vector<PathStep> *out) {
     return PathReader(data).Read(out);
 }
 
+bool ParseNumbers(const std::wstring &text, std::vector<float> *out, size_t most) {
+    out->clear();
+    const wchar_t *p = text.c_str();
+    while (true) {
+        while (*p == L' ' || *p == L'\t' || *p == L'\r' || *p == L'\n' || *p == L',') ++p;
+        if (!*p) return true;
+        wchar_t *end = nullptr;
+        const double v = std::wcstod(p, &end);
+        if (end == p || !std::isfinite(v) || std::fabs(v) > 1e7 || out->size() >= most) return false;
+        out->push_back((float)v);
+        p = end;
+    }
+}
+
+bool ParseSvgTransform(const std::wstring &text, float out[6]) {
+    // Each function multiplies onto what came before it, so the first written applies last.
+    double m[6] = {1, 0, 0, 1, 0, 0};
+    auto times = [&](const double n[6]) {
+        const double r[6] = {m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3],
+                             m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]};
+        std::copy(r, r + 6, m);
+    };
+    size_t i = 0;
+    int functions = 0;
+    while (true) {
+        while (i < text.size() && (iswspace(text[i]) || text[i] == L',')) ++i;
+        if (i >= text.size()) break;
+        size_t name = i;
+        while (i < text.size() && iswalpha(text[i])) ++i;
+        const std::wstring fn = text.substr(name, i - name);
+        while (i < text.size() && iswspace(text[i])) ++i;
+        if (fn.empty() || i >= text.size() || text[i] != L'(' || ++functions > 32) return false;
+        const size_t close = text.find(L')', i);
+        if (close == std::wstring::npos) return false;
+        std::vector<float> a;
+        if (!ParseNumbers(text.substr(i + 1, close - i - 1), &a, 6)) return false;
+        i = close + 1;
+        const double pi = 3.14159265358979323846;
+        if (fn == L"matrix" && a.size() == 6) {
+            const double n[6] = {a[0], a[1], a[2], a[3], a[4], a[5]};
+            times(n);
+        } else if (fn == L"translate" && (a.size() == 1 || a.size() == 2)) {
+            const double n[6] = {1, 0, 0, 1, a[0], a.size() == 2 ? a[1] : 0.0};
+            times(n);
+        } else if (fn == L"scale" && (a.size() == 1 || a.size() == 2)) {
+            const double n[6] = {a[0], 0, 0, a.size() == 2 ? a[1] : a[0], 0, 0};
+            times(n);
+        } else if (fn == L"rotate" && (a.size() == 1 || a.size() == 3)) {
+            const double r = a[0] * pi / 180.0, c = std::cos(r), s = std::sin(r);
+            const double cx = a.size() == 3 ? a[1] : 0.0, cy = a.size() == 3 ? a[2] : 0.0;
+            const double to[6] = {1, 0, 0, 1, cx, cy}, turn[6] = {c, s, -s, c, 0, 0}, back[6] = {1, 0, 0, 1, -cx, -cy};
+            times(to);
+            times(turn);
+            times(back);
+        } else if (fn == L"skewX" && a.size() == 1) {
+            const double n[6] = {1, 0, std::tan(a[0] * pi / 180.0), 1, 0, 0};
+            times(n);
+        } else if (fn == L"skewY" && a.size() == 1) {
+            const double n[6] = {1, std::tan(a[0] * pi / 180.0), 0, 1, 0, 0};
+            times(n);
+        } else {
+            return false;
+        }
+    }
+    for (int k = 0; k < 6; ++k) out[k] = (float)m[k];
+    return true;
+}
+
 
 bool ParseStops(const std::wstring &text, std::vector<Stop> *out) {
     if (text.empty() || text.size() > 200) return false;
@@ -2300,10 +2368,47 @@ bool Same(const Panel &a, const Panel &b) {
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
            a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
-           a.part == b.part && a.reflection == b.reflection;
+           a.part == b.part && a.reflection == b.reflection && (a.root == b.root || (a.root && b.root && *a.root == *b.root));
+}
+
+bool Same(const css::Animation &a, const css::Animation &b) {
+    return a.name == b.name && a.duration == b.duration && a.delay == b.delay && a.timing == b.timing && a.iterations == b.iterations &&
+           a.direction == b.direction && a.fill == b.fill && a.paused == b.paused;
 }
 
 }  // namespace
+
+bool operator==(const SvgShape &a, const SvgShape &b) {
+    return a.kind == b.kind && a.d == b.d && std::equal(a.a, a.a + 6, b.a) && a.points == b.points &&
+           std::equal(a.transform, a.transform + 6, b.transform) && a.pathLength == b.pathLength && a.style == b.style &&
+           a.children == b.children;
+}
+
+bool operator==(const SvgGradient &a, const SvgGradient &b) {
+    return a.id == b.id && a.radial == b.radial && a.userSpace == b.userSpace && a.x1 == b.x1 && a.y1 == b.y1 && a.x2 == b.x2 &&
+           a.y2 == b.y2 && a.cx == b.cx && a.cy == b.cy && a.r == b.r && a.fx == b.fx && a.fy == b.fy && a.stops == b.stops;
+}
+
+bool operator==(const Svg &a, const Svg &b) {
+    return std::equal(a.viewBox, a.viewBox + 4, b.viewBox) && a.shapes == b.shapes && a.gradients == b.gradients;
+}
+
+bool operator==(const Box &a, const Box &b) {
+    if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.button != b.button ||
+        a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
+        return false;
+    if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;
+    if (a.svg != b.svg && (!a.svg || !b.svg || !(*a.svg == *b.svg))) return false;
+    if (!Same(a.live, b.live) || a.animations.size() != b.animations.size()) return false;
+    for (size_t i = 0; i < a.animations.size(); ++i) {
+        const BoxAnimation &x = a.animations[i], &y = b.animations[i];
+        if (!Same(x.animation, y.animation) || x.properties != y.properties || x.frames.size() != y.frames.size()) return false;
+        for (size_t k = 0; k < x.frames.size(); ++k)
+            if (x.frames[k].offset != y.frames[k].offset || !(x.frames[k].timing == y.frames[k].timing) || x.frames[k].style != y.frames[k].style)
+                return false;
+    }
+    return a.style == b.style && a.children == b.children;
+}
 
 bool SamePanel(const Panel &a, const Panel &b) { return Same(a, b); }
 

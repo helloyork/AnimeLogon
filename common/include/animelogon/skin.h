@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "animelogon/css.h"
 #include "animelogon/data.h"
 #include "animelogon/expr.h"
 #include "animelogon/xml.h"
@@ -284,8 +285,13 @@ struct Live {
     bool Transformed() const { return rotate != 0.0f || scale != 1.0f || dx != 0.0f || dy != 0.0f; }
 };
 
-// What a format 2 panel's ink is laid over what is under it with.
-enum class Blend { Normal, Multiply, Screen, Overlay };
+// What a format 2 panel's ink is laid over what is under it with: CSS's blend modes, in
+// css::BlendMode's order (a top-level <div>'s mix-blend-mode); the earlier markup's `blend` takes
+// the first four.
+enum class Blend {
+    Normal, Multiply, Screen, Overlay, Darken, Lighten, ColorDodge, ColorBurn, HardLight, SoftLight,
+    Difference, Exclusion, Hue, Saturation, Color, Luminosity
+};
 // How an image fills its box: whole inside it, covering it (cut at the sides), or stretched to it.
 enum class Fit { Contain, Cover, Fill };
 
@@ -431,6 +437,90 @@ struct Shadow {
     uint32_t color = 0xFF000000;
 };
 
+// --- format 2's boxes ------------------------------------------------------------------------
+//
+// A format 2 component written with HTML elements and CSS (alc.h) is evaluated into one tree of
+// boxes for each panel: every element with its computed style (css.h), the words between them, and
+// what the replaced elements show. The component renderer lays the tree out (render/boxlayout.h)
+// and paints it (render/boxpaint.h).
+
+// An SVG's drawing: its shapes in its own units (the viewBox), as evaluated.
+struct SvgShape {
+    enum class Kind : uint8_t { Group, Path, Circle, Ellipse, Rect, Line, Polyline, Polygon };
+    Kind kind = Kind::Path;
+    std::wstring d;          // Path: SVG path data
+    float a[6]{};            // Circle cx cy r; Ellipse cx cy rx ry; Rect x y width height rx ry; Line x1 y1 x2 y2
+    std::vector<float> points;  // Polyline, Polygon: x y x y ...
+    float transform[6]{1, 0, 0, 1, 0, 0};  // its transform attribute, as a 2D matrix a b c d e f
+    float pathLength = 0.0f;  // 0: the shape's own length
+    css::Style style;         // fill, stroke and the rest, inherited down the SVG
+    std::vector<SvgShape> children;  // Group
+};
+bool operator==(const SvgShape &a, const SvgShape &b);
+
+struct SvgGradient {
+    std::wstring id;
+    bool radial = false;
+    bool userSpace = false;  // gradientUnits="userSpaceOnUse": its coordinates are the SVG's units
+    float x1 = 0, y1 = 0, x2 = 1, y2 = 0;              // linear, from (x1, y1) to (x2, y2)
+    float cx = 0.5f, cy = 0.5f, r = 0.5f, fx = 0.5f, fy = 0.5f;  // radial
+    std::vector<std::pair<float, css::Color>> stops;  // offset 0..1, colour with its opacity
+};
+bool operator==(const SvgGradient &a, const SvgGradient &b);
+
+struct Svg {
+    float viewBox[4]{};  // x y width height; all zero: none, the shapes' own bounds are used
+    std::vector<SvgShape> shapes;
+    std::vector<SvgGradient> gradients;
+};
+bool operator==(const Svg &a, const Svg &b);
+
+// One keyframe of an animation as it applies to one element: where it is, how it moves on from
+// there, and the element's style with the keyframe's declarations applied.
+struct BoxKeyframe {
+    float offset = 0.0f;
+    css::Timing timing;
+    css::Style style;
+};
+// An animation an element plays (css::Animation), with the properties its keyframes set.
+struct BoxAnimation {
+    css::Animation animation;
+    std::vector<std::wstring> properties;
+    std::vector<BoxKeyframe> frames;  // by offset, with 0 and 1 filled in from the element's own style
+};
+
+struct Box {
+    enum class Kind : uint8_t { Element, Text, Break };
+    Kind kind = Kind::Element;
+    // Element: div, p, span, b, strong, i, em, s, small, img, button, input, svg, spectrum, chart;
+    // ::before and ::after for the boxes those make.
+    std::wstring tag;
+    // Element: its computed style. Text and Break: their parent's.
+    css::Style style;
+    // Text: the words, white space as the markup has it (the layout treats it as white-space says).
+    std::wstring text;
+    std::vector<Box> children;
+    // img, spectrum, chart: what they draw, read as format 2's <image>, <spectrum> and <chart> are
+    // (an image's `value` is its asset or picture). Not set for other elements.
+    std::optional<Text> item;
+    // svg: its drawing.
+    std::shared_ptr<const Svg> svg;
+    // input type="range": how full it is, 0..1; negative while the value is not known.
+    float fraction = -1.0f;
+    // What it carries besides its look: its key, the attributes that ease, its way in and out.
+    Live live;
+    // Its <button> or <input>, by its place in Resolved::buttons; -1 for none.
+    int button = -1;
+    // The animations it plays (animation-name), resolved against its own style.
+    std::vector<BoxAnimation> animations;
+    // A text whose words are one number in tween() or spring(): the number, and its decimals.
+    bool counts = false;
+    double number = 0.0;
+    int decimals = 0;
+};
+bool operator==(const Box &a, const Box &b);
+inline bool operator!=(const Box &a, const Box &b) { return !(a == b); }
+
 struct Panel {
     int anchor = 1;        // 0..8, row by row from the top left
     float size = 10.0f;    // 1 em, in percent of the display's height
@@ -465,6 +555,10 @@ struct Panel {
     int part = 0;
     // Format 2: its reflection, from the <reflection/> ready-made group it extends (alc.h).
     Reflection reflection;
+    // Format 2 written with HTML elements and CSS: the panel's top-level <div>, its boxes and all
+    // they hold. `lines` is then empty; the panel's own fields above say only where it is placed
+    // (anchor, size, margin, offsets, entrance) and what its ready-made groups draw.
+    std::shared_ptr<const Box> root;
 };
 
 // Format 2: what pressing a <button> does. The elements it holds say which button they are part of
@@ -594,6 +688,13 @@ struct PathStep {
     float x[3]{}, y[3]{};
 };
 bool ParsePath(const std::wstring &data, std::vector<PathStep> *out);
+// An SVG transform attribute (matrix, translate, scale, rotate with its optional centre, skewX,
+// skewY, apart by spaces or commas) as one 2D matrix a b c d e f: x' = a x + c y + e,
+// y' = b x + d y + f. False when it does not read.
+bool ParseSvgTransform(const std::wstring &text, float out[6]);
+// A list of numbers apart by spaces or commas, as SVG writes points and viewBox; false when anything
+// else is in it or it holds more than `most`.
+bool ParseNumbers(const std::wstring &text, std::vector<float> *out, size_t most = 4096);
 
 // --- the format, described ---------------------------------------------------------------
 //

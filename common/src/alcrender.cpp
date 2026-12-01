@@ -418,8 +418,12 @@ public:
     }
 
     skin::Resolved Run(const expr::Scope &roots) {
+        for (const css::Rule &r : c_.sheet.rules)
+            for (const auto &selector : r.selectors) pseudos_ = pseudos_ || css::PseudoOf(*selector) != css::Pseudo::None;
         Walk(c_.markup, roots, [&](const Node &n, const expr::Scope &scope) {
-            if (n.kind == Node::Kind::Element && n.name == L"panel") Panel(n, scope);
+            if (n.kind != Node::Kind::Element) return;
+            if (n.name == L"panel") Panel(n, scope);
+            else if (c_.html && n.name == L"div") BoxPanel(n, scope);
         });
         return std::move(out_);
     }
@@ -786,7 +790,7 @@ private:
             // A built-in method is the lock screen's action it stands for, its arguments as they are
             // now (alc::MethodAction); one that cannot be carried out with them does nothing.
             if (IsMethod(e.callee())) {
-                std::wstring *action = d.value.name == L"press"        ? &button->action
+                std::wstring *action = (d.value.name == L"press" || d.value.name == L"click") ? &button->action
                                        : d.value.name == L"longpress"  ? &button->longpress
                                        : d.value.name == L"wheel-up"   ? &button->wheelUp
                                        : d.value.name == L"wheel-down" ? &button->wheelDown
@@ -797,7 +801,7 @@ private:
             }
             const bool service = e.callee().compare(0, 8, L"Service.") == 0;
             if (!service && !c_.frontend) continue;
-            skin::Call *call = d.value.name == L"press"        ? &button->callPress
+            skin::Call *call = (d.value.name == L"press" || d.value.name == L"click") ? &button->callPress
                                : d.value.name == L"longpress"  ? &button->callLongpress
                                : d.value.name == L"wheel-up"   ? &button->callWheelUp
                                : d.value.name == L"wheel-down" ? &button->callWheelDown
@@ -998,6 +1002,510 @@ private:
         out_.buttons.push_back(std::move(button));
     }
 
+    // --- markup written with HTML elements and CSS -------------------------------------------
+
+    // An element of a panel as the walk found it, evaluated: what selectors see of it, its own
+    // declarations, and what it shows, before its style is computed (Compute). Words and line
+    // breaks between elements are Mades too.
+    struct Made {
+        const Node *node = nullptr;
+        skin::Box::Kind kind = skin::Box::Kind::Element;
+        std::wstring tag, id, words;
+        std::vector<std::wstring> classes;
+        std::vector<css::Declaration> presentation, own;  // SVG presentation attributes; style="..." and style:
+        skin::Evaluated attributes;                       // the rest of its attributes, evaluated
+        skin::Live live;
+        int button = -1;
+        bool hover = false, active = false, pending = false;
+        std::optional<skin::Text> item;
+        float fraction = -1.0f;
+        bool counts = false;
+        double number = 0.0;
+        int decimals = 0;
+        std::vector<Made> children;
+    };
+    static constexpr size_t kMaxBoxes = 2048;  // elements and words of one evaluation
+
+    static bool IsPresentation(const std::wstring &name) {
+        static const wchar_t *const kNames[] = {L"fill",           L"stroke",          L"stroke-width",    L"stroke-opacity",
+                                                L"fill-opacity",   L"opacity",         L"stroke-dasharray", L"stroke-dashoffset",
+                                                L"stroke-linecap", L"stroke-linejoin", L"visibility",      L"color"};
+        for (const wchar_t *n : kNames)
+            if (name == n) return true;
+        return false;
+    }
+
+    // A value put into one declaration holds no ';', '{' or '}': words from the data never become
+    // declarations of their own.
+    static bool OneValue(const std::wstring &v) { return v.find_first_of(L";{}") == std::wstring::npos; }
+
+    // A style="..." attribute's declarations, its expressions filled in; none when it does not read.
+    void Declarations(const Attribute &a, const Node &n, const expr::Scope &scope, std::vector<css::Declaration> *out) {
+        std::wstring text;
+        if (a.kind == Attribute::Kind::Literal) {
+            text = a.literal;
+        } else if (a.kind == Attribute::Kind::Expression) {
+            if (!Text(a, scope, &text)) return;
+        } else {
+            for (size_t i = 0; i < a.texts.size(); ++i) {
+                text += a.texts[i];
+                if (i >= a.expressions.size()) continue;
+                const Value v = Eval(a.expressions[i], scope);
+                if (v.nil() || v.table()) return;  // a value missing leaves the whole style as if it were not written
+                const std::wstring words = expr::ToText(v);
+                if (!OneValue(words)) return;
+                text += words;
+            }
+        }
+        std::vector<css::Declaration> read;
+        css::Error error;
+        if (css::ParseDeclarations(text, n.line, &read, &error)) out->insert(out->end(), read.begin(), read.end());
+    }
+
+    // The element `n` evaluated into `out`, and all it holds.
+    void Element(const Node &n, const expr::Scope &scope, Made *out) {
+        out->node = &n;
+        out->tag = n.name;
+        for (wchar_t &c : out->tag) c = (wchar_t)towlower(c);
+        std::vector<skin::Motion> motions;
+        for (const Attribute &a : n.attributes) {
+            if (a.name == L"class") {
+                std::wstring v;
+                if (!Text(a, scope, &v)) continue;
+                for (size_t i = 0; i < v.size();) {
+                    while (i < v.size() && iswspace(v[i])) ++i;
+                    size_t end = i;
+                    while (end < v.size() && !iswspace(v[end])) ++end;
+                    if (end > i) out->classes.push_back(v.substr(i, end - i));
+                    i = end;
+                }
+            } else if (a.name == L"id") {
+                out->id = a.literal;
+            } else if (a.name == L"style") {
+                Declarations(a, n, scope, &out->own);
+            } else if (IsPresentation(a.name) || (out->tag == L"svg" && (a.name == L"width" || a.name == L"height"))) {
+                std::wstring v;
+                if (!Text(a, scope, &v) || !OneValue(v)) continue;
+                // An SVG's width and height are pixels, as written in its attributes.
+                if (a.name == L"width" || a.name == L"height") v += L"px";
+                out->presentation.push_back(css::Declaration{a.name, v, n.line, false});
+            } else {
+                std::wstring v;
+                if (Text(a, scope, &v)) out->attributes.emplace_back(a.name, std::move(v));
+                if (a.kind == Attribute::Kind::Expression && a.expression >= 0 && (size_t)a.expression < c_.expressions.size())
+                    if (const auto m = MotionOf(c_.expressions[a.expression].motion(), a.name)) motions.push_back(*m);
+            }
+        }
+        for (const Directive &d : n.directives) {
+            if (d.kind == Directive::Kind::Class) {
+                if (d.value.kind == Attribute::Kind::Literal ? d.value.literal == L"true" : Eval(d.value.expression, scope).truthy())
+                    out->classes.push_back(d.value.name);
+            } else if (d.kind == Directive::Kind::Style) {
+                std::wstring v;
+                if (Text(d.value, scope, &v) && OneValue(v)) out->own.push_back(css::Declaration{d.value.name, v, n.line, false});
+            }
+        }
+        Live(n, scope, motions, n.name, &out->live, false);
+
+        // What it shows and what it does.
+        if (out->tag == L"img" || out->tag == L"spectrum" || out->tag == L"chart") {
+            skin::Evaluated attributes = out->attributes;
+            if (out->tag == L"chart") Series(n, scope, &attributes);
+            skin::Text t;
+            skin::ReadText(out->tag == L"img" ? L"image" : out->tag, attributes, &t);
+            t.literal = true;
+            if (out->tag == L"img")
+                for (const auto &[name, value] : attributes)
+                    if (name == L"src" && IsDataPicture(value)) {
+                        const data::Picture *p = PictureFor(value, moment_);
+                        t.value = p ? value : L"";
+                        if (p) out_.pictures[value] = *p;
+                    }
+            out->item = std::move(t);
+        }
+        bool button = false;
+        if (out->tag == L"button" && buttons_.empty()) {
+            ButtonScope b;
+            if (out_.buttons.size() < kMaxButtons) {
+                skin::Button made;
+                made.key = Key(n);
+                if (const Attribute *s = n.Find(L"sound"); s && s->kind == Attribute::Kind::Literal) made.sound = s->literal;
+                Calls(n, scope, &made);
+                b.index = (int)out_.buttons.size();
+                b.hovered = !moment_.hovered.empty() && moment_.hovered == made.key;
+                b.pressed = !moment_.pressed.empty() && moment_.pressed == made.key;
+                b.pending = std::find(moment_.pending.begin(), moment_.pending.end(), made.key) != moment_.pending.end();
+                out_.buttons.push_back(std::move(made));
+            }
+            buttons_.push_back(std::move(b));
+            button = true;
+        }
+        if (out->tag == L"input") {
+            skin::Evaluated attributes = out->attributes;
+            std::vector<skin::Motion> none;
+            skin::Text t;
+            Slider(n, scope, &attributes, &none, &t);
+            out->fraction = t.fraction;
+            out->button = t.button;
+            if (out->button >= 0) {
+                const std::wstring &key = out_.buttons[out->button].key;
+                out->hover = !moment_.hovered.empty() && moment_.hovered == key;
+                out->active = !moment_.pressed.empty() && moment_.pressed == key;
+            }
+        }
+        if (!buttons_.empty()) {
+            const ButtonScope &b = buttons_.back();
+            out->hover = out->hover || b.hovered;
+            out->active = out->active || b.pressed;
+            out->pending = b.pending;
+            if (out->button < 0) out->button = b.index;
+        }
+
+        Walk(n.children, scope, [&](const Node &child, const expr::Scope &s) {
+            if (++boxes_ > kMaxBoxes) return;
+            if (child.kind == Node::Kind::Text) {
+                Made words;
+                words.kind = skin::Box::Kind::Text;
+                for (size_t i = 0; i < child.texts.size() && words.words.size() < kMaxWords; ++i) {
+                    words.words += child.texts[i];
+                    if (i < child.expressions.size()) words.words += expr::ToText(Eval(child.expressions[i], s));
+                }
+                // Words that are one number in tween() or spring() count their way to each new value.
+                if (child.expressions.size() == 1 && child.texts.size() == 2 && child.texts[0].empty() && child.texts[1].empty()) {
+                    const int index = child.expressions[0];
+                    if (index >= 0 && (size_t)index < c_.expressions.size())
+                        if (const auto m = MotionOf(c_.expressions[index].motion(), L"#")) {
+                            const Value v = Eval(index, s);
+                            if (v.type() == Value::Type::Number && std::isfinite(v.number()) && std::fabs(v.number()) <= 1e12) {
+                                words.counts = true;
+                                words.number = v.number();
+                                const size_t dot = words.words.find(L'.');
+                                words.decimals = dot == std::wstring::npos ? 0 : (int)std::min<size_t>(6, words.words.size() - dot - 1);
+                                out->live.motions.push_back(*m);
+                            }
+                        }
+                }
+                out->children.push_back(std::move(words));
+                return;
+            }
+            if (child.kind != Node::Kind::Element) return;
+            if (child.name == L"sound") return Sound(child, s);
+            if (child.name == L"br") {
+                Made br;
+                br.kind = skin::Box::Kind::Break;
+                out->children.push_back(std::move(br));
+                return;
+            }
+            Made made;
+            Element(child, s, &made);
+            out->children.push_back(std::move(made));
+        });
+        if (button) buttons_.pop_back();
+    }
+
+    // :hover and :active hold for a pressable element, what it holds and what holds it.
+    static void MarkStates(Made &m) {
+        for (Made &c : m.children) {
+            MarkStates(c);
+            m.hover = m.hover || c.hover;
+            m.active = m.active || c.active;
+        }
+    }
+
+    // The animations `style` names (animation-name) whose @keyframes the sheet has, each keyframe's
+    // declarations applied to the element's own style.
+    void Animations(const css::Style &style, const css::Style *parent, skin::Box *out) {
+        for (const css::Animation &a : style.Animations()) {
+            const css::Keyframes *k = c_.sheet.FindKeyframes(a.name);
+            if (!k || out->animations.size() >= 8) continue;
+            skin::BoxAnimation made;
+            made.animation = a;
+            for (const css::Keyframe &frame : k->frames)
+                for (float offset : frame.offsets) {
+                    skin::BoxKeyframe f;
+                    f.offset = offset;
+                    f.timing = frame.timing.value_or(a.timing);
+                    f.style = style;
+                    for (const css::Declaration &d : frame.declarations) {
+                        if (css::Apply(&f.style, d, parent ? *parent : css::InitialStyle()) &&
+                            std::find(made.properties.begin(), made.properties.end(), d.property) == made.properties.end())
+                            made.properties.push_back(d.property);
+                    }
+                    made.frames.push_back(std::move(f));
+                }
+            std::stable_sort(made.frames.begin(), made.frames.end(), [](const skin::BoxKeyframe &x, const skin::BoxKeyframe &y) { return x.offset < y.offset; });
+            // A keyframe the sheet leaves out at either end is the element's own style.
+            if (made.frames.empty() || made.frames.front().offset > 0.0f) made.frames.insert(made.frames.begin(), skin::BoxKeyframe{0.0f, a.timing, style});
+            if (made.frames.back().offset < 1.0f) made.frames.push_back(skin::BoxKeyframe{1.0f, a.timing, style});
+            out->animations.push_back(std::move(made));
+        }
+    }
+
+    css::Element ElementOf(const Made &m, const css::Element *parent, size_t index, size_t count) const {
+        css::Element e;
+        e.tag = m.tag;
+        e.id = m.id;
+        e.classes = m.classes;
+        e.parent = parent;
+        e.index = index;
+        e.count = count;
+        e.hover = m.hover;
+        e.active = m.active;
+        if (m.pending) e.states.push_back(L"pending");
+        return e;
+    }
+
+    // An SVG's drawing, from what the <svg> holds: its shapes, styled as CSS styles any element
+    // (fill and stroke inherited down from the <svg>), and the gradients of its <defs>.
+    void Drawing(const Made &svg, const css::Element &element, const css::Style &style, skin::Svg *out) {
+        for (const auto &[name, value] : svg.attributes)
+            if (name == L"viewBox") {
+                std::vector<float> v;
+                if (skin::ParseNumbers(value, &v, 4) && v.size() == 4 && v[2] > 0 && v[3] > 0) std::copy(v.begin(), v.end(), out->viewBox);
+            }
+        auto number = [](const skin::Evaluated &attributes, const wchar_t *name, float fallback, float whole = 0.0f) {
+            for (const auto &[n, v] : attributes) {
+                if (n != name) continue;
+                const bool percent = !v.empty() && v.back() == L'%';
+                wchar_t *end = nullptr;
+                const double d = std::wcstod(v.c_str(), &end);
+                if (end == v.c_str() || !std::isfinite(d)) return fallback;
+                return percent ? (float)(d / 100.0 * (whole ? whole : 1.0)) : (float)d;
+            }
+            return fallback;
+        };
+        std::function<void(const std::vector<Made> &, const css::Element &, const css::Style &, std::vector<skin::SvgShape> *)> shapes =
+            [&](const std::vector<Made> &made, const css::Element &parent, const css::Style &inherited, std::vector<skin::SvgShape> *into) {
+                size_t count = 0, index = 0;
+                for (const Made &m : made) count += m.kind == skin::Box::Kind::Element;
+                for (const Made &m : made) {
+                    if (m.kind != skin::Box::Kind::Element) continue;
+                    const css::Element e = ElementOf(m, &parent, ++index, count);
+                    if (m.tag == L"defs") {
+                        for (const Made &g : m.children) {
+                            if (g.kind != skin::Box::Kind::Element || (g.tag != L"lineargradient" && g.tag != L"radialgradient")) continue;
+                            skin::SvgGradient gradient;
+                            gradient.radial = g.tag == L"radialgradient";
+                            gradient.id = g.id;
+                            for (const auto &[n, v] : g.attributes)
+                                if (n == L"gradientUnits") gradient.userSpace = v == L"userSpaceOnUse";
+                            gradient.x1 = number(g.attributes, L"x1", 0), gradient.y1 = number(g.attributes, L"y1", 0);
+                            gradient.x2 = number(g.attributes, L"x2", 1), gradient.y2 = number(g.attributes, L"y2", 0);
+                            gradient.cx = number(g.attributes, L"cx", 0.5f), gradient.cy = number(g.attributes, L"cy", 0.5f);
+                            gradient.r = number(g.attributes, L"r", 0.5f);
+                            gradient.fx = number(g.attributes, L"fx", gradient.cx), gradient.fy = number(g.attributes, L"fy", gradient.cy);
+                            for (const Made &stop : g.children) {
+                                if (stop.kind != skin::Box::Kind::Element || stop.tag != L"stop") continue;
+                                css::Color color = css::Color::Rgba(0, 0, 0);
+                                float opacity = 1.0f;
+                                for (const auto &[n, v] : stop.attributes) {
+                                    if (n == L"stop-color") {
+                                        css::Style probe = css::InitialStyle();
+                                        if (css::Apply(&probe, css::Declaration{L"color", v, 0, false}, style)) color = probe.color;
+                                    } else if (n == L"stop-opacity") {
+                                        css::Style probe = css::InitialStyle();
+                                        if (css::Apply(&probe, css::Declaration{L"opacity", v, 0, false}, style)) opacity = probe.opacity;
+                                    }
+                                }
+                                color.a *= opacity;
+                                if (gradient.stops.size() < 16) gradient.stops.emplace_back(std::clamp(number(stop.attributes, L"offset", 0.0f), 0.0f, 1.0f), color);
+                            }
+                            if (!gradient.id.empty()) out->gradients.push_back(std::move(gradient));
+                        }
+                        continue;
+                    }
+                    skin::SvgShape s;
+                    css::Sources sources{&c_.sheet, m.presentation, m.own};
+                    s.style = css::Compute(e, css::Pseudo::None, sources, &inherited, false, 0);
+                    for (const auto &[n, v] : m.attributes) {
+                        if (n == L"transform") skin::ParseSvgTransform(v, s.transform);
+                        else if (n == L"d") s.d = v;
+                        else if (n == L"points") skin::ParseNumbers(v, &s.points);
+                    }
+                    s.pathLength = number(m.attributes, L"pathLength", 0.0f);
+                    using K = skin::SvgShape::Kind;
+                    if (m.tag == L"g") s.kind = K::Group;
+                    else if (m.tag == L"path") s.kind = K::Path;
+                    else if (m.tag == L"circle") s.kind = K::Circle, s.a[0] = number(m.attributes, L"cx", 0), s.a[1] = number(m.attributes, L"cy", 0), s.a[2] = number(m.attributes, L"r", 0);
+                    else if (m.tag == L"ellipse") s.kind = K::Ellipse, s.a[0] = number(m.attributes, L"cx", 0), s.a[1] = number(m.attributes, L"cy", 0), s.a[2] = number(m.attributes, L"rx", 0), s.a[3] = number(m.attributes, L"ry", 0);
+                    else if (m.tag == L"rect") {
+                        s.kind = K::Rect;
+                        s.a[0] = number(m.attributes, L"x", 0), s.a[1] = number(m.attributes, L"y", 0);
+                        s.a[2] = number(m.attributes, L"width", 0), s.a[3] = number(m.attributes, L"height", 0);
+                        s.a[4] = number(m.attributes, L"rx", -1), s.a[5] = number(m.attributes, L"ry", -1);
+                        if (s.a[4] < 0) s.a[4] = std::max(s.a[5], 0.0f);
+                        if (s.a[5] < 0) s.a[5] = s.a[4];
+                    } else if (m.tag == L"line") s.kind = K::Line, s.a[0] = number(m.attributes, L"x1", 0), s.a[1] = number(m.attributes, L"y1", 0), s.a[2] = number(m.attributes, L"x2", 0), s.a[3] = number(m.attributes, L"y2", 0);
+                    else if (m.tag == L"polyline") s.kind = K::Polyline;
+                    else if (m.tag == L"polygon") s.kind = K::Polygon;
+                    else continue;
+                    if (s.kind == K::Group) shapes(m.children, e, s.style, &s.children);
+                    if (s.style.display != css::Display::None) into->push_back(std::move(s));
+                }
+            };
+        shapes(svg.children, element, style, &out->shapes);
+    }
+
+    // The style of `m` and all it holds, computed down the tree, into `out`.
+    void Compute(const Made &m, const css::Element *parent, const css::Style *parentStyle, size_t index, size_t count, bool top, int column,
+                 skin::Box *out) {
+        const css::Element e = ElementOf(m, parent, index, count);
+        css::Sources sources{&c_.sheet, m.presentation, m.own};
+        out->kind = skin::Box::Kind::Element;
+        out->tag = m.tag;
+        out->style = css::Compute(e, css::Pseudo::None, sources, parentStyle, top, column);
+        out->item = m.item;
+        out->fraction = m.fraction;
+        out->live = m.live;
+        out->button = m.button;
+        Animations(out->style, parentStyle, out);
+        if (m.tag == L"svg") {
+            auto svg = std::make_shared<skin::Svg>();
+            Drawing(m, e, out->style, svg.get());
+            out->svg = std::move(svg);
+            return;
+        }
+        // ::before and ::after are boxes of their own words, first and last in the element.
+        auto pseudo = [&](css::Pseudo which) {
+            if (!pseudos_) return;
+            const css::Style s = css::Compute(e, which, sources, &out->style, false, column);
+            if (!s.hasContent || s.display == css::Display::None) return;
+            skin::Box box;
+            box.tag = which == css::Pseudo::Before ? L"::before" : L"::after";
+            box.style = s;
+            box.live.key = m.live.key + box.tag;
+            skin::Box words;
+            words.kind = skin::Box::Kind::Text;
+            words.style = s;
+            words.text = s.content;
+            box.children.push_back(std::move(words));
+            out->children.push_back(std::move(box));
+        };
+        pseudo(css::Pseudo::Before);
+        size_t elements = 0, k = 0;
+        for (const Made &c : m.children) elements += c.kind == skin::Box::Kind::Element;
+        for (const Made &c : m.children) {
+            skin::Box child;
+            if (c.kind == skin::Box::Kind::Element) {
+                Compute(c, &e, &out->style, ++k, elements, false, column, &child);
+                if (child.style.display == css::Display::None) continue;
+            } else {
+                child.kind = c.kind;
+                child.style = out->style;
+                child.text = c.words;
+                child.counts = c.counts;
+                child.number = c.number;
+                child.decimals = c.decimals;
+            }
+            out->children.push_back(std::move(child));
+        }
+        pseudo(css::Pseudo::After);
+    }
+
+    // A top-level <div> of markup written with HTML elements: a panel, its boxes and all they hold.
+    void BoxPanel(const Node &n, const expr::Scope &scope) {
+        if (out_.panels.size() >= kMaxPanels) return;
+        skin::Panel panel;
+        static const wchar_t *const kPlacing[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"enter", L"enter-delay", L"enter-duration"};
+        skin::Evaluated attributes;
+        for (const Attribute &a : n.attributes) {
+            if (std::none_of(std::begin(kPlacing), std::end(kPlacing), [&](const wchar_t *p) { return a.name == p; })) continue;
+            std::wstring v;
+            if (Text(a, scope, &v)) attributes.emplace_back(a.name, std::move(v));
+        }
+        std::vector<const Instance::ReadyMade *> extend;
+        if (const Attribute *x = n.Find(L"extend"))
+            for (size_t i = 0; i < x->literal.size();) {
+                while (i < x->literal.size() && iswspace(x->literal[i])) ++i;
+                size_t end = i;
+                while (end < x->literal.size() && !iswspace(x->literal[end])) ++end;
+                if (const auto it = placements_.presets.find(x->literal.substr(i, end - i)); end > i && it != placements_.presets.end())
+                    extend.push_back(&it->second);
+                i = end;
+            }
+        for (const Instance::ReadyMade *made : extend)
+            if (made->preset == Preset::Animation)
+                for (const auto &[name, value] : made->attributes) Override(attributes, {{name, value}});
+        // Where the person put it and how large they made it win over what the markup says; a
+        // panel they may resize freely takes the width and height they gave it.
+        float width = 0.0f, height = 0.0f;
+        if (const auto at = placements_.index.find(&n); at != placements_.index.end()) {
+            const size_t place = at->second;
+            panel.part = (int)place + 1;
+            const std::wstring pk = L"p" + std::to_wstring(place + 1) + L".";
+            if (authored_)
+                for (const auto &[name, value] : attributes)
+                    if (IsPlacement(c_, pk + name)) authored_->emplace(pk + name, value);
+            if (place < placements_.values.size())
+                for (const auto &[name, value] : placements_.values[place]) {
+                    if (name == L"width") width = (float)std::wcstod(value.c_str(), nullptr);
+                    else if (name == L"height") height = (float)std::wcstod(value.c_str(), nullptr);
+                    else Override(attributes, {{name, value}});
+                }
+        }
+        skin::ReadPanel(attributes, &panel);
+        Frame inside(&scope);
+        expr::Table box;
+        Put(box, L"width", Value::Number(width));
+        Put(box, L"height", Value::Number(height));
+        inside.Set(L"Panel", TableOf(std::move(box)));
+
+        Made root;
+        Element(n, inside, &root);
+        // Its text effects (<texteffects/>) are what its words inherit, below anything the sheet
+        // or the words' own style say.
+        for (const Instance::ReadyMade *made : extend)
+            if (made->preset == Preset::TextEffects) Lettering(made->attributes, &root.presentation);
+        MarkStates(root);
+        auto top = std::make_shared<skin::Box>();
+        Compute(root, nullptr, nullptr, 1, 1, true, panel.anchor % 3, top.get());
+        if (width > 0.0f) top->style.width = css::Length::Rem(width);
+        if (height > 0.0f) top->style.height = css::Length::Rem(height);
+        // The top-level <div>'s mix-blend-mode lays the whole panel over the wallpaper.
+        panel.blend = static_cast<skin::Blend>(top->style.blend);
+        panel.root = std::move(top);
+        for (const Instance::ReadyMade *made : extend) {
+            if (made->preset == Preset::Shadow && panel.shadows.size() < skin::kMaxShadows) {
+                skin::Shadow shadow;
+                skin::ReadShadow(made->attributes, &shadow);
+                panel.shadows.push_back(shadow);
+            } else if (made->preset == Preset::Backdrop) {
+                skin::ReadBackdrop(made->attributes, &panel);
+            } else if (made->preset == Preset::Reflection) {
+                skin::Reflection r;
+                for (const auto &[name, value] : made->attributes) skin::SetReflection(&r, name, value);
+                panel.reflection = r;
+            }
+        }
+        panel.live = root.live;
+        panel.live.motions.clear();
+        out_.panels.push_back(std::move(panel));
+    }
+
+    // <texteffects/>'s outline and glow as CSS the words inherit: a stroke painted outside the
+    // letters, and a shadow without an offset.
+    static void Lettering(const skin::Evaluated &attributes, std::vector<css::Declaration> *out) {
+        auto get = [&](const wchar_t *name, const wchar_t *fallback) {
+            for (const auto &[n, v] : attributes)
+                if (n == name) return v;
+            return std::wstring(fallback);
+        };
+        auto rgba = [](const std::wstring &hex, const std::wstring &opacity) {
+            uint32_t argb = 0;
+            if (!skin::ColorValue(hex, &argb)) argb = 0xFF000000;
+            const double a = std::clamp(std::wcstod(opacity.c_str(), nullptr), 0.0, 1.0) * ((argb >> 24) / 255.0);
+            wchar_t buffer[96];
+            swprintf(buffer, 96, L"rgb(%u %u %u / %.4f)", (argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF, a);
+            return std::wstring(buffer);
+        };
+        const double outline = std::wcstod(get(L"outline", L"0").c_str(), nullptr), glow = std::wcstod(get(L"glow", L"0").c_str(), nullptr);
+        if (outline > 0) {
+            out->push_back({L"-webkit-text-stroke", std::to_wstring(outline * 2) + L"em " + rgba(get(L"outline-color", L"#000000"), get(L"outline-opacity", L"1")), 0, false});
+            out->push_back({L"paint-order", L"stroke fill", 0, false});
+        }
+        if (glow > 0) out->push_back({L"text-shadow", L"0 0 " + std::to_wstring(glow) + L"em " + rgba(get(L"glow-color", L"#FFFFFF"), get(L"glow-opacity", L"0.8")), 0, false});
+    }
+
     // A <button> the walk is in: its place in out_.buttons (-1 past kMaxButtons), whether it is
     // hovered or held down, what its hover: and pressed: give the elements it holds, and every
     // attribute they change.
@@ -1019,6 +1527,8 @@ private:
     // The text effects of the panel being read (<texteffects/>), for each of its texts; null for none.
     const skin::Evaluated *lettering_ = nullptr;
     std::vector<size_t> rounds_;  // for each {#each} the walk is in, which time round (from 1)
+    size_t boxes_ = 0;            // elements and words made, against kMaxBoxes
+    bool pseudos_ = false;        // the sheet has ::before or ::after rules
     expr::Budget budget_;
     skin::Resolved out_;
 };
@@ -1066,7 +1576,7 @@ Reads ReadsOf(const Component &c) {
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {
             if (n.kind == Node::Kind::Element && n.name == L"spectrum") r.audio = true;
-            if (n.kind == Node::Kind::Element && n.name == L"slider")
+            if (n.kind == Node::Kind::Element && (n.name == L"slider" || n.name == L"input"))
                 for (const Directive &d : n.directives)
                     if (d.kind == Directive::Kind::Bind && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size()) {
                         const auto &paths = c.expressions[d.value.expression].paths();
