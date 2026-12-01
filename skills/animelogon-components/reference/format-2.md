@@ -466,8 +466,8 @@ end
 
 **ws.connect(url, options)** opens a WebSocket (`wss://`, `ws://`; `options` may give `headers` and
 `timeout`) and waits until it is open. It answers a connection, or `nil, why, detail`:
-`c:send(text)` sends a text message, `c:on_message(fn)` calls `fn(text)` for each text message that
-comes (binary ones are not passed on; at most 1 MB a message, 20 a second on average), `c:on_close(fn)`
+`c:send(text)` sends a text message, `c:onMessage(fn)` calls `fn(text)` for each text message that
+comes (binary ones are not passed on; at most 1 MB a message, 20 a second on average), `c:onClose(fn)`
 calls `fn(why)` when the server or the network closes it, and `c:close()` closes it. A backend has at
 most 8 open; they all close when it ends.
 

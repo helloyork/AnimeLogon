@@ -38,7 +38,7 @@
 //                        "offline" at once, as always on the start-up screen. The request goes to
 //                        the parent as a Fetch; the network process checks and sends it.
 //   ws.connect(url, options)  a WebSocket, waiting until it is open: a connection with :send(text),
-//                        :close(), :on_message(fn(text)), :on_close(fn(why)); or nil, why, detail
+//                        :close(), :onMessage(fn(text)), :onClose(fn(why)); or nil, why, detail
 //   Signals.<name>(value[, instance])   a one-time word to the frontend scripts, a <signal> the
 //                        component declares, whose handler takes it: to the placement given (one of
 //                        Instances, or its id), or to every placement of the component without one;
@@ -82,7 +82,7 @@ constexpr size_t kMaxEventText = 16 * 1024;  // bytes of an event's text
 constexpr double kShortestTimer = 1.0;
 constexpr int kMaxLogLines = 100;    // lines one run may print
 constexpr size_t kMaxSockets = 8;          // WebSockets one backend has open at once
-constexpr size_t kMaxSocketBacklog = 64;   // messages kept for a socket until it has on_message
+constexpr size_t kMaxSocketBacklog = 64;   // messages kept for a socket until it has onMessage
 constexpr int kMaxSignalsPerSecond = 20;
 constexpr size_t kMaxSignalBytes = 64 * 1024;  // a signal as its message is written
 constexpr int kMaxPicturesPerRun = 24;         // pictures one run of the script makes
@@ -220,7 +220,7 @@ private:
     // --- the network (fetch, ws.connect) -------------------------------------------------------
     // A WebSocket by its number (the token its opening waited for): open once the parent said so,
     // with the handlers the script gave it (registry references; 0 none) and what came before it had
-    // an on_message.
+    // an onMessage.
     struct Socket {
         bool open = false;
         int onMessage = 0, onClose = 0;
@@ -229,7 +229,7 @@ private:
     void OpenNetwork();
     void SetSecrets(const SecretValues &secrets);
     void TakeNetwork(const Message &message);
-    void Deliver();  // backlogs of sockets that have an on_message now
+    void Deliver();  // backlogs of sockets that have an onMessage now
     void Forget(uint64_t socket);
     void PushWaiting(lua_State *L, std::function<void(uint64_t, const std::vector<expr::Value> &)> begin);
     static int SocketSend(lua_State *L);

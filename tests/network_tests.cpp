@@ -445,8 +445,8 @@ TEST(NetworkSocketsOpenTalkAndClose) {
             local why
             c, why = ws.connect("wss://s.example.com/ws", { headers = { Authorization = "Bearer t0ken" } })
             if not c then Store.why = why return false end
-            c:on_message(function(text) Store.got = (Store.got or "") .. text c:send("ack " .. text) end)
-            c:on_close(function(why) Store.closed = why end)
+            c:onMessage(function(text) Store.got = (Store.got or "") .. text c:send("ack " .. text) end)
+            c:onClose(function(why) Store.closed = why end)
             return true
         end
         function Service.close() c:close() return true end

@@ -809,7 +809,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         {"network", L"connects to the internet:"},
         {"network_lan", L"connects to the local network:"},
         {"network_feed", L"connects to an address the person fills in:"},
-        {"secret", L"uses tokens the person fills in, each sent only to:"},
+        {"secret", L"uses tokens the person fills in:"},
         {"call", L"may be called by any program in a signed-in session:"},
         {"events", L"sends events any program in a signed-in session can listen to:"},
         {"frontend", L"runs an interface script"},
@@ -895,8 +895,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                          (notesOnly ? Format(L"; %zu note(s)", notesOnly) : L"") +
                          L". What is filled in there is shared by every person on the computer and shows on the start-up screen too");
     }
-    // Keys the markup reads from the Feed and the Store that nothing here writes: a Feed module, a
-    // backend. Written only by something to come, they read as nil.
+    // Keys the markup reads from the Feed and the Store that neither <feed> nor <store> declares:
+    // nothing can write them, so they always read as nil.
     {
         std::set<std::wstring> read;  // as written: Feed.<id> or Store.<key>
         for (const expr::Expression &e : c->expressions)
@@ -908,9 +908,9 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         for (const alc::Setting &s : c->settings)
             if (!s.from.empty()) read.insert(s.from.substr(0, s.from.find(L'.', 5)));
         for (const alc::FeedModule &m : c->feed) read.erase(L"Feed." + m.id);
-        if (!c->backend)
-            for (const std::wstring &name : read)
-                notes->push_back(L"the markup reads " + name + L", which no Feed module or backend writes: it is always nil");
+        for (const alc::Entry &e : c->store) read.erase(L"Store." + e.id);
+        for (const std::wstring &name : read)
+            notes->push_back(L"the markup reads " + name + L", which neither <feed> nor <store> declares: it is always nil");
     }
     // The addresses it declares keep to the rules, public suffixes and all, as the import requires.
     if (!netallow::CheckComponent(*c, &why)) problems->push_back(why);

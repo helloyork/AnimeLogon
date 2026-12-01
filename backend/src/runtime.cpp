@@ -1118,8 +1118,8 @@ ws.connect = function(url, options)
   local c = {}
   function c:send(text) return send(id, text) end
   function c:close() return close(id) end
-  function c:on_message(fn) return on(id, "message", fn) end
-  function c:on_close(fn) return on(id, "close", fn) end
+  function c:onMessage(fn) return on(id, "message", fn) end
+  function c:onClose(fn) return on(id, "close", fn) end
   return c
 end
 )lua";
