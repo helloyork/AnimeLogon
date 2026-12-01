@@ -125,39 +125,11 @@ std::string MediaText() {
 )");
 }
 
-// The days to a date of the person's choosing, and on the day itself, that it is today. The words
-// around the number are in the clock's language.
-std::string CountdownText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="倒计时" author="AnimeLogon">
-  <settings>
-    <date id="target" label="日期" detail="倒计时的目标日期，过期后不再显示。" default="2027-01-01"/>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-right">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="天数文字的字号，以屏幕高度的百分比计。" default="5" min="2" max="15" step="0.1"/>
-    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="words" label="前缀与单位" detail="在天数前后显示「还有」和「天」。" default="on" on="true" off="false"/>
-    )" + kPlate + LR"(
-  </settings>
-  <panel anchor="$position" size="$size" margin="4.5" until="$target" when="until.state!=past">
-    <line when="until.state=ahead">
-      <text label="前缀「还有」" value="{until.prefix}" show="$words" font="$font" color="$color" opacity="0.85" size="0.32"/>
-      <text value="{until.days}" font="$font" weight="semibold" color="$color" space="0.12" tracking="-0.01"/>
-      <text label="单位「天」" value="{until.unit}" show="$words" font="$font" color="$color" opacity="0.85" size="0.32" space="0.12"/>
-    </line>
-    <line when="until.state=today">
-      <text label="当日文字「今天」" value="{until.today}" font="$font" weight="semibold" color="$color" size="0.5"/>
-    </line>)" + kFinish + LR"(
-  </panel>
-</component>
-)");
-}
-
 struct BuiltIn {
     const wchar_t *id;
     std::string (*text)();
 };
-const BuiltIn kBuiltIns[] = {{L"battery", BatteryText}, {L"media", MediaText}, {L"countdown", CountdownText}};
+const BuiltIn kBuiltIns[] = {{L"battery", BatteryText}, {L"media", MediaText}};
 
 // The built-in components written as format 2: common/components/<id>.alc, built in by
 // common/CMakeLists.txt as the files' bytes. They are templates too, and are read and drawn as any
@@ -279,8 +251,53 @@ bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
     return true;
 }
 
+namespace {
+
+using Moves = std::vector<std::pair<std::wstring, std::wstring>>;
+
+// What every built-in panel had in format 1 and is a panel's key, a setting or a ready-made group now:
+// the panel's place and size as settings, its opacity, how it came in.
+void PanelMoves(Moves *out) {
+    out->insert(out->end(), {{L"position", L"p1.anchor"},          {L"size", L"p1.size"},
+                             {L"p1.opacity", L"opacity"},          {L"p1.enter", L"animation.effect"},
+                             {L"p1.enter-delay", L"animation.delay"}, {L"p1.enter-duration", L"animation.duration"}});
+}
+
+// A format 1 text's adjustments (pN.lN.tN.*), as the settings of the group it is now. A text's show,
+// and its space before it, only where the group has them.
+void TextMoves(Moves *out, const std::wstring &text, const std::wstring &group, bool show, bool space) {
+    for (const wchar_t *a : {L"font", L"weight", L"size", L"color", L"opacity", L"tracking", L"rise", L"max", L"figures", L"style", L"case"})
+        out->emplace_back(text + L"." + a, group + L"." + a);
+    if (show) out->emplace_back(text + L".show", group + L".show");
+    if (space) out->emplace_back(text + L".space", group + L".space");
+}
+
+// A format 1 shadow's adjustments (pN.sM.*), as a ready-made shadow's settings.
+void ShadowMoves(Moves *out, const std::wstring &shadow, const std::wstring &group) {
+    for (const wchar_t *a : {L"opacity", L"blur", L"x", L"y", L"color"}) out->emplace_back(shadow + L"." + a, group + L"." + a);
+}
+
+}  // namespace
+
 const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id) {
     static const std::vector<std::pair<std::wstring, std::wstring>> none;
+    // The countdown: its texts are groups of the Properties card, its plate's switch a setting with
+    // its strength under it, the look of the plate a group, its two shadows ready-made ones.
+    static const Moves countdown = [] {
+        Moves out;
+        PanelMoves(&out);
+        out.insert(out.end(), {{L"words", L"content.words"}, {L"p1.align", L"layout.align"}, {L"p1.l2.gap", L"layout.gap"},
+                               {L"p1.b.opacity", L"plate_strength"}, {L"p1.b.shape", L"backdrop.shape"}, {L"p1.b.color", L"backdrop.color"},
+                               {L"p1.b.radius", L"backdrop.radius"}, {L"p1.b.padding-x", L"backdrop.padding_x"},
+                               {L"p1.b.padding-y", L"backdrop.padding_y"}});
+        TextMoves(&out, L"p1.l1.t1", L"prefix", false, false);
+        TextMoves(&out, L"p1.l1.t2", L"days", true, true);
+        TextMoves(&out, L"p1.l1.t3", L"unit", false, true);
+        TextMoves(&out, L"p1.l2.t1", L"today", true, false);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        ShadowMoves(&out, L"p1.s2", L"halo");
+        return out;
+    }();
     static const std::vector<std::pair<std::wstring, std::wstring>> spectrum = [] {
         std::vector<std::pair<std::wstring, std::wstring>> out = {
             {L"position", L"p1.anchor"},          {L"size", L"p1.size"},
@@ -298,7 +315,7 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
             out.emplace_back(std::wstring(L"p1.s1.") + a, std::wstring(L"shadow.") + a);
         return out;
     }();
-    return id == L"spectrum" ? spectrum : none;
+    return id == L"spectrum" ? spectrum : id == L"countdown" ? countdown : none;
 }
 
 skin::Values Migrated(const std::wstring &id, const skin::Values &values) {

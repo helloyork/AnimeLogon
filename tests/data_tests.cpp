@@ -315,7 +315,8 @@ TEST(BuiltInComponentsComeWithTheProgram) {
     skin::Skin battery, media, countdown;
     CHECK(BuiltInComponent(L"battery", &battery) && skin::SourcesOf(battery) == std::vector{data::Source::Battery});
     CHECK(BuiltInComponent(L"media", &media) && skin::SourcesOf(media) == std::vector{data::Source::Media});
-    CHECK(BuiltInComponent(L"countdown", &countdown) && skin::SourcesOf(countdown) == std::vector{data::Source::Until});
+    // The countdown is written in format 2, which counts the days itself (days()) rather than read them.
+    CHECK(BuiltInComponent(L"countdown", &countdown) && countdown.format2 && skin::SourcesOf(countdown).empty());
     CHECK(countdown.Find(L"target") && countdown.Find(L"target")->kind == skin::SettingKind::Date);
     CHECK(!IsBuiltInComponent(L"weather") && !IsComponentId(L"weather"));
     // They come first in the list, before anything imported.

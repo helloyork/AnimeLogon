@@ -2274,9 +2274,9 @@ private:
             return Fail(eat, L"only a number or a text takes min, max or step");
         // How the page shows a number.
         if (const std::wstring *u = e.Find(L"unit")) {
-            static const wchar_t *const kUnits[] = {L"percent", L"em", L"seconds", L"hz", L"degrees", L"times"};
+            static const wchar_t *const kUnits[] = {L"percent", L"em", L"seconds", L"hz", L"degrees", L"times", L"weight"};
             if (!numeric) return Fail(eat, L"only a number takes a unit");
-            if (!OneOf(*u, kUnits)) return Fail(eat, L"unit is percent, em, seconds, hz, degrees or times, not \"" + *u + L"\"");
+            if (!OneOf(*u, kUnits)) return Fail(eat, L"unit is percent, em, seconds, hz, degrees, times or weight, not \"" + *u + L"\"");
             s.unit = *u;
         }
         if (const std::wstring *z = e.Find(L"zero")) {

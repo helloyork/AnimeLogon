@@ -121,7 +121,8 @@ what the person sees:
 
 A `<number>` may say how the page shows it. `unit="percent"` shows a share from 0 to 1 as a whole
 percentage (0.35 as 35 %); `em`, `seconds`, `hz` (whole hertz), `degrees` and `times` follow the
-number; without one it is a plain number. `zero="none"` has the page say None at 0, for a value that
+number; `weight` offers a font's named weights (Regular, Semibold...) for a number from 100 to 900;
+without one it is a plain number. `zero="none"` has the page say None at 0, for a value that
 turns something off there (`<number id="flow" unit="seconds" zero="none"/>`). Neither changes the
 value the markup reads.
 

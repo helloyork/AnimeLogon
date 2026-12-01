@@ -851,6 +851,8 @@
   "label.颜色": "Color",
   "label.颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。": "Seconds for the colors to move along the gradient and back once; at 0 they stay still.",
   "label.组件不透明度": "Component opacity",
+  "label.排版": "Layout",
+  "label.显示内容": "Content",
   "label.颜色流动": "Color flow",
   "label.高度": "Height",
   "label.默认": "Default",

@@ -1,0 +1,127 @@
+// The built-in components written in format 2 (common/components/*.alc) against the format 1 ones 1.0
+// had: drawn as they come and with what 1.0 kept for a placement -- its old keys on the old component,
+// moved to the new keys (Migrated) on the new one -- the two pictures are the same but for a few edge
+// pixels, in each language their words come in. With ANIMELOGON_DUMP set to a folder, each pair compared
+// is written there as PNGs (dump<n>a.png the old one, dump<n>b.png the new), to look at what differs.
+
+#include "check.h"
+
+#include <windows.h>
+
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+#include "animelogon/alcrender.h"
+#include "animelogon/components.h"
+#include "animelogon/data.h"
+#include "animelogon/image.h"
+#include <fstream>
+#include "animelogon/skin.h"
+#include "animelogon/skinpreview.h"
+#include "animelogon/text.h"
+
+#include "format1_builtins.h"
+
+using namespace animelogon;
+
+namespace {
+
+SYSTEMTIME Day(WORD year, WORD month, WORD day) {
+    SYSTEMTIME t{};
+    t.wYear = year, t.wMonth = month, t.wDay = day, t.wHour = 21, t.wMinute = 5;
+    return t;
+}
+
+// How many pixels differ by more than a little in any channel between the format 1 component `before`
+// drawn with `old`, and the built-in `id` drawn with the same values moved to its keys now. The new one
+// is evaluated at the same moment, in the same language, with the same data, as the lock screen does.
+size_t Apart(const std::wstring &id, const wchar_t *before, const skin::Values &old, const SYSTEMTIME &when,
+             const RegionalFormat &format, const data::Snapshot *data = nullptr) {
+    skin::Skin now, then;
+    if (!BuiltInComponent(id, &now) || !now.format2 || !skin::Parse(ToUtf8(before), &then, nullptr)) return SIZE_MAX;
+    Picture background;
+    background.width = 960;
+    background.height = 540;
+    // A grey ground, so that shadows and plates show.
+    background.bgra.assign((size_t)960 * 540 * 4, 255);
+    for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96;
+    SkinPreview preview;
+    Picture a, b;
+    alc::Moment m;
+    m.local = when;
+    m.format = format;
+    m.data = data;
+    m.locked = true;
+    const skin::Resolved drawn = alc::Instance(now.format2, Migrated(id, old)).Render(m);
+    if (!preview.Render(background, skin::Resolve(then, old), ClockStyle{}, format, when, &a, nullptr, false, data) ||
+        !preview.Render(background, drawn, ClockStyle{}, format, when, &b, nullptr, false, data) || a.bgra.size() != b.bgra.size())
+        return SIZE_MAX;
+    static int dumped = 0;
+    if (const char *dir = std::getenv("ANIMELOGON_DUMP")) {
+        for (const Picture *pic : {&a, &b}) {
+            std::vector<uint8_t> png;
+            std::wstring why;
+            if (image::EncodePng((int)pic->width, (int)pic->height, pic->bgra.data(), pic->bgra.size(), &png, &why))
+                std::ofstream(std::string(dir) + "/dump" + std::to_string(dumped) + (pic == &a ? "a" : "b") + ".png", std::ios::binary)
+                    .write((const char *)png.data(), (std::streamsize)png.size());
+        }
+        ++dumped;
+    }
+    size_t off = 0;
+    for (size_t i = 0; i < a.bgra.size(); i += 4)
+        for (int c = 0; c < 3; ++c)
+            if (std::abs((int)a.bgra[i + c] - (int)b.bgra[i + c]) > 12) {
+                ++off;
+                break;
+            }
+    return off;
+}
+
+// Whether anything is drawn: a picture of the component over the grey differs from the grey.
+bool Draws(const std::wstring &id, const skin::Values &values, const SYSTEMTIME &when, const RegionalFormat &format) {
+    skin::Skin s;
+    if (!BuiltInComponent(id, &s)) return false;
+    Picture background, out;
+    background.width = 480;
+    background.height = 270;
+    background.bgra.assign((size_t)480 * 270 * 4, 255);
+    for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96;
+    SkinPreview preview;
+    if (!preview.Render(background, skin::Resolve(s, values), ClockStyle{}, format, when, &out)) return false;
+    for (size_t i = 0; i < out.bgra.size(); i += 4)
+        if (out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96) return true;
+    return false;
+}
+
+}  // namespace
+
+// The countdown: the days to its date with the words around them, on the day itself "today", and
+// nothing once it is past -- in Chinese, Traditional Chinese, Japanese and English, one day and many.
+TEST(CountdownLooksAsIn10) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const SYSTEMTIME friday = Day(2026, 11, 27);
+    const std::vector<RegionalFormat> languages = {StandardFormat(L"zh-CN"), StandardFormat(L"zh-TW"), StandardFormat(L"ja-JP"),
+                                                   StandardFormat(L"en-US")};
+    const std::vector<skin::Values> cases = {
+        {},
+        {{L"target", L"2026-11-28"}},  // one day
+        {{L"target", L"2026-11-27"}},  // today
+        {{L"words", L"off"}, {L"position", L"top-left"}, {L"size", L"8"}, {L"plate", L"on"}, {L"p1.b.opacity", L"0.6"}},
+        {{L"p1.l1.t2.color", L"#FF8040"}, {L"p1.l1.t2.weight", L"300"}, {L"p1.l1.t1.size", L"0.5"}, {L"p1.l1.t3.space", L"0.4"},
+         {L"p1.s1.opacity", L"0"}, {L"p1.s2.color", L"#203040"}, {L"color", L"#C0FFC0"}, {L"p1.opacity", L"0.8"}},
+        {{L"target", L"2026-11-27"}, {L"p1.l2.t1.size", L"0.8"}, {L"p1.l2.t1.style", L"italic"}, {L"p1.align", L"right"},
+         {L"plate", L"on"}, {L"p1.b.shape", L"glow"}, {L"p1.b.color", L"#402020"}},
+    };
+    for (const RegionalFormat &f : languages)
+        for (const skin::Values &c : cases) {
+            const size_t off = Apart(L"countdown", kFormat1Countdown, c, friday, f);
+            if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", f.locale.c_str(), (size_t)(&c - cases.data()), off);
+            CHECK(off <= 20);
+        }
+    // Past: nothing, as before.
+    CHECK(!Draws(L"countdown", {{L"target", L"2026-11-26"}}, friday, StandardFormat(L"en-US")));
+    CHECK(Draws(L"countdown", {}, friday, StandardFormat(L"en-US")));
+    if (SUCCEEDED(co)) CoUninitialize();
+}

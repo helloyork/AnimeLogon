@@ -234,6 +234,10 @@ endif()
 # where the machine has one.
 target_sources(animelogon_tests PRIVATE spectrum_tests.cpp)
 
+# The built-in components written in format 2 drawn against the format 1 ones 1.0 had, with what 1.0
+# kept for a placement moved to their keys now.
+target_sources(animelogon_tests PRIVATE builtins_tests.cpp)
+
 # What the installer registers so that .altheme files open in AnimeLogon, against a registry in
 # memory, and the settings app's reading of its command line.
 target_sources(animelogon_tests PRIVATE assoc_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/assoc.cpp

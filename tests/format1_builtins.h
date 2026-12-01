@@ -1,8 +1,8 @@
-// The spectrum as AnimeLogon had it built in before it was written in format 2
-// (common/components/spectrum.alc): a format 1 component whose settings each stand for one value of
-// its <spectrum>, with a switch that turns one value on and off, and a shadow. The tests of format 1's
-// settings page use it as a component of that shape, and its keys are those 1.0 kept a placement's
-// values under.
+// The built-in components as AnimeLogon had them before they were written in format 2
+// (common/components/*.alc), whose keys are those 1.0 kept a placement's values under. The spectrum is
+// a format 1 component whose settings each stand for one value of its <spectrum>, with a switch that
+// turns one value on and off, and a shadow: the tests of format 1's settings page use it as a component
+// of that shape.
 #pragma once
 
 inline const wchar_t *const kFormat1Spectrum = LR"(<?xml version="1.0" encoding="utf-8"?>
@@ -48,6 +48,43 @@ inline const wchar_t *const kFormat1Spectrum = LR"(<?xml version="1.0" encoding=
       <spectrum label="频谱" length="$width" bands="$bands" mode="$mode" direction="$direction" colors="$colors" gradient="$gradient" flow="$flow" sensitivity="$sensitivity" smoothing="$smoothing" idle-opacity="$hide" gap="0.35" radius="0.5" floor="0.05"/>
     </line>
     <shadow label="阴影" blur="0.06" opacity="0.25" y="0.02"/>
+  </panel>
+</component>
+)";
+
+inline const wchar_t *const kFormat1Countdown = LR"(<?xml version="1.0" encoding="utf-8"?>
+<component format="1" name="倒计时" author="AnimeLogon">
+  <settings>
+    <date id="target" label="日期" detail="倒计时的目标日期，过期后不再显示。" default="2027-01-01"/>
+    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-right">
+      <option value="top-left" label="左上"/>
+      <option value="top" label="上方居中"/>
+      <option value="top-right" label="右上"/>
+      <option value="left" label="左侧居中"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右侧居中"/>
+      <option value="bottom-left" label="左下"/>
+      <option value="bottom" label="下方居中"/>
+      <option value="bottom-right" label="右下"/>
+    </choice>
+    <number id="size" label="大小" detail="天数文字的字号，以屏幕高度的百分比计。" default="5" min="2" max="15" step="0.1"/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+    <color id="color" label="颜色" default="#FFFFFF"/>
+    <toggle id="words" label="前缀与单位" detail="在天数前后显示「还有」和「天」。" default="on" on="true" off="false"/>
+    <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="off" on="0.4" off="0"/>
+  </settings>
+  <panel anchor="$position" size="$size" margin="4.5" until="$target" when="until.state!=past">
+    <line when="until.state=ahead">
+      <text label="前缀「还有」" value="{until.prefix}" show="$words" font="$font" color="$color" opacity="0.85" size="0.32"/>
+      <text value="{until.days}" font="$font" weight="semibold" color="$color" space="0.12" tracking="-0.01"/>
+      <text label="单位「天」" value="{until.unit}" show="$words" font="$font" color="$color" opacity="0.85" size="0.32" space="0.12"/>
+    </line>
+    <line when="until.state=today">
+      <text label="当日文字「今天」" value="{until.today}" font="$font" weight="semibold" color="$color" size="0.5"/>
+    </line>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <backdrop label="背景底板" opacity="$plate" shape="plate" radius="0.45" padding-x="0.7" padding-y="0.5" color="#101218"/>
   </panel>
 </component>
 )";

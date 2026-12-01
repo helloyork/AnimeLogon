@@ -67,8 +67,8 @@ struct Setting {
     std::vector<Option> options;               // Choice
     double min = 0, max = 100, step = 1;       // Number
     // Number: how the page shows the value (unit="..."): "percent" a share from 0 to 1 as a percentage,
-    // "em", "seconds", "hz", "degrees" or "times" after the number; empty for a plain number. With
-    // `zeroNone` (zero="none") the page says None at 0.
+    // "em", "seconds", "hz", "degrees" or "times" after the number, "weight" a font weight picked from
+    // its named weights; empty for a plain number. With `zeroNone` (zero="none") the page says None at 0.
     std::wstring unit;
     bool zeroNone = false;
     size_t length = 128;                       // Text: the most characters, 128 at most (settings.ini's)

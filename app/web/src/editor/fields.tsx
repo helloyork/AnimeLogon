@@ -618,6 +618,12 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
   const common = { id, label: s.label, detail, modified: s.modified, sub, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };
   switch (s.kind) {
     case 'number':
+      // A font's weight, as its named weights (AdjustmentField).
+      if (s.unit === 'weight') {
+        const options = [];
+        for (let w = Math.ceil(s.min / 100) * 100; w <= s.max; w += 100) options.push({ value: String(w), label: t('weight.label', { name: weightName(w), w }) });
+        return <ChoiceField {...common} options={options} value={String(Math.round(+s.value / 100) * 100)} write={write} />;
+      }
       return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value}
         view={s.unit || s.zeroNone ? unitView(s.unit, !!s.zeroNone, s.step) : viewFor(viewKey ?? s.id, s.step)} write={write} />;
     case 'toggle':

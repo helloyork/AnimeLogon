@@ -1216,7 +1216,7 @@ TEST(alcmotion_numbers_say_their_unit) {
                            L"<panel><text>{Settings.gap}</text></panel>");
     CHECK(c && c->settings.size() == 2 && c->settings[0].unit == L"percent" && !c->settings[0].zeroNone);
     CHECK(c && c->settings[1].unit == L"seconds" && c->settings[1].zeroNone);
-    CHECK(Fails(L"<settings><number id=\"n\" label=\"N\" unit=\"px\"/></settings>", L"unit is percent, em, seconds, hz, degrees or times"));
+    CHECK(Fails(L"<settings><number id=\"n\" label=\"N\" unit=\"px\"/></settings>", L"unit is percent, em, seconds, hz, degrees, times or weight"));
     CHECK(Fails(L"<settings><color id=\"n\" label=\"N\" unit=\"em\"/></settings>", L"only a number takes a unit"));
     CHECK(Fails(L"<settings><number id=\"n\" label=\"N\" zero=\"off\"/></settings>", L"zero=\"none\""));
 }

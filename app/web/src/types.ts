@@ -256,7 +256,7 @@ export interface Setting {
   follows?: string;
   followsLabel?: string;
   // A format 2 number's unit as its component declares it, and whether it says None at 0.
-  unit?: 'percent' | 'em' | 'seconds' | 'hz' | 'degrees' | 'times';
+  unit?: 'percent' | 'em' | 'seconds' | 'hz' | 'degrees' | 'times' | 'weight';
   zeroNone?: boolean;
   // A plugin's file setting: only the library's files (a font: its font files, not the installed
   // families); empty is the plugin's own file. A sound's chosen file by name, or missing.

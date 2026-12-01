@@ -15,7 +15,7 @@
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
-#include "format1_spectrum.h"
+#include "format1_builtins.h"
 #include "importable.h"
 #include "json.h"
 #include "library.h"

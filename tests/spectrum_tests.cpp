@@ -16,7 +16,7 @@
 #include "animelogon/text.h"
 #include "animelogon/audiocapture.h"
 
-#include "format1_spectrum.h"
+#include "format1_builtins.h"
 
 using namespace animelogon;
 
