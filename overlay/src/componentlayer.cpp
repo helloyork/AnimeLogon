@@ -4,12 +4,28 @@
 #include <d3d10.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "animelogon/log.h"
+#include "animelogon/settings.h"
 
 using Microsoft::WRL::ComPtr;
 
 namespace {
+
+// The performance counter in seconds: the clock SkinView keeps its motion's time on by itself.
+double Seconds() {
+    static const double frequency = [] {
+        LARGE_INTEGER f{};
+        QueryPerformanceFrequency(&f);
+        return (double)f.QuadPart;
+    }();
+    LARGE_INTEGER c{};
+    QueryPerformanceCounter(&c);
+    return (double)c.QuadPart / frequency;
+}
+
+long long Step(int fps, double t) { return (long long)std::floor(t * fps); }
 
 // Serialises Direct2D's use of the immediate context with the decoder threads'.
 class DeviceLock {
@@ -49,6 +65,10 @@ void ComponentLayer::Release() {
     views_.clear();
     components_.clear();
     pending_.clear();
+    paused_.clear();
+    rate_.clear();
+    heldAt_.clear();
+    heardStep_.clear();
     d2d_.Reset();
     factory_.Reset();
     device_.Reset();
@@ -61,12 +81,15 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     if (!view->Init(d2d_.Get())) return false;
     view->Set(drawing, style, format);
     if (data_) view->SetData(*data_);
+    // Format 1 says nothing of it: a spectrum, which only moves with the sound, pauses.
+    const animelogon::alc::Paused paused = view->Listens() ? animelogon::alc::Paused::Pause : animelogon::alc::Paused::None;
     *index = views_.size();
     views_.push_back(std::move(view));
     pages_.push_back(1);
     page_.push_back(1);
     components_.emplace_back();
     pending_.emplace_back();
+    Added(*index, paused);
     return true;
 }
 
@@ -77,6 +100,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     if (!view->Init(d2d_.Get())) return false;
     view->SetSession(locked_, user_);
     const int pages = instance->component().pages;
+    const animelogon::alc::Paused paused = instance->component().paused;
     view->Set(std::move(instance), style, format);
     if (data_) view->SetData(*data_);
     if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second, storePictures_[component]);
@@ -87,7 +111,56 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     page_.push_back(1);
     components_.push_back(component);
     pending_.emplace_back();
+    Added(*index, paused);
     return true;
+}
+
+void ComponentLayer::Added(size_t view, animelogon::alc::Paused paused) {
+    paused_.push_back(paused);
+    rate_.push_back(animelogon::kFpsDisplay);
+    heldAt_.push_back(0.0);
+    heardStep_.push_back(-1);
+    views_[view]->SetClock([this, view] { return Clock(view); });
+}
+
+double ComponentLayer::Clock(size_t view) const {
+    const int rate = rate_[view];
+    if (rate == animelogon::kFpsStill) return heldAt_[view];
+    const double now = Seconds();
+    return rate > 0 ? (double)Step(rate, now) / rate : now;
+}
+
+void ComponentLayer::SetRates(const std::function<int(animelogon::alc::Paused)> &rateFor) {
+    for (size_t i = 0; i < views_.size(); ++i) {
+        const int rate = rateFor(paused_[i]);
+        // It stops where it was last drawn.
+        if (rate == animelogon::kFpsStill && rate_[i] != animelogon::kFpsStill) heldAt_[i] = Clock(i);
+        rate_[i] = rate;
+    }
+}
+
+std::wstring ComponentLayer::DescribeRates() const {
+    std::map<int, int> count;  // by cap
+    for (int rate : rate_) ++count[rate];
+    std::wstring out;
+    for (auto it = count.rbegin(); it != count.rend(); ++it) {
+        if (!out.empty()) out += L", ";
+        out += std::to_wstring(it->second);
+        out += it->first == animelogon::kFpsStill ? L" held still"
+               : it->first == animelogon::kFpsDisplay ? L" at the display's rate"
+                                                      : L" at " + std::to_wstring(it->first) + L" fps";
+    }
+    return out.empty() ? L"none" : out;
+}
+
+int ComponentLayer::MotionRate() const {
+    int fastest = animelogon::kFpsStill;
+    for (size_t i = 0; i < views_.size(); ++i) {
+        if (rate_[i] == animelogon::kFpsStill || !(views_[i]->Moving() || views_[i]->Animating())) continue;
+        if (rate_[i] == animelogon::kFpsDisplay) return animelogon::kFpsDisplay;
+        fastest = std::max(fastest, rate_[i]);
+    }
+    return fastest;
 }
 
 std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y, const std::vector<size_t> &which) const {
@@ -170,8 +243,17 @@ void ComponentLayer::SetStore(const std::wstring &component, const animelogon::e
 }
 
 void ComponentLayer::SetAudio(const animelogon::spectrum::Frame &frame) {
-    for (auto &view : views_)
-        if (view->Listens()) view->SetAudio(frame);
+    const double now = Seconds();
+    for (size_t i = 0; i < views_.size(); ++i) {
+        if (!views_[i]->Listens() || rate_[i] == animelogon::kFpsStill) continue;
+        // Once a step of its cap: its bands move no more often than that.
+        if (rate_[i] > 0) {
+            const long long step = Step(rate_[i], now);
+            if (step == heardStep_[i]) continue;
+            heardStep_[i] = step;
+        }
+        views_[i]->SetAudio(frame);
+    }
 }
 
 bool ComponentLayer::Listens() const {
@@ -180,21 +262,10 @@ bool ComponentLayer::Listens() const {
     return false;
 }
 
-bool ComponentLayer::Moving() const {
-    for (const auto &view : views_)
-        if (view->Moving()) return true;
-    return false;
-}
-
-bool ComponentLayer::Animating() const {
-    for (const auto &view : views_)
-        if (view->Animating()) return true;
-    return false;
-}
-
 bool ComponentLayer::Tick() {
     bool changed = false;
-    for (auto &view : views_) changed = view->Tick() || changed;
+    for (size_t i = 0; i < views_.size(); ++i)
+        if (rate_[i] != animelogon::kFpsStill) changed = views_[i]->Tick() || changed;
     return changed;
 }
 

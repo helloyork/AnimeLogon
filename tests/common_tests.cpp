@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
 #include "animelogon/others.h"
@@ -342,6 +343,58 @@ TEST(SettingsKeepHowScenesAreDrawn) {
     CHECK(problems.size() == 6 && bad.render.quality == RenderQuality::Auto && bad.render.fps == kRenderFps);
     CHECK(bad.render.videoMemory == 0 && bad.render.particles == 100);
     CHECK(bad.render.fpsOnBattery == kRenderFpsBattery && bad.render.fpsOnSaver == kFpsStill);
+}
+
+TEST(SettingsKeepTheComponentsFrameRatesApartFromTheWallpapers) {
+    const Settings d = ParseSettings(L"theme = default\r\n");
+    CHECK(d.render.componentFps == kRenderFps && d.render.componentFpsOnBattery == kRenderFpsBattery);
+    CHECK(d.render.componentFpsOnSaver == kFpsStill);
+    Settings s;
+    s.render.fps = 15;
+    s.render.componentFps = 120;
+    s.render.componentFpsOnBattery = kFpsDisplay;
+    s.render.componentFpsOnSaver = 24;
+    std::vector<std::wstring> problems;
+    const std::wstring text = SerializeSettings(s);
+    const Settings t = ParseSettings(text, &problems);
+    CHECK(problems.empty());
+    CHECK(t.render.fps == 15 && t.render.componentFps == 120 && t.render.componentFpsOnBattery == kFpsDisplay);
+    CHECK(t.render.componentFpsOnSaver == 24);
+    CHECK(text.find(L"render_component_fps = 120\r\nrender_component_fps_battery = display\r\nrender_component_fps_saver = 24\r\n") !=
+          std::wstring::npos);
+    // Only energy saver's may pause animation: `still` on mains or the battery keeps the default.
+    const Settings bad = ParseSettings(L"theme = default\r\nrender_component_fps = still\r\nrender_component_fps_battery = still\r\n"
+                                       L"render_component_fps_saver = still\r\n", &problems);
+    CHECK(problems.size() == 2 && bad.render.componentFps == kRenderFps && bad.render.componentFpsOnBattery == kRenderFpsBattery);
+    CHECK(bad.render.componentFpsOnSaver == kFpsStill);
+    int fps = 0;
+    CHECK(ParseComponentFps(L"45", &fps) && fps == 45 && !ParseComponentFps(L"still", &fps) && ParseRenderFps(L"still", &fps));
+}
+
+TEST(AComponentKeepsTheCapItsPausedSays) {
+    RenderSettings r;
+    r.componentFps = 60;
+    r.componentFpsOnBattery = 30;
+    r.componentFpsOnSaver = kFpsStill;
+    using alc::Paused;
+    // Off energy saver every component keeps the power source's cap, whatever it says.
+    for (Paused p : {Paused::None, Paused::Pause, Paused::BatteryRate}) {
+        CHECK(ComponentFrameRateNow(r, false, false, p) == 60);
+        CHECK(ComponentFrameRateNow(r, true, false, p) == 30);
+    }
+    // Energy saver pausing animation: none keeps the power source's, pause holds still,
+    // use-battery-fps keeps the battery's even plugged in.
+    CHECK(ComponentFrameRateNow(r, false, true, Paused::None) == 60);
+    CHECK(ComponentFrameRateNow(r, true, true, Paused::None) == 30);
+    CHECK(ComponentFrameRateNow(r, false, true, Paused::Pause) == kFpsStill);
+    CHECK(ComponentFrameRateNow(r, true, true, Paused::Pause) == kFpsStill);
+    CHECK(ComponentFrameRateNow(r, false, true, Paused::BatteryRate) == 30);
+    // Energy saver with a number: every component keeps it.
+    r.componentFpsOnSaver = 15;
+    for (Paused p : {Paused::None, Paused::Pause, Paused::BatteryRate}) CHECK(ComponentFrameRateNow(r, false, true, p) == 15);
+    // The wallpaper's caps are its own.
+    r.fpsOnSaver = 24;
+    CHECK(FrameRateNow(r, false, true) == 24);
 }
 
 TEST(SettingsKeepTheTrayAndTheRecentThemes) {

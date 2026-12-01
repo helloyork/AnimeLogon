@@ -2567,8 +2567,8 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
     };
     place.fill->SetOpacity(alpha);
     // Flowing colours: the gradient slides along itself, to its end and (mirrored) back, once in
-    // `flow` seconds.
-    const float phase = a.flow > 0.0f ? (float)std::fmod((double)GetTickCount64() / 1000.0, (double)a.flow) / a.flow : 0.0f;
+    // `flow` seconds, on the view's clock, so they stop with it when the component holds still.
+    const float phase = a.flow > 0.0f ? (float)std::fmod(Now(), (double)a.flow) / a.flow : 0.0f;
     if (place.linear)
         for (ID2D1Brush *brush : {place.fill.Get(), place.peak.Get()}) {
             ComPtr<ID2D1LinearGradientBrush> linear;

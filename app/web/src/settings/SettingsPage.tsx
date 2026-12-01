@@ -12,19 +12,20 @@ import { DisplaySketch } from '../displays';
 import { fontStack, useFileFaces } from '../editor/fields';
 import { size } from '../steam/format';
 import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, removeFontFlow, removePluginFlow, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
-import type { PluginEntry } from '../types';
+import type { Environment, Library, PluginEntry } from '../types';
 import { Button, cx, IconButton, Select, Slider, Switch, type Choice } from '../ui/controls';
 
 // The control in a row is named by the row's title. `anchor` is what the icon in the system tray
 // may ask to have pointed out (store.ts `reveal`).
-// `lead` goes before the title: the sketch of which display a row is about.
-function Row({ title, description, children, sub, dim, anchor, lead }: { title: string; description?: string; children?: (labelId: string) => ReactNode; sub?: boolean; dim?: boolean; anchor?: string; lead?: ReactNode }) {
+// `lead` goes before the title: the sketch of which display a row is about. `mark` follows the title,
+// outside the name its control is labelled by.
+function Row({ title, description, children, sub, dim, anchor, lead, mark, className }: { title: string; description?: string; children?: (labelId: string) => ReactNode; sub?: boolean; dim?: boolean; anchor?: string; lead?: ReactNode; mark?: ReactNode; className?: string }) {
   const id = useId();
   return (
-    <div className={cx('row', sub && 'sub', dim && 'dim')} data-anchor={anchor}>
+    <div className={cx('row', sub && 'sub', dim && 'dim', className)} data-anchor={anchor}>
       {lead}
       <div className="lbl">
-        <div id={id}>{title}</div>
+        {mark ? <div><span id={id}>{title}</span>{mark}</div> : <div id={id}>{title}</div>}
         {description && <div className="t-cap">{description}</div>}
       </div>
       {children && <div className="ctl">{children(id)}</div>}
@@ -86,13 +87,18 @@ function Volume({ value, onDone, labelledBy, min = 0 }: { value: number; onDone:
   );
 }
 
-// Frame rate caps the list offers, and the one in use when settings.ini says another.
+// Frame rate caps the list offers, and the one in use when settings.ini says another. `still` is
+// offered as `pause` names it -- pausing the wallpaper, or the components' animation -- and not at
+// all without it: the components may pause only in energy saver.
 const RATES = ['still', '15', '24', '30', '45', '60', '90', '120', '144', '165', '240', 'display'];
-const rates = (current: string): Choice[] =>
-  (RATES.includes(current) ? RATES : [...RATES.slice(0, -1), current, 'display'].sort((a, b) => order(a) - order(b))).map(v => ({
-    value: v,
-    label: v === 'still' ? t('settings.render.fps.still') : v === 'display' ? t('settings.render.fps.display') : t('settings.render.fps.n', { n: v }),
-  }));
+const rates = (current: string, pause: 'wallpaper' | 'animation' | null): Choice[] =>
+  (RATES.includes(current) ? RATES : [...RATES.slice(0, -1), current, 'display'].sort((a, b) => order(a) - order(b)))
+    .filter(v => v !== 'still' || pause)
+    .map(v => ({
+      value: v,
+      label: v === 'still' ? t(pause === 'animation' ? 'settings.render.fps.pause' : 'settings.render.fps.still')
+        : v === 'display' ? t('settings.render.fps.display') : t('settings.render.fps.n', { n: v }),
+    }));
 const order = (v: string) => (v === 'still' ? -1 : v === 'display' ? 1e9 : Number(v));
 const MEMORY = [0, 256, 512, 1024, 2048, 4096, 8192];
 const memories = (current: number): Choice[] =>
@@ -101,12 +107,23 @@ const memories = (current: number): Choice[] =>
     label: v ? t('settings.render.video_memory.n', { n: v }) : t('settings.render.video_memory.auto'),
   }));
 
+// The frame rate rows, one for each power state, each with the wallpaper's cap and the components'.
+type RenderKey = keyof Library['settings']['render'];
+const POWER_ROWS: { power: Environment['power']; title: Key; detail?: Key; wallpaper: RenderKey; components: RenderKey }[] = [
+  { power: 'mains', title: 'settings.render.power.mains', wallpaper: 'fps', components: 'componentFps' },
+  { power: 'battery', title: 'settings.render.power.battery', wallpaper: 'fpsBattery', components: 'componentFpsBattery' },
+  { power: 'saver', title: 'settings.render.power.saver', detail: 'settings.render.power.saver.detail', wallpaper: 'fpsSaver', components: 'componentFpsSaver' },
+];
+
 // How the wallpapers and components are drawn: what the person trades between looks, power
 // and memory. The frame rate caps hold for a video wallpaper, a plugin's engine and components that
-// move on their own, so they are always shown; the quality, the video memory limit and the particles
-// only change how scenes are drawn, so they are shown when this build takes scenes.
+// move on their own, so they are always shown: a row for each power state, the wallpaper's cap and
+// the components' side by side, the row in force now marked; on a machine without a battery its row
+// is dimmed and can still be set. The quality, the video memory limit and the particles only change
+// how scenes are drawn, so they are shown when this build takes scenes.
 function Performance({ scenes }: { scenes: boolean }) {
-  const r = useStore().lib!.settings.render;
+  const { lib, env } = useStore();
+  const r = lib!.settings.render;
   return (
     <Group title={t('settings.performance')}>
       {scenes && <Row title={t('settings.render.quality')} description={t(`settings.render.quality.${r.quality}.detail` as Key)}>
@@ -116,15 +133,33 @@ function Performance({ scenes }: { scenes: boolean }) {
               ['medium', 'settings.render.quality.medium'], ['low', 'settings.render.quality.low']])} />
         )}
       </Row>}
-      <Row title={t('settings.render.fps')} description={t('settings.render.fps.detail')}>
-        {() => <Select label={t('settings.render.fps')} value={r.fps} onChange={v => global('render.fps', v)} options={rates(r.fps)} />}
+      <Row title={t('settings.render.fps')} description={t('settings.render.fps.detail')} className="fps-head">
+        {() => (
+          <>
+            <span className="fps-col t-cap">{t('settings.render.wallpaper')}</span>
+            <span className="fps-col t-cap">{t('settings.render.components')}</span>
+          </>
+        )}
       </Row>
-      <Row title={t('settings.render.fps_battery')}>
-        {() => <Select label={t('settings.render.fps_battery')} value={r.fpsBattery} onChange={v => global('render.fpsBattery', v)} options={rates(r.fpsBattery)} />}
-      </Row>
-      <Row title={t('settings.render.fps_saver')} description={t('settings.render.fps_saver.detail')}>
-        {() => <Select label={t('settings.render.fps_saver')} value={r.fpsSaver} onChange={v => global('render.fpsSaver', v)} options={rates(r.fpsSaver)} />}
-      </Row>
+      {POWER_ROWS.map(row => {
+        const title = t(row.title);
+        const noBattery = row.power === 'battery' && !env.battery;
+        return (
+          <Row key={row.power} title={title} className="fps-row" dim={noBattery}
+            description={noBattery ? t('settings.render.power.battery.none') : row.detail && t(row.detail)}
+            mark={env.power === row.power && <span className="fps-now">{t('settings.render.now')}</span>}>
+            {() => (
+              <>
+                <Select label={`${title} · ${t('settings.render.wallpaper')}`} value={String(r[row.wallpaper])}
+                  onChange={v => global(`render.${row.wallpaper}`, v)} options={rates(String(r[row.wallpaper]), 'wallpaper')} />
+                <Select label={`${title} · ${t('settings.render.components')}`} value={String(r[row.components])}
+                  onChange={v => global(`render.${row.components}`, v)}
+                  options={rates(String(r[row.components]), row.power === 'saver' ? 'animation' : null)} />
+              </>
+            )}
+          </Row>
+        );
+      })}
       {scenes && (
         <>
           <Row title={t('settings.render.video_memory')} description={t('settings.render.video_memory.detail')}>

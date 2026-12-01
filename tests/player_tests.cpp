@@ -748,6 +748,50 @@ TEST(PlayerStillDecodesOnTheHardwarePath) {
     animelogon::secure::RemoveTree(scratch);
 }
 
+// Held, the player keeps the frame on show while it decodes on (FrameAt `hold`): twelve frames' time
+// held -- more than it has slots to queue -- and let go, it shows the frame due then at once, not the
+// few it could have queued while held. Returns false if the decoder stopped (see Abandon).
+bool HoldsItsPicture(const std::wstring &clip, ID3D11Device *device, IMFDXGIDeviceManager *manager) {
+    auto player = std::make_unique<VideoPlayer>();
+    const bool opened = player->Open(clip, device, manager);
+    CHECK(opened);
+    if (!opened) return true;
+    const double step = player->frameSeconds();
+    VideoPlayer::Frame f;
+    bool fresh = false, there = false;
+    for (const ULONGLONG until = GetTickCount64() + 15000; !there && GetTickCount64() < until && !player->failed(); Sleep(1))
+        there = player->FrameAt(0.0, &f, &fresh);
+    if (!there) return Abandon(std::move(player), "the held clip", 0, 1);
+    CHECK(FrameNumber(device, f.luma, f.uMax, f.vMax) == 0);
+    int moved = 0, wrong = 0;
+    for (int i = 1; i <= 12; ++i) {
+        // A tenth of a second at each frame's time, asked as the overlay asks, on every tick.
+        for (const ULONGLONG until = GetTickCount64() + 100; GetTickCount64() < until; Sleep(1))
+            if (player->FrameAt(i * step, &f, &fresh, true) && fresh) ++moved;
+        if (FrameNumber(device, f.luma, f.uMax, f.vMax) != 0) ++wrong;
+    }
+    CHECK(moved == 0 && wrong == 0);
+    CHECK(player->FrameAt(12 * step, &f, &fresh) && fresh);
+    const int shows = FrameNumber(device, f.luma, f.uMax, f.vMax);
+    if (shows != 12) std::printf("  let go at frame 12, frame %d shows\n", shows);
+    CHECK(shows == 12);
+    return true;
+}
+
+TEST(PlayerHoldsItsPictureWhileItDecodesOn) {
+    if (!MediaFoundationHere()) return Skipped("Media Foundation cannot encode H.264 here");
+    Media media;
+    ComPtr<ID3D11Device> device;
+    if (!media.mf || !MakeDevice(false, &device)) return Skipped("no Media Foundation or no WARP device");
+    const std::wstring scratch = ScratchDir(), clip = scratch + L"\\counting.mp4";
+    if (!MakeCountingClip(clip, 320, 240, 30)) {
+        animelogon::secure::RemoveTree(scratch);
+        return Skipped("Media Foundation cannot encode H.264 here");
+    }
+    if (!HoldsItsPicture(clip, device.Get(), nullptr)) return Stalled(media, device.Get(), false);
+    animelogon::secure::RemoveTree(scratch);
+}
+
 // A loop that crossfades: the end of each time round, played by a second decoder, under the start
 // of the next (looping.h), in software and on the hardware path.
 TEST(PlayerCrossfadesItsLoopInSoftware) {

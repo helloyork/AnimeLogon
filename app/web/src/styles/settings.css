@@ -30,10 +30,24 @@
 .row.links { min-height: 44px; flex-wrap: wrap; gap: var(--s2) var(--s5); }
 .row.links .link { font-size: 13px; }
 
+/* The frame rate rows: for each power state the wallpaper's cap and the components' side by side,
+   under the names of their columns; the row in force now marked after its title. */
+.row .fps-col { width: 200px; }
+.row.fps-row .ctl .select { width: 200px; }
+.fps-now {
+  margin-left: var(--s2);
+  padding: 0 6px;
+  border-radius: var(--r-xs);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 @media (max-width: 640px) {
   .row { flex-wrap: wrap; }
   .row .ctl { width: 100%; }
-  .row .ctl .select, .row .range { flex: 1; width: auto; }
+  .row .ctl .select, .row .range, .row .fps-col { flex: 1; width: auto; }
 }
 
 /* An installed plugin: its name, then what it says of itself, its theme and how its program last

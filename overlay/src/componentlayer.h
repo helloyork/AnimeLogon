@@ -8,12 +8,15 @@
 #include <dxgi.h>
 #include <wrl/client.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
+#include "animelogon/settings.h"
 #include "animelogon/skinview.h"
 #include "press.h"
 #include "storefeed.h"
@@ -57,10 +60,22 @@ public:
     // instance has one, and whether one is still moving.
     void SetAudio(const animelogon::spectrum::Frame &frame);
     bool Listens() const;
-    bool Moving() const;
-    // Whether a format 2 component moves on its own (SkinView::Animating), so must be drawn again.
-    bool Animating() const;
-    // Reads the time; returns true when the words of any instance changed.
+
+    // The frame rate cap each instance keeps to now: `rateFor` gives it for a component's
+    // <meta paused> (format 1: a spectrum's pauses, the rest are none), as settings.h
+    // ComponentFrameRateNow does for the power state now. Once a tick, before SetAudio and Tick.
+    // At kFpsStill an instance holds still: its clock stops where it was drawn, it takes no sound, and
+    // what it reads is kept for it (Tick passes it by) until it moves again, when it catches up at once.
+    // At a number its clock moves in steps of 1/cap, so it changes no more often than that however
+    // often the screen is drawn.
+    void SetRates(const std::function<int(animelogon::alc::Paused)> &rateFor);
+    // The cap the screen is to be drawn at for the instances moving on their own -- easing,
+    // transitions, <animate>, animated images, scrolling words, spectra: the fastest of theirs
+    // (kFpsDisplay for the display's own rate), kFpsStill when none of them moves.
+    int MotionRate() const;
+    // What SetRates gave them, for the log: "2 at 60 fps, 1 held still".
+    std::wstring DescribeRates() const;
+    // Reads the time; returns true when the words of any instance that is not holding still changed.
     bool Tick();
 
     // How long ago the wallpaper came up, for each panel's way in (SkinView::SetEntrance), and
@@ -105,6 +120,14 @@ private:
     // For each view: how many pages its component has (format 1's one), and the page it shows.
     std::vector<int> pages_, page_;
     std::vector<std::wstring> components_;  // for each view: its component's id, empty for format 1
+    // For each view: its <meta paused>, the cap it keeps to now (SetRates), where its clock stopped
+    // while it holds still, and the step of its cap it last took sound in.
+    std::vector<animelogon::alc::Paused> paused_;
+    std::vector<int> rate_;
+    std::vector<double> heldAt_;
+    std::vector<long long> heardStep_;
+    double Clock(size_t view) const;
+    void Added(size_t view, animelogon::alc::Paused paused);
     std::map<std::wstring, animelogon::expr::Value> stores_;
     StorePictures pictureFiles_;
     std::map<std::wstring, std::shared_ptr<const StorePictures::Map>> storePictures_;

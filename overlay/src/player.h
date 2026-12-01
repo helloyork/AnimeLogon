@@ -58,7 +58,12 @@ public:
     // The newest decoded frame due at `t` (seconds since playback began, never wrapping), and in
     // a crossfade the outgoing one under it. Returns false until the first frame exists. `changed`
     // says whether the picture is new, as it is at every call while the two blend.
-    bool FrameAt(double t, Frame *frame, bool *changed);
+    // With `hold` the picture on show stays as it is -- the frame, and in a crossfade how far the
+    // blend is -- while decoding goes on: the frames due before the newest are let go, and the newest
+    // waits for the next call without `hold`. The first frame is shown at once either way. It is
+    // asked for on every tick, held between the wallpaper's frame rate steps, so a component drawn
+    // more often than the wallpaper does not move the video on (videocap.h).
+    bool FrameAt(double t, Frame *frame, bool *changed, bool hold = false);
 
     int width() const { return displayW_; }
     int height() const { return displayH_; }
@@ -105,7 +110,7 @@ private:
     // Seeks for the time round to begin at `from` seconds: to the key frame before it.
     void SeekTo(double from);
     // FrameAt for this decoder's own frames alone.
-    bool Latest(double t, Frame *frame, bool *changed);
+    bool Latest(double t, Frame *frame, bool *changed, bool hold = false);
     bool CreateReader(bool hardware);
     // Takes the frame size, visible part, row pitch and frame rate from the reader's output type.
     // False if the size is not one the slots can be made for.
@@ -147,6 +152,7 @@ private:
     std::thread opener_;
     std::atomic<bool> tailReady_{false};
     float lastFrom_ = 0.0f;
+    double lastAt_ = 0.0;  // the time the blend was last worked out for, which a held call keeps
 
     std::vector<Slot> slots_;
     size_t readIndex_ = 0;   // next slot the decoder fills is (readIndex_ + queued_)

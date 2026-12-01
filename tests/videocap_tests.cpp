@@ -1,5 +1,5 @@
-// How often what moves on its own -- a wallpaper video's new frames, a component's motion -- is
-// drawn under the frame rate cap (overlay/src/videocap.h).
+// How often a wallpaper video moves on to a newer frame and components moving on their own are drawn,
+// each under its own frame rate cap (overlay/src/videocap.h).
 #include "check.h"
 
 #include "videocap.h"
@@ -8,114 +8,116 @@ namespace {
 
 struct Count {
     int draws = 0;   // times the screen was drawn
-    int frames = 0;  // new video frames among them
+    int frames = 0;  // times the video moved on to a newer frame
 };
 
-// Ticks `seconds` long at `hz`, with a new frame of a `videoFps` video coming whenever one is due
-// (none for 0) and, with `componentMoving`, a component that moves on every tick, as a spectrum
-// with flowing colours does; the screen is drawn only for them.
-Count Run(int cap, double hz, double videoFps, double seconds, bool componentMoving) {
-    videocap::Gate gate;
+// Ticks `seconds` long at `hz`. A `videoFps` video (none for 0) has a newer frame due whenever its
+// clock passes one, and moves on to it only while the wallpaper's cap lets it, as the player does
+// held; with `componentMoving`, a component moves on every tick, as a spectrum with flowing colours
+// does, drawn under `componentCap`. The screen is drawn only for them.
+Count Run(int wallpaperCap, int componentCap, double hz, double videoFps, double seconds, bool componentMoving) {
+    videocap::VideoPace video;
+    videocap::Gate components;
     Count n;
-    long long frame = -1;
+    long long shown = -1;
     for (int i = 0; i < (int)(seconds * hz); ++i) {
-        const double t = i / hz;
-        const long long due = videoFps > 0.0 ? (long long)(t * videoFps + 1e-9) : 0;
-        const bool fresh = videoFps > 0.0 && due != frame;
-        frame = due;
-        if (gate.Due(cap, t, fresh || componentMoving, fresh)) {
+        // A hair past the tick, so a step or a frame due on it is not lost to rounding.
+        const double t = i / hz + 1e-7;
+        bool moved = false;
+        if (videoFps > 0.0) {
+            const long long due = (long long)(t * videoFps);
+            if (due != shown && video.Open(wallpaperCap, t)) {
+                shown = due;
+                moved = true;
+                video.Shown(wallpaperCap, t);
+                ++n.frames;
+            }
+        }
+        const int rate = componentMoving ? componentCap : -1;
+        if (components.Due(rate, t, componentMoving) || moved) {
+            components.Drawn(rate, t);
             ++n.draws;
-            if (gate.Drawn(cap, t)) ++n.frames;
         }
     }
     return n;
 }
 
-int Drawn(int cap, double hz, double videoFps, double seconds) { return Run(cap, hz, videoFps, seconds, false).draws; }
-
 }  // namespace
 
-TEST(AVideoFasterThanTheCapIsDrawnAtTheCap) {
-    CHECK(Drawn(30, 144.0, 60.0, 10.0) == 300);
-    CHECK(Drawn(24, 60.0, 60.0, 10.0) == 240);
-    CHECK(Drawn(15, 240.0, 120.0, 10.0) == 150);
+TEST(AVideoFasterThanTheWallpapersCapMovesOnAtTheCap) {
+    CHECK(Run(30, 60, 144.0, 60.0, 10.0, false).frames == 300);
+    CHECK(Run(24, 60, 60.0, 60.0, 10.0, false).frames == 240);
+    CHECK(Run(15, 60, 240.0, 120.0, 10.0, false).frames == 150);
 }
 
-TEST(AVideoSlowerThanTheCapHasEveryFrameDrawn) {
-    CHECK(Drawn(60, 144.0, 30.0, 10.0) == 300);
-    CHECK(Drawn(30, 60.0, 24.0, 10.0) == 240);
+TEST(AVideoSlowerThanTheWallpapersCapHasEveryFrameShown) {
+    CHECK(Run(60, 60, 144.0, 30.0, 10.0, false).frames == 300);
+    CHECK(Run(30, 60, 60.0, 24.0, 10.0, false).frames == 240);
 }
 
-TEST(WithoutACapEveryNewFrameIsDrawn) {
-    CHECK(Drawn(0, 144.0, 60.0, 10.0) == 600);
-    CHECK(Drawn(0, 60.0, 60.0, 10.0) == 600);
+TEST(WithoutAWallpaperCapEveryNewFrameIsShown) {
+    CHECK(Run(0, 60, 144.0, 60.0, 10.0, false).frames == 600);
+    CHECK(Run(0, 60, 60.0, 60.0, 10.0, false).frames == 600);
 }
 
-TEST(AFrameThatComesBetweenStepsWaitsForTheNext) {
+TEST(ComponentsDrawnMoreOftenThanTheWallpaperDoNotMoveTheVideoOn) {
+    // A 60 fps video held to 15, under a spectrum drawn at 60: the screen is drawn 60 times a second,
+    // the video moves on 15 times.
+    Count n = Run(15, 60, 180.0, 60.0, 10.0, true);
+    CHECK(n.frames == 150 && n.draws == 600);
+    // The other way round, each keeps its own.
+    n = Run(60, 15, 180.0, 60.0, 10.0, true);
+    CHECK(n.frames == 600 && n.draws == 600);
+    // A component at the display's rate draws on every tick; the video still moves on at its cap.
+    n = Run(30, 0, 144.0, 60.0, 10.0, true);
+    CHECK(n.frames == 300 && n.draws == 1440);
+}
+
+TEST(ComponentsAloneAreDrawnAtTheirCap) {
+    CHECK(Run(60, 24, 144.0, 0.0, 10.0, true).draws == 240);
+    CHECK(Run(60, 30, 144.0, 0.0, 10.0, true).draws == 300);
+    // Nothing moving, nothing drawn.
+    CHECK(Run(60, 30, 144.0, 0.0, 10.0, false).draws == 0);
+}
+
+TEST(AComponentThatMovesBetweenStepsWaitsForTheNext) {
     videocap::Gate gate;
-    CHECK(gate.Due(10, 0.00, true, true));
-    CHECK(gate.Drawn(10, 0.00));
-    // A new frame in the same tenth of a second waits, and is drawn as the next one starts even
-    // though no newer frame came by then.
-    CHECK(!gate.Due(10, 0.05, true, true));
-    CHECK(!gate.Due(10, 0.09, false, false));
-    CHECK(gate.Due(10, 0.10, false, false));
-    CHECK(gate.Drawn(10, 0.10));
-    // Nothing new, nothing to draw.
-    CHECK(!gate.Due(10, 0.25, false, false));
-}
-
-TEST(AScreenDrawnForAnythingElseTakesTheWaitingFrameWithIt) {
-    videocap::Gate gate;
-    CHECK(gate.Due(10, 0.00, true, true));
+    CHECK(gate.Due(10, 0.00, true));
     gate.Drawn(10, 0.00);
-    CHECK(!gate.Due(10, 0.05, true, true));
-    // A component moved and the screen was drawn: the frame went with it, counted as shown.
-    CHECK(gate.Drawn(10, 0.06));
-    CHECK(!gate.Due(10, 0.07, false, false));
-    // The next new frame waits for the step after the one that draw was in.
-    CHECK(!gate.Due(10, 0.08, true, true));
-    CHECK(gate.Due(10, 0.10, false, false));
+    // It moved within the same tenth of a second: it waits, and is drawn as the next one starts
+    // even though it did not move again by then.
+    CHECK(!gate.Due(10, 0.05, true));
+    CHECK(!gate.Due(10, 0.09, false));
+    CHECK(gate.Due(10, 0.10, false));
+    gate.Drawn(10, 0.10);
+    // Nothing moved, nothing to draw.
+    CHECK(!gate.Due(10, 0.25, false));
 }
 
-TEST(AComponentMovingEveryTickDoesNotCarryTheVideoPastTheCap) {
-    // A 60 fps video under a spectrum whose colours flow: drawn at the cap, and the video's new
-    // frames with it at the cap, not at its own rate.
-    Count n = Run(15, 180.0, 60.0, 10.0, true);
-    CHECK(n.draws == 150 && n.frames == 150);
-    n = Run(30, 144.0, 60.0, 10.0, true);
-    CHECK(n.draws == 300 && n.frames == 300);
-    // A video slower than the cap still has every frame drawn; the component fills the steps between.
-    n = Run(60, 120.0, 24.0, 10.0, true);
-    CHECK(n.draws == 600 && n.frames == 240);
-    // Without a video, the component alone moves at the cap.
-    n = Run(24, 144.0, 0.0, 10.0, true);
-    CHECK(n.draws == 240 && n.frames == 0);
-    // Without a cap, on every tick.
-    n = Run(0, 144.0, 60.0, 10.0, true);
-    CHECK(n.draws == 1440 && n.frames == 600);
-}
-
-TEST(WhileTheWallpaperIsHeldTheStepsRunOnAClockThatDoesNot) {
-    CHECK(videocap::Gate::Clock(false, 3.5, 100.0) == 3.5);
-    CHECK(videocap::Gate::Clock(true, 3.5, 100.0) == 100.0);
-    // The video's clock stands still: a component still moves, once a step of the running clock.
+TEST(AScreenDrawnForAnythingElseTakesTheComponentsWithIt) {
     videocap::Gate gate;
-    int draws = 0;
-    for (int i = 0; i < 1440; ++i) {
-        const double t = videocap::Gate::Clock(true, 2.0, i / 144.0);
-        if (gate.Due(15, t, true, false)) {
-            gate.Drawn(15, t);
-            ++draws;
-        }
-    }
-    CHECK(draws == 150);
+    CHECK(gate.Due(10, 0.00, true));
+    gate.Drawn(10, 0.00);
+    CHECK(!gate.Due(10, 0.05, true));
+    // A clock's minute had the screen drawn: the component went with it.
+    gate.Drawn(10, 0.06);
+    CHECK(!gate.Due(10, 0.07, false));
+    // What moves next waits for the step after the one that draw was in.
+    CHECK(!gate.Due(10, 0.08, true));
+    CHECK(gate.Due(10, 0.10, false));
 }
 
-TEST(AFrameOnlyOnAnotherDisplayIsNotCountedAsShown) {
-    videocap::Gate gate;
-    CHECK(gate.Due(10, 0.0, true, false));
-    CHECK(!gate.Drawn(10, 0.0));
-    CHECK(gate.Due(0, 0.5, true, true));
-    CHECK(gate.Drawn(0, 0.5));
+TEST(AVideoMovesOnOncePerStepOfTheWallpapersCap) {
+    videocap::VideoPace pace;
+    CHECK(pace.Open(10, 0.00));
+    pace.Shown(10, 0.00);
+    CHECK(!pace.Open(10, 0.05));
+    CHECK(!pace.Open(10, 0.099));
+    CHECK(pace.Open(10, 0.10));
+    // Open stays open until a newer frame goes on show, so one that comes late is shown as it comes.
+    CHECK(pace.Open(10, 0.17));
+    pace.Shown(10, 0.17);
+    CHECK(!pace.Open(10, 0.19));
+    // Without a cap, always.
+    CHECK(pace.Open(0, 0.19));
 }

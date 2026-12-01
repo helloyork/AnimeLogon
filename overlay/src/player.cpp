@@ -289,6 +289,7 @@ void VideoPlayer::Close() {
     tail_.reset();
     crossfade_ = 0.0;
     lastFrom_ = 0.0f;
+    lastAt_ = 0.0;
     {
         std::lock_guard<std::mutex> l(lock_);
         stop_ = true;
@@ -431,8 +432,8 @@ void VideoPlayer::Decode() {
     if (com == S_OK || com == S_FALSE) CoUninitialize();
 }
 
-bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
-    if (!Latest(t, frame, changed)) return false;
+bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed, bool hold) {
+    if (!Latest(t, frame, changed, hold)) return false;
     // In an overlap, the end of the time round before shows under this one, fading out.
     frame->from = 0.0f;
     frame->fromLuma = frame->fromChroma = nullptr;
@@ -440,7 +441,9 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
     const double period = range_.period;
     // A frame is shown from a little before it is due, so the time may still be short of the seam
     // while the next time round's first frame is already on show: the overlap goes by that frame.
-    const double at = std::max(t, frame->time);
+    // Held, the blend stays as it was last drawn.
+    const double at = hold ? lastAt_ : std::max(t, frame->time);
+    if (!hold) lastAt_ = at;
     const float from = crossfade_ > 0.0 && tailReady_ ? (float)looping::Outgoing(at, period, crossfade_) : 0.0f;
     if (from > 0.0f) {
         Frame end;
@@ -448,7 +451,7 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
         // Only a frame of this overlap: the end decoder may have fallen behind, its last one shown
         // from the time round before.
         const double seam = looping::RoundOf(at, period) * period;
-        if (tail_->Latest(at, &end, &fresh) && end.time >= seam - frameSeconds_ * 0.5) {
+        if (tail_->Latest(at, &end, &fresh, hold) && end.time >= seam - frameSeconds_ * 0.5) {
             frame->from = from;
             frame->fromLuma = end.luma;
             frame->fromChroma = end.chroma;
@@ -463,7 +466,7 @@ bool VideoPlayer::FrameAt(double t, Frame *frame, bool *changed) {
     return true;
 }
 
-bool VideoPlayer::Latest(double t, Frame *frame, bool *changed) {
+bool VideoPlayer::Latest(double t, Frame *frame, bool *changed, bool hold) {
     *changed = false;
     std::lock_guard<std::mutex> l(lock_);
     if (slots_.empty()) return false;
@@ -475,7 +478,18 @@ bool VideoPlayer::Latest(double t, Frame *frame, bool *changed) {
         else break;
     }
     if (pick == SIZE_MAX && shown_ < 0 && queued_ > 0) pick = 0;  // show the first frame at once
-    if (pick != SIZE_MAX) {
+    if (pick != SIZE_MAX && pick > 0 && hold && shown_ >= 0) {
+        // Held: the frame on show stays, and the due frames before the newest are let go so the
+        // decoder keeps going; the newest waits at the head of the queue. The decoder writes behind
+        // the queue and leaves alone the slot just before it, which it takes to be the one on show:
+        // the slot on show moves there, in place of the last of those let go.
+        const size_t last = (readIndex_ + pick - 1) % slots_.size();
+        std::swap(slots_[(size_t)shown_], slots_[last]);
+        shown_ = (int)last;
+        readIndex_ = (last + 1) % slots_.size();
+        queued_ -= pick;
+        space_.notify_one();
+    } else if (pick != SIZE_MAX && !(hold && shown_ >= 0)) {
         shown_ = (int)((readIndex_ + pick) % slots_.size());
         readIndex_ = (size_t)shown_ + 1;
         if (readIndex_ == slots_.size()) readIndex_ = 0;
