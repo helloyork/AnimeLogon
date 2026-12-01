@@ -746,11 +746,10 @@ const Offer kBoxOffers[] = {
     {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
 };
 
-// A format 2 component's reflection (Reflection), offered for the whole of it: the part
-// "reflection", whose values are kept under reflection.<attribute>. The fallbacks are
-// Reflection's own; the ranges are what IsReflectionValue takes.
+// A format 2 <reflection/> ready-made group (Reflection): the fallbacks are Reflection's own; the
+// ranges are what IsReflectionValue takes.
 const Offer kReflectionOffers[] = {
-    {L"panel", L"edge", L"反射边", L"在组件的哪一条边外显示倒影；每个面板各自沿这条边反射。", Control::Choice, 0, 0, 0, L"none"},
+    {L"panel", L"edge", L"反射边", L"在面板的哪一条边外显示倒影。", Control::Choice, 0, 0, 0, L"none"},
     {L"panel", L"opacity", L"强度", L"倒影紧贴边缘处的不透明度。", Control::Slider, 0, 1, 0.01, L"0.4"},
     {L"panel", L"length", L"衰减长度", L"倒影从边缘淡出到完全消失的距离，以面板在这个方向上的尺寸为单位。", Control::Slider, 0.1, 1, 0.01, L"0.6"},
     {L"panel", L"gap", L"间距", L"倒影与边缘之间的距离，相对于组件大小。", Control::Slider, 0, 1, 0.01, L"0.05"},
@@ -763,6 +762,10 @@ const Offer *ReflectionOffer(const std::wstring &attribute) {
         if (attribute == o.attribute) return &o;
     return nullptr;
 }
+
+// A format 2 backdrop's blur, which format 1's backdrop does not have: the frosted glass under a
+// plate, as far as 2 em (format-2.md, Glass and blending).
+const Offer kBackdropBlur = {L"backdrop", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 2, 0.01, L"0"};
 
 // A moment as on a lock screen, now, with the battery and music the previews show.
 // UsePreviewStores's source, and what it gives for `folder`.
@@ -1794,6 +1797,16 @@ std::wstring ValueOf(const Setting &setting, const Values &values) {
     return it != values.end() && IsValue(setting, it->second) ? it->second : setting.fallback;
 }
 
+std::wstring ValueOf(const Skin &skin, const Setting &setting, const Values &values) {
+    if (!skin.format2 || setting.follows.empty()) return ValueOf(setting, values);
+    const alc::Setting *own = skin.format2->FindSetting(setting.id);
+    if (!own) return ValueOf(setting, values);
+    std::wstring v = alc::EffectiveText(*skin.format2, values, *own);
+    // A switch as the settings app shows it.
+    if (setting.kind == SettingKind::Toggle) v = v == L"true" || v == L"on" ? L"on" : L"off";
+    return v;
+}
+
 std::vector<Part> Parts(const Skin &skin) {
     std::vector<Part> parts;
     if (skin.format2) {
@@ -1820,21 +1833,6 @@ std::vector<Part> Parts(const Skin &skin) {
             for (const Offer &o : kBoxOffers) offer(o);
             parts.push_back(std::move(part));
         }
-        // The reflection is the whole component's, after its panels.
-        Part reflection{L"reflection", L"倒影", {}};
-        for (const Offer &o : kReflectionOffers) {
-            Adjustment a;
-            a.key = std::wstring(L"reflection.") + o.attribute;
-            a.label = o.label;
-            a.detail = o.detail;
-            a.control = o.control;
-            a.min = o.min;
-            a.max = o.max;
-            a.step = o.step;
-            a.options = OptionsOf(o.attribute);
-            reflection.adjustments.push_back(std::move(a));
-        }
-        parts.push_back(std::move(reflection));
         return parts;
     }
     size_t panelCount = 0;
@@ -1929,14 +1927,6 @@ std::vector<Part> Parts(const Skin &skin) {
 std::wstring Effective(const Skin &skin, const Values &values, const Adjustment &adjustment) {
     if (skin.format2) {
         std::wstring attribute;
-        if (IsReflectionKey(adjustment.key, &attribute)) {
-            // Set by hand, else as the component writes it, else the default.
-            if (const auto set = values.find(adjustment.key); set != values.end() && IsReflectionValue(attribute, set->second))
-                return set->second;
-            if (const auto it = skin.format2->reflection.find(attribute); it != skin.format2->reflection.end()) return it->second;
-            const Offer *offer = ReflectionOffer(attribute);
-            return offer ? offer->fallback : L"";
-        }
         if (!alc::IsPlacement(*skin.format2, adjustment.key, nullptr, &attribute)) return L"";
         if (const auto set = values.find(adjustment.key); set != values.end() && IsAttributeValue(L"panel", attribute, set->second))
             return set->second;
@@ -1975,25 +1965,42 @@ bool IsAdjustmentValue(const std::wstring &key, const std::wstring &value) {
     return spec && Check(*spec, value);
 }
 
-const std::vector<std::wstring> &ReflectionAttributes() {
-    static const std::vector<std::wstring> names = [] {
-        std::vector<std::wstring> out;
-        for (const Offer &o : kReflectionOffers) out.push_back(o.attribute);
-        return out;
-    }();
-    return names;
+std::vector<PresetField> PresetFields(const std::wstring &preset) {
+    std::vector<PresetField> out;
+    auto add = [&](const Offer &o, const std::wstring &id) {
+        PresetField f;
+        f.id = id;
+        f.label = o.label;
+        f.detail = o.detail;
+        f.fallback = o.fallback;
+        f.control = o.control;
+        f.min = o.min;
+        f.max = o.max;
+        f.step = o.step;
+        f.options = OptionsOf(o.attribute);
+        out.push_back(std::move(f));
+    };
+    if (preset == L"animation") {
+        add(*OfferFor(L"panel", L"enter"), L"effect");
+        add(*OfferFor(L"panel", L"enter-delay"), L"delay");
+        add(*OfferFor(L"panel", L"enter-duration"), L"duration");
+    } else if (preset == L"shadow" || preset == L"backdrop") {
+        for (const Offer &o : kOffers) {
+            if (preset != o.element) continue;
+            std::wstring id = o.attribute;
+            std::replace(id.begin(), id.end(), L'-', L'_');
+            add(o, id);
+        }
+        if (preset == L"backdrop") add(kBackdropBlur, L"blur");
+    } else if (preset == L"reflection") {
+        for (const Offer &o : kReflectionOffers) add(o, o.attribute);
+    }
+    return out;
 }
 
 bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value) {
     Reflection r;
     return SetReflection(&r, attribute, value);
-}
-
-bool IsReflectionKey(const std::wstring &key, std::wstring *attribute) {
-    static const std::wstring prefix = L"reflection.";
-    if (key.compare(0, prefix.size(), prefix) != 0 || !ReflectionOffer(key.substr(prefix.size()))) return false;
-    if (attribute) *attribute = key.substr(prefix.size());
-    return true;
 }
 
 bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstring &value) {
@@ -2025,7 +2032,6 @@ bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &valu
     if (skin.format2) {
         if (const alc::Setting *setting = skin.format2->FindSetting(key)) return alc::IsValue(*setting, value);
         std::wstring attribute;
-        if (IsReflectionKey(key, &attribute)) return IsReflectionValue(attribute, value);
         return alc::IsPlacement(*skin.format2, key, nullptr, &attribute) && IsAttributeValue(L"panel", attribute, value);
     }
     // Setting ids never contain a dot and adjustment keys always do.
@@ -2058,6 +2064,10 @@ Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wst
         b.label = a.label;
         b.detail = a.detail;
         b.fallback = a.fallback;
+        b.group = a.group;
+        b.parent = a.parent;
+        b.follows = a.follows;
+        b.whileOff = a.whileOff;
         switch (a.kind) {
         case alc::SettingKind::Number:
             b.kind = SettingKind::Number;
@@ -2079,6 +2089,8 @@ Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wst
             break;
         case alc::SettingKind::Color: b.kind = SettingKind::Color; break;
         case alc::SettingKind::Font: b.kind = SettingKind::Font; break;
+        case alc::SettingKind::Date: b.kind = SettingKind::Date; break;
+        case alc::SettingKind::Colors: b.kind = SettingKind::Colors; break;
         case alc::SettingKind::Text:
         case alc::SettingKind::Place: b.kind = SettingKind::Text; break;
         }

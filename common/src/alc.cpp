@@ -34,6 +34,64 @@ const Setting *Component::FindSetting(std::wstring_view id) const {
     return nullptr;
 }
 
+const Group *Component::FindGroup(std::wstring_view id) const {
+    for (const Group &g : groups)
+        if (g.id == id) return &g;
+    return nullptr;
+}
+
+const wchar_t *PresetName(Preset preset) {
+    switch (preset) {
+        case Preset::Animation: return L"animation";
+        case Preset::Shadow: return L"shadow";
+        case Preset::Reflection: return L"reflection";
+        case Preset::Backdrop: return L"backdrop";
+        default: return L"";
+    }
+}
+
+std::wstring PresetAttribute(Preset preset, const std::wstring &field) {
+    if (preset == Preset::Animation) {
+        if (field == L"effect") return L"enter";
+        if (field == L"delay") return L"enter-delay";
+        if (field == L"duration") return L"enter-duration";
+    }
+    if (preset == Preset::Backdrop) {
+        if (field == L"padding_x") return L"padding-x";
+        if (field == L"padding_y") return L"padding-y";
+    }
+    return field;
+}
+
+std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting) {
+    // A chain of settings that follow one another is checked for loops when the file is read, and
+    // is at most as long as there are settings.
+    const Setting *at = &setting;
+    for (size_t hops = 0; at && hops <= component.settings.size(); ++hops) {
+        if (const auto kept = values.find(at->id); kept != values.end() && IsValue(*at, kept->second))
+            return IsValue(setting, kept->second) ? kept->second : setting.fallback;
+        if (at->follows.empty()) return IsValue(setting, at->fallback) ? at->fallback : setting.fallback;
+        at = component.FindSetting(at->follows);
+    }
+    return setting.fallback;
+}
+
+expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values) {
+    auto settings = std::make_shared<expr::Table>();
+    std::map<std::wstring, std::shared_ptr<expr::Table>> groups;
+    for (const Group &g : component.groups) {
+        groups[g.id] = std::make_shared<expr::Table>();
+    }
+    for (const Setting &s : component.settings) {
+        const std::wstring text = EffectiveText(component, values, s);
+        const expr::Value v = ValueOf(s, &text);
+        if (s.group.empty()) settings->fields[s.name] = v;
+        else if (const auto g = groups.find(s.group); g != groups.end()) g->second->fields[s.name] = v;
+    }
+    for (auto &[id, table] : groups) settings->fields[id] = expr::Value::Of(std::move(table));
+    return expr::Value::Of(std::move(settings));
+}
+
 const Namespace::Action *Namespace::FindAction(std::wstring_view action) const {
     for (const Action &a : actions)
         if (a.name == action) return &a;
@@ -1048,6 +1106,18 @@ bool IsSettingId(const std::wstring &id) {
     return true;
 }
 
+// p and a number name a panel (p1.size), so no group is called that.
+bool IsPanelName(const std::wstring &id) {
+    return id.size() > 1 && id[0] == L'p' && std::all_of(id.begin() + 1, id.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+}
+
+bool IsSettingKey(const std::wstring &key) {
+    const size_t dot = key.find(L'.');
+    if (dot == std::wstring::npos) return IsSettingId(key);
+    const std::wstring group = key.substr(0, dot);
+    return IsSettingId(group) && !IsPanelName(group) && IsSettingId(key.substr(dot + 1));
+}
+
 namespace {
 
 // An asset's name, without its kind: the extension, lowercased, when `path` is one; empty when not.
@@ -1279,6 +1349,16 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
         case SettingKind::Place: {
             double lat, lon;
             return ParsePlace(value, &lat, &lon);
+        }
+        // A day as the date picker writes it (YYYY-MM-DD), and a gradient's stops as a spectrum's
+        // colors take them ("#8FD3FF 0%, #F3A6FF 100%").
+        case SettingKind::Date: {
+            data::Date d;
+            return data::ParseDate(value, &d);
+        }
+        case SettingKind::Colors: {
+            std::vector<skin::Stop> stops;
+            return value.size() <= 512 && skin::ParseStops(value, &stops);
         }
     }
     return false;
@@ -1968,72 +2048,315 @@ private:
         return true;
     }
 
+    // --- <settings>: the component's page in the theme editor, as a tree (alc.h) -----------
+
+    // Where a setting is written: in which group, whether in <properties>, under which switch.
+    struct Place {
+        std::wstring group;       // the group's id; empty at the top level
+        bool properties = false;  // somewhere in <properties>
+        std::wstring parent;      // the key of the <toggle> it is written in
+    };
+    // What a setting or a group names elsewhere in <settings>, checked once it is all read: the
+    // setting a default follows (default={Settings...}), the switch a group carries (toggle={...}).
+    struct Named {
+        size_t at;
+        std::wstring from, to;  // the key or group id naming, and the key named
+    };
+    std::vector<Named> follows_, toggles_;
+    bool propertiesSeen_ = false;
+
     bool Settings(const xml::Element &section, size_t at) {
         if (!section.attributes.empty()) return Fail(at, L"<settings> has no attributes");
-        for (const xml::Element &e : section.children) {
-            const size_t eat = starts_[e.line - 1];
+        for (const xml::Element &e : section.children)
+            if (!SettingItem(e, Place{})) return false;
+        return SettingRefs();
+    }
+
+    static Preset PresetOf(const std::wstring &tag) {
+        return tag == L"animation"    ? Preset::Animation
+               : tag == L"shadow"     ? Preset::Shadow
+               : tag == L"reflection" ? Preset::Reflection
+               : tag == L"backdrop"   ? Preset::Backdrop
+                                      : Preset::None;
+    }
+
+    bool SettingItem(const xml::Element &e, const Place &place) {
+        const size_t eat = starts_[e.line - 1];
+        if (e.name == L"properties") {
+            if (!place.group.empty() || place.properties || !place.parent.empty())
+                return Fail(eat, L"<properties> is written straight in <settings>");
+            if (propertiesSeen_) return Fail(eat, L"<properties> is written once");
+            if (!e.attributes.empty()) return Fail(eat, L"<properties> has no attributes");
+            propertiesSeen_ = true;
+            Place inside;
+            inside.properties = true;
+            for (const xml::Element &c : e.children)
+                if (!SettingItem(c, inside)) return false;
+            return true;
+        }
+        if (e.name == L"group") return GroupOf(e, place);
+        if (const Preset preset = PresetOf(e.name); preset != Preset::None) return ReadyMade(e, place, preset);
+        return SettingOf(e, place);
+    }
+
+    // A group's or a top-level setting's id: both are read as Settings.<id>, so they share one set of
+    // names.
+    bool TakeName(const std::wstring &id, size_t at) {
+        if (out_->FindGroup(id)) return Fail(at, L"there is a group called " + id + L" already: give this one another id");
+        if (const Setting *s = out_->FindSetting(id); s && s->group.empty())
+            return Fail(at, L"there is a setting called " + id + L" already: give this one another id");
+        return true;
+    }
+
+    // A reference to a setting, as a section writes it: Settings.<id> or Settings.<group>.<id>; the
+    // key it names.
+    static bool SettingPath(std::wstring path, std::wstring *key) {
+        path.erase(std::remove_if(path.begin(), path.end(), [](wchar_t c) { return IsSpace(c); }), path.end());
+        if (path.compare(0, 9, L"Settings.") != 0) return false;
+        *key = path.substr(9);
+        return IsSettingKey(*key);
+    }
+
+    bool AddGroup(Group g, size_t at) {
+        if (IsPanelName(g.id)) return Fail(at, L"p and a number name the panels (p1.size): give the group " + g.id + L" another id");
+        if (out_->groups.size() >= kMaxGroups) return Fail(at, L"a component has at most 32 groups");
+        out_->groups.push_back(std::move(g));
+        return true;
+    }
+
+    bool AddSetting(Setting s, size_t at) {
+        if (out_->settings.size() >= kMaxSettings) return Fail(at, L"a component has at most 128 settings, those in its groups included");
+        out_->settings.push_back(std::move(s));
+        return true;
+    }
+
+    // <group id label toggle?>: a card of its own, or in <properties> a row of the Properties card.
+    bool GroupOf(const xml::Element &e, const Place &place) {
+        const size_t eat = starts_[e.line - 1];
+        if (!place.group.empty() || !place.parent.empty())
+            return Fail(eat, L"a <group> is written in <settings> or in <properties>, not in another group or a toggle");
+        if (!OnlyAttributes(e, {L"id", L"label", L"toggle"}, {L"toggle"})) return false;
+        Group g;
+        g.id = Get(e, L"id");
+        g.label = Get(e, L"label");
+        g.properties = place.properties;
+        if (!IsSettingId(g.id)) return Fail(eat, L"a group needs an id of lowercase letters, digits and _");
+        if (!TakeName(g.id, eat)) return false;
+        if (g.label.empty() || g.label.size() > kMaxLabel || HasControl(g.label)) return Fail(eat, L"the group " + g.id + L" needs a label");
+        if (e.Find(L"toggle")) {
+            std::wstring path, key;
+            if (!Reference(e, L"toggle", &path) || !SettingPath(path, &key))
+                return Fail(eat, L"toggle names the switch the group's row shows: toggle={Settings.<id>} or {Settings.<group>.<id>}");
+            g.toggle = key;
+            toggles_.push_back({eat, g.id, key});
+        }
+        if (e.children.empty()) return Fail(eat, L"the group " + g.id + L" holds no settings");
+        const std::wstring id = g.id;
+        if (!AddGroup(std::move(g), eat)) return false;
+        Place inside;
+        inside.group = id;
+        inside.properties = place.properties;
+        for (const xml::Element &c : e.children)
+            if (!SettingItem(c, inside)) return false;
+        return true;
+    }
+
+    // A ready-made group: <animation/>, <shadow/>, <reflection/> or <backdrop/>, its settings fixed
+    // (skin::PresetFields), its attributes their defaults: written out, or a setting it follows.
+    bool ReadyMade(const xml::Element &e, const Place &place, Preset preset) {
+        const size_t eat = starts_[e.line - 1];
+        const std::wstring tag = PresetName(preset);
+        if (!place.group.empty() || !place.parent.empty())
+            return Fail(eat, L"<" + tag + L"/> is written in <settings> or in <properties>, not in a group or a toggle");
+        if (!e.children.empty()) return Fail(eat, L"<" + tag + L"> holds nothing: write <" + tag + L" .../>");
+        const std::vector<skin::PresetField> fields = skin::PresetFields(tag);
+        // Its attributes are written as the element's are in the markup: padding-x for padding_x.
+        auto written = [](std::wstring id) {
+            std::replace(id.begin(), id.end(), L'_', L'-');
+            return id;
+        };
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"id" || name == L"label") {
+                if (!value.empty() && value[0] == kReference) return Fail(eat, L"<" + tag + L" " + name + L"> is written out, not computed");
+                continue;
+            }
+            if (std::none_of(fields.begin(), fields.end(), [&](const skin::PresetField &f) { return written(f.id) == name; })) {
+                std::wstring names;
+                for (const skin::PresetField &f : fields) names += (names.empty() ? L"" : L", ") + written(f.id);
+                return Fail(eat, L"<" + tag + L"> has no attribute " + name + L": it takes id, label, " + names);
+            }
+        }
+        Group g;
+        g.id = e.Find(L"id") ? Get(e, L"id") : tag;
+        g.label = Get(e, L"label");
+        g.preset = preset;
+        g.properties = place.properties;
+        if (!IsSettingId(g.id)) return Fail(eat, L"<" + tag + L" id> is lowercase letters, digits and _");
+        if (!TakeName(g.id, eat)) return false;
+        if (g.label.size() > kMaxLabel || HasControl(g.label)) return Fail(eat, L"the label of " + g.id + L" is too long");
+        const std::wstring id = g.id;
+        if (!AddGroup(std::move(g), eat)) return false;
+        for (const skin::PresetField &f : fields) {
             Setting s;
-            if (e.name == L"number") s.kind = SettingKind::Number;
-            else if (e.name == L"toggle") s.kind = SettingKind::Toggle;
-            else if (e.name == L"choice") s.kind = SettingKind::Choice;
-            else if (e.name == L"color") s.kind = SettingKind::Color;
-            else if (e.name == L"text") s.kind = SettingKind::Text;
-            else if (e.name == L"font") s.kind = SettingKind::Font;
-            else if (e.name == L"place") s.kind = SettingKind::Place;
-            else return Fail(eat, L"unknown setting <" + e.name + L">");
-            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from"}, {L"from"})) return false;
-            if (e.Find(L"from")) {
-                if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the Feed (from)");
-                if (!Reference(e, L"from", &s.from) || !IsFeedPath(s.from))
-                    return Fail(eat, L"from names a Feed module: from={Feed.<id>} for a list of words, or from={Feed.<id>.<field>} for a list of tables");
+            s.name = f.id;
+            s.id = id + L"." + f.id;
+            s.group = id;
+            s.label = f.label;
+            s.detail = f.detail;
+            s.fallback = f.fallback;
+            switch (f.control) {
+                case skin::Control::Choice:
+                    s.kind = SettingKind::Choice;
+                    for (const skin::Option &o : f.options) s.options.push_back({o.value, o.label});
+                    break;
+                case skin::Control::Color: s.kind = SettingKind::Color; break;
+                default:
+                    s.kind = SettingKind::Number;
+                    s.min = f.min, s.max = f.max, s.step = f.step;
+                    break;
             }
-            s.id = Get(e, L"id");
-            s.label = Get(e, L"label");
-            s.detail = Get(e, L"detail");
-            if (!IsSettingId(s.id)) return Fail(eat, L"a setting needs an id of lowercase letters, digits and _");
-            if (out_->FindSetting(s.id)) return Fail(eat, L"the setting " + s.id + L" is declared twice");
-            if (s.label.empty() || s.label.size() > kMaxLabel || HasControl(s.label)) return Fail(eat, L"the setting " + s.id + L" needs a label");
-            if (s.detail.size() > 200 || HasControl(s.detail)) return Fail(eat, L"the detail of " + s.id + L" is too long");
-            const bool numeric = s.kind == SettingKind::Number;
-            if (!numeric && s.kind != SettingKind::Text && (e.Find(L"min") || e.Find(L"max") || e.Find(L"step")))
-                return Fail(eat, L"only a number or a text takes min, max or step");
-            if (numeric) {
-                if ((e.Find(L"min") && !ParseNumber(Get(e, L"min"), &s.min)) || (e.Find(L"max") && !ParseNumber(Get(e, L"max"), &s.max)) ||
-                    (e.Find(L"step") && !ParseNumber(Get(e, L"step"), &s.step)) || s.min > s.max || s.step <= 0)
-                    return Fail(eat, L"the range of " + s.id + L" is not a range");
-            }
-            if (s.kind == SettingKind::Text && e.Find(L"max")) {
-                double n;
-                if (!ParseNumber(Get(e, L"max"), &n) || n < 1 || n > 128 || n != std::floor(n)) return Fail(eat, L"a text's max is 1 to 128");
-                s.length = static_cast<size_t>(n);
-            }
-            for (const xml::Element &o : e.children) {
-                if (s.kind != SettingKind::Choice || o.name != L"option") return Fail(starts_[o.line - 1], L"only a choice holds <option>s");
-                if (!OnlyAttributes(o, {L"value", L"label"})) return false;
-                Option option{Get(o, L"value"), Get(o, L"label")};
-                if (option.value.empty() || option.value.size() > 64 || HasControl(option.value) || option.label.empty() || option.label.size() > kMaxLabel)
-                    return Fail(starts_[o.line - 1], L"an option needs a value and a label");
-                if (std::any_of(s.options.begin(), s.options.end(), [&](const Option &x) { return x.value == option.value; }))
-                    return Fail(starts_[o.line - 1], L"the option " + option.value + L" is written twice");
-                s.options.push_back(std::move(option));
-            }
-            if (s.kind == SettingKind::Choice && s.options.empty() && s.from.empty()) return Fail(eat, L"the choice " + s.id + L" needs options");
-            if (const std::wstring *fallback = e.Find(L"default")) {
-                s.fallback = *fallback;
-            } else {
-                switch (s.kind) {
-                    case SettingKind::Number: s.fallback = expr::ToText(expr::Value::Number(s.min)); break;
-                    case SettingKind::Toggle: s.fallback = L"false"; break;
-                    // A choice from the store starts with none chosen, unless it has options of its own.
-                    case SettingKind::Choice: s.fallback = s.options.empty() ? L"" : s.options[0].value; break;
-                    case SettingKind::Color: s.fallback = L"#FFFFFF"; break;
-                    case SettingKind::Place: return Fail(eat, L"a place needs a default");
-                    default: break;
+            if (const std::wstring *v = e.Find(written(f.id).c_str())) {
+                std::wstring key;
+                if (!v->empty() && (*v)[0] == kReference) {
+                    if (!SettingPath(v->substr(1), &key))
+                        return Fail(eat, L"<" + tag + L" " + written(f.id) + L"> follows a setting: {Settings.<id>} or {Settings.<group>.<id>}");
+                    follows_.push_back({eat, s.id, key});
+                } else if (!IsValue(s, *v)) {
+                    return Fail(eat, L"\"" + *v + L"\" is not a value for " + written(f.id) + L" on <" + tag + L">");
+                } else {
+                    s.fallback = *v;
                 }
             }
-            if (!IsValue(s, s.fallback)) return Fail(eat, L"the default of " + s.id + L" is not a value it can take");
-            if (out_->settings.size() >= kMaxSettings) return Fail(eat, L"too many settings");
-            out_->settings.push_back(std::move(s));
+            if (!AddSetting(std::move(s), eat)) return false;
+        }
+        return true;
+    }
+
+    bool SettingOf(const xml::Element &e, const Place &place) {
+        const size_t eat = starts_[e.line - 1];
+        Setting s;
+        if (e.name == L"number") s.kind = SettingKind::Number;
+        else if (e.name == L"toggle") s.kind = SettingKind::Toggle;
+        else if (e.name == L"choice") s.kind = SettingKind::Choice;
+        else if (e.name == L"color") s.kind = SettingKind::Color;
+        else if (e.name == L"text") s.kind = SettingKind::Text;
+        else if (e.name == L"font") s.kind = SettingKind::Font;
+        else if (e.name == L"place") s.kind = SettingKind::Place;
+        else if (e.name == L"date") s.kind = SettingKind::Date;
+        else if (e.name == L"colors") s.kind = SettingKind::Colors;
+        else return Fail(eat, L"unknown setting <" + e.name + L">");
+        if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from", L"while"}, {L"from", L"default"}))
+            return false;
+        if (e.Find(L"from")) {
+            if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the Feed (from)");
+            if (!Reference(e, L"from", &s.from) || !IsFeedPath(s.from))
+                return Fail(eat, L"from names a Feed module: from={Feed.<id>} for a list of words, or from={Feed.<id>.<field>} for a list of tables");
+        }
+        s.name = Get(e, L"id");
+        s.label = Get(e, L"label");
+        s.detail = Get(e, L"detail");
+        s.group = place.group;
+        s.parent = place.parent;
+        if (!IsSettingId(s.name)) return Fail(eat, L"a setting needs an id of lowercase letters, digits and _");
+        s.id = place.group.empty() ? s.name : place.group + L"." + s.name;
+        if (out_->FindSetting(s.id)) return Fail(eat, L"the setting " + s.id + L" is declared twice");
+        if (place.group.empty() && !TakeName(s.name, eat)) return false;
+        if (s.label.empty() || s.label.size() > kMaxLabel || HasControl(s.label)) return Fail(eat, L"the setting " + s.id + L" needs a label");
+        if (s.detail.size() > 200 || HasControl(s.detail)) return Fail(eat, L"the detail of " + s.id + L" is too long");
+        if (const std::wstring *w = e.Find(L"while")) {
+            if (place.parent.empty()) return Fail(eat, L"while is for a setting written in a <toggle>: while=\"off\" shows it while the switch is off");
+            if (*w != L"on" && *w != L"off") return Fail(eat, L"while is on or off");
+            s.whileOff = *w == L"off";
+        }
+        const bool numeric = s.kind == SettingKind::Number;
+        if (!numeric && s.kind != SettingKind::Text && (e.Find(L"min") || e.Find(L"max") || e.Find(L"step")))
+            return Fail(eat, L"only a number or a text takes min, max or step");
+        if (numeric) {
+            if ((e.Find(L"min") && !ParseNumber(Get(e, L"min"), &s.min)) || (e.Find(L"max") && !ParseNumber(Get(e, L"max"), &s.max)) ||
+                (e.Find(L"step") && !ParseNumber(Get(e, L"step"), &s.step)) || s.min > s.max || s.step <= 0)
+                return Fail(eat, L"the range of " + s.id + L" is not a range");
+        }
+        if (s.kind == SettingKind::Text && e.Find(L"max")) {
+            double n;
+            if (!ParseNumber(Get(e, L"max"), &n) || n < 1 || n > 128 || n != std::floor(n)) return Fail(eat, L"a text's max is 1 to 128");
+            s.length = static_cast<size_t>(n);
+        }
+        // A choice holds its options; a toggle may hold the settings shown under it.
+        std::vector<const xml::Element *> under;
+        for (const xml::Element &o : e.children) {
+            const size_t oat = starts_[o.line - 1];
+            if (s.kind == SettingKind::Toggle && o.name != L"option") {
+                if (!place.parent.empty()) return Fail(oat, L"a toggle in a toggle holds nothing");
+                under.push_back(&o);
+                continue;
+            }
+            if (s.kind != SettingKind::Choice || o.name != L"option")
+                return Fail(oat, L"only a choice holds <option>s, and only a toggle holds settings");
+            if (!OnlyAttributes(o, {L"value", L"label"})) return false;
+            Option option{Get(o, L"value"), Get(o, L"label")};
+            if (option.value.empty() || option.value.size() > 64 || HasControl(option.value) || option.label.empty() || option.label.size() > kMaxLabel)
+                return Fail(oat, L"an option needs a value and a label");
+            if (std::any_of(s.options.begin(), s.options.end(), [&](const Option &x) { return x.value == option.value; }))
+                return Fail(oat, L"the option " + option.value + L" is written twice");
+            s.options.push_back(std::move(option));
+        }
+        if (s.kind == SettingKind::Choice && s.options.empty() && s.from.empty()) return Fail(eat, L"the choice " + s.id + L" needs options");
+        switch (s.kind) {
+            case SettingKind::Number: s.fallback = expr::ToText(expr::Value::Number(s.min)); break;
+            case SettingKind::Toggle: s.fallback = L"false"; break;
+            // A choice from the store starts with none chosen, unless it has options of its own.
+            case SettingKind::Choice: s.fallback = s.options.empty() ? L"" : s.options[0].value; break;
+            case SettingKind::Color: s.fallback = L"#FFFFFF"; break;
+            default: break;
+        }
+        std::wstring follows;
+        if (const std::wstring *fallback = e.Find(L"default")) {
+            if (!fallback->empty() && (*fallback)[0] == kReference) {
+                if (!SettingPath(fallback->substr(1), &follows))
+                    return Fail(eat, L"a default that follows another setting names it: default={Settings.<id>} or {Settings.<group>.<id>}");
+                follows_.push_back({eat, s.id, follows});
+            } else {
+                s.fallback = *fallback;
+            }
+        } else if (s.kind == SettingKind::Place || s.kind == SettingKind::Date || s.kind == SettingKind::Colors) {
+            return Fail(eat, L"a " + e.name + L" needs a default");
+        }
+        if (follows.empty() && !IsValue(s, s.fallback)) return Fail(eat, L"the default of " + s.id + L" is not a value it can take");
+        const std::wstring key = s.id;
+        if (!AddSetting(std::move(s), eat)) return false;
+        Place inside = place;
+        inside.parent = key;
+        for (const xml::Element *u : under) {
+            if (u->name == L"group" || u->name == L"properties" || PresetOf(u->name) != Preset::None)
+                return Fail(starts_[u->line - 1], L"a toggle holds settings, not <" + u->name + L">");
+            if (!SettingOf(*u, inside)) return false;
+        }
+        return true;
+    }
+
+    // What the settings name of one another: a default follows a setting there is, of the same kind,
+    // and no chain of them comes round to where it started; a group's toggle is a switch there is.
+    bool SettingRefs() {
+        for (const Named &n : follows_) {
+            Setting *s = const_cast<Setting *>(out_->FindSetting(n.from));
+            const Setting *to = out_->FindSetting(n.to);
+            if (!to) return Fail(n.at, L"the default of " + n.from + L" follows Settings." + n.to + L", which is not a setting");
+            if (to == s) return Fail(n.at, L"the default of " + n.from + L" follows itself");
+            if (to->kind != s->kind) return Fail(n.at, L"the default of " + n.from + L" follows Settings." + n.to + L", a setting of another kind");
+            s->follows = n.to;
+        }
+        for (const Named &n : follows_) {
+            const Setting *at = out_->FindSetting(n.from);
+            for (size_t hops = 0; at && !at->follows.empty(); ++hops) {
+                at = out_->FindSetting(at->follows);
+                if (at && at->id == n.from) return Fail(n.at, L"the defaults of " + n.from + L" and the settings it follows go round in a loop");
+                if (hops > out_->settings.size()) break;
+            }
+        }
+        for (const Named &n : toggles_) {
+            const Setting *to = out_->FindSetting(n.to);
+            if (!to || to->kind != SettingKind::Toggle)
+                return Fail(n.at, L"the group " + n.from + L"'s toggle names Settings." + n.to + L", which is not a <toggle>");
         }
         return true;
     }
@@ -2684,7 +3007,9 @@ private:
         if (name == L"channel")
             return Fail(at, L"what other programs may call is declared in <namespace name=\"...\">, with an <action> or an <event> "
                             L"for each thing");
-        if (name == L"reflection") return ReflectionOf(e, at);
+        if (name == L"reflection")
+            return Fail(at, L"a reflection is a ready-made group: write <reflection .../> in <settings> (in its <properties>, as a rule) "
+                            L"and name it in a panel's extend=\"reflection\"");
         if (name == L"fetch") return FetchOf(e, at);
         if (name == L"sources")
             return Fail(at, L"what a component fetches is written <fetch id=\"...\" type=\"json\" url=\"...\"/>, each on its own, and read by its id");
@@ -2826,29 +3151,6 @@ private:
 
     // <reflection edge="bottom" opacity="0.4" .../>: the component's reflection (skin::Reflection),
     // which the person may change on the theme page. Its values are written out, not computed.
-    bool ReflectionOf(const xml::Element &e, size_t at) {
-        if (!e.children.empty()) return Fail(at, L"<reflection> holds nothing: write it <reflection .../>");
-        for (const auto &[name, value] : e.attributes) {
-            const auto &names = skin::ReflectionAttributes();
-            if (std::find(names.begin(), names.end(), name) == names.end())
-                return Fail(at, L"<reflection> has no attribute " + name + L": it takes edge, opacity, length, gap, angle and blur");
-            if (!value.empty() && value[0] == L'{') return Fail(at, L"<reflection " + name + L"> is written out, not computed");
-            if (!skin::IsReflectionValue(name, value)) {
-                if (name == L"edge") return Fail(at, L"<reflection edge> is none, bottom, top, left or right, not " + value);
-                return Fail(at, L"<reflection " + name + L"> is a number from " + ReflectionRange(name) + L", not " + value);
-            }
-            out_->reflection[name] = value;
-        }
-        return true;
-    }
-
-    static std::wstring ReflectionRange(const std::wstring &name) {
-        return name == L"opacity" ? L"0 to 1"
-               : name == L"length" ? L"0.1 to 1"
-               : name == L"gap"    ? L"0 to 1"
-               : name == L"angle"  ? L"-75 to 75"
-                                   : L"0 to 0.5";
-    }
 
     bool ReadScript(size_t at) {
         seenOther_ = true;
@@ -3252,6 +3554,14 @@ private:
         }
         if (OneOf(node.name, kChecked)) {
             for (const Attribute &a : node.attributes) {
+                // The ready-made groups a panel is drawn with, named once the whole file is read
+                // (CheckExtend).
+                if (a.name == L"extend") {
+                    if (node.name != L"panel") return Fail(at, L"extend is written on a <panel>");
+                    if (a.kind != Attribute::Kind::Literal)
+                        return Fail(at, L"extend names ready-made groups of <settings>, written as words: extend=\"animation shadow\"");
+                    continue;
+                }
                 if (!skin::TakesAttribute(node.name, a.name)) {
                     if (node.name == L"text" && a.name == L"value") return Fail(at, L"a <text> holds its words inside it, not in value");
                     return Fail(at, L"<" + node.name + L"> has no attribute " + a.name);
@@ -3503,8 +3813,17 @@ private:
                     if (path.size() > 7 + id.size()) return Fail(at, L"Secret." + id + L" is read whole: the markup sees whether it is filled in, never its value");
                 }
                 if (root == L"Settings" && path.size() > 9) {
-                    const std::wstring id = path.substr(9, path.find(L'.', 9) - 9);
-                    if (!out_->FindSetting(id)) return Fail(at, L"there is no setting " + id);
+                    // Settings.<id>, or a group: Settings.<group> whole or Settings.<group>.<id>.
+                    const size_t dot = path.find(L'.', 9);
+                    const std::wstring id = path.substr(9, dot - 9);
+                    if (out_->FindGroup(id)) {
+                        if (dot != std::wstring::npos) {
+                            const std::wstring name = path.substr(dot + 1, path.find(L'.', dot + 1) - dot - 1);
+                            if (!out_->FindSetting(id + L"." + name)) return Fail(at, L"the group " + id + L" has no setting " + name);
+                        }
+                    } else if (const Setting *s = out_->FindSetting(id); !s || !s->group.empty()) {
+                        return Fail(at, L"there is no setting " + id);
+                    }
                 }
                 if (root == L"Service" && path != L"Service.ready") return Fail(at, L"Service." + path.substr(std::min<size_t>(8, path.size())) + L" is called in a handler, not read");
                 // The signed-in person's own data, read only where <permissions> says so.
@@ -3531,6 +3850,38 @@ private:
         return true;
     }
 
+    // A panel's extend: the ids of ready-made groups <settings> declares, apart by spaces, each once,
+    // at most one <animation/> (a panel comes in one way), at most 8 in all.
+    bool CheckExtend(const Attribute &a, const Node &node) {
+        const size_t at = node.line > 0 ? starts_[node.line - 1] : 0;
+        std::vector<std::wstring> ids;
+        for (size_t i = 0; i < a.literal.size();) {
+            while (i < a.literal.size() && IsSpace(a.literal[i])) ++i;
+            size_t end = i;
+            while (end < a.literal.size() && !IsSpace(a.literal[end])) ++end;
+            if (end > i) ids.push_back(a.literal.substr(i, end - i));
+            i = end;
+        }
+        if (ids.empty()) return Fail(at, L"extend names the ready-made groups the panel is drawn with: extend=\"animation shadow\"");
+        if (ids.size() > 8) return Fail(at, L"extend names at most 8 ready-made groups");
+        bool animation = false;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            const std::wstring &id = ids[i];
+            if (std::find(ids.begin(), ids.begin() + i, id) != ids.begin() + i) return Fail(at, L"extend names " + id + L" twice");
+            const Group *g = out_->FindGroup(id);
+            if (!g)
+                return Fail(at, L"extend=\"" + id + L"\": <settings> has no ready-made group " + id +
+                                    L" -- an <animation/>, <shadow/>, <reflection/> or <backdrop/> whose id is " + id);
+            if (g->preset == Preset::None)
+                return Fail(at, L"extend=\"" + id + L"\": " + id + L" is a <group> of the component's own, which only it reads; extend takes ready-made groups");
+            if (g->preset == Preset::Animation) {
+                if (animation) return Fail(at, L"a panel comes in one way: its extend names one <animation/>");
+                animation = true;
+            }
+        }
+        return true;
+    }
+
     bool CheckAttribute(const Attribute &a, const std::vector<std::wstring> &locals) {
         if (a.kind == Attribute::Kind::Expression) return CheckExpression(a.expression, locals);
         for (int e : a.expressions)
@@ -3547,6 +3898,8 @@ private:
                         if (!CheckAttribute(a, *locals)) return false;
                     for (const Directive &d : node.directives)
                         if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
+                    if (const Attribute *x = node.name == L"panel" ? node.Find(L"extend") : nullptr; x && !CheckExtend(*x, node))
+                        return false;
                     // What a panel holds reads its box as Panel.width and Panel.height.
                     if (node.name == L"panel") locals->push_back(L"Panel");
                     if (!Check(node.children, locals)) return false;

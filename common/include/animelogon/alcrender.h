@@ -179,18 +179,24 @@ public:
     const Component &component() const { return *component_; }
     const Images *images() const { return images_.get(); }
 
-    // The user's values for the panels (IsPlacement), which win over what the markup writes;
-    // and the reflection every panel has, as <reflection> writes it with the user's values over it.
+    // A ready-made group as this placement has it: what it is, and each of its settings' values in
+    // effect by the attribute it is drawn as (PresetAttribute).
+    struct ReadyMade {
+        Preset preset = Preset::None;
+        skin::Evaluated attributes;
+    };
+    // The user's values for the panels (IsPlacement), which win over what the markup writes; and
+    // the ready-made groups by id, which a panel's extend names.
     struct Placements {
         std::map<const Node *, size_t> index;  // each <panel> node, its place in Component::panels
         std::vector<std::vector<std::pair<std::wstring, std::wstring>>> values;  // by that place
-        skin::Reflection reflection;
+        std::map<std::wstring, ReadyMade> presets;
     };
 
 private:
     std::shared_ptr<const Component> component_;
     std::shared_ptr<const Images> images_;
-    expr::Value settings_;  // a table, by setting id
+    expr::Value settings_;  // a table, as SettingsTable makes it
     // For each <fetch> made once per setting, the entry under its id this placement reads
     // (SourceKeys, StoreView).
     std::vector<std::pair<std::wstring, std::wstring>> views_;

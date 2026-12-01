@@ -63,6 +63,10 @@ struct Setting {
     std::wstring id, label, detail, fallback;  // `fallback` is the default value
     std::vector<Option> options;       // Choice; a Toggle has "on" then "off"
     double min = 0, max = 100, step = 1;  // Number
+    // A format 2 setting's place in its component's page and its default (alc::Setting): the group it
+    // is in, the switch it is under and in which state it shows, and the setting it follows.
+    std::wstring group, parent, follows;
+    bool whileOff = false;
 };
 
 struct Skin {
@@ -104,6 +108,9 @@ std::string DefaultText();
 
 bool IsValue(const Setting &setting, const std::wstring &value);
 std::wstring ValueOf(const Setting &setting, const Values &values);
+// The same, with a format 2 setting that follows another (alc::EffectiveText) taking that one's value
+// while it has none of its own.
+std::wstring ValueOf(const Skin &skin, const Setting &setting, const Values &values);
 // The shape of a setting id. "ref" and "visible" have this shape but no component may use
 // them: settings.ini gives them to the component instance itself.
 bool IsSettingId(const std::wstring &id);
@@ -145,16 +152,27 @@ bool Accepts(const Skin &skin, const std::wstring &key, const std::wstring &valu
 // The adjustments of attributes that take their value from `setting`.
 std::vector<std::wstring> AdjustmentsOf(const Skin &skin, const std::wstring &setting);
 
+// One setting of a format 2 ready-made group (alc::Preset): `id` is its id in the group
+// (padding_x), and the rest is what the settings app offers for the attribute it is drawn as, as
+// format 1 offers it for that element (a panel's enter for an animation's effect).
+struct PresetField {
+    std::wstring id, label, detail, fallback;
+    Control control = Control::Slider;
+    double min = 0, max = 1, step = 0.01;
+    std::vector<Option> options;
+};
+// The fields of the ready-made group `preset` -- animation, shadow, reflection or backdrop -- in the
+// order offered; empty for any other word.
+std::vector<PresetField> PresetFields(const std::wstring &preset);
+
 // --- a component's reflection ------------------------------------------------------------
 //
-// A format 2 component can be mirrored across one edge of each of its panels, like a picture
-// standing on glass: the mirror image starts at `gap` em beyond the edge, as strong as `opacity`
-// there, and fades out over `length` of the panel's extent across that edge. `angle` folds it
-// about the edge in perspective, as far as 75 degrees: towards the viewer (positive, like the
-// other wall at a corner) or away (negative, like a floor going back). `blur` softens it, em.
-// The component's author may write one as <reflection> (alc.h), and the person may change each
-// value for a placement on the theme page, under the keys reflection.edge, reflection.opacity
-// and so on (IsReflectionKey).
+// A format 2 panel can be mirrored across one edge of its box, like a picture standing on glass:
+// the mirror image starts at `gap` em beyond the edge, as strong as `opacity` there, and fades out
+// over `length` of the panel's extent across that edge. `angle` folds it about the edge in
+// perspective, as far as 75 degrees: towards the viewer (positive, like the other wall at a corner)
+// or away (negative, like a floor going back). `blur` softens it, em. A panel that names a
+// <reflection/> ready-made group in its `extend` (alc.h) is drawn with that group's values.
 enum class Edge { None, Bottom, Top, Left, Right };
 struct Reflection {
     Edge edge = Edge::None;
@@ -164,15 +182,9 @@ struct Reflection {
     }
     bool operator!=(const Reflection &o) const { return !(*this == o); }
 };
-// The attributes of a reflection, in the order the theme page shows them: edge, opacity, length,
-// gap, angle, blur.
-const std::vector<std::wstring> &ReflectionAttributes();
 // Whether `value` may be written for that attribute: an edge is none, bottom, top, left or right;
 // the rest are numbers in their ranges.
 bool IsReflectionValue(const std::wstring &attribute, const std::wstring &value);
-// reflection.<attribute>, the key a placement's value is kept under; `attribute` gets the part
-// after the dot.
-bool IsReflectionKey(const std::wstring &key, std::wstring *attribute = nullptr);
 // Sets one attribute of `r` from a value IsReflectionValue takes; false, and `r` unchanged, if it
 // does not take it.
 bool SetReflection(Reflection *r, const std::wstring &attribute, const std::wstring &value);
@@ -447,7 +459,7 @@ struct Panel {
     // Format 2: which <panel> of the markup it came from, from 1 (alc::Component::panels), so its
     // bounds carry the key the theme page sets it by. 0: the panel's place among those drawn.
     int part = 0;
-    // Format 2: the component's reflection, which each of its panels has.
+    // Format 2: its reflection, from the <reflection/> ready-made group it extends (alc.h).
     Reflection reflection;
 };
 

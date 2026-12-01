@@ -695,8 +695,8 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     // the panel now, else the default.
     const skin::Skin s = skin::FromFormat2(c, L"");
     const std::vector<skin::Part> parts = skin::Parts(s);
-    CHECK(parts.size() == 4 && parts[3].key == L"reflection");
-    if (parts.size() != 4) return;
+    CHECK(parts.size() == 3);
+    if (parts.size() != 3) return;
     auto keys = [](const skin::Part &p) {
         std::wstring out;
         for (const skin::Adjustment &a : p.adjustments) out += a.key.substr(a.key.find(L'.') + 1) + L" ";
@@ -1092,46 +1092,146 @@ TEST(alcmotion_media_controls_read_what_plays) {
     CHECK(Fails(L"<panel><slider bind:value={Media.position}/></panel>", L"Media.progress or Wallpaper.volume, not Media.position"));
 }
 
-TEST(alcmotion_reflections_mirror_fade_and_fold) {
-    // Written once, at the top of the file, with written-out values.
-    CHECK(Fails(L"<reflection edge=\"bottom\"/><reflection edge=\"top\"/><panel><text>a</text></panel>", L"<reflection> is written twice"));
-    CHECK(Fails(L"<reflection edge=\"under\"/><panel><text>a</text></panel>", L"<reflection edge> is none, bottom, top, left or right"));
-    CHECK(Fails(L"<reflection angle=\"80\"/><panel><text>a</text></panel>", L"<reflection angle> is a number from -75 to 75"));
-    CHECK(Fails(L"<reflection opacity=\"{0.5}\"/><panel><text>a</text></panel>", L"is written out, not computed"));
-    CHECK(Fails(L"<reflection color=\"#FFFFFF\"/><panel><text>a</text></panel>", L"<reflection> has no attribute color"));
-    CHECK(Fails(L"<panel><reflection edge=\"bottom\"/><text>a</text></panel>", L"<reflection> belongs at the top of the file"));
-
-    // Every panel has the component's reflection: as written, with the user's values over it.
-    const auto c = Compile(L"<reflection edge=\"bottom\" opacity=\"0.5\" angle=\"-30\"/>"
-                           L"<panel><text>a</text></panel><panel><text>b</text></panel>");
-    CHECK(c && c->reflection.size() == 3);
+TEST(alcmotion_settings_tree_and_ready_made_groups) {
+    // The page's tree: top-level settings, a switch with what it shows under it, a group as a card,
+    // <properties> with a group of its own and ready-made groups, and defaults that follow others.
+    const auto c = Compile(LR"(<settings>
+  <font id="font" label="Font"/>
+  <color id="color" label="Colour" default="#FFEEDD"/>
+  <toggle id="hide" label="Hide in silence" default="false">
+    <number id="idle" label="Opacity in silence" while="off" default="1" min="0" max="1" step="0.01"/>
+  </toggle>
+  <colors id="colors" label="Colours" default="#8FD3FF 0%, #F3A6FF 100%"/>
+  <group id="content" label="Shows">
+    <toggle id="date" label="Date" default="true"/>
+    <date id="day" label="Day" default="2027-01-01"/>
+  </group>
+  <animation delay="0.2"/>
+  <properties>
+    <group id="date" label="Date" toggle={Settings.content.date}>
+      <color id="color" label="Colour" default={Settings.color}/>
+      <number id="size" label="Size" default="0.4" min="0.05" max="2" step="0.01"/>
+    </group>
+    <shadow blur="0.06" opacity="0.25" y="0.02" color={Settings.date.color}/>
+    <shadow id="glow" label="Glow" opacity="0.5" blur="0.2"/>
+    <backdrop opacity="0.3" shape="plate" padding-x="0.8"/>
+  </properties>
+</settings>
+<panel size="10" extend="animation shadow glow backdrop">
+  <line><text color={Settings.color}>a</text></line>
+  {#if Settings.content.date}<line><text color={Settings.date.color} size={Settings.date.size}>{Settings.content.day}</text></line>{/if}
+</panel>)");
+    CHECK(c != nullptr);
     if (!c) return;
+    CHECK(c->groups.size() == 6);
+    const alc::Setting *idle = c->FindSetting(L"idle"), *dateColour = c->FindSetting(L"date.color");
+    CHECK(idle && idle->parent == L"hide" && idle->whileOff && idle->group.empty());
+    CHECK(dateColour && dateColour->name == L"color" && dateColour->group == L"date" && dateColour->follows == L"color");
+    CHECK(c->FindGroup(L"date") && c->FindGroup(L"date")->properties && c->FindGroup(L"date")->toggle == L"content.date");
+    CHECK(c->FindGroup(L"content") && !c->FindGroup(L"content")->properties);
+    CHECK(c->FindSetting(L"backdrop.padding_x") && c->FindSetting(L"backdrop.padding_x")->fallback == L"0.8");
+    CHECK(c->FindSetting(L"shadow.color") && c->FindSetting(L"shadow.color")->follows == L"date.color");
+    CHECK(c->FindSetting(L"animation.effect") && c->FindSetting(L"animation.effect")->kind == alc::SettingKind::Choice);
+
+    // Defaults follow: the date's colour is the component's until set, and the shadow's the date's.
+    std::map<std::wstring, std::wstring> values;
+    CHECK(alc::EffectiveText(*c, values, *dateColour) == L"#FFEEDD");
+    values[L"color"] = L"#112233";
+    CHECK(alc::EffectiveText(*c, values, *c->FindSetting(L"shadow.color")) == L"#112233");
+    values[L"date.color"] = L"#445566";
+    CHECK(alc::EffectiveText(*c, values, *c->FindSetting(L"shadow.color")) == L"#445566");
+    const expr::Value settings = alc::SettingsTable(*c, values);
+    CHECK(settings.table() && settings.table()->Field(L"date").table() &&
+          settings.table()->Field(L"date").table()->Field(L"color").string() == L"#445566");
+    CHECK(settings.table()->Field(L"content").table()->Field(L"day").string() == L"2027-01-01");
+
+    // The panel is drawn with what it extends: the person's animation, two shadows in the order
+    // named, the backdrop.
+    values[L"animation.effect"] = L"rise";
+    values[L"glow.opacity"] = L"0.7";
+    const skin::Resolved r = alc::Instance(c, values).Render(At());
+    CHECK(r.panels.size() == 1);
+    if (r.panels.size() != 1) return;
+    const skin::Panel &p = r.panels[0];
+    CHECK(p.enter == skin::Enter::Rise && Near(p.enterDelay, 0.2f, 0.001f));
+    CHECK(p.shadows.size() == 2 && Near(p.shadows[0].opacity, 0.25f, 0.001f) && Near(p.shadows[1].opacity, 0.7f, 0.001f));
+    CHECK(p.lines.size() == 2 && p.lines[1].texts.size() == 1 && p.lines[1].texts[0].value == L"2027-01-01");
+    CHECK(Near(p.backdrop, 0.3f, 0.001f) && p.backdropShape == skin::Shape::Plate && Near(p.backdropPaddingX, 0.8f, 0.001f));
+    // Turned off, the date's line goes.
+    values[L"content.date"] = L"off";
+    CHECK(alc::Instance(c, values).Render(At()).panels[0].lines.size() == 1);
+
+    // What is not taken.
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><group id=\"h\" label=\"H\"><toggle id=\"t\" label=\"T\"/></group></group></settings>",
+                L"not in another group"));
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"/></settings>", L"holds no settings"));
+    CHECK(Fails(L"<settings><color id=\"g\" label=\"C\"/><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings>",
+                L"there is a setting called g already"));
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><shadow/></group></settings>", L"not in a group or a toggle"));
+    CHECK(Fails(L"<settings><properties/><properties/></settings>", L"<properties> is written once"));
+    CHECK(Fails(L"<settings><number id=\"n\" label=\"N\" while=\"off\"/></settings>", L"while is for a setting written in a <toggle>"));
+    CHECK(Fails(L"<settings><toggle id=\"t\" label=\"T\"><toggle id=\"u\" label=\"U\"><number id=\"n\" label=\"N\"/></toggle></toggle></settings>",
+                L"a toggle in a toggle holds nothing"));
+    CHECK(Fails(L"<settings><color id=\"a\" label=\"A\" default={Settings.b}/></settings>", L"which is not a setting"));
+    CHECK(Fails(L"<settings><color id=\"a\" label=\"A\" default={Settings.n}/><number id=\"n\" label=\"N\"/></settings>", L"a setting of another kind"));
+    CHECK(Fails(L"<settings><color id=\"a\" label=\"A\" default={Settings.b}/><color id=\"b\" label=\"B\" default={Settings.a}/></settings>",
+                L"go round in a loop"));
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\" toggle={Settings.n}><number id=\"x\" label=\"X\"/></group><number id=\"n\" label=\"N\"/></settings>",
+                L"which is not a <toggle>"));
+    CHECK(Fails(L"<settings><date id=\"d\" label=\"D\"/></settings>", L"a date needs a default"));
+    CHECK(Fails(L"<settings><colors id=\"d\" label=\"D\" default=\"red\"/></settings>", L"not a value it can take"));
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings><panel extend=\"g\"><text>a</text></panel>",
+                L"is a <group> of the component's own"));
+    CHECK(Fails(L"<settings><animation/><animation id=\"b\"/></settings><panel extend=\"animation b\"><text>a</text></panel>", L"names one <animation/>"));
+    CHECK(Fails(L"<settings><shadow/></settings><panel extend=\"shadow shadow\"><text>a</text></panel>", L"names shadow twice"));
+    CHECK(Fails(L"<settings><shadow/></settings><panel><line extend=\"shadow\"><text>a</text></line></panel>", L"extend is written on a <panel>"));
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings><panel><text>{Settings.g.u}</text></panel>",
+                L"the group g has no setting u"));
+    CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings><panel><text>{Settings.t}</text></panel>",
+                L"there is no setting t"));
+    std::wstring many = L"<settings>";
+    for (int i = 0; i < 129; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\"/>";
+    CHECK(Fails(many + L"</settings>", L"at most 128 settings"));
+}
+
+TEST(alcmotion_reflections_mirror_fade_and_fold) {
+    // A ready-made group in <settings>, its defaults written out; no longer at the top of the file.
+    CHECK(Fails(L"<reflection edge=\"bottom\"/><panel><text>a</text></panel>", L"a reflection is a ready-made group"));
+    CHECK(Fails(L"<settings><reflection edge=\"under\"/></settings><panel><text>a</text></panel>", L"\"under\" is not a value for edge on <reflection>"));
+    CHECK(Fails(L"<settings><reflection angle=\"80\"/></settings><panel><text>a</text></panel>", L"\"80\" is not a value for angle"));
+    CHECK(Fails(L"<settings><reflection color=\"#FFFFFF\"/></settings><panel><text>a</text></panel>", L"<reflection> has no attribute color"));
+    CHECK(Fails(L"<settings><reflection/><reflection/></settings><panel><text>a</text></panel>", L"there is a group called reflection already"));
+    CHECK(Fails(L"<panel><reflection edge=\"bottom\"/><text>a</text></panel>", L"<reflection> belongs at the top of the file"));
+    CHECK(Fails(L"<panel extend=\"reflection\"><text>a</text></panel>", L"<settings> has no ready-made group reflection"));
+
+    // A panel that names it in extend has it, as written with the user's values over it; one that
+    // does not, has none.
+    const auto c = Compile(L"<settings><properties><reflection edge=\"bottom\" opacity=\"0.5\" angle=\"-30\"/></properties></settings>"
+                           L"<panel extend=\"reflection\"><text>a</text></panel><panel><text>b</text></panel>");
+    CHECK(c && c->groups.size() == 1 && c->settings.size() == 6);
+    if (!c) return;
+    CHECK(c->groups[0].preset == alc::Preset::Reflection && c->groups[0].properties && c->settings[0].id == L"reflection.edge");
     const skin::Resolved r = alc::Instance(c, {{L"reflection.edge", L"left"}, {L"reflection.blur", L"0.1"}, {L"reflection.gap", L"9"}})
                                  .Render(At());
     CHECK(r.panels.size() == 2);
-    for (const skin::Panel &p : r.panels)
-        CHECK(p.reflection.edge == skin::Edge::Left && p.reflection.opacity == 0.5f && p.reflection.angle == -30.0f &&
-              p.reflection.blur == 0.1f && p.reflection.gap == 0.05f);  // a gap of 9 is out of range
-    CHECK(alc::Instance(Compile(L"<panel><text>a</text></panel>"), {}).Render(At()).panels[0].reflection == skin::Reflection{});
+    if (r.panels.size() != 2) return;
+    const skin::Reflection &p = r.panels[0].reflection;
+    CHECK(p.edge == skin::Edge::Left && p.opacity == 0.5f && p.angle == -30.0f && p.blur == 0.1f &&
+          p.gap == 0.05f);  // a gap of 9 is out of range
+    CHECK(r.panels[1].reflection == skin::Reflection{});
 
-    // The settings app offers it for the whole component, after the panels.
+    // The settings app offers its six settings, kept under reflection.<id>; the parts are the panels.
     const skin::Skin s = skin::FromFormat2(c, L"");
-    const std::vector<skin::Part> parts = skin::Parts(s);
-    CHECK(parts.size() == 3 && parts.back().key == L"reflection" && parts.back().adjustments.size() == 6);
-    if (parts.size() != 3) return;
-    std::map<std::wstring, skin::Adjustment> offered;
-    for (const skin::Adjustment &a : parts.back().adjustments) offered[a.key] = a;
-    CHECK(offered[L"reflection.edge"].control == skin::Control::Choice && offered[L"reflection.edge"].options.size() == 5);
-    CHECK(skin::Effective(s, {}, offered[L"reflection.edge"]) == L"bottom");
-    CHECK(skin::Effective(s, {{L"reflection.edge", L"top"}}, offered[L"reflection.edge"]) == L"top");
-    CHECK(skin::Effective(s, {}, offered[L"reflection.length"]) == L"0.6");
+    CHECK(s.settings.size() == 6 && s.settings[0].group == L"reflection" && skin::Parts(s).size() == 2);
+    CHECK(s.settings[0].kind == skin::SettingKind::Choice && s.settings[0].options.size() == 5 && s.settings[0].fallback == L"bottom");
     CHECK(skin::Accepts(s, L"reflection.angle", L"-75") && !skin::Accepts(s, L"reflection.angle", L"76"));
     CHECK(skin::Accepts(s, L"reflection.edge", L"right") && !skin::Accepts(s, L"reflection.edge", L"middle"));
     CHECK(!skin::Accepts(s, L"reflection.color", L"#FFFFFF"));
-    CHECK(theme::IsSetKey(L"reflection.opacity") && !theme::IsSetKey(L"reflection.shine"));
+    CHECK(theme::IsSetKey(L"reflection.opacity") && !theme::IsSetKey(L"reflection.edge.x") && !theme::IsSetKey(L"Reflection.edge"));
 
     // Drawn: a red block 2 em by 1 em, mirrored right under its bottom edge, fading downwards.
-    const std::wstring block = L"<panel anchor=\"center\" margin=\"0\" size=\"20\"><shape kind=\"rect\" width=\"2\" height=\"1\" color=\"#FF0000\"/></panel>";
+    const std::wstring block = L"<settings><reflection/></settings>"
+                               L"<panel anchor=\"center\" margin=\"0\" size=\"20\" extend=\"reflection\"><shape kind=\"rect\" width=\"2\" height=\"1\" color=\"#FF0000\"/></panel>";
     const std::map<std::wstring, std::wstring> strong = {
         {L"reflection.edge", L"bottom"}, {L"reflection.opacity", L"1"}, {L"reflection.length", L"1"}, {L"reflection.gap", L"0"}};
     Canvas flat;
@@ -1169,8 +1269,8 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
 
     // Folded towards the viewer its far end is wider than its near end; folded away, narrower and
     // shorter. A wide block shows the perspective best.
-    const std::wstring wide =
-        L"<panel anchor=\"center\" margin=\"0\" size=\"20\"><shape kind=\"rect\" width=\"6\" height=\"1\" color=\"#FF0000\"/></panel>";
+    const std::wstring wide = L"<settings><reflection/></settings>"
+                              L"<panel anchor=\"center\" margin=\"0\" size=\"20\" extend=\"reflection\"><shape kind=\"rect\" width=\"6\" height=\"1\" color=\"#FF0000\"/></panel>";
     auto folded = [&](const wchar_t *angle, int *nearWidth, int *farWidth, int *rows) {
         Canvas canvas;
         std::map<std::wstring, std::wstring> values = strong;

@@ -40,12 +40,20 @@ constexpr size_t kMaxImportDepth = 8;      // files imported through one another
 constexpr size_t kMaxNodes = 4096;        // markup nodes
 constexpr int kMaxDepth = 32;             // markup nesting
 constexpr size_t kMaxExpressions = 4096;
-constexpr size_t kMaxSettings = 48;
+constexpr size_t kMaxSettings = 128;  // in groups and ready-made groups too
+constexpr size_t kMaxGroups = 32;     // groups and ready-made groups
 constexpr size_t kMaxLabel = 80;
 
 // --- settings: what each placement of the component can adjust ------------------------------
+//
+// <settings> is laid out as the component's page in the theme editor is. A setting written straight
+// in it is on the first card; one written in a <toggle> shows under that switch; a <group> is a card
+// of its own, and in <properties> a row of the Properties card that opens to a page. A ready-made
+// group (Preset) is a group whose settings AnimeLogon fixes, so that a <panel> naming it in `extend`
+// can be drawn with them. A setting in a group is read as Settings.<group>.<id> and kept under
+// <group>.<id>.
 
-enum class SettingKind { Number, Toggle, Choice, Color, Text, Font, Place };
+enum class SettingKind { Number, Toggle, Choice, Color, Text, Font, Place, Date, Colors };
 
 struct Option {
     std::wstring value, label;
@@ -53,7 +61,9 @@ struct Option {
 
 struct Setting {
     SettingKind kind = SettingKind::Number;
-    std::wstring id, label, detail, fallback;  // `fallback` is the default value as written
+    // `id` is the key its value is kept under, <group>.<name> in a group and `name` alone otherwise;
+    // `name` is its own id, as written. `fallback` is the default value as written.
+    std::wstring id, name, label, detail, fallback;
     std::vector<Option> options;               // Choice
     double min = 0, max = 100, step = 1;       // Number
     size_t length = 128;                       // Text: the most characters, 128 at most (settings.ini's)
@@ -61,7 +71,32 @@ struct Setting {
     // Feed.<id> for a list of words, each an option, or Feed.<id>.<field> for a list of tables, each
     // item's <field> an option (OptionsFrom). Empty for none.
     std::wstring from;
+    std::wstring group;   // the id of the group it is in; empty at the top level
+    std::wstring parent;  // the key of the <toggle> it is written in; empty for none
+    bool whileOff = false;  // in a toggle: shown while the switch is off (while="off"), not on
+    // default={Settings...}: the key of the setting of the same kind whose value in effect it takes
+    // while the placement keeps none of its own. Empty for a default written out.
+    std::wstring follows;
 };
+
+// A ready-made group: <animation/> (how a panel comes in), <shadow/>, <reflection/> or <backdrop/>.
+// None for a <group> the author writes, whose settings mean what the author makes of them.
+enum class Preset { None, Animation, Shadow, Reflection, Backdrop };
+
+struct Group {
+    std::wstring id;
+    std::wstring label;       // as written; empty for a ready-made group's own name
+    Preset preset = Preset::None;
+    bool properties = false;  // written in <properties>: a row of the Properties card
+    std::wstring toggle;      // toggle={Settings...}: the key of the switch its row or card carries; empty for none
+};
+
+// The tag of a ready-made group ("animation"...); empty for None.
+const wchar_t *PresetName(Preset preset);
+// The settings of a ready-made group as setting ids, each with the attribute it is drawn as: an
+// animation's effect, delay and duration are a panel's enter, enter-delay and enter-duration, and a
+// backdrop's padding_x its padding-x. Ranges, defaults and options are skin::PresetFields'.
+std::wstring PresetAttribute(Preset preset, const std::wstring &field);
 
 // Whether `value` is one this setting can take, written as settings.ini keeps it: a number,
 // "true"/"false", an option's value, #RRGGBB[AA], text, a font family, or "lat,lon". A choice with
@@ -74,6 +109,8 @@ constexpr size_t kMaxStoreOptions = 64;
 // The shape of a setting's (or a Feed module's) id: a lowercase letter, then lowercase letters,
 // digits and _, 32 at most. Expressions read it as settings.<id>, so it is a Lua name.
 bool IsSettingId(const std::wstring &id);
+// The shape of a key a setting's value is kept under: an id, or a group's id, a dot and an id.
+bool IsSettingKey(const std::wstring &key);
 // The setting's value as expressions read it: a number, a boolean, a string, or for a place a
 // table {lat, lon, id}. `stored` is the value kept for the placement, if any and usable. A choice
 // from the store with none chosen is nil.
@@ -479,7 +516,10 @@ struct Component {
     // source (mains or battery), pause holds the whole component as it is, use-battery-fps moves at
     // the battery's. None when not said.
     Paused paused = Paused::None;
+    // Every setting in the order written, those in groups and toggles too, each under its key.
     std::vector<Setting> settings;
+    // Its groups and ready-made groups in the order written.
+    std::vector<Group> groups;
     // Each <panel> of the markup in the order it is written, those in blocks too (PanelNodes):
     // the theme page's p1, p2 and so on. A panel an {#each} repeats is one of these.
     std::vector<PanelInfo> panels;
@@ -502,9 +542,6 @@ struct Component {
 
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;
-    // Its reflection as <reflection> writes it (skin::Reflection): attribute to value, for those
-    // written, each a value skin::IsReflectionValue takes. Empty: none written.
-    std::map<std::wstring, std::wstring> reflection;
     std::optional<Script> backend, frontend;
     // The files it imports (<import file>), each once, in the order first read.
     std::vector<std::wstring> imports;
@@ -514,9 +551,18 @@ struct Component {
     // written: the screen keeps them as the script changes them.
     std::vector<std::wstring> variables;
 
+    // The setting kept under the key `id` (Setting::id); null for none.
     const Setting *FindSetting(std::wstring_view id) const;
-    // The channel of `kind` named `channel` it declares; null for none.
+    const Group *FindGroup(std::wstring_view id) const;
 };
+
+// What a placement whose kept values are `values` has in effect for `setting`: its own value when it
+// keeps one the setting takes, else -- for a setting that follows another (default={Settings...}) --
+// that setting's value in effect when this one takes it, else the setting's default.
+std::wstring EffectiveText(const Component &component, const std::map<std::wstring, std::wstring> &values, const Setting &setting);
+// The table expressions read as Settings for such a placement: each setting at the top level by its
+// id, each group as a table of its settings by their own ids, every value as EffectiveText says.
+expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values);
 
 // Whether the component has a backend to run: a script of its own, <fetch>es, or both (one
 // process runs them together).

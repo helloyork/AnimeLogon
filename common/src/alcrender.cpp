@@ -573,7 +573,26 @@ private:
         if (out_.panels.size() >= kMaxPanels) return;
         skin::Panel panel;
         std::vector<skin::Motion> motions;
-        skin::Evaluated attributes = Attributes(n, scope, nullptr, &motions);
+        skin::Evaluated attributes = Attributes(n, scope, L"extend", &motions);
+        // The ready-made groups it is drawn with (alc.h), in the order named. How it comes in is
+        // its own enter, enter-delay and enter-duration, as the person set them for <animation/>.
+        std::vector<const Instance::ReadyMade *> extend;
+        if (const Attribute *x = n.Find(L"extend"))
+            for (size_t i = 0; i < x->literal.size();) {
+                while (i < x->literal.size() && iswspace(x->literal[i])) ++i;
+                size_t end = i;
+                while (end < x->literal.size() && !iswspace(x->literal[end])) ++end;
+                if (const auto it = placements_.presets.find(x->literal.substr(i, end - i)); end > i && it != placements_.presets.end())
+                    extend.push_back(&it->second);
+                i = end;
+            }
+        for (const Instance::ReadyMade *made : extend)
+            if (made->preset == Preset::Animation)
+                for (const auto &[name, value] : made->attributes) {
+                    const auto same = std::find_if(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; });
+                    if (same != attributes.end()) same->second = value;
+                    else attributes.emplace_back(name, value);
+                }
         // Where the user put it and how large they made it win over what the markup says.
         if (const auto at = placements_.index.find(&n); at != placements_.index.end()) {
             const size_t place = at->second;
@@ -590,7 +609,6 @@ private:
                 }
         }
         skin::ReadPanel(attributes, &panel);
-        panel.reflection = placements_.reflection;
         // What it holds reads its box, in em, as panel.width and panel.height (0 where its lines
         // say how large it is).
         Frame inside(&scope);
@@ -663,6 +681,22 @@ private:
                 Inline(child, s, open);
             }
         });
+        // Its shadows, backdrop and reflection from the ready-made groups it names, after those its
+        // markup writes: shadows add up in the order named, while a backdrop or a reflection named
+        // takes the place of one written.
+        for (const Instance::ReadyMade *made : extend) {
+            if (made->preset == Preset::Shadow && panel.shadows.size() < skin::kMaxShadows) {
+                skin::Shadow shadow;
+                skin::ReadShadow(made->attributes, &shadow);
+                panel.shadows.push_back(shadow);
+            } else if (made->preset == Preset::Backdrop) {
+                skin::ReadBackdrop(made->attributes, &panel);
+            } else if (made->preset == Preset::Reflection) {
+                skin::Reflection r;
+                for (const auto &[name, value] : made->attributes) skin::SetReflection(&r, name, value);
+                panel.reflection = r;
+            }
+        }
         // Its own <animate>s were read with its children above.
         Live(n, scope, motions, L"panel", &panel.live, false);
         // A panel with nothing to say is not drawn at all.
@@ -1152,12 +1186,14 @@ std::shared_ptr<const Images> FolderImages(const std::wstring &componentDir) {
 Instance::Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values,
                    std::shared_ptr<const Images> images)
     : component_(std::move(component)), images_(std::move(images)) {
-    expr::Table settings;
-    for (const Setting &s : component_->settings) {
-        const auto it = values.find(s.id);
-        settings.fields[s.id] = ValueOf(s, it == values.end() ? nullptr : &it->second);
+    settings_ = SettingsTable(*component_, values);
+    for (const Group &g : component_->groups) {
+        if (g.preset == Preset::None) continue;
+        ReadyMade &made = placements_.presets[g.id];
+        made.preset = g.preset;
+        for (const Setting &s : component_->settings)
+            if (s.group == g.id) made.attributes.emplace_back(PresetAttribute(g.preset, s.name), EffectiveText(*component_, values, s));
     }
-    settings_ = TableOf(std::move(settings));
     // The entries of its sources this placement reads, for sources fetched once per setting.
     views_ = SourceKeys(component_->sources, settings_);
     reads_ = ReadsOf(*component_);
@@ -1171,11 +1207,6 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
         if (IsPlacement(*component_, key, &place, &attribute) && place < panels.size() &&
             skin::IsAttributeValue(L"panel", attribute, value))
             placements_.values[place].emplace_back(attribute, value);
-    }
-    for (const auto &[attribute, value] : component_->reflection) skin::SetReflection(&placements_.reflection, attribute, value);
-    for (const auto &[key, value] : values) {
-        std::wstring attribute;
-        if (skin::IsReflectionKey(key, &attribute)) skin::SetReflection(&placements_.reflection, attribute, value);
     }
 }
 
