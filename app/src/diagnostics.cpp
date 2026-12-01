@@ -456,6 +456,7 @@ void Changes(std::wstring &out) {
     Add(out, L"Startup entry for the system tray icon: " + (run.empty() ? std::wstring(L"missing") : run));
     Add(out, L".altheme files: " + FileType(L".altheme", L"AnimeLogon.Theme"));
     Add(out, L".alplugin files: " + FileType(L".alplugin", L"AnimeLogon.Plugin"));
+    Add(out, L".alcomp files: " + FileType(L".alcomp", L"AnimeLogon.Component"));
     Add(out, std::wstring(L"Start menu shortcut: ") + (FileExists(KnownFolder(FOLDERID_CommonPrograms) + L"\\AnimeLogon.lnk") ? L"present" : L"missing"));
     const std::wstring uninstall = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\AnimeLogon";
     Add(out, KeyExists(HKEY_LOCAL_MACHINE, uninstall.c_str())

@@ -531,9 +531,9 @@ function Overview() {
 /* --- one component --- */
 function InstanceView({ inst }: { inst: Instance }) {
   const sections = useSections('component', ['look', 'content', 'layout', 'parts']);
-  // A format 2 component's reflection is the whole component's, shown in a section of its own.
-  const reflection = (inst.parts || []).find(p => p.key === 'reflection');
-  const parts = (inst.parts || []).filter(p => p !== reflection && ((inst.panels ?? 1) > 1 || p.key.includes('.')));
+  // A single panel's own adjustments are on this page, so its row is left out. A format 2
+  // component's reflection is the whole component's: its row comes last, after its panels' parts.
+  const parts = (inst.parts || []).filter(p => p.key === 'reflection' || (inst.panels ?? 1) > 1 || p.key.includes('.'));
   // How it looks first, then what it shows: switches that only show or hide parts of it.
   const own = (inst.settings || []).filter(st => !st.folded && !st.content);
   const content = (inst.settings || []).filter(st => !st.folded && st.content);
@@ -619,11 +619,6 @@ function InstanceView({ inst }: { inst: Instance }) {
               <LayoutFields inst={inst} pk="p1" />
             </Section>
           )}
-          {reflection && (
-            <Section value="reflection" title={tr('inspector.reflection')} sections={sections}>
-              <ReflectionFields instId={inst.id} part={reflection} />
-            </Section>
-          )}
           {single && (
             <Section value="place" title={tr('inspector.place')} sections={sections}>
               <PlaceFields instId={inst.id} pk="p1" />
@@ -687,6 +682,8 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
         )}
       </>
     );
+  } else if (pt.key === 'reflection') {
+    body = <Section value="look" title={tr('inspector.look')} sections={sections}><ReflectionFields instId={inst.id} part={pt} /></Section>;
   } else {
     const glow = pt.adjustments.find(a => a.key === pt.key + '.shape')?.value === 'glow';
     const shown = pt.adjustments.filter(a => !(glow && PLATE_ONLY.includes(attr(a.key))));
@@ -745,7 +742,8 @@ function LayoutFields({ inst, pk }: { inst: Instance; pk: string }) {
 
 // A format 2 component's reflection: which edge it is mirrored across, then -- while it has one --
 // how strong it is, how far it fades, how far from the edge it starts, how far it folds and how soft
-// it is. Each panel of the component is mirrored across that edge of its own.
+// it is. Each panel of the component is mirrored across that edge of its own. Its page is opened
+// from the component's list of parts.
 function ReflectionFields({ instId, part }: { instId: string; part: Part }) {
   const edge = part.adjustments.find(a => a.key === 'reflection.edge');
   const on = !!edge && edge.value !== 'none';

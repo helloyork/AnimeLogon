@@ -934,6 +934,7 @@ void Host::SendEnvironment() {
     Extensions(w, L"video", importable::kVideos);
     Extensions(w, L"picture", importable::kPictures);
     Extensions(w, L"package", importable::kPackages);
+    Extensions(w, L"component", importable::kComponents);
     w.EndObject();
     // Each display by the name Windows has for it and where it is beside the main one, which tell
     // two displays apart where their names do not (traymenu.h).
@@ -2112,39 +2113,53 @@ void Host::OpenPackages() {
     for (const std::wstring &p : given) ALOG(L"import: %s, from the command line", p.c_str());
     if (RefuseWhileBusy()) return;
     // The library, where an imported theme shows up, put in use, as after the library's own import;
-    // when only plugins are given, the settings page, where they are installed from and listed.
-    const bool onlyPlugins = std::all_of(given.begin(), given.end(), [](const std::wstring &p) { return IsPluginPath(p); });
+    // when only plugins are given, the settings page, where they are installed from and listed; when
+    // only component packages are, the component library, where they are listed.
+    const auto only = [&](bool (*is)(std::wstring_view)) { return std::all_of(given.begin(), given.end(), [&](const std::wstring &p) { return is(p); }); };
+    const bool onlyPlugins = only(IsPluginPath), onlyComponents = only(IsComponentPackagePath);
     json::Writer w;
-    w.BeginObject().Member(L"type", L"show").Member(L"what", onlyPlugins ? L"plugins" : L"library").EndObject();
+    w.BeginObject().Member(L"type", L"show").Member(L"what", onlyPlugins ? L"plugins" : onlyComponents ? L"components" : L"library").EndObject();
     Send(w);
-    // A file not named as a theme package is refused unread, with the message the import gives a
-    // file that is not one.
+    // A file not named as a theme package, a plugin or a component package is refused unread, with
+    // the message the import gives a file that is not a theme package. A component is confirmed and
+    // installed on its own, one at a time: a double click opens one file, and any other component
+    // given with it, or with themes, is left as an import still running leaves what it is given.
     std::vector<ImportJob> jobs;
-    std::wstring problems;
+    std::wstring component, problems;
     const std::wstring invalid = i18n::Tr("package.error.invalid");
+    const auto refuse = [&](const std::wstring &p, const std::wstring &why) {
+        if (given.size() == 1) problems = why;
+        else problems += L"\n" + i18n::Tr("msg.not_imported.item", {{L"name", p.substr(p.find_last_of(L"\\/") + 1)}, {L"why", why}});
+    };
     for (const std::wstring &p : given) {
         if (IsPackagePath(p)) jobs.push_back({p, L"", L""});
         else if (IsPluginPath(p)) {
             ImportJob j{p, L"", L""};
             j.plugin = true;
             jobs.push_back(std::move(j));
-        }
-        else if (given.size() == 1) problems = invalid;
-        else problems += L"\n" + i18n::Tr("msg.not_imported.item", {{L"name", p.substr(p.find_last_of(L"\\/") + 1)}, {L"why", invalid}});
+        } else if (!IsComponentPackagePath(p)) refuse(p, invalid);
     }
+    for (const std::wstring &p : given)
+        if (IsComponentPackagePath(p)) {
+            if (component.empty() && jobs.empty()) component = p;
+            else refuse(p, i18n::Tr("msg.import_busy"));
+        }
+    const size_t taken = jobs.size() + (component.empty() ? 0 : 1);
     if (!problems.empty())
-        Problem(given.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(given.size() - jobs.size())}}) + problems);
-    if (jobs.empty()) return;
+        Problem(given.size() == 1 ? problems : i18n::Tr("msg.not_imported", {{L"n", std::to_wstring(given.size() - taken)}}) + problems);
+    if (!taken) return;
     // Running as an administrator, the elevated helper asks nothing: what another program asked for
     // is confirmed here instead, in this window, which programs running with less cannot click.
     if (asked && paths::Sandbox().empty() && machine::IsElevated()) {
         std::vector<std::wstring> files;
         for (const ImportJob &j : jobs) files.push_back(j.source);
+        if (!component.empty()) files.push_back(component);
         if (!ConfirmOpen(files)) {
             ALOG(L"import: declined");
             return;
         }
     }
+    if (!component.empty()) return ImportComponentFile(component, false);
     StartImport(std::move(jobs), false);
 }
 
@@ -2731,9 +2746,14 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
 
 void Host::ImportComponent(bool add) {
     if (RefuseWhileBusy()) return;
-    // A format 1 component.xml, a format 2 component.alc (standing for its folder), or an .alcomponent.
-    const std::wstring path = PickFile(hwnd_, Filters({{i18n::Tr("filter.components"), L"*.xml;*.alc;*.alcomponent"}, {i18n::Tr("filter.all"), L"*.*"}}).c_str(), L"xml", false, L"");
+    const std::wstring path = PickFile(hwnd_, FiltersOf(importable::ComponentFilters()).c_str(), L"xml", false, L"");
     if (path.empty()) return;
+    ImportComponentFile(path, add);
+}
+
+void Host::ImportComponentFile(const std::wstring &path, bool add) {
+    if (RefuseWhileBusy()) return;
+    ALOG(L"import: component %s", path.c_str());
     const std::wstring dir = staging::NewImportDir();
     if (dir.empty()) {
         Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));

@@ -158,7 +158,11 @@ private:
     void FindWorkshop();
     void FoundWorkshop();
     void ImportWorkshop(const json::Value &ids, bool wallpaper);
+    // A component the person picks, or `path`, as a double click on an .alcomp file gives it:
+    // staged, its capabilities confirmed if it has any, then installed; with `add`, also added to
+    // the theme that is open.
     void ImportComponent(bool add);
+    void ImportComponentFile(const std::wstring &path, bool add);
     // The component library: deletes an imported component from this computer, on the
     // administrator's approval; adds one to any installed theme.
     void RemoveComponent(const std::wstring &id);
@@ -311,7 +315,7 @@ private:
     bool ready_ = false;  // the page has asked for its state
     // What the page is to show once it can, when the icon asked: "switch", "lock" or nothing.
     std::wstring reveal_;
-    // Theme packages to import once the page is there: this window's own command line's, and those
+    // Theme packages, plugins and component packages to import once the page is there: this window's own command line's, and those
     // of later starts of the program that came here instead (kAskOpen), which set openAsked_.
     std::vector<std::wstring> opening_;
     bool openAsked_ = false;

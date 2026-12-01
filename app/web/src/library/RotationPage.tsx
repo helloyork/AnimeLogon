@@ -86,7 +86,8 @@ export function RotationPage() {
           <div className="inner">
             <div role="tablist" aria-orientation="vertical" aria-label={tr('library.rotation.list')}>
               {lists.map((n, i) => {
-                const themes = (n === 0 ? listShown(0) : themesOf(r, n)).map(themeOf).filter((t): t is ThemeEntry => !!t);
+                const ids = n === 0 ? listShown(0) : themesOf(r, n);
+                const themes = ids.map(themeOf).filter((t): t is ThemeEntry => !!t);
                 const live = r.on && canRotate(r) && r.active === n;
                 return (
                   <button key={n} ref={el => { rows[i] = el; }} type="button" role="tab" id={'rotrow-' + n} aria-selected={at === n} aria-controls="rotpage-panel"
@@ -97,7 +98,7 @@ export function RotationPage() {
                         <span>{listName(n)}</span>
                         {live && <span className="tag">{tr('library.rotation.in_force')}</span>}
                       </span>
-                      <span className="sum">{listSummary(r, n)}</span>
+                      <span className="sum">{listSummary(r, n, ids.length)}</span>
                     </span>
                     <span className="pics">
                       {themes.slice(0, PICTURES).map(t => (

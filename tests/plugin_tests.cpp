@@ -158,8 +158,8 @@ std::string WindowsFont(const wchar_t *name) {
     return std::string(bytes.begin(), bytes.end());
 }
 
-// A format 2 component, packed as a theme package carries one: an .alcomponent of component.alc.
-std::string Alcomponent() {
+// A format 2 component, packed as a theme package carries one: an .alcomp of component.alc.
+std::string Alcomp() {
     const std::string alc =
         "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
         "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
@@ -694,10 +694,10 @@ TEST(PluginComesWithItsTheme) {
         p.files["theme/theme.xml"] =
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<theme format=\"2\" name=\"Its own\">\n"
             "  <wallpaper ref=\"" + wallpaper + "\" fit=\"fill\"/>\n"
-            "  <component id=\"clock\" ref=\"components/clock.alcomponent\">\n"
+            "  <component id=\"clock\" ref=\"components/clock.alcomp\">\n"
             "    <set key=\"font\" value=\"" + ToUtf8(fontId) + "\"/>\n  </component>\n"
             "  <component id=\"plain\" ref=\"clock\"/>\n</theme>\n";
-        p.files["theme/components/clock.alcomponent"] = Alcomponent();
+        p.files["theme/components/clock.alcomp"] = Alcomp();
         if (!extra.empty()) p.files[extra] = "x";
         const std::vector<uint8_t> archive = Packed(p);
         const std::wstring path = scratch + L"\\" + RandomHex(4) + L".alplugin";

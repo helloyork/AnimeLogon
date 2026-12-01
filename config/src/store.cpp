@@ -1252,7 +1252,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         return Refused(L"package: refused", why);
     const bool hasWallpaper = theme::IsPackageWallpaperRef(th.wallpaper);
     std::vector<std::wstring> componentFiles;  // "<name>.xml", for each components/<name>.xml
-    std::vector<std::wstring> format2Dirs;     // "<name>", a folder for each components/<name>.alcomponent
+    std::vector<std::wstring> format2Dirs;     // "<name>", a folder for each components/<name>.alcomp
     for (const std::wstring &file : theme::PackageFiles(th)) {
         if (!theme::IsPackageComponentRef(file)) continue;
         const std::wstring leaf = file.substr(file.find(L'/') + 1);
@@ -1309,7 +1309,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (!ReadStagedComponent(dir + L"\\" + kComponentsDirName + L"\\" + name, &staged[L"components/" + name].key, &why))
             return Refused(L"package: refused", why);
     for (const std::wstring &name : format2Dirs) {
-        Staged &s = staged[L"components/" + name + L".alcomponent"];
+        Staged &s = staged[L"components/" + name + L".alcomp"];
         s.format2 = true;
         if (!ReadStagedFormat2(dir + L"\\" + kComponentsDirName + L"\\" + name, &s.files, &why))
             return Refused(L"package: refused", L"components\\" + name + L": " + why);

@@ -5,18 +5,18 @@
 //   component_check <path>...
 //       Checks each path: a component file (an .xml whose root element is <component>), a theme
 //       package (.altheme), or a folder laid out as one (theme.xml, components\<name>.xml or
-//       components\<name>.alcomponent for a format 2 component, and
+//       components\<name>.alcomp for a format 2 component, and
 //       optionally one wallpaper.mp4, .png, .jpg or .webp, one music file, font files as
 //       fonts\<sha256 of the file>.ttf, .otf or .ttc, and a preview.png). A package is checked
 //       as the settings app's importer checks it, except that the wallpaper is not decoded; on top
 //       of that, every value theme.xml sets must be one its component takes, since any other is
 //       ignored when the theme is shown.
-//       A format 2 component -- a component.alc, standing for its folder, or an .alcomponent -- is
+//       A format 2 component -- a component.alc, standing for its folder, or an .alcomp -- is
 //       read as the importer reads it, every asset decoded as the import decodes it; what it reads
 //       and what it may do are summarised.
 //   component_check --pack <folder> <out.altheme>
 //       Checks the folder as above and writes it as an .altheme (a zip of stored entries).
-//   component_check --pack-component <folder> <out.alcomponent>
+//   component_check --pack-component <folder> <out.alcomp>
 //       Checks a format 2 component's folder (component.alc, assets\, lib\) and packs it.
 //   component_check --builtin <id>
 //       Prints a built-in component (clock, battery, media, countdown, spectrum) to start from.
@@ -363,7 +363,7 @@ int CheckReference(const fs::path &file) {
 // A theme package's entries, from an .altheme or a folder laid out as one.
 struct Contents {
     std::map<std::string, std::string> xml;     // theme.xml and components/<name>.xml, by entry name
-    std::map<std::string, std::vector<uint8_t>> packed;  // components/<name>.alcomponent, by entry name
+    std::map<std::string, std::vector<uint8_t>> packed;  // components/<name>.alcomp, by entry name
     std::map<std::string, fs::path> files;      // every entry, and where it is when it is a file on disk
     std::string wallpaper;                      // its entry name, if there is one
     std::string music;                          // likewise
@@ -395,7 +395,7 @@ bool FromFolder(const fs::path &folder, Contents *c, std::vector<std::wstring> *
         package::Kind kind = package::Kind::Theme;
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             problems->push_back(FromUtf8(name) + L" is not part of a theme package (names are lowercase: theme.xml, "
-                                                 L"components/<name>.xml or .alcomponent, wallpaper.<ext>, music.<ext>, "
+                                                 L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext>, "
                                                  L"fonts/<sha256>.<ttf|otf|ttc>, preview.png)");
             continue;
         }
@@ -533,7 +533,7 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
     std::map<std::wstring, skin::Skin> components;
     for (const std::wstring &file : named) {
         if (theme::IsPackageFormat2Ref(file)) {
-            // Its own archive, checked as an .alcomponent imported on its own would be.
+            // Its own archive, checked as an .alcomp imported on its own would be.
             const auto packed = c.packed.find(ToUtf8(file));
             if (packed == c.packed.end()) {
                 problems->push_back(L"theme.xml names " + file + L", which is missing");
@@ -591,15 +591,15 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
     *summary = Format(L"theme \"%s\", %zu component(s)", t.name.c_str(), t.components.size());
 }
 
-// A format 2 component's files by their names in an .alcomponent: from the archive, or from the
+// A format 2 component's files by their names in an .alcomp: from the archive, or from the
 // folder a component.alc is in (component.alc, assets/..., lib/<name>.lua).
 bool Format2Files(const fs::path &path, std::map<std::string, std::vector<uint8_t>> *files, std::vector<std::wstring> *problems) {
     std::wstring why;
-    if (_wcsicmp(path.extension().c_str(), L".alcomponent") == 0) {
+    if (_wcsicmp(path.extension().c_str(), L".alcomp") == 0) {
         package::Reader reader;
         if (!reader.Open(path.wstring(), &why)) {
             problems->push_back(why);
-            if (reader.Compressed()) problems->push_back(L"an .alcomponent must be a zip of stored entries: use component_check --pack-component");
+            if (reader.Compressed()) problems->push_back(L"an .alcomp must be a zip of stored entries: use component_check --pack-component");
             return false;
         }
         for (const package::Entry &e : reader.Entries()) {
@@ -632,7 +632,7 @@ bool Format2Files(const fs::path &path, std::map<std::string, std::vector<uint8_
     return true;
 }
 
-// Checks a format 2 component's files (by their names in an .alcomponent) as the importer would,
+// Checks a format 2 component's files (by their names in an .alcomp) as the importer would,
 // and says what it is; `out` (optional) receives it when it reads.
 void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files, std::vector<std::wstring> *problems,
                        std::vector<std::wstring> *notes, std::wstring *summary, std::shared_ptr<alc::Component> *out) {
@@ -928,7 +928,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (out) *out = c;
 }
 
-// The same for a component.alc (standing for its folder) or an .alcomponent.
+// The same for a component.alc (standing for its folder) or an .alcomp.
 void CheckFormat2(const fs::path &path, std::vector<std::wstring> *problems, std::vector<std::wstring> *notes, std::wstring *summary) {
     std::map<std::string, std::vector<uint8_t>> files;
     if (!Format2Files(path, &files, problems)) return;
@@ -959,7 +959,7 @@ bool CheckPath(const fs::path &path) {
     std::wstring summary;
     std::error_code ec;
     const std::wstring shown = path.wstring();
-    if (_wcsicmp(path.extension().c_str(), L".alc") == 0 || _wcsicmp(path.extension().c_str(), L".alcomponent") == 0) {
+    if (_wcsicmp(path.extension().c_str(), L".alc") == 0 || _wcsicmp(path.extension().c_str(), L".alcomp") == 0) {
         CheckFormat2(path, &problems, &notes, &summary);
     } else if (fs::is_directory(path, ec) || path.filename() == L"theme.xml") {
         // A theme.xml is checked with the folder it is in, as the package it belongs to.

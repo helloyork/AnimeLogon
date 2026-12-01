@@ -1271,7 +1271,7 @@ TEST(ImportFormat2Component) {
     WriteAll(broken + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/><panel><text>{nosuch}</text></panel>"));
     CHECK(store::CommitComponent(t, kIdB, broken) == commit::kFailed);
 
-    // An .alcomponent: the same files, packed.
+    // An .alcomp: the same files, packed.
     std::vector<package::Item> items = {{"component.alc", L"", std::vector<uint8_t>(alcText.begin(), alcText.end())},
                                         {"assets/sun.svg", L"", std::vector<uint8_t>(svg.begin(), svg.end())},
                                         {"assets/sub/dot.png", L"", png}};
@@ -1279,7 +1279,7 @@ TEST(ImportFormat2Component) {
     CHECK(package::WriteToMemory(items, &zip, &why));
     package::Reader reader;
     CHECK(reader.OpenBytes(zip, &why));
-    const std::wstring packed = scratch + L"\\sky.alcomponent";
+    const std::wstring packed = scratch + L"\\sky.alcomp";
     WriteAll(packed, zip.data(), zip.size());
     const std::wstring fromZip = ImportDir(scratch);
     CHECK(staging::Component(packed, fromZip).ok && Exists(fromZip + L"\\images\\sub\\dot.png.bmp"));
@@ -1424,7 +1424,7 @@ TEST(ThemePackageCarriesFormat2Component) {
     std::vector<package::Item> items;
     std::wstring error;
     CHECK(exporter::Build(L"default", s, disk, scratch, &items, &error));
-    const std::string packedName = "components/" + ToUtf8(kIdA) + ".alcomponent";
+    const std::string packedName = "components/" + ToUtf8(kIdA) + ".alcomp";
     CHECK(items.size() == 2 && items[0].name == "theme.xml" && items[1].name == packedName);
     std::vector<uint8_t> zip;
     CHECK(package::WriteToMemory(items, &zip, &why));

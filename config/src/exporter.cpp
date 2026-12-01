@@ -87,7 +87,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         if (c.format2) {
             // A format 2 component goes in as its own archive: component.alc with its assets and
             // modules. The bitmaps decoded from the assets are made again when it is imported.
-            const std::wstring file = L"components/" + i.ref + L".alcomponent";
+            const std::wstring file = L"components/" + i.ref + L".alcomp";
             std::vector<std::wstring> names;
             if (c.folder.empty() || !Format2Files(c.folder, &names, package::kMaxComponentEntries - 1))
                 return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": its files cannot be listed");

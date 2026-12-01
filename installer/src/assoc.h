@@ -1,6 +1,6 @@
-// Theme packages and plugins open in AnimeLogon: double-clicking an .altheme or .alplugin file starts
-// the settings app with its path, which imports the theme or installs the plugin
-// (app/src/arguments.h). Registered for every account, as AnimeLogon is installed: for each type a
+// Theme packages, component packages and plugins open in AnimeLogon: double-clicking an .altheme,
+// .alcomp or .alplugin file starts the settings app with its path, which imports the theme or
+// the component, or installs the plugin (app/src/arguments.h). Registered for every account, as AnimeLogon is installed: for each type a
 // ProgID of AnimeLogon's own under HKLM\Software\Classes, and the extension pointing to it. A
 // person's own choice (Explorer's UserChoice, under HKCU) is never touched, nor is any other
 // extension. Scenes (.alscene) are not registered while the importer turns them away
@@ -22,6 +22,7 @@ struct Type {
 };
 constexpr Type kTheme{L".altheme", L"AnimeLogon.Theme"};
 constexpr Type kPlugin{L".alplugin", L"AnimeLogon.Plugin"};
+constexpr Type kComponent{L".alcomp", L"AnimeLogon.Component"};
 
 // One string value under HKLM\Software\Classes: its key below Classes, its name (empty for the
 // key's default value) and its data. With `ifFree` it is written only where the value is absent,

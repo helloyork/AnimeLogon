@@ -21,14 +21,14 @@
 //                                   most files::kMaxFontBytes. That theme.xml names each and that
 //                                   its bytes are what its name says is the importer's check.
 //   components/<name>.xml           0 to kMaxComponents in all, <name> matching
-//   components/<name>.alcomponent   [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
-//                                   each .alcomponent (a format 2 component's own archive,
+//   components/<name>.alcomp        [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
+//                                   each .alcomp (a format 2 component's own archive,
 //                                   below) at most kMaxPackedComponentBytes
 //   (The wallpaper and component names are checked by theme::IsPackageWallpaperRef and
 //   theme::IsPackageComponentRef, so an entry is allowed exactly when theme.xml could name it.)
 //   preview.png                     optional; at most kMaxPreviewBytes
 //
-// .alcomponent, a format 2 component packed for sharing (alc.h), is the same kind of archive
+// .alcomp, a format 2 component packed for sharing (alc.h), is the same kind of archive
 // holding instead:
 //   component.alc                   exactly one; at most alc::kMaxBytes
 //   assets/...                      its images and sounds (alc::IsAssetPath); each at most kMaxPartBytes
@@ -119,7 +119,7 @@ struct Entry {
     std::string name;       // as in the archive, for example "components/clock.xml"
     Kind kind = Kind::Theme;
     std::string extension;  // "xml", "mp4", "png", "jpg" or "webp"
-    std::string component;  // Kind::Component: <name> in components/<name>.xml or .alcomponent; otherwise empty
+    std::string component;  // Kind::Component: <name> in components/<name>.xml or .alcomp; otherwise empty
     uint32_t size = 0;      // bytes
     uint32_t crc = 0;
     uint64_t offset = 0;    // where the entry's bytes start in the archive

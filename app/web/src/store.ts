@@ -228,7 +228,11 @@ export const multiPanel = (id: string | null) => {
   const i = instOf(id);
   return !!i && (i.panels ?? 1) > 1;
 };
-export const panelKey = (sel: Selection) => (sel.part ? sel.part.split('.')[0] : 'p1');
+// The panel the chosen part is on (p2 for p2.l1.t1), or null when no part is chosen or the part is
+// the whole component's (a format 2 component's reflection): the stage then treats the component
+// as chosen as a whole.
+export const panelOf = (sel: Selection) => (sel.part && /^p\d+(\.|$)/.test(sel.part) ? sel.part.split('.')[0] : null);
+export const panelKey = (sel: Selection) => panelOf(sel) ?? 'p1';
 
 /* --- navigation --- */
 // A theme's page sits under the library's: the library's tab stays chosen while it is open.
@@ -611,10 +615,12 @@ function receive(m: FromNative) {
 // settings page; or the lock-screen preview of what the main display shows. Or a theme package was
 // opened (a double click on an .altheme file), which is imported as from the library: the library.
 // Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
+// Or a component package was (.alcomp), which is imported into the component library: there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
-function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed') {
+function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components') {
   if (state.setup) return;
   if (what === 'feed') return setTab('feed');
+  if (what === 'components') return setTab('components');
   if (what === 'library') {
     // A theme left open under the settings is closed too, or the library's tab would show its page.
     if (state.view === 'theme') leaveTheme();

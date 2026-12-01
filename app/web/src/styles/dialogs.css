@@ -59,6 +59,10 @@
 .kind:hover .kind-icon { background: var(--surface-hover); }
 .kind-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .kind-name { display: flex; align-items: center; gap: 6px; font-size: 14px; line-height: 20px; }
+.kind-more { display: grid; margin-left: auto; padding-left: var(--s2); color: var(--text-3); }
+.kind-more svg { width: 20px; height: 20px; }
+/* The second step's title, with the way back to the first before it. */
+.kinds-title { display: flex; align-items: center; gap: var(--s2); margin-left: -6px; }
 .kind.off { cursor: default; }
 .kind.off:hover,
 .kind.off:active { background: var(--surface-2); }

@@ -29,8 +29,8 @@ export interface Environment {
   wallpaperEngine: boolean; // Wallpaper Engine keeps wallpapers on this computer (app/src/workshop.h)
   steam: boolean;           // the Steam edition, with the Steam Workshop (app/src/host_steam.cpp)
   // The file types each kind of import takes, as extensions without the dot: the ones the file
-  // dialog for that kind lists (app/src/importable.h).
-  importable: Record<ImportKind, string[]>;
+  // dialog for that kind lists (app/src/importable.h). `component` is the component import's.
+  importable: Record<ImportKind, string[]> & { component?: string[] };
   lang: string;        // the language the page is shown in: zh-Hans, zh-Hant, en or ja (i18n.ts)
   langChoice: string;  // the person's own choice of it, or empty when it follows Windows
   monitors: Monitor[];
@@ -417,7 +417,7 @@ export type FromNative =
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
   | { type: 'navigate'; theme: string }
-  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' }
+  | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components' }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
   | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }

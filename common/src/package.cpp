@@ -145,7 +145,7 @@ std::string_view ExtensionOf(std::string_view name) {
 uint64_t CapFor(Kind kind, std::string_view extension) {
     switch (kind) {
     case Kind::Theme: return kMaxXmlBytes;
-    case Kind::Component: return extension == "alcomponent" ? kMaxPackedComponentBytes : kMaxXmlBytes;
+    case Kind::Component: return extension == "alcomp" ? kMaxPackedComponentBytes : kMaxXmlBytes;
     case Kind::Scene: return scenegraph::kMaxTextBytes;
     case Kind::Preview: return kMaxPreviewBytes;
     case Kind::Wallpaper: return extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
@@ -271,7 +271,7 @@ Entry Describe(std::string_view name, Kind kind) {
     e.name = name;
     e.kind = kind;
     e.extension = ExtensionOf(name);
-    if (kind == Kind::Component) e.component = name.substr(11, name.rfind('.') - 11);  // components/<name>.xml or .alcomponent
+    if (kind == Kind::Component) e.component = name.substr(11, name.rfind('.') - 11);  // components/<name>.xml or .alcomp
     return e;
 }
 
