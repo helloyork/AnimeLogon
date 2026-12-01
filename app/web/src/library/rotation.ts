@@ -50,10 +50,11 @@ export const daysText = (days: number) => DAYS.filter((_, i) => days & (1 << i))
 // Whether a period runs past midnight into the next day.
 export const overnight = (p: RotationPeriod) => p.end !== '00:00' && minutesOf(p.end) < minutesOf(p.start);
 
-// How a list moves on, in a few words: 每天 · 每 30 分钟 · 随机; 固定显示 with one theme.
-export function listSummary(r: Rotation, n: number) {
+// How a list moves on, in a few words: 每天 · 每 30 分钟 · 随机; 固定显示 with one theme. `count` is
+// how many themes the list shows, which for the main list can be the theme in use alone while
+// nothing has been added to it (store.ts listShown): the words follow what is shown beside them.
+export function listSummary(r: Rotation, n: number, count = themesOf(r, n).length) {
   const p = n > 0 ? r.periods[n - 1] : undefined;
-  const count = themesOf(r, n).length;
   const rule = ruleOf(r, n);
   const how = !count ? [tr('library.rotation.no_themes')]
     : count === 1 ? [tr('library.rotation.fixed')]
