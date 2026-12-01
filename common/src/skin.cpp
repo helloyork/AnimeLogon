@@ -2068,6 +2068,8 @@ Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wst
         b.parent = a.parent;
         b.follows = a.follows;
         b.whileOff = a.whileOff;
+        b.unit = a.unit;
+        b.zeroNone = a.zeroNone;
         switch (a.kind) {
         case alc::SettingKind::Number:
             b.kind = SettingKind::Number;

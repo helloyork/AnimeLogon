@@ -118,11 +118,13 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
         // The theme's own sets count only while the instance places the component they were
         // written for.
         const theme::Instance *declared = own.Find(instance.id);
+        // A built-in component's values under the keys it had before format 2 are read under its
+        // keys now (Migrated).
         if (declared && declared->ref == instance.ref)
-            Merge(c.skin, declared->sets, L"theme " + id + L": " + instance.id, &c.values, problems);
+            Merge(c.skin, Migrated(instance.ref, declared->sets), L"theme " + id + L": " + instance.id, &c.values, problems);
         const auto o = overrides.instances.find(instance.id);
         if (o != overrides.instances.end())
-            Merge(c.skin, o->second.values, L"theme." + id + L"." + instance.id, &c.values, problems);
+            Merge(c.skin, Migrated(instance.ref, o->second.values), L"theme." + id + L"." + instance.id, &c.values, problems);
         r.components.push_back(std::move(c));
     }
     return r;

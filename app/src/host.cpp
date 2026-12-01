@@ -3048,7 +3048,7 @@ Rechosen Host::Rechoose(const std::wstring &ref) {
     SkinPreview preview;
     for (const theme::Instance &i : edited.components) {
         skin::Skin skin;
-        if (!i.visible || !library_.LoadSkin(i.ref, &skin) || skin.format2) continue;
+        if (!i.visible || !library_.LoadSkin(i.ref, &skin)) continue;
         skin::Values values;
         for (const auto &[key, value] : i.sets)
             if (skin::Accepts(skin, key, value)) values[key] = value;

@@ -66,6 +66,17 @@ export interface View {
   digits: number;
   unit: (v: number) => string;
 }
+// A format 2 number shown in the unit its component declares (alc::Setting::unit): a share as a whole
+// percentage, a frequency in whole hertz, the rest with as many decimals as the step has. None at 0
+// with zeroNone.
+export function unitView(unit: Setting['unit'], zeroNone: boolean, step: number): View {
+  const factor = unit === 'percent' ? 100 : 1;
+  const digits = unit === 'percent' || unit === 'hz' ? 0 : decimals(step);
+  const named = unit === 'percent' ? '%' : unit === 'em' ? 'em' : unit === 'seconds' ? t('unit.seconds') : unit === 'hz' ? 'Hz'
+    : unit === 'degrees' ? '°' : unit === 'times' ? t('unit.times') : '';
+  return { factor, digits, unit: v => (zeroNone && !v ? t('unit.none') : named) };
+}
+
 export function viewFor(key: string, step: number): View {
   const attr = key.split('.').pop() || '', panel = /^p\d+\.[^.]+$/.test(key);
   const plain = (unit: string, digits: number): View => ({ factor: 1, digits, unit: () => unit });
@@ -607,7 +618,8 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
   const common = { id, label: s.label, detail, modified: s.modified, sub, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };
   switch (s.kind) {
     case 'number':
-      return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value} view={viewFor(viewKey ?? s.id, s.step)} write={write} />;
+      return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value}
+        view={s.unit || s.zeroNone ? unitView(s.unit, !!s.zeroNone, s.step) : viewFor(viewKey ?? s.id, s.step)} write={write} />;
     case 'toggle':
       return <ToggleField {...common} value={s.value === 'on'} write={on => write(on ? 'on' : 'off')} />;
     case 'color':

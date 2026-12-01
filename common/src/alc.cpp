@@ -2245,7 +2245,8 @@ private:
         else if (e.name == L"date") s.kind = SettingKind::Date;
         else if (e.name == L"colors") s.kind = SettingKind::Colors;
         else return Fail(eat, L"unknown setting <" + e.name + L">");
-        if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from", L"while"}, {L"from", L"default"}))
+        if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from", L"while", L"unit", L"zero"},
+                            {L"from", L"default"}))
             return false;
         if (e.Find(L"from")) {
             if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the Feed (from)");
@@ -2271,6 +2272,18 @@ private:
         const bool numeric = s.kind == SettingKind::Number;
         if (!numeric && s.kind != SettingKind::Text && (e.Find(L"min") || e.Find(L"max") || e.Find(L"step")))
             return Fail(eat, L"only a number or a text takes min, max or step");
+        // How the page shows a number.
+        if (const std::wstring *u = e.Find(L"unit")) {
+            static const wchar_t *const kUnits[] = {L"percent", L"em", L"seconds", L"hz", L"degrees", L"times"};
+            if (!numeric) return Fail(eat, L"only a number takes a unit");
+            if (!OneOf(*u, kUnits)) return Fail(eat, L"unit is percent, em, seconds, hz, degrees or times, not \"" + *u + L"\"");
+            s.unit = *u;
+        }
+        if (const std::wstring *z = e.Find(L"zero")) {
+            if (!numeric) return Fail(eat, L"only a number takes zero");
+            if (*z != L"none") return Fail(eat, L"zero=\"none\" has the page say None at 0; it takes no other value");
+            s.zeroNone = true;
+        }
         if (numeric) {
             if ((e.Find(L"min") && !ParseNumber(Get(e, L"min"), &s.min)) || (e.Find(L"max") && !ParseNumber(Get(e, L"max"), &s.max)) ||
                 (e.Find(L"step") && !ParseNumber(Get(e, L"step"), &s.step)) || s.min > s.max || s.step <= 0)

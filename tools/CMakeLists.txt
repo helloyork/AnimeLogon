@@ -46,6 +46,8 @@ add_test(NAME component_examples COMMAND component_check ${component_examples} $
 file(GLOB format2_examples CONFIGURE_DEPENDS ${component_skill}/examples/*/component.alc)
 add_test(NAME component_format2_examples COMMAND component_check ${format2_examples})
 add_test(NAME component_reference COMMAND component_check --check-reference ${component_skill}/reference/attributes.md)
+# The built-in components written in format 2 (common/components/*.alc) read with nothing to note.
+add_test(NAME component_builtins COMMAND component_check --check-builtins)
 
 # Plugins checked by AnimeLogon's own reader, their file lists written and plugin folders packed
 # (skills/animelogon-plugins). The skill's example manifest is one AnimeLogon accepts.

@@ -8,12 +8,15 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/spectrum.h"
 #include "animelogon/text.h"
 #include "animelogon/audiocapture.h"
+
+#include "format1_spectrum.h"
 
 using namespace animelogon;
 
@@ -142,32 +145,102 @@ TEST(SpectrumComponentComesBuiltIn) {
     const skin::Text &t = r.panels[0].lines[0].texts[0];
     CHECK(t.spectrum && t.name == L"a1" && t.length == 13.0f && t.audio.bands == 64);
     CHECK(t.audio.mode == skin::Mode::Bars && t.audio.gradient == skin::Gradient::Horizontal && t.audio.idleOpacity == 1.0f);
-    // Its settings, and adjustments element by element.
-    r = skin::Resolve(s, {{L"bands", L"32"}, {L"mode", L"line"}, {L"hide", L"on"}, {L"p1.l1.a1.bass", L"middle"},
-                          {L"p1.l1.a1.peak", L"0.8"}, {L"sensitivity", L"2.5"}});
+    // Its settings at the top, in its group of the Properties card, and its ready-made shadow.
+    r = skin::Resolve(s, {{L"bands", L"32"}, {L"mode", L"line"}, {L"hide", L"on"}, {L"spectrum.bass", L"middle"},
+                          {L"spectrum.peak", L"0.8"}, {L"sensitivity", L"2.5"}, {L"shadow.opacity", L"0.5"}});
     const skin::Text &u = r.panels[0].lines[0].texts[0];
     CHECK(u.audio.bands == 32 && u.audio.mode == skin::Mode::Line && u.audio.idleOpacity == 0.0f);
     CHECK(u.audio.bass == skin::Bass::Middle && u.audio.peak == 0.8f && u.audio.sensitivity == 2.5f);
-    CHECK(skin::Accepts(s, L"p1.l1.a1.bands", L"100") && !skin::Accepts(s, L"p1.l1.a1.bands", L"200"));
-    CHECK(!skin::Accepts(s, L"p1.l1.a1.bands", L"40.5") && !skin::Accepts(s, L"p1.l1.a2.bands", L"40"));
-    CHECK(skin::Accepts(s, L"p1.l1.a1.colors", L"#123456 0%, #ABCDEF 100%") && skin::IsAdjustmentKey(L"p1.l1.a1.smoothing"));
-    CHECK(!skin::Accepts(s, L"p1.l1.a1.color", L"#123456") && !skin::Accepts(s, L"p1.l1.a1.end-color", L"#123456"));
+    CHECK(r.panels[0].shadows.size() == 1 && r.panels[0].shadows[0].opacity == 0.5f);
+    CHECK(skin::Accepts(s, L"bands", L"100") && !skin::Accepts(s, L"bands", L"200") && skin::Accepts(s, L"bands", L"4"));
     CHECK(s.Find(L"colors") && s.Find(L"colors")->kind == skin::SettingKind::Colors && skin::Accepts(s, L"colors", L"#FF0000 0%"));
     CHECK(!skin::Accepts(s, L"bands", L"129") && skin::Accepts(s, L"bands", L"128"));
-    const std::vector<skin::Part> parts = skin::Parts(s);
-    const auto part = std::find_if(parts.begin(), parts.end(), [](const skin::Part &p) { return p.key == L"p1.l1.a1"; });
-    CHECK(part != parts.end() && part->label == L"频谱");
-    if (part != parts.end()) {
-        auto offers = [&](const wchar_t *key) {
-            return std::any_of(part->adjustments.begin(), part->adjustments.end(),
-                               [&](const skin::Adjustment &a) { return a.key == key; });
-        };
-        CHECK(offers(L"p1.l1.a1.mode") && offers(L"p1.l1.a1.peak") && offers(L"p1.l1.a1.low"));
-        CHECK(!offers(L"p1.l1.a1.space"));  // nothing comes before it on its line
-    }
-    // A low frequency above the high one still leaves the bands an octave to spread over.
-    const skin::Text &v = skin::Resolve(s, {{L"p1.l1.a1.low", L"1000"}, {L"p1.l1.a1.high", L"500"}}).panels[0].lines[0].texts[0];
+    CHECK(skin::Accepts(s, L"spectrum.peak", L"1") && skin::Accepts(s, L"p1.anchor", L"top") && !skin::Accepts(s, L"p1.l1.a1.peak", L"1"));
+    const alc::Group *group = s.format2 ? s.format2->FindGroup(L"spectrum") : nullptr;
+    CHECK(group && group->properties && group->label == L"频谱" && group->toggle == L"spectrum.show");
+    CHECK(s.format2 && s.format2->FindGroup(L"shadow") && s.format2->FindGroup(L"animation"));
+    // A number's unit as the page shows it.
+    CHECK(s.Find(L"spectrum.gap") && s.Find(L"spectrum.gap")->unit == L"percent" && s.Find(L"spectrum.low")->unit == L"hz");
+    CHECK(s.Find(L"flow") && s.Find(L"flow")->unit == L"seconds" && s.Find(L"flow")->zeroNone);
+    // A low frequency as high as the high one still leaves the bands an octave to spread over.
+    const skin::Text &v = skin::Resolve(s, {{L"spectrum.low", L"1000"}, {L"spectrum.high", L"1000"}}).panels[0].lines[0].texts[0];
     CHECK(v.audio.low == 1000.0f && v.audio.high == 2000.0f);
+}
+
+// What 1.0 kept for a placement of the spectrum, under its format 1 keys, is read under its keys now:
+// settings by their ids, the spectrum's own adjustments in its group, its shadow and how it comes in
+// in the ready-made groups, where it is and how large on the panel. An adjustment wins over the
+// setting that fed it, as in 1.0.
+TEST(SpectrumKeepsWhat10Kept) {
+    const skin::Values old = {{L"position", L"top"},          {L"size", L"9"},           {L"mode", L"line"},
+                              {L"p1.l1.a1.mode", L"area"},     {L"p1.l1.a1.length", L"20"}, {L"p1.l1.a1.bass", L"middle"},
+                              {L"p1.l1.a1.idle-opacity", L"0.3"}, {L"p1.s1.opacity", L"0.6"}, {L"p1.enter", L"rise"},
+                              {L"p1.opacity", L"0.8"},         {L"p1.offset-x", L"4"},      {L"hide", L"off"}};
+    const skin::Values now = Migrated(L"spectrum", old);
+    const skin::Values expected = {{L"p1.anchor", L"top"},  {L"p1.size", L"9"},          {L"mode", L"area"},
+                                   {L"width", L"20"},       {L"spectrum.bass", L"middle"}, {L"idle_opacity", L"0.3"},
+                                   {L"shadow.opacity", L"0.6"}, {L"animation.effect", L"rise"}, {L"opacity", L"0.8"},
+                                   {L"p1.offset-x", L"4"},  {L"hide", L"off"}};
+    CHECK(now == expected);
+    CHECK(Migrated(L"battery", old) == old);
+    CHECK(OldKeys(L"spectrum", L"mode") == std::vector<std::wstring>{L"p1.l1.a1.mode"});
+    CHECK(OldKeys(L"spectrum", L"shadow.color") == std::vector<std::wstring>{L"p1.s1.color"} && OldKeys(L"spectrum", L"hide").empty());
+    // Every value moved is one the component takes, and draws.
+    skin::Skin s;
+    CHECK(BuiltInComponent(L"spectrum", &s));
+    for (const auto &[key, value] : now) CHECK(skin::Accepts(s, key, value));
+    const skin::Resolved r = skin::Resolve(s, now);
+    CHECK(r.panels.size() == 1 && r.panels[0].anchor == 1 && r.panels[0].size == 9.0f && r.panels[0].opacity == 0.8f);
+    CHECK(r.panels[0].enter == skin::Enter::Rise && r.panels[0].shadows.size() == 1 && r.panels[0].shadows[0].opacity == 0.6f);
+    const skin::Text &t = r.panels[0].lines[0].texts[0];
+    CHECK(t.audio.mode == skin::Mode::Area && t.length == 20.0f && t.audio.bass == skin::Bass::Middle && t.audio.idleOpacity == 0.3f);
+}
+
+// The built-in spectrum, written in format 2, looks as the format 1 one 1.0 had: drawn as it comes and
+// with what 1.0 kept for a placement (its old keys on the old one, moved to its keys on the new one),
+// the two pictures are the same but for a few edge pixels.
+TEST(SpectrumLooksAsIn10) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    skin::Skin now, before;
+    CHECK(BuiltInComponent(L"spectrum", &now) && skin::Parse(ToUtf8(kFormat1Spectrum), &before, nullptr));
+    Picture background;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 0);
+    // A grey ground, so that the shadows show.
+    for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96, background.bgra[i + 3] = 255;
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    auto draw = [&](const skin::Skin &s, const skin::Values &v, Picture *out) {
+        return preview.Render(background, skin::Resolve(s, v), ClockStyle{}, us, SYSTEMTIME{}, out);
+    };
+    // The share of pixels that differ by more than a little in any channel.
+    auto apart = [&](const skin::Values &old) {
+        Picture a, b;
+        if (!draw(before, old, &a) || !draw(now, Migrated(L"spectrum", old), &b) || a.bgra.size() != b.bgra.size()) return 1.0;
+        size_t off = 0;
+        for (size_t i = 0; i < a.bgra.size(); i += 4)
+            for (int c = 0; c < 3; ++c)
+                if (std::abs((int)a.bgra[i + c] - (int)b.bgra[i + c]) > 12) {
+                    ++off;
+                    break;
+                }
+        return (double)off / (a.bgra.size() / 4);
+    };
+    const std::vector<skin::Values> cases = {
+        {},
+        {{L"position", L"top"}, {L"size", L"9"}, {L"mode", L"line"}, {L"p1.s1.opacity", L"0.6"}, {L"p1.s1.color", L"#203040"}},
+        {{L"width", L"30"}, {L"bands", L"32"}, {L"direction", L"both"}, {L"p1.l1.a1.bass", L"middle"}, {L"p1.l1.a1.peak", L"0.8"},
+         {L"p1.l1.a1.gap", L"0.1"}, {L"p1.l1.a1.radius", L"0"}, {L"gradient", L"vertical"}, {L"p1.opacity", L"0.7"}},
+        {{L"mode", L"area"}, {L"p1.l1.a1.length", L"20"}, {L"p1.l1.a1.height", L"2"}, {L"p1.l1.a1.floor", L"0.2"},
+         {L"colors", L"#FF0000 0%, #00FF00 100%"}, {L"p1.offset-x", L"-10"}, {L"p1.margin", L"12"}},
+    };
+    for (const skin::Values &c : cases) {
+        const double share = apart(c);
+        std::printf("  differing pixels: %.4f%%\n", share * 100);
+        CHECK(share < 0.002);
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
 }
 
 // The output device opens for listening and hands over its samples -- silence, while it plays
@@ -241,7 +314,7 @@ TEST(SpectrumDrawsItsColours) {
     const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
     auto draw = [&](const skin::Values &values) {
         skin::Values v = values;
-        v[L"p1.s1.opacity"] = L"0";
+        v[L"shadow.opacity"] = L"0";
         return preview.Render(background, skin::Resolve(s, v), ClockStyle{}, us, SYSTEMTIME{}, &out, &bounds);
     };
     auto room = [&] {
@@ -306,14 +379,14 @@ TEST(SpectrumMaySpanTheWholeDisplay) {
     const float tall = 0.06f * 540;  // the built-in component's size, 6% of the height
     // Between the margins (5% of the height each side) and the display's edges: as wide as it was
     // set, not drawn smaller.
-    CHECK(draw(skin::Resolve(s, {{L"width", L"28.5"}, {L"p1.s1.opacity", L"0"}})));
+    CHECK(draw(skin::Resolve(s, {{L"width", L"28.5"}, {L"shadow.opacity", L"0"}})));
     D2D1_RECT_F r = box(L"p1.l1.a1");
     CHECK(std::fabs((r.right - r.left) - 28.5f * tall) < 2.0f);
     CHECK(std::fabs((r.bottom - r.top) - tall) < 1.5f);
     // Wider than the display: the display's width, at its own height and place above the bottom,
     // with bars to the very edges.
     for (const wchar_t *anchor : {L"bottom", L"bottom-left", L"bottom-right"}) {
-        CHECK(draw(skin::Resolve(s, {{L"width", L"80"}, {L"p1.anchor", anchor}, {L"p1.s1.opacity", L"0"}})));
+        CHECK(draw(skin::Resolve(s, {{L"width", L"80"}, {L"p1.anchor", anchor}, {L"shadow.opacity", L"0"}})));
         r = box(L"p1.l1.a1");
         CHECK(std::fabs(r.left) <= 1.0f && std::fabs(r.right - 960) <= 1.0f);
         CHECK(std::fabs((r.bottom - r.top) - tall) < 1.5f && std::fabs(r.bottom - 0.95f * 540) < 1.5f);
@@ -391,7 +464,7 @@ TEST(SpectrumIsDrawnWhereItsRoomIs) {
     SkinPreview preview;
     std::vector<SkinView::Bound> bounds;
     const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
-    CHECK(preview.Render(background, skin::Resolve(s, {{L"p1.s1.opacity", L"0"}}), ClockStyle{}, us, SYSTEMTIME{}, &out,
+    CHECK(preview.Render(background, skin::Resolve(s, {{L"shadow.opacity", L"0"}}), ClockStyle{}, us, SYSTEMTIME{}, &out,
                          &bounds));
     const auto room = std::find_if(bounds.begin(), bounds.end(), [](const SkinView::Bound &b) { return b.key == L"p1.l1.a1"; });
     CHECK(room != bounds.end());
@@ -429,7 +502,7 @@ TEST(SpectrumIsDrawnWhereItsRoomIs) {
     for (const wchar_t *mode : {L"bars", L"line", L"area"})
         for (const wchar_t *direction : {L"up", L"down", L"both"}) {
             CHECK(preview.Render(background, skin::Resolve(s, {{L"mode", mode}, {L"direction", direction},
-                                                              {L"p1.l1.a1.peak", L"1"}, {L"p1.l1.a1.bass", L"middle"}}),
+                                                              {L"spectrum.peak", L"1"}, {L"spectrum.bass", L"middle"}}),
                                  ClockStyle{}, us, SYSTEMTIME{}, &out));
             size_t lit = 0;
             for (size_t i = 0; i < out.bgra.size(); i += 4) lit += out.bgra[i] + out.bgra[i + 1] + out.bgra[i + 2] > 60;

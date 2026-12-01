@@ -1,5 +1,7 @@
 #include "livespectrum.h"
 
+#include <algorithm>
+
 #include "animelogon/components.h"
 #include "animelogon/log.h"
 
@@ -19,9 +21,10 @@ constexpr ULONGLONG kListenMs = 3000, kKeepMs = 5000;
 constexpr ULONGLONG kAnalyseMs = 8;
 
 // An instance's component with the values it takes, as the logon screen resolves it.
-bool ResolveInstance(const Library &library, const theme::Instance &i, skin::Resolved *out) {
+bool ResolveInstance(const Library &library, const theme::Instance &i, skin::Resolved *out, bool *format2 = nullptr) {
     skin::Skin skin;
     if (!library.LoadSkin(i.ref, &skin)) return false;
+    if (format2) *format2 = skin.format2 != nullptr;
     skin::Values values;
     for (const auto &[key, value] : i.sets)
         if (skin::Accepts(skin, key, value)) values[key] = value;
@@ -36,6 +39,9 @@ bool HoldsSpectrum(const skin::Panel &panel) {
     return false;
 }
 
+// The key a drawn panel is placed by: a format 2 one's own place among the markup's panels.
+size_t PanelNumber(const skin::Resolved &r, size_t k) { return r.panels[k].part > 0 ? (size_t)r.panels[k].part : k + 1; }
+
 }  // namespace
 
 std::vector<std::wstring> LiveSpectrum::Panels(const theme::Theme &theme) const {
@@ -44,7 +50,7 @@ std::vector<std::wstring> LiveSpectrum::Panels(const theme::Theme &theme) const 
         skin::Resolved r;
         if (!i.visible || !ResolveInstance(library_, i, &r)) continue;
         for (size_t k = 0; k < r.panels.size(); ++k)
-            if (HoldsSpectrum(r.panels[k])) out.push_back(i.id + L".p" + std::to_wstring(k + 1));
+            if (HoldsSpectrum(r.panels[k])) out.push_back(i.id + L".p" + std::to_wstring(PanelNumber(r, k)));
     }
     return out;
 }
@@ -53,7 +59,15 @@ theme::Theme LiveSpectrum::Without(const theme::Theme &theme) const {
     theme::Theme out = theme;
     for (theme::Instance &i : out.components) {
         skin::Resolved r;
-        if (!i.visible || !ResolveInstance(library_, i, &r)) continue;
+        bool format2 = false;
+        if (!i.visible || !ResolveInstance(library_, i, &r, &format2)) continue;
+        // A format 2 panel's opacity is its component's to say, not a value given from outside: the
+        // component is left out when every panel it draws holds a spectrum (one that also draws
+        // something else keeps it under the moving one).
+        if (format2) {
+            if (!r.panels.empty() && std::all_of(r.panels.begin(), r.panels.end(), HoldsSpectrum)) i.visible = false;
+            continue;
+        }
         for (size_t k = 0; k < r.panels.size(); ++k)
             if (HoldsSpectrum(r.panels[k])) i.sets[L"p" + std::to_wstring(k + 1) + L".opacity"] = L"0";
     }
@@ -66,8 +80,11 @@ bool LiveSpectrum::Frame(const std::wstring &stream, const theme::Theme &theme, 
     for (const theme::Instance &i : theme.components)
         if (i.id == instance && i.visible) found = &i;
     skin::Resolved r;
-    if (!found || !panel || !ResolveInstance(library_, *found, &r) || panel > r.panels.size()) return false;
-    skin::Panel alone = std::move(r.panels[panel - 1]);
+    if (!found || !panel || !ResolveInstance(library_, *found, &r)) return false;
+    size_t k = 0;
+    while (k < r.panels.size() && PanelNumber(r, k) != panel) ++k;
+    if (k == r.panels.size()) return false;
+    skin::Panel alone = std::move(r.panels[k]);
     r.panels.assign(1, std::move(alone));
 
     const ULONGLONG now = GetTickCount64();

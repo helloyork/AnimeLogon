@@ -358,6 +358,10 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
 
 Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<std::wstring> *problems) {
     Theme e = theme;
+    // A built-in component's values kept under the keys it had before it was written in format 2
+    // are read under its keys now (Migrated), the theme's own and the person's apart, so the
+    // person's still win.
+    for (Instance &i : e.components) i.sets = Migrated(i.ref, i.sets);
     if (overrides.wallpaper) e.wallpaper = *overrides.wallpaper;
     if (overrides.fit) e.fit = *overrides.fit;
     if (overrides.focus) e.focus = *overrides.focus;
@@ -380,13 +384,13 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
                 instance->sets.clear();
             }
             if (o.visible) instance->visible = *o.visible;
-            for (const auto &[key, value] : o.values) instance->sets[key] = value;
+            for (const auto &[key, value] : Migrated(instance->ref, o.values)) instance->sets[key] = value;
         } else if (!o.ref) {
             if (problems) problems->push_back(L"instance " + id + L" is not in the theme and is given no component -- ignored");
         } else if (e.components.size() >= kMaxInstances) {
             if (problems) problems->push_back(L"instance " + id + L" would make more than " + std::to_wstring(kMaxInstances) + L" -- ignored");
         } else {
-            e.components.push_back({id, *o.ref, o.visible.value_or(true), o.values});
+            e.components.push_back({id, *o.ref, o.visible.value_or(true), Migrated(*o.ref, o.values)});
         }
     }
     return e;

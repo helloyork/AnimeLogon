@@ -109,7 +109,7 @@ what the person sees:
 
 | Element | Value in expressions | Attributes |
 |---|---|---|
-| `<number>` | a number | `min`, `max`, `step` |
+| `<number>` | a number | `min`, `max`, `step`; `unit` and `zero` (below) |
 | `<toggle>` | `true` or `false` | the settings shown under it, as children |
 | `<choice>` | the chosen `<option value>`; with `from` and none chosen, `nil` | `<option value="..." label="..."/>` children; `from` ([options from the store](#options-from-the-store)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
@@ -118,6 +118,12 @@ what the person sees:
 | `<text>` | a string, at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family name, `""` for the default; a font file imported in the app is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id}` | `default` is required: `"31.23,121.47"` |
+
+A `<number>` may say how the page shows it. `unit="percent"` shows a share from 0 to 1 as a whole
+percentage (0.35 as 35 %); `em`, `seconds`, `hz` (whole hertz), `degrees` and `times` follow the
+number; without one it is a plain number. `zero="none"` has the page say None at 0, for a value that
+turns something off there (`<number id="flow" unit="seconds" zero="none"/>`). Neither changes the
+value the markup reads.
 
 Every setting has `id` (a lowercase letter, then lowercase letters, digits and `_`, at most 32),
 `label`, an optional `detail`, and a `default`. Written out, the default is a value the setting can

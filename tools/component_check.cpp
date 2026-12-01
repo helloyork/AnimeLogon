@@ -19,6 +19,7 @@
 //   component_check --pack-component <folder> <out.alcomp>
 //       Checks a format 2 component's folder (component.alc, assets\, lib\) and packs it.
 //   component_check --builtin <id>
+//   component_check --check-builtins
 //       Prints a built-in component (clock, battery, media, countdown, spectrum) to start from.
 //   component_check --write-reference <file>
 //   component_check --check-reference <file>
@@ -1009,6 +1010,30 @@ bool CheckPath(const fs::path &path) {
     return problems.empty();
 }
 
+// The built-in components written in format 2, each checked as a component.alc alone in a folder, and
+// held to having nothing to note: they are the starting points others copy (BuiltInSource).
+int CheckBuiltIns() {
+    bool ok = true;
+    for (const std::wstring &id : BuiltInComponents()) {
+        std::string source;
+        bool format2 = false;
+        if (!BuiltInSource(id, &source, &format2) || !format2) continue;
+        std::error_code ec;
+        const fs::path dir = fs::temp_directory_path(ec) / (L"animelogon-builtin-" + id + L"-" + std::to_wstring(GetCurrentProcessId()));
+        fs::create_directories(dir, ec);
+        std::ofstream(dir / L"component.alc", std::ios::binary).write(source.data(), (std::streamsize)source.size());
+        std::vector<std::wstring> problems, notes;
+        std::wstring summary;
+        CheckFormat2(dir / L"component.alc", &problems, &notes, &summary);
+        fs::remove_all(dir, ec);
+        for (const std::wstring &p : problems) Print(id + L": " + p);
+        for (const std::wstring &n : notes) Print(id + L": note: " + n);
+        if (problems.empty() && notes.empty()) Print(id + L": ok, " + summary);
+        ok = ok && problems.empty() && notes.empty();
+    }
+    return ok ? 0 : 1;
+}
+
 int Pack(const fs::path &folder, const fs::path &out) {
     std::vector<std::wstring> problems, notes;
     std::wstring summary;
@@ -1031,6 +1056,7 @@ int Usage() {
     std::fwprintf(stderr, L"usage: component_check <component.xml | theme.altheme | package folder>...\n"
                           L"       component_check --pack <package folder> <out.altheme>\n"
                           L"       component_check --builtin clock|battery|media|countdown|spectrum\n"
+                          L"       component_check --check-builtins\n"
                           L"       component_check --write-reference <file> | --check-reference <file>\n");
     return 2;
 }
@@ -1046,10 +1072,11 @@ int wmain(int argc, wchar_t **argv) {
     if (first == L"--pack-component") return argc == 4 ? PackComponent(argv[2], argv[3]) : Usage();
     if (first == L"--write-reference") return argc == 3 ? WriteReference(argv[2]) : Usage();
     if (first == L"--check-reference") return argc == 3 ? CheckReference(argv[2]) : Usage();
+    if (first == L"--check-builtins") return argc == 2 ? CheckBuiltIns() : Usage();
     if (first == L"--builtin") {
-        skin::Skin s;
-        if (argc != 3 || !BuiltInComponent(argv[2], &s)) return Usage();
-        std::fwprintf(stdout, L"%s", FromUtf8(skin::Normalize(s)).c_str());
+        std::string source;
+        if (argc != 3 || !BuiltInSource(argv[2], &source)) return Usage();
+        std::fwprintf(stdout, L"%s", FromUtf8(source).c_str());
         return 0;
     }
     if (first.size() > 1 && first[0] == L'-') return Usage();

@@ -153,54 +153,36 @@ std::string CountdownText() {
 )");
 }
 
-// The sound the output device is playing, as a wide band of bars at the bottom of the screen:
-// what is playing in the signed-in person's session while their screen is locked, and the
-// wallpaper's own sound track when it has one. At rest, while nothing is heard, the bars lie low.
-std::string SpectrumText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="音频频谱" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="频谱的高度，以屏幕高度的百分比计。" default="6" min="2" max="30" step="0.1"/>
-    <number id="width" label="宽度" detail="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。" default="13" min="2" max="80" step="0.1"/>
-    <choice id="mode" label="样式" default="bars">
-      <option value="bars" label="柱形"/>
-      <option value="line" label="曲线"/>
-      <option value="area" label="填充曲线"/>
-    </choice>
-    <choice id="direction" label="方向" detail="频段自基线伸展的方向；双向时自中线向两侧伸展。" default="up">
-      <option value="up" label="向上"/>
-      <option value="down" label="向下"/>
-      <option value="both" label="双向"/>
-    </choice>
-    <number id="bands" label="频段数量" default="64" min="8" max="128" step="1"/>
-    <colors id="colors" label="颜色" detail="渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
-    <choice id="gradient" label="渐变方向" detail="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。" default="horizontal">
-      <option value="horizontal" label="水平"/>
-      <option value="vertical" label="垂直"/>
-      <option value="level" label="按高度"/>
-    </choice>
-    <number id="flow" label="颜色流动" detail="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。" default="0" min="0" max="30" step="0.5"/>
-    <number id="sensitivity" label="灵敏度" detail="数值越大，较轻的声音也会使频段升得越高。" default="1" min="0.1" max="5" step="0.05"/>
-    <number id="smoothing" label="平滑度" detail="数值越大，频段的升降越平缓。" default="0.5" min="0" max="0.95" step="0.01"/>
-    <toggle id="hide" label="无声音时隐藏" detail="没有声音播放时，频谱淡出。" default="off" on="0" off="1"/>
-  </settings>
-  <panel anchor="$position" size="$size" margin="5">
-    <line>
-      <spectrum label="频谱" length="$width" bands="$bands" mode="$mode" direction="$direction" colors="$colors" gradient="$gradient" flow="$flow" sensitivity="$sensitivity" smoothing="$smoothing" idle-opacity="$hide" gap="0.35" radius="0.5" floor="0.05"/>
-    </line>
-    <shadow label="阴影" blur="0.06" opacity="0.25" y="0.02"/>
-  </panel>
-</component>
-)");
-}
-
 struct BuiltIn {
     const wchar_t *id;
     std::string (*text)();
 };
-const BuiltIn kBuiltIns[] = {
-    {L"battery", BatteryText}, {L"media", MediaText}, {L"countdown", CountdownText}, {L"spectrum", SpectrumText}};
+const BuiltIn kBuiltIns[] = {{L"battery", BatteryText}, {L"media", MediaText}, {L"countdown", CountdownText}};
+
+// The built-in components written as format 2: common/components/<id>.alc, built in by
+// common/CMakeLists.txt as the files' bytes. They are templates too, and are read and drawn as any
+// imported component.alc is.
+struct BuiltInFile {
+    const wchar_t *id;
+    const unsigned char *bytes;
+    size_t size;
+};
+#include "animelogon/builtin_components.inc"
+
+// The order the component library lists the built-in ones in, after the clock.
+const wchar_t *const kBuiltInOrder[] = {L"battery", L"media", L"countdown", L"spectrum"};
+
+const BuiltInFile *BuiltInAlc(const std::wstring &id) {
+    for (const BuiltInFile &f : kBuiltInFiles)
+        if (id == f.id) return &f;
+    return nullptr;
+}
+
+const BuiltIn *BuiltInXml(const std::wstring &id) {
+    for (const BuiltIn &b : kBuiltIns)
+        if (id == b.id) return &b;
+    return nullptr;
+}
 
 bool IsHexId(const std::wstring &id) {
     if (id.size() != 16) return false;
@@ -249,10 +231,24 @@ bool IsBuiltInComponent(const std::wstring &id) {
 const std::vector<std::wstring> &BuiltInComponents() {
     static const std::vector<std::wstring> ids = [] {
         std::vector<std::wstring> out{kClockComponent};
-        for (const BuiltIn &b : kBuiltIns) out.push_back(b.id);
+        for (const wchar_t *id : kBuiltInOrder)
+            if (BuiltInXml(id) || BuiltInAlc(id)) out.push_back(id);
         return out;
     }();
     return ids;
+}
+
+bool BuiltInSource(const std::wstring &id, std::string *utf8, bool *format2) {
+    if (const BuiltInFile *f = BuiltInAlc(id)) {
+        utf8->assign((const char *)f->bytes, f->size);
+        if (format2) *format2 = true;
+        return true;
+    }
+    skin::Skin s;
+    if (!BuiltInComponent(id, &s)) return false;
+    *utf8 = skin::Normalize(s);
+    if (format2) *format2 = false;
+    return true;
 }
 
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
@@ -260,21 +256,68 @@ bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
         *component = skin::Default();
         return true;
     }
-    for (const BuiltIn &b : kBuiltIns)
-        if (id == b.id) {
-            static std::map<std::wstring, skin::Skin> parsed;
-            static std::mutex lock;
-            std::lock_guard<std::mutex> hold(lock);
-            auto it = parsed.find(id);
-            if (it == parsed.end()) {
-                skin::Skin s;
-                if (!skin::Parse(b.text(), &s, nullptr)) return false;
-                it = parsed.emplace(id, std::move(s)).first;
-            }
-            *component = it->second;
-            return true;
+    const BuiltIn *xml = BuiltInXml(id);
+    const BuiltInFile *alc = BuiltInAlc(id);
+    if (!xml && !alc) return false;
+    static std::map<std::wstring, skin::Skin> parsed;
+    static std::mutex lock;
+    std::lock_guard<std::mutex> hold(lock);
+    auto it = parsed.find(id);
+    if (it == parsed.end()) {
+        skin::Skin s;
+        if (alc) {
+            // It has no folder: no assets, and nothing it imports.
+            auto c = std::make_shared<alc::Component>();
+            if (!alc::Parse(std::string_view((const char *)alc->bytes, alc->size), c.get(), nullptr)) return false;
+            s = skin::FromFormat2(std::move(c), L"");
+        } else if (!skin::Parse(xml->text(), &s, nullptr)) {
+            return false;
         }
-    return false;
+        it = parsed.emplace(id, std::move(s)).first;
+    }
+    *component = it->second;
+    return true;
+}
+
+const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id) {
+    static const std::vector<std::pair<std::wstring, std::wstring>> none;
+    static const std::vector<std::pair<std::wstring, std::wstring>> spectrum = [] {
+        std::vector<std::pair<std::wstring, std::wstring>> out = {
+            {L"position", L"p1.anchor"},          {L"size", L"p1.size"},
+            {L"p1.opacity", L"opacity"},          {L"p1.l1.a1.length", L"width"},
+            {L"p1.l1.a1.idle-opacity", L"idle_opacity"},
+            {L"p1.enter", L"animation.effect"},   {L"p1.enter-delay", L"animation.delay"},
+            {L"p1.enter-duration", L"animation.duration"},
+        };
+        // What a setting stood for, which an adjustment of the spectrum could also set.
+        for (const wchar_t *a : {L"mode", L"direction", L"bands", L"colors", L"gradient", L"flow", L"sensitivity", L"smoothing"})
+            out.emplace_back(std::wstring(L"p1.l1.a1.") + a, a);
+        for (const wchar_t *a : {L"show", L"bass", L"height", L"gap", L"radius", L"stroke", L"floor", L"opacity", L"peak", L"low", L"high"})
+            out.emplace_back(std::wstring(L"p1.l1.a1.") + a, std::wstring(L"spectrum.") + a);
+        for (const wchar_t *a : {L"opacity", L"blur", L"x", L"y", L"color"})
+            out.emplace_back(std::wstring(L"p1.s1.") + a, std::wstring(L"shadow.") + a);
+        return out;
+    }();
+    return id == L"spectrum" ? spectrum : none;
+}
+
+skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
+    const auto &moves = BuiltInMigration(id);
+    if (moves.empty()) return values;
+    skin::Values out = values;
+    for (const auto &[from, to] : moves)
+        if (const auto it = values.find(from); it != values.end()) {
+            out[to] = it->second;
+            if (from != to) out.erase(from);
+        }
+    return out;
+}
+
+std::vector<std::wstring> OldKeys(const std::wstring &id, const std::wstring &key) {
+    std::vector<std::wstring> out;
+    for (const auto &[from, to] : BuiltInMigration(id))
+        if (to == key && from != key) out.push_back(from);
+    return out;
 }
 
 bool IsComponentId(const std::wstring &id) { return IsBuiltInComponent(id) || IsHexId(id); }
@@ -304,16 +347,17 @@ bool IsComponentCategory(const std::wstring &word) {
 
 std::vector<ComponentEntry> ListComponents() {
     std::vector<ComponentEntry> out;
-    // The built-in ones' kinds, which their format 1 files cannot say.
+    // The kinds of the built-in ones written in format 1, which their files cannot say; a format 2
+    // one says it in its <meta category>.
     auto kindOf = [](const std::wstring &id) -> std::wstring {
         if (id == kClockComponent || id == L"countdown") return L"time";
-        if (id == L"media" || id == L"spectrum") return L"media";
+        if (id == L"media") return L"media";
         if (id == L"battery") return L"system";
         return L"";
     };
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
-        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, kindOf(id)});
+        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, s.format2 ? s.format2->category : kindOf(id)});
     }
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);

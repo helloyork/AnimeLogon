@@ -5,8 +5,8 @@
 //
 // Built-in components have lowercase word ids: "clock" is the clock that comes with AnimeLogon
 // (skin::Default()); "battery", "media" and "countdown" show the battery, what is playing and
-// the days to a date; "spectrum" the sound the output device plays. Imported ones have 16
-// lowercase hex digits.
+// the days to a date; "spectrum" the sound the output device plays, written in format 2
+// (common/components/spectrum.alc). Imported ones have 16 lowercase hex digits.
 #pragma once
 
 #include <cstdint>
@@ -25,6 +25,22 @@ bool IsBuiltInComponent(const std::wstring &id);
 const std::vector<std::wstring> &BuiltInComponents();
 // A built-in component, as it comes with AnimeLogon. False for any other id.
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component);
+// A built-in component's source: a format 2 one's component.alc as it is built in (common/components/),
+// a format 1 one's XML as Normalize writes it. `format2` says which. False for any other id.
+bool BuiltInSource(const std::wstring &id, std::string *utf8, bool *format2 = nullptr);
+
+// The keys a built-in component's values were kept under before it was written in format 2, each
+// with the key that value is kept under now: (old, new), in the order they are moved. Empty for a
+// component that has not changed. The spectrum's format 1 settings, its element-by-element
+// adjustments (p1.l1.a1.*), its shadow (p1.s1.*) and how it came in (p1.enter*) are its format 2
+// settings, groups and ready-made groups now.
+const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id);
+// `values` for the component `id` with what each old key keeps moved to its new key. A value kept
+// under an old key wins over one under its new key, as an adjustment won over the setting that fed
+// it; whoever writes the new key takes the old one away (OldKeys).
+skin::Values Migrated(const std::wstring &id, const skin::Values &values);
+// The old keys whose values Migrated moves to `key`, for the component `id`.
+std::vector<std::wstring> OldKeys(const std::wstring &id, const std::wstring &key);
 
 // A built-in id or 16 lowercase hex digits: what a theme's component may name once installed.
 bool IsComponentId(const std::wstring &id);

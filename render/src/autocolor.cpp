@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cwchar>
+#include <sstream>
 
+#include "animelogon/alc.h"
 #include "animelogon/clock.h"
 #include "animelogon/data.h"
 #include "animelogon/monitors.h"
@@ -64,6 +66,28 @@ std::wstring Shade(const Region &r, float lightness, float most) {
 
 // --- what the component has --------------------------------------------------------------------
 
+// What of a format 2 panel autocolor may set: the ready-made shadows its extend names, in that
+// order, after the shadows its markup writes, and the ready-made backdrop it names, by the id each
+// group's settings are kept under (alc.h).
+struct ReadyMade {
+    std::vector<std::wstring> shadows;
+    std::wstring backdrop;
+};
+ReadyMade ReadyMadeOf(const alc::Component &c, int part) {
+    ReadyMade out;
+    const std::vector<const alc::Node *> panels = alc::PanelNodes(c.markup);
+    if (part < 1 || (size_t)part > panels.size()) return out;
+    const alc::Attribute *x = panels[part - 1]->Find(L"extend");
+    if (!x) return out;
+    std::wistringstream words(x->literal);
+    for (std::wstring id; words >> id;) {
+        const alc::Group *g = c.FindGroup(id);
+        if (g && g->preset == alc::Preset::Shadow) out.shadows.push_back(id);
+        else if (g && g->preset == alc::Preset::Backdrop) out.backdrop = id;
+    }
+    return out;
+}
+
 // The toggle that feeds panel `p`'s backdrop opacity alone (the clock's shade, a plate), and the
 // value of it that leaves the backdrop off.
 bool ShadeToggle(const skin::Skin &skin, const skin::Values &values, size_t p, std::wstring *id, std::wstring *off) {
@@ -111,7 +135,7 @@ std::wstring Decimal(float v) { return Format(L"%g", std::round(v * 100.0f) / 10
 
 // What `key` shows now: a setting's value, or an adjustment's as the component resolves it.
 std::wstring Shown(const skin::Skin &skin, const skin::Values &values, const std::wstring &key) {
-    if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(*s, values);
+    if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(skin, *s, values);
     for (const skin::Part &part : skin::Parts(skin))
         for (const skin::Adjustment &a : part.adjustments)
             if (a.key == key) return skin::Effective(skin, values, a);
@@ -220,9 +244,8 @@ Region Measure(const std::vector<Picture> &frames, const Shape &shape, Scaling f
 
 skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const std::vector<Region> &under, const Rules &rules) {
     skin::Values out;
-    if (skin.format2) return out;
     auto put = [&](const std::wstring &key, const std::wstring &value) {
-        if (skin::Accepts(skin, key, value)) out[key] = value;
+        if (!key.empty() && skin::Accepts(skin, key, value)) out[key] = value;
     };
     const skin::Resolved resolved = skin::Resolve(skin, values);
     bool darkWords = false;
@@ -235,15 +258,34 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
         if (!light && !busy) continue;
         const skin::Panel &panel = resolved.panels[p];
         const std::wstring prefix = L"p" + std::to_wstring(p + 1);
+        // Where each of its shadows' values and its backdrop's opacity are kept: pN.sM.* and pN.b.* in
+        // format 1; in format 2 the ready-made groups it extends, the shadows its markup writes being
+        // the component's own (empty: not to be set).
+        const ReadyMade ready = skin.format2 ? ReadyMadeOf(*skin.format2, panel.part) : ReadyMade{};
+        const size_t own = skin.format2 ? panel.shadows.size() - std::min(panel.shadows.size(), ready.shadows.size()) : 0;
+        auto shadow = [&](size_t s, const wchar_t *attribute) -> std::wstring {
+            if (!skin.format2) return prefix + L".s" + std::to_wstring(s + 1) + L"." + attribute;
+            return s >= own && s - own < ready.shadows.size() ? ready.shadows[s - own] + L"." + attribute : L"";
+        };
+        auto shadeOff = [&] {
+            std::wstring id, off;
+            if (skin.format2) put(ready.backdrop.empty() ? L"" : ready.backdrop + L".opacity", L"0");
+            else if (ShadeToggle(skin, values, p, &id, &off)) put(id, off);
+            else put(prefix + L".b.opacity", L"0");
+        };
+        // The first shadow there is to turn on: the first of all in format 1, the first ready-made
+        // one in format 2.
+        const size_t first = own;
         bool shown = false;
         for (const skin::Shadow &s : panel.shadows) shown = shown || s.opacity > 0.01f;
+        const bool some = first < panel.shadows.size();
         if (!light) {
             // Dark and busy: a tight shadow, darker than what is under it, gives the strokes an edge.
-            if (!shown && !panel.shadows.empty()) {
-                put(prefix + L".s1.opacity", L"0.45");
-                put(prefix + L".s1.color", rules.tinted ? Shade(r, 8.0f, 30.0f) : L"#0A0A0A");
-                put(prefix + L".s1.blur", L"0.06");
-                put(prefix + L".s1.y", L"0.02");
+            if (!shown && some) {
+                put(shadow(first, L"opacity"), L"0.45");
+                put(shadow(first, L"color"), rules.tinted ? Shade(r, 8.0f, 30.0f) : L"#0A0A0A");
+                put(shadow(first, L"blur"), L"0.06");
+                put(shadow(first, L"y"), L"0.02");
             }
             continue;
         }
@@ -251,17 +293,12 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
             // Light, with dark words: no shade under them, and a faint light glow around them.
             darkWords = true;
             if (!lightest.measured || r.level > lightest.level) lightest = r;
-            std::wstring id, off;
-            if (panel.backdrop > 0.0f) {
-                if (ShadeToggle(skin, values, p, &id, &off)) put(id, off);
-                else put(prefix + L".b.opacity", L"0");
-            }
-            for (size_t s = 0; s < panel.shadows.size(); ++s) {
-                const std::wstring key = prefix + L".s" + std::to_wstring(s + 1);
-                if (s == 0 || panel.shadows[s].opacity > 0.01f) {
-                    put(key + L".color", L"#FFFFFF");
-                    put(key + L".opacity", s == 0 ? L"0.35" : L"0.15");
-                    if (s == 0) put(key + L".blur", L"0.12"), put(key + L".y", L"0");
+            if (panel.backdrop > 0.0f) shadeOff();
+            for (size_t s = first; s < panel.shadows.size(); ++s) {
+                if (s == first || panel.shadows[s].opacity > 0.01f) {
+                    put(shadow(s, L"color"), L"#FFFFFF");
+                    put(shadow(s, L"opacity"), s == first ? L"0.35" : L"0.15");
+                    if (s == first) put(shadow(s, L"blur"), L"0.12"), put(shadow(s, L"y"), L"0");
                 }
             }
             continue;
@@ -269,23 +306,19 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
         // Light, with white words: a dark shade under them over a calm picture is a grey smudge, so
         // it goes; over a busy one it is what lets them be read, so it stays. The shadows take a deep
         // shade of the picture's own colour, which lifts the words without greying it.
-        if (!busy && panel.backdrop > 0.0f) {
-            std::wstring id, off;
-            if (ShadeToggle(skin, values, p, &id, &off)) put(id, off);
-            else put(prefix + L".b.opacity", L"0");
-        }
+        if (!busy && panel.backdrop > 0.0f) shadeOff();
         const std::wstring colour = rules.tinted ? Shade(r, 20.0f, 40.0f) : L"#1A1A1A";
         // How strong, from how light it is: 0.35 just past `light`, up to 0.55 over white (0.5 over the
         // bundled wallpaper, as its theme was set by hand), and a tenth more over a busy picture.
         const float strength = std::clamp(0.35f + 0.2f * (r.level - rules.light) / 0.6f, 0.35f, 0.55f) + (busy ? 0.1f : 0.0f);
-        if (!shown && !panel.shadows.empty()) {
-            put(prefix + L".s1.opacity", Decimal(strength));
-            put(prefix + L".s1.color", colour);
-            put(prefix + L".s1.blur", L"0.09");
-            put(prefix + L".s1.y", L"0.02");
+        if (!shown && some) {
+            put(shadow(first, L"opacity"), Decimal(strength));
+            put(shadow(first, L"color"), colour);
+            put(shadow(first, L"blur"), L"0.09");
+            put(shadow(first, L"y"), L"0.02");
         } else {
-            for (size_t s = 0; s < panel.shadows.size(); ++s)
-                if (panel.shadows[s].opacity > 0.01f) put(prefix + L".s" + std::to_wstring(s + 1) + L".color", colour);
+            for (size_t s = first; s < panel.shadows.size(); ++s)
+                if (panel.shadows[s].opacity > 0.01f) put(shadow(s, L"color"), colour);
         }
     }
     // One colour for the component's words, from its lightest panel's picture.
@@ -297,7 +330,15 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
 }
 
 bool Chooses(const skin::Skin &skin, const std::wstring &key, const Rules &rules) {
-    if (skin.format2) return false;
+    // In format 2, the settings of the ready-made shadows and backdrops it may set: <group>.color,
+    // .opacity, .blur and .y of a shadow, <group>.opacity of a backdrop.
+    if (skin.format2) {
+        const size_t dot = key.find(L'.');
+        const alc::Group *g = dot == std::wstring::npos ? nullptr : skin.format2->FindGroup(key.substr(0, dot));
+        const std::wstring field = dot == std::wstring::npos ? L"" : key.substr(dot + 1);
+        if (g && g->preset == alc::Preset::Backdrop) return field == L"opacity";
+        return g && g->preset == alc::Preset::Shadow && (field == L"color" || field == L"opacity" || field == L"blur" || field == L"y");
+    }
     if (const skin::Setting *s = skin.Find(key)) {
         if (s->kind == skin::SettingKind::Toggle) {
             const std::vector<std::wstring> fed = skin::AdjustmentsOf(skin, s->id);
@@ -328,7 +369,7 @@ skin::Values Untouched(const skin::Skin &skin, const skin::Values &values, const
 skin::Values ForComponent(SkinPreview &preview, const skin::Skin &skin, const skin::Values &values,
                           const std::vector<Picture> &frames, const Shape &shape, Scaling fit, Focus focus,
                           const Rules &rules, std::vector<Region> *measured) {
-    if (skin.format2 || frames.empty()) return {};
+    if (frames.empty()) return {};
     const int dw = shape.display.right - shape.display.left, dh = shape.display.bottom - shape.display.top;
     if (dw <= 0 || dh <= 0) return {};
     // Placed on a picture of the display's shape, smaller: where a panel lands is a share of the
@@ -354,10 +395,13 @@ skin::Values ForComponent(SkinPreview &preview, const skin::Skin &skin, const sk
     std::vector<Region> under(resolved.panels.size());
     for (const SkinView::Bound &b : bounds) {
         if (b.key.size() < 2 || b.key[0] != L'p' || b.key.find(L'.') != std::wstring::npos) continue;
-        const size_t p = (size_t)_wtoi(b.key.c_str() + 1);
-        if (!p || p > under.size()) continue;
+        const int number = _wtoi(b.key.c_str() + 1);
+        // A format 2 panel's bounds carry its place among the markup's panels, not among those drawn.
+        size_t p = 0;
+        while (p < resolved.panels.size() && (resolved.panels[p].part > 0 ? resolved.panels[p].part : (int)p + 1) != number) ++p;
+        if (p == under.size()) continue;
         const D2D1_RECT_F box = D2D1::RectF(b.rect.left / k, b.rect.top / k, b.rect.right / k, b.rect.bottom / k);
-        under[p - 1] = Measure(frames, shape, fit, focus, box);
+        under[p] = Measure(frames, shape, fit, focus, box);
     }
     if (measured) *measured = under;
     return Choose(skin, values, under, rules);
@@ -367,7 +411,7 @@ void ForTheme(SkinPreview &preview, theme::Theme *theme, const std::vector<Pictu
               const std::function<bool(const std::wstring &, skin::Skin *)> &load, const Rules &rules) {
     for (theme::Instance &i : theme->components) {
         skin::Skin skin;
-        if (!i.visible || !load(i.ref, &skin) || skin.format2) continue;
+        if (!i.visible || !load(i.ref, &skin)) continue;
         skin::Values values;
         for (const auto &[key, value] : i.sets)
             if (skin::Accepts(skin, key, value)) values[key] = value;

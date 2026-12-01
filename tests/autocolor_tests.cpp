@@ -151,6 +151,22 @@ TEST(AutocolorRecoloursTheShadowsAComponentHas) {
     CHECK(untouched.size() == 1 && untouched.count(L"position"));
 }
 
+// A format 2 component's ready-made shadows and backdrop, by the groups its panel extends: the built-in
+// spectrum's shadow takes the picture's shade over a light wallpaper, and is turned on over a dark,
+// busy one; nothing else of it is touched.
+TEST(AutocolorRecoloursAFormat2ComponentsReadyMadeShadow) {
+    skin::Skin spectrum;
+    CHECK(BuiltInComponent(L"spectrum", &spectrum) && spectrum.format2);
+    const skin::Values light = autocolor::Choose(spectrum, {}, {Region(0.7f, 0.5f)});
+    CHECK(light.size() == 1 && light.count(L"shadow.color"));
+    // Its own blur and offset are already what a dark, busy picture asks for.
+    const skin::Values off = autocolor::Choose(spectrum, {{L"shadow.opacity", L"0"}}, {Region(0.05f, 5.0f)});
+    CHECK(off.size() == 2 && off.count(L"shadow.opacity") && off.count(L"shadow.color"));
+    CHECK(autocolor::Chooses(spectrum, L"shadow.color") && autocolor::Chooses(spectrum, L"shadow.y"));
+    CHECK(!autocolor::Chooses(spectrum, L"shadow.x") && !autocolor::Chooses(spectrum, L"colors") && !autocolor::Chooses(spectrum, L"spectrum.gap"));
+    CHECK(!autocolor::Chooses(spectrum, L"p1.s1.color") && !autocolor::Chooses(spectrum, L"animation.effect"));
+}
+
 // The whole of it for a new theme: the clock placed on the display, measured where it lands, and the
 // values written into the theme as its own, keeping any it had.
 TEST(AutocolorGivesANewThemesClockItsLook) {

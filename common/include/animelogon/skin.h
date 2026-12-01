@@ -67,6 +67,9 @@ struct Setting {
     // is in, the switch it is under and in which state it shows, and the setting it follows.
     std::wstring group, parent, follows;
     bool whileOff = false;
+    // A format 2 number's unit and whether it says None at 0, for the page (alc::Setting).
+    std::wstring unit;
+    bool zeroNone = false;
 };
 
 struct Skin {

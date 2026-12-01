@@ -6,6 +6,7 @@
 #include <map>
 #include <string>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/i18n.h"
 #include "animelogon/plugin.h"
@@ -14,6 +15,7 @@
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
+#include "format1_spectrum.h"
 #include "importable.h"
 #include "json.h"
 #include "library.h"
@@ -52,8 +54,17 @@ public:
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *why) const override {
         if (id == kClockComponent) return *s = skin::Default(), true;
+        if (id == L"spectrum") return BuiltInComponent(id, s);
         const auto it = components.find(id);
         if (it == components.end()) return false;
+        // A format 2 component's component.alc, or a format 1 component's XML.
+        if (it->second.rfind("<meta", 0) == 0) {
+            auto c = std::make_shared<alc::Component>();
+            std::wstring error;
+            if (!alc::Parse(it->second, c.get(), why ? why : &error)) return false;
+            *s = skin::FromFormat2(std::move(c), L"");
+            return true;
+        }
         return skin::Parse(it->second, s, why);
     }
 };
@@ -158,21 +169,24 @@ std::wstring Set(const app::Library &l, const std::wstring &theme, const std::ws
 // its pictures (fully transparent, still in their places) and named, for the page to draw moving.
 TEST(AppLeavesSpectraOutForThePageToMove) {
     auto stores = Stores();
-    // The built-in spectrum, as an installed component (the stores here hold no built-in but the clock).
-    skin::Skin builtIn;
-    CHECK(BuiltInComponent(L"spectrum", &builtIn));
-    stores.store.components[L"0c7c0c7c0c7c0c7c"] = skin::Normalize(builtIn);
+    // A format 1 spectrum, as installed components (the stores here hold no built-in but the clock),
+    // and the built-in one, written in format 2.
+    stores.store.components[L"0c7c0c7c0c7c0c7c"] = ToUtf8(kFormat1Spectrum);
+    std::string builtIn;
+    CHECK(BuiltInSource(L"spectrum", &builtIn));
+    stores.store.components[L"0a7a0a7a0a7a0a7a"] = builtIn;
     stores.store.components[L"0b7b0b7b0b7b0b7b"] =
         "<component format=\"1\" name=\"Two\"><panel><line><text value=\"{time}\"/></line></panel>"
         "<panel><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
                                    "<component id=\"clock\" ref=\"clock\"/><component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
                                    "<component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
-                                   "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/></theme>";
+                                   "<component id=\"hidden\" ref=\"0c7c0c7c0c7c0c7c\" visible=\"false\"/>"
+                                   "<component id=\"glass\" ref=\"0a7a0a7a0a7a0a7a\"/></theme>";
     app::Library library(stores);
     const app::LiveSpectrum spectra(library);
     const theme::Theme t = library.Edited(kThemeU);
-    CHECK(spectra.Panels(t) == (std::vector<std::wstring>{L"bars.p1", L"two.p2"}));
+    CHECK(spectra.Panels(t) == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
     const theme::Theme without = spectra.Without(t);
     auto set = [&](const std::wstring &instance, const std::wstring &key) {
         for (const theme::Instance &i : without.components)
@@ -187,6 +201,10 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
     // The component takes the value, so the pictures leave the panel out.
     skin::Skin s;
     CHECK(library.LoadSkin(L"0c7c0c7c0c7c0c7c", &s) && skin::Accepts(s, L"p1.opacity", L"0"));
+    // A format 2 panel takes no opacity from outside: the component, all spectrum, is left out whole.
+    CHECK(set(L"glass", L"p1.opacity").empty());
+    for (const theme::Instance &i : without.components)
+        if (i.id == L"glass") CHECK(!i.visible);
 }
 
 TEST(AppSceneEditsSaveUndoResetAndDescribeControls) {
@@ -1076,9 +1094,7 @@ TEST(AppLibraryMarksChangedOnlyWhatCanBePutBack) {
 TEST(AppLibraryOffersASettingInPlaceOfTheOneValueItFeeds) {
     const std::wstring kSpectrum = L"0c7c0c7c0c7c0c7c";
     FakeStores s = Stores();
-    skin::Skin builtIn;
-    CHECK(BuiltInComponent(L"spectrum", &builtIn));
-    s.store.components[kSpectrum] = skin::Normalize(builtIn);
+    s.store.components[kSpectrum] = ToUtf8(kFormat1Spectrum);
     s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
                               "<component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"><set key=\"p1.l1.a1.bands\" value=\"32\"/></component></theme>";
     app::Library l(s);
@@ -1150,6 +1166,37 @@ TEST(AppLibraryOffersASettingInPlaceOfTheOneValueItFeeds) {
     CHECK((*ById((*mine)[L"settings"], L"id", L"tint"))[L"adjusts"].IsNull());
     CHECK(Offered(*mine, L"p1.l1.t1.color") && Offered(*mine, L"p1.l1.t2.color"));
     CHECK(own.SetValue(id, L"fade", L"0.1") && Set(own, kThemeT, id, L"p1.l1.t2.opacity") == L"0.1");
+}
+
+// A placement of the built-in spectrum that 1.0 set under its format 1 keys -- in the theme's own
+// file and in settings.ini -- shows those values under its keys now. Setting one takes its old key
+// away, and putting it back leaves nothing of it behind.
+TEST(AppLibraryMovesTheSpectrumsOldKeys) {
+    FakeStores s = Stores();
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"bars\" ref=\"spectrum\"><set key=\"p1.l1.a1.gap\" value=\"0.5\"/></component></theme>";
+    s.settings += L"theme." + kThemeU + L".bars.p1.s1.opacity = 0.6\r\ntheme." + kThemeU + L".bars.p1.l1.a1.bass = middle\r\n";
+    app::Library l(s);
+    l.Open(kThemeU);
+    auto setting = [&](const std::wstring &id) {
+        const json::Value v = Opened(l);
+        const json::Value *bars = ById(v[L"instances"], L"id", L"bars");
+        const json::Value *st = bars ? ById((*bars)[L"settings"], L"id", id) : nullptr;
+        return st ? (*st)[L"value"].Str() + ((*st)[L"modified"].Bool() ? L" modified" : L"") : std::wstring(L"?");
+    };
+    CHECK(setting(L"spectrum.gap") == L"0.5");  // the theme's own, read under its key now
+    CHECK(setting(L"shadow.opacity") == L"0.6 modified" && setting(L"spectrum.bass") == L"middle modified");
+    CHECK(theme::Edited(l.Own(kThemeU), l.settings().OverridesFor(kThemeU)).Find(L"bars")->sets.count(L"spectrum.gap"));
+    // Set under its key now, the value's old key goes.
+    CHECK(l.SetValue(L"bars", L"shadow.opacity", L"0.4", 0));
+    CHECK(Set(l, kThemeU, L"bars", L"shadow.opacity") == L"0.4" && Set(l, kThemeU, L"bars", L"p1.s1.opacity").empty());
+    // Set back to the default, nothing stays: the old key does not come back in its place.
+    CHECK(l.SetValue(L"bars", L"spectrum.bass", L"left", 0));
+    CHECK(Set(l, kThemeU, L"bars", L"spectrum.bass").empty() && Set(l, kThemeU, L"bars", L"p1.l1.a1.bass").empty());
+    CHECK(setting(L"spectrum.bass") == L"left");
+    // Put back, the person's values are gone, old keys too.
+    CHECK(l.ClearValues(L"bars", {L"shadow.opacity"}, 0));
+    CHECK(Own(l, kThemeU, L"bars").empty() && setting(L"shadow.opacity") == L"0.25");
 }
 
 TEST(AppLibraryRemembersTheRecentThemes) {

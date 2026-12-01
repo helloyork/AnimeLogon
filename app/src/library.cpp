@@ -623,15 +623,19 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
                 return SetValue(instance, only->key, value, gesture);
         }
     if (!skin::Accepts(skin, key, value)) return false;
-    // What the theme gives `key` without this edit.
+    // What the theme gives `key` without this edit. A built-in component's value kept under the key
+    // it had before format 2 (OldKeys) is this edit's too: it goes with it.
+    const std::vector<std::wstring> old = OldKeys(i->ref, key);
     ThemeOverrides without = set_.OverridesFor(open_);
     without.instances[instance].values.erase(key);
+    for (const std::wstring &k : old) without.instances[instance].values.erase(k);
     const theme::Theme base = theme::Edited(Own(open_), without);
     const theme::Instance *bi = base.Find(instance);
     const std::wstring was = ValueFor(skin, bi ? bi->sets : skin::Values{}, key);
 
     Step(gesture);
     skin::Values &values = Overrides().instances[instance].values;
+    for (const std::wstring &k : old) values.erase(k);
     if (SameValue(was, value)) values.erase(key);
     else values[key] = value;
     if (skin.Find(key))
@@ -669,6 +673,7 @@ bool Library::ClearValues(const std::wstring &instance, const std::vector<std::w
     if (it != instances.end()) {
         for (const std::wstring &key : keys) {
             it->second.values.erase(key);
+            for (const std::wstring &k : OldKeys(i->ref, key)) it->second.values.erase(k);
             // Putting back a panel's position also puts back the setting that placed it.
             if (!loaded || skin.Find(key)) continue;
             for (const skin::Setting &s : skin.settings) {
@@ -1809,8 +1814,8 @@ void Library::WriteOpen(json::Writer &w) const {
         skin::Skin skin;
         const bool loaded = LoadSkin(i.ref, &skin);
         const auto io = o.instances.find(i.id);
-        const skin::Values none;
-        const skin::Values &mine = io != o.instances.end() ? io->second.values : none;
+        // What the person set, a built-in component's old keys read as its keys now (Migrated).
+        const skin::Values mine = io != o.instances.end() ? Migrated(i.ref, io->second.values) : skin::Values{};
         w.BeginObject();
         w.Member(L"id", i.id).Member(L"ref", i.ref).Member(L"label", InstanceLabel(edited, i));
         w.Member(L"base", own.Find(i.id) != nullptr).Member(L"visible", i.visible).Member(L"missing", !loaded);
@@ -1866,6 +1871,8 @@ void Library::WriteOpen(json::Writer &w) const {
                 // and in which state, and the setting whose value it takes until set.
                 if (!s.group.empty()) w.Member(L"groupId", s.group);
                 if (!s.parent.empty()) w.Member(L"parent", s.parent).Member(L"whileOff", s.whileOff);
+                if (!s.unit.empty()) w.Member(L"unit", s.unit);
+                if (s.zeroNone) w.Member(L"zeroNone", true);
                 if (!s.follows.empty()) {
                     const skin::Setting *f = skin.Find(s.follows);
                     w.Member(L"follows", s.follows).Member(L"followsLabel", f ? i18n::Label(f->label) : s.follows);

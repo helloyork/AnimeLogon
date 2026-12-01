@@ -462,7 +462,7 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
     skin::Skin bands;
     CHECK(BuiltInComponent(L"spectrum", &bands));
     Picture out;
-    const SkinView::Bound cut = place(bands, {{L"p1.offset-y", L"8"}, {L"p1.s1.opacity", L"0"}}, &out);
+    const SkinView::Bound cut = place(bands, {{L"p1.offset-y", L"8"}, {L"shadow.opacity", L"0"}}, &out);
     CHECK(cut.rect.top < 360.0f && cut.rect.bottom > 360.0f + tall(cut) / 4);
     bool reaches = false;
     for (int x = std::max(0, (int)cut.rect.left); x < std::min(640, (int)cut.rect.right) && !reaches; ++x) {

@@ -1,0 +1,76 @@
+<meta format="2" name="音频频谱" author="AnimeLogon" category="media"/>
+<!-- The sound the output device is playing, as a wide band of bars at the bottom of the screen: what
+     plays in the signed-in person's session while their screen is locked, and the wallpaper's own
+     sound track when it has one. At rest, while nothing is heard, the bars lie low.
+
+     AnimeLogon's own spectrum, written only with what any component may write, so that it can be the
+     start of one of your own. Its size and where it is are the panel's, which the theme page always
+     offers; everything else is a setting. -->
+
+<settings>
+  <number id="width" label="宽度" detail="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。" default="13" min="1" max="80" step="0.1"/>
+  <choice id="mode" label="样式" default="bars">
+    <option value="bars" label="柱形"/>
+    <option value="line" label="曲线"/>
+    <option value="area" label="填充曲线"/>
+  </choice>
+  <choice id="direction" label="方向" detail="频段自基线伸展的方向；双向时自中线向两侧伸展。" default="up">
+    <option value="up" label="向上"/>
+    <option value="down" label="向下"/>
+    <option value="both" label="双向"/>
+  </choice>
+  <number id="bands" label="频段数量" default="64" min="4" max="128" step="1"/>
+  <colors id="colors" label="颜色" detail="渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
+  <choice id="gradient" label="渐变方向" detail="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。" default="horizontal">
+    <option value="horizontal" label="水平"/>
+    <option value="vertical" label="垂直"/>
+    <option value="level" label="按高度"/>
+  </choice>
+  <number id="flow" label="颜色流动" detail="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。" default="0" min="0" max="30" step="0.5" unit="seconds" zero="none"/>
+  <number id="sensitivity" label="灵敏度" detail="数值越大，较轻的声音也会使频段升得越高。" default="1" min="0.1" max="5" step="0.05"/>
+  <number id="smoothing" label="平滑度" detail="数值越大，频段的升降越平缓。" default="0.5" min="0" max="0.95" step="0.01"/>
+  <toggle id="hide" label="无声音时隐藏" detail="没有声音播放时，频谱淡出。" default="false">
+    <number id="idle_opacity" label="无声音时的不透明度" detail="相对于不透明度；为 0 时，无声音时不显示频谱。" while="off"
+            default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <animation/>
+
+  <properties>
+    <group id="spectrum" label="频谱" toggle={Settings.spectrum.show}>
+      <toggle id="show" label="显示" default="true"/>
+      <choice id="bass" label="低频位置" detail="低频位于中间时，频谱左右对称。" default="left">
+        <option value="left" label="左侧"/>
+        <option value="middle" label="中间"/>
+        <option value="right" label="右侧"/>
+      </choice>
+      <number id="height" label="高度" detail="频段可达到的最大高度，相对于组件大小。" default="1" min="0.1" max="4" step="0.01"/>
+      <number id="gap" label="间隔" detail="相邻柱形之间的间隔，以每个频段所占宽度的比例计。" default="0.35" min="0" max="0.9" step="0.01" unit="percent"/>
+      <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
+      <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.06" min="0.01" max="0.3" step="0.005" unit="em"/>
+      <number id="floor" label="最小高度" detail="无声音时各频段的高度，以频谱高度的比例计。" default="0.05" min="0" max="0.5" step="0.005" unit="percent"/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="peak" label="峰值标记" detail="柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。" default="0" min="0" max="1" step="0.01"
+              unit="percent" zero="none"/>
+      <number id="low" label="最低频率" detail="以赫兹计。" default="40" min="20" max="1000" step="5" unit="hz"/>
+      <number id="high" label="最高频率" detail="以赫兹计。" default="16000" min="1000" max="20000" step="100" unit="hz"/>
+    </group>
+    <shadow opacity="0.25" blur="0.06" y="0.02"/>
+  </properties>
+</settings>
+
+<panel anchor="bottom" size="6" margin="5" opacity={Settings.opacity} extend="animation shadow">
+  {#if Settings.spectrum.show}
+    <line>
+      <spectrum length={Settings.width} bands={Settings.bands} mode={Settings.mode} direction={Settings.direction}
+                colors={Settings.colors} gradient={Settings.gradient} flow={Settings.flow}
+                sensitivity={Settings.sensitivity} smoothing={Settings.smoothing}
+                idle-opacity={Settings.hide and 0 or Settings.idle_opacity}
+                bass={Settings.spectrum.bass} height={Settings.spectrum.height} gap={Settings.spectrum.gap}
+                radius={Settings.spectrum.radius} stroke={Settings.spectrum.stroke} floor={Settings.spectrum.floor}
+                opacity={Settings.spectrum.opacity} peak={Settings.spectrum.peak}
+                low={Settings.spectrum.low} high={Settings.spectrum.high}/>
+    </line>
+  {/if}
+</panel>
