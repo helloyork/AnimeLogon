@@ -293,6 +293,22 @@ TEST(alchtml_boxes_are_laid_out_and_painted) {
     CHECK(words.count > 100 && words.bottom - words.top < 30);  // one line
 }
 
+TEST(alchtml_mixed_lengths_and_inline_opacity) {
+    Canvas canvas;
+    // Insets that add a percentage of the containing block to a length: 4 by 2 rem (144 by 72
+    // pixels), reaching 18 pixels past it at the sides and none at the top and bottom.
+    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\" style=\"width: 4rem; height: 2rem\">"
+                      L"<div style=\"position: absolute; inset: calc(-50% + 1rem) calc(-25% + 0.5rem); background: #00ff00\"></div></div>"));
+    const Spot box = Where(canvas.Draw(), Green);
+    CHECK(Near((float)(box.right - box.left + 1), 180.0f, 2.0f) && Near((float)(box.bottom - box.top + 1), 72.0f, 2.0f));
+    // A <span>'s opacity fades its words.
+    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\"><p style=\"color: #ff0000; font-size: 2rem\"><span style=\"opacity: 0.5\">88</span></p></div>"));
+    int most = 0;
+    const std::vector<uint8_t> px = canvas.Draw();
+    for (size_t i = 0; i + 3 < px.size(); i += 4) most = std::max(most, (int)px[i + 2]);
+    CHECK(most > 110 && most < 145);
+}
+
 TEST(alchtml_spectra_in_boxes_move_with_the_sound) {
     Canvas canvas;
     CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\"><spectrum bands=\"16\" style=\"width: 6rem; height: 2rem; color: #00ff00\"/></div>"));

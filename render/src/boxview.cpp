@@ -139,6 +139,7 @@ struct Paragraph {
     struct Run {
         UINT32 start = 0, length = 0;
         const css::Style *style = nullptr;  // of the inline box the words are in
+        float opacity = 1.0f;               // the inline boxes' around them, multiplied
     };
     // An inline element's words: its background is painted behind them, and an absolutely
     // positioned element it holds is placed against them.
@@ -252,7 +253,7 @@ private:
     // Lengths that mix a percentage with something else, set once their basis is known.
     struct Mixed {
         Item *item;
-        int what;  // 0 width, 1 height, 2 min-width, 3 min-height, 4 max-width, 5 max-height
+        int what;  // 0 width, 1 height, 2 min-width, 3 min-height, 4 max-width, 5 max-height; an edge (Edge)
         Length length;
     };
 
@@ -288,14 +289,19 @@ private:
         percent(l.pct);  // near enough for the first pass
     }
 
+    // A margin, inset or padding (`what` kEdgeMargin, kEdgeInset or kEdgePadding plus its side,
+    // top, right, bottom, left); one that adds a percentage to something else is set again once its
+    // basis is laid out (Resolve).
     template <class SetPoint, class SetPercent, class SetAuto>
-    void Edge(const Length &l, SetPoint point, SetPercent percent, SetAuto automatic) {
+    void Edge(Item *item, int what, const Length &l, SetPoint point, SetPercent percent, SetAuto automatic) {
         if (l.kind == Length::Kind::Auto) return automatic();
         if (l.kind != Length::Kind::Value) return point(0.0f);
         if (!l.HasPercent()) return point(u_.Px(l));
         if (!l.calc && l.rem == 0 && l.vw == 0 && l.vh == 0 && l.vmin == 0 && l.vmax == 0) return percent(l.pct);
-        point(u_.Px(l, 0.0f));
+        mixed_.push_back({item, what, l});
+        point(u_.Px(l, 0.0f));  // the rest of it, for the first pass
     }
+    static constexpr int kEdgeMargin = 6, kEdgeInset = 10, kEdgePadding = 14;
 
     static YGAlign AlignOf(css::Align a, YGAlign normal) {
         switch (a) {
@@ -359,13 +365,14 @@ private:
             const YGEdge e = kEdges[i];
             // A panel is placed by its anchor: its own margin and insets place nothing.
             if (!top) {
-                Edge(s.margin[i], [&](float v) { YGNodeStyleSetMargin(n, e, v); }, [&](float v) { YGNodeStyleSetMarginPercent(n, e, v); },
-                     [&] { YGNodeStyleSetMarginAuto(n, e); });
+                Edge(&item, kEdgeMargin + i, s.margin[i], [&](float v) { YGNodeStyleSetMargin(n, e, v); },
+                     [&](float v) { YGNodeStyleSetMarginPercent(n, e, v); }, [&] { YGNodeStyleSetMarginAuto(n, e); });
                 if (s.position != css::Position::Static)
-                    Edge(s.inset[i], [&](float v) { YGNodeStyleSetPosition(n, e, v); }, [&](float v) { YGNodeStyleSetPositionPercent(n, e, v); },
-                         [&] { YGNodeStyleSetPositionAuto(n, e); });
+                    Edge(&item, kEdgeInset + i, s.inset[i], [&](float v) { YGNodeStyleSetPosition(n, e, v); },
+                         [&](float v) { YGNodeStyleSetPositionPercent(n, e, v); }, [&] { YGNodeStyleSetPositionAuto(n, e); });
             }
-            Edge(s.padding[i], [&](float v) { YGNodeStyleSetPadding(n, e, v); }, [&](float v) { YGNodeStyleSetPaddingPercent(n, e, v); }, [] {});
+            Edge(&item, kEdgePadding + i, s.padding[i], [&](float v) { YGNodeStyleSetPadding(n, e, v); },
+                 [&](float v) { YGNodeStyleSetPaddingPercent(n, e, v); }, [] {});
             YGNodeStyleSetBorder(n, e, u_.Px(s.borderWidth[i]));
         }
         auto gap = [&](const Length &l, YGGutter g) {
@@ -391,26 +398,39 @@ private:
     // true when any was.
     bool Resolve(Item &, Item *) {
         bool any = false;
+        static const YGEdge kSides[] = {YGEdgeTop, YGEdgeRight, YGEdgeBottom, YGEdgeLeft};
         for (const Mixed &m : mixed_) {
             YGNodeRef parent = YGNodeGetParent(m.item->node);
-            const bool horizontal = m.what % 2 == 0;
+            // Widths and heights are of the parent's content box, as are margins and padding (all
+            // four of the width); insets of its padding box, the top and bottom of its height.
+            const bool edge = m.what >= kEdgeMargin;
+            const int side = edge ? (m.what - kEdgeMargin) % 4 : 0;
+            const bool horizontal = edge ? (m.what < kEdgeInset || m.what >= kEdgePadding || side % 2 == 1) : m.what % 2 == 0;
+            const bool inset = m.what >= kEdgeInset && m.what < kEdgePadding;
             float basis = 0.0f;
             if (parent) {
-                basis = horizontal ? YGNodeLayoutGetWidth(parent) - YGNodeLayoutGetPadding(parent, YGEdgeLeft) - YGNodeLayoutGetPadding(parent, YGEdgeRight) -
-                                         YGNodeLayoutGetBorder(parent, YGEdgeLeft) - YGNodeLayoutGetBorder(parent, YGEdgeRight)
-                                   : YGNodeLayoutGetHeight(parent) - YGNodeLayoutGetPadding(parent, YGEdgeTop) - YGNodeLayoutGetPadding(parent, YGEdgeBottom) -
-                                         YGNodeLayoutGetBorder(parent, YGEdgeTop) - YGNodeLayoutGetBorder(parent, YGEdgeBottom);
+                const float padding = inset ? 0.0f
+                                    : horizontal ? YGNodeLayoutGetPadding(parent, YGEdgeLeft) + YGNodeLayoutGetPadding(parent, YGEdgeRight)
+                                                 : YGNodeLayoutGetPadding(parent, YGEdgeTop) + YGNodeLayoutGetPadding(parent, YGEdgeBottom);
+                basis = horizontal ? YGNodeLayoutGetWidth(parent) - padding - YGNodeLayoutGetBorder(parent, YGEdgeLeft) - YGNodeLayoutGetBorder(parent, YGEdgeRight)
+                                   : YGNodeLayoutGetHeight(parent) - padding - YGNodeLayoutGetBorder(parent, YGEdgeTop) - YGNodeLayoutGetBorder(parent, YGEdgeBottom);
             } else {
                 basis = horizontal ? u_.width : u_.height;
             }
-            const float v = std::max(0.0f, m.length.Px(u_.em, basis, u_.width, u_.height));
+            const float px = m.length.Px(u_.em, basis, u_.width, u_.height), v = std::max(0.0f, px);
+            YGNodeRef n = m.item->node;
             switch (m.what) {
-                case 0: YGNodeStyleSetWidth(m.item->node, v); break;
-                case 1: YGNodeStyleSetHeight(m.item->node, v); break;
-                case 2: YGNodeStyleSetMinWidth(m.item->node, v); break;
-                case 3: YGNodeStyleSetMinHeight(m.item->node, v); break;
-                case 4: YGNodeStyleSetMaxWidth(m.item->node, v); break;
-                case 5: YGNodeStyleSetMaxHeight(m.item->node, v); break;
+                case 0: YGNodeStyleSetWidth(n, v); break;
+                case 1: YGNodeStyleSetHeight(n, v); break;
+                case 2: YGNodeStyleSetMinWidth(n, v); break;
+                case 3: YGNodeStyleSetMinHeight(n, v); break;
+                case 4: YGNodeStyleSetMaxWidth(n, v); break;
+                case 5: YGNodeStyleSetMaxHeight(n, v); break;
+                default:
+                    if (m.what < kEdgeInset) YGNodeStyleSetMargin(n, kSides[side], px);
+                    else if (m.what < kEdgePadding) YGNodeStyleSetPosition(n, kSides[side], px);
+                    else YGNodeStyleSetPadding(n, kSides[side], v);
+                    break;
             }
             any = true;
         }
@@ -584,7 +604,7 @@ private:
     // white-space says, inline elements as spans of them, inline boxes as atoms. `span` is the
     // innermost positioned inline element the words are in (its index in p.spans), -1 for none.
     void Collect(const skin::Box &c, Paragraph &p, std::vector<std::unique_ptr<Item>> *atoms, std::vector<Item::Floating> *floating,
-                 const skin::Box &owner, int span) {
+                 const skin::Box &owner, int span, float opacity = 1.0f) {
         if (c.kind == skin::Box::Kind::Break) {
             p.text += L' ';
             p.lastSpace = true;
@@ -622,7 +642,7 @@ private:
                 p.text += out;
                 p.lastSpace = false;
             }
-            if (p.text.size() > start) p.runs.push_back({start, (UINT32)p.text.size() - start, &s});
+            if (p.text.size() > start) p.runs.push_back({start, (UINT32)p.text.size() - start, &s, opacity});
             return;
         }
         if (IsAtomic(c)) {
@@ -633,7 +653,7 @@ private:
             p.text += L'\xFFFC';
             p.lastSpace = false;
             p.atoms.push_back({at, atom.get()});
-            p.runs.push_back({at, 1, &owner.style});
+            p.runs.push_back({at, 1, &owner.style, opacity});
             atoms->push_back(std::move(atom));
             return;
         }
@@ -647,7 +667,7 @@ private:
                 else atoms->push_back(Element(k, false));  // placed by its own insets against the block
                 continue;
             }
-            Collect(k, p, atoms, floating, owner, inner);
+            Collect(k, p, atoms, floating, owner, inner, opacity * c.style.opacity);
         }
         p.spans[index].length = (UINT32)p.text.size() - p.spans[index].start;
     }
@@ -844,18 +864,19 @@ void Layout::Lay(Paragraph &p, float width) {
             }
         }
         // Its ink: colour, outline, shadows; the decoration of the inline box it is in is set below.
+        // An inline box's opacity fades its words, their outline and shadows with them.
         Ink *ink = new Ink;
-        ink->color = ColorF(s.color);
+        ink->color = ColorF(s.color, r.opacity);
         const float strokeWidth = u_.Px(s.textStrokeWidth);
         if (strokeWidth > 0) {
             ink->strokeWidth = strokeWidth;
-            ink->stroke = ColorF(s.textStrokeCurrentColor ? s.color : s.textStrokeColor);
+            ink->stroke = ColorF(s.textStrokeCurrentColor ? s.color : s.textStrokeColor, r.opacity);
             ink->strokeFirst = s.paintStrokeFirst;
         }
         for (const css::Shadow &sh : s.textShadow)
-            ink->shadows.push_back({u_.Px(sh.x), u_.Px(sh.y), u_.Px(sh.blur), ColorF(sh.currentColor ? s.color : sh.color)});
+            ink->shadows.push_back({u_.Px(sh.x), u_.Px(sh.y), u_.Px(sh.blur), ColorF(sh.currentColor ? s.color : sh.color, r.opacity)});
         ink->ascent = MetricsOf(s).ascent * px;
-        ink->decoration = ColorF(s.color);
+        ink->decoration = ColorF(s.color, r.opacity);
         p.layout->SetDrawingEffect(ink, range);
         ink->Release();
     }
