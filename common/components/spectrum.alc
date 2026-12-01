@@ -57,10 +57,12 @@
       <number id="high" label="最高频率" detail="以赫兹计。" default="16000" min="1000" max="20000" step="100" unit="hz"/>
     </group>
     <shadow opacity="0.25" blur="0.06" y="0.02"/>
+    <backdrop/>
+    <reflection/>
   </properties>
 </settings>
 
-<panel anchor="bottom" size="6" margin="5" opacity={Settings.opacity} extend="animation shadow">
+<panel anchor="bottom" size="6" margin="5" opacity={Settings.opacity} extend="animation shadow backdrop reflection">
   {#if Settings.spectrum.show}
     <line>
       <spectrum length={Settings.width} bands={Settings.bands} mode={Settings.mode} direction={Settings.direction}

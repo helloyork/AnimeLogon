@@ -282,7 +282,9 @@
       <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
       <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.7" min="0" max="3" step="0.01" unit="em"/>
       <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
     </group>
+    <reflection/>
   </properties>
 </settings>
 
@@ -290,9 +292,10 @@
   <media allow="read" description="显示正在播放的标题、艺术家和进度"/>
 </permissions>
 
-<panel anchor="bottom-left" size="2.4" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation shadow halo">
+<panel anchor="bottom-left" size="2.4" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation shadow halo reflection">
     <backdrop opacity={Settings.plate and Settings.plate_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
-              radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}/>
+              radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
+            blur={Settings.backdrop.blur}/>
   <line>
     {#if Settings.title_icon.show}
       <text font={Settings.title_icon.font} weight={Settings.title_icon.weight} size={Settings.title_icon.size} color={Settings.title_icon.color}

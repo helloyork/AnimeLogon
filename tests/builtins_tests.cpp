@@ -255,3 +255,40 @@ TEST(ClockLooksAsIn10) {
                 }
     if (SUCCEEDED(co)) CoUninitialize();
 }
+
+// Each built-in component takes format 2's ready-made reflection, off as it comes; those with a plate
+// or a shade take a frosted glass under it, and the spectrum the ready-made backdrop, off as it comes.
+TEST(BuiltInsTakeAReflectionAndGlass) {
+    const data::Snapshot paused = Paused(false);
+    auto drawn = [&](const std::wstring &id, const skin::Values &values) {
+        skin::Skin s;
+        if (!BuiltInComponent(id, &s) || !s.format2) return skin::Panel{};
+        alc::Moment m;
+        m.local = Day(2026, 11, 27);
+        m.format = StandardFormat(L"en-US");
+        m.data = &paused;
+        m.locked = true;
+        const skin::Resolved r = alc::Instance(s.format2, values).Render(m);
+        return r.panels.empty() ? skin::Panel{} : r.panels[0];
+    };
+    for (const wchar_t *id : {L"clock", L"battery", L"media", L"countdown", L"spectrum"}) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(id, &s) && s.format2);
+        const alc::Group *g = s.format2 ? s.format2->FindGroup(L"reflection") : nullptr;
+        CHECK(g && g->preset == alc::Preset::Reflection && g->properties);
+        CHECK(drawn(id, {}).reflection.edge == skin::Edge::None);
+        const skin::Panel mirrored = drawn(id, {{L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-30"}});
+        if (mirrored.reflection.edge != skin::Edge::Bottom) std::printf("  %ls: no reflection\n", id);
+        CHECK(mirrored.reflection.edge == skin::Edge::Bottom && mirrored.reflection.angle == -30.0f);
+    }
+    for (const wchar_t *id : {L"battery", L"media", L"countdown"}) {
+        CHECK(drawn(id, {{L"plate", L"on"}}).glass == 0.0f);
+        const skin::Panel glass = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0.5"}});
+        CHECK(glass.backdrop > 0.0f && glass.glass == 0.5f);
+    }
+    const skin::Panel shaded = drawn(L"clock", {{L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.3"}});
+    CHECK(shaded.backdrop > 0.0f && shaded.glass == 0.3f && shaded.backdropShape == skin::Shape::Plate);
+    CHECK(drawn(L"spectrum", {}).backdrop == 0.0f);
+    const skin::Panel plated = drawn(L"spectrum", {{L"backdrop.opacity", L"0.4"}, {L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.2"}});
+    CHECK(plated.backdrop == 0.4f && plated.glass == 0.2f);
+}
