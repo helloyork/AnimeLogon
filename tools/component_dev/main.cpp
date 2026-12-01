@@ -206,7 +206,7 @@ public:
 
     // Whether the picture moves on its own and must be drawn again.
     bool Moving(devtool::DevHost &host) const {
-        return ready_ && (layer.Animating() || layer.Entering() || layer.Moving() || router.Holding() ||
+        return ready_ && (layer.MotionRate() != animelogon::kFpsStill || layer.Entering() || router.Holding() ||
                           host.Now() - host.coveredAt() < 3.0);
     }
 

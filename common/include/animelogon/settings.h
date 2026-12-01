@@ -20,6 +20,10 @@
 
 namespace animelogon {
 
+namespace alc {
+enum class Paused;  // alc.h
+}
+
 enum class MonitorMode {
     Duplicate,  // the same theme on every display
     Span,       // one wallpaper across all displays
@@ -134,28 +138,42 @@ enum class RenderQuality {
     Medium,   // three quarters of the resolution, soft effects at a quarter
     Low,      // half the resolution, soft effects at a quarter, half the particles
 };
-// A frame rate cap is kRenderFpsMin to kRenderFpsMax frames a second, or one of these. Scenes, a
-// plugin's engine, components moving on their own and video wallpapers all keep to it; `still`
-// holds a video on its frame with its sound track paused.
+// A frame rate cap is kRenderFpsMin to kRenderFpsMax frames a second, or one of these. The wallpaper
+// and the components each have their own caps, one for each power state.
+//   The wallpaper's (`render_fps*`): video wallpapers, scenes and a plugin's engine. `still` pauses
+//   the wallpaper: a video holds its frame, a scene and a plugin show their still picture, and the
+//   background music pauses with it.
+//   The components' (`render_component_fps*`): what components draw moving on their own (easing,
+//   transitions, <animate>, animated images, scrolling words, spectra). Only energy saver's may be
+//   `still`, pause animation, and what each component then does is its own (alc.h <meta paused>).
 constexpr int kFpsDisplay = 0;  // `display`: the display's own refresh rate
-constexpr int kFpsStill = -1;   // `still`: the still picture only, nothing moves
+constexpr int kFpsStill = -1;   // `still`: the wallpaper paused, or the components' animation
 constexpr int kRenderFps = 60, kRenderFpsBattery = 30, kRenderFpsMin = 15, kRenderFpsMax = 240;
 constexpr int kVideoMemoryMin = 128, kVideoMemoryMax = 16384;  // MB
 constexpr int kParticlesMin = 10, kParticlesMax = 100;         // percent
 struct RenderSettings {
     RenderQuality quality = RenderQuality::Auto;  // `render_quality`
     // Each power state has its own cap. Energy saver wins over the battery, which wins over mains.
-    int fps = kRenderFps;                  // `render_fps`: on mains power
-    int fpsOnBattery = kRenderFpsBattery;  // `render_fps_battery`: on the battery
-    int fpsOnSaver = kFpsStill;            // `render_fps_saver`: while Windows saves energy, plugged in or not
+    int fps = kRenderFps;                  // `render_fps`: the wallpaper on mains power
+    int fpsOnBattery = kRenderFpsBattery;  // `render_fps_battery`: the wallpaper on the battery
+    int fpsOnSaver = kFpsStill;            // `render_fps_saver`: the wallpaper while Windows saves energy, plugged in or not
     int videoMemory = 0;                   // `render_video_memory` in MB; 0 is `auto`
     int particles = kParticlesMax;         // `render_particles`: percent of each emitter's particles
+    int componentFps = kRenderFps;                  // `render_component_fps`: never `still`
+    int componentFpsOnBattery = kRenderFpsBattery;  // `render_component_fps_battery`: never `still`
+    int componentFpsOnSaver = kFpsStill;            // `render_component_fps_saver`
 };
-// The cap that applies in the given power state.
+// The wallpaper's cap in the given power state.
 int FrameRateNow(const RenderSettings &render, bool onBattery, bool energySaver);
+// The cap a component keeps to in the given power state, by its <meta paused> (alc.h): kFpsStill
+// when it holds still. While energy saver's cap is `still`, `none` keeps the cap of the power source
+// (mains or battery), `pause` holds still, `use-battery-fps` keeps the battery's.
+int ComponentFrameRateNow(const RenderSettings &render, bool onBattery, bool energySaver, alc::Paused paused);
 // A frame rate cap as settings.ini writes it (a number, `display` or `still`), and back.
 bool ParseRenderFps(std::wstring_view text, int *fps);
 std::wstring RenderFpsText(int fps);
+// A components' cap for mains power or the battery: as ParseRenderFps, but never `still`.
+bool ParseComponentFps(std::wstring_view text, int *fps);
 // `rotation_minutes`, between kRotationMinutesMin and Max. Every move to a theme not shown lately
 // has Windows prepare its sign-in picture again, so the shortest interval is a few minutes.
 constexpr int kRotationMinutes = 30, kRotationMinutesMin = 5, kRotationMinutesMax = 1440;
@@ -346,8 +364,10 @@ struct Settings {
     RotationOrder rotationOrder = RotationOrder::Sequential;
     std::vector<RotationPeriod> rotationPeriods;
     bool rotationPeriodsOn = true;
-    // `render_quality`, `render_fps`, `render_fps_battery`, `render_fps_saver`, `render_video_memory`,
-    // `render_particles`: how every scene is drawn, and the frame rate caps for the other wallpapers too.
+    // `render_quality`, `render_fps`, `render_fps_battery`, `render_fps_saver`, `render_component_fps`,
+    // `render_component_fps_battery`, `render_component_fps_saver`, `render_video_memory`,
+    // `render_particles`: how every scene is drawn, and the frame rate caps of the wallpaper and the
+    // components.
     RenderSettings render;
 
     // --- Themes --------------------------------------------------------------------------

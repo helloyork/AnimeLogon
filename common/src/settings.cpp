@@ -8,6 +8,7 @@
 
 #include <windows.h>
 
+#include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -62,6 +63,14 @@ bool ParseFrameRate(std::wstring_view v, int *out) {
     long long n = 0;
     if (!ParseInt(v, &n) || n < kRenderFpsMin || n > kRenderFpsMax) return false;
     return *out = (int)n, true;
+}
+
+// A cap the components keep to on mains power or on the battery: a frame rate cap but `still`, which
+// only energy saver's may be.
+bool ParseMovingFrameRate(std::wstring_view v, int *out) {
+    int fps = 0;
+    if (!ParseFrameRate(v, &fps) || fps == kFpsStill) return false;
+    return *out = fps, true;
 }
 
 std::wstring FrameRateText(int fps) {
@@ -378,7 +387,19 @@ int FrameRateNow(const RenderSettings &render, bool onBattery, bool energySaver)
     if (energySaver) return render.fpsOnSaver;
     return onBattery ? render.fpsOnBattery : render.fps;
 }
+
+int ComponentFrameRateNow(const RenderSettings &render, bool onBattery, bool energySaver, alc::Paused paused) {
+    const int power = onBattery ? render.componentFpsOnBattery : render.componentFps;
+    if (!energySaver) return power;
+    if (render.componentFpsOnSaver != kFpsStill) return render.componentFpsOnSaver;
+    switch (paused) {
+    case alc::Paused::Pause: return kFpsStill;
+    case alc::Paused::BatteryRate: return render.componentFpsOnBattery;
+    default: return power;
+    }
+}
 bool ParseRenderFps(std::wstring_view text, int *fps) { return ParseFrameRate(text, fps); }
+bool ParseComponentFps(std::wstring_view text, int *fps) { return ParseMovingFrameRate(text, fps); }
 std::wstring RenderFpsText(int fps) { return FrameRateText(fps); }
 
 const wchar_t *ToString(RotationOrder order) { return kRotationOrders[(int)order]; }
@@ -638,6 +659,12 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             ok = ParseFrameRate(value, &s.render.fpsOnBattery);
         } else if (key == L"render_fps_saver") {
             ok = ParseFrameRate(value, &s.render.fpsOnSaver);
+        } else if (key == L"render_component_fps") {
+            ok = ParseMovingFrameRate(value, &s.render.componentFps);
+        } else if (key == L"render_component_fps_battery") {
+            ok = ParseMovingFrameRate(value, &s.render.componentFpsOnBattery);
+        } else if (key == L"render_component_fps_saver") {
+            ok = ParseFrameRate(value, &s.render.componentFpsOnSaver);
         } else if (key == L"render_video_memory") {
             long long n = 0;
             if (EqualsNoCase(value, L"auto")) s.render.videoMemory = 0, ok = true;
@@ -778,6 +805,9 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"render_fps = " + FrameRateText(r.fps) + L"\r\n";
     out += L"render_fps_battery = " + FrameRateText(r.fpsOnBattery) + L"\r\n";
     out += L"render_fps_saver = " + FrameRateText(r.fpsOnSaver) + L"\r\n";
+    out += L"render_component_fps = " + FrameRateText(r.componentFps) + L"\r\n";
+    out += L"render_component_fps_battery = " + FrameRateText(r.componentFpsOnBattery) + L"\r\n";
+    out += L"render_component_fps_saver = " + FrameRateText(r.componentFpsOnSaver) + L"\r\n";
     out += L"render_video_memory = " + (r.videoMemory ? std::to_wstring(r.videoMemory) : std::wstring(L"auto")) + L"\r\n";
     out += L"render_particles = " + std::to_wstring(r.particles) + L"\r\n";
     AppendOverrides(s, &out);

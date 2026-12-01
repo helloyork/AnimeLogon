@@ -1096,7 +1096,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // or an image is still being read; `changed` turns true when any window's picture is new.
     std::vector<VideoPlayer::Frame> held(targets.size());
     std::vector<Kind> drawn(targets.size(), Kind::Black);
-    auto compose = [&](double t, bool *ready, bool *changed, bool *firstFresh) {
+    // `hold`: the videos keep the picture they show (player.h FrameAt); `moved` is set when one moved
+    // on to a newer frame.
+    auto compose = [&](double t, bool *ready, bool *changed, bool *firstFresh, bool hold = false, bool *moved = nullptr) {
         std::vector<Presenter::Picture> pictures(targets.size());
         for (size_t i = 0; i < targets.size(); ++i) {
             Presenter::Picture &p = pictures[i];
@@ -1109,8 +1111,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 p = scenes.Picture(w);
                 const auto it = players.find(w.id);
                 bool fresh = false;
-                if (it != players.end() && it->second->FrameAt(t,&held[i],&fresh) && fresh)
+                if (it != players.end() && it->second->FrameAt(t,&held[i],&fresh,hold) && fresh) {
                     scenes.Video(w.id,presenter,held[i],it->second->width(),it->second->height());
+                    if (moved) *moved = true;
+                }
                 break;
             }
             case plan::Source::Plugin:
@@ -1119,12 +1123,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             case plan::Source::Video: {
                 const auto it = players.find(w.id);
                 bool fresh = false;
-                if (it != players.end() && it->second->FrameAt(t, &held[i], &fresh)) {
+                if (it != players.end() && it->second->FrameAt(t, &held[i], &fresh, hold)) {
                     p.kind = Kind::Video;
                     p.frame = &held[i];
                     p.videoW = it->second->width();
                     p.videoH = it->second->height();
                     if (fresh) *changed = true;
+                    if (fresh && moved) *moved = true;
                     if (fresh && i == 0 && firstFresh) *firstFresh = true;
                 } else if (it != players.end()) {
                     *ready = false;
@@ -1596,8 +1601,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // still before it; within Plugins::kEntranceWaitMs whatever the engine does (plugins.h).
     bool entranceHeld = withComponents && plugins.FirstFrameDue();
     bool componentsFading = withComponents;
-    videocap::Gate motionCap;  // when what moves on its own is drawn under the frame rate cap
-    int capNow = animelogon::kFpsDisplay;  // the cap the last tick kept to, for the log
+    videocap::VideoPace videoPace;   // when a video moves on to a newer frame, under the wallpaper's cap
+    videocap::Gate componentGate;    // when components moving on their own are drawn, under theirs
+    int capNow = animelogon::kFpsDisplay;  // the wallpaper's cap the last tick kept to, for the log
     // The video's clock stands still while the panel is dark or the machine sleeps.
     const ULONGLONG clockStart = screen::AwakeMs();
     ULONGLONG darkMs = 0, darkSince = 0;
@@ -1749,6 +1755,10 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // What reached the glass on the first display, for the log.
     int shownFrames = 0;
     double firstT = -1.0, lastT = 0.0;
+    // How often the screen was drawn before a wake, for anything, from the first draw to the last.
+    int drawsBeforeWake = 0;
+    double firstDraw = -1.0, lastDraw = 0.0;
+    std::wstring componentRates;  // what the components keep to (ComponentLayer::DescribeRates), logged as it changes
     ULONGLONG lastExitCheck = 0;
     ULONGLONG lastKeepTop = 0;
     // How the wake transition went, for the log: the frames drawn, how many of them moved it on,
@@ -1834,14 +1844,24 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             wasOn = draw;
             lit = draw;
         }
-        // The frame rate cap for the power state the machine was in at the last feed: scenes, a
-        // plugin's engine, components moving on their own and a video wallpaper keep to it.
-        const int fpsCap = animelogon::FrameRateNow(plan.render,
-            snapshot.battery.state == animelogon::data::BatteryState::Discharging, snapshot.battery.saver);
+        // The frame rate caps for the power state the machine was in at the last feed. The
+        // wallpaper's: a video wallpaper, a scene and a plugin's engine keep to it. The components':
+        // each instance keeps to its own, by its <meta paused> (settings.h ComponentFrameRateNow).
+        const bool discharging = snapshot.battery.state == animelogon::data::BatteryState::Discharging;
+        const int fpsCap = animelogon::FrameRateNow(plan.render, discharging, snapshot.battery.saver);
         capNow = fpsCap;
+        if (withComponents) {
+            layer.SetRates([&](animelogon::alc::Paused paused) {
+                return animelogon::ComponentFrameRateNow(plan.render, discharging, snapshot.battery.saver, paused);
+            });
+            if (std::wstring rates = layer.DescribeRates(); rates != componentRates) {
+                componentRates = std::move(rates);
+                ALOG(L"components: %s (%s)", componentRates.c_str(),
+                     snapshot.battery.saver ? L"energy saver" : discharging ? L"on the battery" : L"on mains power");
+            }
+        }
         // The video's own clock stands still while the panel is dark, and, until the screen is
-        // woken, while a component holds the wallpaper still (wallpaper.pause) or the cap is `still`.
-        // Its sound track pauses with it; a music file, keeping its own time, only in the dark.
+        // woken, while a component holds the wallpaper still (wallpaper.pause) or the cap pauses it.
         const bool wallpaperHeld = (g_overlay.wallpaperPaused || fpsCap == animelogon::kFpsStill) && !g_overlay.woke;
         const bool stopped = !draw || wallpaperHeld;
         if (stopped != wasStopped) {
@@ -1849,7 +1869,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             if (stopped) darkSince = screen::AwakeMs();
             else darkMs += screen::AwakeMs() - darkSince;
         }
-        const bool hushed = !draw || (wallpaperHeld && !track.empty());
+        // The background music is silent in the dark. With the wallpaper paused by its cap it is
+        // silent too, a sound track or a music file, the wake included; held by a component's
+        // wallpaper.pause, a sound track pauses with its video and a music file, keeping its own
+        // time, plays on.
+        const bool hushed = !draw || fpsCap == animelogon::kFpsStill || (wallpaperHeld && !track.empty());
         if (hushed != wasHushed) {
             wasHushed = hushed;
             if (hushed) audio.Pause();
@@ -1921,10 +1945,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (withComponents && !emergency)
             for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))
                 if (draw && !g_overlay.woke) audio.PlayEffect(sound.path, sound.volume);
-        // The spectra take the latest sound once a tick while the screen is lit; until the device
-        // is open they hear silence. Drawn again only while their bands or colours move, under the
-        // frame rate cap with the rest of what moves on its own.
-        bool listened = false;
+        // The spectra take the latest sound while the screen is lit, each no more often than its
+        // component's cap (ComponentLayer::SetAudio); until the device is open they hear silence.
         if (listening && draw && !emergency) {
             float rate = 0.0f, ownRate = 0.0f;
             const bool device = capture.Latest(&samples, &rate);
@@ -1947,10 +1969,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             } else {
                 heard = {{}, 0.0f, false, now / 1000.0};
             }
-            if (componentsListen) {
-                layer.SetAudio(heard);
-                listened = layer.Moving();
-            }
+            if (componentsListen) layer.SetAudio(heard);
             if (scenesListen) sceneSound.Follow(heard);
         }
 
@@ -2056,20 +2075,27 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 componentsFading = entranceHeld || layer.Entering();
                 presenter.SetComponentOpacity(1.0f);
             }
-            bool ready = true, changed = false, firstFresh = false;
-            const std::vector<Presenter::Picture> pictures = compose(t, &ready, &changed, &firstFresh);
-            // What moves on its own -- a new video frame, a spectrum's bands or colours, a component's
-            // easing, transitions, <animate> or scrolling words -- is drawn no more often than the
-            // frame rate cap, all in the same steps (videocap.h). With `still` the video's clock is
-            // held and a component moves only as the screen is drawn for other reasons.
-            const bool componentsMove = withComponents && fpsCap != animelogon::kFpsStill && (listened || layer.Animating());
-            const double paced = videocap::Gate::Clock(wallpaperHeld, t, PreciseSeconds());
-            changed = motionCap.Due(fpsCap, paced, changed || componentsMove, firstFresh);
-            fresh = fresh || changed;
+            // A video moves on to a newer frame once a step of the wallpaper's cap, and through a
+            // wake as its frames come; in between it holds its picture, so the screen drawn for
+            // anything else does not move it on (videocap.h).
+            bool ready = true, changed = false, firstFresh = false, moved = false;
+            const bool videoOpen = g_overlay.woke || videoPace.Open(fpsCap, t);
+            const std::vector<Presenter::Picture> pictures = compose(t, &ready, &changed, &firstFresh, !videoOpen, &moved);
+            if (moved) videoPace.Shown(fpsCap, t);
+            // Components moving on their own are drawn once a step of the fastest cap among them.
+            const int componentRate = withComponents ? layer.MotionRate() : animelogon::kFpsStill;
+            const double wall = PreciseSeconds();
+            fresh = componentGate.Due(componentRate, wall, componentRate != animelogon::kFpsStill) || fresh || changed;
             if (fresh) {
-                // Whatever has the screen drawn, the newest video frames go with it. The frames the
-                // log counts are those before a wake, whose transition is drawn at the display's rate.
-                if (motionCap.Drawn(fpsCap, paced) && !g_overlay.woke) {
+                componentGate.Drawn(componentRate, wall);
+                // The frames and draws the log counts are those before a wake, whose transition is
+                // drawn at the display's rate.
+                if (!g_overlay.woke) {
+                    ++drawsBeforeWake;
+                    if (firstDraw < 0) firstDraw = wall;
+                    lastDraw = wall;
+                }
+                if (firstFresh && !g_overlay.woke) {
                     ++shownFrames;
                     if (firstT < 0) firstT = t;
                     lastT = t;
@@ -2229,10 +2255,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     if (shownFrames > 1 && lastT > firstT) {
         const auto it = players.find(targets.front().wallpaper.id);
         const double videoFps = it != players.end() ? 1.0 / it->second->frameSeconds() : 0.0;
-        ALOG(L"overlay: %d frames in %.1f s of video before the wake, %.1f fps shown of %.1f under the cap %s; the compositor runs at %.1f Hz",
+        ALOG(L"overlay: %d frames in %.1f s of video before the wake, %.1f fps shown of %.1f under the wallpaper's cap %s; the compositor runs at %.1f Hz",
              shownFrames, lastT - firstT, (shownFrames - 1) / (lastT - firstT), videoFps,
              animelogon::RenderFpsText(capNow).c_str(), presenter.CompositionRate());
     }
+    if (drawsBeforeWake > 1 && lastDraw > firstDraw)
+        ALOG(L"overlay: the screen was drawn %d times in %.1f s before the wake, %.1f a second", drawsBeforeWake,
+             lastDraw - firstDraw, (drawsBeforeWake - 1) / (lastDraw - firstDraw));
     if (wakeFrames > 1)
         ALOG(L"wake: %s over %.2f s -- %d frames drawn, %d of them moved it on, longest gap %.1f ms",
              animelogon::ToString(plan.wake), WakeSeconds(plan), wakeFrames, wakeSteps, wakeGap * 1000.0);

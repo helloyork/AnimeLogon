@@ -562,6 +562,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             SendState();
         }
         return 0;
+    case WM_POWERBROADCAST:
+        // Plugged in, unplugged, or energy saver switched: the performance settings mark another row.
+        if (wp == PBT_APMPOWERSTATUSCHANGE) SendEnvironment();
+        return TRUE;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
         // Read again once Windows has finished saying so.
@@ -913,6 +917,13 @@ void Host::SendEnvironment() {
     // Whether this build takes scenes (D64 keeps them out of the released app for now): the settings
     // that only scenes use are shown when it does.
     w.Member(L"scenes", staging::kTakesScenes);
+    // Whether the machine has a battery, and which of the frame rate rows is in force now: energy
+    // saver's, the battery's or mains power's. Sent again whenever the power changes.
+    {
+        const data::Battery b = data::ReadBattery();
+        w.Member(L"battery", b.state != data::BatteryState::None);
+        w.Member(L"power", b.saver ? L"saver" : b.state == data::BatteryState::Discharging ? L"battery" : L"mains");
+    }
     // The language the page is shown in, and whether the person chose it or it follows Windows.
     w.Member(L"lang", i18n::Tag(i18n::Current())).Member(L"langChoice", i18n::UserChoice());
     // Who the sign-in screen would greet, for the lock-screen preview.

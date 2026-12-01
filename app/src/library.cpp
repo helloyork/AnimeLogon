@@ -1270,6 +1270,12 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         ok = ParseRenderFps(value, &set_.render.fpsOnBattery);
     } else if (key == L"render.fpsSaver") {
         ok = ParseRenderFps(value, &set_.render.fpsOnSaver);
+    } else if (key == L"render.componentFps") {
+        ok = ParseComponentFps(value, &set_.render.componentFps);
+    } else if (key == L"render.componentFpsBattery") {
+        ok = ParseComponentFps(value, &set_.render.componentFpsOnBattery);
+    } else if (key == L"render.componentFpsSaver") {
+        ok = ParseRenderFps(value, &set_.render.componentFpsOnSaver);
     } else if (key == L"render.videoMemory") {
         double v = 0;
         if (value == L"auto") set_.render.videoMemory = 0, ok = true;
@@ -1512,10 +1518,14 @@ void Library::WriteLibrary(json::Writer &w) const {
     for (const std::wstring &id : set_.favorites)
         if (Entry(id)) w.String(id);
     w.EndArray();
-    // How scenes are drawn: frame rates as settings.ini writes them, video memory in MB (0 for auto).
+    // How the wallpaper and the components are drawn: frame rates as settings.ini writes them, the
+    // wallpaper's then the components', video memory in MB (0 for auto).
     w.Key(L"render").BeginObject();
     w.Member(L"quality", ToString(set_.render.quality)).Member(L"fps", RenderFpsText(set_.render.fps));
     w.Member(L"fpsBattery", RenderFpsText(set_.render.fpsOnBattery)).Member(L"fpsSaver", RenderFpsText(set_.render.fpsOnSaver));
+    w.Member(L"componentFps", RenderFpsText(set_.render.componentFps));
+    w.Member(L"componentFpsBattery", RenderFpsText(set_.render.componentFpsOnBattery));
+    w.Member(L"componentFpsSaver", RenderFpsText(set_.render.componentFpsOnSaver));
     w.Member(L"videoMemory", set_.render.videoMemory).Member(L"particles", set_.render.particles);
     w.EndObject();
     w.Key(L"rotation").BeginObject();

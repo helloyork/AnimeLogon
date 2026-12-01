@@ -21,6 +21,8 @@ export interface Environment {
   others: { name: string; on: boolean }[];
   version: string;     // this program's version, as its version resource gives it
   scenes: boolean;     // this build takes scene wallpapers, so the settings only they use are shown
+  battery: boolean;    // the machine has a battery
+  power: 'mains' | 'battery' | 'saver';  // the frame rate row in force now: energy saver's wins over the battery's
   user: string;        // the name Windows' sign-in screen greets this person by
   accountPicture: boolean;  // they have an account picture, served as `account`
   // Where the themes, wallpapers and components are (common/include/animelogon/library.h); `away` when
@@ -65,7 +67,11 @@ export interface Settings {
   favorites: string[];  // the installed themes marked as favourites, in the order they were marked
   // How scenes are drawn (settings.ini render_*): frame rates as a number, `display` or `still`;
   // video memory in MB, 0 for automatic; particles in percent.
-  render: { quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string; videoMemory: number; particles: number };
+  // Frame rates as settings.ini writes them: the wallpaper's (fps*) and the components' (componentFps*).
+  render: {
+    quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string;
+    componentFps: string; componentFpsBattery: string; componentFpsSaver: string; videoMemory: number; particles: number;
+  };
   rotation: Rotation;
   clock: { hours: 'auto' | '12' | '24'; ampm: boolean; date: 'weekday' | 'long' | 'none'; language: string };
   audio: {
