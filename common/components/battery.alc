@@ -13,7 +13,7 @@
   <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
   <color id="color" label="颜色" default="#FFFFFF"/>
   <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
-    <number id="plate_strength" label="强度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
 
