@@ -1,7 +1,8 @@
 // The components' own data as the logon screen shows it (animelogon/componentdata.h): each store
 // file of a component on the screen whose markup reads store.*, read as the screen comes up and
 // again whenever the service changes it while the screen is up. The start-up screen and every
-// person's lock screen read the same file: one copy for the whole machine.
+// person's lock screen read the same file: one copy for the whole machine. With it, which of the
+// component's secrets are filled in (Secret.<id>), read from its secrets file the same way.
 #pragma once
 
 #include <windows.h>
@@ -24,6 +25,9 @@ public:
     // is an empty one, so the component falls back to what it shows without data. True when any
     // changed.
     bool Poll(std::map<std::wstring, animelogon::expr::Value> *changed, bool now = false);
+    // The ids of the secrets filled in of each wanted component whose secrets file changed, read
+    // when Poll reads: true when any changed.
+    bool Secrets(std::map<std::wstring, std::vector<std::wstring>> *changed);
 
 private:
     struct Seen {
@@ -33,7 +37,8 @@ private:
         bool given = false;
     };
     std::set<std::wstring> wanted_;
-    std::map<std::wstring, Seen> seen_;
+    std::map<std::wstring, Seen> seen_, secretsSeen_;
+    std::map<std::wstring, std::vector<std::wstring>> secrets_;  // changed since Secrets was asked
     ULONGLONG polledAt_ = 0;
 };
 

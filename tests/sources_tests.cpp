@@ -110,6 +110,8 @@ struct Bench {
     double now = 100.0;
     backend::Runtime runtime{[this](const Message &m) { sent.push_back(m); }, [this] { return now; }};
 
+    backend::SecretValues secrets;  // what Start gives the backend
+
     bool Start(const std::wstring &alc, std::vector<backend::Instance> instances, expr::Value store = {}, bool locked = true) {
         alc::Component c;
         std::wstring why;
@@ -128,6 +130,7 @@ struct Bench {
         }
         if (!c.sources.empty()) m.bytes = bytes;
         m.store = store;
+        m.secrets = secrets;
         m.instances = std::move(instances);
         m.instructions = 20'000'000;
         m.memory = 64ull * 1024 * 1024;
@@ -446,7 +449,7 @@ TEST(IcsDecodeRefusesBrokenCalendarsAndBoundsItsWork) {
 namespace {
 
 const wchar_t *const kWeather = LR"(<settings><place id="where" label="Place" default="31.23,121.47"/></settings>
-<feed><text id="city" label="City"/><secret id="key" label="Key" bind="https://api.example.com/*"/></feed>
+<feed><text id="city" label="City"/><secret id="key" label="Key"/></feed>
 <permissions><http url="https://api.example.com/v1/*" description="Weather"/></permissions>
 <fetch id="wx" type="json" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
   <header name="Authorization" value="Bearer {Secret.key}"/>
@@ -515,9 +518,17 @@ TEST(FetchesAreReadAndCheckedAgainstTheRestOfTheFile) {
     // A Feed address with its entry, and a private link that is a secret alone, are taken.
     CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><permissions><http host={Feed.ha} description=\"HA\"/></permissions>"
                 L"<fetch id=\"n\" type=\"json\" url=\"{Feed.ha}/api/states\"/>" + panel));
-    CHECK(Parse(L"<feed><secret id=\"ics\" label=\"Link\" bind=\"https://calendar.example.com/*\"/></feed>"
-                L"<permissions><http url=\"https://calendar.example.com/*\" description=\"c\"/></permissions>"
-                L"<fetch id=\"cal\" type=\"ics\" url=\"{Secret.ics}\" days=\"14\"/>" + panel));
+    const auto ics = Parse(L"<feed><secret id=\"ics\" label=\"Link\"/></feed>"
+                           L"<permissions><http url=\"https://calendar.example.com/*\" description=\"c\"/></permissions>"
+                           L"<fetch id=\"cal\" type=\"ics\" url=\"{Secret.ics}\" days=\"14\"/>" + panel);
+    CHECK(ics != nullptr);
+    if (!ics) return;
+    // A secret that is the whole address goes in as the person wrote it, not encoded.
+    std::wstring url, said;
+    std::vector<std::pair<std::wstring, std::wstring>> headers;
+    CHECK(alc::ExpandSource(ics->sources[0], expr::Value(), Record({}), {{L"ics", L"https://calendar.example.com/u/ab%2Fc.ics?k=1"}}, &url, &headers, &said) &&
+          url == L"https://calendar.example.com/u/ab%2Fc.ics?k=1");
+    CHECK(!alc::ExpandSource(ics->sources[0], expr::Value(), Record({}), {}, &url, &headers, &said) && said == L"Secret.ics is not filled in");
 }
 
 TEST(FetchesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
@@ -530,10 +541,13 @@ TEST(FetchesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
     const expr::Value store = Record({{L"city", Str(L"S\u00e3o Paulo & co")}});
     std::wstring url, why;
     std::vector<std::pair<std::wstring, std::wstring>> headers;
-    CHECK(alc::ExpandSource(wx, shanghai, store, &url, &headers, &why));
+    const backend::SecretValues secrets = {{L"key", L"k3y"}};
+    CHECK(alc::ExpandSource(wx, shanghai, store, secrets, &url, &headers, &why));
     CHECK(url == L"https://api.example.com/v1/31.23/121.47?q=S%C3%A3o%20Paulo%20%26%20co");
-    CHECK(headers.size() == 1 && headers[0].second == L"Bearer {secret.key}");
-    CHECK(!alc::ExpandSource(wx, shanghai, Record({}), &url, &headers, &why) && why.find(L"feed.city") != std::wstring::npos);
+    // {Secret.key} filled in by the backend, with the value itself.
+    CHECK(headers.size() == 1 && headers[0].second == L"Bearer k3y");
+    CHECK(!alc::ExpandSource(wx, shanghai, Record({}), secrets, &url, &headers, &why) && why.find(L"Feed.city") != std::wstring::npos);
+    CHECK(!alc::ExpandSource(wx, shanghai, store, {}, &url, &headers, &why) && why == L"Secret.key is not filled in");
     const std::wstring a = alc::SourceKey(wx, shanghai), b = alc::SourceKey(wx, tokyo);
     CHECK(a.size() == 16 && b.size() == 16 && a != b && a == alc::SourceKey(wx, backend::SettingsOf(*c, {})));
     CHECK(alc::SourceKey(c->sources[1], shanghai).empty());
@@ -570,6 +584,7 @@ TEST(TheFetchProgramFetchesForEachSettingAndKeepsWhatItRead) {
     std::vector<backend::Instance> placements = {{L"c1", L"i1", L"t1", L"d1", {{L"where", L"31.23,121.47"}}, {}},
                                                   {L"c1", L"i2", L"t1", L"d2", {{L"where", L"35.68,139.69"}}, {}},
                                                   {L"c1", L"i3", L"t2", L"d1", {{L"where", L"31.23,121.47"}}, {}}};
+    b.secrets = {{L"key", L"k3y"}};
     CHECK(b.Start(kWeather, placements, Record({{L"city", Str(L"x")}})));
     CHECK(b.Of(Kind::Fetch).empty());  // the first check comes a second after it starts
     b.now += 1.5;
@@ -578,7 +593,7 @@ TEST(TheFetchProgramFetchesForEachSettingAndKeepsWhatItRead) {
     const Message *first = b.Asked(&from);
     CHECK(first && first->text == L"https://api.example.com/v1/31.23/121.47?q=x");
     if (!first) return;
-    CHECK(first->values.size() == 1 && first->values[0].table()->Field(L"headers").table()->Field(L"Authorization").string() == L"Bearer {secret.key}");
+    CHECK(first->values.size() == 1 && first->values[0].table()->Field(L"headers").table()->Field(L"Authorization").string() == L"Bearer k3y");
     b.Answer(first->id, {Ok(LR"({"current":{"temp":21.5,"sky":"clear"},"hourly":[1,2,3]})")});
     const Message *second = b.Asked(&from);
     CHECK(second && second->text == L"https://api.example.com/v1/35.68/139.69?q=x");

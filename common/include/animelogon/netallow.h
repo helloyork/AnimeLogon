@@ -95,9 +95,8 @@ bool IsLocalHost(const std::wstring &host, bool ip, bool ipv6);
 bool IsLocalAddress(const std::wstring &address);
 
 // The whole of the addresses a component declares as the import checks them (in psl.cpp): every url
-// entry reads and is admissible, every host entry names one of its Feed <host> modules, and every
-// <secret> module's bind is such an entry or names a <host> module. A component with <secret>
-// modules declares addresses.
+// entry reads and is admissible, and every host entry names one of its Feed <host> modules. A
+// component with <secret> modules declares addresses.
 bool CheckComponent(const alc::Component &component, std::wstring *why = nullptr);
 
 }  // namespace animelogon::netallow

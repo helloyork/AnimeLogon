@@ -6,7 +6,7 @@
 //
 // While such a lock screen is up and components may use the network, it also runs the network
 // process (backend/netclient.h, fetcher.exe) from this person's token, with the network capabilities,
-// gives it what the service says of each component (its network list and secrets), and relays the
+// gives it what the service says of each component (its network list), and relays the
 // backends' fetch and ws.connect to it, naming the component itself. It ends with the lock screen.
 #pragma once
 

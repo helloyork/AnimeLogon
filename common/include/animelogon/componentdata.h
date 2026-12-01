@@ -141,6 +141,8 @@ bool SetSecret(const std::wstring &component, const std::wstring &module, const 
                std::vector<std::wstring> *filled, std::wstring *why);
 // The ids of the component's secrets that are filled in, of those its modules declare now.
 std::vector<std::wstring> FilledSecrets(const std::wstring &component);
+// Those secrets with their values; none, with `why`, when they cannot be read.
+Secrets FilledSecretValues(const std::wstring &component, std::wstring *why = nullptr);
 
 // --- the service's pipe ---------------------------------------------------------------------
 

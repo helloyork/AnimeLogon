@@ -40,6 +40,8 @@ public:
     // The store block of the component `component` (componentdata.h), for each of its placements; one
     // added later starts from the last block given for its component.
     void SetStore(const std::wstring &component, const animelogon::expr::Value &store);
+    // The ids of the secrets of `component` filled in (Secret.<id>), the same way.
+    void SetSecrets(const std::wstring &component, const std::vector<std::wstring> &secrets);
     // Whether the backend of `component` is up (service.ready), for each of its placements; and the
     // buttons of `instance` whose call of the backend has not been answered yet, by key (pending:).
     void SetReady(const std::wstring &component, bool ready);
@@ -106,6 +108,7 @@ private:
     std::vector<int> pages_, page_;
     std::vector<std::wstring> components_;  // for each view: its component's id, empty for format 1
     std::map<std::wstring, animelogon::expr::Value> stores_;
+    std::map<std::wstring, std::vector<std::wstring>> secrets_;
     StorePictures pictureFiles_;
     std::map<std::wstring, std::shared_ptr<const StorePictures::Map>> storePictures_;
     std::map<std::wstring, bool> ready_;           // by component

@@ -15,8 +15,9 @@
 //                        what it returns is the answer, `return nil, "why"` a failure. `caller` is
 //                        the placement that called ({id, theme, display, settings}) or nil.
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
-//   onChange(fn)         fn(keys, from) when the Feed page or the lock screen's frontend script
-//                        changed the store while the backend runs; `from` is "page" or "screen"
+//   onChange(fn)         fn(object, keys, from) when the Feed page or the lock screen's frontend
+//                        script changed the Feed or the Store while the backend runs: `object` is
+//                        "Feed" or "Store", `from` "page" or "screen"
 //   onStop(fn)           fn() as the backend ends; it has 5 seconds
 //   Events.<name>(text)  sends the event <name> of its <namespace> with `text`, which waits in the
 //                        service for a program listening to it (animelogon.exe listen); goes out
@@ -28,7 +29,8 @@
 //                        pixels on its longer side (512; 16 to 1024): "picture#<id>", width, height,
 //                        a value the store keeps and an <image src> shows; or nil, why. Its pixels go
 //                        to the parent as a Picture, before the run's writes.
-//   secret               {<id> = true} for each of the component's secrets filled in; never a value
+//   Secret               Secret.<id>, for each of the component's secrets filled in: :read() gives its
+//                        value, tostring "<secret id>" (luaenv.h SetSecrets); nil while not filled in
 //   fetch(url, options)  an HTTP request, waiting for the answer: {ok, status, headers, body, url},
 //                        the body as bytes when options.binary is true,
 //                        or nil, why, detail. Only while the parent says the backend may use the
@@ -37,9 +39,10 @@
 //                        the parent as a Fetch; the network process checks and sends it.
 //   ws.connect(url, options)  a WebSocket, waiting until it is open: a connection with :send(text),
 //                        :close(), :on_message(fn(text)), :on_close(fn(why)); or nil, why, detail
-//   signal(name, value, placement)   a one-time word to the frontend scripts (frontruntime.h's
-//                        on_signal): to the placement given (one of Instances, or its id), or to every
-//                        placement of the component without one; at most kMaxSignalsPerSecond a second
+//   Signals.<name>(value[, instance])   a one-time word to the frontend scripts, a <signal> the
+//                        component declares, whose handler takes it: to the placement given (one of
+//                        Instances, or its id), or to every placement of the component without one;
+//                        at most kMaxSignalsPerSecond a second
 //
 // A component with <fetch>es (alc.h) runs AnimeLogon's own program for them first
 // (backend/src/sources.cpp) in the same state, then its own script, if any: one backend for both.
@@ -224,7 +227,7 @@ private:
         std::vector<std::wstring> backlog;
     };
     void OpenNetwork();
-    void SetSecrets(const std::vector<std::wstring> &names);
+    void SetSecrets(const SecretValues &secrets);
     void TakeNetwork(const Message &message);
     void Deliver();  // backlogs of sockets that have an on_message now
     void Forget(uint64_t socket);
@@ -233,7 +236,7 @@ private:
     static int SocketClose(lua_State *L);
     static int SocketOn(lua_State *L);
     bool network_ = false;
-    std::vector<std::wstring> secrets_;
+    SecretValues secrets_;
     std::map<uint64_t, Socket> sockets_;
     // Fetches asked for as binary, by token, and the bodies that came for them until they are handed on.
     std::set<uint64_t> binary_;

@@ -1,13 +1,11 @@
-// What the network process (fetcher.exe) is told of a component and what it does with a request
-// before anything goes out: the component's network list and secrets (its policy), a request's
-// options, putting the secrets in where the script wrote {secret.<id>}, and taking them out again of
-// whatever comes back. Pure: nothing here sends or reads anything, so that the rules are tested as
-// they are run.
+// What the network process (fetcher.exe) is told of a component and what it checks of a request
+// before anything goes out: the addresses the component declares (its policy) and a request's
+// options. Pure: nothing here sends or reads anything, so that the rules are tested as they are run.
 //
-// The policy is made by the service, which alone has the secrets and the store with the Feed
-// addresses (MakePolicy, policy.cpp), sent to the signed-in person's agent and on to the network
-// process (backendwire.h Policy), and read there again from scratch (ReadPolicy, netpolicy.cpp):
-// every pattern parsed and checked against the public suffixes once more.
+// The policy is made by the service, which has the store with the Feed addresses (MakePolicy,
+// policy.cpp), sent to the signed-in person's agent and on to the network process (backendwire.h
+// Policy), and read there again from scratch (ReadPolicy, netpolicy.cpp): every pattern parsed and
+// checked against the public suffixes once more.
 #pragma once
 
 #include <map>
@@ -41,19 +39,13 @@ constexpr double kMessageBurst = 100;          // ...and at most in one burst; t
 
 // --- the policy ------------------------------------------------------------------------------
 
-// The policy value for `component`: its <allow url> entries as written; each <allow host="feed.x">
-// as the two patterns of the address the person filled in (netallow::ParseOrigin), left out while it
-// is empty; and each secret filled in, with the patterns its bind stands for. `store` is the
-// component's store block, `secrets` its secrets' values.
-expr::Value MakePolicy(const alc::Component &component, const expr::Value &store, const std::map<std::wstring, std::wstring> &secrets);
+// The policy value for `component`: its <http url> and <websocket url> entries as written, and each
+// <http host={Feed.x}> as the two patterns of the address the person filled in
+// (netallow::ParseOrigin), left out while it is empty. `store` is the component's store block.
+expr::Value MakePolicy(const alc::Component &component, const expr::Value &store);
 
-struct Secret {
-    std::wstring value;
-    std::vector<netallow::Pattern> bind;
-};
 struct Policy {
     std::vector<netallow::Pattern> allow;
-    std::map<std::wstring, Secret> secrets;
 };
 
 // Reads a policy value; false, with `why`, for anything malformed or a pattern that breaks the rules.
@@ -61,17 +53,6 @@ bool ReadPolicy(const expr::Value &value, Policy *out, std::wstring *why = nullp
 
 // The entry of the list `url` matches; null for none.
 const netallow::Pattern *Allowed(const Policy &policy, const netallow::Url &url);
-
-// `text` with each {secret.<id>} replaced by the secret's value; `used` gets the ids put in. False,
-// with `why`, for an id the component has no secret of, or one not filled in.
-bool Expand(const Policy &policy, const std::wstring &text, std::wstring *out, std::set<std::wstring> *used, std::wstring *why);
-// Whether every secret of `used` may go to `url`: it matches one of the secret's patterns.
-bool MayCarry(const Policy &policy, const std::set<std::wstring> &used, const netallow::Url &url, std::wstring *why);
-// `text` with every secret's value put back as {secret.<id>}: what comes back to the script, and any
-// words about a request, never hold a value it could not read itself.
-std::wstring Scrub(const Policy &policy, std::wstring text);
-// The same for bytes (a binary body): each secret's value as UTF-8 put back as {secret.<id>}.
-std::string ScrubBytes(const Policy &policy, std::string bytes);
 
 // --- a request -------------------------------------------------------------------------------
 

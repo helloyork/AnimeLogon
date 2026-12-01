@@ -80,6 +80,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     view->Set(std::move(instance), style, format);
     if (data_) view->SetData(*data_);
     if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second, storePictures_[component]);
+    if (const auto it = secrets_.find(component); it != secrets_.end()) view->SetSecrets(it->second);
     if (const auto it = ready_.find(component); it != ready_.end()) view->SetService(it->second, {});
     *index = views_.size();
     views_.push_back(std::move(view));
@@ -167,6 +168,13 @@ void ComponentLayer::SetStore(const std::wstring &component, const animelogon::e
     storePictures_[component] = pictures;
     for (size_t i = 0; i < views_.size(); ++i)
         if (components_[i] == component) views_[i]->SetStore(store, pictures);
+}
+
+void ComponentLayer::SetSecrets(const std::wstring &component, const std::vector<std::wstring> &secrets) {
+    if (component.empty()) return;
+    secrets_[component] = secrets;
+    for (size_t i = 0; i < views_.size(); ++i)
+        if (components_[i] == component) views_[i]->SetSecrets(secrets);
 }
 
 void ComponentLayer::SetAudio(const animelogon::spectrum::Frame &frame) {

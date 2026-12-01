@@ -2,8 +2,8 @@
 
 <!-- The temperature where each placement says, fetched by the backend while the computer is locked,
      every half hour. Open-Meteo needs no token. A person who has an OpenWeatherMap key may enter it
-     on the Feed page: the backend then asks OpenWeatherMap instead. The key never reaches the script:
-     the request carries {secret.owm}, and AnimeLogon puts the key in, only for api.openweathermap.org.
+     on the Feed page: the backend then asks OpenWeatherMap instead, reading the key with
+     Secret.owm:read(). Printed or logged, Secret.owm shows as "<secret owm>", never the key.
 
      One backend serves every placement: two placements showing two cities share it, and each reads
      its own city's entry in the store. The store keeps the last temperature, so the lock screen shows
@@ -19,7 +19,7 @@
 
 <feed>
   <note text="Optional: an OpenWeatherMap API key from https://home.openweathermap.org/api_keys. Without one, the weather comes from Open-Meteo."/>
-  <secret id="owm" label="OpenWeatherMap API key" bind="https://api.openweathermap.org/*" pattern="[0-9a-f]{32}"/>
+  <secret id="owm" label="OpenWeatherMap API key" pattern="[0-9a-f]{32}"/>
 </feed>
 
 <permissions>
@@ -39,9 +39,9 @@
 <script lang="lua" context="service">
   -- One place and unit: its temperature, or nil and why.
   local function temperature(where, units)
-    if secret.owm then
-      local res, why = fetch(("https://api.openweathermap.org/data/2.5/weather?lat=%s&lon=%s&units=%s&appid={secret.owm}")
-                             :format(where.lat, where.lon, units == "fahrenheit" and "imperial" or "metric"))
+    if Secret.owm then
+      local res, why = fetch(("https://api.openweathermap.org/data/2.5/weather?lat=%s&lon=%s&units=%s&appid=%s")
+                             :format(where.lat, where.lon, units == "fahrenheit" and "imperial" or "metric", Secret.owm:read()))
       if not res then return nil, why end
       if not res.ok then return nil, "status " .. res.status end
       local data = json.decode(res.body)

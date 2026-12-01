@@ -26,7 +26,7 @@ std::vector<std::wstring> FeedAddress(const expr::Value &store, const std::wstri
 
 }  // namespace
 
-expr::Value MakePolicy(const alc::Component &component, const expr::Value &store, const std::map<std::wstring, std::wstring> &secrets) {
+expr::Value MakePolicy(const alc::Component &component, const expr::Value &store) {
     std::vector<std::wstring> allow;
     for (const alc::Allow &a : component.network) {
         if (!a.url.empty()) {
@@ -35,21 +35,8 @@ expr::Value MakePolicy(const alc::Component &component, const expr::Value &store
         }
         for (const std::wstring &p : FeedAddress(store, a.module)) allow.push_back(p);
     }
-    auto held = std::make_shared<expr::Table>();
-    for (const alc::FeedModule &m : component.feed) {
-        if (m.kind != alc::ModuleKind::Secret) continue;
-        const auto it = secrets.find(m.id);
-        if (it == secrets.end() || it->second.empty()) continue;
-        const std::vector<std::wstring> bind = m.bind.rfind(L"feed.", 0) == 0 ? FeedAddress(store, m.bind.substr(5)) : std::vector<std::wstring>{m.bind};
-        if (bind.empty()) continue;  // bound to a Feed address not filled in: it goes nowhere
-        auto one = std::make_shared<expr::Table>();
-        one->fields[L"value"] = expr::Value::String(it->second);
-        one->fields[L"bind"] = List(bind);
-        held->fields[m.id] = expr::Value::Of(std::move(one));
-    }
     auto policy = std::make_shared<expr::Table>();
     policy->fields[L"allow"] = List(allow);
-    policy->fields[L"secrets"] = expr::Value::Of(std::move(held));
     return expr::Value::Of(std::move(policy));
 }
 

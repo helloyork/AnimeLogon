@@ -1,7 +1,7 @@
 // component_dev's screen without its window: a format 2 component from a folder of its author's,
 // with its backend and frontend scripts run as AnimeLogon runs them -- backend.exe and frontend.exe
 // in their sandboxes, its requests through the network process (fetcher.exe) with the same network
-// list and secret substitution -- but on the author's own desktop, from their own token, as a tool
+// list -- but on the author's own desktop, from their own token, as a tool
 // rather than a lock screen. Its <fetch>es run as on a lock screen too, in the same backend.
 // Nothing here is installed or reaches AnimeLogon's own data: the component's store, the pictures its
 // backend makes, what its frontend keeps, the crash counts and the secrets entered for development all
@@ -77,11 +77,11 @@ struct CallRecord {
 // A request the backend made: fetch, or ws.connect's opening; a <fetch>'s too.
 struct RequestRecord {
     uint64_t seq = 0, rev = 0;
-    std::wstring kind, method, url;  // url as the script wrote it, {secret.x} and all
+    std::wstring kind, method, url;  // url as the script asked for it
     std::wstring source;   // the <fetch> it is for (its id), when it is one's
     bool binary = false;   // fetch(url, {binary = true}): the body comes back as bytes
     double started = 0, ended = -1;
-    std::wstring outcome;  // "" while waiting; ok, or fetch's reason: blocked, secret, invalid, failed, timeout, too large, offline
+    std::wstring outcome;  // "" while waiting; ok, or fetch's reason: blocked, invalid, failed, timeout, too large, offline
     int status = 0;        // ok: the HTTP status
     size_t bytes = 0;      // ok: the body's size (a text body's in UTF-8)
     std::wstring detail;   // a failure's words

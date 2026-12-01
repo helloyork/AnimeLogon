@@ -56,21 +56,7 @@ bool ReadPolicy(const expr::Value &value, Policy *out, std::wstring *why) {
     if (!t || !t->list.empty()) return Fail(why, L"a policy is a table");
     Policy p;
     if (!Patterns(t->Field(L"allow"), &p.allow, why)) return false;
-    const expr::Value secrets = t->Field(L"secrets");
-    const expr::Table *s = secrets.table();
-    if (!s || !s->list.empty()) return Fail(why, L"a policy's secrets are a table");
-    for (const auto &[id, v] : s->fields) {
-        const expr::Table *one = v.table();
-        if (!alc::IsSettingId(id) || !one) return Fail(why, L"a secret is a table by its id");
-        const expr::Value text = one->Field(L"value");
-        if (text.type() != expr::Value::Type::String || text.string().empty() || text.string().size() > alc::kMaxSecret)
-            return Fail(why, L"a secret's value is a text");
-        Secret secret;
-        secret.value = text.string();
-        if (!Patterns(one->Field(L"bind"), &secret.bind, why)) return false;
-        if (secret.bind.empty()) return Fail(why, L"a secret goes somewhere");
-        p.secrets[id] = std::move(secret);
-    }
+    if (t->fields.size() != 1) return Fail(why, L"a policy holds its addresses alone");
     *out = std::move(p);
     return true;
 }
@@ -79,69 +65,6 @@ const netallow::Pattern *Allowed(const Policy &policy, const netallow::Url &url)
     for (const netallow::Pattern &p : policy.allow)
         if (netallow::Matches(p, url)) return &p;
     return nullptr;
-}
-
-bool Expand(const Policy &policy, const std::wstring &text, std::wstring *out, std::set<std::wstring> *used, std::wstring *why) {
-    static const std::wstring kOpen = L"{secret.";
-    std::wstring result;
-    size_t at = 0;
-    for (;;) {
-        const size_t open = text.find(kOpen, at);
-        if (open == std::wstring::npos) break;
-        size_t end = open + kOpen.size();
-        while (end < text.size() && ((text[end] >= L'a' && text[end] <= L'z') || (text[end] >= L'0' && text[end] <= L'9') || text[end] == L'_')) ++end;
-        if (end >= text.size() || text[end] != L'}' || end == open + kOpen.size()) {
-            // Not a placeholder: the words stay as they are.
-            result.append(text, at, open + kOpen.size() - at);
-            at = open + kOpen.size();
-            continue;
-        }
-        const std::wstring id = text.substr(open + kOpen.size(), end - open - kOpen.size());
-        const auto it = policy.secrets.find(id);
-        if (it == policy.secrets.end()) return Fail(why, L"secret." + id + L" is not filled in, or is not one of the component's secrets");
-        result.append(text, at, open - at);
-        result += it->second.value;
-        used->insert(id);
-        at = end + 1;
-    }
-    result.append(text, at, std::wstring::npos);
-    *out = std::move(result);
-    return true;
-}
-
-bool MayCarry(const Policy &policy, const std::set<std::wstring> &used, const netallow::Url &url, std::wstring *why) {
-    for (const std::wstring &id : used) {
-        const auto it = policy.secrets.find(id);
-        if (it == policy.secrets.end()) return Fail(why, L"secret." + id + L" is not filled in");
-        if (std::none_of(it->second.bind.begin(), it->second.bind.end(), [&](const netallow::Pattern &p) { return netallow::Matches(p, url); }))
-            return Fail(why, L"secret." + id + L" may only be sent to " + it->second.bind[0].Text() + (it->second.bind.size() > 1 ? L" and the like" : L""));
-    }
-    return true;
-}
-
-std::wstring Scrub(const Policy &policy, std::wstring text) {
-    for (const auto &[id, secret] : policy.secrets) {
-        // A value of a few characters would be found everywhere and stands for little.
-        if (secret.value.size() < 4) continue;
-        const std::wstring stand = L"{secret." + id + L"}";
-        for (size_t at = 0; (at = text.find(secret.value, at)) != std::wstring::npos;) {
-            text.replace(at, secret.value.size(), stand);
-            at += stand.size();
-        }
-    }
-    return text;
-}
-
-std::string ScrubBytes(const Policy &policy, std::string bytes) {
-    for (const auto &[id, secret] : policy.secrets) {
-        if (secret.value.size() < 4) continue;
-        const std::string value = ToUtf8(secret.value), stand = "{secret." + ToUtf8(id) + "}";
-        for (size_t at = 0; (at = bytes.find(value, at)) != std::string::npos;) {
-            bytes.replace(at, value.size(), stand);
-            at += stand.size();
-        }
-    }
-    return bytes;
 }
 
 bool ReadOptions(const expr::Value &options, bool socket, Options *out, std::wstring *why) {

@@ -584,15 +584,20 @@ bool SetSecret(const std::wstring &component, const std::wstring &module, const 
     return true;
 }
 
-std::vector<std::wstring> FilledSecrets(const std::wstring &component) {
+Secrets FilledSecretValues(const std::wstring &component, std::wstring *why) {
     std::vector<alc::FeedModule> feed;
-    Secrets secrets;
-    std::vector<std::wstring> out;
-    if (!ModulesOf(component, &feed, nullptr) || !ReadSecrets(component, &secrets, nullptr)) return out;
-    for (const auto &[id, value] : secrets) {
+    Secrets secrets, out;
+    if (!ModulesOf(component, &feed, nullptr) || !ReadSecrets(component, &secrets, why)) return out;
+    for (auto &[id, value] : secrets) {
         const alc::FeedModule *m = alc::FindModule(feed, id);
-        if (m && m->kind == alc::ModuleKind::Secret && !value.empty()) out.push_back(id);
+        if (m && m->kind == alc::ModuleKind::Secret && !value.empty()) out[id] = std::move(value);
     }
+    return out;
+}
+
+std::vector<std::wstring> FilledSecrets(const std::wstring &component) {
+    std::vector<std::wstring> out;
+    for (const auto &[id, value] : FilledSecretValues(component)) out.push_back(id);
     return out;
 }
 

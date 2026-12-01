@@ -3,17 +3,16 @@
 // test machine (locked or not) and for the developer's own; every line is a result, nothing is
 // judged here.
 //
-//   network_probe [--out <file>] [--allow <url pattern>]... [--secret <id>=<value>@<bind pattern>]...
+//   network_probe [--out <file>] [--allow <url pattern>]...
 //                 [--fetch <url>]... [--header <name>=<value>] [--socket <url> --send <text>]
-//   network_probe [--out <file>] --component <folder> [--feed <key>=<text>]... [--secret <id>=<value>@-]
+//   network_probe [--out <file>] --component <folder> [--feed <key>=<text>]... [--secret <id>=<value>]...
 //                 [--seconds <n>] [--setting <id>=<value>]... [--second <id>=<value>]...
 //                 runs the component's backend as the agent would on a lock screen, for one placement
 //                 with those settings, and with --second for another with those
 //
 // Without arguments it runs a fixed set against public test services: a request on the list
-// (api.open-meteo.com), one off it (example.com, never sent), a secret put into a header and echoed
-// back (httpbin.org/headers: the answer must read {secret.token}), the same secret toward an address
-// it is not bound to, a redirect off the list, and a WebSocket echo.
+// (api.open-meteo.com), one off it (example.com, never sent), a header echoed back
+// (httpbin.org/headers), a redirect off the list, and a WebSocket echo.
 #include <windows.h>
 
 #include <cstdio>
@@ -142,7 +141,7 @@ void Socket(backend::NetworkClient &net, uint64_t id, const std::wstring &url, c
             break;
         }
         Say(L"  message: " + Shown(expr::Value::String(got.text), 200));
-        if (got.text.find(L"probe") != std::wstring::npos || got.text.find(L"{secret.") != std::wstring::npos) break;
+        if (got.text.find(L"probe") != std::wstring::npos) break;
     }
     Message close;
     close.kind = Kind::WsClose;
@@ -155,7 +154,7 @@ void Socket(backend::NetworkClient &net, uint64_t id, const std::wstring &url, c
 // lock screen: its policy made as the service makes it, its requests relayed to the network process.
 // Prints what it writes and what it and the network process log, for `seconds`.
 int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstring> &feed,
-                 const std::map<std::wstring, std::pair<std::wstring, std::wstring>> &secrets, int seconds,
+                 const backend::SecretValues &secrets, int seconds,
                  const std::map<std::wstring, std::wstring> &first, const std::map<std::wstring, std::wstring> &second) {
     backend::Script script;
     std::wstring why;
@@ -166,18 +165,12 @@ int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstr
     auto store = std::make_shared<expr::Table>();
     for (const auto &[k, v] : feed) store->fields[k] = expr::Value::String(v);
     const expr::Value block = expr::Value::Of(store);
-    std::map<std::wstring, std::wstring> values;
-    std::vector<std::wstring> filled;
-    for (const auto &[id, s] : secrets) {
-        values[id] = s.first;
-        filled.push_back(id);
-    }
     backend::NetworkClient net({});
     if (!net.Start(&why)) {
         Say(L"the network process could not be started: " + why);
         return 1;
     }
-    net.Policy(L"probecomp", backend::net::MakePolicy(script.component, block, values));
+    net.Policy(L"probecomp", backend::net::MakePolicy(script.component, block));
     backend::Manager::Options o;
     o.locked = true;
     o.user = L"probe";
@@ -195,7 +188,7 @@ int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstr
     run.directory = dir;
     run.store = block;
     run.network = true;
-    run.secrets = filled;
+    run.secrets = secrets;
     backend::Instance i;
     i.component = L"probecomp";
     i.id = L"p1";
@@ -234,7 +227,7 @@ int RunComponent(const std::wstring &dir, const std::map<std::wstring, std::wstr
 }  // namespace
 int wmain(int argc, wchar_t **argv) {
     std::vector<std::wstring> allow, fetches;
-    std::map<std::wstring, std::pair<std::wstring, std::wstring>> secrets;  // id -> value, bind
+    backend::SecretValues secrets;
     std::map<std::wstring, std::wstring> headers;
     std::wstring socket, sendText = L"probe";
     std::wstring component;
@@ -250,8 +243,8 @@ int wmain(int argc, wchar_t **argv) {
             allow.push_back(argv[++i]);
         } else if (a == L"--secret" && more) {
             const std::wstring s = argv[++i];
-            const size_t eq = s.find(L'='), at = s.rfind(L'@');
-            if (eq != std::wstring::npos && at != std::wstring::npos && at > eq) secrets[s.substr(0, eq)] = {s.substr(eq + 1, at - eq - 1), s.substr(at + 1)};
+            const size_t eq = s.find(L'=');
+            if (eq != std::wstring::npos) secrets[s.substr(0, eq)] = s.substr(eq + 1);
         } else if (a == L"--fetch" && more) {
             fetches.push_back(argv[++i]);
         } else if (a == L"--header" && more) {
@@ -282,20 +275,9 @@ int wmain(int argc, wchar_t **argv) {
         return code;
     }
     const bool fixed = allow.empty() && fetches.empty() && socket.empty();
-    if (fixed) {
-        allow = {L"https://api.open-meteo.com/v1/*", L"https://httpbin.org/*", L"wss://ws.postman-echo.com/*"};
-        secrets[L"token"] = {L"probe-token-7c1e9d", L"https://httpbin.org/*"};
-    }
-    auto held = std::make_shared<expr::Table>();
-    for (const auto &[id, s] : secrets) {
-        auto one = std::make_shared<expr::Table>();
-        one->fields[L"value"] = expr::Value::String(s.first);
-        one->fields[L"bind"] = List({s.second});
-        held->fields[id] = expr::Value::Of(std::move(one));
-    }
+    if (fixed) allow = {L"https://api.open-meteo.com/v1/*", L"https://httpbin.org/*", L"wss://ws.postman-echo.com/*"};
     auto policy = std::make_shared<expr::Table>();
     policy->fields[L"allow"] = List(allow);
-    policy->fields[L"secrets"] = expr::Value::Of(std::move(held));
 
     wchar_t user[257]{};
     DWORD n = ARRAYSIZE(user);
@@ -318,10 +300,8 @@ int wmain(int argc, wchar_t **argv) {
     if (fixed) {
         Fetch(net, ++id, L"https://api.open-meteo.com/v1/forecast?latitude=31.23&longitude=121.47&current=temperature_2m", {});
         Fetch(net, ++id, L"https://example.com/", {});
-        Fetch(net, ++id, L"https://httpbin.org/headers", {{L"Authorization", L"Bearer {secret.token}"}});
-        Fetch(net, ++id, L"https://api.open-meteo.com/v1/forecast?latitude=0&longitude=0&current=temperature_2m&k={secret.token}", {});
+        Fetch(net, ++id, L"https://httpbin.org/headers", {{L"Authorization", L"Bearer probe-token-7c1e9d"}});
         Fetch(net, ++id, L"https://httpbin.org/redirect-to?url=https%3A%2F%2Fexample.com%2F", {});
-        Fetch(net, ++id, L"https://httpbin.org/anything/{secret.missing}", {});
         Socket(net, ++id, L"wss://ws.postman-echo.com/raw", L"probe hello");
     } else {
         for (const std::wstring &url : fetches) Fetch(net, ++id, url, headers);

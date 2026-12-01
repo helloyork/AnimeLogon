@@ -31,11 +31,16 @@ namespace {
 const std::wstring kMeta = L"<meta format=\"2\" name=\"Front\" author=\"t\" pages=\"3\"/>\n";
 
 // A store block as the screen sends it to a script: no Feed modules, everything in Store.
-expr::Value ForScript(const expr::Value &store, const expr::Value &fetches = {}) {
+expr::Value ForScript(const expr::Value &store, const expr::Value &fetches = {}, const std::vector<std::wstring> &secrets = {}) {
     auto t = std::make_shared<expr::Table>();
     t->fields[L"Feed"] = expr::Value::Of(std::make_shared<expr::Table>());
     t->fields[L"Store"] = store.table() ? store : expr::Value::Of(std::make_shared<expr::Table>());
     if (fetches.table()) t->fields[L"Fetch"] = fetches;
+    if (!secrets.empty()) {
+        auto filled = std::make_shared<expr::Table>();
+        for (const std::wstring &id : secrets) filled->list.push_back(expr::Value::String(id));
+        t->fields[L"Secret"] = expr::Value::Of(filled);
+    }
     return expr::Value::Of(t);
 }
 
@@ -78,6 +83,7 @@ struct Bench {
 
     std::string alc;      // the component.alc the script's Start carries, if any
     expr::Value fetches;  // the <fetch>es' entries of the store block, by id
+    std::vector<std::wstring> secrets;  // the ids of the secrets filled in
     bool Start(const std::string &source, std::vector<std::wstring> watch, expr::Value store = {}, expr::Value kept = {},
                expr::Value settings = {}, bool ready = false) {
         front::Message m;
@@ -85,7 +91,7 @@ struct Bench {
         m.component = L"c1";
         m.source = source;
         m.line = 1;
-        m.store = ForScript(store, fetches);
+        m.store = ForScript(store, fetches, secrets);
         m.alc = alc;
         m.instructions = 2'000'000;
         m.memory = 16ull * 1024 * 1024;
@@ -553,6 +559,52 @@ TEST(FrontendScriptsReadWhatTheComponentFetches) {
     CHECK(b.Shown(L"t").number() == 8);
 }
 
+TEST(FrontendAndMarkupSeeWhichSecretsAreFilledInNeverAValue) {
+    const std::wstring text = kMeta + L"<feed><secret id=\"token\" label=\"Token\"/><secret id=\"other\" label=\"Other\"/></feed>"
+                                      L"<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>"
+                                      L"<script lang=\"lua\">\n</script>"
+                                      L"<panel><line><text>{Secret.token and \"Connected\" or \"Fill in the token\"}</text><text>{Secret.token}</text>"
+                                      L"<text>{Secret.other and \"yes\" or \"no\"}</text></line></panel>";
+    const auto c = Parse(text);
+    CHECK(c != nullptr);
+    if (!c) return;
+    // The markup: "<secret id>" for one filled in, nil for the rest; read as the store is.
+    alc::Instance instance(c, {});
+    CHECK(instance.reads().store);
+    const std::vector<std::wstring> filled = {L"token", L"nothing"};
+    alc::Moment m;
+    GetLocalTime(&m.local);
+    m.secrets = &filled;
+    const skin::Resolved r = instance.Render(m);
+    CHECK(!r.panels.empty() && r.panels[0].lines[0].texts.size() == 3 && r.panels[0].lines[0].texts[0].value == L"Connected" &&
+          r.panels[0].lines[0].texts[1].value == L"<secret token>" && r.panels[0].lines[0].texts[2].value == L"no");
+    alc::Moment none;
+    GetLocalTime(&none.local);
+    const skin::Resolved r2 = instance.Render(none);
+    CHECK(!r2.panels.empty() && r2.panels[0].lines[0].texts[0].value == L"Fill in the token");
+    // Only the component's secrets, and only whole.
+    std::wstring why;
+    CHECK(!Parse(kMeta + L"<panel><text>{Secret.token}</text></panel>", &why) && why.find(L"there is no <secret id=\"token\">") != std::wstring::npos);
+    CHECK(!Parse(kMeta + L"<feed><secret id=\"token\" label=\"T\"/></feed><panel><text>{Secret.token.value}</text></panel>", &why) &&
+          why.find(L"read whole") != std::wstring::npos);
+    // The frontend script: the object, whose :read() gives "" and which shows as "<secret token>".
+    Bench b;
+    b.alc = ToUtf8(text);
+    b.secrets = {L"token"};
+    CHECK(b.Start("filled = Secret.token ~= nil\nread = Secret.token and Secret.token:read()\nshown = tostring(Secret.token)\n"
+                  "none = Secret.other == nil\nfunction again() filled = Secret.token ~= nil end\n",
+                  {L"filled", L"read", L"shown", L"none"}));
+    CHECK(b.Shown(L"filled").boolean() && b.Shown(L"read").string().empty() && b.Shown(L"shown").string() == L"<secret token>" &&
+          b.Shown(L"none").boolean());
+    // Cleared on the Feed page: the next store says so.
+    front::Message store;
+    store.kind = front::Kind::Store;
+    store.store = ForScript({});
+    b.runtime.Take(store);
+    b.Send(front::Kind::Event, L"again");
+    CHECK(!b.Shown(L"filled").boolean());
+}
+
 TEST(FrontendScriptsCallTheBackendAndWait) {
     Bench b;
     CHECK(b.Start("result = nil\nwhy = nil\n"
@@ -588,8 +640,10 @@ TEST(FrontendScriptsCallTheBackendAndWait) {
 
 TEST(FrontendScriptsHearSignalsSessionsAndTime) {
     Bench b;
+    b.alc = ToUtf8(kMeta + L"<signal name=\"ping\" handler={onPing}/>\n<script lang=\"lua\" context=\"service\">\n</script>\n"
+                           L"<script lang=\"lua\">\n</script>\n<panel><text>x</text></panel>");
     CHECK(b.Start("got = nil\nwho = nil\nticks = 0\n"
-                  "on_signal('ping', function(v) got = v end)\n"
+                  "function onPing(v) got = v end\n"
                   "onChange(function(what) if what == 'Session' then who = Session.state end end)\n"
                   "every(1, function() ticks = ticks + 1 end)\n",
                   {L"got", L"who", L"ticks"}));
@@ -628,9 +682,12 @@ TEST(BackendSignalsGoToItsFrontendScripts) {
     backend::Message start;
     start.kind = backend::Kind::Start;
     start.component = L"c1";
-    start.source = "signal('hello', { n = 1 }, Instances[1])\nsignal('all', 2)\nsignal('byid', 3, 'i2')\n"
-                   "for i = 1, 30 do signal('flood', i) end\n"
-                   "bad = pcall(signal, 'not a name', 1)\n";
+    start.source = "Signals.hello({ n = 1 }, Instances[1])\nSignals.all(2)\nSignals.byid(3, 'i2')\n"
+                   "for i = 1, 30 do Signals.flood(i) end\n"
+                   "none = Signals.nothing == nil\n";
+    start.bytes = ToUtf8(kMeta + L"<signal name=\"hello\" handler={a}/><signal name=\"all\" handler={a}/><signal name=\"byid\" handler={a}/>"
+                                 L"<signal name=\"flood\" handler={a}/>\n<script lang=\"lua\" context=\"service\">\n</script>\n"
+                                 L"<script lang=\"lua\">\n</script>\n<panel><text>x</text></panel>");
     start.instructions = 2'000'000;
     start.memory = 32ull * 1024 * 1024;
     start.instances = {{L"c1", L"i1", L"t1", L"d1", {}, {}}};

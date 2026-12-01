@@ -202,6 +202,8 @@ public:
     // answer to a call (Out::Call); a signal from its backend for one placement (by its id and theme)
     // or, with `instance` empty, for all
     void Store(const std::wstring &component, const expr::Value &block);
+    // the ids of a component's secrets filled in (Secret.<id>, whose :read() gives "" here)
+    void Secrets(const std::wstring &component, const std::vector<std::wstring> &filled);
     void Data(const data::Snapshot &snapshot);
     void Ready(const std::wstring &component, bool ready);
     void Reply(uint64_t id, bool ok, const std::vector<expr::Value> &values, const std::wstring &why);
@@ -246,6 +248,7 @@ private:
     std::map<uint64_t, CallRef> calls_;
     uint64_t nextCall_ = 0;
     std::map<std::wstring, expr::Value> stores_;
+    std::map<std::wstring, std::vector<std::wstring>> secrets_;
     std::map<std::wstring, bool> ready_;
     std::optional<data::Snapshot> data_;
     bool locked_ = false, covered_ = false;

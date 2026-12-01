@@ -248,7 +248,7 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<settings><number id=\"x\" label=\"x\"/><toggle id=\"x\" label=\"y\"/></settings>", L"declared twice"));
     CHECK(Fails(kMeta + L"<settings><place id=\"p\" label=\"p\"/></settings>", L"a place needs a default"));
     CHECK(Fails(kMeta + L"<settings/><settings/>", L"written twice"));
-    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\" bind=\"https://a.example/*\"/></list></feed>", L"a list's items hold"));
+    CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\"/></list></feed>", L"a list's items hold"));
     CHECK(Fails(kMeta + L"<permissions><http url=\"https://a.com/*\"/></permissions>", L"<http> needs a description"));
     CHECK(Fails(kMeta + L"<channel listen=\"a\" label=\"x\"/>", L"declared in <namespace name="));
     CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));

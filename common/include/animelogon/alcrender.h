@@ -68,6 +68,9 @@ struct Moment {
     std::wstring hovered, pressed;
     // The component's store block (componentdata.h), a table; null reads as an empty one.
     const expr::Value *store = nullptr;
+    // The ids of its secrets the person filled in: Secret.<id> reads "<secret id>" for each, nil for
+    // the rest; null: none filled in.
+    const std::vector<std::wstring> *secrets = nullptr;
     // The pictures its backend made that the store names ("picture#..." values, IsDataPicture), as the
     // screen read them (componentdata.h ReadPictureFile), by that value; null: none.
     const std::map<std::wstring, data::Picture> *pictures = nullptr;

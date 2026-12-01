@@ -117,10 +117,6 @@ bool CheckComponent(const alc::Component &component, std::wstring *why) {
     for (const alc::FeedModule &m : component.feed) {
         if (m.kind != alc::ModuleKind::Secret) continue;
         if (component.network.empty()) return Fail(why, L"the secret " + m.id + L" goes with the addresses <permissions> declares, where requests may go");
-        if (m.bind.rfind(L"feed.", 0) == 0) continue;
-        Pattern p;
-        std::wstring inner;
-        if (!ParsePattern(m.bind, &p, &inner) || !Admissible(p, &inner)) return Fail(why, L"the bind of the secret " + m.id + L": " + inner);
     }
     return true;
 }

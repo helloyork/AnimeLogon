@@ -20,10 +20,12 @@
 // (backend-health.ini).
 //
 // The network: on a lock screen, while settings.ini's component_network is on, the service tells the
-// agent each component's policy (backend/netpolicy.h: its network list with the Feed addresses put in,
-// and its secrets' values, which only the service can read) before its backend starts, and again when
-// a Feed address or a secret changes; the agent's network process alone uses it. The start-up screen's
-// backends never get the network, nor a secret's value -- only which secrets are filled in.
+// agent each component's policy (backend/netpolicy.h: its network list with the Feed addresses put
+// in) before its backend starts, and again when a Feed address changes; the agent's network process
+// alone uses it. The start-up screen's backends never get the network.
+//
+// Secrets: a backend is given its component's secrets filled in, with their values, which only the
+// service can read (Secret.<id>), when it starts and again when one changes.
 #pragma once
 
 #include <windows.h>

@@ -11,8 +11,8 @@
 // to it, and anything else that would wake the screen says so in the log.
 //
 // Its backend and frontend scripts run as AnimeLogon runs them (devhost.h): backend.exe, frontend.exe
-// and fetcher.exe in their sandboxes, from beside this program, with the same addresses and secret
-// substitution; its <fetch>es run in the backend as on a lock screen, and the pictures
+// and fetcher.exe in their sandboxes, from beside this program, with the same addresses; its
+// <fetch>es run in the backend as on a lock screen, and the pictures
 // the backend makes are kept in the tool's folder and drawn from there. The panel beside the picture shows and edits its store, fills in its Feed
 // modules, calls the actions of its namespace, lists every call and request with its outcome and how long it
 // took, prints what the scripts print, and switches between the sign-in screen at startup and a lock
@@ -171,6 +171,7 @@ public:
             return componentdata::LoadPictureFrom(dir, id, out, why);
         });
         layer.SetStore(host.id(), host.store());
+        layer.SetSecrets(host.id(), host.FilledSecrets());
         layer.SetReady(host.id(), host.ready());
         size_t index = 0;
         ready_ = layer.Add(host.instance(), style_, format_, &index, host.id());
@@ -188,7 +189,12 @@ public:
         }
         if (!ready_) return false;
         bool changed = false;
-        if (host.storeVersion() != seen_.store) layer.SetStore(host.id(), host.store()), seen_.store = host.storeVersion(), changed = true;
+        if (host.storeVersion() != seen_.store) {
+            layer.SetStore(host.id(), host.store());
+            layer.SetSecrets(host.id(), host.FilledSecrets());
+            seen_.store = host.storeVersion();
+            changed = true;
+        }
         if (host.ready() != seen_.ready) layer.SetReady(host.id(), host.ready()), seen_.ready = host.ready(), changed = true;
         if (host.pendingVersion() != seen_.pending) layer.SetPending(0, host.pending()), seen_.pending = host.pendingVersion(), changed = true;
         if (host.variablesVersion() != seen_.variables) layer.SetScript(0, host.variables()), seen_.variables = host.variablesVersion(), changed = true;
@@ -766,7 +772,7 @@ void App::SendComponent() {
         for (const alc::FeedModule &f : c->feed) {
             w.BeginObject().Member(L"kind", KindName(f.kind)).Member(L"id", f.id).Member(L"label", f.label).Member(L"detail", f.detail);
             w.Member(L"text", f.text).Member(L"readonly", f.readonly).Member(L"required", f.required).Member(L"multiline", f.multiline);
-            w.Member(L"pattern", f.pattern).Member(L"bind", f.bind);
+            w.Member(L"pattern", f.pattern);
             if (f.kind == alc::ModuleKind::Number) w.Member(L"min", f.min).Member(L"max", f.max).Member(L"step", f.step);
             w.Key(L"options").BeginArray();
             for (const alc::Option &o : f.options) w.BeginObject().Member(L"value", o.value).Member(L"label", o.label).EndObject();

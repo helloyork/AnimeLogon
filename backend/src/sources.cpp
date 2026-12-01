@@ -1,7 +1,7 @@
 // AnimeLogon's own program for what a component fetches (<fetch>, alc.h), run by the component's
 // backend (backendruntime.h) in the same sandboxed state as the component's own script, before it. It
 // is Lua so that it goes through exactly what a script's fetch goes through: the network process, the
-// addresses the component declares, the secrets put in only where they are bound. The runtime gives
+// addresses the component declares; {Secret.<id>} are put in here, in the backend. The runtime gives
 // it what is its own:
 //   requests()   each fetch: {id, kind, every, items, chars, days, size, keyed, feeds = {<Feed module
 //                id> = true}, fetches = {{key, url, headers} or {key, error}...}}, the addresses worked
@@ -193,7 +193,8 @@ every(30, check)
 after(1, check)
 onInstances(function() check() end)
 -- A Feed value an address uses changed: those are fetched again at once.
-onChange(function(keys)
+onChange(function(object, keys)
+  if object ~= "Feed" then return end
   local any = false
   for _, src in ipairs(requests()) do
     for _, k in ipairs(keys) do

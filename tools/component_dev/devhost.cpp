@@ -281,7 +281,7 @@ backend::Run DevHost::RunFor(const Generation &g) const {
     run.instances = {i};
     // The setting that lets components use the network is on here; the start-up screen never has it.
     run.network = situation_.locked;
-    run.secrets = FilledSecrets();
+    run.secrets = secrets_;
     return run;
 }
 
@@ -329,6 +329,7 @@ void DevHost::StartFrontend() {
     o.log = [this](const std::wstring &, const std::wstring &line, bool notable) { Log(L"frontend", line, notable); };
     fronts_ = std::make_unique<front::Screen>(o);
     fronts_->Store(id_, store_);
+    fronts_->Secrets(id_, FilledSecrets());
     fronts_->Data(data_);
     fronts_->Ready(id_, ready_);
     fronts_->Cover(situation_.locked, user_, {front::Placement{0, id_, options_.folder, kInstance, kTheme, instance_, values_}});
@@ -351,7 +352,7 @@ void DevHost::StartNetwork() {
 
 void DevHost::SendPolicies() {
     if (!net_ || !component_) return;
-    const expr::Value policy = backend::net::MakePolicy(*component_, store_, secrets_);
+    const expr::Value policy = backend::net::MakePolicy(*component_, store_);
     for (auto &g : generations_) net_->Policy(g->name, policy);
 }
 
@@ -535,7 +536,7 @@ void DevHost::Relay(Generation &g, const std::wstring &name, const backend::Mess
             for (const alc::Source &source : component_->sources) {
                 std::wstring url, why;
                 std::vector<std::pair<std::wstring, std::wstring>> headers;
-                if (alc::ExpandSource(source, settings, store_, &url, &headers, &why) && url == m.text) {
+                if (alc::ExpandSource(source, settings, store_, secrets_, &url, &headers, &why) && url == m.text) {
                     r.source = source.id;
                     break;
                 }
@@ -817,8 +818,9 @@ bool DevHost::SetSecret(const std::wstring &module, const std::wstring &value, s
     else secrets_[module] = value;
     SaveSecrets();
     Log(L"tool", value.empty() ? L"secret " + module + L" cleared" : L"secret " + module + L" set (kept in the tool's folder only)", true);
-    SendPolicies();
-    for (auto &g : generations_) g->manager->Secrets(g->name, FilledSecrets());
+    for (auto &g : generations_) g->manager->Secrets(g->name, secrets_);
+    if (fronts_) fronts_->Secrets(id_, FilledSecrets());
+    ++storeVersion_;
     ++revision_;
     return true;
 }

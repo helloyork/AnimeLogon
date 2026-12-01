@@ -1,7 +1,7 @@
 // Components' network: the list of addresses and its rules (netallow.h, the Public Suffix List), the
-// Feed's secret and host modules, the secrets the service keeps, the policy the network process is
-// given and what it does to a request before sending it, fetch and ws.connect in a backend, and the
-// network process refusing to run outside its sandbox.
+// Feed's secret and host modules, the secrets the service keeps and gives a backend (Secret.<id>), the
+// policy the network process is given and what it checks of a request before sending it, fetch and
+// ws.connect in a backend, and the network process refusing to run outside its sandbox.
 #include "check.h"
 
 #include <windows.h>
@@ -65,8 +65,8 @@ bool Read(const std::wstring &text, alc::Component *c, std::wstring *why) { retu
 const wchar_t kHome[] = LR"(<meta format="2" name="Home" author="t"/>
 <feed>
   <host id="ha" label="Home Assistant address" schemes="http https"/>
-  <secret id="token" label="Access token" bind="feed.ha"/>
-  <secret id="key" label="Weather key" bind="https://api.weather.example/*" pattern="[a-z0-9]+"/>
+  <secret id="token" label="Access token"/>
+  <secret id="key" label="Weather key" pattern="[a-z0-9]+"/>
 </feed>
 <permissions>
   <http url="https://api.weather.example/v2/*" description="The forecast"/>
@@ -85,7 +85,7 @@ struct Bench {
     double now = 100.0;
     backend::Runtime runtime{[this](const Message &m) { sent.push_back(m); }, [this] { return now; }};
 
-    bool Start(const std::string &source, bool network, bool locked = true, std::vector<std::wstring> secrets = {}) {
+    bool Start(const std::string &source, bool network, bool locked = true, backend::SecretValues secrets = {}) {
         Message m;
         m.kind = Kind::Start;
         m.component = L"c1";
@@ -185,7 +185,7 @@ TEST(NetworkListsAndTheirModulesAreRead) {
     if (!why.empty()) std::printf("  %ls\n", why.c_str());
     CHECK(c.network.size() == 4 && c.network[3].module == L"ha" && c.network[3].url.empty());
     const alc::FeedModule *ha = alc::FindModule(c.feed, L"ha"), *token = alc::FindModule(c.feed, L"token");
-    CHECK(ha && ha->kind == alc::ModuleKind::Host && token && token->kind == alc::ModuleKind::Secret && token->bind == L"feed.ha");
+    CHECK(ha && ha->kind == alc::ModuleKind::Host && token && token->kind == alc::ModuleKind::Secret);
     CHECK(na::CheckComponent(c, &why));
     CHECK(alc::IsModuleValue(*ha, Str(L"http://192.168.1.10:8123"), nullptr) && !alc::IsModuleValue(*ha, Str(L"192.168.1.10"), nullptr));
     const alc::FeedModule *key = alc::FindModule(c.feed, L"key");
@@ -203,9 +203,9 @@ TEST(NetworkListsAndTheirModulesAreRead) {
     CHECK(refused(L"<permissions><http host={Feed.nas} description=\"x\"/></permissions>", L"names no <host> module"));
     CHECK(refused(L"<permissions><http host=\"nas.local\" description=\"x\"/></permissions>", L"host={Feed.<id>}"));
     CHECK(refused(L"<feed><text id=\"nas\" label=\"n\"/></feed><permissions><http host={Feed.nas} description=\"x\"/></permissions>", L"names no <host> module"));
-    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"feed.x\"/></feed><permissions><http url=\"https://a.example/*\" description=\"a\"/></permissions>", L"no <host> module"));
-    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://*.co.uk/*\"/></feed><permissions><http url=\"https://a.example/*\" description=\"a\"/></permissions>", L"public suffix"));
-    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://a.example/*\"/></feed>", L"goes with the addresses <permissions> declares"));
+    // A secret goes to the backend, which may send it to any address declared: there is no bind.
+    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://a.example/*\"/></feed><permissions><http url=\"https://a.example/*\" description=\"a\"/></permissions>", L"has no attribute bind"));
+    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\"/></feed>", L"goes with the addresses <permissions> declares"));
     CHECK(refused(L"<feed><host id=\"h\" label=\"h\" schemes=\"ftp\"/></feed>", L"http, https or both"));
     CHECK(refused(L"<permissions><http url=\"https://a.example/*\" description=\"a\"/><http url=\"https://a.example/*\" description=\"b\"/></permissions>", L"is declared twice"));
 }
@@ -235,7 +235,7 @@ TEST(NetworkCapabilitiesListEveryAddress) {
     CHECK(rows[std::string("network")].size() == 2 && rows[std::string("network")][0] == L"https://api.weather.example/v2/*\tThe forecast");
     CHECK(rows[std::string("network_lan")].size() == 1 && rows[std::string("network_lan")][0].rfind(L"http://192.168.1.20:8080/*\t", 0) == 0);
     CHECK(rows[std::string("network_feed")].size() == 1 && rows[std::string("network_feed")][0] == L"Home Assistant address\tYour Home Assistant");
-    CHECK(rows[std::string("secret")].size() == 2 && rows[std::string("secret")][0] == L"Access token\tHome Assistant address");
+    CHECK(rows[std::string("secret")].size() == 2 && rows[std::string("secret")][0] == L"Access token" && rows[std::string("secret")][1] == L"Weather key");
 }
 
 TEST(NetworkSwitchIsKeptInSettings) {
@@ -309,11 +309,11 @@ TEST(NetworkSecretsAreKeptApartAndEncrypted) {
 
 // --- the policy and a request -----------------------------------------------------------------
 
-TEST(NetworkPoliciesCarryTheListAndSecretsAndAreReadAgain) {
+TEST(NetworkPoliciesCarryTheListAndAreReadAgain) {
     alc::Component c;
     CHECK(Read(kHome, &c, nullptr));
     const expr::Value store = Record({{L"ha", Str(L"http://192.168.1.10:8123")}});
-    const expr::Value made = net::MakePolicy(c, store, {{L"token", L"long-lived-token"}, {L"key", L"k3y"}});
+    const expr::Value made = net::MakePolicy(c, store);
     // Through the agent's message and back.
     Message m;
     m.kind = Kind::Policy;
@@ -324,41 +324,18 @@ TEST(NetworkPoliciesCarryTheListAndSecretsAndAreReadAgain) {
     net::Policy p;
     std::wstring why;
     CHECK(net::ReadPolicy(read.policy, &p, &why));
-    CHECK(p.allow.size() == 5 && p.secrets.size() == 2 && p.secrets[L"token"].bind.size() == 2);
+    CHECK(p.allow.size() == 5);
     na::Url u;
     CHECK(na::ParseUrl(L"http://192.168.1.10:8123/api/states", &u) && net::Allowed(p, u));
     CHECK(na::ParseUrl(L"ws://192.168.1.10:8123/api/websocket", &u) && net::Allowed(p, u));
     CHECK(na::ParseUrl(L"https://evil.example/", &u) && !net::Allowed(p, u));
-    // A Feed address not filled in: neither its entries nor the secret bound to it.
+    // A Feed address not filled in: not its entries.
     net::Policy empty;
-    CHECK(net::ReadPolicy(net::MakePolicy(c, componentdata::EmptyBlock(), {{L"token", L"t0ken"}}), &empty) && empty.allow.size() == 3 &&
-          empty.secrets.empty());
-    // A list that breaks the rules is not taken, whoever wrote it.
-    CHECK(!net::ReadPolicy(Record({{L"allow", expr::Value::Of(std::make_shared<expr::Table>(expr::Table{{Str(L"https://*.com/*")}, {}}))},
-                                   {L"secrets", componentdata::EmptyBlock()}}),
-                           &empty, &why));
-}
-
-TEST(NetworkSecretsGoOnlyWhereTheyAreBound) {
-    alc::Component c;
-    CHECK(Read(kHome, &c, nullptr));
-    net::Policy p;
-    CHECK(net::ReadPolicy(net::MakePolicy(c, Record({{L"ha", Str(L"http://192.168.1.10:8123")}}), {{L"token", L"long-lived-token"}, {L"key", L"k3yvalue"}}), &p));
-    std::wstring out, why;
-    std::set<std::wstring> used;
-    CHECK(net::Expand(p, L"Bearer {secret.token}", &out, &used, &why) && out == L"Bearer long-lived-token" && used.count(L"token"));
-    na::Url ha, weather, other;
-    CHECK(na::ParseUrl(L"http://192.168.1.10:8123/api/states", &ha) && na::ParseUrl(L"https://api.weather.example/v2/x", &weather) &&
-          na::ParseUrl(L"https://img.cdn.example/a.png", &other));
-    CHECK(net::MayCarry(p, used, ha, &why) && !net::MayCarry(p, used, weather, &why) && !net::MayCarry(p, used, other, &why));
-    used.clear();
-    CHECK(net::Expand(p, L"https://api.weather.example/v2/x?key={secret.key}", &out, &used, &why) && net::MayCarry(p, used, weather, &why));
-    // Not a secret of the component, or not filled in.
-    CHECK(!net::Expand(p, L"{secret.nope}", &out, &used, &why) && why.find(L"secret.nope") != std::wstring::npos);
-    // Words that only look like one stay as they are.
-    CHECK(net::Expand(p, L"{secret.} {secret.Token} {secret.token", &out, &used, &why) && out == L"{secret.} {secret.Token} {secret.token");
-    // What comes back never holds a value.
-    CHECK(net::Scrub(p, L"echo: Bearer long-lived-token, k3yvalue") == L"echo: Bearer {secret.token}, {secret.key}");
+    CHECK(net::ReadPolicy(net::MakePolicy(c, componentdata::EmptyBlock()), &empty) && empty.allow.size() == 3);
+    // A list that breaks the rules is not taken, whoever wrote it; nor a policy holding anything else.
+    const expr::Value wild = expr::Value::Of(std::make_shared<expr::Table>(expr::Table{{Str(L"https://*.com/*")}, {}}));
+    CHECK(!net::ReadPolicy(Record({{L"allow", wild}}), &empty, &why));
+    CHECK(!net::ReadPolicy(Record({{L"allow", expr::Value::Of(std::make_shared<expr::Table>())}, {L"secrets", componentdata::EmptyBlock()}}), &empty, &why));
 }
 
 TEST(NetworkRequestOptionsAndRedirectsAreChecked) {
@@ -387,7 +364,7 @@ TEST(NetworkMessagesReadBackExactly) {
     Message m;
     m.kind = Kind::Start;
     m.network = true;
-    m.secrets = {L"token", L"key"};
+    m.secrets = {{L"token", L"t0ken"}, {L"key", L"k3y"}};
     m.policy = Record({{L"allow", Str(L"x")}});
     Message back;
     CHECK(backend::Decode(backend::Encode(m), &back) && back.network && back.secrets == m.secrets && back.policy.table());
@@ -417,18 +394,24 @@ TEST(NetworkFetchWaitsForTheNetworkProcess) {
     Bench b;
     CHECK(b.Start(R"(
         function Service.go()
-            local res, why = fetch("https://api.example.com/v1/x", { method = "POST", body = "{}", headers = { ["X-Key"] = "{secret.key}" } })
+            local res, why = fetch("https://api.example.com/v1/x", { method = "POST", body = "{}", headers = { ["X-Key"] = Secret.key:read() } })
             if not res then Store.why = why return nil, why end
             Store.status = res.status
             Store.body = res.body
             return res.ok
         end
         function Service.bad() local r, why = fetch(42) Store.bad = why return true end
-        function Service.has() return secret.key == true, secret.other == nil end
-    )", true, true, {L"key"}));
+        function Service.has()
+            return Secret.key ~= nil and Secret.key:read() == "k3y" and tostring(Secret.key) == "<secret key>", Secret.other == nil
+        end
+        function Service.shown() print(Secret.key) Store.shown = "<" .. tostring(Secret.key) .. ">" return true end
+    )", true, true, {{L"key", L"k3y"}}));
     b.Call(1, L"go");
     const std::vector<Message> asked = b.Of(Kind::Fetch);
     CHECK(asked.size() == 1 && asked[0].text == L"https://api.example.com/v1/x" && asked[0].values.size() == 1);
+    // The backend reads the value and puts it in itself: it goes to the network process as written.
+    CHECK(asked[0].values[0].table() && asked[0].values[0].table()->Field(L"headers").table() &&
+          asked[0].values[0].table()->Field(L"headers").table()->Field(L"X-Key").string() == L"k3y");
     CHECK(!b.Reply(1));  // it waits
     Message answer;
     answer.kind = Kind::Fetched;
@@ -442,7 +425,11 @@ TEST(NetworkFetchWaitsForTheNetworkProcess) {
     CHECK(b.Reply(2) && b.Stored(L"bad") == L"invalid" && b.Of(Kind::Fetch).size() == 1);
     b.Call(3, L"has");
     CHECK(b.Reply(3) && b.Reply(3)->values.size() == 2 && b.Reply(3)->values[0].boolean() && b.Reply(3)->values[1].boolean());
-    // The secrets change: secret.key with them.
+    // Turned into text, by tostring, print or a log line, it shows as "<secret key>".
+    b.Call(5, L"shown");
+    CHECK(b.Reply(5) && b.Stored(L"shown") == L"<<secret key>>");
+    for (const Message &m : b.sent) CHECK(m.text.find(L"k3y") == std::wstring::npos);
+    // The secrets change: Secret.key with them.
     Message secrets;
     secrets.kind = Kind::Secrets;
     b.runtime.Take(secrets);
@@ -456,7 +443,7 @@ TEST(NetworkSocketsOpenTalkAndClose) {
         local c
         function Service.open()
             local why
-            c, why = ws.connect("wss://s.example.com/ws", { headers = { Authorization = "Bearer {secret.t}" } })
+            c, why = ws.connect("wss://s.example.com/ws", { headers = { Authorization = "Bearer t0ken" } })
             if not c then Store.why = why return false end
             c:on_message(function(text) Store.got = (Store.got or "") .. text c:send("ack " .. text) end)
             c:on_close(function(why) Store.closed = why end)

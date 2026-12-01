@@ -133,6 +133,15 @@ void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved, 
 // Sets the global `name` to the value on top of the stack, popping it.
 void SetGlobal(lua_State *L, const char *name);
 
+// --- secrets ------------------------------------------------------------------------------------
+//
+// Sets the global Secret to an object for each of `secrets` (id -> value), changing the table in
+// place when there is one, so that a script holding it sees the change. An object's :read() gives
+// its value; tostring, print and anything else that turns it into text give "<secret id>". A secret
+// not filled in has no object: Secret.<id> is nil. The frontend passes empty values, so that there
+// :read() gives "".
+void SetSecrets(lua_State *L, const std::map<std::wstring, std::wstring> &secrets);
+
 // --- checked tables: the component's data and a placement's variables ------------------------------
 //
 // (WriteCheck: see the top of this file.)

@@ -239,7 +239,10 @@ std::string Encode(const Message &m) {
     // The network's.
     w.Byte(m.network ? 1 : 0);
     w.Number(m.secrets.size());
-    for (const std::wstring &s : m.secrets) w.Text(s);
+    for (const auto &[id, value] : m.secrets) {
+        w.Text(id);
+        w.Text(value);
+    }
     w.Value(m.policy);
     w.Bytes(m.bytes);
     return w.take();
@@ -304,9 +307,9 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
     if (!r.Flag(&m.network) || !r.Count(&n)) return done(false);
     if (n > 256) return done(r.Fail(L"too many secrets"));
     for (size_t i = 0; i < n; ++i) {
-        std::wstring s;
-        if (!r.Text(&s)) return done(false);
-        m.secrets.push_back(std::move(s));
+        std::wstring id, value;
+        if (!r.Text(&id) || !r.Text(&value)) return done(false);
+        m.secrets[std::move(id)] = std::move(value);
     }
     if (!r.Value(&m.policy) || !r.Bytes(&m.bytes) || !r.End()) return done(false);
 

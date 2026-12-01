@@ -606,3 +606,19 @@ TEST(ABackendWithoutANamespaceSendsNothing) {
     b.Call(2, L"go", {});
     CHECK(b.Of(backend::Kind::Emit).empty() && !b.Of(backend::Kind::Reply)[0].ok);
 }
+
+// --- signals: from the backend to the frontend scripts -------------------------------------------
+
+TEST(SignalsAreDeclaredWithTheirHandlers) {
+    const std::wstring scripts = L"<script lang=\"lua\" context=\"service\">\nprint(1)\n</script>\n<script lang=\"lua\">\nfunction onRefresh(v) end\n</script>\n";
+    alc::Component c;
+    CHECK(ReadError(kMeta + L"<signal name=\"refresh\" handler={onRefresh}/><signal name=\"failed\" handler={onRefresh}/>" + scripts + kPanel, &c).empty());
+    CHECK(c.signals.size() == 2 && c.signals[0].name == L"refresh" && c.signals[0].handler == L"onRefresh");
+    CHECK(Refused(kMeta + L"<signal name=\"refresh\" handler={onRefresh}/>" + kBackend + kPanel, L"needs both"));
+    CHECK(Refused(kMeta + L"<signal name=\"re-fresh\" handler={onRefresh}/>" + scripts + kPanel, L"a signal's name is a name"));
+    CHECK(Refused(kMeta + L"<signal name=\"refresh\" handler=\"onRefresh\"/>" + scripts + kPanel, L"handler={onRefresh}"));
+    CHECK(Refused(kMeta + L"<signal name=\"refresh\" handler={Service.go}/>" + scripts + kPanel, L"handler={onRefresh}"));
+    CHECK(Refused(kMeta + L"<signal name=\"refresh\" handler={Store}/>" + scripts + kPanel, L"handler={onRefresh}"));
+    CHECK(Refused(kMeta + L"<signal name=\"a\" handler={f}/><signal name=\"a\" handler={g}/>" + scripts + kPanel, L"two signals are called a"));
+    CHECK(Refused(kMeta + L"<signal name=\"a\" handler={f}><x/></signal>" + scripts + kPanel, L"a <signal> holds nothing"));
+}

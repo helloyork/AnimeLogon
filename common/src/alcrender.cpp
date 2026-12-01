@@ -318,6 +318,13 @@ public:
         FetchView(c, block, &results, &status);
         for (const Source &src : c.sources) roots_[src.id] = results.table() ? results.table()->Field(src.id) : Value();
         roots_[L"Fetch"] = status;
+        // The secrets filled in, never their values: each reads as "<secret id>".
+        expr::Table secret;
+        if (m.secrets)
+            for (const std::wstring &id : *m.secrets)
+                if (const FeedModule *module = FindModule(c.feed, id); module && module->kind == ModuleKind::Secret)
+                    secret.fields[id] = Value::String(L"<secret " + id + L">");
+        roots_[L"Secret"] = TableOf(std::move(secret));
         roots_[L"System"] = SystemTable(m);
         roots_[L"Network"] = NetworkTable(m);
         roots_[L"Keyboard"] = KeyboardTable(m);
@@ -1000,7 +1007,8 @@ Reads ReadsOf(const Component &c) {
                 if (starts(path, name)) r.machine = true;
             if (starts(path, L"Network")) r.network = true;
             if (starts(path, L"Keyboard")) r.keyboard = true;
-            if (starts(path, L"Store") || starts(path, L"Feed") || starts(path, L"Fetch") || FindSource(c, path.substr(0, path.find(L'.'))))
+            if (starts(path, L"Store") || starts(path, L"Feed") || starts(path, L"Fetch") || starts(path, L"Secret") ||
+                FindSource(c, path.substr(0, path.find(L'.'))))
                 r.store = true;
             if (starts(path, L"Service")) r.service = true;
             if (starts(path, L"Notifications")) r.notifications = true;

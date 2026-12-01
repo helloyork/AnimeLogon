@@ -191,7 +191,7 @@ void Runtime::OpenApi() {
         const struct {
             const char *name;
             lua_CFunction f;
-        } functions[] = {{"on_signal", &Runtime::OnSignal},  {"onChange", &Runtime::OnChange},
+        } functions[] = {{"onChange", &Runtime::OnChange},
                          {"every", &Runtime::Every},         {"after", &Runtime::After}};
         for (const auto &f : functions) {
             lua_pushcfunction(L, f.f);
@@ -438,6 +438,14 @@ void Runtime::SetTables(const expr::Value &block) {
                 }
             lua_pop(L, 1);
         }
+        // The secrets filled in: objects whose :read() gives "" here, as no value reaches a frontend.
+        std::map<std::wstring, std::wstring> secrets;
+        if (const expr::Table *filled = FieldOf(block, L"Secret").table())
+            for (const expr::Value &id : filled->list)
+                if (id.type() == expr::Value::Type::String && decl_)
+                    if (const alc::FeedModule *m = alc::FindModule(decl_->feed, id.string()); m && m->kind == alc::ModuleKind::Secret)
+                        secrets[id.string()] = L"";
+        luaenv::SetSecrets(L, secrets);
     });
     SetFetches();
 }
@@ -686,13 +694,24 @@ void Runtime::Take(const Message &m) {
             }
             break;
         case Kind::Signal: {
-            const auto it = signals_.find(m.text);
-            if (it == signals_.end()) break;
+            // The handler the component declares for it, a global function of the script.
+            const alc::Signal *sig = nullptr;
+            if (decl_)
+                for (const alc::Signal &s : decl_->signals)
+                    if (s.name == m.text) sig = &s;
+            if (!sig) break;
+            const std::string name = ToUtf8(sig->handler);
             const expr::Value value = m.values.empty() ? expr::Value() : m.values[0];
-            Handlers(it->second, [&](lua_State *L) {
+            const bool ran = Run([&](lua_State *L) -> int {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+                lua_pushlstring(L, name.data(), name.size());
+                lua_rawget(L, -2);
+                lua_remove(L, -2);
+                if (!lua_isfunction(L, -1)) return -1;
                 luaenv::Push(L, value);
                 return 1;
             });
+            if (!ran) Log("the signal " + ToUtf8(sig->name) + "'s handler " + name + " is not a function of the frontend script");
             break;
         }
         default: break;
@@ -767,22 +786,6 @@ double Runtime::Due() const {
 }
 
 // --- the API ------------------------------------------------------------------------------------
-
-int Runtime::OnSignal(lua_State *L) {
-    Runtime *r = Of(L);
-    size_t length = 0;
-    const char *text = luaL_checklstring(L, 1, &length);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
-    const std::wstring name = FromUtf8(std::string_view(text, length));
-    if (!expr::IsName(name) || name.size() > kMaxNameLength) return luaL_argerror(L, 1, "a signal's name: a Lua name");
-    if (!r->signals_.count(name) && r->signals_.size() >= kMaxSignalNames)
-        return luaL_error(L, "on_signal: at most %d names", (int)kMaxSignalNames);
-    std::vector<int> &list = r->signals_[name];
-    if (list.size() >= kMaxHandlers) return luaL_error(L, "on_signal: at most %d functions for one name", (int)kMaxHandlers);
-    lua_settop(L, 2);
-    list.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
-    return 0;
-}
 
 int Runtime::OnChange(lua_State *L) {
     Runtime *r = Of(L);

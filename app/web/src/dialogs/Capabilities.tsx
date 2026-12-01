@@ -17,7 +17,7 @@ const KEY_NAMES: Record<string, string> = { pageup: 'Page Up', pagedown: 'Page D
 const keyName = (k: string) => KEY_NAMES[k] ?? (k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1));
 
 // A capability's detail, apart: "<address>\t<words>" for an address, "<key>\t<words>" for a key,
-// "<id>\t<where>" for a secret, or the author's words alone for what <permissions> declares.
+// or words alone: the author's for what <permissions> declares, a token's label for a secret.
 export function capabilityDetail(id: string, detail: string): { what: string; words: string } {
   const tab = detail.indexOf('\t');
   const what = tab < 0 ? '' : detail.slice(0, tab);
@@ -57,7 +57,7 @@ export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'cap
                               return (
                                 <li key={i}>
                                   {what && <span className={cx('selectable', address && 'capability-addr')}>{what}</span>}
-                                  {words && <span className="t-cap selectable">{item.id === 'secret' ? t('capability.secret.to', { where: words }) : words}</span>}
+                                  {words && <span className="t-cap selectable">{words}</span>}
                                 </li>
                               );
                             })}

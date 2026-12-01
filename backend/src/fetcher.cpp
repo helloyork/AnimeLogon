@@ -6,17 +6,16 @@
 // agent: what the agent sends, then where it answers. It refuses to run outside an AppContainer.
 //
 // It does what components' backends ask through the agent (backendwire.h), and nothing else:
-//   Policy    a component's network list and secrets (netpolicy.h), read again from scratch
+//   Policy    the addresses a component declares (netpolicy.h), read again from scratch
 //   Fetch     an HTTP request; answered with Fetched {ok, status, headers, body, url} or nil, why, detail
 //   WsOpen    a WebSocket; answered with Fetched {true} or nil, why, detail; then WsMessage, WsClosed
 //   WsSend, WsClose, StopAll (a component's backend ended: its sockets close)
-// Before anything is sent, and again at every redirect: the address is on the component's list, it
-// does not lead from an internet entry into the local network, and every secret put in may go there.
-// Secrets are put in here, and only here, and taken out again of everything that goes back.
+// Before anything is sent, and again at every redirect: the address is one the component declares,
+// and it does not lead from an internet entry into the local network.
 //
 // Why: offline (no list for the component), invalid (the address or options), blocked (not on the
-// list, or into the local network), secret (a secret not filled in or not to go there), busy (too
-// many at once or in a minute), timeout, too large, failed (the network, the server, TLS).
+// list, or into the local network), busy (too many at once or in a minute), timeout, too large,
+// failed (the network, the server, TLS).
 //
 // Exit codes: 0 the agent went away, 1 a wrong command line, 2 not in a sandbox, 4 the agent broke
 // the protocol.
@@ -200,7 +199,7 @@ private:
             if (c == components_.end() || !c->second.has) return out_->Answer(m.id, Failure(L"offline", L"the component declares no addresses here"));
             policy = c->second.policy;
             if (!net::ReadOptions(m.values.empty() ? expr::Value() : m.values[0], socket, &options, &why))
-                return out_->Answer(m.id, Failure(L"invalid", net::Scrub(policy, why)));
+                return out_->Answer(m.id, Failure(L"invalid", why));
             const double now = Now();
             Component &comp = c->second;
             while (!comp.recent.empty() && now - comp.recent.front() > 60) comp.recent.pop_front();
@@ -266,18 +265,13 @@ private:
         }
     }
 
-    // The checks every address goes through, the first and each redirect: on the list, not from an
-    // internet entry into the local network, and the secrets put in may go there. `why` and
-    // `detail` when it may not.
-    bool Check(const net::Policy &policy, const na::Url &url, const std::set<std::wstring> &used, std::wstring *why, std::wstring *detail) {
+    // The checks every address goes through, the first and each redirect: on the list, and not from
+    // an internet entry into the local network. `why` and `detail` when it may not.
+    bool Check(const net::Policy &policy, const na::Url &url, std::wstring *why, std::wstring *detail) {
         const na::Pattern *entry = net::Allowed(policy, url);
         if (!entry) {
             *why = L"blocked";
             *detail = url.Text() + L" is not an address the component declares in <permissions>";
-            return false;
-        }
-        if (!net::MayCarry(policy, used, url, detail)) {
-            *why = L"secret";
             return false;
         }
         if (!entry->lan && !url.ip) {
@@ -373,7 +367,7 @@ private:
     }
 
     // The headers that came back: lowercase names, a name given twice joined by ", ".
-    static expr::Value HeadersOf(HINTERNET r, const net::Policy &policy) {
+    static expr::Value HeadersOf(HINTERNET r) {
         DWORD size = 0;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, nullptr, &size, WINHTTP_NO_HEADER_INDEX);
         auto t = std::make_shared<expr::Table>();
@@ -394,7 +388,6 @@ private:
                 if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
             while (!value.empty() && (value.front() == L' ' || value.front() == L'\t')) value.erase(value.begin());
             while (!value.empty() && (value.back() == L' ' || value.back() == L'\t')) value.pop_back();
-            value = net::Scrub(policy, value);
             auto it = t->fields.find(name);
             if (it == t->fields.end()) t->fields[name] = expr::Value::String(value);
             else it->second = expr::Value::String(it->second.string() + L", " + value);
@@ -405,27 +398,19 @@ private:
     void Fetch(const std::shared_ptr<Pending> &p, const net::Policy &policy, const net::Options &o, const std::wstring &written) {
         const double began = Now();
         auto fail = [&](const wchar_t *why, const std::wstring &detail) {
-            const std::wstring said = net::Scrub(policy, detail);
-            if (Answer(p, Failure(why, said))) out_->Log(p->component, L"network: " + o.method + L" " + written + L" -- " + why + L": " + said);
+            if (Answer(p, Failure(why, detail))) out_->Log(p->component, L"network: " + o.method + L" " + written + L" -- " + why + L": " + detail);
         };
-        std::set<std::wstring> used;
-        std::wstring expanded, why, detail;
-        if (!net::Expand(policy, written, &expanded, &used, &detail)) return fail(L"secret", detail);
+        std::wstring why, detail;
         na::Url url;
-        if (!na::ParseUrl(expanded, &url, &detail)) return fail(L"invalid", detail);
+        if (!na::ParseUrl(written, &url, &detail)) return fail(L"invalid", detail);
         if (!na::IsWeb(url.scheme)) return fail(L"invalid", L"fetch goes to http:// and https:// addresses; ws.connect to ws:// and wss://");
-        std::wstring headers, body;
-        for (const auto &[name, value] : o.headers) {
-            std::wstring v;
-            if (!net::Expand(policy, value, &v, &used, &detail)) return fail(L"secret", detail);
-            headers += name + L": " + v + L"\r\n";
-        }
-        if (o.hasBody && !net::Expand(policy, o.body, &body, &used, &detail)) return fail(L"secret", detail);
-        std::string bodyBytes = ToUtf8(body);
+        std::wstring headers;
+        for (const auto &[name, value] : o.headers) headers += name + L": " + value + L"\r\n";
+        std::string bodyBytes = o.hasBody ? ToUtf8(o.body) : std::string();
         std::wstring method = o.method;
         bool hasBody = o.hasBody;
         for (int hop = 0;; ++hop) {
-            if (!Check(policy, url, used, &why, &detail)) return fail(why.c_str(), detail);
+            if (!Check(policy, url, &why, &detail)) return fail(why.c_str(), detail);
             HINTERNET connect = nullptr;
             HINTERNET r = Open(p, url, method, false, &connect, &detail);
             if (!r) {
@@ -461,7 +446,7 @@ private:
                     hasBody = false;
                 }
                 out_->Log(p->component, Format(L"network: %s %s -- redirected (%lu) to %s", o.method.c_str(), written.c_str(), status,
-                                               net::Scrub(policy, next.Text()).c_str()));
+                                               next.Text().c_str()));
                 url = next;
                 continue;
             }
@@ -493,7 +478,7 @@ private:
                 bytes.resize(at + read);
                 if (read == 0) break;
             }
-            const expr::Value headersValue = HeadersOf(r, policy);
+            const expr::Value headersValue = HeadersOf(r);
             Let(p);
             WinHttpCloseHandle(connect);
             if (large) return fail(L"too large", L"the answer is larger than 4 MiB");
@@ -503,9 +488,9 @@ private:
             res->fields[L"headers"] = headersValue;
             // Text, or for a binary fetch the bytes beside the answer (the backend puts them in as body).
             std::string raw;
-            if (o.binary) raw = net::ScrubBytes(policy, std::move(bytes));
-            else res->fields[L"body"] = expr::Value::String(net::Scrub(policy, FromBytes(bytes)));
-            res->fields[L"url"] = expr::Value::String(net::Scrub(policy, url.Text()));
+            if (o.binary) raw = std::move(bytes);
+            else res->fields[L"body"] = expr::Value::String(FromBytes(bytes));
+            res->fields[L"url"] = expr::Value::String(url.Text());
             const size_t got = o.binary ? raw.size() : bytes.size();
             if (Answer(p, {expr::Value::Of(std::move(res))}, std::move(raw)))
                 out_->Log(p->component, Format(L"network: %s %s -- %lu, %zu bytes, %.0f ms", o.method.c_str(), written.c_str(), status, got,
@@ -516,22 +501,15 @@ private:
 
     void OpenSocket(const std::shared_ptr<Pending> &p, const net::Policy &policy, const net::Options &o, const std::wstring &written) {
         auto fail = [&](const wchar_t *why, const std::wstring &detail) {
-            const std::wstring said = net::Scrub(policy, detail);
-            if (Answer(p, Failure(why, said))) out_->Log(p->component, L"network: socket " + written + L" -- " + why + L": " + said);
+            if (Answer(p, Failure(why, detail))) out_->Log(p->component, L"network: socket " + written + L" -- " + why + L": " + detail);
         };
-        std::set<std::wstring> used;
-        std::wstring expanded, why, detail;
-        if (!net::Expand(policy, written, &expanded, &used, &detail)) return fail(L"secret", detail);
+        std::wstring why, detail;
         na::Url url;
-        if (!na::ParseUrl(expanded, &url, &detail)) return fail(L"invalid", detail);
+        if (!na::ParseUrl(written, &url, &detail)) return fail(L"invalid", detail);
         if (na::IsWeb(url.scheme)) return fail(L"invalid", L"ws.connect goes to ws:// and wss:// addresses; fetch to http:// and https://");
         std::wstring headers;
-        for (const auto &[name, value] : o.headers) {
-            std::wstring v;
-            if (!net::Expand(policy, value, &v, &used, &detail)) return fail(L"secret", detail);
-            headers += name + L": " + v + L"\r\n";
-        }
-        if (!Check(policy, url, used, &why, &detail)) return fail(why.c_str(), detail);
+        for (const auto &[name, value] : o.headers) headers += name + L": " + value + L"\r\n";
+        if (!Check(policy, url, &why, &detail)) return fail(why.c_str(), detail);
         HINTERNET connect = nullptr;
         HINTERNET r = Open(p, url, L"GET", true, &connect, &detail);
         if (!r) {
@@ -586,14 +564,7 @@ private:
     void SocketSend(uint64_t id, const std::wstring &text) {
         std::shared_ptr<Socket> s = Find(id);
         if (!s) return;
-        const net::Policy policy = PolicyOf(s->component);
-        std::set<std::wstring> used;
-        std::wstring expanded, detail;
-        if (!net::Expand(policy, text, &expanded, &used, &detail) || !net::MayCarry(policy, used, s->url, &detail)) {
-            out_->Log(s->component, L"network: a message was not sent -- " + net::Scrub(policy, detail));
-            return;
-        }
-        std::string bytes = ToUtf8(expanded);
+        std::string bytes = ToUtf8(text);
         if (bytes.size() > net::kMaxMessage) {
             out_->Log(s->component, L"network: a message larger than 1 MiB was not sent");
             return;
@@ -666,7 +637,7 @@ private:
         Message m;
         m.kind = Kind::WsMessage;
         m.id = s->id;
-        m.text = net::Scrub(PolicyOf(s->component), FromBytes(bytes));
+        m.text = FromBytes(bytes);
         out_->Send(m);
     }
 

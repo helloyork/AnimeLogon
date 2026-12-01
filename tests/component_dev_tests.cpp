@@ -58,7 +58,7 @@ std::string Get(const std::wstring &path) {
 const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="tests"/>
 <feed>
   <text id="name" label="Name" pattern="[a-z]+"/>
-  <secret id="token" label="Token" bind="https://example.invalid/*"/>
+  <secret id="token" label="Token"/>
 </feed>
 <namespace name="dev.test">
   <action name="raw" handler={Service.raw} description="Takes a text"/>
@@ -76,13 +76,13 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 <script lang="lua" context="service">
   Store.starts = Store.starts + 1
   Store.session = Session.state
-  Store.secret = secret.token and "filled" or "empty"
+  Store.secret = Secret.token and (Secret.token:read() == "s3cret-value" and "read" or "wrong") or "empty"
   function Service.ping(x) return "pong " .. tostring(x) end
   function Service.get()
     local r, why, detail = fetch("https://example.invalid/data")
     return r and "ok" or why
   end
-  onChange(function(keys, from) Store.changed = from .. ":" .. table.concat(keys, ",") end)
+  onChange(function(object, keys, from) Store.changed = object .. ":" .. from .. ":" .. table.concat(keys, ",") end)
   function Service.raw(text) Store.raw = text; Events.out("got " .. text) return "took " .. text end
   print("started on the " .. Session.state)
 </script>
@@ -422,7 +422,7 @@ TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     CHECK(!b.host->WriteFeed(L"other", expr::Value::String(L"x"), &why));
     CHECK(b.host->WriteFeed(L"name", expr::Value::String(L"abc"), &why));
     CHECK(b.StoreSays(L"name", L"abc"));
-    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"page:name"); }));
+    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"Feed:page:name"); }));
     // An action of its namespace, called as a program would: its handler takes the text and sends an event.
     CHECK(b.host->CallAction(L"raw", L"hi", &why));
     CHECK(b.Until([&] { return b.StoreSays(L"raw", L"hi") && b.Logged(L"sent out: \"got hi\""); }));
@@ -431,15 +431,15 @@ TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     auto edited = std::make_shared<expr::Table>(*b.host->store().table());
     edited->fields[L"extra"] = expr::Value::Boolean(true);
     CHECK(b.host->SetBlock(componentdata::Block::Store, expr::Value::Of(edited), &why));
-    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"page:extra"); }));
-    // A secret for development: in the tool's folder only, protected, and the backend sees it filled.
+    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"Store:page:extra"); }));
+    // A secret for development: in the tool's folder only, protected, and the backend reads its value.
     CHECK(b.host->SetSecret(L"token", L"s3cret-value", &why));
     CHECK(b.host->FilledSecrets() == std::vector<std::wstring>{L"token"});
     const std::string kept = Get(b.scratch + L"\\secrets.data");
     CHECK(!kept.empty() && kept.find("s3cret") == std::string::npos);
     CHECK(!b.host->SetSecret(L"nothing", L"x", &why));
     b.host->Restart(false);
-    CHECK(b.Until([&] { return b.StoreSays(L"secret", L"filled"); }));
+    CHECK(b.Until([&] { return b.StoreSays(L"secret", L"read"); }));
     // Emptied, as for a component just installed: the backend starts again from nothing.
     b.host->EmptyStore();
     CHECK(b.host->store().table() && b.host->store().table()->fields.empty());

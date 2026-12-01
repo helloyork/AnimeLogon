@@ -21,7 +21,8 @@
 //                        AnimeLogon's methods (alc::MethodNames): the lock screen's action each stands
 //                        for, sent to the overlay (Act), which carries it out; one <permissions> does
 //                        not declare fails where it is called
-//   on_signal("name", fn) fn(value) when the backend sends signal("name", value)
+//   a <signal>'s handler    the function it names, handler(value), when the backend sends
+//                        Signals.<name>(value) to this placement or to all
 //   onChange(fn)         fn(object) when "Feed", "Store", "Session" or a data part ("Battery") changed
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
 //   json.decode/encode; xml.decode, rss.decode, ics.decode (luaenv.h)
@@ -51,8 +52,7 @@
 namespace animelogon::front {
 
 constexpr size_t kMaxTimers = 64;
-constexpr size_t kMaxHandlers = 16;     // on_data, on_session, and each name's on_signal
-constexpr size_t kMaxSignalNames = 32;
+constexpr size_t kMaxHandlers = 16;     // onChange's functions
 constexpr size_t kMaxKept = 16;         // names one placement keeps
 constexpr size_t kMaxNameLength = 64;   // characters of a kept or signalled name
 constexpr size_t kMaxWaiting = 64;      // handlers waiting at once
@@ -136,7 +136,6 @@ private:
     bool Convert(lua_State *L, int index, expr::Value *out, std::wstring *why);
 
     static Runtime *Of(lua_State *L);
-    static int OnSignal(lua_State *L);
     static int OnChange(lua_State *L);
     static int Every(lua_State *L);
     static int After(lua_State *L);
@@ -166,7 +165,6 @@ private:
     std::vector<std::wstring> keepNames_;
     expr::Value kept_;                                 // what was kept last time, a table
     std::map<std::wstring, expr::Value> keptSent_;     // the kept globals as last sent
-    std::map<std::wstring, std::vector<int>> signals_;
     std::vector<int> onChange_;
     // The component as its component.alc reads (when Start carried it); the Feed's, the Store's and
     // the variables' tables (registry references) and the checks of their writes.

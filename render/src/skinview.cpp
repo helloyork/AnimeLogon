@@ -1300,6 +1300,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.hovered = hovered_;
     moment.pressed = pressed_;
     moment.store = &store_;
+    moment.secrets = &secrets_;
     moment.pictures = storePictures_.get();
     moment.ready = ready_;
     moment.pending = pending_;
@@ -1511,6 +1512,13 @@ void SkinView::SetStore(const expr::Value &store, std::shared_ptr<const std::map
     if (store.type() == store_.type() && store.table() == store_.table() && pictures == storePictures_) return;
     store_ = store;
     storePictures_ = std::move(pictures);
+    if (instance_ && instance_->reads().store) ++storeVersion_;
+}
+
+void SkinView::SetSecrets(const std::vector<std::wstring> &secrets) {
+    if (secrets == secrets_) return;
+    secrets_ = secrets;
+    // Evaluated again with the store's version: Secret.<id> reads as the store does.
     if (instance_ && instance_->reads().store) ++storeVersion_;
 }
 

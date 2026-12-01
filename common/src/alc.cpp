@@ -562,7 +562,8 @@ const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"Time",     L"Battery",  L"Power",     L"Media",         L"Session",
                                                     L"System",   L"Network",  L"Keyboard",  L"Wallpaper",
                                                     L"Settings", L"Feed",     L"Store",     L"Service",       L"Component",
-                                                    L"User",     L"Notifications", L"Calendar", L"Focus",    L"Fetch"};
+                                                    L"User",     L"Notifications", L"Calendar", L"Focus",    L"Fetch",
+                                                    L"Secret"};
     return roots;
 }
 
@@ -616,7 +617,7 @@ std::wstring Encoded(const std::wstring &s) {
 }
 
 std::wstring PartName(const SourcePart &p) {
-    const wchar_t *root = p.kind == SourcePart::Kind::Setting ? L"settings." : p.kind == SourcePart::Kind::Feed ? L"feed." : L"secret.";
+    const wchar_t *root = p.kind == SourcePart::Kind::Setting ? L"Settings." : p.kind == SourcePart::Kind::Feed ? L"Feed." : L"Secret.";
     return root + p.text + (p.field.empty() ? L"" : L"." + p.field);
 }
 
@@ -650,7 +651,8 @@ std::wstring SourceKey(const Source &source, const expr::Value &settings) {
     return Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
 }
 
-bool ExpandSource(const Source &source, const expr::Value &settings, const expr::Value &store, std::wstring *url,
+bool ExpandSource(const Source &source, const expr::Value &settings, const expr::Value &store,
+                  const std::map<std::wstring, std::wstring> &secrets, std::wstring *url,
                   std::vector<std::pair<std::wstring, std::wstring>> *headers, std::wstring *why) {
     auto expand = [&](const std::vector<SourcePart> &parts, bool address, std::wstring *out) {
         out->clear();
@@ -660,16 +662,22 @@ bool ExpandSource(const Source &source, const expr::Value &settings, const expr:
                 *out += p.text;
                 continue;
             }
-            if (p.kind == SourcePart::Kind::Secret) {
-                *out += L"{secret." + p.text + L"}";
-                continue;
-            }
             std::wstring text;
-            if (!PartText(p, settings, store, &text)) {
+            if (p.kind == SourcePart::Kind::Secret) {
+                const auto s = secrets.find(p.text);
+                if (s == secrets.end() || s->second.empty()) {
+                    if (why) *why = PartName(p) + L" is not filled in";
+                    return false;
+                }
+                text = s->second;
+            } else if (!PartText(p, settings, store, &text)) {
                 if (why) *why = PartName(p) + L" has no value";
                 return false;
             }
-            if (address && IsHostPart(source, i)) {
+            if (address && p.kind == SourcePart::Kind::Secret && parts.size() == 1) {
+                // A secret that is the whole address, as written.
+                *out += text;
+            } else if (address && IsHostPart(source, i)) {
                 while (!text.empty() && text.back() == L'/') text.pop_back();
                 *out += text;
             } else if (address) {
@@ -1455,12 +1463,7 @@ public:
                            L"}> names no <host> module of the component's <feed>";
                 return Failed(error);
             }
-        for (const FeedModule &m : out_->feed)
-            if (m.kind == ModuleKind::Secret && m.bind.rfind(L"feed.", 0) == 0 && !IsHostModule(m.bind.substr(5))) {
-                message_ = L"the secret " + m.id + L" is bound to " + m.bind + L", which is no <host> module of the component's <feed>";
-                return Failed(error);
-            }
-        if (!CheckNamespace() || !CheckSources()) return Failed(error);
+        if (!CheckNamespace() || !CheckSignals() || !CheckSources()) return Failed(error);
         std::vector<std::wstring> locals;
         if (!Check(out_->markup, &locals) || !CheckStates(out_->markup, false)) return Failed(error);
         // A slider bound to a name alone binds a variable of the frontend script, which it keeps.
@@ -1939,7 +1942,7 @@ private:
         case ModuleKind::Time: takes.insert(takes.end(), {L"min", L"max", L"required", L"readonly"}); break;
         case ModuleKind::Status: break;
         case ModuleKind::Note: takes = {L"label", L"text"}; break;
-        case ModuleKind::Secret: takes.insert(takes.end(), {L"bind", L"max", L"pattern"}); break;
+        case ModuleKind::Secret: takes.insert(takes.end(), {L"max", L"pattern"}); break;
         case ModuleKind::Host: takes.insert(takes.end(), {L"schemes", L"required"}); break;
         }
         if (inList) takes.erase(std::remove_if(takes.begin(), takes.end(), [](const wchar_t *n) { return std::wcscmp(n, L"readonly") == 0; }), takes.end());
@@ -1992,17 +1995,6 @@ private:
                 std::wstring why;
                 if (p->empty() || !compiled.Compile(*p, &why)) return Fail(eat, L"the pattern of " + m.id + L": " + (p->empty() ? L"it is empty" : why));
                 m.pattern = *p;
-            }
-            // Where its value may go: an address pattern of the form <http url> takes, or a <host>
-            // module (checked once the whole file is read).
-            m.bind = Get(e, L"bind");
-            if (m.bind.empty()) return Fail(eat, L"the secret " + m.id + L" needs bind: the addresses its value may be sent to");
-            if (m.bind.rfind(L"feed.", 0) == 0) {
-                if (!IsSettingId(m.bind.substr(5))) return Fail(eat, L"bind=\"feed.<id>\" names a <host> module of the Feed");
-            } else {
-                netallow::Pattern p;
-                std::wstring why;
-                if (!netallow::ParsePattern(m.bind, &p, &why)) return Fail(eat, L"the bind of " + m.id + L": " + why);
             }
             break;
         }
@@ -2309,7 +2301,36 @@ private:
         return true;
     }
 
-    // A namespace's handlers and events are the backend's.
+    // <signal name="..." handler={fn}/>: a word the backend sends, which the frontend script's function
+    // takes.
+    bool SignalOf(const xml::Element &e, size_t at) {
+        if (!e.children.empty()) return Fail(at, L"a <signal> holds nothing");
+        if (!OnlyAttributes(e, {L"name", L"handler"}, {L"handler"})) return false;
+        Signal sig;
+        sig.name = Get(e, L"name");
+        if (!expr::IsName(sig.name) || sig.name.size() > kMaxActionName)
+            return Fail(at, L"a signal's name is a name the backend calls it by, Signals.<name>: a letter, then letters, digits and _; not \"" +
+                                sig.name + L"\"");
+        for (const Signal &o : out_->signals)
+            if (o.name == sig.name) return Fail(at, L"two signals are called " + sig.name);
+        std::wstring handler;
+        if (!Reference(e, L"handler", &handler) || !expr::IsName(handler) || IsReserved(handler))
+            return Fail(at, L"a signal's handler is a function of the frontend script: handler={onRefresh}");
+        sig.handler = handler;
+        if (out_->signals.size() >= kMaxSignals) return Fail(at, L"a component declares at most 32 signals");
+        out_->signals.push_back(std::move(sig));
+        return true;
+    }
+
+    // A namespace's handlers and events are the backend's; a signal goes from the backend to the
+    // frontend script.
+    bool CheckSignals() {
+        if (out_->signals.empty() || (out_->backend && out_->frontend)) return true;
+        message_ = L"the signal " + out_->signals.front().name + L" goes from the backend to the frontend script: the component needs both "
+                   L"<script lang=\"lua\" context=\"service\"> and <script lang=\"lua\">";
+        return false;
+    }
+
     bool CheckNamespace() {
         if (out_->space.name.empty() || out_->backend) return true;
         message_ = L"the namespace " + out_->space.name + L"'s actions and events are its backend's: the component needs "
@@ -2508,13 +2529,14 @@ private:
         if (!Plain(&e, 0)) return false;
         if (name == L"meta") return Meta(e, at);
         seenOther_ = true;
-        const bool repeats = name == L"permissions" || name == L"fetch";
+        const bool repeats = name == L"permissions" || name == L"fetch" || name == L"signal";
         if (!repeats && !sections_.insert(name).second) return Fail(at, L"<" + name + L"> is written twice");
         if (name == L"settings") return Settings(e, at);
         if (name == L"feed") return Feed(e, at);
         if (name == L"store" || name == L"var") return Entries(e, at, name == L"store" ? &out_->store : &out_->vars);
         if (name == L"permissions") return PermissionsOf(e, at);
         if (name == L"namespace") return NamespaceOf(e, at);
+        if (name == L"signal") return SignalOf(e, at);
         if (name == L"channel")
             return Fail(at, L"what other programs may call is declared in <namespace name=\"...\">, with an <action> or an <event> "
                             L"for each thing");
@@ -2784,7 +2806,8 @@ private:
                 pos_ = at;
                 static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
                                                            L"sources", L"keys",     L"script", L"reflection", L"actions",
-                                                           L"store",   L"var",      L"permissions", L"fetch", L"namespace"};
+                                                           L"store",   L"var",      L"permissions", L"fetch", L"namespace",
+                                                           L"signal"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;
@@ -3321,6 +3344,12 @@ private:
                 if (root == L"Fetch" && path.size() > 6) {
                     const std::wstring id = path.substr(6, path.find(L'.', 6) - 6);
                     if (!FindSource(*out_, id)) return Fail(at, L"there is no <fetch id=\"" + id + L"\">");
+                }
+                if (root == L"Secret" && path.size() > 7) {
+                    const std::wstring id = path.substr(7, path.find(L'.', 7) - 7);
+                    const FeedModule *m = FindModule(out_->feed, id);
+                    if (!m || m->kind != ModuleKind::Secret) return Fail(at, L"there is no <secret id=\"" + id + L"\">");
+                    if (path.size() > 7 + id.size()) return Fail(at, L"Secret." + id + L" is read whole: the markup sees whether it is filled in, never its value");
                 }
                 if (root == L"Settings" && path.size() > 9) {
                     const std::wstring id = path.substr(9, path.find(L'.', 9) - 9);

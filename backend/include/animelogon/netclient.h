@@ -1,7 +1,7 @@
 // The agent's side of the network process (fetcher.exe): while the signed-in person's computer is
 // locked and components may use the network, the agent starts it from the person's token in the
 // sandbox with the internetClient and privateNetworkClientServer capabilities, hands it what the
-// service says of each component (its policy: network list and secrets) and passes the backends'
+// service says of each component (its policy: its network list) and passes the backends'
 // requests on, naming the component each comes from itself -- a backend cannot speak for another.
 // Answers go back the same way. Whatever happens on the other side, every request is answered:
 // "offline" while there is no network process, "timeout" once kDeadline has passed.

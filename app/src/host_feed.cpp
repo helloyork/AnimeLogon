@@ -57,7 +57,7 @@ void WriteModule(json::Writer &w, const alc::FeedModule &m) {
     case alc::ModuleKind::Time: w.Member(L"from", m.from).Member(L"to", m.to); break;
     case alc::ModuleKind::Secret:
         // Where its value may go, as the page says it: an address, or "feed.<id>" of a Host module.
-        w.Member(L"length", (int)m.length).Member(L"pattern", m.pattern).Member(L"bind", m.bind);
+        w.Member(L"length", (int)m.length).Member(L"pattern", m.pattern);
         break;
     case alc::ModuleKind::Host:
         w.Key(L"schemes").BeginArray();

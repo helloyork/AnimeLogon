@@ -100,10 +100,10 @@ enum class ModuleKind {
     Status,  // a string the backend writes; the Feed page shows it and does not change it
     Note,    // words of the author's on the page, with links in them; no value
     // A personal token or a private address (an ICS link): never in the store. The service keeps it
-    // apart (componentdata.h SetSecret); only the network process ever has its value, and puts it
-    // into a request where the script writes {secret.<id>}, only for addresses its `bind` covers.
-    // The backend sees secret.<id> as true while it is filled in. The Feed page writes it and never
-    // shows it back.
+    // apart (componentdata.h SetSecret) and gives its value to the backend alone, as Secret.<id>
+    // (:read()), and to its <fetch>es' {Secret.<id>}; the markup and the frontend script see only
+    // whether it is filled in. Its `length` and `pattern` check the value as for a Text. The Feed
+    // page writes it and never shows it back.
     Secret,
     // The address of the person's own service (Home Assistant, a NAS): "scheme://host[:port]".
     // <permissions> may name it (<http host={Feed.<id>} .../>); so only the person writes it, on the
@@ -132,9 +132,6 @@ struct FeedModule {
     std::wstring from, to;
     std::vector<Option> options;     // Choice
     std::vector<FeedModule> fields;  // List: its items' fields
-    // Secret: where its value may be sent, as written: an address pattern (netallow.h) or
-    // "feed.<id>" of a Host module. Its `length` and `pattern` check the value as for a Text.
-    std::wstring bind;
     // Host: the schemes the person may give, "http", "https" or both (the default).
     bool http = true, https = true;
     // What the component library's picture of the component shows in its place (`sample`, or a
@@ -360,6 +357,20 @@ bool IsNamespaceName(std::wstring_view name);
 // Whether `name` may name an action: a lowercase letter, then lowercase letters, digits and '-'.
 bool IsActionName(std::wstring_view name);
 
+// --- what the backend tells the lock screen (<signal>) -------------------------------------------
+//
+// A one-time word from the component's backend to its frontend scripts on the lock screen, such as
+// "synced" or "failed"; what is to last goes into the Store or the Feed instead.
+//   <signal name="refresh" handler={onRefresh}/>
+//   Signals.refresh(value[, instance])   in the backend: every placement's onRefresh(value), or the
+//                                        one placement's (an entry of Instances, or its id)
+// A signal not declared is not there: Signals.refresh is nil.
+struct Signal {
+    std::wstring name;     // a Lua name
+    std::wstring handler;  // a function of the frontend script, by its name
+};
+constexpr size_t kMaxSignals = 32;
+
 // --- what a component fetches (<fetch>) -----------------------------------------------------
 //
 // Data a component fetches without a script of its author's. AnimeLogon's own backend program fetches
@@ -434,10 +445,11 @@ bool UsesSettings(const Source &source);
 // 16 hex digits of a hash of what its settings put into the address and headers; empty when the
 // source names no setting, and keeps a single entry under its id itself.
 std::wstring SourceKey(const Source &source, const expr::Value &settings);
-// The source's address and headers for a placement's `settings` and the component's `store` (for
-// {feed.*}); {secret.*} are left as written, for the network process. False, with `why`, when a value
-// it needs is not there (a Feed module not filled in) or is not one an address may take.
-bool ExpandSource(const Source &source, const expr::Value &settings, const expr::Value &store, std::wstring *url,
+// The source's address and headers for a placement's `settings`, the component's `store` (for
+// {Feed.*}) and its `secrets` filled in (id -> value, for {Secret.*}). False, with `why`, when a value
+// it needs is not there (a Feed module or a secret not filled in) or is not one an address may take.
+bool ExpandSource(const Source &source, const expr::Value &settings, const expr::Value &store,
+                  const std::map<std::wstring, std::wstring> &secrets, std::wstring *url,
                   std::vector<std::pair<std::wstring, std::wstring>> *headers, std::wstring *why);
 // The keys of each source that names a setting, for a placement's `settings`: (source id, key).
 std::vector<std::pair<std::wstring, std::wstring>> SourceKeys(const std::vector<Source> &sources, const expr::Value &settings);
@@ -481,6 +493,8 @@ struct Component {
     std::vector<Source> sources;
     // What other programs may call, and its events (<namespace>); its name empty when it has none.
     Namespace space;
+    // What its backend may tell its frontend scripts (<signal>), in the order written.
+    std::vector<Signal> signals;
 
     // The keys it takes, in the order written.
     std::vector<KeyTake> keys;

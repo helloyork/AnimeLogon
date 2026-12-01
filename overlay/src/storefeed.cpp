@@ -16,6 +16,22 @@ bool StoreFeed::Poll(std::map<std::wstring, animelogon::expr::Value> *changed, b
     if (!now && polledAt_ && tick - polledAt_ < kPollMs) return false;
     polledAt_ = tick;
     for (const std::wstring &component : wanted_) {
+        // Its secrets file: only which are filled in leaves here.
+        const std::wstring secretFile = componentdata::SecretPath(component);
+        WIN32_FILE_ATTRIBUTE_DATA sa{};
+        Seen nextSecret;
+        nextSecret.there = GetFileAttributesExW(secretFile.c_str(), GetFileExInfoStandard, &sa) != FALSE;
+        if (nextSecret.there) {
+            nextSecret.written = sa.ftLastWriteTime;
+            nextSecret.size = ((ULONGLONG)sa.nFileSizeHigh << 32) | sa.nFileSizeLow;
+        }
+        Seen &secretSeen = secretsSeen_[component];
+        if (!secretSeen.given || secretSeen.there != nextSecret.there ||
+            (nextSecret.there && (CompareFileTime(&secretSeen.written, &nextSecret.written) != 0 || secretSeen.size != nextSecret.size))) {
+            nextSecret.given = true;
+            secretSeen = nextSecret;
+            secrets_[component] = componentdata::FilledSecrets(component);
+        }
         const std::wstring file = componentdata::StorePath(component);
         WIN32_FILE_ATTRIBUTE_DATA a{};
         Seen next;
@@ -38,6 +54,12 @@ bool StoreFeed::Poll(std::map<std::wstring, animelogon::expr::Value> *changed, b
         seen = next;
         (*changed)[component] = std::move(block);
     }
+    return !changed->empty();
+}
+
+bool StoreFeed::Secrets(std::map<std::wstring, std::vector<std::wstring>> *changed) {
+    *changed = std::move(secrets_);
+    secrets_.clear();
     return !changed->empty();
 }
 

@@ -156,9 +156,16 @@ void Runtime::OpenApi() {
             lua_setfield(L, -2, "user");
         }
         luaenv::SetGlobal(L, "Session");
-        // A one-time word to the frontend scripts.
-        lua_pushcfunction(L, &Runtime::Signal);
-        luaenv::SetGlobal(L, "signal");
+        // Signals: a function for each <signal> it declares, which sends it to the frontend scripts.
+        lua_newtable(L);
+        if (decl_)
+            for (const alc::Signal &sig : decl_->signals) {
+                const std::string name = ToUtf8(sig.name);
+                lua_pushlstring(L, name.data(), name.size());
+                lua_pushcclosure(L, &Runtime::Signal, 1);
+                lua_setfield(L, -2, name.c_str());
+            }
+        luaenv::SetGlobal(L, "Signals");
         const struct {
             const char *name;
             lua_CFunction f;
@@ -646,18 +653,25 @@ void Runtime::Take(const Message &m) {
             snapshot = Applied(snapshot, m.changes);
             SetBlock(m.block, snapshot);
             if (m.from == Source::Backend || m.block != Block::Store || m.changes.empty()) break;
-            std::vector<std::string> keys;
-            for (const Change &c : m.changes) keys.push_back(ToUtf8(c.key));
+            // Once for the Feed and once for the Store, as the change touched each; what the fetches
+            // keep is AnimeLogon's own and not told.
             const char *from = m.from == Source::Feed ? "page" : "screen";
-            Handlers(onChange_, What::Change, [&](lua_State *L) {
-                lua_createtable(L, (int)keys.size(), 0);
-                for (size_t i = 0; i < keys.size(); ++i) {
-                    lua_pushlstring(L, keys[i].data(), keys[i].size());
-                    lua_rawseti(L, -2, (lua_Integer)(i + 1));
-                }
-                lua_pushstring(L, from);
-                return 2;
-            });
+            for (const Part part : {Part::Feed, Part::Store}) {
+                std::vector<std::string> keys;
+                for (const Change &c : m.changes)
+                    if (PartOf(c.key) == part) keys.push_back(ToUtf8(c.key));
+                if (keys.empty()) continue;
+                Handlers(onChange_, What::Change, [&](lua_State *L) {
+                    lua_pushstring(L, part == Part::Feed ? "Feed" : "Store");
+                    lua_createtable(L, (int)keys.size(), 0);
+                    for (size_t i = 0; i < keys.size(); ++i) {
+                        lua_pushlstring(L, keys[i].data(), keys[i].size());
+                        lua_rawseti(L, -2, (lua_Integer)(i + 1));
+                    }
+                    lua_pushstring(L, from);
+                    return 3;
+                });
+            }
             break;
         }
         case Kind::Refused:
@@ -825,26 +839,24 @@ int Runtime::OnStop(lua_State *L) {
     return r->AddHandler(L, r->onStop_, "onStop");
 }
 
+// Signals.<name>(value[, instance]) (upvalue: the name).
 int Runtime::Signal(lua_State *L) {
     Runtime *r = Of(L);
-    size_t length = 0;
-    const char *text = luaL_checklstring(L, 1, &length);
-    const std::wstring name = FromUtf8(std::string_view(text, length));
-    if (!expr::IsName(name) || name.size() > 64) return luaL_argerror(L, 1, "a signal's name: a Lua name");
+    const std::wstring name = FromUtf8(lua_tostring(L, lua_upvalueindex(1)));
     expr::Value value;
     std::wstring why;
-    if (!luaenv::ToValue(L, 2, &value, &why)) return luaL_argerror(L, 2, ToUtf8(why).c_str());
-    // For one placement (a table of instances, or its id), or for all of them.
+    if (!luaenv::ToValue(L, 1, &value, &why)) return luaL_argerror(L, 1, ToUtf8(why).c_str());
+    // For one placement (an entry of Instances, or its id), or for all of them.
     std::wstring id, theme;
-    if (lua_type(L, 3) == LUA_TTABLE) {
-        if (lua_getfield(L, 3, "id") == LUA_TSTRING) id = FromUtf8(lua_tostring(L, -1));
-        if (lua_getfield(L, 3, "theme") == LUA_TSTRING) theme = FromUtf8(lua_tostring(L, -1));
+    if (lua_type(L, 2) == LUA_TTABLE) {
+        if (lua_getfield(L, 2, "id") == LUA_TSTRING) id = FromUtf8(lua_tostring(L, -1));
+        if (lua_getfield(L, 2, "theme") == LUA_TSTRING) theme = FromUtf8(lua_tostring(L, -1));
         lua_pop(L, 2);
-        if (id.empty()) return luaL_argerror(L, 3, "a placement, as instances has them");
-    } else if (lua_type(L, 3) == LUA_TSTRING) {
-        id = FromUtf8(lua_tostring(L, 3));
-    } else if (!lua_isnoneornil(L, 3)) {
-        return luaL_argerror(L, 3, "a placement, its id, or nil for every placement");
+        if (id.empty()) return luaL_argerror(L, 2, "a placement, as Instances has them");
+    } else if (lua_type(L, 2) == LUA_TSTRING) {
+        id = FromUtf8(lua_tostring(L, 2));
+    } else if (!lua_isnoneornil(L, 2)) {
+        return luaL_argerror(L, 2, "a placement, its id, or nil for every placement");
     }
     // Held to a pace: the lock screen is not flooded.
     const double now = r->clock_();
@@ -863,7 +875,7 @@ int Runtime::Signal(lua_State *L) {
     m.values = {std::move(value)};
     m.caller = id;
     m.text = theme;
-    if (Encode(m).size() > kMaxSignalBytes) return luaL_argerror(L, 2, "too large for a signal");
+    if (Encode(m).size() > kMaxSignalBytes) return luaL_argerror(L, 1, "too large for a signal");
     // Sent at the end of the run, after what it wrote: a frontend hearing it sees the store as new.
     r->signals_.push_back(std::move(m));
     return 0;
@@ -996,7 +1008,7 @@ int Runtime::Requests(lua_State *L) {
             }
             std::wstring url, why;
             std::vector<std::pair<std::wstring, std::wstring>> headers;
-            if (alc::ExpandSource(s, wanted[v].second, r->store_, &url, &headers, &why)) {
+            if (alc::ExpandSource(s, wanted[v].second, r->store_, r->secrets_, &url, &headers, &why)) {
                 text(url);
                 lua_setfield(L, -2, "url");
                 lua_createtable(L, 0, (int)headers.size());
@@ -1120,32 +1132,9 @@ void Runtime::PushWaiting(lua_State *L, std::function<void(uint64_t, const std::
     lua_pushcclosure(L, &Runtime::Waiting, 1);
 }
 
-void Runtime::SetSecrets(const std::vector<std::wstring> &names) {
-    secrets_ = names;
-    state_->Protected([&](lua_State *L) {
-        if (lua_getglobal(L, "secret") != LUA_TTABLE) {
-            lua_pop(L, 1);
-            lua_newtable(L);
-            lua_pushvalue(L, -1);
-            luaenv::SetGlobal(L, "secret");
-        }
-        // In place, so a script that holds the table sees it change.
-        const int t = lua_gettop(L);
-        lua_pushnil(L);
-        while (lua_next(L, t)) {
-            lua_pop(L, 1);
-            lua_pushvalue(L, -1);
-            lua_pushnil(L);
-            lua_rawset(L, t);
-        }
-        for (const std::wstring &name : names) {
-            const std::string n = ToUtf8(name);
-            lua_pushlstring(L, n.data(), n.size());
-            lua_pushboolean(L, 1);
-            lua_rawset(L, t);
-        }
-        lua_pop(L, 1);
-    });
+void Runtime::SetSecrets(const SecretValues &secrets) {
+    secrets_ = secrets;
+    state_->Protected([&](lua_State *L) { luaenv::SetSecrets(L, secrets); });
 }
 
 void Runtime::OpenNetwork() {

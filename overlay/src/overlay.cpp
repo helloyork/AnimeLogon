@@ -1291,6 +1291,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             layer.SetStore(component, block);
             fronts.Store(component, block);
         }
+        std::map<std::wstring, std::vector<std::wstring>> secretsNow;
+        stores.Secrets(&secretsNow);
+        for (const auto &[component, filled] : secretsNow) {
+            layer.SetSecrets(component, filled);
+            fronts.Secrets(component, filled);
+        }
         withComponents = layer.size() > 0;
         if (withComponents) presenter.SetComponents(&layer, perTarget);
         drawnInstances.clear();
@@ -1872,6 +1878,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 for (const auto &[component, block] : storesNow) {
                     layer.SetStore(component, block);
                     fronts.Store(component, block);
+                }
+            std::map<std::wstring, std::vector<std::wstring>> secretsNow;
+            if (stores.Secrets(&secretsNow))
+                for (const auto &[component, filled] : secretsNow) {
+                    layer.SetSecrets(component, filled);
+                    fronts.Secrets(component, filled);
                 }
         }
         // The backends: whether each is up, what they wrote, then which buttons still wait -- so a

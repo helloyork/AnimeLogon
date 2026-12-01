@@ -462,7 +462,6 @@ export interface FeedModule {
   min?: number; max?: number; step?: number; hasMin?: boolean;  // number
   from?: string; to?: string;  // date and time: the earliest and latest, or empty
   options?: Option[];  // choice
-  bind?: string;       // secret: where its value may be sent, an address or feed.<id> of a host module
   schemes?: string[];  // host: the schemes it takes, http and/or https
 }
 // What a store holds: a number, words, true or false, a list, a table by key.

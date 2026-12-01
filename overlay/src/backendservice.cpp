@@ -138,6 +138,14 @@ expr::Value FieldOf(const expr::Value &block, const std::wstring &key) {
 
 componentdata::Block ToBlock(backend::Block b) { return b == backend::Block::Store ? componentdata::Block::Store : componentdata::Block::Private; }
 
+// The component's secrets filled in, with their values, for its backend's Secret.<id>.
+backend::SecretValues SecretsOf(const std::wstring &component) {
+    std::wstring why;
+    backend::SecretValues secrets = componentdata::FilledSecretValues(component, &why);
+    if (!why.empty()) ALOG(L"backends: %s's secrets cannot be read -- its backend goes without them (%s)", component.c_str(), why.c_str());
+    return secrets;
+}
+
 }  // namespace
 
 bool BackendService::Start(ComponentData *data) {
@@ -182,8 +190,7 @@ void BackendService::SecretsChanged(const std::wstring &component) {
 
 void BackendService::SendPolicy(const std::wstring &component, const expr::Value &store) {
     if (!networkOn_ || identity_ != Identity::Locked || !agent_.Open()) return;
-    // Only to the agent of the person whose lock screen it is, on the connection told what to run:
-    // the secrets' values go nowhere else.
+    // Only to the agent of the person whose lock screen it is, on the connection told what to run.
     {
         std::lock_guard<std::mutex> hold(lock_);
         if (agentSid_ != sid_ || agentToldOn_ != agentConnection_) return;
@@ -191,28 +198,27 @@ void BackendService::SendPolicy(const std::wstring &component, const expr::Value
     skin::Skin s;
     std::wstring why;
     if (!LoadComponent(component, &s, &why) || !s.format2 || s.format2->network.empty()) return;
-    componentdata::Secrets secrets;
-    if (!componentdata::ReadSecrets(component, &secrets, &why))
-        ALOG(L"backends: %s's secrets cannot be read -- its requests go without them (%s)", component.c_str(), why.c_str());
     Message m;
     m.kind = Kind::Policy;
     m.component = component;
-    m.policy = backend::net::MakePolicy(*s.format2, store, secrets);
+    m.policy = backend::net::MakePolicy(*s.format2, store);
     agent_.Send(m);
 }
 
 void BackendService::TakeSecrets(const std::wstring &component) {
-    const std::vector<std::wstring> filled = componentdata::FilledSecrets(component);
-    if (startup_) startup_->Secrets(component, filled);
+    const backend::SecretValues secrets = SecretsOf(component);
+    if (startup_) startup_->Secrets(component, secrets);
     if (!agent_.Open() || !agentHas_.count(component)) return;
+    // Only to the agent of the person whose lock screen it is, on the connection told what to run.
+    {
+        std::lock_guard<std::mutex> hold(lock_);
+        if (agentSid_ != sid_ || agentToldOn_ != agentConnection_) return;
+    }
     Message m;
     m.kind = Kind::Secrets;
     m.component = component;
-    m.secrets = filled;
+    m.secrets = secrets;
     agent_.Send(m);
-    expr::Value store;
-    componentdata::ReadBlock(componentdata::StorePath(component), &store);
-    SendPolicy(component, store);
 }
 
 channels::CallAnswer BackendService::CallFromOutside(const std::wstring &component, const std::wstring &handler, const std::wstring &text) {
@@ -640,7 +646,7 @@ std::vector<backend::Run> BackendService::Runs() const {
             if (!componentdata::ReadBlock(componentdata::StorePath(i.component), &r.store, &why))
                 ALOG(L"backends: %s's store cannot be read -- it starts empty (%s)", i.component.c_str(), why.c_str());
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
-            r.secrets = componentdata::FilledSecrets(i.component);
+            r.secrets = SecretsOf(i.component);
             runs.push_back(std::move(r));
             it = runs.end() - 1;
         }
@@ -667,7 +673,7 @@ void BackendService::SendRuns() {
         m.component = r.component;
         m.secrets = r.secrets;
         m.network = networkOn_;
-        // Its list and secrets reach the agent before its backend can ask for anything.
+        // Its list reaches the agent before its backend can ask for anything.
         SendPolicy(r.component, r.store);
         m.store = std::move(r.store);
         m.priv = std::move(r.priv);

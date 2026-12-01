@@ -61,6 +61,8 @@ public:
     // reads store.* is evaluated again when it is another block than the last given. `pictures` are
     // those its backend made that the block names, by their "picture#..." value (alc::Moment::pictures).
     void SetStore(const expr::Value &store, std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures = nullptr);
+    // The ids of the component's secrets filled in (alc::Moment::secrets), for the next Tick.
+    void SetSecrets(const std::vector<std::wstring> &secrets);
     // Whether the component's backend is up (service.ready), and the buttons whose call of it has
     // not been answered yet (their pending:), by key, for the next Tick.
     void SetService(bool ready, const std::vector<std::wstring> &pending);
@@ -379,6 +381,7 @@ private:
     unsigned sessionVersion_ = 0;
     expr::Value store_;
     std::shared_ptr<const std::map<std::wstring, data::Picture>> storePictures_;
+    std::vector<std::wstring> secrets_;
     unsigned storeVersion_ = 0, storeEvaluated_ = 0;
     bool ready_ = false;
     std::vector<std::wstring> pending_;

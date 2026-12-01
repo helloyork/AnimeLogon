@@ -22,7 +22,7 @@
 // process (fetcher.exe) the backend. The agent relays, naming the component itself:
 //       host -> agent       Fetch, WsOpen, WsSend, WsClose   (`id` the backend's own number)
 //       agent -> host       Fetched, WsMessage, WsClosed, Secrets
-//       service -> agent    Policy (a component's network list and secrets), Secrets
+//       service -> agent    Policy (the addresses a component may reach), Secrets
 //       agent -> fetcher    Policy, Fetch, WsOpen, WsSend, WsClose, StopAll (a component's backend
 //                           ended: its sockets close)
 //       fetcher -> agent    Fetched, WsMessage, WsClosed, Log
@@ -108,6 +108,9 @@ struct Instance {
     expr::Value settings;    // the same as the markup reads them (alc::ValueOf), for a host
 };
 
+// A component's secrets the person filled in on the Feed page: id -> value.
+using SecretValues = std::map<std::wstring, std::wstring>;
+
 struct Message {
     Kind kind = Kind::Start;
     std::wstring component;   // Run, Call, Changed, Refused, Write, Ready, Strike, Clean, Store; a host's Start
@@ -139,9 +142,9 @@ struct Message {
     // fetch (or ws.connect) answers, as `values`. WsMessage: `id`, `text` what came. WsClosed: `id`,
     // `text` why. Log from the network process: `component`, `text`.
     bool network = false;              // Start, Run: fetch and ws.connect may reach the network
-    std::vector<std::wstring> secrets; // Start, Run, Secrets: the component's secrets filled in
-    // Policy: {allow = {address pattern...}, secrets = {<id> = {value = ..., bind = {pattern...}}}},
-    // the Feed addresses already put in as patterns (netallow.h).
+    SecretValues secrets;              // Start, Run, Secrets: the component's secrets filled in
+    // Policy: {allow = {address pattern...}}, the Feed addresses already put in as patterns
+    // (netallow.h).
     expr::Value policy;
     // Bytes that are not text. Start: component.alc as installed, for its <fetch>es; Picture: the
     // picture as a canonical bitmap (componentdata.h); Fetched: the body of a fetch asked for as

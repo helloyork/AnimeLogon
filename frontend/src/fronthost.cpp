@@ -229,6 +229,7 @@ struct Screen::Entry {
     std::vector<std::wstring> dataParts;
     expr::Value dataSent;
     expr::Value storeSent;
+    std::vector<std::wstring> secretsSent;
     bool readySent = false, sessionLocked = false;
     std::wstring sessionUser;
     bool disabled = false, dead = false, struck = false, said = false;
@@ -318,7 +319,7 @@ void Screen::WriteKept(Entry &e) {
 
 // The store block as a script reads it, {Feed = ..., Store = ..., Fetch = ...} (alc::SplitStore;
 // Fetch: each <fetch>'s entry as the block holds it, which each placement picks its own of).
-static expr::Value ForScript(const alc::Instance &component, const expr::Value &block) {
+static expr::Value ForScript(const alc::Instance &component, const expr::Value &block, const std::vector<std::wstring> &secrets) {
     expr::Value feed, store;
     alc::SplitStore(component.component(), block, &feed, &store);
     auto fetches = std::make_shared<expr::Table>();
@@ -330,6 +331,10 @@ static expr::Value ForScript(const alc::Instance &component, const expr::Value &
     t->fields[L"Feed"] = feed;
     t->fields[L"Store"] = store;
     t->fields[L"Fetch"] = expr::Value::Of(fetches);
+    // The secrets filled in, by id alone: no value ever reaches a frontend script.
+    auto filled = std::make_shared<expr::Table>();
+    for (const std::wstring &id : secrets) filled->list.push_back(expr::Value::String(id));
+    t->fields[L"Secret"] = expr::Value::Of(filled);
     return expr::Value::Of(t);
 }
 
@@ -494,7 +499,9 @@ void Screen::Start(Entry &e) {
     start.modules = e.modules;
     const auto store = stores_.find(e.component);
     e.storeSent = store != stores_.end() ? store->second : componentdata::EmptyBlock();
-    start.store = ForScript(*e.format2, e.storeSent);
+    const auto secrets = secrets_.find(e.component);
+    e.secretsSent = secrets != secrets_.end() ? secrets->second : std::vector<std::wstring>{};
+    start.store = ForScript(*e.format2, e.storeSent, e.secretsSent);
     start.data = DataFor(e);
     e.dataSent = start.data;
     start.locked = locked_;
@@ -717,7 +724,20 @@ void Screen::Store(const std::wstring &component, const expr::Value &block) {
     e.storeSent = block;
     Message m;
     m.kind = Kind::Store;
-    m.store = ForScript(*e.format2, block);
+    m.store = ForScript(*e.format2, block, e.secretsSent);
+    e.host->Send(m);
+}
+
+void Screen::Secrets(const std::wstring &component, const std::vector<std::wstring> &filled) {
+    secrets_[component] = filled;
+    const auto it = entries_.find(component);
+    if (it == entries_.end() || !it->second->host || it->second->dead) return;
+    Entry &e = *it->second;
+    if (filled == e.secretsSent) return;
+    e.secretsSent = filled;
+    Message m;
+    m.kind = Kind::Store;
+    m.store = ForScript(*e.format2, e.storeSent, filled);
     e.host->Send(m);
 }
 

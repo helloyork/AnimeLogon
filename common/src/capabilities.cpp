@@ -94,17 +94,12 @@ const Rule kRules[] = {
     {"network", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::Internet, d); }},
     {"network_lan", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::Local, d); }},
     {"network_feed", [](const Component &c, const Reads &, Details *d) { return NetworkRows(c, Where::Feed, d); }},
-    // The tokens the person gives it on the Feed page, and the only addresses each goes to: a
-    // detail is "<the module's label>\t<address pattern, or the Feed address's label>".
+    // The tokens the person gives it on the Feed page, which its backend reads and may send to any
+    // address it declares: a detail is the module's label.
     {"secret",
      [](const Component &c, const Reads &, Details *d) {
-         for (const FeedModule &m : c.feed) {
-             if (m.kind != ModuleKind::Secret) continue;
-             std::wstring where = m.bind;
-             if (m.bind.rfind(L"feed.", 0) == 0)
-                 if (const FeedModule *host = FindModule(c.feed, m.bind.substr(5))) where = host->label;
-             d->push_back(m.label + L"\t" + where);
-         }
+         for (const FeedModule &m : c.feed)
+             if (m.kind == ModuleKind::Secret) d->push_back(m.label);
          return !d->empty();
      }},
     // Its namespace (<namespace>): what any program in a signed-in person's session may call of its

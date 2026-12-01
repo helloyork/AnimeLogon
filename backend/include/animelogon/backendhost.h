@@ -160,7 +160,7 @@ struct Run {
     expr::Value store, priv;
     std::vector<Instance> instances;
     bool network = false;               // its backend may use the network (a lock screen's only)
-    std::vector<std::wstring> secrets;  // its secrets filled in (secret.<id> is true)
+    SecretValues secrets;               // its secrets filled in, with their values (Secret.<id>)
 };
 
 class Manager {
@@ -210,8 +210,8 @@ public:
     // Hands `component`'s backend what the network answered (Fetched, WsMessage, WsClosed), if it
     // still runs.
     void Deliver(const std::wstring &component, const Message &message);
-    // The component's secrets filled in now, for secret.<id>.
-    void Secrets(const std::wstring &component, const std::vector<std::wstring> &filled);
+    // The component's secrets filled in now, with their values, for Secret.<id>.
+    void Secrets(const std::wstring &component, const SecretValues &secrets);
     // Whether any backend runs, and whether `component`'s is up.
     bool Any() const { return !entries_.empty(); }
     bool Ready(const std::wstring &component) const;
@@ -235,7 +235,7 @@ private:
         bool struck = false, said = false;   // a strike in its life; its failure already reported
         double writesSince = 0;              // the second its writes are counted in
         int writes = 0;
-        std::vector<std::wstring> secrets;   // its secrets filled in, as it was last told
+        SecretValues secrets;                // its secrets, as it was last told
         double signalsSince = 0;             // and its signals
         int signals = 0;
         double picturesSince = 0;            // and the pictures it made

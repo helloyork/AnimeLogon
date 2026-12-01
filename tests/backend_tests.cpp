@@ -590,7 +590,7 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
     backend::Instance i1{L"c1", L"i1", L"t1", L"\\\\.\\DISPLAY1", {}, Record({{L"rows", Num(3)}})};
     CHECK(b.Start(R"(
         heard = {}
-        onChange(function(keys, from) Store.heard = from .. ":" .. table.concat(keys, ",") .. ":" .. tostring(Store.tasks) end)
+        onChange(function(object, keys, from) Store.heard = from .. ":" .. table.concat(keys, ",") .. ":" .. tostring(Store.tasks) end)
         onInstances(function(list) Store.placed = #list .. ":" .. list[#list].settings.rows end)
         Store.first = #Instances .. ":" .. Instances[1].theme .. ":" .. Session.state .. ":" .. Session.user
         Store.offline = select(2, fetch("https://example.com")) .. "," .. select(2, ws.connect("wss://example.com")) .. "," ..

@@ -544,10 +544,10 @@ void Manager::Deliver(const std::wstring &component, const Message &m) {
     it->second.host->Send(m);
 }
 
-void Manager::Secrets(const std::wstring &component, const std::vector<std::wstring> &filled) {
+void Manager::Secrets(const std::wstring &component, const SecretValues &secrets) {
     Message m;
     m.kind = Kind::Secrets;
-    m.secrets = filled;
+    m.secrets = secrets;
     Deliver(component, m);
 }
 

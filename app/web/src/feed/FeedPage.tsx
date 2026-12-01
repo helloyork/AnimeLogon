@@ -233,7 +233,7 @@ function Card({ card, alsoIn }: { card: FeedCard; alsoIn: string[] }) {
       </header>
       {card.values === null && <p className="fmod t-cap">{t('feed.unreadable')}</p>}
       {card.modules.map((m, i) => m.kind === 'secret' ? (
-        <SecretModule key={m.id} module={m} filled={(card.secrets ?? []).includes(m.id)} where={whereTo(card, m)}
+        <SecretModule key={m.id} module={m} filled={(card.secrets ?? []).includes(m.id)}
           write={v => send('feedSecret', { component: card.component, key: m.id, value: v })} disabled={card.values === null} />
       ) : (
         <Module key={m.id || `note-${i}`} module={m} value={m.id ? values[m.id] : undefined} write={v => write(m.id, v)} disabled={card.values === null} />
@@ -344,18 +344,10 @@ function TextModule({ module: m, value, write, disabled }: { module: FeedModule;
   );
 }
 
-// Where a secret may be sent, in words: its bind, or the label of the host module it names.
-function whereTo(card: FeedCard, m: FeedModule): string {
-  const bind = m.bind ?? '';
-  if (!bind.startsWith('feed.')) return bind;
-  return card.modules.find(x => x.kind === 'host' && x.id === bind.slice(5))?.label ?? bind;
-}
-
 // A token or private link: written here, never shown back. The page only knows whether it is filled
-// in; the value goes to the AnimeLogon service and, while the computer is locked, to the network
-// process alone, for the addresses `where` names.
-function SecretModule({ module: m, filled, where, write, disabled }: {
-  module: FeedModule; filled: boolean; where: string; write: (v: string | null) => void; disabled: boolean;
+// in; the value goes to the AnimeLogon service, which gives it to the component's backend alone.
+function SecretModule({ module: m, filled, write, disabled }: {
+  module: FeedModule; filled: boolean; write: (v: string | null) => void; disabled: boolean;
 }) {
   const [text, setText] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
@@ -386,7 +378,7 @@ function SecretModule({ module: m, filled, where, write, disabled }: {
         {filled && <Button size="sm" disabled={disabled} onClick={() => write(null)}>{t('feed.secret.clear')}</Button>}
       </div>
       <Problem text={problem} />
-      {where && <p className="t-cap fdetail">{t('feed.secret.where', { where })}</p>}
+      <p className="t-cap fdetail">{t('feed.secret.kept')}</p>
     </div>
   );
 }

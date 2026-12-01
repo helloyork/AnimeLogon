@@ -241,6 +241,46 @@ void SetGlobal(lua_State *L, const char *name) {
     lua_setglobal(L, name);
 }
 
+void SetSecrets(lua_State *L, const std::map<std::wstring, std::wstring> &secrets) {
+    if (lua_getglobal(L, "Secret") != LUA_TTABLE) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        SetGlobal(L, "Secret");
+    }
+    const int t = lua_gettop(L);
+    lua_pushnil(L);
+    while (lua_next(L, t)) {
+        lua_pop(L, 1);
+        lua_pushvalue(L, -1);
+        lua_pushnil(L);
+        lua_rawset(L, t);
+    }
+    for (const auto &[id, value] : secrets) {
+        const std::string name = ToUtf8(id), text = ToUtf8(value), shown = "<secret " + name + ">";
+        lua_pushlstring(L, name.data(), name.size());
+        lua_newtable(L);  // the object
+        lua_newtable(L);  // its metatable
+        lua_newtable(L);  // its methods
+        lua_pushlstring(L, text.data(), text.size());
+        lua_pushcclosure(L, [](lua_State *L) {
+            lua_pushvalue(L, lua_upvalueindex(1));
+            return 1;
+        }, 1);
+        lua_setfield(L, -2, "read");
+        lua_setfield(L, -2, "__index");
+        lua_pushlstring(L, shown.data(), shown.size());
+        lua_pushcclosure(L, [](lua_State *L) {
+            lua_pushvalue(L, lua_upvalueindex(1));
+            return 1;
+        }, 1);
+        lua_setfield(L, -2, "__tostring");
+        lua_setmetatable(L, -2);
+        lua_rawset(L, t);
+    }
+    lua_pop(L, 1);
+}
+
 State::State(size_t memoryLimit) : limit_(memoryLimit) {
     L_ = lua_newstate(&State::Allocate, this);
     if (!L_) return;
