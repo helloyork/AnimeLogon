@@ -68,12 +68,12 @@ const wchar_t kHome[] = LR"(<meta format="2" name="Home" author="t"/>
   <secret id="token" label="Access token" bind="feed.ha"/>
   <secret id="key" label="Weather key" bind="https://api.weather.example/*" pattern="[a-z0-9]+"/>
 </feed>
-<network>
-  <allow url="https://api.weather.example/v2/*" label="The forecast"/>
-  <allow url="https://*.cdn.example/*" label="Pictures"/>
-  <allow url="http://192.168.1.20:8080/*" label="The printer"/>
-  <allow host="feed.ha" label="Your Home Assistant"/>
-</network>
+<permissions>
+  <http url="https://api.weather.example/v2/*" description="The forecast"/>
+  <http url="https://*.cdn.example/*" description="Pictures"/>
+  <http url="http://192.168.1.20:8080/*" description="The printer"/>
+  <http host={Feed.ha} description="Your Home Assistant"/>
+</permissions>
 <script lang="lua" context="service">
 </script>
 <panel><line><text>x</text></line></panel>
@@ -198,16 +198,16 @@ TEST(NetworkListsAndTheirModulesAreRead) {
         if (!ok && w.find(words) == std::wstring::npos) std::printf("  %ls\n", w.c_str());
         return !ok && w.find(words) != std::wstring::npos;
     };
-    CHECK(refused(L"<network><allow url=\"https://*.com/*\" label=\"x\"/></network>", L"public suffix"));
-    CHECK(refused(L"<network><allow url=\"https://a.example/*\"/></network>", L"needs a label"));
-    CHECK(refused(L"<network><allow host=\"feed.nas\" label=\"x\"/></network>", L"names no <host> module"));
-    CHECK(refused(L"<network><allow host=\"nas.local\" label=\"x\"/></network>", L"host=\"feed.<id>\""));
-    CHECK(refused(L"<feed><text id=\"nas\" label=\"n\"/></feed><network><allow host=\"feed.nas\" label=\"x\"/></network>", L"names no <host> module"));
-    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"feed.x\"/></feed><network><allow url=\"https://a.example/*\" label=\"a\"/></network>", L"no <host> module"));
-    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://*.co.uk/*\"/></feed><network><allow url=\"https://a.example/*\" label=\"a\"/></network>", L"public suffix"));
-    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://a.example/*\"/></feed>", L"goes with a <network> list"));
+    CHECK(refused(L"<permissions><http url=\"https://*.com/*\" description=\"x\"/></permissions>", L"public suffix"));
+    CHECK(refused(L"<permissions><http url=\"https://a.example/*\"/></permissions>", L"<http> needs a description"));
+    CHECK(refused(L"<permissions><http host={Feed.nas} description=\"x\"/></permissions>", L"names no <host> module"));
+    CHECK(refused(L"<permissions><http host=\"nas.local\" description=\"x\"/></permissions>", L"host={Feed.<id>}"));
+    CHECK(refused(L"<feed><text id=\"nas\" label=\"n\"/></feed><permissions><http host={Feed.nas} description=\"x\"/></permissions>", L"names no <host> module"));
+    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"feed.x\"/></feed><permissions><http url=\"https://a.example/*\" description=\"a\"/></permissions>", L"no <host> module"));
+    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://*.co.uk/*\"/></feed><permissions><http url=\"https://a.example/*\" description=\"a\"/></permissions>", L"public suffix"));
+    CHECK(refused(L"<feed><secret id=\"t\" label=\"t\" bind=\"https://a.example/*\"/></feed>", L"goes with the addresses <permissions> declares"));
     CHECK(refused(L"<feed><host id=\"h\" label=\"h\" schemes=\"ftp\"/></feed>", L"http, https or both"));
-    CHECK(refused(L"<network><allow url=\"https://a.example/*\" label=\"a\"/><allow url=\"https://a.example/*\" label=\"b\"/></network>", L"allowed twice"));
+    CHECK(refused(L"<permissions><http url=\"https://a.example/*\" description=\"a\"/><http url=\"https://a.example/*\" description=\"b\"/></permissions>", L"is declared twice"));
 }
 
 TEST(NetworkHostsAreThePersonsAndSecretsStayOutOfTheStore) {

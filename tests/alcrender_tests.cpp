@@ -163,9 +163,9 @@ TEST(alcrender_reads_what_it_names) {
     CHECK(!r.seconds && !r.battery && !r.media && !r.playback && !r.audio);
     CHECK(reads(L"<panel><text>{Time.second}</text></panel>").seconds);
     CHECK(reads(L"<panel>{@const t = Time}<text>{t.second}</text></panel>").seconds);
-    r = reads(L"<panel><bar value={Media.progress}/><text>{Media.title}</text></panel>");
+    r = reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><bar value={Media.progress}/><text>{Media.title}</text></panel>");
     CHECK(r.media && r.playback && !r.seconds);
-    CHECK(!reads(L"<panel><text>{Media.title}</text></panel>").playback);
+    CHECK(!reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><text>{Media.title}</text></panel>").playback);
     CHECK(reads(L"<panel><text>{Power.status}</text></panel>").battery);
     CHECK(reads(L"<panel>{#if true}<spectrum/>{/if}</panel>").audio);
 }

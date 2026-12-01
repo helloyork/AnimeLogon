@@ -89,8 +89,8 @@ struct Reads {
     bool media = false;
     bool session = false;
     bool audio = false;  // it has a spectrum
-    // system.volume, .mute, .device or .brightness, a slider that sets one, or a button or key that
-    // acts on the machine (alc::SystemAction).
+    // System.volume, .mute, .device or .brightness, a slider that sets one, a button or key that
+    // calls a System method, or a <permissions><system> its frontend script may use.
     bool system = false;
     // How busy the machine is: System.cpu, .memory, .memoryUsed, .memoryTotal, .disk, .diskFree,
     // .diskTotal, .gpu, .uptime, .restart, or the histories .cpuHistory, .memoryHistory and
@@ -117,7 +117,7 @@ struct Reads {
     bool script = false;
 };
 // What a component's markup reads, from the paths of its expressions and the elements it has, and
-// what its <actions> lets its frontend script act on (Component::scriptActions).
+// what its <permissions> declares (the signed-in person's own data only from there).
 Reads ReadsOf(const Component &component);
 
 // What a frontend script reads as data (alc::ScriptData): a table of the parts named, each the same

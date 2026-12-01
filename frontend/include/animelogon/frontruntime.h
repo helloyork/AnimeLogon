@@ -17,11 +17,10 @@
 //                        the tables the markup reads under those names; Session.state and .user
 //   Service.name(...)    calls the backend and waits: what it returns, or nil, why (unavailable,
 //                        timeout, undefined, error or the backend's own reason). Service.ready
-//   act("name"[, n])     an action AnimeLogon carries out, as a <button>'s action names it; with n
-//                        it is "name:n" ("system.volume.set", 40). The overlay carries out only those
-//                        the component's <actions allow> lists
-//   on_key("key", fn)    fn(key) when that key is pressed and the screen gives it to this component:
-//                        one key press in all each time the screen comes up
+//   Media.pause(), System.setVolume(0.4), Component.nextPage() ...
+//                        AnimeLogon's methods (alc::MethodNames): the lock screen's action each stands
+//                        for, sent to the overlay (Act), which carries it out; one <permissions> does
+//                        not declare fails where it is called
 //   on_signal("name", fn) fn(value) when the backend sends signal("name", value)
 //   onChange(fn)         fn(object) when "Feed", "Store", "Session" or a data part ("Battery") changed
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
@@ -137,8 +136,6 @@ private:
     bool Convert(lua_State *L, int index, expr::Value *out, std::wstring *why);
 
     static Runtime *Of(lua_State *L);
-    static int Act(lua_State *L);
-    static int OnKey(lua_State *L);
     static int OnSignal(lua_State *L);
     static int OnChange(lua_State *L);
     static int Every(lua_State *L);
@@ -147,6 +144,8 @@ private:
     static int ServiceIndex(lua_State *L);
     static int ServiceCall(lua_State *L);
     static int ReadOnly(lua_State *L);
+    static int ProxyIndex(lua_State *L);
+    static int MethodCall(lua_State *L);
     static int Pairs(lua_State *L);
     static int Length(lua_State *L);
 
@@ -164,8 +163,6 @@ private:
     std::vector<std::wstring> keepNames_;
     expr::Value kept_;                                 // what was kept last time, a table
     std::map<std::wstring, expr::Value> keptSent_;     // the kept globals as last sent
-    std::map<std::wstring, int> keys_;                 // on_key: the handler of each key
-    bool keysChanged_ = false;
     std::map<std::wstring, std::vector<int>> signals_;
     std::vector<int> onChange_;
     // The component as its component.alc reads (when Start carried it); the Feed's, the Store's and

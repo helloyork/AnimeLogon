@@ -5,12 +5,13 @@
 // message about one placement names it by `instance`, the overlay's index for it.
 //
 //   overlay -> host   Start (the script, the placements, the store and the data as they are), Add
-//                     (more placements), Event (a <button>'s on:press of a script function), Key (a
-//                     key its on_key takes), Bind (a <slider> on one of its variables), Store, Data,
-//                     Session, Ready, Reply (a backend call's answer), Signal (from the backend), Stop
+//                     (more placements), Event (a function of the script a <button>'s handler or a
+//                     key its <permissions> declares calls), Bind (a <slider> on one of its
+//                     variables), Store, Data, Session, Ready, Reply (a backend call's answer), Signal
+//                     (from the backend), Stop
 //   host -> overlay   Up, Failed, Vars (the globals the markup reads, as changed), Keep (its <var>
-//                     variables, as changed), Keys (what its on_key takes now), Call (of the backend),
-//                     Act (an action, which the overlay checks), Write (keys of the Feed and the Store
+//                     variables, as changed), Call (of the backend), Act (a built-in method's action,
+//                     which the overlay checks again), Write (keys of the Feed and the Store
 //                     it set, which the overlay hands to the service), Log, Timeout, Stopped
 //
 // The overlay decodes what a host sends with this decoder alone, strictly: one kind of message from
@@ -41,14 +42,14 @@ constexpr size_t kMaxToHost = 8ull * 1024 * 1024;
 constexpr size_t kMaxFromHost = 1024 * 1024 + 64 * 1024;
 constexpr int kMaxValueDepth = 20;      // a script's own tables go 16 deep (luaenv::kMaxDepth)
 constexpr size_t kMaxValues = 200000;   // values in one message, all told
-constexpr size_t kMaxNames = 64;        // names in one message's list (watch, keys)
+constexpr size_t kMaxNames = 64;        // names a placement's markup watches
 constexpr size_t kMaxText = 4096;       // characters of one message's words
 
 enum class Kind : uint8_t {
     // overlay -> host
-    Start = 1, Add = 2, Event = 3, Key = 4, Bind = 5, Store = 6, Data = 7, Session = 8, Ready = 9, Reply = 10, Signal = 11, Stop = 12,
+    Start = 1, Add = 2, Event = 3, Bind = 5, Store = 6, Data = 7, Session = 8, Ready = 9, Reply = 10, Signal = 11, Stop = 12,
     // host -> overlay
-    Up = 30, Failed = 31, Vars = 32, Keep = 33, Keys = 34, Call = 35, Act = 36, Log = 37, Timeout = 38, Stopped = 39, Write = 40,
+    Up = 30, Failed = 31, Vars = 32, Keep = 33, Call = 35, Act = 36, Log = 37, Timeout = 38, Stopped = 39, Write = 40,
 };
 // Whether a host may send a message of `kind`.
 bool FromHost(Kind kind);
@@ -93,7 +94,6 @@ struct Message {
     bool ok = false;                 // Reply
     std::vector<expr::Value> values; // Event, Call: arguments; Reply: what it returned; Bind, Signal: the value
     std::vector<Change> changes;     // Vars, Keep; Write: the keys of the store block the script set
-    std::vector<std::wstring> names; // Keys
 };
 
 std::string Encode(const Message &message);

@@ -1314,7 +1314,7 @@ TEST(ImportFormat2Sound) {
     const std::wstring src = scratch + L"\\src";
     paths::CreateDirectories(src + L"\\assets\\bells");
     WriteAll(src + L"\\component.alc",
-             std::string("<meta format=\"2\" name=\"Chime\"/>\n<panel><line><button action=\"wake\" sound=\"assets/click.wav\">"
+             std::string("<meta format=\"2\" name=\"Chime\"/>\n<panel><line><button on:press={Screen.wake()} sound=\"assets/click.wav\">"
                          "<text>a</text></button></line>{#if Time.minute == 0}<sound src=\"assets/bells/hour.wav\"/>{/if}</panel>\n"));
     const std::vector<uint8_t> click = Tone(44100, 1, 0.1), hour = Tone(48000, 2, 1.0);
     WriteAll(src + L"\\assets\\click.wav", click.data(), click.size());

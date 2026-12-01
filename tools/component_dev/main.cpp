@@ -799,7 +799,7 @@ void App::SendComponent() {
         w.EndArray();
         w.Key(L"network").BeginArray();
         for (const alc::Allow &a : c->network)
-            w.BeginObject().Member(L"url", a.url.empty() ? L"feed." + a.module : a.url).Member(L"label", a.label).EndObject();
+            w.BeginObject().Member(L"url", a.url.empty() ? L"Feed." + a.module : a.url).Member(L"label", a.label).EndObject();
         w.EndArray();
         // Its declared sources, and which entry of each that names a setting this placement reads.
         w.Key(L"sources").BeginArray();

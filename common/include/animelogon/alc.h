@@ -4,10 +4,10 @@
 //   <meta format="2" name="Weather" author="someone"/>
 //   <settings> ... </settings>                 what each placement can adjust (the theme editor)
 //   <feed> ... </feed>                         data the person keeps for the component (the Feed page)
-//   <network> ... </network>                   the addresses its backend may reach
+//   <permissions> ... </permissions>           what it may do beyond showing things: the addresses
+//                                              it reaches, the keys it takes, the volume, what plays
 //   <channel listen="todo" into="tasks"/>      push channels
 //   <sources> ... </sources>                   declared sources a built-in backend fetches
-//   <keys take="space" action="..."/>          keys it takes without a script
 //   <script lang="lua" context="service">      its backend
 //   <script lang="lua">                        its frontend script
 //   ...markup...
@@ -105,9 +105,9 @@ enum class ModuleKind {
     // The backend sees secret.<id> as true while it is filled in. The Feed page writes it and never
     // shows it back.
     Secret,
-    // The address of the person's own service (Home Assistant, a NAS): "scheme://host[:port]". The
-    // network list may name it (<allow host="feed.<id>"/>); so only the person writes it, on the Feed
-    // page, never the backend or a push channel.
+    // The address of the person's own service (Home Assistant, a NAS): "scheme://host[:port]".
+    // <permissions> may name it (<http host={Feed.<id>} .../>); so only the person writes it, on the
+    // Feed page, never the backend or a push channel.
     Host,
 };
 
@@ -264,30 +264,61 @@ struct PanelInfo {
     std::wstring label;  // its `label`, when written as words
 };
 
-// A key the component takes (<keys take="space" action="..."/>): pressed while the lock screen is
-// up, it does `action` instead of waking the screen, but only one key press each time the screen
-// comes up goes to any component; after that every key wakes it as before. `key` is as written: a
-// letter a to z, a digit 0 to 9 (the row above the letters), space, enter, tab, backspace, delete,
-// insert, home, end, pageup, pagedown, up, down, left, right, or f1 to f24 but f11. Esc, F11 and
-// Fn always wake the screen, and no component takes the volume and media keys.
+// A key the component takes (<permissions><keys key="space" action={...} description="..."/>):
+// pressed while the lock screen is up, it does what `action` calls instead of waking the screen, but
+// only one key press each time the screen comes up goes to any component; after that every key wakes
+// it as before. `key` is as written: a letter a to z, a digit 0 to 9 (the row above the letters),
+// space, enter, tab, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right,
+// or f1 to f24 but f11. Esc, F11 and Fn always wake the screen, and no component takes the volume
+// and media keys. What it calls is one of three, its arguments written out:
+//   a built-in method (Component.nextPage())   `action`, the lock screen's action it stands for
+//   a function of the frontend script (turn(1))   `function`, `args`, `script`
+//   a function of the backend (Service.next())    `function`, `args`
 struct KeyTake {
     std::wstring key;
     unsigned code = 0;  // its Windows virtual-key code (KeyCode)
     std::wstring action;
+    std::wstring function;
+    std::vector<expr::Value> args;
+    bool script = false;
+    std::wstring description;
 };
 constexpr size_t kMaxKeys = 8;  // keys one component takes
 
-// The Windows virtual-key code of the key `name` names, as <keys take> writes it; 0 for a name that
+// The Windows virtual-key code of the key `name` names, as <keys key> writes it; 0 for a name that
 // is not one, or a key no component may take.
 unsigned KeyCode(std::wstring_view name);
 
-// An entry of the component's network list (<network><allow .../></network>, netallow.h): an
-// address pattern it names, or a Host module of its Feed whose address the person fills in.
+// An address the component's backend may reach (<permissions><http .../> or <websocket .../>,
+// netallow.h): an address pattern it names, or a Host module of its Feed whose address the person
+// fills in.
 struct Allow {
     std::wstring url;     // as written; empty for a Host module's
-    std::wstring module;  // <allow host="feed.<id>">: the module's id; empty for a url
-    std::wstring label;   // what the address is for, in the author's words
+    std::wstring module;  // host={Feed.<id>}: the module's id; empty for a url
+    std::wstring label;   // its description: what the address is for, in the author's words
+    bool socket = false;  // <websocket>: for ws.connect, rather than <http> for fetch
 };
+
+// What else a component may do, as its <permissions> declares, each with the author's words for why:
+//   <system allow="volume brightness"/>          System.setVolume, .stepVolume, .toggleMute (volume);
+//                                                System.setBrightness, .stepBrightness (brightness)
+//   <media allow="read cover play pause ..."/>   read: Media's fields but the cover; cover; and the
+//                                                controls play, pause, toggle, next, previous, seek,
+//                                                progress (setProgress, stepProgress, a slider)
+//   <notifications allow="read"/>, <calendar allow="read"/>, <focus allow="read"/>, <user allow="picture"/>
+// Nothing undeclared is there: the markup refuses to read or call it, and a script's call of it fails.
+struct Permissions {
+    bool volume = false, brightness = false;
+    std::vector<std::wstring> media;  // the words <media allow> gives, in the order written
+    bool notifications = false, calendar = false, focus = false, picture = false;
+    // Each declaration's description, by its element's name (system, media, notifications ...).
+    std::map<std::wstring, std::wstring> descriptions;
+    bool Media(std::wstring_view word) const;
+    // Whether the built-in method `callee` needs something declared here (System.setVolume does,
+    // Screen.wake does not).
+    static bool Needs(std::wstring_view callee);
+};
+constexpr size_t kMaxDescription = 200;  // characters of a permission's description
 // A push channel the component declares (<channel>): a name any program in a signed-in person's
 // session pushes data on (animelogon.exe push) or listens to (animelogon.exe listen). Channels are
 // shared by every component that names one, so that a tool and the components it feeds agree on it.
@@ -314,7 +345,7 @@ bool IsChannelName(std::wstring_view name);
 //
 // Data a component fetches without a script of its author's. AnimeLogon's own backend program fetches
 // each source while a signed-in person's lock screen is up -- never on the start-up screen -- from an
-// address on the component's network list, through the same network process as a script's fetch,
+// address the component declares in <permissions>, through the same network process as a script's fetch,
 // and writes what it read into store.<id>:
 //   <http id="wx" url="https://..." every="30m">      JSON, fields picked out by a path
 //     <number id="temp" json="current.temperature_2m"/>
@@ -330,8 +361,8 @@ bool IsChannelName(std::wstring_view name);
 // the last try failed, `error` (why); a failure leaves the rest as it was. A source is fetched again
 // once `every` has passed since it was last tried, also across lock screens.
 //
-// An address is an http:// or https:// address on the network list, or a Feed <host> module's address
-// and a path ({feed.<host id>}/path, on the list as <allow host="feed.<id>">), or a Feed <secret>
+// An address is an http:// or https:// address <permissions> declares, or a Feed <host> module's address
+// and a path ({feed.<host id>}/path, declared as <http host={Feed.<id>}>), or a Feed <secret>
 // alone ({secret.<id>}: a private link, checked where it is sent). After its host it may take:
 //   {settings.<id>} and {settings.<id>.<field>}   the placement's setting (a place's lat, lon or id)
 //   {feed.<id>} and {feed.<id>.<field>}           the value of a Feed module (a place's lat, lon, name)
@@ -425,8 +456,10 @@ struct Component {
     std::vector<FeedModule> feed;
     // What its Store holds (<store>) and its placements' variables (<var>), in the order written.
     std::vector<Entry> store, vars;
-    // Its network list, in the order written (at most netallow::kMaxEntries).
+    // The addresses its backend may reach, in the order written (at most netallow::kMaxEntries).
     std::vector<Allow> network;
+    // What else it may do (<permissions>).
+    Permissions permissions;
     // Its declared sources (<sources>), in the order written.
     std::vector<Source> sources;
     // Its push channels, in the order written.
@@ -440,14 +473,9 @@ struct Component {
     std::optional<Script> backend, frontend;
     std::vector<Node> markup;
     std::vector<expr::Expression> expressions;
-    // What the frontend script (<script lang="lua">) is to the rest, from reading the file:
-    //   variables      the script's globals the markup reads (and a <slider> binds), in the order
-    //                  first written: the screen keeps them as the script changes them
-    //   scriptActions  the actions <actions allow> lets its act() ask for, in the order written, each
-    //                  as its family -- the action without its ":N" (system.volume.set for
-    //                  system.volume.set:40) -- which are all it may do (ScriptMayAct)
-    //   scriptKeys     the keys its on_key() names in so many words, as <keys take> writes them
-    std::vector<std::wstring> variables, scriptActions, scriptKeys;
+    // The frontend script's globals the markup reads (and a <slider> binds), in the order first
+    // written: the screen keeps them as the script changes them.
+    std::vector<std::wstring> variables;
 
     const Setting *FindSetting(std::wstring_view id) const;
     // The channel of `kind` named `channel` it declares; null for none.
@@ -458,14 +486,41 @@ struct Component {
 // process runs them together).
 inline bool HasBackend(const Component &component) { return component.backend.has_value() || !component.sources.empty(); }
 
-// Whether the frontend script of `component` may do `action` with act(): an action AnimeLogon carries
-// out (IsAction) whose family -- the action without its ":N" -- the component's <actions> allows.
-bool ScriptMayAct(const Component &component, const std::wstring &action);
+// --- the built-in methods ----------------------------------------------------------------------
+//
+// What a component asks the lock screen to do is a method of one of AnimeLogon's objects, called from
+// a button (on:press={Media.pause()}), a key (<keys action={...}>) or the frontend script
+// (Media.pause()):
+//   Screen.wake(), Screen.displayOff()
+//   Component.nextPage(), .previousPage(), .setPage(n)                     n from 1 to <meta pages>
+//   System.setVolume(v), .stepVolume(d), .toggleMute(), .setBrightness(v), .stepBrightness(d)
+//   Media.play(), .pause(), .toggle(), .next(), .previous(), .seek(seconds), .setProgress(v), .stepProgress(d)
+//   Wallpaper.setVolume(v), .stepVolume(d), .toggleMute(), .toggle(), .pause(), .play()
+//   Theme.next(), Theme.previous()
+// A level v is from 0 to 1 and a step d from -1 to 1 (not 0), as the values the markup reads; seek
+// moves -3600 to 3600 seconds (not 0). Each stands for one of the lock screen's actions (IsAction),
+// which is what the screen carries out: Media.pause() is media.pause, System.setVolume(0.4) is
+// system.volume.set:40.
+// Whether `callee` names a built-in method.
+bool IsMethod(std::wstring_view callee);
+// Every built-in method, as Object.method.
+std::vector<std::wstring> MethodNames();
+// How many arguments the method `callee` takes (0 or 1); -1 for no method.
+int MethodArgs(std::wstring_view callee);
+// The action the method `callee` with `args` stands for, for a component of `pages` pages; false when
+// the arguments are not ones it takes.
+bool MethodAction(const std::wstring &callee, const std::vector<expr::Value> &args, int pages, std::wstring *action);
+// Whether `component` may call the method `callee`: what <permissions> must declare for it is
+// declared (Screen, Component, Wallpaper and Theme need nothing). `why` names what to declare.
+bool MayCall(const Component &component, std::wstring_view callee, std::wstring *why);
+// Whether `component` may have the lock screen carry out `action` for its frontend script: one of the
+// screen's actions whose method it may call.
+bool MayAct(const Component &component, const std::wstring &action);
 // The family of an action: what comes before its ':' (the whole action when it has none).
 std::wstring ActionFamily(const std::wstring &action);
-// The parts of AnimeLogon's data a frontend script reads, each a global of its own -- Battery,
-// Power, Media, System, Network, Keyboard, Wallpaper, User -- those it names in so many words; none
-// without a frontend script.
+// The parts of AnimeLogon's data a frontend script reads, each a global of its own: Battery, Power,
+// System, Network, Keyboard and Wallpaper always, Media when <media allow> says read or cover (the
+// cover only then), User when <user allow="picture">; none without a frontend script.
 std::vector<std::wstring> ScriptData(const Component &component);
 // Those parts, in that order.
 const std::vector<std::wstring> &DataParts();

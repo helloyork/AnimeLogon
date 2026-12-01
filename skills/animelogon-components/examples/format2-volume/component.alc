@@ -7,10 +7,14 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
+<permissions>
+  <system allow="volume brightness" description="Sets the volume and the built-in screen's brightness from the lock screen"/>
+</permissions>
+
 <panel anchor="bottom-right" size="4" margin="6">
   <backdrop shape="plate" opacity="0.28" blur="0.3"/>
   <line>
-    <button action="system.mute.toggle" wheel-up="system.volume.step:+2" wheel-down="system.volume.step:-2"
+    <button on:press={System.toggleMute()} on:wheel-up={System.stepVolume(0.02)} on:wheel-down={System.stepVolume(-0.02)}
             hover:opacity="1" pressed:scale="0.88">
       <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={Settings.ink}>{System.mute and "\u{E74F}" or "\u{E767}"}</text>
     </button>
@@ -27,7 +31,7 @@
     </line>
   {/if}
   <line gap="0.35">
-    <button action="display.off" hover:opacity="1" pressed:scale="0.92">
+    <button on:press={Screen.displayOff()} hover:opacity="1" pressed:scale="0.92">
       <text font="Segoe Fluent Icons" size="0.5" opacity="0.6" color={Settings.ink}>&#xE708;</text>
       <text size="0.45" space="0.3" opacity="0.6" color={Settings.ink}>Screen off</text>
     </button>

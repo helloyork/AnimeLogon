@@ -7,14 +7,22 @@ import { useRef } from 'react';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
 // The words of each line are under capability.<id> and capability.<id>.detail, one pair a row of
 // capabilities.cpp's table: a new row needs only its words.
-import { list, t, tn, type Key } from '../i18n';
+import { t, tn, type Key } from '../i18n';
 import { send } from '../native';
 import { closeDialog, type Dialog as DialogState } from '../store';
 import { Button, cx } from '../ui/controls';
 
-// A key as <keys take> names it, as the keyboard labels it.
+// A key as <keys key> names it, as the keyboard labels it.
 const KEY_NAMES: Record<string, string> = { pageup: 'Page Up', pagedown: 'Page Down', backspace: 'Backspace' };
 const keyName = (k: string) => KEY_NAMES[k] ?? (k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1));
+
+// A capability's detail, apart: "<address>\t<words>" for an address, "<key>\t<words>" for a key,
+// "<id>\t<where>" for a secret, or the author's words alone for what <permissions> declares.
+export function capabilityDetail(id: string, detail: string): { what: string; words: string } {
+  const tab = detail.indexOf('\t');
+  const what = tab < 0 ? '' : detail.slice(0, tab);
+  return { what: id === 'keys' ? keyName(what) : what, words: tab < 0 ? detail : detail.slice(tab + 1) };
+}
 
 export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'capabilities' }> }) {
   const answered = useRef(false);
@@ -36,32 +44,27 @@ export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'cap
                 <section key={i} className="capabilities" aria-label={c.name}>
                   <h3 className="selectable">{c.name}</h3>
                   <ul>
-                    {c.items.map(item => {
-                      // The addresses rows and the secrets: a detail each line, "<address>\t<words>".
-                      const lines = item.id.startsWith('network') || item.id === 'secret';
-                      return (
-                        <li key={item.id}>
-                          <span className="capability-name">
-                            {t(`capability.${item.id}` as Key)}
-                            {!lines && item.details.length > 0 && <span className="capability-keys">{list(item.details.map(keyName))}</span>}
-                          </span>
-                          <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
-                          {lines && (
-                            <ul className="capability-list">
-                              {item.details.map((d, i) => {
-                                const [what, words] = d.split('\t');
-                                return (
-                                  <li key={i}>
-                                    <span className={cx('selectable', item.id !== 'network_feed' && item.id !== 'secret' && 'capability-addr')}>{what}</span>
-                                    {words && <span className="t-cap selectable">{item.id === 'secret' ? t('capability.secret.to', { where: words }) : words}</span>}
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          )}
-                        </li>
-                      );
-                    })}
+                    {c.items.map(item => (
+                      <li key={item.id}>
+                        <span className="capability-name">{t(`capability.${item.id}` as Key)}</span>
+                        <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
+                        {/* A detail each line: what it is (an address, a key) and the author's words for why. */}
+                        {item.details.length > 0 && (
+                          <ul className="capability-list">
+                            {item.details.map((d, i) => {
+                              const { what, words } = capabilityDetail(item.id, d);
+                              const address = item.id.startsWith('network') && item.id !== 'network_feed';
+                              return (
+                                <li key={i}>
+                                  {what && <span className={cx('selectable', address && 'capability-addr')}>{what}</span>}
+                                  {words && <span className="t-cap selectable">{item.id === 'secret' ? t('capability.secret.to', { where: words }) : words}</span>}
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
                   </ul>
                 </section>
               ))}

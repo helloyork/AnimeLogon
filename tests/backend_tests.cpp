@@ -747,9 +747,9 @@ TEST(BackendHandlersAreCheckedWhereTheyAreWritten) {
           error.find(L"works on a <button>") != std::wstring::npos);
     CHECK(!Parse(script + L"<panel><line><button on:hover={Service.go()}><text>a</text></button></line></panel>", &error) &&
           error.find(L"on:press, on:longpress, on:wheel-up and on:wheel-down") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button action=\"wake\" on:press={Service.go()}><text>a</text></button></line></panel>", &error) &&
-          error.find(L"not both") != std::wstring::npos);
-    CHECK(Parse(script + L"<panel><line><button action=\"wake\" on:longpress={Service.go()}><text>a</text></button></line></panel>"));
+    CHECK(!Parse(script + L"<panel><line><button on:press={Screen.wake()} on:press={Service.go()}><text>a</text></button></line></panel>", &error) &&
+          error.find(L"the attribute on:press is written twice") != std::wstring::npos);
+    CHECK(Parse(script + L"<panel><line><button on:press={Screen.wake()} on:longpress={Service.go()}><text>a</text></button></line></panel>"));
     CHECK(!Parse(script + L"<panel><line><text pending:opacity=\"0.5\">a</text></line></panel>", &error) &&
           error.find(L"pending: works on a <button>") != std::wstring::npos);
     CHECK(!Parse(script + L"<panel><line><button on:press={Service.go()} pending:size=\"2\"><text>a</text></button></line></panel>", &error));

@@ -737,7 +737,7 @@ void BackendService::Run() {
             const backend::Source from = write.source == componentdata::Source::Push ? backend::Source::Push : backend::Source::Feed;
             const backend::Block block = write.block == componentdata::Block::Store ? backend::Block::Store : backend::Block::Private;
             if (startup_) startup_->Changed(component, block, list, from);
-            // A Feed address in the network list may have changed.
+            // A Feed address the component declares may have changed.
             if (agentHas_.count(component) && block == backend::Block::Store) SendPolicy(component, after);
             if (agent_.Open() && agentHas_.count(component)) {
                 Message m;

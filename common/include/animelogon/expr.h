@@ -129,6 +129,8 @@ public:
     const Motion &motion() const { return motion_; }
     // Action: the name called, e.g. "service.finish" or "finish".
     const std::wstring &callee() const { return callee_; }
+    // Action: its arguments, as nodes (Arguments evaluates them).
+    const std::vector<int> &args() const { return args_; }
     Mode mode() const { return mode_; }
 
 private:

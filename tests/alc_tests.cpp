@@ -44,9 +44,9 @@ const wchar_t *const kWeather = LR"(<meta format="2" name="天气" author="someo
   </choice>
 </settings>
 
-<network>
-  <allow url="https://api.open-meteo.com/v1/*" label="读取天气"/>
-</network>
+<permissions>
+  <http url="https://api.open-meteo.com/v1/*" description="读取天气"/>
+</permissions>
 
 <script lang="lua" context="service">
   local function refresh()
@@ -249,7 +249,7 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<settings><place id=\"p\" label=\"p\"/></settings>", L"a place needs a default"));
     CHECK(Fails(kMeta + L"<settings/><settings/>", L"written twice"));
     CHECK(Fails(kMeta + L"<feed><list id=\"l\" label=\"l\"><secret id=\"s\" label=\"s\" bind=\"https://a.example/*\"/></list></feed>", L"a list's items hold"));
-    CHECK(Fails(kMeta + L"<network><allow url=\"https://a.com/*\"/></network>", L"needs a label"));
+    CHECK(Fails(kMeta + L"<permissions><http url=\"https://a.com/*\"/></permissions>", L"<http> needs a description"));
     CHECK(Fails(kMeta + L"<channel listen=\"a\" emit=\"b\" label=\"x\"/>", L"listens or emits"));
     CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));
     CHECK(Fails(kMeta + L"{#each Feed.tasks}<panel/>{/each}", L"names the item"));
@@ -265,17 +265,24 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<panel><line><shadow/></line></panel>", L"<line> cannot hold <shadow>"));
 }
 
-TEST(alc_keys_name_a_key_and_an_action) {
+TEST(alc_keys_name_a_key_and_what_it_calls) {
     alc::Component c;
     std::wstring error;
-    CHECK(Read(L"<meta format=\"2\" name=\"Keys\" pages=\"2\"/>\n<keys take=\"space\" action=\"component.page.next\"/>\n"
-               L"<keys take=\"f5\" action=\"media.toggle\"/>\n<keys take=\"q\" action=\"system.volume.step:+5\"/>\n<panel/>",
+    CHECK(Read(L"<meta format=\"2\" name=\"Keys\" pages=\"2\"/>\n<permissions>\n"
+               L"<keys key=\"space\" action={Component.nextPage()} description=\"Shows the next page\"/>\n"
+               L"<keys key=\"f5\" action={Media.toggle()} description=\"Pauses what plays\"/>\n"
+               L"<media allow=\"toggle\" description=\"Pauses what plays\"/>\n"
+               L"<system allow=\"volume\" description=\"Turns the volume up\"/>\n"
+               L"<keys key=\"q\" action={System.stepVolume(0.05)} description=\"Turns the volume up\"/>\n"
+               L"</permissions>\n<panel/>",
                &c, &error));
     if (!error.empty()) std::printf("  %ls\n", error.c_str());
     CHECK(c.keys.size() == 3);
     if (c.keys.size() == 3) {
         CHECK(c.keys[0].key == L"space" && c.keys[0].code == 0x20 && c.keys[0].action == L"component.page.next");
-        CHECK(c.keys[1].code == 0x74 && c.keys[2].code == 'Q');
+        CHECK(c.keys[0].description == L"Shows the next page");
+        CHECK(c.keys[1].code == 0x74 && c.keys[1].action == L"media.toggle");
+        CHECK(c.keys[2].code == 'Q' && c.keys[2].action == L"system.volume.step:+5");
     }
     CHECK(alc::KeyCode(L"a") == 'A' && alc::KeyCode(L"z") == 'Z' && alc::KeyCode(L"0") == '0' && alc::KeyCode(L"9") == '9');
     CHECK(alc::KeyCode(L"enter") == 0x0D && alc::KeyCode(L"pagedown") == 0x22 && alc::KeyCode(L"down") == 0x28);
@@ -284,20 +291,24 @@ TEST(alc_keys_name_a_key_and_an_action) {
     for (const wchar_t *no : {L"f11", L"f25", L"f0", L"f05", L"f1x", L"A", L"Space", L"esc", L"shift", L"volumeup", L"", L"aa"})
         CHECK(alc::KeyCode(no) == 0);
 
-    CHECK(Fails(kMeta + L"<keys take=\"esc\" action=\"wake\"/>", L"always wake the lock screen"));
-    CHECK(Fails(kMeta + L"<keys take=\"escape\" action=\"wake\"/>", L"always wake the lock screen"));
-    CHECK(Fails(kMeta + L"<keys take=\"f11\" action=\"wake\"/>", L"always wake the lock screen"));
-    CHECK(Fails(kMeta + L"<keys take=\"fn\" action=\"wake\"/>", L"always wake the lock screen"));
-    CHECK(Fails(kMeta + L"<keys take=\"shift\" action=\"wake\"/>", L"<keys take> names a key"));
-    CHECK(Fails(kMeta + L"<keys take=\"Space\" action=\"wake\"/>", L"not Space"));
-    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"component.page.set:2\"/>", L"an action a <button> may name"));
-    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"Service.go()\"/>", L"an action a <button> may name"));
-    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"wake\"/><keys take=\"space\" action=\"media.next\"/>", L"taken twice"));
-    CHECK(Fails(kMeta + L"<keys take=\"space\"/>", L"needs take and action"));
-    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"wake\" when=\"x\"/>", L"when"));
-    std::wstring many = kMeta;
-    for (wchar_t k = L'a'; k <= L'i'; ++k) many += L"<keys take=\"" + std::wstring(1, k) + L"\" action=\"wake\"/>";
-    CHECK(Fails(many, L"at most 8 keys"));
+    auto key = [](const std::wstring &attributes) {
+        return kMeta + L"<permissions><keys " + attributes + L"/></permissions><panel/>";
+    };
+    for (const wchar_t *no : {L"esc", L"escape", L"f11", L"fn"})
+        CHECK(Fails(key(L"key=\"" + std::wstring(no) + L"\" action={Screen.wake()} description=\"x\""), L"always wake the lock screen"));
+    CHECK(Fails(key(L"key=\"shift\" action={Screen.wake()} description=\"x\""), L"<keys key> names a key"));
+    CHECK(Fails(key(L"key=\"Space\" action={Screen.wake()} description=\"x\""), L"not Space"));
+    CHECK(Fails(key(L"key=\"space\" action={Component.setPage(2)} description=\"x\""), L"Component.setPage takes one value it can carry out"));
+    CHECK(Fails(key(L"key=\"space\" action={Service.go()} description=\"x\""), L"Service.go needs a backend script"));
+    CHECK(Fails(key(L"key=\"space\" action=\"wake\" description=\"x\""), L"<keys action> calls something"));
+    CHECK(Fails(key(L"key=\"space\" description=\"x\""), L"<keys action> calls something"));
+    CHECK(Fails(key(L"key=\"space\" action={Screen.wake()}"), L"<keys> needs a description"));
+    CHECK(Fails(key(L"key=\"space\" action={Screen.wake()} description=\"x\" when=\"y\""), L"<keys> has no attribute when"));
+    CHECK(Fails(key(L"key=\"space\" action={Screen.wake()} description=\"x\"/><keys key=\"space\" action={Theme.next()} description=\"y\""),
+                L"the key space is taken twice"));
+    std::wstring many = kMeta + L"<permissions>";
+    for (wchar_t k = L'a'; k <= L'i'; ++k) many += L"<keys key=\"" + std::wstring(1, k) + L"\" action={Screen.wake()} description=\"x\"/>";
+    CHECK(Fails(many + L"</permissions><panel/>", L"at most 8 keys"));
 }
 
 TEST(alc_reads_format_1_elements) {
@@ -308,7 +319,7 @@ TEST(alc_reads_format_1_elements) {
                &c));
     const Node &panel = c.markup[0];
     CHECK(panel.children.size() == 3 && panel.children[0].name == L"shadow" && panel.children[1].name == L"backdrop");
-    CHECK(Read(kMeta + L"<panel opacity={Battery.level} anchor=\"{'top'}\"><line><bar value={Media.progress}/></line></panel>", &c));
+    CHECK(Read(kMeta + L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel opacity={Battery.level} anchor=\"{'top'}\"><line><bar value={Media.progress}/></line></panel>", &c));
 }
 
 TEST(alc_locals_follow_blocks) {

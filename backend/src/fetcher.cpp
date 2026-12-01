@@ -197,7 +197,7 @@ private:
         {
             std::lock_guard<std::mutex> hold(lock_);
             const auto c = components_.find(m.component);
-            if (c == components_.end() || !c->second.has) return out_->Answer(m.id, Failure(L"offline", L"the component has no network list here"));
+            if (c == components_.end() || !c->second.has) return out_->Answer(m.id, Failure(L"offline", L"the component declares no addresses here"));
             policy = c->second.policy;
             if (!net::ReadOptions(m.values.empty() ? expr::Value() : m.values[0], socket, &options, &why))
                 return out_->Answer(m.id, Failure(L"invalid", net::Scrub(policy, why)));
@@ -273,7 +273,7 @@ private:
         const na::Pattern *entry = net::Allowed(policy, url);
         if (!entry) {
             *why = L"blocked";
-            *detail = url.Text() + L" is not on the component's network list";
+            *detail = url.Text() + L" is not an address the component declares in <permissions>";
             return false;
         }
         if (!net::MayCarry(policy, used, url, detail)) {

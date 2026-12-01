@@ -8,6 +8,11 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
+<permissions>
+  <media allow="read cover" description="Shows the cover, title and artist of what plays"/>
+  <user allow="picture" description="Shows your account picture while nothing plays"/>
+</permissions>
+
 {#if Session.state == "locked"}
   <panel anchor="top-left" size="3" margin="6">
     <shadow blur="0.1" opacity="0.35"/>

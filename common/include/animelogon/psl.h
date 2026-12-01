@@ -1,5 +1,5 @@
 // The Public Suffix List (vendor/psl): the names under which anybody may register a name of their
-// own -- com, co.uk, github.io -- so that a component's network list (netallow.h) cannot cover one
+// own -- com, co.uk, github.io -- so that the addresses a component declares (netallow.h) cannot cover one
 // whole with a wildcard. The list is kept inside the program, built from the vendored file.
 #pragma once
 

@@ -22,6 +22,11 @@
   <number id="card" default="1" min="1"/>
 </var>
 
+<!-- Space turns the card over: one key press each time the screen comes up. -->
+<permissions>
+  <keys key="space" action={toggle()} description="Turns the card over"/>
+</permissions>
+
 <script lang="lua">
   -- The markup reads these globals by name.
   open = false
@@ -42,7 +47,6 @@
     open = not open
   end
 
-  on_key("space", toggle)  -- one key press each time the screen comes up
   onChange(settle)          -- the Feed page changed the cards
   settle()
 </script>

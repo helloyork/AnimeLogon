@@ -10,17 +10,17 @@
 <panel anchor="top-right" size="3.5" margin="5">
   <backdrop shape="plate" opacity="0.25" blur="0.3"/>
   <line>
-    <button action="theme.previous" hover:opacity="1" pressed:scale="0.85">
+    <button on:press={Theme.previous()} hover:opacity="1" pressed:scale="0.85">
       <text font="Segoe Fluent Icons" size="0.5" opacity="0.7" color={Settings.ink}>&#xE76B;</text>
     </button>
-    <button action="wallpaper.toggle" hover:opacity="1" pressed:scale="0.85">
+    <button on:press={Wallpaper.toggle()} hover:opacity="1" pressed:scale="0.85">
       <text font="Segoe Fluent Icons" size="0.5" space="0.4" opacity="0.7" color={Settings.ink}>{Wallpaper.paused and "\u{E768}" or "\u{E769}"}</text>
     </button>
-    <button action="theme.next" hover:opacity="1" pressed:scale="0.85">
+    <button on:press={Theme.next()} hover:opacity="1" pressed:scale="0.85">
       <text font="Segoe Fluent Icons" size="0.5" space="0.4" opacity="0.7" color={Settings.ink}>&#xE76C;</text>
     </button>
     {#if Wallpaper.volume}
-      <button action="wallpaper.mute.toggle" pressed:scale="0.85">
+      <button on:press={Wallpaper.toggleMute()} pressed:scale="0.85">
         <text font="Segoe Fluent Icons" size="0.5" space="0.8" opacity="0.7" color={Settings.ink}>{Wallpaper.mute and "\u{E74F}" or "\u{E767}"}</text>
       </button>
       <slider bind:value={Wallpaper.volume} length="3" thickness="0.08" thumb="0.28" space="0.3" color={Settings.ink}

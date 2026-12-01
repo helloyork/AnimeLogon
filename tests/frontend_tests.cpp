@@ -178,10 +178,10 @@ TEST(FrontendScriptReadingFindsWhatItSaysInSoManyWords) {
                            L"for i = 1, 3 do x = i end\n"
                            L"if a then counter = 2 end\n"
                            L"obj.field = 3\n"
-                           L"act(\"component.page.next\")\n"
-                           L"act \"system.volume.set\"\n"
-                           L"act(\"media.seek\", -10)\n"
-                           L"on_key(\"space\", function() end)\n"
+                           L"go(\"component\")\n"
+                           L"go \"system\"\n"
+                           L"go(\"media\", -10)\n"
+                           L"hold(\"space\", function() end)\n"
                            L"local b = data.battery.percent + data['media'] .. [[multi\nline]]\n";
     const std::set<std::wstring> globals = luascan::Globals(s);
     CHECK(globals.count(L"page") && globals.count(L"next") && globals.count(L"x") && globals.count(L"counter"));
@@ -189,8 +189,9 @@ TEST(FrontendScriptReadingFindsWhatItSaysInSoManyWords) {
           !globals.count(L"field") && !globals.count(L"t"));
     const std::set<std::wstring> locals = luascan::Locals(s);
     CHECK(locals.count(L"open") && locals.count(L"shut") && locals.count(L"helper") && locals.count(L"t") && locals.count(L"b"));
-    CHECK((luascan::LiteralCalls(s, L"act") == std::vector<std::wstring>{L"component.page.next", L"system.volume.set", L"media.seek"}));
-    CHECK((luascan::LiteralCalls(s, L"on_key") == std::vector<std::wstring>{L"space"}));
+    CHECK(luascan::DottedCalls(L"Media.next()\nSystem.setVolume(0.4)\nlocal x = Media.state\nlog.write \"a\"\nt.f{1}\n"
+                               L"a.b.c()\nobj:go()\n-- Theme.next()\nlocal s = 'Screen.wake()'\n") ==
+          std::set<std::wstring>({L"Media.next", L"System.setVolume", L"log.write", L"t.f"}));
     bool whole = false;
     const std::set<std::wstring> parts = luascan::FieldsOf(s, L"data", &whole);
     CHECK(parts == std::set<std::wstring>{L"battery"} && whole);  // data['media'] reads it some other way
@@ -199,13 +200,16 @@ TEST(FrontendScriptReadingFindsWhatItSaysInSoManyWords) {
 
 // --- what the component is to the rest ------------------------------------------------------------
 
-TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
-    const auto c = Parse(kMeta + L"<actions allow=\"system.volume.set wake  component.page.set\"/>\n"
+TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
+    const auto c = Parse(kMeta + L"<permissions>\n"
+                                 L"<system allow=\"volume\" description=\"Quiets the machine at night\"/>\n"
+                                 L"<keys key=\"space\" action={turn(2)} description=\"Turns to the second page\"/>\n"
+                                 L"<keys key=\"f5\" action={Component.nextPage()} description=\"Shows the next page\"/>\n"
+                                 L"</permissions>\n"
                                  L"<script lang=\"lua\">\n"
                                  L"page = 1\nlevel = 0.5\n"
                                  L"function turn(n) page = n end\n"
-                                 L"function quiet() act(\"system.volume.set\", 10) act(\"wake\") act(\"component.page.set:2\") end\n"
-                                 L"on_key(\"space\", function() page = 2 end)\non_key(\"f5\", function() end)\n"
+                                 L"function quiet() System.setVolume(0.1) Screen.wake() Component.setPage(2) end\n"
                                  L"local b = Battery\n"
                                  L"</script>\n"
                                  L"<panel><line><button on:press={turn(2)}><text>{page}</text></button><slider bind:value={level}/>"
@@ -213,11 +217,23 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
     CHECK(c != nullptr);
     if (!c) return;
     CHECK((std::set<std::wstring>(c->variables.begin(), c->variables.end()) == std::set<std::wstring>{L"page", L"items", L"level"}));
-    CHECK((c->scriptActions == std::vector<std::wstring>{L"system.volume.set", L"wake", L"component.page.set"}));
-    CHECK((c->scriptKeys == std::vector<std::wstring>{L"space", L"f5"}));
-    CHECK(alc::ScriptMayAct(*c, L"system.volume.set:40") && alc::ScriptMayAct(*c, L"wake") && alc::ScriptMayAct(*c, L"component.page.set:3"));
-    CHECK(!alc::ScriptMayAct(*c, L"system.volume.set:400") && !alc::ScriptMayAct(*c, L"theme.next") && !alc::ScriptMayAct(*c, L"display.off"));
-    CHECK((alc::ScriptData(*c) == std::vector<std::wstring>{L"Battery"}));
+    // What it may call: what <permissions> declares, and what needs nothing declared.
+    std::wstring why;
+    CHECK(alc::MayCall(*c, L"System.setVolume", &why) && alc::MayCall(*c, L"Screen.wake", &why) && alc::MayCall(*c, L"Theme.next", &why));
+    CHECK(!alc::MayCall(*c, L"Media.next", &why) && why == L"Media.next is not declared: add next to <media allow>");
+    CHECK(!alc::MayCall(*c, L"System.setBrightness", &why) && why == L"System.setBrightness is not declared: add brightness to <system allow>");
+    CHECK(!alc::MayCall(*c, L"System.launch", &why) && why == L"System.launch is not a method AnimeLogon has");
+    CHECK(alc::MayAct(*c, L"system.volume.set:40") && alc::MayAct(*c, L"wake") && alc::MayAct(*c, L"component.page.set:3"));
+    CHECK(!alc::MayAct(*c, L"system.volume.set:400") && !alc::MayAct(*c, L"media.next") && !alc::MayAct(*c, L"launch.notepad"));
+    // Its keys: a function of its frontend script, and a built-in method as the action it stands for.
+    CHECK(c->keys.size() == 2);
+    if (c->keys.size() == 2) {
+        CHECK(c->keys[0].key == L"space" && c->keys[0].script && c->keys[0].function == L"turn" && c->keys[0].action.empty());
+        CHECK(c->keys[0].args.size() == 1 && c->keys[0].args[0].number() == 2);
+        CHECK(c->keys[1].key == L"f5" && c->keys[1].action == L"component.page.next" && c->keys[1].function.empty());
+    }
+    // The data it reads: all but the signed-in person's own, which <permissions> would declare.
+    CHECK((alc::ScriptData(*c) == std::vector<std::wstring>{L"Battery", L"Power", L"System", L"Network", L"Keyboard", L"Wallpaper"}));
     std::wstring name;
     double value = 0;
     CHECK(alc::ScriptBind(L"level.set:25", {}, &name, &value) && name == L"level" && value == 0.25);
@@ -225,15 +241,17 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
     CHECK(alc::ScriptBind(L"level.step:+2", Num(0.5), &name, &value) && std::abs(value - 0.52) < 1e-9);
     CHECK(!alc::ScriptBind(L"system.volume.set:25", {}, &name, &value) && !alc::ScriptBind(L"level.set:101", {}, &name, &value) &&
           !alc::ScriptBind(L"level.step:0", {}, &name, &value) && !alc::ScriptBind(L"level.set:07", {}, &name, &value));
-    // Its capabilities: the frontend itself, the volume its act() sets, the keys its on_key() takes.
+    // Its capabilities: the volume and the keys <permissions> declares, each with its description.
     std::vector<std::string> ids;
-    std::vector<std::wstring> keys;
+    std::vector<std::wstring> keys, volume;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) {
         ids.push_back(cap.id);
         if (cap.id == "keys") keys = cap.details;
+        if (cap.id == "volume") volume = cap.details;
     }
     CHECK((ids == std::vector<std::string>{"volume", "keys", "frontend"}));
-    CHECK((keys == std::vector<std::wstring>{L"space", L"f5"}));
+    CHECK((keys == std::vector<std::wstring>{L"space\tTurns to the second page", L"f5\tShows the next page"}));
+    CHECK((volume == std::vector<std::wstring>{L"Quiets the machine at night"}));
     CHECK(alc::ReadsOf(*c).system && alc::ReadsOf(*c).script);
 
     // What a frontend script may not say, refused as the component is read.
@@ -241,32 +259,56 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
     // Names that are not reserved are the script's; setting a reserved one fails as it runs.
     CHECK(Parse(kMeta + L"<script lang=\"lua\">\nstore = {}\nfunction time() end\n" + tail) != nullptr);
     CHECK(Parse(kMeta + L"<script lang=\"lua\">\nlocal time = 1\nlocal t = { media = 2 }\n" + tail) != nullptr);
-    // What its act() may ask for is what <actions> allows, whatever the script writes or computes.
-    const auto unlisted = Parse(kMeta + L"<script lang=\"lua\">\nact(\"launch.notepad\")\nact(\"theme.next\")\n" + tail);
-    CHECK(unlisted != nullptr && unlisted->scriptActions.empty());
-    if (unlisted) CHECK(!alc::ScriptMayAct(*unlisted, L"theme.next"));
-    const std::wstring script = L"<script lang=\"lua\">\nlocal a = 'media' .. '.seek'\nfunction go() act(a, -10) end\n" + tail;
-    const auto computed = Parse(kMeta + L"<actions allow=\"media.seek theme.next\"/>" + script);
-    CHECK(computed != nullptr);
-    if (computed) {
-        CHECK(alc::ScriptMayAct(*computed, L"media.seek:-10") && alc::ScriptMayAct(*computed, L"theme.next"));
-        CHECK(!alc::ScriptMayAct(*computed, L"theme.previous") && !alc::ScriptMayAct(*computed, L"media.seek:0"));
-        bool media = false;
-        for (const alc::Capability &cap : alc::CapabilitiesOf(*computed)) media = media || cap.id == "media_control";
-        CHECK(media);
+    // A method its <permissions> does not declare fails where the script calls it, not as it is read.
+    const auto undeclared = Parse(kMeta + L"<script lang=\"lua\">\nfunction go() Media.next() end\n" + tail);
+    CHECK(undeclared != nullptr);
+    if (undeclared) CHECK(!alc::MayCall(*undeclared, L"Media.next", &why) && !alc::MayAct(*undeclared, L"media.next"));
+    const std::wstring script = L"<script lang=\"lua\">\nfunction go() end\n" + tail;
+    const auto media = Parse(kMeta + L"<permissions><media allow=\"seek next\" description=\"Skips through what plays\"/></permissions>" + script);
+    CHECK(media != nullptr);
+    if (media) {
+        CHECK(alc::MayAct(*media, L"media.seek:-10") && alc::MayAct(*media, L"media.next"));
+        CHECK(!alc::MayAct(*media, L"media.previous") && !alc::MayAct(*media, L"media.seek:0"));
+        bool control = false, reads = false;
+        for (const alc::Capability &cap : alc::CapabilitiesOf(*media)) control = control || cap.id == "media_control", reads = reads || cap.id == "media";
+        CHECK(control && !reads);
     }
-    CHECK(Refused(kMeta + L"<actions allow=\"launch.notepad\"/>" + script, L"not an action a <button> may name"));
-    CHECK(Refused(kMeta + L"<actions allow=\"system.volume.set:40\"/>" + script, L"names system.volume.set without its number"));
-    CHECK(Refused(kMeta + L"<actions allow=\"wake wake\"/>" + script, L"names wake twice"));
-    CHECK(Refused(kMeta + L"<actions allow=\" \"/>" + script, L"at least one action"));
-    CHECK(Refused(kMeta + L"<actions allow=\"{x}\"/>" + script, L"written out, not computed"));
-    CHECK(Refused(kMeta + L"<actions allow={x}/>" + script, L"is written out, not computed"));
-    CHECK(Refused(kMeta + L"<actions allow=\"wake\" deny=\"theme.next\"/>" + script, L"has no attribute deny"));
-    CHECK(Refused(kMeta + L"<actions allow=\"wake\"/><actions allow=\"theme.next\"/>" + script, L"written twice"));
-    CHECK(Refused(kMeta + L"<actions allow=\"wake\"/><panel><text>x</text></panel>", L"it needs <script lang=\"lua\">"));
-    CHECK(Refused(kMeta + L"<panel><actions allow=\"wake\"/><text>x</text></panel>", L"belongs at the top of the file"));
-    CHECK(Refused(kMeta + L"<script lang=\"lua\">\non_key(\"esc\", print)\n" + tail, L"always wakes the screen"));
-    CHECK(Refused(kMeta + L"<script lang=\"lua\">\non_key(\"volumeup\", print)\n" + tail, L"does not name a key"));
+    // What came before <permissions>.
+    CHECK(Refused(kMeta + L"<actions allow=\"wake\"/>" + script, L"declared in <permissions>: <system allow=\"...\"/>"));
+    CHECK(Refused(kMeta + L"<keys><take key=\"space\" action=\"wake\"/></keys>" + script, L"keys are declared in <permissions>"));
+    CHECK(Refused(kMeta + L"<network><allow url=\"https://a.example/\" label=\"x\"/></network>" + script, L"addresses are declared in <permissions>"));
+    // <permissions> itself.
+    const std::wstring open = kMeta + L"<permissions>";
+    const std::wstring shut = L"</permissions>" + script;
+    CHECK(Refused(open + L"<system allow=\"volume launch\" description=\"x\"/>" + shut, L"<system allow> takes volume, brightness, not launch"));
+    CHECK(Refused(open + L"<system allow=\"volume volume\" description=\"x\"/>" + shut, L"<system allow> says volume twice"));
+    CHECK(Refused(open + L"<system allow=\" \" description=\"x\"/>" + shut, L"<system allow> names at least one"));
+    CHECK(Refused(open + L"<system allow={x} description=\"x\"/>" + shut, L"<system allow> is written out, not computed"));
+    CHECK(Refused(open + L"<system allow=\"volume\"/>" + shut, L"<system> needs a description"));
+    CHECK(Refused(open + L"<system allow=\"volume\" description=\"a\"/><system allow=\"brightness\" description=\"b\"/>" + shut,
+                  L"<system> is declared twice"));
+    CHECK(Refused(open + L"<media allow=\"read stop\" description=\"x\"/>" + shut, L"not stop"));
+    CHECK(Refused(open + L"<launch app=\"notepad\" description=\"x\"/>" + shut, L"not <launch>"));
+    CHECK(Refused(kMeta + L"<permissions deny=\"all\"></permissions>" + script, L"<permissions> has no attributes"));
+    CHECK(Refused(kMeta + L"<panel><permissions></permissions><text>x</text></panel>", L"belongs at the top of the file"));
+    // Written more than once, it is one declaration.
+    const auto twice = Parse(open + L"<system allow=\"volume\" description=\"a\"/>" + L"</permissions><permissions>" +
+                             L"<user allow=\"picture\" description=\"b\"/>" + shut);
+    CHECK(twice != nullptr && twice->permissions.volume && twice->permissions.picture);
+    // Its keys.
+    CHECK(Refused(open + L"<keys key=\"esc\" action={go()} description=\"x\"/>" + shut, L"always wake the lock screen"));
+    CHECK(Refused(open + L"<keys key=\"volumeup\" action={go()} description=\"x\"/>" + shut, L"<keys key> names a key"));
+    CHECK(Refused(open + L"<keys key=\"space\" action=\"go\" description=\"x\"/>" + shut, L"<keys action> calls something"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={go(page)} description=\"x\"/>" + shut, L"written out, not computed"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={Media.seek()} description=\"x\"/>" + shut, L"Media.seek takes one value"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={Media.next()} description=\"x\"/>" + shut,
+                  L"the key space: Media.next is not declared: add next to <media allow>"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={go()} description=\"x\"/><keys key=\"space\" action={go()} description=\"y\"/>" + shut,
+                  L"the key space is taken twice"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={go()} description=\"x\"/></permissions><panel><text>x</text></panel>",
+                  L"go needs a frontend script"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={Service.go()} description=\"x\"/>" + shut, L"Service.go needs a backend script"));
+    CHECK(Refused(open + L"<keys key=\"space\" action={Time.now()} description=\"x\"/>" + shut, L"not Time.now"));
     // A slider on a name alone needs a frontend script to own it.
     CHECK(Refused(kMeta + L"<panel><line><slider bind:value={level}/></line></panel>", L"unknown name level"));
     CHECK(Refused(kMeta + L"<script lang=\"lua\">x = 1</script><panel><line><slider bind:value={a.b}/></line></panel>", L"a <slider> sets"));
@@ -331,14 +373,13 @@ TEST(FrontendMessagesReadBackExactly) {
     m.ok = true;
     m.values = {Num(1), Str(L"x"), expr::Value()};
     m.changes = {{L"page", false, Num(2)}, {L"gone", true, {}}};
-    m.names = {L"space", L"1"};
     front::Message back;
     std::wstring why;
     CHECK(front::Decode(front::Encode(m), &back, &why));
     CHECK(back.kind == m.kind && back.instance == 3 && back.component == m.component && back.name == m.name && back.source == m.source &&
           back.line == 12 && back.modules == m.modules && back.memory == m.memory && back.instructions == 5000 && back.locked && back.user == L"alt" &&
           back.ready && back.text == L"words" && back.token == 9 && back.ok && back.values.size() == 3 && back.changes.size() == 2 &&
-          back.changes[1].remove && back.names == m.names && back.placements.size() == 1 && back.placements[0].watch == m.placements[0].watch &&
+          back.changes[1].remove && back.placements.size() == 1 && back.placements[0].watch == m.placements[0].watch &&
           expr::Equal(back.store, m.store) && expr::Equal(back.data, m.data) && expr::Equal(back.placements[0].kept, m.placements[0].kept));
     // Anything else is refused: a byte more, a kind that is not one, a name that is not a Lua name.
     std::string bytes = front::Encode(m);
@@ -451,23 +492,28 @@ TEST(FrontendScriptsReadTheirDataAndWriteTheStore) {
           reserved.Shown(L"kind").string() == L"table");
 }
 
-TEST(FrontendScriptsAskForActionsAndTakeKeys) {
+TEST(FrontendScriptsCallAnimeLogonsMethods) {
+    // Each method is the action it stands for, sent to the overlay, which carries it out.
     Bench b;
-    CHECK(b.Start("act('component.page.next')\nact('system.volume.set', 40)\nact('system.volume.step', 5)\n"
-                  "act('media.seek', -10)\npressed = nil\n"
-                  "on_key('space', function(k) pressed = k end)\n"
-                  "bad = pcall(on_key, 'esc', print)\n",
-                  {L"pressed", L"bad"}));
+    CHECK(b.Start("Component.nextPage()\nSystem.setVolume(0.4)\nSystem.stepVolume(0.05)\nMedia.seek(-10)\n"
+                  "wrong = pcall(System.setVolume, 4)\nnone = pcall(System.setVolume)\n"
+                  "same = Media.pause == Media.pause\nkind = type(Media.pause)\n",
+                  {L"wrong", L"none", L"same", L"kind"}));
     std::vector<std::wstring> acts;
     for (const front::Message &m : b.Of(front::Kind::Act)) acts.push_back(m.text);
     CHECK((acts == std::vector<std::wstring>{L"component.page.next", L"system.volume.set:40", L"system.volume.step:+5", L"media.seek:-10"}));
-    CHECK(b.Of(front::Kind::Keys).size() == 1 && b.Of(front::Kind::Keys)[0].names == std::vector<std::wstring>{L"space"});
-    CHECK(!b.Shown(L"bad").boolean());
-    b.Send(front::Kind::Key, L"space");
-    CHECK(b.Shown(L"pressed").string() == L"space");
+    CHECK(!b.Shown(L"wrong").boolean() && !b.Shown(L"none").boolean() && b.Shown(L"same").boolean() && b.Shown(L"kind").string() == L"function");
     Bench flood;
-    CHECK(!flood.Start("for i = 1, 100 do act('wake') end", {}));
+    CHECK(!flood.Start("for i = 1, 100 do Screen.wake() end", {}));
     CHECK(flood.Of(front::Kind::Act).size() == front::kMaxActsPerRun);
+    // With its component.alc, one <permissions> does not declare fails where it is called.
+    Bench declared;
+    declared.alc = ToUtf8(kMeta + L"<permissions><media allow=\"pause\" description=\"Pauses what plays\"/></permissions>\n"
+                                  L"<script lang=\"lua\">\n</script><panel><text>x</text></panel>");
+    CHECK(declared.Start("paused = pcall(Media.pause)\nok, why = pcall(Media.next)\n", {L"paused", L"ok", L"why"}));
+    CHECK(declared.Shown(L"paused").boolean() && !declared.Shown(L"ok").boolean());
+    CHECK(declared.Shown(L"why").string().find(L"Media.next is not declared: add next to <media allow>") != std::wstring::npos);
+    CHECK(declared.Of(front::Kind::Act).size() == 1);
 }
 
 TEST(FrontendScriptsCallTheBackendAndWait) {
@@ -588,17 +634,19 @@ TEST(FrontendRunsSandboxedForTheScreen) {
     CreateDirectoryW((dir + L"\\lib").c_str(), nullptr);
     WriteText(dir + L"\\lib\\pages.lua", "return { after = function(p, n) return p % n + 1 end }");
     const std::string alc = ToUtf8(kMeta + L"<settings><number id=\"rows\" label=\"Rows\" default=\"6\" min=\"1\" max=\"20\"/></settings>\n"
-                                           L"<actions allow=\"system.volume.set media.seek\"/>\n"
+                                           L"<permissions><system allow=\"volume\" description=\"Turns it up\"/>"
+                                           L"<media allow=\"seek\" description=\"Skips back\"/>"
+                                           L"<keys key=\"space\" action={toggle()} description=\"Opens it\"/></permissions>\n"
                                            L"<var><number id=\"page\" default=\"1\"/></var>\n"
                                            L"<script lang=\"lua\">\n"
                                            L"local pages = require 'pages'\n"
                                            L"open = false\nwhy = nil\nrows = Settings.rows\n"
                                            L"function turn() page = pages.after(page, 3) end\n"
                                            L"function ask() local r, e = Service.nothing() why = e end\n"
-                                           L"function loud() act('system.volume.set', 50) end\n"
-                                           L"function sneaky() local name = 'theme' .. '.next' act(name) end\n"
-                                           L"function back() local name = 'media' .. '.seek' act(name, -5) end\n"
-                                           L"on_key('space', function() open = not open end)\n"
+                                           L"function loud() System.setVolume(0.5) end\n"
+                                           L"function sneaky() Media.next() end\n"
+                                           L"function back() local m = Media m.seek(-5) end\n"
+                                           L"function toggle() open = not open end\n"
                                            L"</script>\n"
                                            L"<panel><line><button on:press={turn()}><text>{page} {open} {why} {rows}</text></button></line></panel>");
     WriteText(dir + L"\\component.alc", alc);
@@ -621,7 +669,6 @@ TEST(FrontendRunsSandboxedForTheScreen) {
             front::Out out = screen.Tick();
             all.vars.insert(all.vars.end(), out.vars.begin(), out.vars.end());
             all.acts.insert(all.acts.end(), out.acts.begin(), out.acts.end());
-            all.keys = all.keys || out.keys;
             for (auto &call : out.calls) all.calls.push_back(call);
             if (done(all)) return true;
             Sleep(10);
@@ -635,7 +682,7 @@ TEST(FrontendRunsSandboxedForTheScreen) {
     {
         front::Screen screen(o);
         screen.Cover(false, L"", {placement});
-        const bool started = pump(screen, [&](const front::Out &out) { return out.keys && var(screen, L"page").number() == 1; }, 20);
+        const bool started = pump(screen, [&](const front::Out &) { return var(screen, L"open").type() == expr::Value::Type::Boolean; }, 20);
         for (const std::wstring &line : lines)
             if (SandboxMissing(line)) {
                 std::printf("  skipped: the frontend's sandbox cannot start here (%ls)\n", line.c_str());
@@ -644,17 +691,17 @@ TEST(FrontendRunsSandboxedForTheScreen) {
             }
         CHECK(started);
         CHECK(var(screen, L"rows").number() == 4);
-        CHECK((screen.Keys(4) == std::vector<std::pair<unsigned, std::wstring>>{{0x20, L"space"}}));
+        CHECK(var(screen, L"page").number() == 1);
         screen.Event(4, L"turn", {});
         CHECK(pump(screen, [&](const front::Out &) { return var(screen, L"page").number() == 2; }, 10));
-        screen.Key(4, L"space");
+        screen.Event(4, L"toggle", {});  // what its key calls, as the overlay calls it
         CHECK(pump(screen, [&](const front::Out &) { return var(screen, L"open").type() == expr::Value::Type::Boolean && var(screen, L"open").boolean(); },
                    10));
         // No backend: its call is answered at once.
         screen.Event(4, L"ask", {});
         CHECK(pump(screen, [&](const front::Out &) { return var(screen, L"why").type() == expr::Value::Type::String; }, 10));
         CHECK(var(screen, L"why").string() == L"unavailable");
-        // An action <actions> allows is carried out, a name the script computes too; any other is not.
+        // A method <permissions> declares is carried out, however the script reaches it; any other is not.
         screen.Event(4, L"loud", {});
         CHECK(pump(screen, [&](const front::Out &out) { return !out.acts.empty(); }, 10));
         screen.Event(4, L"back", {});
@@ -664,9 +711,9 @@ TEST(FrontendRunsSandboxedForTheScreen) {
         screen.Event(4, L"sneaky", {});
         front::Out after;
         pump(screen, [&](const front::Out &out) { after = out; return false; }, 1);
-        for (const front::Out::Act &a : after.acts) CHECK(a.action != L"theme.next");
+        for (const front::Out::Act &a : after.acts) CHECK(a.action != L"media.next");
         CHECK(std::any_of(lines.begin(), lines.end(), [](const std::wstring &l) {
-            return l.find(L"asked for theme.next, which its <actions> does not allow") != std::wstring::npos;
+            return l.find(L"Media.next is not declared: add next to <media allow>") != std::wstring::npos;
         }));
         screen.End();
     }

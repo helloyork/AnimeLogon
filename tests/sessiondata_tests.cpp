@@ -135,7 +135,8 @@ TEST(SnapshotsTellSessionDataApart) {
 }
 
 TEST(MarkupReadsSessionDataOnlyOnItsPersonsLockScreen) {
-    const auto c = Compile(L"<panel><line><text>{Notifications.count} {Notifications.latest[1].app} {Notifications.latest[1].title} "
+    const auto c = Compile(L"<permissions><notifications allow=\"read\" description=\"n\"/><calendar allow=\"read\" description=\"c\"/><focus allow=\"read\" description=\"f\"/></permissions>"
+                           L"<panel><line><text>{Notifications.count} {Notifications.latest[1].app} {Notifications.latest[1].title} "
                            L"{Notifications.latest[1].minutesAgo} {0 + #Notifications.latest}</text></line>"
                            L"<line><text>{Calendar.title} @ {Calendar.location} in {Calendar.minutes} {Calendar.ongoing and 'now' or 'later'} "
                            L"{Calendar.today and 'today' or Calendar.dayname} {Calendar.time}</text></line>"
@@ -195,13 +196,13 @@ TEST(MarkupReadsSessionDataOnlyOnItsPersonsLockScreen) {
 }
 
 TEST(TheInstallConfirmationListsSessionData) {
-    const auto c = Compile(L"<panel><line><text>{Notifications.count} {Calendar.title} {Focus.active}</text></line></panel>");
+    const auto c = Compile(L"<permissions><notifications allow=\"read\" description=\"n\"/><calendar allow=\"read\" description=\"c\"/><focus allow=\"read\" description=\"f\"/></permissions>" L"<panel><line><text>{Notifications.count} {Calendar.title} {Focus.active}</text></line></panel>");
     CHECK(c != nullptr);
     if (!c) return;
     std::vector<std::string> ids;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) ids.push_back(cap.id);
     CHECK((ids == std::vector<std::string>{"notifications", "calendar", "focus"}));
-    const auto only = Compile(L"<panel><line><text>{Focus.doNotDisturb}</text></line></panel>");
+    const auto only = Compile(L"<permissions><focus allow=\"read\" description=\"f\"/></permissions><panel><line><text>{Focus.doNotDisturb}</text></line></panel>");
     ids.clear();
     for (const alc::Capability &cap : alc::CapabilitiesOf(*only)) ids.push_back(cap.id);
     CHECK((ids == std::vector<std::string>{"focus"}));

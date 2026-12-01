@@ -14,9 +14,9 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
-<network>
-  <allow url="https://api.open-meteo.com/v1/*" label="Reads the weather for the places the weather placements show"/>
-</network>
+<permissions>
+  <http url="https://api.open-meteo.com/v1/*" description="Reads the weather for the places the weather placements show"/>
+</permissions>
 
 <sources>
   <http id="wx" every="30m"

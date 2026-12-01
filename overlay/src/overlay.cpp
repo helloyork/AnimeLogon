@@ -300,18 +300,15 @@ void DoWallpaper(const animelogon::alc::WallpaperAction &a) {
 
 // Carries out what pressing answered; `what` names, for the log, what woke the screen. `key`: it is
 // a key press a component took, whose action is not logged, so that the log never says which key.
-// `script`: a frontend script asked for the action (act), already checked against its <actions>.
+// `script`: a frontend script asked for the action (a built-in method), already checked against its
+// <permissions>.
 void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool script = false) {
     if (o.wake) {
         g_press.Cancel();
         Wake(what);
-    } else if (!o.key.empty() && g_pressLayer) {
-        // A key the instance's frontend script takes: to the script, and the screen stays up.
-        ALOG(L"components: a key press went to a component -- the one this time");
-        if (g_pressFronts) g_pressFronts->Key(o.instance, o.key);
     } else if (o.call.script && !o.call.function.empty() && g_pressLayer) {
         // A function of the component's frontend script; its arguments may be someone's own words.
-        ALOG(L"components: a button -- the frontend script's %s", o.call.function.c_str());
+        ALOG(L"components: %s -- the frontend script's %s", key ? L"a key" : L"a button", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (g_pressFronts) g_pressFronts->Event(o.instance, o.call.function, o.call.args);
     } else if (!o.action.empty() && g_pressLayer && g_pressFronts && g_pressFronts->Bind(o.instance, o.action)) {
@@ -1219,8 +1216,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     std::vector<size_t> drawnInstances;
     const animelogon::RegionalFormat format = clocktext::UserFormat();
     // The keys the components take, unless the settings say every key wakes the screen: each
-    // instance's <keys>, then those its frontend script takes now, the primary display's theme's
-    // instances first; the first instance to take a key has it.
+    // instance's <permissions><keys>, the primary display's theme's instances first; the first instance
+    // to take a key has it.
     auto takeKeys = [&] {
         g_pressKeys.clear();
         wake::KeySet keys;
@@ -1229,12 +1226,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                 for (const plan::Component &c : shown[i]->components) {
                     const auto it = byKey.find(c.key);
                     if (!c.format2 || it == byKey.end() || it->second == kNone) continue;
-                    for (const animelogon::alc::KeyTake &k : c.format2->component().keys)
-                        if (g_pressKeys.emplace((DWORD)k.code, press::Outcome{false, k.action, it->second}).second) keys.set(k.code);
-                    for (const auto &[code, name] : fronts.Keys(it->second)) {
-                        press::Outcome o{false, {}, it->second};
-                        o.key = name;
-                        if (g_pressKeys.emplace((DWORD)code, o).second) keys.set(code);
+                    // Each key its <permissions> declares: a built-in method's action, or a call of a
+                    // function of its frontend script or its backend, as a button's would be.
+                    for (const animelogon::alc::KeyTake &k : c.format2->component().keys) {
+                        press::Outcome o{false, k.action, it->second};
+                        if (k.action.empty()) {
+                            o.call.function = k.function;
+                            o.call.args = k.args;
+                            o.call.script = k.script;
+                        }
+                        if (g_pressKeys.emplace((DWORD)k.code, o).second) keys.set(k.code);
                     }
                 }
         keyhook::Subscribe(keys);
@@ -1901,7 +1902,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             for (const animelogon::front::Out::Write &w : said.writes) calls.Write(w.component, w.changes);
             for (const animelogon::front::Out::Act &a : said.acts)
                 if (Pressing()) Act(press::Outcome{false, a.action, a.view}, L"", false, true);
-            if (said.keys) takeKeys();
         }
         const bool componentsChanged = withComponents && !emergency && layer.Tick();
         // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.

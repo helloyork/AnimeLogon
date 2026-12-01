@@ -191,18 +191,15 @@ std::set<std::wstring> Locals(std::wstring_view source) {
     return out;
 }
 
-std::vector<std::wstring> LiteralCalls(std::wstring_view source, std::wstring_view function) {
+std::set<std::wstring> DottedCalls(std::wstring_view source) {
     const std::vector<Token> t = Tokens(source);
-    std::vector<std::wstring> out;
+    std::set<std::wstring> out;
     for (size_t i = 0; i < t.size(); ++i) {
-        if (t[i].kind != Token::Kind::Name || t[i].text != function) continue;
-        if (i > 0 && ((t[i - 1].kind == Token::Kind::Symbol && (t[i - 1].text == L"." || t[i - 1].text == L":")) ||
-                      Is(t, i - 1, Token::Kind::Keyword, L"function")))
-            continue;
-        if (Is(t, i + 1, Token::Kind::String)) out.push_back(t[i + 1].text);
-        else if (Is(t, i + 1, Token::Kind::Symbol, L"(") && Is(t, i + 2, Token::Kind::String) &&
-                 (Is(t, i + 3, Token::Kind::Symbol, L")") || Is(t, i + 3, Token::Kind::Symbol, L",")))
-            out.push_back(t[i + 2].text);
+        if (t[i].kind != Token::Kind::Name) continue;
+        if (i > 0 && t[i - 1].kind == Token::Kind::Symbol && (t[i - 1].text == L"." || t[i - 1].text == L":")) continue;
+        if (!Is(t, i + 1, Token::Kind::Symbol, L".") || !Is(t, i + 2, Token::Kind::Name)) continue;
+        if (Is(t, i + 3, Token::Kind::Symbol, L"(") || Is(t, i + 3, Token::Kind::String) || Is(t, i + 3, Token::Kind::Symbol, L"{"))
+            out.insert(t[i].text + L"." + t[i + 2].text);
     }
     return out;
 }

@@ -3,7 +3,9 @@
 <!-- The time, and the date and battery once space is pressed. Only one key press each time the
      lock screen comes up goes to any component: the next key wakes the screen as always. Most
      components should not take keys at all; a button does the same without that limit. -->
-<keys take="space" action="component.page.next"/>
+<permissions>
+  <keys key="space" action={Component.nextPage()} description="Shows the date and battery"/>
+</permissions>
 
 <settings>
   <color id="ink" label="Colour" default="#FFFFFF"/>

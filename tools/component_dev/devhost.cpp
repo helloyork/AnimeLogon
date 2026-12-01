@@ -395,7 +395,6 @@ void DevHost::Tick() {
         }
         for (front::Out::Call &c : out.calls) Call(c.function, c.args, L"", true, c.id);
         for (const front::Out::Act &a : out.acts) Act(a.action, L"the frontend script");
-        if (out.keys) ++revision_;
     }
 }
 
@@ -621,10 +620,6 @@ std::wstring DevHost::Press(const press::Outcome &o) {
         Log(L"screen", L"wake: a press that is not on a button -- the lock screen would give way to the sign-in screen", true);
         return {};
     }
-    if (!o.key.empty()) {
-        if (fronts_) fronts_->Key(0, o.key);
-        return {};
-    }
     if (o.call.script && !o.call.function.empty()) {
         Log(L"screen", L"button: the frontend script's " + o.call.function, true);
         if (fronts_) fronts_->Event(0, o.call.function, o.call.args);
@@ -730,9 +725,6 @@ std::vector<std::pair<unsigned, std::wstring>> DevHost::Keys() const {
     std::vector<std::pair<unsigned, std::wstring>> keys;
     if (component_)
         for (const alc::KeyTake &k : component_->keys) keys.emplace_back(k.code, k.key);
-    if (fronts_)
-        for (const auto &k : fronts_->Keys(0))
-            if (std::none_of(keys.begin(), keys.end(), [&](const auto &x) { return x.first == k.first; })) keys.push_back(k);
     return keys;
 }
 
@@ -744,20 +736,19 @@ void DevHost::Key(unsigned vk) {
             if (k.code == vk) {
                 keySpent_ = true;
                 ++revision_;
-                Log(L"screen", L"key " + k.key + L": taken by the component (" + k.action + L") -- the one key this time", true);
-                const std::wstring turn = Press(press::Outcome{false, k.action, 0});
+                // What it calls, as a button's handler would: a built-in method's action, or a function.
+                press::Outcome o{false, k.action, 0};
+                if (k.action.empty()) {
+                    o.call.function = k.function;
+                    o.call.args = k.args;
+                    o.call.script = k.script;
+                }
+                const std::wstring what = !k.action.empty() ? k.action : (k.script ? L"" : L"Service.") + k.function + L"()";
+                Log(L"screen", L"key " + k.key + L": taken by the component (" + what + L") -- the one key this time", true);
+                const std::wstring turn = Press(o);
                 if (!turn.empty()) turns_.push_back(turn);
                 return;
             }
-        if (fronts_)
-            for (const auto &[code, name] : fronts_->Keys(0))
-                if (code == vk) {
-                    keySpent_ = true;
-                    ++revision_;
-                    Log(L"screen", L"key " + name + L": taken by the frontend script -- the one key this time", true);
-                    fronts_->Key(0, name);
-                    return;
-                }
     }
     Log(L"screen", keySpent_ ? L"a key after the one a component took: the lock screen would wake" : L"a key no component takes: the lock screen would wake",
         true);

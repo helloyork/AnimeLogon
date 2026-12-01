@@ -17,7 +17,6 @@ namespace {
 const char *const kRuntimeKey = "animelogon.frontend";
 const char *const kNextKey = "animelogon.next";
 constexpr size_t kMaxReason = 200;   // characters of a failed call's reason
-constexpr size_t kMaxAction = 128;   // characters of an action act() asks for
 // Room a Vars or Keep leaves in a message for everything around its values.
 constexpr size_t kMessageRoom = 4096;
 
@@ -105,8 +104,27 @@ void Runtime::Log(const std::string &line) {
 void Runtime::Proxy(const char *name, const expr::Value &backing) {
     state_->Protected([&](lua_State *L) {
         lua_newtable(L);                    // the table the script sees
-        lua_createtable(L, 0, 5);           // its metatable
+        lua_createtable(L, 0, 6);           // its metatable
         luaenv::Push(L, backing.table() ? backing : EmptyTable());
+        lua_setfield(L, -2, "__data");
+        // AnimeLogon's methods of this object (Media.pause), where it has any; then its data.
+        const std::wstring prefix = FromUtf8(name) + L".";
+        bool methods = false;
+        lua_newtable(L);
+        for (const std::wstring &method : alc::MethodNames()) {
+            if (method.compare(0, prefix.size(), prefix) != 0) continue;
+            methods = true;
+            const std::string full = ToUtf8(method);
+            lua_pushstring(L, full.c_str() + prefix.size());
+            lua_pushlstring(L, full.data(), full.size());
+            lua_pushcclosure(L, &Runtime::MethodCall, 1);
+            lua_rawset(L, -3);
+        }
+        if (!methods) {
+            lua_pop(L, 1);
+            lua_pushnil(L);
+        }
+        lua_pushcclosure(L, &Runtime::ProxyIndex, 1);
         lua_setfield(L, -2, "__index");
         lua_pushstring(L, name);
         lua_pushcclosure(L, &Runtime::ReadOnly, 1);
@@ -132,7 +150,7 @@ void Runtime::Back(const char *name, const expr::Value &backing) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
         if (!lua_getmetatable(L, -1)) return;
         luaenv::Push(L, backing.table() ? backing : EmptyTable());
-        lua_setfield(L, -2, "__index");
+        lua_setfield(L, -2, "__data");
         lua_pop(L, 2);
     });
 }
@@ -162,8 +180,7 @@ void Runtime::OpenApi() {
         const struct {
             const char *name;
             lua_CFunction f;
-        } functions[] = {{"act", &Runtime::Act},             {"on_key", &Runtime::OnKey},
-                         {"on_signal", &Runtime::OnSignal},  {"onChange", &Runtime::OnChange},
+        } functions[] = {{"on_signal", &Runtime::OnSignal},  {"onChange", &Runtime::OnChange},
                          {"every", &Runtime::Every},         {"after", &Runtime::After}};
         for (const auto &f : functions) {
             lua_pushcfunction(L, f.f);
@@ -237,6 +254,7 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     // The parts of AnimeLogon's data it reads, each a global of its own (Battery, Media ...).
     for (const std::wstring &part : alc::DataParts()) Proxy(ToUtf8(part).c_str(), FieldOf(start.data, part));
     data_ = start.data;
+    for (const char *object : {"Screen", "Component", "Theme"}) Proxy(object, EmptyTable());
     Proxy("Session", SessionValue(start.locked, start.user));
     std::string why;
     int main = LUA_NOREF;
@@ -474,14 +492,6 @@ void Runtime::Flush() {
     FlushWrites();
     FlushNames(watched_, &shown_, Kind::Vars);
     FlushNames(keepNames_, &keptSent_, Kind::Keep);
-    if (keysChanged_) {
-        keysChanged_ = false;
-        Message m;
-        m.kind = Kind::Keys;
-        m.instance = instance_;
-        for (const auto &[key, ref] : keys_) m.names.push_back(key);
-        send_(m);
-    }
 }
 
 void Runtime::FlushNames(const std::vector<std::wstring> &names, std::map<std::wstring, expr::Value> *sent, Kind kind) {
@@ -570,18 +580,6 @@ void Runtime::Take(const Message &m) {
                 return (int)m.values.size();
             });
             if (!ran) Log("the markup calls " + name + ", which is not a function of the frontend script");
-            break;
-        }
-        case Kind::Key: {
-            const auto it = keys_.find(m.text);
-            if (it == keys_.end()) break;
-            const int ref = it->second;
-            const std::string key = ToUtf8(m.text);
-            Run([&](lua_State *L) {
-                lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
-                lua_pushlstring(L, key.data(), key.size());
-                return 1;
-            });
             break;
         }
         case Kind::Bind: {
@@ -735,60 +733,6 @@ double Runtime::Due() const {
 
 // --- the API ------------------------------------------------------------------------------------
 
-int Runtime::Act(lua_State *L) {
-    Runtime *r = Of(L);
-    size_t length = 0;
-    const char *text = luaL_checklstring(L, 1, &length);
-    std::wstring action = FromUtf8(std::string_view(text, length));
-    if (!lua_isnoneornil(L, 2)) {
-        if (lua_type(L, 2) == LUA_TNUMBER) {
-            const double n = lua_tonumber(L, 2);
-            if (!std::isfinite(n) || n != std::floor(n) || std::fabs(n) > 100000) return luaL_argerror(L, 2, "a whole number");
-            const std::wstring family = action;
-            // A step or a seek goes one way or the other: +N or -N.
-            const bool withSign = (family.size() > 5 && family.compare(family.size() - 5, 5, L".step") == 0) || family == L"media.seek";
-            action += L":" + std::wstring(withSign && n >= 0 ? L"+" : L"") + std::to_wstring((long long)n);
-        } else if (lua_type(L, 2) == LUA_TSTRING) {
-            size_t n = 0;
-            const char *more = lua_tolstring(L, 2, &n);
-            action += L":" + FromUtf8(std::string_view(more, n));
-        } else {
-            return luaL_argerror(L, 2, "a number or a string");
-        }
-    }
-    if (action.empty() || action.size() > kMaxAction) return luaL_argerror(L, 1, "an action AnimeLogon carries out");
-    if (++r->acted_ > kMaxActsPerRun) return luaL_error(L, "act: at most %d actions in one run", (int)kMaxActsPerRun);
-    Message m;
-    m.kind = Kind::Act;
-    m.instance = r->instance_;
-    m.text = action;
-    r->send_(m);
-    return 0;
-}
-
-int Runtime::OnKey(lua_State *L) {
-    Runtime *r = Of(L);
-    size_t length = 0;
-    const char *text = luaL_checklstring(L, 1, &length);
-    luaL_checktype(L, 2, LUA_TFUNCTION);
-    const std::wstring key = FromUtf8(std::string_view(text, length));
-    if (key == L"esc" || key == L"escape" || key == L"f11" || key == L"fn")
-        return luaL_argerror(L, 1, "that key always wakes the screen, and no component takes it");
-    if (!alc::KeyCode(key)) return luaL_argerror(L, 1, "a key a component may take, as <keys take> names it");
-    const auto it = r->keys_.find(key);
-    if (it == r->keys_.end() && r->keys_.size() >= alc::kMaxKeys) return luaL_error(L, "on_key: a component takes at most %d keys", (int)alc::kMaxKeys);
-    lua_settop(L, 2);
-    const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    if (it != r->keys_.end()) {
-        luaL_unref(L, LUA_REGISTRYINDEX, it->second);
-        it->second = ref;
-    } else {
-        r->keys_[key] = ref;
-        r->keysChanged_ = true;
-    }
-    return 0;
-}
-
 int Runtime::OnSignal(lua_State *L) {
     Runtime *r = Of(L);
     size_t length = 0;
@@ -879,16 +823,58 @@ int Runtime::ReadOnly(lua_State *L) { return luaL_error(L, "%s", ReadOnlyWords(l
 int Runtime::Pairs(lua_State *L) {
     if (!lua_getmetatable(L, 1)) return luaL_error(L, "not a read-only table");
     lua_getfield(L, LUA_REGISTRYINDEX, kNextKey);
-    lua_getfield(L, -2, "__index");
+    lua_getfield(L, -2, "__data");
     lua_pushnil(L);
     return 3;
 }
 
 int Runtime::Length(lua_State *L) {
     if (!lua_getmetatable(L, 1)) return luaL_error(L, "not a read-only table");
-    lua_getfield(L, -1, "__index");
+    lua_getfield(L, -1, "__data");
     lua_pushinteger(L, (lua_Integer)lua_rawlen(L, -1));
     return 1;
+}
+
+int Runtime::ProxyIndex(lua_State *L) {
+    // (proxy, key), upvalue: the object's methods (or nil): a method first, else its data.
+    if (lua_istable(L, lua_upvalueindex(1))) {
+        lua_pushvalue(L, 2);
+        lua_rawget(L, lua_upvalueindex(1));
+        if (!lua_isnil(L, -1)) return 1;
+        lua_pop(L, 1);
+    }
+    if (!lua_getmetatable(L, 1)) return 0;
+    lua_getfield(L, -1, "__data");
+    lua_pushvalue(L, 2);
+    lua_rawget(L, -2);
+    return 1;
+}
+
+int Runtime::MethodCall(lua_State *L) {
+    // A built-in method (upvalue: its name, Media.pause): the lock screen's action it stands for, as
+    // the overlay carries it out (Act), when the component may call it.
+    Runtime *r = Of(L);
+    const std::wstring callee = FromUtf8(lua_tostring(L, lua_upvalueindex(1)));
+    std::wstring why;
+    if (r->decl_ && !alc::MayCall(*r->decl_, callee, &why)) return luaL_error(L, "%s", ToUtf8(why).c_str());
+    std::vector<expr::Value> args;
+    for (int i = 1; i <= lua_gettop(L); ++i) {
+        expr::Value v;
+        if (!luaenv::ToValue(L, i, &v, &why)) return luaL_argerror(L, i, ToUtf8(why).c_str());
+        args.push_back(std::move(v));
+    }
+    std::wstring action;
+    if (!alc::MethodAction(callee, args, r->decl_ ? r->decl_->pages : 1, &action)) {
+        const int n = alc::MethodArgs(callee);
+        return luaL_error(L, "%s takes %s", ToUtf8(callee).c_str(), n ? "one value it can carry out" : "no arguments");
+    }
+    if (++r->acted_ > kMaxActsPerRun) return luaL_error(L, "at most %d actions in one run", (int)kMaxActsPerRun);
+    Message m;
+    m.kind = Kind::Act;
+    m.instance = r->instance_;
+    m.text = action;
+    r->send_(m);
+    return 0;
 }
 
 }  // namespace animelogon::front

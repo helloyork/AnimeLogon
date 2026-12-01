@@ -762,17 +762,20 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
 }
 
 TEST(alcmotion_buttons_press_and_follow_the_pointer) {
-    // What a button does is an action AnimeLogon carries out, written as words.
-    CHECK(Fails(L"<panel><button><text>a</text></button></panel>", L"a <button> needs an action"));
-    CHECK(Fails(L"<panel><button action=\"launch\"><text>a</text></button></panel>", L"is not an action AnimeLogon carries out"));
-    CHECK(Fails(L"<panel><button action={\"wake\"}><text>a</text></button></panel>", L"is an action, written as words"));
-    CHECK(Fails(L"<panel><button action=\"component.page.set:2\"><text>a</text></button></panel>", L"is not an action"));
-    CHECK(Fails(L"<panel><button action=\"wake\" color=\"#FFFFFF\"><text>a</text></button></panel>", L"<button> has no attribute color"));
+    // What a button does it calls: a built-in method, a function of a script.
+    CHECK(Fails(L"<panel><button><text>a</text></button></panel>", L"a <button> calls something: on:press={...}"));
+    CHECK(Fails(L"<panel><button action=\"launch\"><text>a</text></button></panel>", L"a button calls what it does: on:press={Media.pause()}"));
+    CHECK(Fails(L"<panel><button wheel-up=\"wake\"><text>a</text></button></panel>", L"on:wheel-up={Media.pause()}, not wheel-up=\"...\""));
+    CHECK(Fails(L"<panel><button on:press={Component.setPage(2)}><text>a</text></button></panel>", L"Component.setPage takes one value it can carry out"));
+    CHECK(Fails(L"<panel><button on:press={System.setVolume(2)}><text>a</text></button></panel>", L"System.setVolume is not declared"));
+    CHECK(Fails(L"<panel><button on:press={Screen.wake(1)}><text>a</text></button></panel>", L"Screen.wake takes no arguments"));
+    CHECK(Fails(L"<panel><button on:press={Theme.launch()}><text>a</text></button></panel>", L"Theme.launch is not a method AnimeLogon has"));
+    CHECK(Fails(L"<panel><button on:press={Screen.wake()} color=\"#FFFFFF\"><text>a</text></button></panel>", L"<button> has no attribute color"));
     // States belong to buttons, and change what can ease.
     CHECK(Fails(L"<panel><text hover:opacity=\"1\">a</text></panel>", L"hover: works on a <button>, what it holds, and a <slider>"));
-    CHECK(Fails(L"<panel><button action=\"wake\" pressed:color=\"#FFFFFF\"><text>a</text></button></panel>",
+    CHECK(Fails(L"<panel><button on:press={Screen.wake()} pressed:color=\"#FFFFFF\"><text>a</text></button></panel>",
                 L"is not an attribute that can change on <button>"));
-    CHECK(Fails(L"<panel><button action=\"wake\"><text pressed:opacity=\"2\">a</text></button></panel>", L"is not a value for opacity"));
+    CHECK(Fails(L"<panel><button on:press={Screen.wake()}><text pressed:opacity=\"2\">a</text></button></panel>", L"is not a value for opacity"));
     auto parses = [](const std::wstring &meta) {
         alc::Component c;
         return alc::Parse(ToUtf8(meta + L"<panel><text>a</text></panel>"), &c, nullptr) ? c.pages : -1;
@@ -788,7 +791,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     // Evaluated with the page, and as the pointer has the button: hovered, held down.
     auto c = std::make_shared<alc::Component>();
     CHECK(alc::Parse(ToUtf8(L"<meta format=\"2\" name=\"T\" pages=\"3\"/>"
-                            L"<panel><line><button action=\"component.page.next\" longpress=\"wake\" hover:opacity=\"0.8\" pressed:scale=\"0.9\">"
+                            L"<panel><line><button on:press={Component.nextPage()} on:longpress={Screen.wake()} hover:opacity=\"0.8\" pressed:scale=\"0.9\">"
                             L"<shape kind=\"rect\" width=\"1\" height=\"1\" color=\"#FFFFFF\" pressed:color=\"#FF0000\"/>"
                             L"<text>Next {Component.page}/{Component.pages}</text></button></line></panel>"),
                      c.get(), nullptr));
@@ -817,7 +820,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     CHECK(eases(line.texts[1], L"opacity") && !eases(line.texts[1], L"color"));
 
     // In a free panel a button is a line of its own, placed by its x and y.
-    const skin::Resolved free = Render(L"<panel layout=\"free\" width=\"4\" height=\"4\"><button x=\"2\" y=\"1\" action=\"wake\">"
+    const skin::Resolved free = Render(L"<panel layout=\"free\" width=\"4\" height=\"4\"><button x=\"2\" y=\"1\" on:press={Screen.wake()}>"
                                        L"<shape kind=\"ellipse\" width=\"1\" height=\"1\"/></button></panel>");
     CHECK(free.buttons.size() == 1 && free.panels.size() == 1 && free.panels[0].lines.size() == 1);
     if (free.panels.size() == 1 && free.panels[0].lines.size() == 1) {
@@ -827,8 +830,8 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
 
     // Drawn: each button can be pressed where what it holds is.
     Canvas flow;
-    CHECK(flow.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
-                    L"<button action=\"wake\"><shape kind=\"rect\" width=\"1\" height=\"1\" space=\"1\" color=\"#FF0000\"/></button></line></panel>"));
+    CHECK(flow.Show(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
+                    L"<button on:press={Screen.wake()}><shape kind=\"rect\" width=\"1\" height=\"1\" space=\"1\" color=\"#FF0000\"/></button></line></panel>"));
     flow.Draw();
     const std::vector<SkinView::Region> regions = flow.view.Regions(0);
     const D2D1_RECT_F square = flow.BoundOf(L"p1.l1.s1");
@@ -839,7 +842,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     }
     Canvas placed;
     CHECK(placed.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
-                      L"<button x=\"3\" y=\"1\" action=\"component.page.next\" pressed:scale=\"0.5\">"
+                      L"<button x=\"3\" y=\"1\" on:press={Component.nextPage()} pressed:scale=\"0.5\">"
                       L"<shape kind=\"rect\" width=\"1\" height=\"1\" color=\"#FF0000\"/></button></panel>"));
     placed.Draw();
     const std::vector<SkinView::Region> there = placed.view.Regions(0);
@@ -863,12 +866,15 @@ TEST(alcmotion_sliders_set_what_they_bind) {
                 L"a <slider> sets System.volume, System.brightness, Media.progress or Wallpaper.volume"));
     CHECK(Fails(L"<panel><slider bind:value={System.volume * 2}/></panel>", L"a <slider> sets System.volume"));
     CHECK(Fails(L"<panel><slider bind:value={System.volume}></slider></panel>", L"<slider> holds nothing"));
-    CHECK(Fails(L"<panel><button action=\"wake\"><slider bind:value={System.volume}/></button></panel>", L"<button> cannot hold <slider>"));
+    CHECK(Fails(L"<panel><button on:press={Screen.wake()}><slider bind:value={System.volume}/></button></panel>", L"<button> cannot hold <slider>"));
     CHECK(Fails(L"<panel><slider bind:value={System.volume} value=\"0.5\"/></panel>", L"<slider> has no attribute value"));
     CHECK(Fails(L"<panel><slider bind:value={System.volume} thumb=\"3\"/></panel>", L"is not a value for thumb"));
     CHECK(Fails(L"<panel><slider bind:value={System.volume} hover:color=\"#FF0000\" pressed:step=\"0.1\"/></panel>",
                 L"pressed:step is not an attribute that can change on <slider>"));
-    CHECK(Compile(L"<panel><line><slider bind:value={ System.brightness } thumb=\"0.4\" hover:thumb=\"0.5\"/></line></panel>") != nullptr);
+    CHECK(Fails(L"<panel><line><slider bind:value={ System.brightness }/></line></panel>",
+                L"a slider on System.brightness: System.setBrightness is not declared: add brightness to <system allow>"));
+    CHECK(Compile(L"<permissions><system allow=\"brightness\" description=\"b\"/></permissions>"
+                  L"<panel><line><slider bind:value={ System.brightness } thumb=\"0.4\" hover:thumb=\"0.5\"/></line></panel>") != nullptr);
 
     // The system actions, written as words.
     alc::SystemAction a;
@@ -884,8 +890,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
                                L"System.brightness", L"display.on", L"system.volume.step:+5 "})
         CHECK(!alc::ParseSystemAction(bad, nullptr) && !alc::IsAction(bad, 1));
     CHECK(alc::IsAction(L"display.off", 1) && alc::IsAction(L"system.volume.step:-2", 1));
-    CHECK(Compile(L"<panel><line><button action=\"system.mute.toggle\" wheel-up=\"system.volume.step:+2\" "
-                  L"wheel-down=\"system.volume.step:-2\" longpress=\"display.off\"><text>a</text></button></line></panel>") != nullptr);
+    CHECK(Compile(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<panel><line><button on:press={System.toggleMute()} on:wheel-up={System.stepVolume(0.02)} "
+                  L"on:wheel-down={System.stepVolume(-0.02)} on:longpress={Screen.displayOff()}><text>a</text></button></line></panel>") != nullptr);
 
     // Evaluated: drawn as a bar filled to the value, a button of its own that sets it.
     data::Snapshot d;
@@ -894,7 +900,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     d.system.device = L"Speakers";
     d.system.brightness = 0.75f;
     auto c = std::make_shared<alc::Component>();
-    CHECK(alc::Parse(ToUtf8(kMeta + L"<panel><line><text>{System.volume} {System.mute} {System.device} {System.brightness}</text>"
+    CHECK(alc::Parse(ToUtf8(kMeta + L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>"
+                                    L"<panel><line><text>{System.volume} {System.mute} {System.device} {System.brightness}</text>"
                                     L"<slider bind:value={System.volume} length=\"4\" thumb=\"0.3\" step=\"0.1\" hover:thumb=\"0.5\" "
                                     L"pressed:thickness=\"0.3\"/></line></panel>"),
                      c.get(), nullptr));
@@ -917,11 +924,11 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     CHECK(unknown.panels.size() == 1 && unknown.panels[0].lines[0].texts[1].fraction == 0.0f &&
           unknown.panels[0].lines[0].texts[0].value == L"   ");
     CHECK(!alc::Instance(Compile(L"<panel><text>a</text></panel>"), {}).reads().system);
-    CHECK(alc::Instance(Compile(L"<panel><button action=\"display.off\"><text>a</text></button></panel>"), {}).reads().system);
+    CHECK(!alc::Instance(Compile(L"<panel><button on:press={Screen.displayOff()}><text>a</text></button></panel>"), {}).reads().system);
 
     // Drawn: pressed along its track, at least kGrip em tall, its ends where the track's are.
     Canvas flow;
-    CHECK(flow.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
+    CHECK(flow.Show(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
                     L"<slider bind:value={System.volume} length=\"4\" thickness=\"0.1\" space=\"1\" color=\"#FF0000\"/></line></panel>"));
     flow.Draw();
     const float em = Canvas::kHeight * 0.2f;
@@ -936,7 +943,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     }
     // Turned upright in a free panel, empty at the bottom: its ends are one above the other.
     Canvas upright;
-    CHECK(upright.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
+    CHECK(upright.Show(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>"
+                       L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
                        L"<slider x=\"2\" y=\"2\" rotate=\"-90\" bind:value={System.volume} length=\"3\" thumb=\"0.4\"/></panel>"));
     upright.Draw();
     const std::vector<SkinView::Region> standing = upright.view.Regions(0);
@@ -967,8 +975,8 @@ TEST(alcmotion_wallpaper_actions_and_data) {
         CHECK(!alc::ParseWallpaperAction(bad, nullptr) && !alc::IsAction(bad, 1));
     CHECK(alc::IsAction(L"theme.next", 1) && alc::IsAction(L"theme.previous", 1) && alc::IsAction(L"wallpaper.toggle", 1));
     CHECK(alc::IsBindable(L"Wallpaper.volume") && !alc::IsBindable(L"Wallpaper.mute"));
-    CHECK(Compile(L"<keys take=\"right\" action=\"theme.next\"/><panel><line><button action=\"theme.previous\"><text>a</text></button>"
-                  L"<button action=\"wallpaper.toggle\" longpress=\"wallpaper.mute.toggle\"><text>b</text></button></line></panel>") != nullptr);
+    CHECK(Compile(L"<permissions><keys key=\"right\" action={Theme.next()} description=\"right\"/></permissions><panel><line><button on:press={Theme.previous()}><text>a</text></button>"
+                  L"<button on:press={Wallpaper.toggle()} on:longpress={Wallpaper.toggleMute()}><text>b</text></button></line></panel>") != nullptr);
 
     // Evaluated: what the wallpaper is now, and a slider on the music's level.
     const auto c = Compile(L"<panel><line><text>{Wallpaper.volume} {Wallpaper.mute} {Wallpaper.paused}</text>"
@@ -997,7 +1005,7 @@ TEST(alcmotion_sounds_come_in) {
     CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\" volume={Settings.x}/></line></panel>") ==
           nullptr);  // no setting x
     CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\"/></line>"
-                  L"<line><button action=\"wake\" sound=\"assets/click.wav\"><text>a</text></button></line></panel>") != nullptr);
+                  L"<line><button on:press={Screen.wake()} sound=\"assets/click.wav\"><text>a</text></button></line></panel>") != nullptr);
     CHECK(Fails(L"<panel><sound/></panel>", L"a <sound> needs a src in assets/"));
     CHECK(Fails(L"<panel><sound src=\"assets/sun.png\"/></panel>", L"a <sound> needs a src in assets/"));
     CHECK(Fails(L"<panel><sound src=\"assets/{x}.wav\"/></panel>", L"a <sound> needs a src in assets/"));
@@ -1006,12 +1014,12 @@ TEST(alcmotion_sounds_come_in) {
     CHECK(Fails(L"<panel><sound src=\"assets/a.wav\" transition:fade/></panel>", L"a <sound> has no directives"));
     CHECK(Fails(L"<panel><sound src=\"assets/a.wav\"></sound></panel>", L"<sound> holds nothing"));
     CHECK(Fails(L"<sound src=\"assets/a.wav\"/>", L"<sound>"));
-    CHECK(Fails(L"<panel><line><button action=\"wake\"><sound src=\"assets/a.wav\"/></button></line></panel>", L"<button> cannot hold <sound>"));
-    CHECK(Fails(L"<panel><line><button action=\"wake\" sound=\"assets/a.png\"><text>a</text></button></line></panel>",
+    CHECK(Fails(L"<panel><line><button on:press={Screen.wake()}><sound src=\"assets/a.wav\"/></button></line></panel>", L"<button> cannot hold <sound>"));
+    CHECK(Fails(L"<panel><line><button on:press={Screen.wake()} sound=\"assets/a.png\"><text>a</text></button></line></panel>",
                 L"a button's sound is a sound in assets/"));
 
     // Evaluated: what is in the component this time, each known by its key.
-    const auto c = Compile(L"<panel><line><button action=\"wake\" sound=\"assets/click.wav\"><text>a</text></button></line>"
+    const auto c = Compile(L"<panel><line><button on:press={Screen.wake()} sound=\"assets/click.wav\"><text>a</text></button></line>"
                            L"{#if Battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}</panel>");
     CHECK(c != nullptr);
     if (!c) return;
@@ -1044,22 +1052,26 @@ TEST(alcmotion_sounds_come_in) {
 }
 
 TEST(alcmotion_keys_that_act_on_the_machine_read_it) {
-    // A key's action needs what carries it out, as a button's does.
-    const auto media = Compile(L"<keys take=\"space\" action=\"media.toggle\"/><panel/>");
-    const auto volume = Compile(L"<keys take=\"up\" action=\"system.volume.step:+5\"/><panel/>");
-    const auto page = Compile(L"<keys take=\"space\" action=\"component.page.next\"/><panel/>");
+    // A key's action needs what carries it out, as a button's does; what plays is read only where
+    // <permissions> says so.
+    const auto media = Compile(L"<permissions><keys key=\"space\" action={Media.toggle()} description=\"Pauses\"/>" 
+                               L"<media allow=\"toggle\" description=\"Pauses\"/></permissions><panel/>");
+    const auto volume = Compile(L"<permissions><keys key=\"up\" action={System.stepVolume(0.05)} description=\"Louder\"/>"
+                                L"<system allow=\"volume\" description=\"Louder\"/></permissions><panel/>");
+    const auto page = Compile(L"<permissions><keys key=\"space\" action={Component.nextPage()} description=\"Next\"/></permissions><panel/>");
     CHECK(media && volume && page);
     if (!media || !volume || !page) return;
     const alc::Reads m = alc::Instance(media, {}).reads(), v = alc::Instance(volume, {}).reads(), p = alc::Instance(page, {}).reads();
-    CHECK(m.controlsMedia && m.media && !m.system);
+    CHECK(m.controlsMedia && m.media && !m.system);  // what controls it starts the media session
     CHECK(v.system && !v.media);
     CHECK(!p.system && !p.media && !p.controlsMedia);
 }
 
 TEST(alcmotion_media_controls_read_what_plays) {
     // A slider on where the track is, and buttons that ask things of what plays.
-    const auto c = Compile(L"<panel><line><button action=\"media.previous\"><text>a</text></button>"
-                           L"<button action=\"media.toggle\" wheel-up=\"media.seek:+10\" wheel-down=\"media.seek:-10\"><text>b</text></button>"
+    const auto c = Compile(L"<permissions><media allow=\"read previous toggle seek progress\" description=\"What plays\"/></permissions>"
+                           L"<panel><line><button on:press={Media.previous()}><text>a</text></button>"
+                           L"<button on:press={Media.toggle()} on:wheel-up={Media.seek(10)} on:wheel-down={Media.seek(-10)}><text>b</text></button>"
                            L"<slider bind:value={Media.progress}/></line></panel>");
     CHECK(c != nullptr);
     if (!c) return;

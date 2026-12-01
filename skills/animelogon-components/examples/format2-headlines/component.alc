@@ -8,9 +8,9 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
-<network>
-  <allow url="https://feeds.bbci.co.uk/news/*" label="Reads the BBC News headlines"/>
-</network>
+<permissions>
+  <http url="https://feeds.bbci.co.uk/news/*" description="Reads the BBC News headlines"/>
+</permissions>
 
 <sources>
   <rss id="news" url="https://feeds.bbci.co.uk/news/rss.xml" every="1h" max="10"/>

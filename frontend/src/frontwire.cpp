@@ -20,10 +20,10 @@ constexpr size_t kMaxChanges = 256;      // changes in one Vars or Keep
 
 bool Known(uint8_t k) {
     switch ((Kind)k) {
-        case Kind::Start: case Kind::Add: case Kind::Event: case Kind::Key: case Kind::Bind: case Kind::Store: case Kind::Data:
+        case Kind::Start: case Kind::Add: case Kind::Event: case Kind::Bind: case Kind::Store: case Kind::Data:
         case Kind::Session: case Kind::Ready: case Kind::Reply: case Kind::Signal: case Kind::Stop: case Kind::Up: case Kind::Failed:
-        case Kind::Vars: case Kind::Keep: case Kind::Keys: case Kind::Call: case Kind::Act: case Kind::Log: case Kind::Timeout:
-        case Kind::Stopped: case Kind::Write:
+        case Kind::Vars: case Kind::Keep: case Kind::Call: case Kind::Act: case Kind::Log: case Kind::Timeout: case Kind::Stopped:
+        case Kind::Write:
             return true;
     }
     return false;
@@ -207,7 +207,7 @@ private:
 
 bool FromHost(Kind k) {
     switch (k) {
-        case Kind::Up: case Kind::Failed: case Kind::Vars: case Kind::Keep: case Kind::Keys: case Kind::Call: case Kind::Act:
+        case Kind::Up: case Kind::Failed: case Kind::Vars: case Kind::Keep: case Kind::Call: case Kind::Act:
         case Kind::Log: case Kind::Timeout: case Kind::Stopped: case Kind::Write:
             return true;
         default: return false;
@@ -255,8 +255,6 @@ std::string Encode(const Message &m) {
         w.Byte(c.remove ? 1 : 0);
         w.Value(c.value);
     }
-    w.Number(m.names.size());
-    for (const std::wstring &name : m.names) w.Text(name);
     return w.take();
 }
 
@@ -315,10 +313,6 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Name(&c.name) || c.name.empty() || !r.Flag(&c.remove) || !r.Value(&c.value)) return done(r.Fail(L"a change is not one"));
         m.changes.push_back(std::move(c));
     }
-    if (!r.Count(&n, kMaxNames)) return done(false);
-    m.names.resize(n);
-    for (std::wstring &name : m.names)
-        if (!r.Text(&name, kMaxName)) return done(false);
     if (!r.End()) return done(false);
     *out = std::move(m);
     return true;

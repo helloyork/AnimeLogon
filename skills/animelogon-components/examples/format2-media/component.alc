@@ -7,6 +7,11 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
+<permissions>
+  <media allow="read previous toggle next seek progress"
+         description="Shows what plays and skips, pauses, seeks and scrubs it from the lock screen"/>
+</permissions>
+
 {#if Media.state ~= "none"}
   <panel anchor="bottom-left" size="4" margin="6">
     <backdrop shape="plate" opacity="0.28" blur="0.3"/>
@@ -22,13 +27,13 @@
     </line>
     <line gap="0.15">
       <text size="0.45" figures="tabular" opacity="0.6" color={Settings.ink}>{Media.positionText}</text>
-      <button action="media.previous" hover:opacity="1" pressed:scale="0.85">
+      <button on:press={Media.previous()} hover:opacity="1" pressed:scale="0.85">
         <text font="Segoe Fluent Icons" size="0.55" space="2.1" opacity="0.75" color={Settings.ink}>&#xE892;</text>
       </button>
-      <button action="media.toggle" wheel-up="media.seek:+10" wheel-down="media.seek:-10" hover:opacity="1" pressed:scale="0.85">
+      <button on:press={Media.toggle()} on:wheel-up={Media.seek(10)} on:wheel-down={Media.seek(-10)} hover:opacity="1" pressed:scale="0.85">
         <text font="Segoe Fluent Icons" size="0.7" space="0.7" opacity="0.9" color={Settings.ink}>{Media.state == "playing" and "\u{E769}" or "\u{E768}"}</text>
       </button>
-      <button action="media.next" hover:opacity="1" pressed:scale="0.85">
+      <button on:press={Media.next()} hover:opacity="1" pressed:scale="0.85">
         <text font="Segoe Fluent Icons" size="0.55" space="0.7" opacity="0.75" color={Settings.ink}>&#xE893;</text>
       </button>
       <text size="0.45" figures="tabular" space="2.1" opacity="0.6" color={Settings.ink}>{Media.durationText}</text>

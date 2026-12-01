@@ -11,7 +11,7 @@
 // placement also starts one sandbox, not several, as the screen comes up.
 //
 // What a script says comes back to the overlay as checked values only -- its variables, what it
-// keeps, the keys it takes, its calls of the backend, the actions it asks for -- decoded by
+// keeps, its calls of the backend, the actions it asks for -- decoded by
 // frontwire.h's strict decoder, each message length, count and rate held to a limit; a script that
 // breaks any of them is ended and counted against its component. Three crashes or timeouts in a row
 // and a component's frontend is not started again until the component changes, as for a backend; its
@@ -147,7 +147,7 @@ struct Out {
     std::vector<size_t> vars;  // placements whose variables changed (Variables)
     struct Act {
         size_t view = 0;
-        std::wstring action;   // checked: <actions> allows it (alc::ScriptMayAct), within the rate
+        std::wstring action;   // checked: <permissions> declares it (alc::MayAct), within the rate
     };
     std::vector<Act> acts;
     // A call of the component's backend, for the overlay to make (the service runs the backend); its
@@ -167,7 +167,6 @@ struct Out {
         std::vector<Change> changes;
     };
     std::vector<Write> writes;
-    bool keys = false;  // the keys the scripts take changed (Keys)
 };
 
 class Screen {
@@ -196,8 +195,6 @@ public:
     // What happens on the screen:
     // a <button> of `view` calls a script function (skin::Call::script)
     void Event(size_t view, const std::wstring &function, const std::vector<expr::Value> &args);
-    // the screen gave `view` a key its script takes (Keys)
-    void Key(size_t view, const std::wstring &key);
     // a <slider> of `view` asks for `action` (press.h: name.set:N, name.step:+N); true when it binds
     // one of the script's variables, which then holds its new value at once (Variables)
     bool Bind(size_t view, const std::wstring &action);
@@ -216,8 +213,6 @@ public:
     // The variables `view`'s markup reads, as its script last gave them (or as it last kept them), a
     // table; nil for a placement without a script.
     expr::Value Variables(size_t view) const;
-    // The keys `view`'s script takes now, with their virtual-key codes.
-    std::vector<std::pair<unsigned, std::wstring>> Keys(size_t view) const;
     // Whether any frontend process runs or is starting.
     bool Any() const;
     // Stops every process (a moment for its last words), and writes what they kept.

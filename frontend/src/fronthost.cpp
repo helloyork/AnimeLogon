@@ -214,7 +214,6 @@ struct Screen::View {
     std::map<std::wstring, expr::Value> variables; // as the script last gave them
     expr::Value shown;                             // the same as a table, made again when they change
     std::map<std::wstring, expr::Value> kept;      // its <var> variables, as last kept
-    std::vector<std::pair<unsigned, std::wstring>> keys;
     double actsSince = 0, callsSince = 0, writesSince = 0;
     int acts = 0, calls = 0, writes = 0;
     size_t outstanding = 0;
@@ -524,13 +523,9 @@ void Screen::Fail(Entry &e, const std::wstring &why) {
     e.said = true;
     e.dead = true;
     if (e.host) e.host->End(0);
-    // Nothing of its placements' goes on: the keys they took wake the screen again, their calls are
-    // let go.
+    // Nothing of its placements' goes on: their calls are let go.
     for (size_t v : e.views)
-        if (const auto it = views_.find(v); it != views_.end()) {
-            it->second->running = false;
-            it->second->keys.clear();
-        }
+        if (const auto it = views_.find(v); it != views_.end()) it->second->running = false;
     for (auto it = calls_.begin(); it != calls_.end();) it = it->second.component == e.component ? calls_.erase(it) : std::next(it);
 }
 
@@ -598,19 +593,6 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
             e.keepChanged = now;
             break;
         }
-        case Kind::Keys: {
-            std::vector<std::pair<unsigned, std::wstring>> keys;
-            for (const std::wstring &k : m.names) {
-                const unsigned code = alc::KeyCode(k);
-                if (!code || keys.size() >= alc::kMaxKeys) continue;
-                if (std::none_of(keys.begin(), keys.end(), [&](const auto &x) { return x.first == code; })) keys.emplace_back(code, k);
-            }
-            if (keys != view->keys) {
-                view->keys = std::move(keys);
-                out.keys = true;
-            }
-            break;
-        }
         case Kind::Call: {
             if (!expr::IsName(m.text)) return Answer(e, m.instance, m.token, L"undefined");
             if (!c.backend) return Answer(e, m.instance, m.token, L"unavailable");
@@ -625,12 +607,12 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
             break;
         }
         case Kind::Act:
-            if (!alc::ScriptMayAct(c, m.text)) {
+            if (!alc::MayAct(c, m.text)) {
                 // Named for its author, on one line of the log whatever the script put in it.
                 std::wstring asked = m.text;
                 for (wchar_t &ch : asked)
                     if (ch < L' ') ch = L'?';
-                Say(e.component, L"its script asked for " + asked + L", which its <actions> does not allow: it is not done", false);
+                Say(e.component, L"its script asked for " + asked + L", which its <permissions> does not declare: it is not done", false);
                 break;
             }
             if (!Within(now, &view->actsSince, &view->acts, kMaxActsPerSecond)) break;
@@ -664,16 +646,13 @@ Out Screen::Tick() {
         const Host::State state = e.host->state();
         if (e.host->Broken()) {
             Fail(e, L"broke the protocol or sent too much, and was ended");
-            out.keys = true;
         } else if (state == Host::State::Failed) {
             Fail(e, L"could not be started: " + e.host->why());
-            out.keys = true;
         } else if (state == Host::State::Ended) {
             const DWORD code = e.host->ExitCode();
             Fail(e, code == 3 ? L"ran a handler too long and could not be stopped"
                     : code == 10 ? L"had no placement whose script could start"
                                  : Format(L"ended (0x%08lX)", code));
-            out.keys = true;
         }
         if (e.keepDirty && now - e.keepChanged >= kKeepQuiet) WriteKept(e);
     }
@@ -690,18 +669,6 @@ void Screen::Event(size_t view, const std::wstring &function, const std::vector<
     m.instance = (uint32_t)view;
     m.text = function;
     m.values = args;
-    e.host->Send(m);
-}
-
-void Screen::Key(size_t view, const std::wstring &key) {
-    const auto it = views_.find(view);
-    if (it == views_.end() || !it->second->running) return;
-    Entry &e = *entries_[it->second->placement.component];
-    if (!e.host || e.dead) return;
-    Message m;
-    m.kind = Kind::Key;
-    m.instance = (uint32_t)view;
-    m.text = key;
     e.host->Send(m);
 }
 
@@ -816,11 +783,6 @@ void Screen::Signal(const std::wstring &component, const std::wstring &instance,
 expr::Value Screen::Variables(size_t view) const {
     const auto it = views_.find(view);
     return it == views_.end() ? expr::Value() : it->second->shown;
-}
-
-std::vector<std::pair<unsigned, std::wstring>> Screen::Keys(size_t view) const {
-    const auto it = views_.find(view);
-    return it == views_.end() ? std::vector<std::pair<unsigned, std::wstring>>() : it->second->keys;
 }
 
 bool Screen::Any() const {

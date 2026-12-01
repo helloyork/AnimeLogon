@@ -742,11 +742,11 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     add(reads.network, L"the network");
     add(reads.keyboard, L"the keyboard");
     add(reads.store, L"its store");
-    add(reads.cover, L"the cover of what is playing (media.cover)");
-    add(reads.picture, L"the signed-in person's account picture (user.picture)");
-    add(reads.notifications, L"the signed-in person's notifications (notifications.*)");
-    add(reads.calendar, L"their next calendar event (calendar.*)");
-    add(reads.focus, L"Focus and Do not disturb (focus.*)");
+    add(reads.cover, L"the cover of what is playing (Media.cover)");
+    add(reads.picture, L"the signed-in person's account picture (User.picture)");
+    add(reads.notifications, L"the signed-in person's notifications (Notifications.*)");
+    add(reads.calendar, L"their next calendar event (Calendar.*)");
+    add(reads.focus, L"Focus and Do not disturb (Focus.*)");
     *summary = Format(L"format 2 component \"%s\", %zu setting(s), %zu image(s)", c->name.c_str(), c->settings.size(), images);
     if (sounds) *summary += Format(L", %zu sound(s)", sounds);
     if (!what.empty()) *summary += L"; reads " + what;
@@ -778,10 +778,10 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         const auto about = kListed.find(cap.id);
         std::wstring line = about == kListed.end() ? FromUtf8(cap.id) : about->second;
         for (size_t i = 0; i < cap.details.size(); ++i) {
-            // A network row's detail is "<address>\t<words>".
+            // A detail is "<address>\t<words>" or "<key>\t<words>", or the author's words alone.
             std::wstring d = cap.details[i];
             const size_t tab = d.find(L'\t');
-            if (tab != std::wstring::npos) d = d.substr(0, tab) + L" (" + d.substr(tab + 1) + L")";
+            d = tab != std::wstring::npos ? d.substr(0, tab) + L" (" + d.substr(tab + 1) + L")" : L"(" + d + L")";
             line += (i ? L", " : L" ") + d;
         }
         listed += (listed.empty() ? L"" : L"; ") + line;
@@ -795,7 +795,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     if (c->backend) {
         notes->push_back(c->network.empty() ? L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it, without network"
                                             : L"it has a backend: it runs, sandboxed, while a lock screen or the start-up screen shows it; on a "
-                                              L"lock screen it may reach its network list (fetch, ws.connect), never on the start-up screen");
+                                              L"lock screen it may reach the addresses <permissions> declares (fetch, ws.connect), never on the "
+                                              L"start-up screen");
         // Functions the markup calls that the script does not define, as far as reading it shows.
         const std::set<std::wstring> defined = scriptcheck::Defined(c->backend->source);
         for (const std::wstring &name : scriptcheck::Called(*c))
@@ -818,24 +819,17 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                 notes->push_back(L"warning: the markup reads " + name + L", which the frontend script does not seem to set: it reads as nil "
                                  L"until the script sets it");
         }
-        if (!c->scriptActions.empty()) {
-            std::wstring acts;
-            for (const std::wstring &a : c->scriptActions) acts += (acts.empty() ? L"" : L", ") + a;
-            notes->push_back(L"its frontend script may ask for: " + acts + L" (what <actions> allows; act() of anything else is not done)");
+        // The methods it may call beyond those that need nothing declared, as <permissions> declares;
+        // and those it writes out that <permissions> does not declare, which fail where they run.
+        std::wstring may;
+        const std::set<std::wstring> calls = luascan::DottedCalls(c->frontend->source);
+        for (const std::wstring &method : alc::MethodNames()) {
+            std::wstring refused;
+            const bool allowed = alc::MayCall(*c, method, &refused);
+            if (allowed && c->permissions.Needs(method)) may += (may.empty() ? L"" : L", ") + method;
+            if (!allowed && calls.count(method)) notes->push_back(L"warning: the frontend script calls " + method + L"(), which fails there: " + refused);
         }
-        // Actions the script writes out that <actions> does not allow: on a lock screen they are not
-        // done. Only a reminder: what the script computes is not seen here, and <actions> decides.
-        for (const std::wstring &a : luascan::LiteralCalls(c->frontend->source, L"act")) {
-            const std::wstring family = alc::ActionFamily(a);
-            if (std::find(c->scriptActions.begin(), c->scriptActions.end(), family) == c->scriptActions.end())
-                notes->push_back(L"warning: the frontend script calls act(\"" + a + L"\"), which <actions> does not allow: it is not done");
-        }
-        if (!c->scriptKeys.empty()) {
-            std::wstring keys;
-            for (const std::wstring &k : c->scriptKeys) keys += (keys.empty() ? L"" : L", ") + k;
-            notes->push_back(L"its frontend script takes the key(s) " + keys +
-                             L": one key press in all each time the screen comes up goes to a component");
-        }
+        if (!may.empty()) notes->push_back(L"its frontend script may call " + may + L" (what <permissions> declares)");
     }
     if (!c->feed.empty()) {
         // What the person fills in on the Feed page, as the page lists it.
@@ -880,11 +874,11 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
             for (const std::wstring &name : read)
                 notes->push_back(L"the markup reads " + name + L", which no Feed module, backend, push channel or source writes: it is always nil");
     }
-    // Its network list keeps to the rules, public suffixes and all, as the import requires.
+    // The addresses it declares keep to the rules, public suffixes and all, as the import requires.
     if (!netallow::CheckComponent(*c, &why)) problems->push_back(why);
     if (!c->network.empty() && !alc::HasBackend(*c))
-        notes->push_back(L"warning: it has a network list but no backend or sources: only a backend's fetch and ws.connect, and declared "
-                         L"sources, reach the network");
+        notes->push_back(L"warning: it declares <http> or <websocket> addresses but has no backend or sources: only a backend's fetch and "
+                         L"ws.connect, and declared sources, reach the network");
     // Its declared sources, as AnimeLogon's own backend program fetches them.
     for (const alc::Source &src : c->sources) {
         static const wchar_t *const kKinds[] = {L"JSON", L"an RSS or Atom feed", L"an iCalendar file", L"a picture"};

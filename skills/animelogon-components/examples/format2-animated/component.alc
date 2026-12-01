@@ -8,6 +8,10 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
+<permissions>
+  <media allow="read" description="Shows the title of what plays, and whether it plays"/>
+</permissions>
+
 {#if Media.state ~= "none"}
   <panel anchor="bottom-left" size="4" margin="6">
     <shadow blur="0.1" opacity="0.35"/>

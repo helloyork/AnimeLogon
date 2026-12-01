@@ -14,7 +14,7 @@
     <sound src="assets/chime.m4a" volume="0.8"/>
   {/if}
   <line>
-    <button action="component.page.next" sound="assets/click.m4a" pressed:scale="0.97">
+    <button on:press={Component.nextPage()} sound="assets/click.m4a" pressed:scale="0.97">
       {#if Component.page == 1}
         <text weight="semibold" figures="tabular" color={Settings.ink}>{Time.text}</text>
       {:else}

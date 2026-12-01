@@ -1,9 +1,10 @@
-// The addresses a format 2 component's backend may reach (alc.h <network>), and the addresses its
+// The addresses a format 2 component's backend may reach (alc.h <permissions>), and the addresses its
 // requests go to, as AnimeLogon reads both: at import, where a list that breaks the rules keeps the
 // component out, and in the network process (backend/src/fetcher.cpp), which checks every request
 // and every redirect against the list before anything is sent.
 //
-// An entry of the list is written <allow url="https://api.example.com/v1/*" label="..."/>:
+// An entry of the list is written <http url="https://api.example.com/v1/*" description="..."/> (or
+// <websocket url="wss://...">) in <permissions>:
 //   scheme   https, http (fetch) or wss, ws (ws.connect), always written
 //   host     a name, or *. and a name: the name's subdomains at any depth, never the name itself.
 //            The name after *. may not be a public suffix (psl.h): *.example.com, *.api.example.com
@@ -93,10 +94,10 @@ bool IsLocalHost(const std::wstring &host, bool ip, bool ipv6);
 // link-local, shared (100.64.0.0/10) or unspecified.
 bool IsLocalAddress(const std::wstring &address);
 
-// The whole of a component's network list as the import checks it (in psl.cpp): every url entry
-// reads and is admissible, every host entry names one of its Feed <host> modules, and every <secret>
-// module's bind is such an entry or names a <host> module. A component with <secret> modules has a
-// <network> list.
+// The whole of the addresses a component declares as the import checks them (in psl.cpp): every url
+// entry reads and is admissible, every host entry names one of its Feed <host> modules, and every
+// <secret> module's bind is such an entry or names a <host> module. A component with <secret>
+// modules declares addresses.
 bool CheckComponent(const alc::Component &component, std::wstring *why = nullptr);
 
 }  // namespace animelogon::netallow

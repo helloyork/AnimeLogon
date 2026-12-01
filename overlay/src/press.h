@@ -56,13 +56,9 @@ struct Outcome {
     // shows its pending: until the answer comes.
     animelogon::skin::Call call;
     std::wstring button;
-    // A key the instance's frontend script takes (its on_key), as <keys take> names it: the key goes
-    // to the script.
-    std::wstring key;
 
     bool operator==(const Outcome &o) const {
-        return wake == o.wake && action == o.action && instance == o.instance && sound == o.sound && call == o.call && button == o.button &&
-               key == o.key;
+        return wake == o.wake && action == o.action && instance == o.instance && sound == o.sound && call == o.call && button == o.button;
     }
 };
 

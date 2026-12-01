@@ -447,7 +447,7 @@ namespace {
 
 const wchar_t *const kWeather = LR"(<settings><place id="where" label="Place" default="31.23,121.47"/></settings>
 <feed><text id="city" label="City"/><secret id="key" label="Key" bind="https://api.example.com/*"/></feed>
-<network><allow url="https://api.example.com/v1/*" label="Weather"/></network>
+<permissions><http url="https://api.example.com/v1/*" description="Weather"/></permissions>
 <sources>
   <http id="wx" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
     <number id="temp" json="current.temp"/>
@@ -482,9 +482,9 @@ TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
         if (why.find(words) == std::wstring::npos) std::printf("  %ls\n", why.c_str());
         return why.find(words) != std::wstring::npos;
     };
-    const std::wstring list = L"<network><allow url=\"https://api.example.com/v1/*\" label=\"x\"/></network>\n";
+    const std::wstring list = L"<permissions><http url=\"https://api.example.com/v1/*\" description=\"x\"/></permissions>\n";
     const std::wstring panel = L"<panel><text>a</text></panel>\n";
-    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://other.example.com/x\"/></sources>" + panel, L"not on the component's network list"));
+    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://other.example.com/x\"/></sources>" + panel, L"is not an address the component declares"));
     CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/{Settings.city}\"/></sources>" + panel, L"names no setting"));
     CHECK(refused(L"<settings><text id=\"h\" label=\"h\"/></settings>" + list +
                       L"<sources><rss id=\"n\" url=\"https://{Settings.h}.example.com/v1/x\"/></sources>" + panel,
@@ -502,12 +502,12 @@ TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
                          L"<header name=\"Host\" value=\"x\"/></http></sources>" + panel,
                   L"AnimeLogon's to send"));
     CHECK(refused(L"<feed><host id=\"ha\" label=\"HA\"/></feed>" + list + L"<sources><rss id=\"n\" url=\"{Feed.ha}/x\"/></sources>" + panel,
-                  L"does not allow"));
+                  L"which <permissions> does not declare: <http host={Feed.ha}"));
     // A Feed address with its entry, and a private link that is a secret alone, are taken.
-    CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><network><allow host=\"feed.ha\" label=\"HA\"/></network>"
+    CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><permissions><http host={Feed.ha} description=\"HA\"/></permissions>"
                 L"<sources><http id=\"n\" url=\"{Feed.ha}/api/states\"><text id=\"s\" json=\"state\"/></http></sources>" + panel));
     CHECK(Parse(L"<feed><secret id=\"ics\" label=\"Link\" bind=\"https://calendar.example.com/*\"/></feed>"
-                L"<network><allow url=\"https://calendar.example.com/*\" label=\"c\"/></network>"
+                L"<permissions><http url=\"https://calendar.example.com/*\" description=\"c\"/></permissions>"
                 L"<sources><calendar id=\"cal\" url=\"{Secret.ics}\" days=\"14\"/></sources>" + panel));
 }
 
@@ -585,7 +585,7 @@ TEST(TheSourcesProgramFetchesForEachSettingAndKeepsWhatItRead) {
 }
 
 TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
-    const wchar_t *alcText = LR"(<network><allow url="https://api.example.com/*" label="x"/></network>
+    const wchar_t *alcText = LR"(<permissions><http url="https://api.example.com/*" description="x"/></permissions>
 <sources><http id="wx" url="https://api.example.com/now"><number id="temp" json="t"/></http></sources>
 <panel><text>{Store.wx.temp}</text></panel>)";
     // Tried long ago: due at once.
@@ -635,7 +635,7 @@ TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
 TEST(ABackendMakesPicturesFromBinaryBytesAndOnlyPixelsLeave) {
     const std::string png = Png(300, 150);
     Bench b;
-    CHECK(b.Start(LR"(<network><allow url="https://img.example.com/*" label="x"/></network>
+    CHECK(b.Start(LR"(<permissions><http url="https://img.example.com/*" description="x"/></permissions>
 <script lang="lua" context="service">
 function Service.get()
   local res = fetch("https://img.example.com/a.png", {binary = true})
@@ -740,7 +740,7 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
     } leave{dir};
     const std::string png = Png(120, 60);
     const std::string alcText = "<meta format=\"2\" name=\"Pictures\" author=\"t\"/>\n"
-                                "<network><allow url=\"https://api.example.com/*\" label=\"x\"/></network>\n"
+                                "<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>\n"
                                 "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
                                 "<store><text id=\"pic\"/><number id=\"w\"/><text id=\"parsed\"/></store>\n"
                                 "<script lang=\"lua\" context=\"service\">\n"
@@ -814,7 +814,7 @@ TEST(SourcesAloneStartNoBackendOnTheStartUpScreen) {
         ~Leave() { secure::RemoveTree(dir); }
     } leave{dir};
     const std::string alcText = "<meta format=\"2\" name=\"Alone\" author=\"t\"/>\n"
-                                "<network><allow url=\"https://api.example.com/*\" label=\"x\"/></network>\n"
+                                "<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>\n"
                                 "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
                                 "<panel><text>{Store.news and Store.news.title}</text></panel>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);

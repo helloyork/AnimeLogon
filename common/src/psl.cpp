@@ -112,11 +112,11 @@ bool CheckComponent(const alc::Component &component, std::wstring *why) {
         if (a.url.empty()) continue;  // a <host> module's, which the reader checked is there
         Pattern p;
         std::wstring inner;
-        if (!ParsePattern(a.url, &p, &inner) || !Admissible(p, &inner)) return Fail(why, L"<allow url=\"" + a.url + L"\">: " + inner);
+        if (!ParsePattern(a.url, &p, &inner) || !Admissible(p, &inner)) return Fail(why, (a.socket ? L"<websocket url=\"" : L"<http url=\"") + a.url + L"\">: " + inner);
     }
     for (const alc::FeedModule &m : component.feed) {
         if (m.kind != alc::ModuleKind::Secret) continue;
-        if (component.network.empty()) return Fail(why, L"the secret " + m.id + L" goes with a <network> list naming where requests may go");
+        if (component.network.empty()) return Fail(why, L"the secret " + m.id + L" goes with the addresses <permissions> declares, where requests may go");
         if (m.bind.rfind(L"feed.", 0) == 0) continue;
         Pattern p;
         std::wstring inner;

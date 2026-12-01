@@ -63,7 +63,7 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 <channel listen="dev.in" into="pushed" label="In"/>
 <channel listen="dev.raw" label="Raw"/>
 <channel emit="dev.out" label="Out"/>
-<network><allow url="https://example.invalid/*" label="Test"/></network>
+<permissions><http url="https://example.invalid/*" description="Test"/></permissions>
 <store>
   <number id="starts" default="0"/>
   <text id="session"/>
@@ -90,12 +90,14 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 )";
 
 const char *kFrontComponent = R"(<meta format="2" name="Dev front" author="tests"/>
-<actions allow="system.volume.set"/>
+<permissions>
+  <system allow="volume" description="Turns the volume to 30%"/>
+  <keys key="space" action={bump(10)} description="Counts ten"/>
+</permissions>
 <var><number id="count" default="0"/></var>
 <script lang="lua">
-  function bump() count = count + 1 end
-  function loud() act("system.volume.set", 30) end
-  on_key("space", function() count = count + 10 end)
+  function bump(n) count = count + (n or 1) end
+  function loud() System.setVolume(0.3) end
 </script>
 <panel><line><button on:press={bump()}><text>{count}</text></button></line></panel>
 )";
@@ -214,7 +216,7 @@ Network StandIn(const std::string &png, std::vector<std::wstring> *asked) {
 
 const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="tests"/>
 <settings><text id="city" label="City" default="a"/></settings>
-<network><allow url="https://example.invalid/*" label="Test"/></network>
+<permissions><http url="https://example.invalid/*" description="Test"/></permissions>
 <sources>
   <http id="wx" every="5m" url="https://example.invalid/wx?city={Settings.city}"><number id="temp" json="current.t"/></http>
   <image-url id="pic" every="5m" size="64" url="https://example.invalid/pic.png"/>
@@ -226,7 +228,7 @@ const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="t
 )";
 
 const char *kBinaryComponent = R"(<meta format="2" name="Dev binary" author="tests"/>
-<network><allow url="https://example.invalid/*" label="Test"/></network>
+<permissions><http url="https://example.invalid/*" description="Test"/></permissions>
 <store><text id="cover"/></store>
 <script lang="lua" context="service">
   function Service.get()

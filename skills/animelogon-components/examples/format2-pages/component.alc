@@ -9,10 +9,10 @@
 <panel anchor="bottom-left" size="5" margin="6">
   <backdrop shape="plate" opacity="0.25" blur="0.3"/>
   <line>
-    <button action="component.page.previous" hover:opacity="1" pressed:scale="0.85">
+    <button on:press={Component.previousPage()} hover:opacity="1" pressed:scale="0.85">
       <text font="Segoe Fluent Icons" size="0.45" opacity="0.55" color={Settings.ink}>&#xE76B;</text>
     </button>
-    <button action="component.page.next" longpress="wake" wheel-up="component.page.previous" wheel-down="component.page.next">
+    <button on:press={Component.nextPage()} on:longpress={Screen.wake()} on:wheel-up={Component.previousPage()} on:wheel-down={Component.nextPage()}>
       {#if Component.page == 1}
         <text weight="semibold" figures="tabular" space="0.3" color={Settings.ink}>{Time.text}</text>
       {:else if Component.page == 2}
@@ -21,19 +21,19 @@
         <text figures="tabular" space="0.3" color={Settings.ink} transition:fade>{Battery.percent and Battery.percent .. "%" or "--"}</text>
       {/if}
     </button>
-    <button action="component.page.next" hover:opacity="1" pressed:scale="0.85">
+    <button on:press={Component.nextPage()} hover:opacity="1" pressed:scale="0.85">
       <text font="Segoe Fluent Icons" size="0.45" opacity="0.55" space="0.3" color={Settings.ink}>&#xE76C;</text>
     </button>
   </line>
   <!-- An action is words, never an expression, so each dot names its own page. -->
   <line gap="0.15">
-    <button action="component.page.set:1">
+    <button on:press={Component.setPage(1)}>
       <shape kind="ellipse" width="0.14" height="0.14" color={Settings.ink} opacity={Component.page == 1 and 0.9 or 0.3}/>
     </button>
-    <button action="component.page.set:2">
+    <button on:press={Component.setPage(2)}>
       <shape kind="ellipse" width="0.14" height="0.14" space="0.12" color={Settings.ink} opacity={Component.page == 2 and 0.9 or 0.3}/>
     </button>
-    <button action="component.page.set:3">
+    <button on:press={Component.setPage(3)}>
       <shape kind="ellipse" width="0.14" height="0.14" space="0.12" color={Settings.ink} opacity={Component.page == 3 and 0.9 or 0.3}/>
     </button>
   </line>

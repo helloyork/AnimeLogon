@@ -10,6 +10,7 @@ import { send, thumbUrl } from '../native';
 import { copyText, favoritesFirst, getState, openDialog, openFeed, openTheme, setState, themeOf, useStore } from '../store';
 import type { ComponentEntry, ComponentLog } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
+import { capabilityDetail } from '../dialogs/Capabilities';
 import { byline, ComponentPicture, countLabel, type Filter, isRecent, KINDS, kindName, kindOf, matches, passes, type Sort, sorted, SOURCES, sourceName } from './shared';
 
 export function ComponentsPage() {
@@ -199,7 +200,13 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
           <ul className="ccan">
             {lines.map(x => (
               <li key={x.id}>
-                <span>{tr(`capability.${x.id}` as Key)}{x.details.length > 0 && <span className="t-cap"> · {joined(x.details)}</span>}</span>
+                <span>
+                  {tr(`capability.${x.id}` as Key)}
+                  {/* What each detail names (an address, a key), or the author's words where it names nothing. */}
+                  {x.details.length > 0 && (
+                    <span className="t-cap"> · {joined(x.details.map(d => capabilityDetail(x.id, d)).map(({ what, words }) => what || words))}</span>
+                  )}
+                </span>
                 <span className="t-cap">{tr(`capability.${x.id}.detail` as Key)}</span>
               </li>
             ))}

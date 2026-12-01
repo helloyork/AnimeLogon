@@ -330,7 +330,7 @@ bool Apply(const alc::Component &component, const Value &current, const Write &w
         const bool source = store && !module && !entry &&
                             std::any_of(component.sources.begin(), component.sources.end(), [&](const alc::Source &s) { return s.id == c.key; });
         // A secret never sits in the store, whoever writes; a host is the person's alone, since
-        // the network list may name it.
+        // the addresses <permissions> declares may name it.
         if (module && module->kind == alc::ModuleKind::Secret) return Refuse(why, c.key + L" is a secret, kept apart from the store");
         if (module && module->kind == alc::ModuleKind::Host && write.source != Source::Feed)
             return Refuse(why, L"Feed." + c.key + L" is an address the person fills in on the Feed page, and nothing else writes it");

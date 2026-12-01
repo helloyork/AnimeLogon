@@ -719,15 +719,27 @@ private:
         }
     }
 
-    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call -- a function of
-    // the backend (service.name) or of the frontend script -- with their arguments as they are now
-    // (skin::Call).
+    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call -- a built-in
+    // method (its action), a function of the backend (Service.name) or of the frontend script --
+    // with their arguments as they are now (skin::Call).
     void Calls(const Node &n, const expr::Scope &scope, skin::Button *button) {
         for (const Directive &d : n.directives) {
             if (d.kind != Directive::Kind::On || d.value.kind != Attribute::Kind::Expression || d.value.expression < 0 ||
                 (size_t)d.value.expression >= c_.expressions.size())
                 continue;
             const expr::Expression &e = c_.expressions[d.value.expression];
+            // A built-in method is the lock screen's action it stands for, its arguments as they are
+            // now (alc::MethodAction); one that cannot be carried out with them does nothing.
+            if (IsMethod(e.callee())) {
+                std::wstring *action = d.value.name == L"press"        ? &button->action
+                                       : d.value.name == L"longpress"  ? &button->longpress
+                                       : d.value.name == L"wheel-up"   ? &button->wheelUp
+                                       : d.value.name == L"wheel-down" ? &button->wheelDown
+                                                                       : nullptr;
+                std::vector<Value> args;
+                if (action && expr::Arguments(e, scope, &args, &budget_) && !MethodAction(e.callee(), args, c_.pages, action)) action->clear();
+                continue;
+            }
             const bool service = e.callee().compare(0, 8, L"Service.") == 0;
             if (!service && !c_.frontend) continue;
             skin::Call *call = d.value.name == L"press"        ? &button->callPress
@@ -1000,16 +1012,14 @@ Reads ReadsOf(const Component &c) {
                         if (binds(L"System.volume") || binds(L"System.brightness")) r.system = true;
                     }
             if (n.kind == Node::Kind::Element && n.name == L"button") {
-                for (const Attribute &a : n.attributes) {
-                    if (a.kind != Attribute::Kind::Literal) continue;
-                    if (ParseSystemAction(a.literal, nullptr)) r.system = true;
-                    if (ParseMediaAction(a.literal, nullptr)) r.controlsMedia = true;
+                for (const Directive &d : n.directives) {
+                    if (d.kind != Directive::Kind::On || d.value.expression < 0 || (size_t)d.value.expression >= c.expressions.size()) continue;
+                    const std::wstring &callee = c.expressions[d.value.expression].callee();
+                    // A button that calls the backend shows its pending: while the call is out.
+                    if (callee.compare(0, 8, L"Service.") == 0) r.service = true;
+                    if (callee.compare(0, 7, L"System.") == 0) r.system = true;
+                    if (callee.compare(0, 6, L"Media.") == 0) r.controlsMedia = true;
                 }
-                // A button that calls the backend shows its pending: while the call is out.
-                for (const Directive &d : n.directives)
-                    if (d.kind == Directive::Kind::On && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size() &&
-                        c.expressions[d.value.expression].callee().compare(0, 8, L"Service.") == 0)
-                        r.service = true;
             }
             scan(n.children);
             for (const auto &b : n.branches) scan(b);
@@ -1021,13 +1031,19 @@ Reads ReadsOf(const Component &c) {
         if (ParseSystemAction(k.action, nullptr)) r.system = true;
         if (ParseMediaAction(k.action, nullptr)) r.controlsMedia = true;
     }
-    // What <actions> lets the frontend script's act() ask for acts on the machine or what plays just as a button would
-    // (each family made a whole action to read it: system.volume.set:1).
-    for (const std::wstring &family : c.scriptActions) {
-        const std::wstring action = IsAction(family, c.pages) ? family : IsAction(family + L":1", c.pages) ? family + L":1" : family + L":+1";
-        if (ParseSystemAction(action, nullptr)) r.system = true;
-        if (ParseMediaAction(action, nullptr)) r.controlsMedia = true;
-    }
+    // What <permissions> declares: the frontend script may act on the machine or on what plays, and
+    // the signed-in person's own data is read only where it is declared (and gathered only then).
+    const Permissions &p = c.permissions;
+    if (p.volume || p.brightness) r.system = true;
+    for (const std::wstring &word : p.media)
+        if (word != L"read" && word != L"cover") r.controlsMedia = true;
+    r.media = r.media && (p.Media(L"read") || p.Media(L"cover"));
+    if (p.Media(L"read")) r.media = true;
+    r.cover = p.Media(L"cover");
+    r.picture = p.picture;
+    r.notifications = p.notifications;
+    r.calendar = p.calendar;
+    r.focus = p.focus;
     r.script = !c.variables.empty();
     if (r.controlsMedia) r.media = true;
     return r;

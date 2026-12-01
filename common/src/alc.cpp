@@ -264,13 +264,146 @@ bool IsAction(const std::wstring &action, int pages) {
     return action.compare(0, set.size(), set) == 0 && PageNumber(action.substr(set.size()), pages) > 0;
 }
 
-std::wstring ActionFamily(const std::wstring &action) { return action.substr(0, action.find(L':')); }
+bool Permissions::Media(std::wstring_view word) const { return std::find(media.begin(), media.end(), word) != media.end(); }
 
-bool ScriptMayAct(const Component &component, const std::wstring &action) {
-    if (!component.frontend || !IsAction(action, component.pages)) return false;
-    const std::wstring family = ActionFamily(action);
-    return std::find(component.scriptActions.begin(), component.scriptActions.end(), family) != component.scriptActions.end();
+namespace {
+
+// The built-in methods: each with its arguments and what it stands for (MethodAction), and what
+// <permissions> must say for it (`need`: "volume", "brightness", a <media allow> word, or nothing).
+struct Method {
+    const wchar_t *name;
+    int args;
+    const wchar_t *need;
+};
+const Method kMethods[] = {
+    {L"Screen.wake", 0, L""},           {L"Screen.displayOff", 0, L""},       {L"Component.nextPage", 0, L""},
+    {L"Component.previousPage", 0, L""}, {L"Component.setPage", 1, L""},      {L"System.setVolume", 1, L"volume"},
+    {L"System.stepVolume", 1, L"volume"}, {L"System.toggleMute", 0, L"volume"}, {L"System.setBrightness", 1, L"brightness"},
+    {L"System.stepBrightness", 1, L"brightness"}, {L"Media.play", 0, L"play"}, {L"Media.pause", 0, L"pause"},
+    {L"Media.toggle", 0, L"toggle"},     {L"Media.next", 0, L"next"},          {L"Media.previous", 0, L"previous"},
+    {L"Media.seek", 1, L"seek"},         {L"Media.setProgress", 1, L"progress"}, {L"Media.stepProgress", 1, L"progress"},
+    {L"Wallpaper.setVolume", 1, L""},    {L"Wallpaper.stepVolume", 1, L""},    {L"Wallpaper.toggleMute", 0, L""},
+    {L"Wallpaper.toggle", 0, L""},       {L"Wallpaper.pause", 0, L""},         {L"Wallpaper.play", 0, L""},
+    {L"Theme.next", 0, L""},             {L"Theme.previous", 0, L""},
+};
+
+const Method *FindMethod(std::wstring_view callee) {
+    for (const Method &m : kMethods)
+        if (callee == m.name) return &m;
+    return nullptr;
 }
+
+// A whole number of percent from a level 0..1 (`step`: a step -1..1, not 0, written with its sign).
+bool Percent(const expr::Value &v, bool step, std::wstring *out) {
+    if (v.type() != expr::Value::Type::Number || !std::isfinite(v.number())) return false;
+    const double x = v.number();
+    if (step ? (x < -1.0 || x > 1.0) : (x < 0.0 || x > 1.0)) return false;
+    const long n = std::lround(x * 100.0);
+    if (step && n == 0) return false;
+    *out = step ? (n > 0 ? L"+" : L"-") + std::to_wstring(std::labs(n)) : std::to_wstring(n);
+    return true;
+}
+
+}  // namespace
+
+bool IsMethod(std::wstring_view callee) { return FindMethod(callee) != nullptr; }
+
+bool Permissions::Needs(std::wstring_view callee) {
+    const Method *m = FindMethod(callee);
+    return m && m->need[0] != 0;
+}
+
+std::vector<std::wstring> MethodNames() {
+    std::vector<std::wstring> out;
+    for (const Method &m : kMethods) out.push_back(m.name);
+    return out;
+}
+
+int MethodArgs(std::wstring_view callee) {
+    const Method *m = FindMethod(callee);
+    return m ? m->args : -1;
+}
+
+bool MethodAction(const std::wstring &callee, const std::vector<expr::Value> &args, int pages, std::wstring *action) {
+    const Method *m = FindMethod(callee);
+    if (!m || (int)args.size() != m->args) return false;
+    const std::wstring name = callee;
+    std::wstring n;
+    auto set = [&](const wchar_t *what, bool step) {
+        if (!Percent(args[0], step, &n)) return false;
+        *action = std::wstring(what) + (step ? L".step:" : L".set:") + n;
+        return true;
+    };
+    if (name == L"Screen.wake") return *action = L"wake", true;
+    if (name == L"Screen.displayOff") return *action = L"display.off", true;
+    if (name == L"Component.nextPage") return *action = L"component.page.next", true;
+    if (name == L"Component.previousPage") return *action = L"component.page.previous", true;
+    if (name == L"Component.setPage") {
+        const expr::Value &v = args[0];
+        if (v.type() != expr::Value::Type::Number || v.number() != std::floor(v.number()) || v.number() < 1 || v.number() > std::max(1, pages))
+            return false;
+        return *action = L"component.page.set:" + std::to_wstring((long)v.number()), true;
+    }
+    if (name == L"System.setVolume") return set(L"system.volume", false);
+    if (name == L"System.stepVolume") return set(L"system.volume", true);
+    if (name == L"System.toggleMute") return *action = L"system.mute.toggle", true;
+    if (name == L"System.setBrightness") return set(L"system.brightness", false);
+    if (name == L"System.stepBrightness") return set(L"system.brightness", true);
+    if (name == L"Media.seek") {
+        const expr::Value &v = args[0];
+        if (v.type() != expr::Value::Type::Number || !std::isfinite(v.number())) return false;
+        const long s = std::lround(v.number());
+        if (s == 0 || s < -3600 || s > 3600) return false;
+        return *action = L"media.seek:" + std::wstring(s > 0 ? L"+" : L"-") + std::to_wstring(std::labs(s)), true;
+    }
+    if (name == L"Media.setProgress") return set(L"media.progress", false);
+    if (name == L"Media.stepProgress") return set(L"media.progress", true);
+    if (name.compare(0, 6, L"Media.") == 0) return *action = L"media." + name.substr(6), true;
+    if (name == L"Wallpaper.setVolume") return set(L"wallpaper.volume", false);
+    if (name == L"Wallpaper.stepVolume") return set(L"wallpaper.volume", true);
+    if (name == L"Wallpaper.toggleMute") return *action = L"wallpaper.mute.toggle", true;
+    if (name.compare(0, 10, L"Wallpaper.") == 0) return *action = L"wallpaper." + name.substr(10), true;
+    if (name == L"Theme.next") return *action = L"theme.next", true;
+    if (name == L"Theme.previous") return *action = L"theme.previous", true;
+    return false;
+}
+
+bool MayCall(const Component &component, std::wstring_view callee, std::wstring *why) {
+    const Method *m = FindMethod(callee);
+    if (!m) return *why = std::wstring(callee) + L" is not a method AnimeLogon has", false;
+    const std::wstring need = m->need;
+    const Permissions &p = component.permissions;
+    if (need.empty()) return true;
+    if (need == L"volume" && !p.volume) return *why = std::wstring(callee) + L" is not declared: add volume to <system allow>", false;
+    if (need == L"brightness" && !p.brightness)
+        return *why = std::wstring(callee) + L" is not declared: add brightness to <system allow>", false;
+    if (need != L"volume" && need != L"brightness" && !p.Media(need))
+        return *why = std::wstring(callee) + L" is not declared: add " + need + L" to <media allow>", false;
+    return true;
+}
+
+bool MayAct(const Component &component, const std::wstring &action) {
+    if (!IsAction(action, component.pages)) return false;
+    // The method the action stands for, as its family names it.
+    const std::wstring family = ActionFamily(action);
+    static const struct {
+        const wchar_t *family, *method;
+    } kFamilies[] = {{L"system.volume.set", L"System.setVolume"},   {L"system.volume.step", L"System.stepVolume"},
+                     {L"system.mute.toggle", L"System.toggleMute"},  {L"system.brightness.set", L"System.setBrightness"},
+                     {L"system.brightness.step", L"System.stepBrightness"}, {L"media.play", L"Media.play"},
+                     {L"media.pause", L"Media.pause"},               {L"media.toggle", L"Media.toggle"},
+                     {L"media.next", L"Media.next"},                 {L"media.previous", L"Media.previous"},
+                     {L"media.seek", L"Media.seek"},                 {L"media.progress.set", L"Media.setProgress"},
+                     {L"media.progress.step", L"Media.stepProgress"}};
+    for (const auto &f : kFamilies)
+        if (family == f.family) {
+            std::wstring why;
+            return MayCall(component, f.method, &why);
+        }
+    return true;  // the screen's own, the pages, the wallpaper and the themes need nothing declared
+}
+
+std::wstring ActionFamily(const std::wstring &action) { return action.substr(0, action.find(L':')); }
 
 const std::vector<std::wstring> &DataParts() {
     static const std::vector<std::wstring> parts = {L"Battery", L"Power", L"Media", L"System", L"Network", L"Keyboard", L"Wallpaper", L"User"};
@@ -280,9 +413,11 @@ const std::vector<std::wstring> &DataParts() {
 std::vector<std::wstring> ScriptData(const Component &component) {
     if (!component.frontend) return {};
     std::vector<std::wstring> out;
+    const Permissions &p = component.permissions;
     for (const std::wstring &part : DataParts()) {
-        bool whole = false;
-        if (!luascan::FieldsOf(component.frontend->source, part, &whole).empty() || whole) out.push_back(part);
+        if (part == L"Media" && !p.Media(L"read") && !p.Media(L"cover")) continue;
+        if (part == L"User" && !p.picture) continue;
+        out.push_back(part);
     }
     return out;
 }
@@ -1310,10 +1445,11 @@ public:
                 message_ = L"the id " + m.id + L" is both a setting and a Feed module: a setting is each placement's, a Feed module the component's data";
                 return Failed(error);
             }
-        // What the network list and the secrets name of the Feed is there, whichever came first.
+        // What the addresses and the secrets name of the Feed is there, whichever came first.
         for (const Allow &a : out_->network)
             if (!a.module.empty() && !IsHostModule(a.module)) {
-                message_ = L"<allow host=\"feed." + a.module + L"\"> names no <host> module of the component's <feed>";
+                message_ = std::wstring(a.socket ? L"<websocket" : L"<http") + L" host={Feed." + a.module +
+                           L"}> names no <host> module of the component's <feed>";
                 return Failed(error);
             }
         for (const FeedModule &m : out_->feed)
@@ -1333,11 +1469,25 @@ public:
             }
             if (std::find(out_->variables.begin(), out_->variables.end(), name) == out_->variables.end()) out_->variables.push_back(name);
         }
-        if (out_->frontend && !ReadFrontend()) return Failed(error);
-        if (!out_->scriptActions.empty() && !out_->frontend) {
-            Fail(actionsAt_, L"<actions> lists what a frontend script's act() may ask for: it needs <script lang=\"lua\">");
-            return Failed(error);
+        // What a key calls is there to call, and allowed.
+        for (size_t i = 0; i < out_->keys.size(); ++i) {
+            const KeyTake &k = out_->keys[i];
+            std::wstring why;
+            if (!k.action.empty() && !MayCall(*out_, keyCallees_[i], &why)) {
+                Fail(keysAt_[i], L"the key " + k.key + L": " + why);
+                return Failed(error);
+            }
+            if (!k.function.empty() && k.script && !out_->frontend) {
+                Fail(keysAt_[i], k.function + L" needs a frontend script (<script lang=\"lua\">)");
+                return Failed(error);
+            }
+            if (!k.function.empty() && !k.script && !out_->backend) {
+                Fail(keysAt_[i], L"Service." + k.function + L" needs a backend script (<script lang=\"lua\" context=\"service\">)");
+                return Failed(error);
+            }
         }
+        // A slider sets what <permissions> declares.
+        if (!CheckSliderPermissions(out_->markup)) return Failed(error);
         // The Store's keys are its own: never a Feed module's id, nor a source's (which keeps a key of its
         // own in the same block).
         for (const Entry &e : out_->store) {
@@ -1833,7 +1983,7 @@ private:
                 if (p->empty() || !compiled.Compile(*p, &why)) return Fail(eat, L"the pattern of " + m.id + L": " + (p->empty() ? L"it is empty" : why));
                 m.pattern = *p;
             }
-            // Where its value may go: an address pattern of the network list's form, or a <host>
+            // Where its value may go: an address pattern of the form <http url> takes, or a <host>
             // module (checked once the whole file is read).
             m.bind = Get(e, L"bind");
             if (m.bind.empty()) return Fail(eat, L"the secret " + m.id + L" needs bind: the addresses its value may be sent to");
@@ -2166,47 +2316,15 @@ private:
         return true;
     }
 
-    // The network list (netallow.h): each entry's form here; whether a wildcard covers a public
+    // The addresses <permissions> declares (netallow.h): each entry's form here; whether a wildcard covers a public
     // suffix is the import's to check (netallow::CheckComponent), with the list of suffixes.
-    bool Network(const xml::Element &section, size_t at) {
-        if (!section.attributes.empty()) return Fail(at, L"<network> has no attributes");
-        for (const xml::Element &e : section.children) {
-            const size_t eat = starts_[e.line - 1];
-            if (e.name != L"allow") return Fail(eat, L"<network> holds <allow> entries");
-            if (!OnlyAttributes(e, {L"url", L"host", L"label"})) return false;
-            if (!e.Find(L"url") == !e.Find(L"host")) return Fail(eat, L"an <allow> has a url or a host");
-            Allow a;
-            a.label = Get(e, L"label");
-            if (a.label.empty() || a.label.size() > kMaxLabel || HasControl(a.label))
-                return Fail(eat, L"an <allow> needs a label of at most 80 characters saying what the address is for");
-            if (e.Find(L"url")) {
-                a.url = Get(e, L"url");
-                netallow::Pattern p;
-                std::wstring why;
-                if (!netallow::ParsePattern(a.url, &p, &why)) return Fail(eat, L"<allow url=\"" + a.url + L"\">: " + why);
-                for (const Allow &b : out_->network)
-                    if (b.url == a.url) return Fail(eat, L"the address " + a.url + L" is allowed twice");
-            } else {
-                const std::wstring host = Get(e, L"host");
-                if (host.rfind(L"feed.", 0) != 0 || !IsSettingId(host.substr(5)))
-                    return Fail(eat, L"<allow host> names a <host> module of the Feed: host=\"feed.<id>\"");
-                a.module = host.substr(5);
-                for (const Allow &b : out_->network)
-                    if (b.module == a.module) return Fail(eat, L"the address feed." + a.module + L" is allowed twice");
-            }
-            if (out_->network.size() >= netallow::kMaxEntries) return Fail(eat, L"a component's network list has at most 32 entries");
-            out_->network.push_back(std::move(a));
-        }
-        return true;
-    }
-
     bool IsHostModule(const std::wstring &id) const {
         const FeedModule *m = FindModule(out_->feed, id);
         return m && m->kind == ModuleKind::Host;
     }
 
     // <sources> (alc.h): each source's form here; what it names of the rest of the file -- settings,
-    // Feed modules, the network list -- once the whole file is read (CheckSources).
+    // Feed modules, the addresses -- once the whole file is read (CheckSources).
     bool Sources(const xml::Element &section, size_t at) {
         if (!section.attributes.empty()) return Fail(at, L"<sources> has no attributes");
         for (const xml::Element &e : section.children) {
@@ -2313,7 +2431,7 @@ private:
     }
 
     // What each source names: settings and Feed modules that are there and that an address can take,
-    // its key in the store free, its address on the network list.
+    // its key in the store free, its address one <permissions> declares.
     bool CheckSources() {
         for (Source &s : out_->sources) {
             const std::wstring said = L"the source " + s.id + L": ";
@@ -2376,8 +2494,8 @@ private:
                     return false;
                 }
                 if (std::none_of(out_->network.begin(), out_->network.end(), [&](const Allow &a) { return a.module == s.address[0].text; })) {
-                    message_ = said + L"its address is the Feed's " + s.address[0].text + L", which the network list does not allow: <allow host=\"feed." +
-                               s.address[0].text + L"\" label=\"...\"/>";
+                    message_ = said + L"its address is the Feed's " + s.address[0].text + L", which <permissions> does not declare: <http host={Feed." +
+                               s.address[0].text + L"} description=\"...\"/>";
                     return false;
                 }
                 continue;
@@ -2405,7 +2523,7 @@ private:
                 if (!a.url.empty() && netallow::ParsePattern(a.url, &pattern) && netallow::Matches(pattern, url)) listed = true;
             }
             if (!listed) {
-                message_ = said + L"its url " + s.url + L" is not on the component's network list: add <allow url=\"...\" label=\"...\"/> to <network>";
+                message_ = said + L"its url " + s.url + L" is not an address the component declares: add <http url=\"...\" description=\"...\"/> to <permissions>";
                 return false;
             }
         }
@@ -2421,63 +2539,148 @@ private:
         if (!Plain(&e, 0)) return false;
         if (name == L"meta") return Meta(e, at);
         seenOther_ = true;
-        const bool repeats = name == L"channel" || name == L"keys";
+        const bool repeats = name == L"channel" || name == L"permissions";
         if (!repeats && !sections_.insert(name).second) return Fail(at, L"<" + name + L"> is written twice");
         if (name == L"settings") return Settings(e, at);
         if (name == L"feed") return Feed(e, at);
         if (name == L"store" || name == L"var") return Entries(e, at, name == L"store" ? &out_->store : &out_->vars);
-        if (name == L"network") return Network(e, at);
+        if (name == L"permissions") return PermissionsOf(e, at);
         if (name == L"channel") return ChannelOf(e, at);
         if (name == L"reflection") return ReflectionOf(e, at);
         if (name == L"sources") return Sources(e, at);
-        if (name == L"actions") return ActionsOf(e, at);
-        // keys
-        if (!OnlyAttributes(e, {L"take", L"action"}) || Get(e, L"take").empty() || Get(e, L"action").empty())
-            return Fail(at, L"<keys> needs take and action");
-        KeyTake take{Get(e, L"take"), 0, Get(e, L"action")};
-        if (take.key == L"esc" || take.key == L"escape" || take.key == L"f11" || take.key == L"fn")
-            return Fail(at, L"Esc, F11 and Fn always wake the lock screen: a component cannot take them");
-        take.code = KeyCode(take.key);
-        if (!take.code)
-            return Fail(at, L"<keys take> names a key: a to z, 0 to 9, space, enter, tab, backspace, delete, insert, home, end, "
-                            L"pageup, pagedown, up, down, left, right, or f1 to f24; not " + take.key);
-        if (!IsAction(take.action, out_->pages))
-            return Fail(at, L"<keys action> is an action a <button> may name, not " + take.action);
-        for (const KeyTake &k : out_->keys)
-            if (k.code == take.code) return Fail(at, L"the key " + take.key + L" is taken twice");
-        if (out_->keys.size() >= kMaxKeys) return Fail(at, L"a component takes at most 8 keys");
-        out_->keys.push_back(std::move(take));
+        // Written as they were before <permissions>.
+        if (name == L"network") return Fail(at, L"addresses are declared in <permissions>: <http url=\"...\" description=\"...\"/>");
+        if (name == L"keys") return Fail(at, L"keys are declared in <permissions>: <keys key=\"space\" action={...} description=\"...\"/>");
+        return Fail(at, L"what the frontend script may do is declared in <permissions>: <system allow=\"...\"/>, <media allow=\"...\"/>");
+    }
+
+    // A permission's description: what the author says it is for, which the install confirmation shows.
+    bool Description(const xml::Element &e, std::wstring *out) {
+        *out = Get(e, L"description");
+        if (out->empty() || out->size() > kMaxDescription || HasControl(*out))
+            return Fail(starts_[e.line - 1], L"<" + e.name + L"> needs a description of at most 200 characters saying what it is for");
         return true;
     }
 
-    // <actions allow="system.volume.set media.toggle"/>: the actions the frontend script may ask for
-    // with act(), each as a <button> names it without its number (its family), apart by spaces. The
-    // script is given these and nothing else, whatever it computes, and the install confirmation lists
-    // what they do; it needs a frontend script, which Run checks once the whole file is read.
-    bool ActionsOf(const xml::Element &e, size_t at) {
-        if (!e.children.empty()) return Fail(at, L"<actions> holds nothing: write it <actions allow=\"...\"/>");
-        if (!OnlyAttributes(e, {L"allow"})) return Fail(at, L"<actions> takes allow, the actions apart by spaces");
+    // The words of an allow, apart by spaces, each one of `words` and once.
+    bool AllowWords(const xml::Element &e, std::initializer_list<const wchar_t *> words, std::vector<std::wstring> *out) {
+        const size_t eat = starts_[e.line - 1];
         const std::wstring allow = Get(e, L"allow");
-        if (!allow.empty() && allow[0] == L'{') return Fail(at, L"<actions allow> is written out, not computed");
         size_t i = 0;
         while (i < allow.size()) {
             while (i < allow.size() && IsSpace(allow[i])) ++i;
             const size_t start = i;
             while (i < allow.size() && !IsSpace(allow[i])) ++i;
             if (start == i) break;
-            const std::wstring action = allow.substr(start, i - start);
-            if (action.find(L':') != std::wstring::npos)
-                return Fail(at, L"<actions allow> names " + ActionFamily(action) + L" without its number, not " + action +
-                                L": act() gives the number");
-            // An action, or one that takes a number: system.volume.set for act("system.volume.set", 40).
-            if (!IsAction(action, out_->pages) && !IsAction(action + L":1", out_->pages) && !IsAction(action + L":+1", out_->pages))
-                return Fail(at, L"<actions allow> names " + action + L", which is not an action a <button> may name");
-            if (std::find(out_->scriptActions.begin(), out_->scriptActions.end(), action) != out_->scriptActions.end())
-                return Fail(at, L"<actions allow> names " + action + L" twice");
-            out_->scriptActions.push_back(action);
+            const std::wstring word = allow.substr(start, i - start);
+            if (std::none_of(words.begin(), words.end(), [&](const wchar_t *w) { return word == w; })) {
+                std::wstring list;
+                for (const wchar_t *w : words) list += (list.empty() ? L"" : L", ") + std::wstring(w);
+                return Fail(eat, L"<" + e.name + L" allow> takes " + list + L", not " + word);
+            }
+            if (std::find(out->begin(), out->end(), word) != out->end()) return Fail(eat, L"<" + e.name + L" allow> says " + word + L" twice");
+            out->push_back(word);
         }
-        if (out_->scriptActions.empty()) return Fail(at, L"<actions allow> names at least one action");
-        actionsAt_ = at;
+        if (out->empty()) return Fail(eat, L"<" + e.name + L" allow> names at least one");
+        return true;
+    }
+
+    // <permissions>: what the component may do beyond showing things, each with what it is for. It may
+    // be written more than once; nothing in it is computed, and a key's action is a reference.
+    bool PermissionsOf(const xml::Element &section, size_t at) {
+        if (!section.attributes.empty()) return Fail(at, L"<permissions> has no attributes");
+        Permissions &p = out_->permissions;
+        for (const xml::Element &e : section.children) {
+            const size_t eat = starts_[e.line - 1];
+            std::wstring description;
+            if (e.name == L"http" || e.name == L"websocket") {
+                if (!OnlyAttributes(e, {L"url", L"host", L"description"}, {L"host"}) || !Description(e, &description)) return false;
+                if (!e.Find(L"url") == !e.Find(L"host")) return Fail(eat, L"<" + e.name + L"> has a url or a host");
+                Allow a;
+                a.label = description;
+                a.socket = e.name == L"websocket";
+                if (e.Find(L"url")) {
+                    a.url = Get(e, L"url");
+                    netallow::Pattern pattern;
+                    std::wstring why;
+                    if (!netallow::ParsePattern(a.url, &pattern, &why)) return Fail(eat, L"<" + e.name + L" url=\"" + a.url + L"\">: " + why);
+                    if (netallow::IsWeb(pattern.scheme) == a.socket)
+                        return Fail(eat, a.socket ? L"a <websocket> url starts wss:// or ws://" : L"an <http> url starts https:// or http://");
+                    for (const Allow &b : out_->network)
+                        if (b.url == a.url) return Fail(eat, L"the address " + a.url + L" is declared twice");
+                } else {
+                    std::wstring host;
+                    if (!Reference(e, L"host", &host) || host.compare(0, 5, L"Feed.") != 0 || !IsSettingId(host.substr(5)))
+                        return Fail(eat, L"<" + e.name + L" host> names a <host> module of the Feed: host={Feed.<id>}");
+                    a.module = host.substr(5);
+                    for (const Allow &b : out_->network)
+                        if (b.module == a.module && b.socket == a.socket) return Fail(eat, L"the address Feed." + a.module + L" is declared twice");
+                }
+                if (out_->network.size() >= netallow::kMaxEntries) return Fail(eat, L"a component declares at most 32 addresses");
+                out_->network.push_back(std::move(a));
+            } else if (e.name == L"keys") {
+                if (!OnlyAttributes(e, {L"key", L"action", L"description"}, {L"action"}) || !Description(e, &description)) return false;
+                KeyTake take;
+                take.key = Get(e, L"key");
+                take.description = description;
+                if (take.key == L"esc" || take.key == L"escape" || take.key == L"f11" || take.key == L"fn")
+                    return Fail(eat, L"Esc, F11 and Fn always wake the lock screen: a component cannot take them");
+                take.code = KeyCode(take.key);
+                if (!take.code)
+                    return Fail(eat, L"<keys key> names a key: a to z, 0 to 9, space, enter, tab, backspace, delete, insert, home, end, "
+                                     L"pageup, pagedown, up, down, left, right, or f1 to f24; not " + take.key);
+                std::wstring action;
+                if (!Reference(e, L"action", &action)) return Fail(eat, L"<keys action> calls something: action={Component.nextPage()}, {turn(1)} or {Service.next()}");
+                expr::Expression call;
+                std::wstring why;
+                if (!expr::Compile(action, expr::Mode::Action, &call, &why)) return Fail(eat, L"<keys action>: " + why);
+                if (!call.paths().empty()) return Fail(eat, L"<keys action> gives its arguments written out, not computed");
+                struct Empty : expr::Scope {
+                    bool Lookup(std::wstring_view, expr::Value *) const override { return false; }
+                } none;
+                if (!expr::Arguments(call, none, &take.args)) return Fail(eat, L"<keys action> gives its arguments written out, not computed");
+                const std::wstring &callee = call.callee();
+                if (IsMethod(callee)) {
+                    if (!MethodAction(callee, take.args, out_->pages, &take.action))
+                        return Fail(eat, L"<keys action>: " + callee + L" takes " + (MethodArgs(callee) ? L"one value it can carry out" : L"no arguments"));
+                } else if (callee.compare(0, 8, L"Service.") == 0 && expr::IsName(callee.substr(8))) {
+                    take.function = callee.substr(8);
+                } else if (expr::IsName(callee) && !IsReserved(callee)) {
+                    take.function = callee;
+                    take.script = true;
+                } else {
+                    return Fail(eat, L"<keys action> calls a built-in method, a function of the frontend script or Service.<name>, not " + callee);
+                }
+                for (const KeyTake &k : out_->keys)
+                    if (k.code == take.code) return Fail(eat, L"the key " + take.key + L" is taken twice");
+                if (out_->keys.size() >= kMaxKeys) return Fail(eat, L"a component takes at most 8 keys");
+                keysAt_.push_back(eat);
+                keyCallees_.push_back(callee);
+                out_->keys.push_back(std::move(take));
+            } else if (e.name == L"system" || e.name == L"media" || e.name == L"notifications" || e.name == L"calendar" ||
+                       e.name == L"focus" || e.name == L"user") {
+                if (!OnlyAttributes(e, {L"allow", L"description"}) || !Description(e, &description)) return false;
+                if (p.descriptions.count(e.name)) return Fail(eat, L"<" + e.name + L"> is declared twice");
+                std::vector<std::wstring> words;
+                if (e.name == L"system") {
+                    if (!AllowWords(e, {L"volume", L"brightness"}, &words)) return false;
+                    for (const std::wstring &w : words) (w == L"volume" ? p.volume : p.brightness) = true;
+                } else if (e.name == L"media") {
+                    if (!AllowWords(e, {L"read", L"cover", L"play", L"pause", L"toggle", L"next", L"previous", L"seek", L"progress"}, &words)) return false;
+                    p.media = words;
+                } else if (e.name == L"user") {
+                    if (!AllowWords(e, {L"picture"}, &words)) return false;
+                    p.picture = true;
+                } else {
+                    if (!AllowWords(e, {L"read"}, &words)) return false;
+                    (e.name == L"notifications" ? p.notifications : e.name == L"calendar" ? p.calendar : p.focus) = true;
+                }
+                p.descriptions[e.name] = description;
+            } else {
+                return Fail(eat, L"<permissions> holds <http>, <websocket>, <keys>, <system>, <media>, <notifications>, <calendar>, "
+                                 L"<focus> and <user>, not <" + e.name + L">");
+            }
+        }
         return true;
     }
 
@@ -2607,7 +2810,7 @@ private:
                 pos_ = at;
                 static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
                                                            L"sources", L"keys",     L"script", L"reflection", L"actions",
-                                                           L"store",   L"var"};
+                                                           L"store",   L"var",      L"permissions"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;
@@ -2962,17 +3165,16 @@ private:
         return true;
     }
 
-    // A <button>'s own attributes: what pressing it, holding it and the wheel over it do, as words
-    // AnimeLogon carries out (IsAction); and in a free panel where it goes, as a line would.
+    // A <button>'s own attributes, and what pressing it, holding it and the wheel over it call: its
+    // on:press, on:longpress, on:wheel-up and on:wheel-down, at least one. In a free panel it goes
+    // where its place says, as a line would.
     bool CheckButton(const Node &node, size_t at) {
         static const wchar_t *const kActions[] = {L"action", L"longpress", L"wheel-up", L"wheel-down"};
         static const wchar_t *const kPlaces[] = {L"x", L"y", L"origin", L"rotate", L"scale", L"dx", L"dy"};
-        bool acts = false;
         for (const Attribute &a : node.attributes) {
             if (OneOf(a.name, kActions)) {
-                if (a.kind != Attribute::Kind::Literal) return Fail(at, L"a button's " + a.name + L" is an action, written as words");
-                if (!IsAction(a.literal, out_->pages)) return Fail(at, L"\"" + a.literal + L"\" is not an action AnimeLogon carries out");
-                acts = true;
+                return Fail(at, L"a button calls what it does: on:" + std::wstring(a.name == L"action" ? L"press" : a.name) +
+                                L"={Media.pause()}, not " + a.name + L"=\"...\"");
             } else if (OneOf(a.name, kPlaces)) {
                 if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(L"line", a.name, a.literal))
                     return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <button>");
@@ -2983,19 +3185,14 @@ private:
                 return Fail(at, L"<button> has no attribute " + a.name);
             }
         }
-        // A handler of a script or the backend (on:press and the like) is something to do too: one
-        // for each of the four, never beside the action written for the same one.
-        static const struct {
-            const wchar_t *event, *attribute;
-        } kEvents[] = {{L"press", L"action"}, {L"longpress", L"longpress"}, {L"wheel-up", L"wheel-up"}, {L"wheel-down", L"wheel-down"}};
+        bool acts = false;
         for (const Directive &d : node.directives) {
             if (d.kind != Directive::Kind::On) continue;
-            const auto e = std::find_if(std::begin(kEvents), std::end(kEvents), [&](const auto &k) { return d.value.name == k.event; });
-            if (e == std::end(kEvents)) return Fail(at, L"a button's handlers are on:press, on:longpress, on:wheel-up and on:wheel-down");
-            if (node.Find(e->attribute)) return Fail(at, L"a button does on:" + d.value.name + L" or " + e->attribute + L", not both");
+            if (d.value.name != L"press" && d.value.name != L"longpress" && d.value.name != L"wheel-up" && d.value.name != L"wheel-down")
+                return Fail(at, L"a button's handlers are on:press, on:longpress, on:wheel-up and on:wheel-down");
             acts = true;
         }
-        if (!acts) return Fail(at, L"a <button> needs an action, longpress, wheel-up or wheel-down");
+        if (!acts) return Fail(at, L"a <button> calls something: on:press={...}, on:longpress, on:wheel-up or on:wheel-down");
         return true;
     }
 
@@ -3025,19 +3222,29 @@ private:
         return true;
     }
 
-    // The frontend script as the rest of the component reads it: the keys its on_key() takes, each
-    // written out (luascan.h). What its act() may ask for is what <actions> allows, not what the
-    // script writes; that it sets no reserved name is seen as it runs.
-    bool ReadFrontend() {
-        const Script &script = *out_->frontend;
-        const size_t at = script.line > 0 && (size_t)script.line <= starts_.size() ? starts_[script.line - 1] : 0;
-        for (const std::wstring &key : luascan::LiteralCalls(script.source, L"on_key")) {
-            if (key == L"esc" || key == L"escape" || key == L"f11" || key == L"fn")
-                return Fail(at, L"on_key(\"" + key + L"\"): that key always wakes the screen, and no component takes it");
-            if (!KeyCode(key)) return Fail(at, L"on_key(\"" + key + L"\") does not name a key a component may take");
-            if (std::find(out_->scriptKeys.begin(), out_->scriptKeys.end(), key) == out_->scriptKeys.end()) out_->scriptKeys.push_back(key);
+    // A slider on System.volume or System.brightness needs <system allow> to say so, one on
+    // Media.progress <media allow="progress">.
+    bool CheckSliderPermissions(const std::vector<Node> &nodes) {
+        for (const Node &node : nodes) {
+            if (node.kind == Node::Kind::Element && node.name == L"slider")
+                for (const Directive &d : node.directives) {
+                    if (d.kind != Directive::Kind::Bind || d.value.expression < 0 || (size_t)d.value.expression >= out_->expressions.size()) continue;
+                    std::wstring path;
+                    for (wchar_t c : out_->expressions[d.value.expression].source())
+                        if (!IsSpace(c)) path += c;
+                    const wchar_t *method = path == L"System.volume" ? L"System.setVolume" : path == L"System.brightness" ? L"System.setBrightness"
+                                          : path == L"Media.progress" ? L"Media.setProgress" : nullptr;
+                    std::wstring why;
+                    if (method && !MayCall(*out_, method, &why)) {
+                        Fail(node.line > 0 ? starts_[node.line - 1] : 0, L"a slider on " + path + L": " + why);
+                        return false;
+                    }
+                }
+            if (!CheckSliderPermissions(node.children)) return false;
+            for (const auto &b : node.branches)
+                if (!CheckSliderPermissions(b)) return false;
+            if (!CheckSliderPermissions(node.otherwise)) return false;
         }
-        if (out_->scriptKeys.size() > kMaxKeys) return Fail(at, Format(L"the frontend script takes more than %zu keys", kMaxKeys));
         return true;
     }
 
@@ -3107,8 +3314,23 @@ private:
             if (callee.compare(0, 8, L"Service.") == 0) {
                 if (!expr::IsName(callee.substr(8))) return Fail(at, L"Service." + callee.substr(8) + L" is not a function name");
                 if (!out_->backend) return Fail(at, callee + L" needs a backend script (<script lang=\"lua\" context=\"service\">)");
+            } else if (IsMethod(callee)) {
+                std::wstring why;
+                if (!MayCall(*out_, callee, &why)) return Fail(at, why);
+                if ((int)e.args().size() != MethodArgs(callee))
+                    return Fail(at, callee + (MethodArgs(callee) ? L" takes one argument" : L" takes no arguments"));
+                // Arguments written out are known now: one the method cannot carry out fails here.
+                struct Empty : expr::Scope {
+                    bool Lookup(std::wstring_view, expr::Value *) const override { return false; }
+                } none;
+                std::vector<expr::Value> args;
+                std::wstring action;
+                if (e.paths().empty() && expr::Arguments(e, none, &args) && !MethodAction(callee, args, out_->pages, &action))
+                    return Fail(at, callee + L" takes one value it can carry out");
+            } else if (callee.find(L'.') != std::wstring::npos && IsReserved(callee.substr(0, callee.find(L'.')))) {
+                return Fail(at, callee + L" is not a method AnimeLogon has");
             } else if (!expr::IsName(callee)) {
-                return Fail(at, L"an event handler calls a function of the frontend script or Service.<name>");
+                return Fail(at, L"an event handler calls a built-in method, a function of the frontend script or Service.<name>");
             } else if (IsReserved(callee)) {
                 return Fail(at, callee + L" is a reserved name, not a function of the frontend script");
             } else if (!out_->frontend) {
@@ -3125,6 +3347,16 @@ private:
                     if (!out_->FindSetting(id)) return Fail(at, L"there is no setting " + id);
                 }
                 if (root == L"Service" && path != L"Service.ready") return Fail(at, L"Service." + path.substr(std::min<size_t>(8, path.size())) + L" is called in a handler, not read");
+                // The signed-in person's own data, read only where <permissions> says so.
+                const Permissions &p = out_->permissions;
+                if (root == L"Media" && (path == L"Media.cover" || path.compare(0, 12, L"Media.cover.") == 0) && !p.Media(L"cover"))
+                    return Fail(at, L"Media.cover is not declared: add cover to <media allow>");
+                if (root == L"Media" && path != L"Media.cover" && path.compare(0, 12, L"Media.cover.") != 0 && !p.Media(L"read"))
+                    return Fail(at, path + L" is not declared: add read to <media allow>");
+                if (root == L"User" && !p.picture) return Fail(at, path + L" is not declared: add picture to <user allow>");
+                if (root == L"Notifications" && !p.notifications) return Fail(at, path + L" is not declared: add read to <notifications allow>");
+                if (root == L"Calendar" && !p.calendar) return Fail(at, path + L" is not declared: add read to <calendar allow>");
+                if (root == L"Focus" && !p.focus) return Fail(at, path + L" is not declared: add read to <focus allow>");
                 continue;
             }
             // A reserved name the markup does not read (Signals, every, ...): a script's alone.
@@ -3200,7 +3432,8 @@ private:
     std::vector<size_t> where_;  // where each expression was written
     // Sliders bound to a name alone, and where: a variable of the frontend script (CheckSlider).
     std::vector<std::pair<size_t, std::wstring>> scriptBinds_;
-    size_t actionsAt_ = 0;  // where <actions> was written
+    std::vector<size_t> keysAt_;            // where each key was declared
+    std::vector<std::wstring> keyCallees_;  // and what it calls (Media.next, turn, Service.next)
     size_t pos_ = 0;
     size_t nodes_ = 0;
     bool metaSeen_ = false, seenOther_ = false;
