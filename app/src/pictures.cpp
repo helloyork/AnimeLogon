@@ -307,7 +307,7 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
 
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
                      std::vector<Bound> *bounds, const std::vector<Screen> *screens, const std::wstring &only,
-                     const data::Snapshot *data, const std::wstring &themeId) {
+                     const data::Snapshot *data, const std::wstring &themeId, const std::vector<std::wstring> *unseen) {
     const size_t dot = only.find(L'.');
     const std::wstring onlyInstance = only.substr(0, dot);
     const size_t onlyPanel = dot == std::wstring::npos ? 0 : (size_t)_wtoi(only.c_str() + dot + 2);
@@ -347,6 +347,13 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
                 skin::Resolved resolved = skin::Resolve(skin, values);
+                // The panels the page draws itself: in their places, bounded, but not seen.
+                if (unseen)
+                    for (size_t k = 0; k < resolved.panels.size(); ++k) {
+                        const size_t number = resolved.panels[k].part > 0 ? (size_t)resolved.panels[k].part : k + 1;
+                        if (std::find(unseen->begin(), unseen->end(), i.id + L".p" + std::to_wstring(number)) != unseen->end())
+                            resolved.panels[k].opacity = 0.0f;
+                    }
                 if (!only.empty()) {
                     if (!onlyPanel || onlyPanel > resolved.panels.size()) continue;
                     skin::Panel alone = std::move(resolved.panels[onlyPanel - 1]);

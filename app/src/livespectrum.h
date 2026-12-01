@@ -37,11 +37,10 @@ public:
     // drawn. Called every half second or so.
     void Idle();
 
-    // The panels of `theme`'s visible instances that hold a spectrum, as "<instance>.p<n>".
+    // The panels of `theme`'s visible instances that hold a spectrum, as "<instance>.p<n>": the
+    // still pictures leave them unseen (Pictures::Theme), in their places, and the page lays the
+    // moving ones over them.
     std::vector<std::wstring> Panels(const animelogon::theme::Theme &theme) const;
-    // `theme` with those panels left out of its pictures (made fully transparent), so that the
-    // page can lay the moving ones over them. Their places and sizes stay as they were.
-    animelogon::theme::Theme Without(const animelogon::theme::Theme &theme) const;
 
 private:
     struct Entry {

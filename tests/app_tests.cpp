@@ -2,6 +2,7 @@
 // in memory.
 #include "check.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
@@ -20,6 +21,7 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "pictures.h"
 #include "lockcontest.h"
 #include "staging.h"
 #include "traymenu.h"
@@ -180,7 +182,7 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
     stores.store.components[L"0a7a0a7a0a7a0a7a"] = builtIn;
     stores.store.components[L"0b7b0b7b0b7b0b7b"] =
         "<component format=\"1\" name=\"Two\"><panel><line><text value=\"{time}\"/></line></panel>"
-        "<panel><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
+        "<panel anchor=\"bottom-left\"><line><text value=\"{date}\"/><spectrum/></line></panel></component>";
     stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
                                    "<component id=\"clock\" ref=\"clock\"/><component id=\"bars\" ref=\"0c7c0c7c0c7c0c7c\"/>"
                                    "<component id=\"two\" ref=\"0b7b0b7b0b7b0b7b\"/>"
@@ -189,25 +191,38 @@ TEST(AppLeavesSpectraOutForThePageToMove) {
     app::Library library(stores);
     const app::LiveSpectrum spectra(library);
     const theme::Theme t = library.Edited(kThemeU);
-    CHECK(spectra.Panels(t) == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
-    const theme::Theme without = spectra.Without(t);
-    auto set = [&](const std::wstring &instance, const std::wstring &key) {
-        for (const theme::Instance &i : without.components)
-            if (i.id == instance) {
-                const auto it = i.sets.find(key);
-                return it == i.sets.end() ? std::wstring() : it->second;
-            }
-        return std::wstring(L"?");
+    const std::vector<std::wstring> moving = spectra.Panels(t);
+    CHECK(moving == (std::vector<std::wstring>{L"bars.p1", L"two.p2", L"glass.p1"}));
+    // The picture leaves them unseen, format 1 and 2 alike, but they keep their bounds, by which the
+    // page picks and drags them; the clock and the time of the second are drawn.
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    app::Pictures pictures(library);
+    Picture with, without;
+    std::vector<app::Bound> all, bounded;
+    CHECK(pictures.Theme(t, 960, 540, app::Draw::ComponentsOnly, &with, &all));
+    CHECK(pictures.Theme(t, 960, 540, app::Draw::ComponentsOnly, &without, &bounded, nullptr, L"", nullptr, L"", &moving));
+    auto box = [](const std::vector<app::Bound> &bounds, const std::wstring &instance, const std::wstring &key) {
+        for (const app::Bound &b : bounds)
+            if (b.instance == instance && b.key == key) return b.rect;
+        return D2D1::RectF(0, 0, 0, 0);
     };
-    CHECK(set(L"bars", L"p1.opacity") == L"0" && set(L"two", L"p2.opacity") == L"0");
-    CHECK(set(L"two", L"p1.opacity").empty() && set(L"clock", L"p1.opacity").empty() && set(L"hidden", L"p1.opacity").empty());
-    // The component takes the value, so the pictures leave the panel out.
-    skin::Skin s;
-    CHECK(library.LoadSkin(L"0c7c0c7c0c7c0c7c", &s) && skin::Accepts(s, L"p1.opacity", L"0"));
-    // A format 2 panel takes no opacity from outside: the component, all spectrum, is left out whole.
-    CHECK(set(L"glass", L"p1.opacity").empty());
-    for (const theme::Instance &i : without.components)
-        if (i.id == L"glass") CHECK(!i.visible);
+    // Whether anything is drawn within a box.
+    auto drawn = [](const Picture &p, const D2D1_RECT_F &r) {
+        for (LONG y = std::max(0L, (LONG)r.top); y < std::min((LONG)p.height, (LONG)r.bottom); ++y)
+            for (LONG x = std::max(0L, (LONG)r.left); x < std::min((LONG)p.width, (LONG)r.right); ++x)
+                if (p.bgra[((size_t)y * p.width + x) * 4 + 3]) return true;
+        return false;
+    };
+    for (const auto &[instance, key] : std::vector<std::pair<std::wstring, std::wstring>>{{L"bars", L"p1"}, {L"two", L"p2"}, {L"glass", L"p1"}}) {
+        const D2D1_RECT_F a = box(all, instance, key), b = box(bounded, instance, key);
+        CHECK(b.right > b.left && b.bottom > b.top && a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom);
+        if (!(drawn(with, a) && !drawn(without, b)))
+            std::printf("  %ls.%ls: %g %g %g %g with %d without %d\n", instance.c_str(), key.c_str(), b.left, b.top, b.right, b.bottom,
+                        (int)drawn(with, a), (int)drawn(without, b));
+        CHECK(drawn(with, a) && !drawn(without, b));
+    }
+    CHECK(drawn(without, box(bounded, L"clock", L"p1")) && drawn(without, box(bounded, L"two", L"p1")));
+    if (SUCCEEDED(co)) CoUninitialize();
 }
 
 TEST(AppSceneEditsSaveUndoResetAndDescribeControls) {

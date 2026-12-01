@@ -56,10 +56,13 @@ public:
     // "<instance>.<panel>" (clock.p1), draws that one panel and no other component. Components
     // that show the battery or what is playing show `data`; without it, made-up values (a battery
     // part used, a song partway through), so that they can be seen and placed on any machine.
+    // `unseen` names panels, as "<instance>.p<n>" (a format 2 one by its place among its markup's
+    // panels), that are placed and bounded as the rest but not drawn: those the page draws itself
+    // (livespectrum.h), which it can still pick and drag by their bounds.
     bool Theme(const animelogon::theme::Theme &theme, UINT width, UINT height, Draw draw, animelogon::Picture *out,
                std::vector<Bound> *bounds = nullptr, const std::vector<Screen> *screens = nullptr,
                const std::wstring &only = L"", const animelogon::data::Snapshot *data = nullptr,
-               const std::wstring &themeId = L"");
+               const std::wstring &themeId = L"", const std::vector<std::wstring> *unseen = nullptr);
 
     // One component alone over nothing, premultiplied, placed as it places itself on a display of
     // `width` x `height` with its default values: the component library's picture of it. The battery
