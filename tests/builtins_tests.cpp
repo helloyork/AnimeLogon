@@ -292,3 +292,31 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
     const skin::Panel plated = drawn(L"spectrum", {{L"backdrop.opacity", L"0.4"}, {L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.2"}});
     CHECK(plated.backdrop == 0.4f && plated.glass == 0.2f);
 }
+
+// The four built-in components with words take format 2's ready-made text effects, off as they come:
+// with an outline or a glow set, every text of theirs has it.
+TEST(BuiltInsTakeTextEffects) {
+    const data::Snapshot paused = Paused(false);
+    for (const wchar_t *id : {L"clock", L"battery", L"media", L"countdown"}) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(id, &s) && s.format2);
+        if (!s.format2) continue;
+        const alc::Group *g = s.format2->FindGroup(L"texteffects");
+        CHECK(g && g->preset == alc::Preset::TextEffects && g->properties);
+        alc::Moment m;
+        m.local = Day(2026, 11, 27);
+        m.format = StandardFormat(L"en-US");
+        m.data = &paused;
+        m.locked = true;
+        size_t texts = 0, outlined = 0, plain = 0;
+        for (const skin::Panel &p : alc::Instance(s.format2, {}).Render(m).panels)
+            for (const skin::Line &l : p.lines)
+                for (const skin::Text &t : l.texts) plain += t.outline == 0.0f && t.glow == 0.0f;
+        for (const skin::Panel &p : alc::Instance(s.format2, {{L"texteffects.outline", L"0.03"}, {L"texteffects.glow", L"0.2"}}).Render(m).panels)
+            for (const skin::Line &l : p.lines)
+                for (const skin::Text &t : l.texts)
+                    if (!t.bar && !t.spectrum) ++texts, outlined += t.outline == 0.03f && t.glow == 0.2f;
+        if (!texts || outlined != texts) std::printf("  %ls: %zu of %zu texts outlined\n", id, outlined, texts);
+        CHECK(texts > 0 && outlined == texts && plain > 0);
+    }
+}

@@ -558,7 +558,7 @@ function presetViewKey(g: Group, st: Setting) {
 
 // A group's settings. A ready-made group shows what means something now: a reflection's values
 // once it has an edge, a backdrop's corners, padding and glass for a plate, an animation's length
-// while it has an effect.
+// while it has an effect, an outline's or a glow's colour and opacity once it has a width.
 function groupFields(inst: Instance, g: Group) {
   const list = (inst.settings || []).filter(st => st.groupId === g.id);
   const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
@@ -567,6 +567,10 @@ function groupFields(inst: Instance, g: Group) {
     if (g.preset === 'reflection') return name !== 'edge' && value('edge') === 'none';
     if (g.preset === 'backdrop') return value('shape') === 'glow' && ['radius', 'padding_x', 'padding_y', 'blur'].includes(name);
     if (g.preset === 'animation') return name === 'duration' && value('effect') === 'none';
+    if (g.preset === 'texteffects') {
+      const of = name.startsWith('outline_') ? 'outline' : name.startsWith('glow_') ? 'glow' : '';
+      return !!of && !Number(value(of));
+    }
     return false;
   };
   return settingFields(inst, list.filter(st => !hidden(st)), st => presetViewKey(g, st));

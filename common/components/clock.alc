@@ -106,6 +106,7 @@
         <option value="lower" label="全部小写"/>
       </choice>
     </group>
+    <texteffects/>
     <shadow label="阴影" blur="0.08" opacity="0" y="0.02"/>
     <group id="backdrop" label="背景遮罩">
       <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
@@ -122,7 +123,7 @@
   </properties>
 </settings>
 
-<panel anchor="top" size="10" margin="7" align={Settings.layout.align} opacity={Settings.opacity} extend="animation shadow reflection">
+<panel anchor="top" size="10" margin="7" align={Settings.layout.align} opacity={Settings.opacity} extend="animation texteffects shadow reflection">
   <backdrop opacity={Settings.shade and Settings.shade_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
             radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
             blur={Settings.backdrop.blur}/>

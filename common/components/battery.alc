@@ -180,6 +180,7 @@
         <option value="lower" label="全部小写"/>
       </choice>
     </group>
+    <texteffects/>
     <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
     <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
     <group id="backdrop" label="背景底板">
@@ -198,7 +199,7 @@
 </settings>
 
 {#if Power.source ~= "none"}
-  <panel anchor="top-right" size="2.6" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation shadow halo reflection">
+  <panel anchor="top-right" size="2.6" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation texteffects shadow halo reflection">
     <backdrop opacity={Settings.plate and Settings.plate_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
               radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
             blur={Settings.backdrop.blur}/>

@@ -167,8 +167,9 @@ own name for it unless it gives one. Read its values as any group's: `Settings.s
 | `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, as a `<shadow>` in it. |
 | `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge ([Reflection](#reflection)). |
 | `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A soft glow or a plate behind the panel, as a `<backdrop>` in it; `blur` frosts what is under a plate. |
+| `<texteffects/>` | `outline` (0 to 0.5 em; 0), `outline-color` (`#000000`), `outline-opacity` (1), `glow` (0 to 1 em; 0), `glow-color` (`#FFFFFF`), `glow-opacity` (0.8) | An outline and a glow on every `<text>` of the panel, as its own attributes of those names; a text that writes one keeps its own. |
 
-The ranges are a panel's, a shadow's and a backdrop's own ([attributes.md](attributes.md)). Without
+The ranges are a panel's, a shadow's, a backdrop's and a text's own ([attributes.md](attributes.md)). Without
 `<animation/>` a component may write its own group for how it comes in and put the values into the
 panel's `enter`, `enter-delay` and `enter-duration`; any ready-made group can be replaced by a group of
 the component's own in the same way.
@@ -191,6 +192,9 @@ once, at most 8.
   it wants, or both.
 - Shadows add up in the order named, with the panel's own `<shadow>`s first (4 in all). A backdrop or
   a reflection named takes the place of one the panel writes.
+- Text effects reach every `<text>` in the panel, in its lines and its buttons alike, but not bars,
+  spectra, images or shapes. A text that writes `outline`, `glow` or one of their colours or opacities
+  itself keeps what it writes.
 - A panel comes in one way: it names at most one `<animation/>`.
 - Naming anything else -- a group of the component's own, whose meaning only it knows, or an id with
   no ready-made group -- is refused where it is written. `component_check` notes a ready-made group no

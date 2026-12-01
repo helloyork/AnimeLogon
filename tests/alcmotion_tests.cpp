@@ -1327,3 +1327,42 @@ TEST(alcmotion_reflections_mirror_fade_and_fold) {
     CHECK(side.size() == px.size() && side[((size_t)y * Canvas::kWidth + x - 2) * 4 + 2] > 220 &&
           side[((size_t)y * Canvas::kWidth + x - 2 * height - 4) * 4 + 2] == 0);
 }
+
+TEST(alcmotion_text_effects_reach_every_text_of_a_panel) {
+    // <texteffects/>: an outline and a glow for each text of a panel that names it, in its lines and
+    // its buttons, unless the text writes its own; nothing for a bar, nor for a panel that does not.
+    const auto c = Compile(LR"(<settings>
+  <color id="color" label="Colour" default="#FFFFFF"/>
+  <properties>
+    <texteffects outline="0.04" glow-color={Settings.color}/>
+  </properties>
+</settings>
+<panel extend="texteffects">
+  <line><text>a</text><text outline="0.1" glow="0.2">b</text><bar value="0.5"/></line>
+  <line><button on:press={Screen.wake()}><text>c</text></button></line>
+</panel>
+<panel anchor="bottom"><line><text>d</text></line></panel>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Group *g = c->FindGroup(L"texteffects");
+    CHECK(g && g->preset == alc::Preset::TextEffects && g->properties);
+    const alc::Setting *outline = c->FindSetting(L"texteffects.outline"), *colour = c->FindSetting(L"texteffects.outline_color");
+    CHECK(outline && outline->fallback == L"0.04" && outline->unit == L"em" && outline->zeroNone);
+    CHECK(colour && colour->kind == alc::SettingKind::Color && colour->fallback == L"#000000");
+    CHECK(c->FindSetting(L"texteffects.glow_opacity") && c->FindSetting(L"texteffects.glow_opacity")->unit == L"percent");
+    CHECK(c->FindSetting(L"texteffects.glow_color") && c->FindSetting(L"texteffects.glow_color")->follows == L"color");
+
+    const skin::Resolved r =
+        alc::Instance(c, {{L"texteffects.glow", L"0.3"}, {L"texteffects.glow_opacity", L"0.5"}, {L"color", L"#FF0000"}}).Render(At());
+    CHECK(r.panels.size() == 2 && r.panels[0].lines.size() == 2);
+    if (r.panels.size() != 2 || r.panels[0].lines.size() != 2 || r.panels[0].lines[0].texts.size() != 3) return;
+    const skin::Text &a = r.panels[0].lines[0].texts[0], &b = r.panels[0].lines[0].texts[1], &bar = r.panels[0].lines[0].texts[2];
+    CHECK(Near(a.outline, 0.04f, 0.001f) && a.outlineColor == 0xFF000000 && Near(a.outlineOpacity, 1.0f, 0.001f));
+    CHECK(Near(a.glow, 0.3f, 0.001f) && a.glowColor == 0xFFFF0000 && Near(a.glowOpacity, 0.5f, 0.001f));
+    // Its own outline and glow, the rest the panel's.
+    CHECK(Near(b.outline, 0.1f, 0.001f) && Near(b.glow, 0.2f, 0.001f) && b.glowColor == 0xFFFF0000);
+    CHECK(bar.bar && bar.outline == 0.0f && bar.glow == 0.0f);
+    CHECK(!r.panels[0].lines[1].texts.empty() && Near(r.panels[0].lines[1].texts[0].outline, 0.04f, 0.001f));
+    CHECK(!r.panels[1].lines.empty() && r.panels[1].lines[0].texts[0].outline == 0.0f && r.panels[1].lines[0].texts[0].glow == 0.0f);
+    CHECK(Fails(L"<settings><texteffects outline=\"0.9\"/></settings><panel extend=\"texteffects\"><text>a</text></panel>", L"outline"));
+}

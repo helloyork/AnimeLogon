@@ -295,7 +295,7 @@ export interface Part {
 export interface Group {
   id: string;
   label: string;
-  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop';
+  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop' | 'texteffects';
   properties: boolean;
   toggle: string;
   modified: boolean;

@@ -160,9 +160,13 @@ struct PresetField {
     Control control = Control::Slider;
     double min = 0, max = 1, step = 0.01;
     std::vector<Option> options;
+    // How the page shows a number, as a setting's unit and zero="none" say (alc.h); empty for the
+    // unit the same value has on a format 1 panel.
+    std::wstring unit;
+    bool zeroNone = false;
 };
-// The fields of the ready-made group `preset` -- animation, shadow, reflection or backdrop -- in the
-// order offered; empty for any other word.
+// The fields of the ready-made group `preset` -- animation, shadow, reflection, backdrop or
+// texteffects -- in the order offered; empty for any other word.
 std::vector<PresetField> PresetFields(const std::wstring &preset);
 
 // --- a component's reflection ------------------------------------------------------------

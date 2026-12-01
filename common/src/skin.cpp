@@ -767,6 +767,17 @@ const Offer *ReflectionOffer(const std::wstring &attribute) {
 // plate, as far as 2 em (format-2.md, Glass and blending).
 const Offer kBackdropBlur = {L"backdrop", L"blur", L"模糊", L"相对于组件大小。", Control::Slider, 0, 2, 0.01, L"0"};
 
+// The text effects a format 2 panel gives each of its texts (<texteffects/>): a text's outline and
+// glow, with a text's own defaults and ranges.
+const Offer kTextEffectOffers[] = {
+    {L"text", L"outline", L"描边", L"文字外侧描边的宽度，相对于组件大小；为 0 时不描边。", Control::Slider, 0, 0.5, 0.005, L"0"},
+    {L"text", L"outline-color", L"描边颜色", L"", Control::Color, 0, 0, 0, L"#000000"},
+    {L"text", L"outline-opacity", L"描边不透明度", L"", Control::Slider, 0, 1, 0.01, L"1"},
+    {L"text", L"glow", L"外发光", L"文字四周柔光的范围，相对于组件大小；为 0 时不发光。", Control::Slider, 0, 1, 0.005, L"0"},
+    {L"text", L"glow-color", L"外发光颜色", L"", Control::Color, 0, 0, 0, L"#FFFFFF"},
+    {L"text", L"glow-opacity", L"外发光不透明度", L"", Control::Slider, 0, 1, 0.01, L"0.8"},
+};
+
 // A moment as on a lock screen, now, with the battery and music the previews show.
 // UsePreviewStores's source, and what it gives for `folder`.
 std::mutex g_storesLock;
@@ -1994,6 +2005,16 @@ std::vector<PresetField> PresetFields(const std::wstring &preset) {
         if (preset == L"backdrop") add(kBackdropBlur, L"blur");
     } else if (preset == L"reflection") {
         for (const Offer &o : kReflectionOffers) add(o, o.attribute);
+    } else if (preset == L"texteffects") {
+        for (const Offer &o : kTextEffectOffers) {
+            std::wstring id = o.attribute;
+            std::replace(id.begin(), id.end(), L'-', L'_');
+            add(o, id);
+            // Widths in em, None while there is none; opacities as percentages.
+            const bool width = id == L"outline" || id == L"glow";
+            out.back().unit = width ? L"em" : o.control == Control::Slider ? L"percent" : L"";
+            out.back().zeroNone = width;
+        }
     }
     return out;
 }

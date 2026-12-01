@@ -589,6 +589,10 @@ private:
                     extend.push_back(&it->second);
                 i = end;
             }
+        // The text effects every text of it takes (<texteffects/>), unless the text writes its own.
+        const skin::Evaluated *lettering = nullptr;
+        for (const Instance::ReadyMade *made : extend)
+            if (made->preset == Preset::TextEffects) lettering = &made->attributes;
         for (const Instance::ReadyMade *made : extend)
             if (made->preset == Preset::Animation)
                 for (const auto &[name, value] : made->attributes) {
@@ -622,6 +626,7 @@ private:
         // Inline elements written straight in the panel, one after another, share a line; in a
         // free panel each is a line of its own, placed by its x and y.
         skin::Line *open = nullptr;
+        lettering_ = lettering;
         Walk(n.children, inside, [&](const Node &child, const expr::Scope &s) {
             if (child.kind != Node::Kind::Element) return;
             if (child.name == L"line") {
@@ -684,6 +689,7 @@ private:
                 Inline(child, s, open);
             }
         });
+        lettering_ = nullptr;
         // Its shadows, backdrop and reflection from the ready-made groups it names, after those its
         // markup writes: shadows add up in the order named, while a backdrop or a reflection named
         // takes the place of one written.
@@ -864,6 +870,10 @@ private:
         std::vector<skin::Motion> motions;
         skin::Evaluated attributes = Attributes(n, scope, bar && !slider ? L"value" : chart ? L"values" : nullptr, &motions);
         if (chart) Series(n, scope, &attributes);
+        if (text && lettering_)
+            for (const auto &[name, value] : *lettering_)
+                if (std::none_of(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; }))
+                    attributes.emplace_back(name, value);
         if (slider) {
             Slider(n, scope, &attributes, &motions, &t);
         } else if (!buttons_.empty() && buttons_.back().index >= 0) {
@@ -1006,6 +1016,8 @@ private:
     const Moment &moment_;
     std::map<std::wstring, std::wstring> *authored_;
     std::vector<ButtonScope> buttons_;
+    // The text effects of the panel being read (<texteffects/>), for each of its texts; null for none.
+    const skin::Evaluated *lettering_ = nullptr;
     std::vector<size_t> rounds_;  // for each {#each} the walk is in, which time round (from 1)
     expr::Budget budget_;
     skin::Resolved out_;

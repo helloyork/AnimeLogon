@@ -46,6 +46,7 @@ const wchar_t *PresetName(Preset preset) {
         case Preset::Shadow: return L"shadow";
         case Preset::Reflection: return L"reflection";
         case Preset::Backdrop: return L"backdrop";
+        case Preset::TextEffects: return L"texteffects";
         default: return L"";
     }
 }
@@ -56,9 +57,11 @@ std::wstring PresetAttribute(Preset preset, const std::wstring &field) {
         if (field == L"delay") return L"enter-delay";
         if (field == L"duration") return L"enter-duration";
     }
-    if (preset == Preset::Backdrop) {
-        if (field == L"padding_x") return L"padding-x";
-        if (field == L"padding_y") return L"padding-y";
+    // Written as the element's attributes are: padding-x for padding_x, outline-color for outline_color.
+    if (preset == Preset::Backdrop || preset == Preset::TextEffects) {
+        std::wstring attribute = field;
+        std::replace(attribute.begin(), attribute.end(), L'_', L'-');
+        return attribute;
     }
     return field;
 }
@@ -2077,6 +2080,7 @@ private:
                : tag == L"shadow"     ? Preset::Shadow
                : tag == L"reflection" ? Preset::Reflection
                : tag == L"backdrop"   ? Preset::Backdrop
+               : tag == L"texteffects" ? Preset::TextEffects
                                       : Preset::None;
     }
 
@@ -2161,7 +2165,7 @@ private:
         return true;
     }
 
-    // A ready-made group: <animation/>, <shadow/>, <reflection/> or <backdrop/>, its settings fixed
+    // A ready-made group: <animation/>, <shadow/>, <reflection/>, <backdrop/> or <texteffects/>, its settings fixed
     // (skin::PresetFields), its attributes their defaults: written out, or a setting it follows.
     bool ReadyMade(const xml::Element &e, const Place &place, Preset preset) {
         const size_t eat = starts_[e.line - 1];
@@ -2213,6 +2217,8 @@ private:
                 default:
                     s.kind = SettingKind::Number;
                     s.min = f.min, s.max = f.max, s.step = f.step;
+                    s.unit = f.unit;
+                    s.zeroNone = f.zeroNone;
                     break;
             }
             if (const std::wstring *v = e.Find(written(f.id).c_str())) {
