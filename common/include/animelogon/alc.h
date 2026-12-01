@@ -591,12 +591,11 @@ bool ParseMediaAction(const std::wstring &action, MediaAction *out);
 // a progress action on a track of no known length.
 double SeekTo(const MediaAction &action, double position, double duration);
 
-// What the lock screen does to its own wallpaper for a component, for as long as it is up:
-// wallpaper.volume.step:+N or -N and .set:N, the background music's level in percent of what the
-// theme and the settings give it; wallpaper.mute.toggle; and wallpaper.toggle, .play and .pause,
-// which hold a video or a scene still, and a video's sound track with it.
+// What the lock screen does to its own wallpaper's music for a component, for as long as it is up:
+// wallpaper.volume.step:+N or -N and .set:N, its level in percent of what the theme and the settings
+// give it, and wallpaper.mute.toggle. A component never holds the wallpaper still.
 struct WallpaperAction {
-    enum class What { Volume, Mute, Toggle, Play, Pause } what = What::Toggle;
+    enum class What { Volume, Mute } what = What::Mute;
     bool set = false;  // Volume: a level to set rather than a step
     int amount = 0;    // Volume: a step's -100..100, never 0; a level's 0..100
 };

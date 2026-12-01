@@ -61,7 +61,6 @@ struct System {
 struct Wallpaper {
     float volume = -1.0f;  // the background music's level, 0..1 of what it is given; -1 when none plays
     bool mute = false;
-    bool paused = false;
 };
 
 // How busy the machine is, read by the logon screen while a format 2 component reads it

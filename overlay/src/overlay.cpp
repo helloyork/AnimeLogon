@@ -143,11 +143,10 @@ struct Overlay {
     bool hadUser = false;        // somebody has been signed in to this session
     ULONGLONG seenAt = 0;        // when the parked wait saw the logon screen
     // What components asked of the wallpaper for as long as this screen is up (alc::WallpaperAction):
-    // the music's level and whether it is muted, and whether the wallpaper is held still; and how many
-    // themes on (or back, below 0) they asked for, not yet shown (theme.next, theme.previous).
+    // the music's level and whether it is muted; and how many themes on (or back, below 0) they
+    // asked for, not yet shown (theme.next, theme.previous).
     float wallpaperLevel = 1.0f;
     bool wallpaperMute = false;
-    bool wallpaperPaused = false;
     int themeSteps = 0;
 };
 
@@ -284,15 +283,6 @@ void DoWallpaper(const animelogon::alc::WallpaperAction &a) {
         break;
     case What::Mute:
         g_overlay.wallpaperMute = !g_overlay.wallpaperMute;
-        break;
-    case What::Toggle:
-        g_overlay.wallpaperPaused = !g_overlay.wallpaperPaused;
-        break;
-    case What::Play:
-        g_overlay.wallpaperPaused = false;
-        break;
-    case What::Pause:
-        g_overlay.wallpaperPaused = true;
         break;
     }
     g_music.SetLevel(g_overlay.wallpaperMute ? 0.0f : g_overlay.wallpaperLevel);
@@ -909,7 +899,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // What components asked of the wallpaper last time is over: the settings hold again.
     g_overlay.wallpaperLevel = 1.0f;
     g_overlay.wallpaperMute = false;
-    g_overlay.wallpaperPaused = false;
     g_overlay.themeSteps = 0;
     g_music.SetLevel(1.0f);
 
@@ -1861,19 +1850,17 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             }
         }
         // The video's own clock stands still while the panel is dark, and, until the screen is
-        // woken, while a component holds the wallpaper still (wallpaper.pause) or the cap pauses it.
-        const bool wallpaperHeld = (g_overlay.wallpaperPaused || fpsCap == animelogon::kFpsStill) && !g_overlay.woke;
+        // woken, while the cap pauses the wallpaper.
+        const bool wallpaperHeld = fpsCap == animelogon::kFpsStill && !g_overlay.woke;
         const bool stopped = !draw || wallpaperHeld;
         if (stopped != wasStopped) {
             wasStopped = stopped;
             if (stopped) darkSince = screen::AwakeMs();
             else darkMs += screen::AwakeMs() - darkSince;
         }
-        // The background music is silent in the dark. With the wallpaper paused by its cap it is
-        // silent too, a sound track or a music file, the wake included; held by a component's
-        // wallpaper.pause, a sound track pauses with its video and a music file, keeping its own
-        // time, plays on.
-        const bool hushed = !draw || fpsCap == animelogon::kFpsStill || (wallpaperHeld && !track.empty());
+        // The background music is silent in the dark, and with the wallpaper paused by its cap, a
+        // sound track or a music file, the wake included.
+        const bool hushed = !draw || fpsCap == animelogon::kFpsStill;
         if (hushed != wasHushed) {
             wasHushed = hushed;
             if (hushed) audio.Pause();
@@ -1888,7 +1875,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             animelogon::data::Wallpaper w;
             w.volume = hasMusic() ? g_overlay.wallpaperLevel : -1.0f;
             w.mute = g_overlay.wallpaperMute;
-            w.paused = g_overlay.wallpaperPaused;
             feed.SetWallpaper(w);
         }
         if (!emergency && feed.Poll(&snapshot) && withComponents) {

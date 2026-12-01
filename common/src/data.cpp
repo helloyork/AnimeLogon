@@ -322,7 +322,7 @@ unsigned Differences(const Snapshot &a, const Snapshot &b) {
     const System &s = a.system, &t = b.system;
     if (s.volume != t.volume || s.mute != t.mute || s.device != t.device || s.brightness != t.brightness) parts |= kSystemPart;
     const Wallpaper &w = a.wallpaper, &v = b.wallpaper;
-    if (w.volume != v.volume || w.mute != v.mute || w.paused != v.paused) parts |= kWallpaperPart;
+    if (w.volume != v.volume || w.mute != v.mute) parts |= kWallpaperPart;
     const Machine &c = a.machine, &d = b.machine;
     if (c.cpu != d.cpu || c.memory != d.memory || c.memoryUsed != d.memoryUsed || c.memoryTotal != d.memoryTotal ||
         c.disk != d.disk || c.diskFree != d.diskFree || c.diskTotal != d.diskTotal || c.gpu != d.gpu || c.bootAt != d.bootAt ||

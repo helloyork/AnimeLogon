@@ -947,7 +947,6 @@ an action, as words:
 | `media.progress.set:N`, `media.progress.step:+N`, `media.progress.step:-N` | moves to N percent of the track (0 to 100), or on or back by N percent |
 | `wallpaper.volume.step:+N`, `wallpaper.volume.step:-N`, `wallpaper.volume.set:N` | turns the theme's background music up or down by N percent, or sets it to N percent (0 to 100) of what the theme and the AnimeLogon app give it, unmuting it |
 | `wallpaper.mute.toggle` | mutes the background music, or unmutes it |
-| `wallpaper.toggle`, `wallpaper.pause`, `wallpaper.play` | holds a video or scene wallpaper still, a video's sound track with it, or lets it play on |
 | `theme.next`, `theme.previous` | shows the next or previous installed theme: the favourites first, then the rest as the library lists them, going round |
 
 The volume is that of the output device the signed-in person uses (when nobody is signed in, the
@@ -962,10 +961,9 @@ paused, the new place in the track, until what plays answers a moment later.
 
 The wallpaper and theme actions last as long as the lock screen is up: nothing is saved, and the
 next time it comes up it shows what the AnimeLogon app says. The music's level is a share of what
-the theme and the app give it, so it never plays louder than that. Waking the screen lets a wallpaper
-held still play again for the fade. `theme.next` and `theme.previous` pass over themes whose
-wallpaper is a scene or a plugin, and do nothing while one is shown; nor is a plugin's wallpaper
-held still.
+the theme and the app give it, so it never plays louder than that. `theme.next` and
+`theme.previous` pass over themes whose wallpaper is a scene or a plugin, and do nothing while one
+is shown.
 
 The pages are this placement's own and start at 1 each time the screen comes up: `<meta pages="3">`
 says how many there are (1 to 20, 1 when not written), and the markup reads `component.page` and
@@ -1237,7 +1235,7 @@ evaluation may do.
 | `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates); `cpu_history`, `memory_history` and `gpu_history`, lists of the last 60 readings, one a second, oldest first, kept since the screen came up, for a [chart](#charts) |
 | `network` | `state`: `none`, `local` (a network, but not the internet), `internet`; `kind`, what carries the connection to the internet: `none`, `wifi`, `ethernet`, `cellular`, `other`; `name`, the Wi-Fi network's name, else the network's as Windows names it; `signal` (0 to 1) of a Wi-Fi connection |
 | `keyboard` | `caps`, whether Caps Lock is on; `language`, the input language the password box would take, as a locale name (`en-US`, `zh-CN`) |
-| `wallpaper` | `paused`, while a component holds the wallpaper still; `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
+| `wallpaper` | `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
 | `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
 | `store` | the component's own data: what the person fills in on the Feed page, by module id ([The Feed and the store](#the-feed-and-the-store)); one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
 | `service` | `ready`, `true` while the component's backend is up to take calls ([The backend](#the-backend)) |

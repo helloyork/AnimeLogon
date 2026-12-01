@@ -966,20 +966,24 @@ TEST(alcmotion_wallpaper_actions_and_data) {
     CHECK(alc::ParseWallpaperAction(L"wallpaper.volume.set:0", &a) && a.set && a.amount == 0);
     CHECK(alc::ParseWallpaperAction(L"wallpaper.volume.set:100", &a) && a.set && a.amount == 100);
     CHECK(alc::ParseWallpaperAction(L"wallpaper.mute.toggle", &a) && a.what == alc::WallpaperAction::What::Mute);
-    CHECK(alc::ParseWallpaperAction(L"wallpaper.toggle", &a) && a.what == alc::WallpaperAction::What::Toggle);
-    CHECK(alc::ParseWallpaperAction(L"wallpaper.play", &a) && a.what == alc::WallpaperAction::What::Play);
-    CHECK(alc::ParseWallpaperAction(L"wallpaper.pause", &a) && a.what == alc::WallpaperAction::What::Pause);
     for (const wchar_t *bad : {L"wallpaper.volume.step:5", L"wallpaper.volume.step:+0", L"wallpaper.volume.set:101", L"wallpaper.volume.set:07",
                                L"Wallpaper.volume", L"Wallpaper.mute", L"Wallpaper.sound.toggle", L"wallpaper.pause.toggle", L"wallpaper",
+                               L"wallpaper.toggle", L"wallpaper.play", L"wallpaper.pause",
                                L"theme.next:2", L"theme.random", L"scene.set:speed=2"})
         CHECK(!alc::ParseWallpaperAction(bad, nullptr) && !alc::IsAction(bad, 1));
-    CHECK(alc::IsAction(L"theme.next", 1) && alc::IsAction(L"theme.previous", 1) && alc::IsAction(L"wallpaper.toggle", 1));
+    CHECK(alc::IsAction(L"theme.next", 1) && alc::IsAction(L"theme.previous", 1) && alc::IsAction(L"wallpaper.mute.toggle", 1));
     CHECK(alc::IsBindable(L"Wallpaper.volume") && !alc::IsBindable(L"Wallpaper.mute"));
     CHECK(Compile(L"<permissions><keys key=\"right\" action={Theme.next()} description=\"right\"/></permissions><panel><line><button on:press={Theme.previous()}><text>a</text></button>"
-                  L"<button on:press={Wallpaper.toggle()} on:longpress={Wallpaper.toggleMute()}><text>b</text></button></line></panel>") != nullptr);
+                  L"<button on:press={Wallpaper.toggleMute()} on:longpress={Wallpaper.setVolume(0.5)}><text>b</text></button></line></panel>") != nullptr);
+    // A component never holds the wallpaper still.
+    for (const wchar_t *held : {L"Wallpaper.toggle()", L"Wallpaper.pause()", L"Wallpaper.play()"}) {
+        std::wstring why;
+        CHECK(Compile(std::wstring(L"<panel><line><button on:press={") + held + L"}><text>b</text></button></line></panel>", &why) == nullptr &&
+              why.find(L"is not a method AnimeLogon has") != std::wstring::npos);
+    }
 
     // Evaluated: what the wallpaper is now, and a slider on the music's level.
-    const auto c = Compile(L"<panel><line><text>{Wallpaper.volume} {Wallpaper.mute} {Wallpaper.paused}</text>"
+    const auto c = Compile(L"<panel><line><text>{Wallpaper.volume} {Wallpaper.mute}</text>"
                            L"<slider bind:value={Wallpaper.volume} step=\"0.05\"/></line></panel>");
     CHECK(c != nullptr);
     if (!c) return;
@@ -987,17 +991,16 @@ TEST(alcmotion_wallpaper_actions_and_data) {
     data::Snapshot d;
     d.wallpaper.volume = 0.7f;
     d.wallpaper.mute = true;
-    d.wallpaper.paused = true;
     const skin::Resolved r = alc::Instance(c, {}).Render(At(&d));
     CHECK(r.panels.size() == 1 && r.buttons.size() == 1);
     if (r.panels.size() != 1 || r.buttons.size() != 1) return;
-    CHECK(r.panels[0].lines[0].texts[0].value == L"0.7 true true");
+    CHECK(r.panels[0].lines[0].texts[0].value == L"0.7 true");
     CHECK(Near(r.panels[0].lines[0].texts[1].fraction, 0.7f, 0.001f) && r.buttons[0].binds == L"wallpaper.volume" &&
           r.buttons[0].step == 0.05f);
-    // Without music its level and mute are nil; held still or not is always known on the screen.
+    // Without music its level and mute are nil.
     d.wallpaper = data::Wallpaper{};
-    CHECK(alc::Instance(c, {}).Render(At(&d)).panels[0].lines[0].texts[0].value == L"  false");
-    CHECK(alc::Instance(c, {}).Render(At()).panels[0].lines[0].texts[0].value == L"  ");
+    CHECK(alc::Instance(c, {}).Render(At(&d)).panels[0].lines[0].texts[0].value == L" ");
+    CHECK(alc::Instance(c, {}).Render(At()).panels[0].lines[0].texts[0].value == L" ");
 }
 
 TEST(alcmotion_sounds_come_in) {

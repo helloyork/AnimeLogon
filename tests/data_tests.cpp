@@ -413,7 +413,7 @@ TEST(DataDifferencesNameThePartsThatChanged) {
     CHECK(data::Differences(a, b) == (data::kNetworkPart | data::kBatteryPart));
     b = a;
     b.system.volume = 0.3f;
-    b.wallpaper.paused = true;
+    b.wallpaper.mute = true;
     b.media.title = L"x";
     CHECK(data::Differences(a, b) == (data::kSystemPart | data::kWallpaperPart | data::kMediaPart));
 }

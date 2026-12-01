@@ -701,8 +701,6 @@ void DevHost::Act(const std::wstring &action, const wchar_t *who) {
             data_.wallpaper.mute = false;
         } else if (wallpaper.what == What::Mute) {
             data_.wallpaper.mute = !data_.wallpaper.mute;
-        } else {
-            data_.wallpaper.paused = wallpaper.what == What::Pause || (wallpaper.what == What::Toggle && !data_.wallpaper.paused);
         }
         moved = true;
         said += L"shown on the sample data; the lock screen changes its wallpaper";

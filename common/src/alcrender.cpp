@@ -278,7 +278,6 @@ Value WallpaperTable(const Moment &m) {
     expr::Table wallpaper;
     if (m.data) {
         const data::Wallpaper &w = m.data->wallpaper;
-        Put(wallpaper, L"paused", Value::Boolean(w.paused));
         if (w.volume >= 0.0f) {
             Put(wallpaper, L"volume", Value::Number(std::round(std::clamp(w.volume, 0.0f, 1.0f) * 100.0f) / 100.0));
             Put(wallpaper, L"mute", Value::Boolean(w.mute));

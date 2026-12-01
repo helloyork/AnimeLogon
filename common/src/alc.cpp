@@ -132,12 +132,6 @@ bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out) {
     WallpaperAction a;
     if (action == L"wallpaper.mute.toggle") {
         a.what = WallpaperAction::What::Mute;
-    } else if (action == L"wallpaper.toggle") {
-        a.what = WallpaperAction::What::Toggle;
-    } else if (action == L"wallpaper.play") {
-        a.what = WallpaperAction::What::Play;
-    } else if (action == L"wallpaper.pause") {
-        a.what = WallpaperAction::What::Pause;
     } else if (action.compare(0, 17, L"wallpaper.volume.") == 0) {
         const std::wstring rest = action.substr(17);
         a.what = WallpaperAction::What::Volume;
@@ -321,7 +315,6 @@ const Method kMethods[] = {
     {L"Media.toggle", 0, L"toggle"},     {L"Media.next", 0, L"next"},          {L"Media.previous", 0, L"previous"},
     {L"Media.seek", 1, L"seek"},         {L"Media.setProgress", 1, L"progress"}, {L"Media.stepProgress", 1, L"progress"},
     {L"Wallpaper.setVolume", 1, L""},    {L"Wallpaper.stepVolume", 1, L""},    {L"Wallpaper.toggleMute", 0, L""},
-    {L"Wallpaper.toggle", 0, L""},       {L"Wallpaper.pause", 0, L""},         {L"Wallpaper.play", 0, L""},
     {L"Theme.next", 0, L""},             {L"Theme.previous", 0, L""},
 };
 

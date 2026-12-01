@@ -17,7 +17,7 @@ and shapes: [reference/format-2.md](reference/format-2.md). Use format 2 when a 
 of those; examples are the `examples/format2-*` folders (`format2-dial` places and turns parts freely,
 `format2-pages` turns pages with a button, `format2-volume` sets the volume and brightness, `format2-media` plays, pauses and seeks,
 `format2-details` shows more when space is pressed; taking a key is rarely right, see Keys in the reference;
-`format2-wallpaper` switches theme, holds the wallpaper still and sets its music's level for as long as the screen is up,
+`format2-wallpaper` switches theme and sets its music's level for as long as the screen is up,
 `format2-chime` chimes on the hour and clicks when pressed, `format2-system` shows how busy the machine is, with a chart of the last minute, its network and Caps Lock,
 `format2-reflection` stands a spectrum on glass with a reflection the person can change,
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
