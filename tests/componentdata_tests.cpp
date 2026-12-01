@@ -93,6 +93,9 @@ const wchar_t *const kTodo = LR"(<meta format="2" name="Todo"/>
   <status id="sync" label="Last sync"/>
   <text id="mirror" label="Mirror" readonly="true"/>
 </feed>
+<store>
+  <number id="left" min="0"/>
+</store>
 <panel>
   {#each Feed.tasks as t, i}
     <line><text>{i}. {t.title}</text></line>
@@ -122,7 +125,7 @@ std::wstring Applied(const alc::Component &c, const Value &current, std::vector<
     w.changes = std::move(changes);
     std::wstring why;
     Value out;
-    return componentdata::Apply(c.feed, current, w, next ? next : &out, nullptr, &why) ? std::wstring() : why;
+    return componentdata::Apply(c, current, w, next ? next : &out, nullptr, &why) ? std::wstring() : why;
 }
 
 }  // namespace
@@ -385,6 +388,13 @@ TEST(EveryWriterKeepsToTheModulesRules) {
     CHECK(!Applied(c, empty, {Set(L"x", Num(1))}, nullptr, Source::Push, Block::Private).empty());
     // Its private block has no modules to keep to.
     CHECK(Applied(c, empty, {Set(L"count", Str(L"cursor-77"))}, &next, Source::Backend, Block::Private).empty());
+    // The store holds what the component declares, nothing else, whoever writes; its frontend writes
+    // the Store and the Feed as its backend does, its private block never.
+    CHECK(Applied(c, empty, {Set(L"other", Num(1))}, nullptr, Source::Backend).find(L"Store has no key other") != std::wstring::npos);
+    CHECK(Applied(c, empty, {Set(L"left", Str(L"x"))}, nullptr, Source::Screen).find(L"Store.left holds a number") != std::wstring::npos);
+    CHECK(!Applied(c, empty, {Set(L"left", Num(-1))}, nullptr, Source::Screen).empty());
+    CHECK(Applied(c, empty, {Set(L"left", Num(2)), Set(L"count", Num(1))}, &next, Source::Screen).empty());
+    CHECK(!Applied(c, empty, {Set(L"x", Num(1))}, nullptr, Source::Screen, Block::Private).empty());
 }
 
 TEST(AWriteSaysWhatItChanged) {
@@ -393,9 +403,9 @@ TEST(AWriteSaysWhatItChanged) {
     w.changes = {Set(L"code", Str(L"AB12")), Set(L"count", Num(1))};
     Value one, two;
     std::vector<std::wstring> changed;
-    CHECK(componentdata::Apply(c.feed, componentdata::EmptyBlock(), w, &one, &changed, nullptr) && changed.size() == 2);
+    CHECK(componentdata::Apply(c, componentdata::EmptyBlock(), w, &one, &changed, nullptr) && changed.size() == 2);
     w.changes = {Set(L"code", Str(L"AB12")), Remove(L"count"), Remove(L"at")};
-    CHECK(componentdata::Apply(c.feed, one, w, &two, &changed, nullptr));
+    CHECK(componentdata::Apply(c, one, w, &two, &changed, nullptr));
     CHECK(changed.size() == 1 && changed[0] == L"count");
     CHECK(two.table()->fields.size() == 1);
 }
@@ -554,4 +564,58 @@ TEST(TheServiceKeepsAComponentsStoreInItsFolder) {
     CloseHandle(h);
     CHECK(!componentdata::ReadBlock(componentdata::StorePath(id), &kept));
     CHECK(!componentdata::Serve(read, false).ok);
+}
+
+TEST(StoreAndVarDeclareWhatTheyHoldAndTheirDefaults) {
+    alc::Component c;
+    const std::wstring meta = L"<meta format=\"2\" name=\"S\"/>\n";
+    const std::wstring panel = L"<panel><line><text>x</text></line></panel>";
+    CHECK(ReadError(meta + LR"(<feed><text id="city" label="City"/></feed>
+<store>
+  <number id="ticked" default="0" min="0"/>
+  <text id="day" default="" max="10"/>
+  <toggle id="muted"/>
+  <list id="history" max="2"><text id="title" max="5"/><number id="at"/><item title="first" at="1"/></list>
+  <list id="tags"><text/><item value="a"/></list>
+  <record id="today"><number id="high" default="20"/><number id="low"/></record>
+  <map id="weather" max="2"><number id="temp"/></map>
+</store>)" + panel, &c).empty());
+    CHECK(c.store.size() == 7 && c.store[0].fallback.number() == 0 && c.store[1].fallback.string().empty() && c.store[2].fallback.nil());
+    CHECK(c.store[3].fallback.table()->list.size() == 1 && c.store[3].fallback.table()->list[0].table()->Field(L"title").string() == L"first");
+    CHECK(c.store[4].fallback.table()->list[0].string() == L"a");
+    CHECK(c.store[5].fallback.table()->Field(L"high").number() == 20 && c.store[5].fallback.table()->Field(L"low").nil());
+    CHECK(c.store[6].fallback.table() && c.store[6].fallback.table()->fields.empty());
+    // What each key takes, and where a value goes wrong.
+    std::wstring why;
+    const alc::Entry *history = alc::FindEntry(c.store, L"history");
+    CHECK(!alc::IsEntryValue(*history, List({Map({{L"title", Str(L"ok")}}), Map({{L"title", Num(2)}})}), L"Store.history", &why) &&
+          why == L"Store.history[2].title holds text");
+    CHECK(!alc::IsEntryValue(*history, List({Map({{L"other", Str(L"x")}})}), L"Store.history", &why) && why.find(L"has no field other") != std::wstring::npos);
+    CHECK(!alc::IsEntryValue(*history, List({Map({}), Map({}), Map({})}), L"Store.history", &why) && why.find(L"at most 2 items") != std::wstring::npos);
+    CHECK(!alc::IsEntryValue(*alc::FindEntry(c.store, L"day"), Str(L"far too long"), L"", &why));
+    CHECK(!alc::IsEntryValue(*alc::FindEntry(c.store, L"ticked"), Num(-1), L"", &why) && why == L"ticked is out of its range");
+    const alc::Entry *weather = alc::FindEntry(c.store, L"weather");
+    CHECK(alc::IsEntryValue(*weather, Map({{L"1/c", Map({{L"temp", Num(3)}})}}), L"", nullptr));
+    CHECK(!alc::IsEntryValue(*weather, Map({{L"a", Map({})}, {L"b", Map({})}, {L"c", Map({})}}), L"", nullptr));
+    CHECK(!alc::IsEntryValue(*weather, List({Map({})}), L"", nullptr));
+    // As the markup and the scripts read the block: the Feed's keys and the declared ones, a declared
+    // key that holds what its entry does not take reading as its default, keys nothing declares left out.
+    expr::Value feed, store;
+    alc::SplitStore(c, Map({{L"city", Str(L"Paris")}, {L"ticked", Str(L"no")}, {L"muted", Value::Boolean(true)}, {L"gone", Num(1)}}), &feed, &store);
+    CHECK(feed.table()->fields.size() == 1 && feed.table()->Field(L"city").string() == L"Paris");
+    CHECK(store.table()->Field(L"ticked").number() == 0 && store.table()->Field(L"muted").boolean() && store.table()->Field(L"gone").nil());
+    CHECK(store.table()->Field(L"history").table()->list.size() == 1);
+    // What a declaration may not say.
+    CHECK(Refused(meta + L"<feed><text id=\"day\" label=\"D\"/></feed><store><text id=\"day\"/></store>" + panel, L"is also a Feed module"));
+    CHECK(Refused(meta + L"<store><number id=\"a\"/><text id=\"a\"/></store>" + panel, L"declared twice"));
+    CHECK(Refused(meta + L"<store><number id=\"a\" default=\"x\"/></store>" + panel, L"the default of a"));
+    CHECK(Refused(meta + L"<store><number id=\"Bad\"/></store>" + panel, L"needs an id"));
+    CHECK(Refused(meta + L"<store><list id=\"l\"/></store>" + panel, L"declares its fields"));
+    CHECK(Refused(meta + L"<store><record id=\"r\"><number id=\"a\"/><item a=\"1\"/></record></store>" + panel, L"only a <list> has <item>s"));
+    CHECK(Refused(meta + L"<store><map id=\"m\"><number/><item value=\"1\"/></map></store>" + panel, L"only a <list> has <item>s"));
+    CHECK(Refused(meta + L"<store><list id=\"l\"><text/><number id=\"n\"/></list></store>" + panel, L"one field without an id"));
+    CHECK(Refused(meta + L"<store><number id=\"n\" default={x}/></store>" + panel, L"is written out, not computed"));
+    CHECK(Refused(meta + L"<store><blob id=\"b\"/></store>" + panel, L"is not a kind of value"));
+    CHECK(Refused(meta + L"<store><list id=\"a\"><list id=\"b\"><list id=\"c\"><list id=\"d\"><list id=\"e\"><number id=\"f\"/>"
+                         L"</list></list></list></list></list></store>" + panel, L"nest at most four deep"));
 }

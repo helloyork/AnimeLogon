@@ -469,14 +469,21 @@ TEST(BackendStoreChangesGoOutBeforeTheAnswer) {
 
 TEST(BackendStoreKeysThatCannotBeKeptAreLeftAndSaidOnce) {
     Bench b;
-    CHECK(b.Start("Store.f = print; Store.ok = 1; Store.mixed = {1, x = 2}; function Service.noop() end"));
+    // What the Store cannot hold fails where it is written; the rest is kept.
+    CHECK(b.Start("local f = pcall(function() Store.f = print end)\n"
+                  "local m, why = pcall(function() Store.mixed = {1, x = 2} end)\n"
+                  "Store.ok = (not f and not m and why:find('Store.mixed') ~= nil) and 1 or 0\n"
+                  "function Service.noop() end"));
     const auto writes = b.Of(Kind::Write);
-    CHECK(writes.size() == 1 && writes[0].changes.size() == 1 && writes[0].changes[0].key == L"ok");
-    CHECK(b.Logged(L"Store.f cannot be kept") && b.Logged(L"Store.mixed cannot be kept"));
-    // Said once: the next run that ends with them the same keeps quiet.
-    b.sent.clear();
-    b.Call(1, L"noop");
-    CHECK(b.Of(Kind::Log).empty() && b.Of(Kind::Write).empty());
+    CHECK(writes.size() == 1 && writes[0].changes.size() == 1 && writes[0].changes[0].key == L"ok" &&
+          writes[0].changes[0].value.number() == 1);
+    // A value changed inside a table after it was written is seen as the run ends, and said once.
+    Bench inner;
+    CHECK(inner.Start("Store.t = {} ; Store.t.f = print; function Service.noop() end"));
+    CHECK(inner.Logged(L"Store.t cannot be kept"));
+    inner.sent.clear();
+    inner.Call(1, L"noop");
+    CHECK(inner.Of(Kind::Log).empty() && inner.Of(Kind::Write).empty());
     // Removing a key, and replacing the whole table.
     Bench c;
     CHECK(c.Start("Store.gone = nil; function Service.drop() Store.x = nil end; function Service.swap() Store = 5 end",
@@ -600,7 +607,7 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
     changed.changes = {{L"tasks", false, Str(L"new")}};
     b.runtime.Take(changed);
     store = &b.runtime.Snapshot(backend::Block::Store);
-    CHECK(store->table()->fields.at(L"heard").string() == L"feed:tasks:new");
+    CHECK(store->table()->fields.at(L"heard").string() == L"page:tasks:new");
     // Another backend's write is taken quietly.
     changed.from = backend::Source::Backend;
     changed.changes = {{L"tasks", false, Str(L"newer")}};
@@ -681,7 +688,8 @@ TEST(BackendThreeStrikesInARowStopAComponentUntilItChanges) {
 
 TEST(BackendButtonsCallWithTheirItemsAndShowPending) {
     std::wstring error;
-    auto c = Parse(LR"(<script lang="lua" context="service">
+    auto c = Parse(LR"(<store><list id="tasks"><text id="title"/></list></store>
+<script lang="lua" context="service">
 function Service.finish(i) end
 </script>
 <panel>
@@ -791,6 +799,7 @@ TEST(BackendRunsSandboxedAndAnswersInOrder) {
     WriteText(dir + L"\\lib\\util.lua", "return { add = function(a, b) return a + b end }");
     WriteText(dir + L"\\component.alc", R"(<meta format="2" name="Host test" author="t"/>
 <settings><number id="rows" label="Rows" default="6" min="1" max="20"/></settings>
+<store><number id="count"/></store>
 <script lang="lua" context="service">
 local util = require "util"
 function Service.add(n) Store.count = util.add(Store.count or 0, n) return Store.count end

@@ -113,6 +113,7 @@ const wchar_t *const kTasks = LR"(<meta format="2" name="Tasks"/>
 </feed>
 <channel listen="todo" into="tasks" label="Tasks your sync tool pushes"/>
 <channel emit="todo.done" label="A task ticked on the lock screen"/>
+<store><number id="last"/><number id="pushed"/></store>
 <script lang="lua" context="service">
 function Service.finish(i) emit("todo.done", { title = Feed.tasks[i].title }) return true end
 </script>
@@ -120,6 +121,7 @@ function Service.finish(i) emit("todo.done", { title = Feed.tasks[i].title }) re
 )";
 const wchar_t *const kCounter = LR"(<meta format="2" name="Counter"/>
 <channel listen="todo" label="Counts what is pushed"/>
+<store><number id="n"/></store>
 <script lang="lua" context="service">
 on_push("todo", function(v) Store.n = (Store.n or 0) + 1 end)
 </script>

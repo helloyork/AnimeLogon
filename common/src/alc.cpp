@@ -229,10 +229,30 @@ bool IsReserved(std::wstring_view name) {
 
 void SplitStore(const Component &component, const expr::Value &block, expr::Value *feed, expr::Value *store) {
     auto f = std::make_shared<expr::Table>(), s = std::make_shared<expr::Table>();
-    if (const expr::Table *t = block.table())
-        for (const auto &[key, value] : t->fields) (FindModule(component.feed, key) ? f : s)->fields[key] = value;
+    const expr::Table *t = block.table();
+    if (t)
+        for (const auto &[key, value] : t->fields) {
+            if (FindModule(component.feed, key)) f->fields[key] = value;
+            else if (std::any_of(component.sources.begin(), component.sources.end(), [&](const Source &src) { return src.id == key; }))
+                s->fields[key] = value;
+        }
+    for (const Entry &e : component.store) {
+        expr::Value held = t ? t->Field(e.id) : expr::Value();
+        if (!held.nil() && IsEntryValue(e, held, L"", nullptr)) s->fields[e.id] = held;
+        else if (!e.fallback.nil()) s->fields[e.id] = e.fallback;
+    }
     *feed = expr::Value::Of(f);
     *store = expr::Value::Of(s);
+}
+
+expr::Value VarsOf(const Component &component, const expr::Value &kept) {
+    auto out = std::make_shared<expr::Table>();
+    for (const Entry &e : component.vars) {
+        const expr::Value v = kept.table() ? kept.table()->Field(e.id) : expr::Value();
+        if (!v.nil() && IsEntryValue(e, v, L"", nullptr)) out->fields[e.id] = v;
+        else if (!e.fallback.nil()) out->fields[e.id] = e.fallback;
+    }
+    return expr::Value::Of(out);
 }
 
 bool IsAction(const std::wstring &action, int pages) {
@@ -612,6 +632,79 @@ std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store
     return out;
 }
 
+const Entry *FindEntry(const std::vector<Entry> &entries, std::wstring_view id) {
+    for (const Entry &e : entries)
+        if (e.id == id) return &e;
+    return nullptr;
+}
+
+bool IsEntryValue(const Entry &entry, const expr::Value &value, const std::wstring &where, std::wstring *why) {
+    const std::wstring here = where.empty() ? entry.id : where;
+    auto refuse = [&](const std::wstring &words) {
+        if (why) *why = here + L" " + words;
+        return false;
+    };
+    switch (entry.kind) {
+        case Entry::Kind::Number:
+            if (value.type() != expr::Value::Type::Number || !std::isfinite(value.number())) return refuse(L"holds a number");
+            if (value.number() < entry.min || value.number() > entry.max) return refuse(L"is out of its range");
+            return true;
+        case Entry::Kind::Text:
+            if (value.type() != expr::Value::Type::String) return refuse(L"holds text");
+            if (value.string().size() > entry.length) return refuse(Format(L"holds at most %zu characters", entry.length));
+            return true;
+        case Entry::Kind::Toggle:
+            if (value.type() != expr::Value::Type::Boolean) return refuse(L"holds true or false");
+            return true;
+        case Entry::Kind::List: {
+            const expr::Table *t = value.table();
+            if (!t || !t->fields.empty()) return refuse(L"holds a list");
+            if (t->list.size() > entry.items) return refuse(Format(L"holds at most %zu items", entry.items));
+            for (size_t i = 0; i < t->list.size(); ++i) {
+                const std::wstring item = here + Format(L"[%zu]", i + 1);
+                if (entry.fields.size() == 1 && entry.fields[0].id.empty()) {
+                    if (!IsEntryValue(entry.fields[0], t->list[i], item, why)) return false;
+                    continue;
+                }
+                Entry record;
+                record.kind = Entry::Kind::Record;
+                record.fields = entry.fields;
+                if (!IsEntryValue(record, t->list[i], item, why)) return false;
+            }
+            return true;
+        }
+        case Entry::Kind::Map: {
+            const expr::Table *t = value.table();
+            if (!t || !t->list.empty()) return refuse(L"holds a map of keys");
+            if (t->fields.size() > entry.items) return refuse(Format(L"holds at most %zu keys", entry.items));
+            for (const auto &[key, v] : t->fields) {
+                if (key.empty() || key.size() > kMaxMapKey) return refuse(Format(L"takes keys of 1 to %zu characters", kMaxMapKey));
+                const std::wstring item = here + L"[\"" + key + L"\"]";
+                if (entry.fields.size() == 1 && entry.fields[0].id.empty()) {
+                    if (!IsEntryValue(entry.fields[0], v, item, why)) return false;
+                    continue;
+                }
+                Entry record;
+                record.kind = Entry::Kind::Record;
+                record.fields = entry.fields;
+                if (!IsEntryValue(record, v, item, why)) return false;
+            }
+            return true;
+        }
+        case Entry::Kind::Record: {
+            const expr::Table *t = value.table();
+            if (!t || !t->list.empty()) return refuse(L"holds a record of fields");
+            for (const auto &[name, v] : t->fields) {
+                const Entry *field = FindEntry(entry.fields, name);
+                if (!field) return refuse(L"has no field " + name);
+                if (!IsEntryValue(*field, v, here + L"." + name, why)) return false;
+            }
+            return true;
+        }
+    }
+    return refuse(L"is not a value");
+}
+
 const FeedModule *FindModule(const std::vector<FeedModule> &feed, std::wstring_view id) {
     for (const FeedModule &m : feed)
         if (!m.id.empty() && m.id == id) return &m;
@@ -762,6 +855,14 @@ bool IsModuleValue(const FeedModule &module, const expr::Value &value, std::wstr
             if (!ScalarValue(f, v, &inner)) return Refuse(why, Format(L"item %zu of %s: %s", i + 1, module.id.c_str(), inner.c_str()));
         }
     }
+    return true;
+}
+
+// A Store key's or a variable's id: a lowercase letter, then letters, digits and _, 32 at most.
+bool IsEntryId(const std::wstring &id) {
+    if (id.empty() || id.size() > 32 || id[0] < L'a' || id[0] > L'z') return false;
+    for (wchar_t c : id)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_')) return false;
     return true;
 }
 
@@ -1226,7 +1327,7 @@ public:
         // A slider bound to a name alone binds a variable of the frontend script, which it keeps.
         for (const auto &[at, name] : scriptBinds_) {
             if (!out_->frontend) {
-                Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, or with a frontend "
+                Fail(at, L"a <slider> sets System.volume, System.brightness, Media.progress or Wallpaper.volume, or with a frontend "
                          L"script one of its variables, not " + name);
                 return Failed(error);
             }
@@ -1235,6 +1336,23 @@ public:
         if (out_->frontend && !ReadFrontend()) return Failed(error);
         if (!out_->scriptActions.empty() && !out_->frontend) {
             Fail(actionsAt_, L"<actions> lists what a frontend script's act() may ask for: it needs <script lang=\"lua\">");
+            return Failed(error);
+        }
+        // The Store's keys are its own: never a Feed module's id, nor a source's (which keeps a key of its
+        // own in the same block).
+        for (const Entry &e : out_->store) {
+            if (FindModule(out_->feed, e.id)) {
+                message_ = L"the Store key " + e.id + L" is also a Feed module: give one of them another id";
+                return Failed(error);
+            }
+            if (std::any_of(out_->sources.begin(), out_->sources.end(), [&](const Source &src) { return src.id == e.id; })) {
+                message_ = L"the Store key " + e.id + L" is also a source's id: give one of them another id";
+                return Failed(error);
+            }
+        }
+        // A placement's variables are its frontend script's: the markup cannot set them.
+        if (!out_->vars.empty() && !out_->frontend) {
+            message_ = L"<var> declares a frontend script's variables: it needs <script lang=\"lua\">";
             return Failed(error);
         }
         for (const Node *p : PanelNodes(out_->markup)) {
@@ -1395,7 +1513,7 @@ private:
     // --- plain elements: the sections ------------------------------------------------------
 
     bool Plain(xml::Element *out, int depth) {
-        if (depth > 4) return Fail(pos_, L"the section nests too deeply");
+        if (depth > 8) return Fail(pos_, L"the section nests too deeply");
         const size_t start = pos_;
         ++pos_;  // '<'
         if (!ReadName(&out->name, false)) return false;
@@ -1850,6 +1968,130 @@ private:
         }
     }
 
+    // <store> or <var>: the keys it declares, each once.
+    bool Entries(const xml::Element &section, size_t at, std::vector<Entry> *out) {
+        const bool vars = out == &out_->vars;
+        const std::wstring name = vars ? L"<var>" : L"<store>";
+        if (!section.attributes.empty()) return Fail(at, name + L" has no attributes");
+        for (const xml::Element &e : section.children) {
+            Entry entry;
+            if (!EntryOf(e, 0, false, &entry)) return false;
+            if (FindEntry(*out, entry.id)) return Fail(starts_[e.line - 1], entry.id + L" is declared twice in " + name);
+            if (vars && IsReserved(entry.id)) return Fail(starts_[e.line - 1], entry.id + L" is a reserved name: call the variable something else");
+            if (out->size() >= (vars ? kMaxVars : kMaxEntries))
+                return Fail(starts_[e.line - 1], Format(L"%s declares at most %zu keys", name.c_str(), vars ? kMaxVars : kMaxEntries));
+            out->push_back(std::move(entry));
+        }
+        return true;
+    }
+
+    // A value written in an attribute as an entry of `kind` takes it: nil when it is not one.
+    static expr::Value Literal(Entry::Kind kind, const std::wstring &raw) {
+        if (kind == Entry::Kind::Text) return expr::Value::String(raw);
+        if (kind == Entry::Kind::Toggle) return raw == L"true" ? expr::Value::Boolean(true) : raw == L"false" ? expr::Value::Boolean(false) : expr::Value();
+        double n = 0;
+        return kind == Entry::Kind::Number && ParseNumber(raw, &n) ? expr::Value::Number(n) : expr::Value();
+    }
+
+    // One entry: <number>, <text>, <toggle>, <list> or <record>, at `depth` (0 for a key); `item`
+    // for the one field without an id that makes a list's items values of its type.
+    bool EntryOf(const xml::Element &e, int depth, bool item, Entry *out) {
+        const size_t eat = starts_[e.line - 1];
+        if (depth > 4) return Fail(eat, L"lists and records nest at most four deep");
+        if (e.name == L"number") out->kind = Entry::Kind::Number;
+        else if (e.name == L"text") out->kind = Entry::Kind::Text;
+        else if (e.name == L"toggle") out->kind = Entry::Kind::Toggle;
+        else if (e.name == L"list") out->kind = Entry::Kind::List;
+        else if (e.name == L"record") out->kind = Entry::Kind::Record;
+        else if (e.name == L"map") out->kind = Entry::Kind::Map;
+        else return Fail(eat, L"<" + e.name + L"> is not a kind of value: number, text, toggle, list, record or map");
+        if (!OnlyAttributes(e, {L"id", L"default", L"min", L"max"})) return false;
+        out->id = Get(e, L"id");
+        if (!item && !IsEntryId(out->id))
+            return Fail(eat, L"<" + e.name + L"> needs an id: a lowercase letter, then letters, digits and _, 32 at most");
+        if (item && !out->id.empty()) return Fail(eat, L"a list's items have one field without an id, or fields that each have one");
+        const bool scalar = out->kind == Entry::Kind::Number || out->kind == Entry::Kind::Text || out->kind == Entry::Kind::Toggle;
+        if (!scalar && e.Find(L"default")) return Fail(eat, L"a <" + e.name + L"> takes its defaults from <item>s and its fields, not default");
+        if (out->kind == Entry::Kind::Number) {
+            if ((e.Find(L"min") && !ParseNumber(Get(e, L"min"), &out->min)) || (e.Find(L"max") && !ParseNumber(Get(e, L"max"), &out->max)) ||
+                out->min > out->max)
+                return Fail(eat, L"the range of " + out->id + L" is two numbers, min no more than max");
+        } else if (out->kind == Entry::Kind::Text) {
+            if (e.Find(L"min")) return Fail(eat, L"a <text> takes max, its most characters");
+            if (!Count(e, L"max", kMaxEntryText, &out->length)) return false;
+        } else if (out->kind == Entry::Kind::List || out->kind == Entry::Kind::Map) {
+            if (e.Find(L"min")) return Fail(eat, L"a <" + e.name + L"> takes max, its most items");
+            if (!Count(e, L"max", kMaxEntryItems, &out->items)) return false;
+        } else if (e.Find(L"min") || e.Find(L"max")) {
+            return Fail(eat, L"<" + e.name + L"> takes no range");
+        }
+        if (scalar) {
+            if (!e.children.empty()) return Fail(eat, L"<" + e.name + L"> holds nothing");
+            if (const std::wstring *d = e.Find(L"default")) {
+                out->fallback = Literal(out->kind, *d);
+                if (out->fallback.nil() || !IsEntryValue(*out, out->fallback, L"", nullptr))
+                    return Fail(eat, L"the default of " + (out->id.empty() ? std::wstring(L"the items") : out->id) + L" is not a value it takes");
+            }
+            return true;
+        }
+        // A list or a record: its fields, then a list's default items.
+        std::vector<const xml::Element *> items;
+        for (const xml::Element &c : e.children) {
+            if (c.name == L"item") {
+                if (out->kind != Entry::Kind::List) return Fail(starts_[c.line - 1], L"only a <list> has <item>s");
+                items.push_back(&c);
+                continue;
+            }
+            Entry field;
+            const bool unnamed = (out->kind == Entry::Kind::List || out->kind == Entry::Kind::Map) && !c.Find(L"id");
+            if (!EntryOf(c, depth + 1, unnamed, &field)) return false;
+            if (!field.id.empty() && FindEntry(out->fields, field.id)) return Fail(starts_[c.line - 1], L"the field " + field.id + L" is declared twice");
+            if (out->fields.size() >= kMaxEntryFields) return Fail(starts_[c.line - 1], Format(L"at most %zu fields", kMaxEntryFields));
+            out->fields.push_back(std::move(field));
+        }
+        if (out->fields.empty()) return Fail(eat, L"a <" + e.name + L"> declares its fields");
+        const bool values = out->fields.size() == 1 && out->fields[0].id.empty();
+        if (!values && std::any_of(out->fields.begin(), out->fields.end(), [](const Entry &f) { return f.id.empty(); }))
+            return Fail(eat, L"a list's items have one field without an id, or fields that each have one");
+        if (out->kind == Entry::Kind::Record) {
+            auto t = std::make_shared<expr::Table>();
+            for (const Entry &f : out->fields)
+                if (!f.fallback.nil()) t->fields[f.id] = f.fallback;
+            out->fallback = expr::Value::Of(t);
+            return true;
+        }
+        if (out->kind == Entry::Kind::Map) {
+            if (!items.empty()) return Fail(starts_[items[0]->line - 1], L"a <map> starts empty: it has no <item>s");
+            out->fallback = expr::Value::Of(std::make_shared<expr::Table>());
+            return true;
+        }
+        auto list = std::make_shared<expr::Table>();
+        for (const xml::Element *it : items) {
+            const size_t iat = starts_[it->line - 1];
+            if (!it->children.empty()) return Fail(iat, L"an <item> gives its fields as attributes");
+            if (values) {
+                if (!OnlyAttributes(*it, {L"value"}) || !it->Find(L"value")) return Fail(iat, L"an <item> of these values is <item value=\"...\"/>");
+                const expr::Value v = Literal(out->fields[0].kind, Get(*it, L"value"));
+                if (v.nil() || !IsEntryValue(out->fields[0], v, L"", nullptr)) return Fail(iat, L"an <item>'s value is not one the list takes");
+                list->list.push_back(v);
+                continue;
+            }
+            auto record = std::make_shared<expr::Table>();
+            for (const auto &[name, raw] : it->attributes) {
+                const Entry *f = FindEntry(out->fields, name);
+                if (!f || f->kind == Entry::Kind::List || f->kind == Entry::Kind::Record)
+                    return Fail(iat, L"an <item> gives the list's number, text and toggle fields: " + name + L" is not one");
+                const expr::Value v = Literal(f->kind, raw);
+                if (v.nil() || !IsEntryValue(*f, v, L"", nullptr)) return Fail(iat, L"an <item>'s " + name + L" is not a value it takes");
+                record->fields[name] = v;
+            }
+            list->list.push_back(expr::Value::Of(record));
+        }
+        if (list->list.size() > out->items) return Fail(eat, L"more <item>s than the list takes");
+        out->fallback = expr::Value::Of(list);
+        return true;
+    }
+
     bool Feed(const xml::Element &section, size_t at) {
         if (!section.attributes.empty()) return Fail(at, L"<feed> has no attributes");
         for (const xml::Element &e : section.children) {
@@ -2183,6 +2425,7 @@ private:
         if (!repeats && !sections_.insert(name).second) return Fail(at, L"<" + name + L"> is written twice");
         if (name == L"settings") return Settings(e, at);
         if (name == L"feed") return Feed(e, at);
+        if (name == L"store" || name == L"var") return Entries(e, at, name == L"store" ? &out_->store : &out_->vars);
         if (name == L"network") return Network(e, at);
         if (name == L"channel") return ChannelOf(e, at);
         if (name == L"reflection") return ReflectionOf(e, at);
@@ -2363,7 +2606,8 @@ private:
                 if (!ReadName(&name, false)) return false;
                 pos_ = at;
                 static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
-                                                           L"sources", L"keys",     L"script", L"reflection", L"actions"};
+                                                           L"sources", L"keys",     L"script", L"reflection", L"actions",
+                                                           L"store",   L"var"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;

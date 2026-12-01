@@ -8,9 +8,10 @@
 //                     (more placements), Event (a <button>'s on:press of a script function), Key (a
 //                     key its on_key takes), Bind (a <slider> on one of its variables), Store, Data,
 //                     Session, Ready, Reply (a backend call's answer), Signal (from the backend), Stop
-//   host -> overlay   Up, Failed, Vars (the globals the markup reads, as changed), Keep (the kept
-//                     ones, as changed), Keys (what its on_key takes now), Call (of the backend), Act
-//                     (an action, which the overlay checks), Log, Timeout, Stopped
+//   host -> overlay   Up, Failed, Vars (the globals the markup reads, as changed), Keep (its <var>
+//                     variables, as changed), Keys (what its on_key takes now), Call (of the backend),
+//                     Act (an action, which the overlay checks), Write (keys of the Feed and the Store
+//                     it set, which the overlay hands to the service), Log, Timeout, Stopped
 //
 // The overlay decodes what a host sends with this decoder alone, strictly: one kind of message from
 // the second list, every field in its place, values no deeper than kMaxValueDepth and no more than
@@ -47,7 +48,7 @@ enum class Kind : uint8_t {
     // overlay -> host
     Start = 1, Add = 2, Event = 3, Key = 4, Bind = 5, Store = 6, Data = 7, Session = 8, Ready = 9, Reply = 10, Signal = 11, Stop = 12,
     // host -> overlay
-    Up = 30, Failed = 31, Vars = 32, Keep = 33, Keys = 34, Call = 35, Act = 36, Log = 37, Timeout = 38, Stopped = 39,
+    Up = 30, Failed = 31, Vars = 32, Keep = 33, Keys = 34, Call = 35, Act = 36, Log = 37, Timeout = 38, Stopped = 39, Write = 40,
 };
 // Whether a host may send a message of `kind`.
 bool FromHost(Kind kind);
@@ -74,6 +75,7 @@ struct Message {
     // Start
     std::wstring component, name;    // the component's id and name
     std::string source;              // the frontend script, UTF-8
+    std::string alc;                 // Start: the component's component.alc, read again in the sandbox
     int line = 1;                    // the file's line it starts on
     std::map<std::string, std::string> modules;  // lib\ modules by require name
     uint64_t memory = 0;             // each placement's memory limit in bytes
@@ -90,7 +92,7 @@ struct Message {
     uint64_t token = 0;              // Call, Reply
     bool ok = false;                 // Reply
     std::vector<expr::Value> values; // Event, Call: arguments; Reply: what it returned; Bind, Signal: the value
-    std::vector<Change> changes;     // Vars, Keep
+    std::vector<Change> changes;     // Vars, Keep; Write: the keys of the store block the script set
     std::vector<std::wstring> names; // Keys
 };
 

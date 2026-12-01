@@ -1,5 +1,6 @@
 #include "animelogon/backendruntime.h"
 
+#include <tuple>
 #include <algorithm>
 #include <set>
 
@@ -119,10 +120,16 @@ void Runtime::OpenApi() {
         lua_setfield(L, LUA_REGISTRYINDEX, kRuntimeKey);
         // AnimeLogon's names are reserved: the script reads them and cannot set them.
         luaenv::GuardGlobals(L, [](std::string_view name) { return alc::IsReserved(FromUtf8(name)); });
-        for (const char *block : {"Feed", "Store", "Private"}) {
+        // Feed and Store stand for tables of their own, which every write reaches only once it is
+        // checked against what the component declares (CheckWrite); Private is a plain table.
+        for (auto [name, ref, check] : {std::tuple{"Feed", &feedRef_, &feedCheck_}, std::tuple{"Store", &storeRef_, &storeCheck_}}) {
             lua_newtable(L);
-            luaenv::SetGlobal(L, block);
+            *ref = luaL_ref(L, LUA_REGISTRYINDEX);
+            luaenv::PushChecked(L, *ref, check, name);
+            luaenv::SetGlobal(L, name);
         }
+        lua_newtable(L);
+        luaenv::SetGlobal(L, "Private");
         lua_newtable(L);
         luaenv::SetGlobal(L, "Service");
         lua_createtable(L, 0, 2);
@@ -181,9 +188,11 @@ bool Runtime::Start(const Message &start) {
         alc::Component c;
         std::wstring error;
         if (!alc::Parse(start.bytes, &c, &error)) return fail(L"component.alc: " + error);
-        sources_ = std::move(c.sources);
-        feed_ = std::move(c.feed);
+        sources_ = c.sources;
+        decl_ = std::move(c);
     }
+    feedCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(true, key, value, why); };
+    storeCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(false, key, value, why); };
     state_ = std::make_unique<luaenv::State>(start.memory ? (size_t)start.memory : luaenv::kDefaultMemory);
     if (!state_->ok()) return fail(L"the script's Lua state could not be made");
     state_->SetModules(start.modules);
@@ -366,19 +375,23 @@ void Runtime::Flush() {
 
 void Runtime::FlushBlock(Block block) {
     expr::Value &snapshot = block == Block::Store ? store_ : priv_;
+    // What the script was given: the store block as Feed and Store read it (defaults and all).
+    const expr::Value given = block == Block::Store ? View(snapshot) : snapshot;
     std::vector<Change> changes;
     std::vector<std::pair<std::wstring, std::wstring>> problems;
+    std::vector<std::pair<int, std::wstring>> putBack;  // (table, key) of changes that cannot be kept
     bool replaced = false;
     state_->Protected([&](lua_State *L) {
-        // The store block is two tables to the script: Feed, the keys its Feed modules fill, and
-        // Store, the rest. Private is the private block as it is.
         std::set<std::wstring> seen;
-        for (const char *global : BlockGlobals(block)) {
-            const bool feed = std::string(global) == "Feed";
-            if (lua_getglobal(L, global) != LUA_TTABLE) {
-                lua_pop(L, 1);
-                replaced = true;
-                return;
+        for (const auto &[ref, feed] : Tables(block)) {
+            if (ref == LUA_NOREF) {
+                if (lua_getglobal(L, "Private") != LUA_TTABLE) {
+                    lua_pop(L, 1);
+                    replaced = true;
+                    return;
+                }
+            } else {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
             }
             const int t = lua_gettop(L);
             lua_pushnil(L);
@@ -393,16 +406,17 @@ void Runtime::FlushBlock(Block block) {
                 const std::wstring key = FromUtf8(std::string_view(k, n));
                 expr::Value v;
                 std::wstring why;
+                seen.insert(key);
                 if (ToUtf8(key) != std::string(k, n)) {
                     problems.emplace_back(key, L"its keys are UTF-8 text");
-                } else if (block == Block::Store && feed != IsFeedKey(key)) {
-                    problems.emplace_back(key, feed ? L"the Feed has no module of that id" : L"it is a Feed module: write it as Feed." + key);
                 } else if (!luaenv::ToValue(L, -1, &v, &why)) {
-                    seen.insert(key);
                     problems.emplace_back(key, why);
-                } else {
-                    seen.insert(key);
-                    if (v.type() != expr::Value::Type::Nil && !luaenv::Same(FieldOf(snapshot, key), v)) {
+                } else if (v.type() != expr::Value::Type::Nil && !luaenv::Same(FieldOf(given, key), v)) {
+                    // Changed inside, after the write that set it was checked: checked again now.
+                    if (block == Block::Store && !CheckWrite(feed, key, &v, &why)) {
+                        problems.emplace_back(key, why);
+                        putBack.emplace_back(ref, key);
+                    } else {
                         changes.push_back({key, false, std::move(v)});
                         unkept_.erase(key);
                     }
@@ -411,12 +425,21 @@ void Runtime::FlushBlock(Block block) {
             }
             lua_pop(L, 1);
         }
-        if (const expr::Table *was = snapshot.table())
+        if (const expr::Table *was = given.table())
             for (const auto &[key, value] : was->fields)
                 if (!seen.count(key)) changes.push_back({key, true, {}});
+        // What could not be kept goes back to what it was.
+        for (const auto &[ref, key] : putBack) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            const std::string k = ToUtf8(key);
+            lua_pushlstring(L, k.data(), k.size());
+            luaenv::Push(L, FieldOf(given, key));
+            lua_rawset(L, -3);
+            lua_pop(L, 1);
+        }
     });
     if (replaced) {
-        Log(std::string(block == Block::Store ? "Feed and Store stay tables" : "Private stays a table") + " -- set back to what was kept");
+        Log("Private stays a table -- set back to what was kept");
         SetBlock(block, snapshot);
         return;
     }
@@ -436,35 +459,69 @@ void Runtime::FlushBlock(Block block) {
     send_(m);
 }
 
-std::vector<const char *> Runtime::BlockGlobals(Block block) {
-    if (block == Block::Store) return {"Feed", "Store"};
-    return {"Private"};
+std::vector<std::pair<int, bool>> Runtime::Tables(Block block) const {
+    if (block == Block::Store) return {{feedRef_, true}, {storeRef_, false}};
+    return {{LUA_NOREF, false}};
 }
 
-bool Runtime::IsFeedKey(const std::wstring &key) const { return alc::FindModule(feed_, key) != nullptr; }
+bool Runtime::IsFeedKey(const std::wstring &key) const { return decl_ && alc::FindModule(decl_->feed, key) != nullptr; }
+
+expr::Value Runtime::View(const expr::Value &block) const {
+    if (!decl_) return block.table() ? block : EmptyTable();
+    expr::Value feed, store;
+    alc::SplitStore(*decl_, block, &feed, &store);
+    auto t = std::make_shared<expr::Table>();
+    for (const expr::Value *part : {&feed, &store})
+        if (const expr::Table *p = part->table())
+            for (const auto &[key, value] : p->fields) t->fields[key] = value;
+    return expr::Value::Of(t);
+}
+
+bool Runtime::CheckWrite(bool feed, const std::wstring &key, const expr::Value *value, std::wstring *why) const {
+    // Without its component.alc (tests that start a script alone) nothing is checked here.
+    if (!decl_) return true;
+    if (feed) {
+        const alc::FeedModule *m = alc::FindModule(decl_->feed, key);
+        if (!m || m->kind == alc::ModuleKind::Note) return *why = L"the Feed has no module " + key, false;
+        if (m->kind == alc::ModuleKind::Secret) return *why = L"Feed." + key + L" is a secret: read it as Secret." + key, false;
+        if (m->kind == alc::ModuleKind::Host) return *why = L"Feed." + key + L" is filled in by the person on the Feed page alone", false;
+        if (!value) return m->required ? (*why = L"Feed." + key + L" cannot be empty", false) : true;
+        return alc::IsModuleValue(*m, *value, why);
+    }
+    if (const alc::Entry *e = alc::FindEntry(decl_->store, key)) return !value || alc::IsEntryValue(*e, *value, L"Store." + key, why);
+    if (std::any_of(decl_->sources.begin(), decl_->sources.end(), [&](const alc::Source &src) { return src.id == key; })) return true;
+    if (alc::FindModule(decl_->feed, key)) return *why = key + L" is a Feed module: write it as Feed." + key, false;
+    return *why = L"Store has no key " + key + L": the component declares its keys in <store>", false;
+}
 
 void Runtime::SetBlock(Block block, const expr::Value &whole) {
     (block == Block::Store ? store_ : priv_) = whole.table() ? whole : EmptyTable();
-    const expr::Value &now = block == Block::Store ? store_ : priv_;
+    const expr::Value now = block == Block::Store ? View(store_) : priv_;
     state_->Protected([&](lua_State *L) {
-        for (const char *global : BlockGlobals(block)) {
-            const bool feed = std::string(global) == "Feed";
-            if (lua_getglobal(L, global) != LUA_TTABLE) {
-                lua_pop(L, 1);
-                lua_newtable(L);
-                lua_pushvalue(L, -1);
-                luaenv::SetGlobal(L, global);
+        for (const auto &[ref, feed] : Tables(block)) {
+            if (ref == LUA_NOREF) {
+                if (lua_getglobal(L, "Private") != LUA_TTABLE) {
+                    lua_pop(L, 1);
+                    lua_newtable(L);
+                    lua_pushvalue(L, -1);
+                    luaenv::SetGlobal(L, "Private");
+                }
+            } else {
+                lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
             }
             // Changed in place, so a script that holds the table sees it too.
             const int t = lua_gettop(L);
+            std::vector<std::string> gone;
             lua_pushnil(L);
             while (lua_next(L, t)) {
                 lua_pop(L, 1);
-                if (lua_type(L, -1) != LUA_TSTRING || FieldOf(now, FromUtf8(lua_tostring(L, -1))).nil()) {
-                    lua_pushvalue(L, -1);
-                    lua_pushnil(L);
-                    lua_rawset(L, t);  // setting an existing key to nil is safe during the walk
-                }
+                if (lua_type(L, -1) != LUA_TSTRING || FieldOf(now, FromUtf8(lua_tostring(L, -1))).nil())
+                    gone.push_back(lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "");
+            }
+            for (const std::string &k : gone) {
+                lua_pushlstring(L, k.data(), k.size());
+                lua_pushnil(L);
+                lua_rawset(L, t);
             }
             for (const auto &[key, value] : now.table()->fields) {
                 if (block == Block::Store && feed != IsFeedKey(key)) continue;
@@ -541,7 +598,7 @@ void Runtime::Take(const Message &m) {
             if (m.from == Source::Backend || m.block != Block::Store || m.changes.empty()) break;
             std::vector<std::string> keys;
             for (const Change &c : m.changes) keys.push_back(ToUtf8(c.key));
-            const char *from = m.from == Source::Feed ? "feed" : "push";
+            const char *from = m.from == Source::Feed ? "page" : m.from == Source::Screen ? "screen" : "push";
             Handlers(onChange_, What::Change, [&](lua_State *L) {
                 lua_createtable(L, (int)keys.size(), 0);
                 for (size_t i = 0; i < keys.size(); ++i) {

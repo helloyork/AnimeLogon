@@ -49,8 +49,9 @@ constexpr size_t kMaxItems = 10000;             // values of one list or table
 constexpr size_t kMaxValues = 100000;           // values of one block, all told
 
 enum class Block { Store, Private };
-// Who writes: the person on the Feed page, the component's backend, or a push channel.
-enum class Source { Feed, Backend, Push };
+// Who writes: the person on the Feed page, the component's backend, a push channel, or its
+// frontend script on the lock screen.
+enum class Source { Feed, Backend, Push, Screen };
 
 // A key set to a value, or removed.
 struct Change {
@@ -78,14 +79,18 @@ bool Deserialize(std::string_view bytes, expr::Value *out, std::wstring *why = n
 
 // Applies `write` to `current`, the block as it is, into `next`; `changed` gets the keys that
 // changed. Every change is checked first, and none is applied unless all pass:
-//   - Feed: only the store, only keys that are the component's Feed modules (`feed`) the person
-//     fills in -- not a status, not a module marked readonly.
-//   - Backend: the store or its private block. Push: the store.
-//   - Wherever it comes from, a value for a key that is a Feed module must be one the module takes
-//     (alc::IsModuleValue), and a required module's key cannot be removed.
+//   - Feed: only the store, only keys that are the component's Feed modules the person fills in --
+//     not a status, not a module marked readonly.
+//   - Backend: the store or its private block. Push and Screen: the store.
+//   - In the store, a key is a Feed module, a key the component's <store> declares, or (written by
+//     its backend alone) one of its sources' keys; any other is refused. A Feed module's value must
+//     be one the module takes (alc::IsModuleValue), a declared key's one its entry takes
+//     (alc::IsEntryValue); a required module's key cannot be removed. A secret is never in the
+//     store, and a host only the Feed page writes.
+//   - The private block is the backend's own: any key, any value within the limits.
 //   - Every value within the limits, the block as written at most kMaxBlockBytes.
 // A key set to what it already holds changes nothing. Pure: nothing is read or written.
-bool Apply(const std::vector<alc::FeedModule> &feed, const expr::Value &current, const Write &write, expr::Value *next,
+bool Apply(const alc::Component &component, const expr::Value &current, const Write &write, expr::Value *next,
            std::vector<std::wstring> *changed, std::wstring *why);
 
 // --- where the blocks are kept --------------------------------------------------------------

@@ -63,6 +63,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <memory>
 #include <string>
@@ -143,10 +144,17 @@ private:
     void Flush();
     void FlushBlock(Block block);
     void SetBlock(Block block, const expr::Value &whole);
-    // The globals a block is to the script: Feed and Store for the store block, Private for the other.
-    static std::vector<const char *> BlockGlobals(Block block);
-    // Whether `key` of the store block is a Feed module's (feed_).
+    // The tables a block is to the script, each with whether it is the Feed: the Feed's and the
+    // Store's (registry references) for the store block; LUA_NOREF for Private, a plain global.
+    std::vector<std::pair<int, bool>> Tables(Block block) const;
+    // Whether `key` of the store block is a Feed module's.
     bool IsFeedKey(const std::wstring &key) const;
+    // The store block as the script reads it, Feed and Store together: alc::SplitStore's defaults in,
+    // keys nothing declares left out. The block itself without a component.alc.
+    expr::Value View(const expr::Value &block) const;
+    // Whether the script may set `key` of the Feed (`feed`) or of the Store to `value` (null: nil),
+    // as the component declares; `why` when not.
+    bool CheckWrite(bool feed, const std::wstring &key, const expr::Value *value, std::wstring *why) const;
     void SetInstances(const std::vector<Instance> &instances);
     void PushInstance(lua_State *L, const Instance &i);
     void Log(const std::string &line);
@@ -199,7 +207,11 @@ private:
     // Declared sources (alc.h), from the component.alc its Start carried; the pictures this run made,
     // sent before its writes.
     std::vector<alc::Source> sources_;
-    std::vector<alc::FeedModule> feed_;
+    // The component as its component.alc reads, when its Start carried it; and the Feed's and the
+    // Store's tables with the checks of their writes.
+    std::optional<alc::Component> decl_;
+    int feedRef_ = -2, storeRef_ = -2;  // LUA_NOREF until OpenApi
+    luaenv::WriteCheck feedCheck_, storeCheck_;
     std::vector<Message> pictures_;
     int madePictures_ = 0;
     bool StartSources();

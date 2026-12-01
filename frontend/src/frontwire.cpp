@@ -6,6 +6,7 @@
 #include <cstring>
 #include <memory>
 
+#include "animelogon/alc.h"
 #include "animelogon/text.h"
 
 namespace animelogon::front {
@@ -22,7 +23,7 @@ bool Known(uint8_t k) {
         case Kind::Start: case Kind::Add: case Kind::Event: case Kind::Key: case Kind::Bind: case Kind::Store: case Kind::Data:
         case Kind::Session: case Kind::Ready: case Kind::Reply: case Kind::Signal: case Kind::Stop: case Kind::Up: case Kind::Failed:
         case Kind::Vars: case Kind::Keep: case Kind::Keys: case Kind::Call: case Kind::Act: case Kind::Log: case Kind::Timeout:
-        case Kind::Stopped:
+        case Kind::Stopped: case Kind::Write:
             return true;
     }
     return false;
@@ -207,7 +208,7 @@ private:
 bool FromHost(Kind k) {
     switch (k) {
         case Kind::Up: case Kind::Failed: case Kind::Vars: case Kind::Keep: case Kind::Keys: case Kind::Call: case Kind::Act:
-        case Kind::Log: case Kind::Timeout: case Kind::Stopped:
+        case Kind::Log: case Kind::Timeout: case Kind::Stopped: case Kind::Write:
             return true;
         default: return false;
     }
@@ -221,6 +222,7 @@ std::string Encode(const Message &m) {
     w.Text(m.component);
     w.Text(m.name);
     w.Bytes(m.source);
+    w.Bytes(m.alc);
     w.Number((uint64_t)std::max(0, m.line));
     w.Number(m.modules.size());
     for (const auto &[name, text] : m.modules) {
@@ -273,7 +275,8 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
     if (!r.Number(&number)) return done(false);
     if (number > UINT32_MAX) return done(r.Fail(L"a placement's number is too large"));
     m.instance = (uint32_t)number;
-    if (!r.Flag(&m.all) || !r.Text(&m.component, 64) || !r.Text(&m.name, 256) || !r.Bytes(&m.source, kMaxToHost) || !r.Number(&number))
+    if (!r.Flag(&m.all) || !r.Text(&m.component, 64) || !r.Text(&m.name, 256) || !r.Bytes(&m.source, kMaxToHost) ||
+        !r.Bytes(&m.alc, alc::kMaxBytes) || !r.Number(&number))
         return done(false);
     if (number > 100000000) return done(r.Fail(L"a line number is too large"));
     m.line = (int)number;

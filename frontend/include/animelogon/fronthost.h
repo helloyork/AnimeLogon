@@ -53,6 +53,7 @@ constexpr size_t kMaxKeptBytes = 16 * 1024;     // what one placement keeps, as 
 constexpr size_t kMaxKeptPlacements = 64;       // placements one component's keep.data holds
 constexpr int kMaxActsPerSecond = 10;           // actions one placement may ask for
 constexpr int kMaxCallsPerSecond = 20;          // calls of the backend one placement may make
+constexpr int kMaxWritesPerSecond = 10;         // runs that write the Feed or the Store, of one placement
 constexpr size_t kMaxOutstanding = 32;          // of them waiting for an answer at once
 constexpr int kMaxMessagesPerSecond = 400;      // from one frontend process
 constexpr size_t kMaxBytesPerSecond = 8ull * 1024 * 1024;
@@ -76,6 +77,7 @@ struct Limits {
 // `problem` says why it cannot be started, if it cannot.
 struct Script {
     std::string source;
+    std::string alc;  // component.alc as installed
     int line = 1;
     luaenv::Modules modules;
     std::wstring hash;
@@ -157,6 +159,14 @@ struct Out {
         std::vector<expr::Value> args;
     };
     std::vector<Call> calls;
+    // Keys of a component's Feed and Store a placement's script set, for the overlay to hand to the
+    // service (the one writer, which checks them).
+    struct Write {
+        size_t view = 0;
+        std::wstring component;
+        std::vector<Change> changes;
+    };
+    std::vector<Write> writes;
     bool keys = false;  // the keys the scripts take changed (Keys)
 };
 

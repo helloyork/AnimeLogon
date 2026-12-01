@@ -291,7 +291,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
     for (size_t i = 0; i < n; ++i)
         if (!r.Value(&m.values[i])) return done(false);
     if (!r.Flag(&m.ok) || !r.Text(&m.text) || !r.Byte(&block) || !r.Byte(&from)) return done(false);
-    if (block > 1 || from > 2) return done(r.Fail(L"not a block or source"));
+    if (block > 1 || from > 3) return done(r.Fail(L"not a block or source"));
     m.block = (Block)block;
     m.from = (Source)from;
     if (!r.Count(&n)) return done(false);

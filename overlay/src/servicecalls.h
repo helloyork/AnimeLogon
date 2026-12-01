@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "animelogon/backendlink.h"
+#include "animelogon/frontwire.h"
 #include "animelogon/skin.h"
 
 class ServiceCalls {
@@ -31,6 +32,10 @@ public:
     // a Reply whose id is `tag`, the service's own or one made here (unavailable, timeout).
     void CallScript(uint64_t tag, const std::wstring &component, const std::wstring &caller, const std::wstring &function,
                     const std::vector<animelogon::expr::Value> &args);
+    // A frontend script of `component` set keys of its Feed and Store (frontwire.h Write): for the
+    // service, which checks and keeps them as any write and sends the store back (Store), the
+    // script's writes in it or not. Left out while there is no link.
+    void Write(const std::wstring &component, const std::vector<animelogon::front::Change> &changes);
     // What arrived since this was last asked, in order: Store (a component's store as it is now),
     // Ready (whether its backend is up), Signal (for its frontend scripts) and the Reply to a script's
     // call (CallScript). Answers to buttons are taken here and change Pending.

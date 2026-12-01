@@ -213,10 +213,10 @@ struct Screen::View {
     std::vector<std::wstring> watch;               // the component's variables
     std::map<std::wstring, expr::Value> variables; // as the script last gave them
     expr::Value shown;                             // the same as a table, made again when they change
-    std::map<std::wstring, expr::Value> kept;      // what its keep() keeps
+    std::map<std::wstring, expr::Value> kept;      // its <var> variables, as last kept
     std::vector<std::pair<unsigned, std::wstring>> keys;
-    double actsSince = 0, callsSince = 0;
-    int acts = 0, calls = 0;
+    double actsSince = 0, callsSince = 0, writesSince = 0;
+    int acts = 0, calls = 0, writes = 0;
     size_t outstanding = 0;
     bool running = false;  // its script runs in its component's process
     std::wstring key() const { return placement.theme + L"/" + placement.instance; }
@@ -233,7 +233,7 @@ struct Screen::Entry {
     bool readySent = false, sessionLocked = false;
     std::wstring sessionUser;
     bool disabled = false, dead = false, struck = false, said = false;
-    std::string source;
+    std::string source, alc;
     int line = 1;
     luaenv::Modules modules;
     // keep.data: as read when the screen came up, and whether a placement's has changed since it was
@@ -415,6 +415,17 @@ Script ReadScript(const alc::Component &c, const std::wstring &directory, bool t
     }
     s.source = ToUtf8(c.frontend->source);
     s.line = c.frontend->line;
+    // The sandbox reads component.alc again for what the Feed, the Store and the variables take.
+    {
+        std::vector<uint8_t> bytes;
+        std::wstring why;
+        const std::wstring path = directory + L"\\component.alc";
+        if ((trusted && !secure::IsTrusted(path, &why)) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes)) {
+            s.problem = L"component.alc cannot be read " + why;
+            return s;
+        }
+        s.alc.assign(bytes.begin(), bytes.end());
+    }
     // Its lib\ modules, as the backend reads them: administrators' files, within limits.
     size_t total = s.source.size();
     WIN32_FIND_DATAW found{};
@@ -448,6 +459,7 @@ void Screen::Start(Entry &e) {
     const alc::Component &c = e.format2->component();
     Script script = ReadScript(c, e.directory, options_.trusted);
     e.source = std::move(script.source);
+    e.alc = std::move(script.alc);
     e.line = script.line;
     e.modules = std::move(script.modules);
     e.hash = script.hash;
@@ -471,6 +483,7 @@ void Screen::Start(Entry &e) {
     start.component = e.component;
     start.name = c.name;
     start.source = e.source;
+    start.alc = e.alc;
     start.line = e.line;
     start.modules = e.modules;
     const auto store = stores_.find(e.component);
@@ -622,6 +635,15 @@ void Screen::Take(Entry &e, Message &m, Out &out) {
             }
             if (!Within(now, &view->actsSince, &view->acts, kMaxActsPerSecond)) break;
             out.acts.push_back({m.instance, m.text});
+            break;
+        case Kind::Write:
+            // Keys of the Feed and the Store the script set: for the service, which checks and keeps
+            // them as it does every write, at most kMaxWritesPerSecond a placement.
+            if (!Within(now, &view->writesSince, &view->writes, kMaxWritesPerSecond)) {
+                Say(e.component, L"placement " + view->key() + L" writes its data too often: a write is left out", false);
+                break;
+            }
+            out.writes.push_back({m.instance, e.component, std::move(m.changes)});
             break;
         case Kind::Log: Say(e.component, view->key() + L": " + m.text, false); break;
         case Kind::Timeout: Strike(e, L"ran past its budget in placement " + view->key() + L": " + m.text); break;

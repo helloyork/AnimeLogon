@@ -7,12 +7,14 @@
 //   its own globals      the markup reads the ones it names (PlacementScript::watch). At the end of every
 //                        run of the script -- its first, a handler finishing or waiting -- those
 //                        that changed go to the overlay (Vars), which draws them
-//   keep "name"          the global `name` is kept across lock screens: set now to what it was when
-//                        the screen last went, if anything was kept; returns its value
-//   Feed, Store, Settings, Session, Battery, Power, Media, System, Network, Keyboard, Wallpaper, User
-//                        read-only: the component's store block (the Feed modules' keys, and the
-//                        rest); this placement's settings; the data parts it reads (alc::DataOf), the
-//                        tables the markup reads under those names; Session.state and .user
+//   its variables        each of the component's <var> entries, read and set by its name alone, a
+//                        write checked against the entry; kept across lock screens (Keep)
+//   Feed, Store          the component's store block: the Feed modules' keys and what its <store>
+//                        declares, each write checked as it is made and the run's writes sent to the
+//                        overlay at its end (Write), which hands them to the service
+//   Settings, Session, Battery, Power, Media, System, Network, Keyboard, Wallpaper, User
+//                        read-only: this placement's settings; the data parts it reads (alc::DataOf),
+//                        the tables the markup reads under those names; Session.state and .user
 //   Service.name(...)    calls the backend and waits: what it returns, or nil, why (unavailable,
 //                        timeout, undefined, error or the backend's own reason). Service.ready
 //   act("name"[, n])     an action AnimeLogon carries out, as a <button>'s action names it; with n
@@ -38,10 +40,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "animelogon/alc.h"
 #include "animelogon/frontwire.h"
 #include "animelogon/luaenv.h"
 
@@ -111,6 +115,14 @@ private:
     void Step(Task *task, int args);
     void End(Task *task);
     void Flush();
+    // The keys of the Feed and the Store the run set, sent to the overlay as one Write.
+    void FlushWrites();
+    // The Feed's and the Store's tables take `block` ({Feed, Store}), in place.
+    void SetTables(const expr::Value &block);
+    // Whether the script may set `key` of the Feed (`feed`) or of the Store to `value` (null: nil).
+    bool CheckWrite(bool feed, const std::wstring &key, const expr::Value *value, std::wstring *why) const;
+    // Whether `name` is one of the placement's variables (<var>).
+    bool IsVar(const std::wstring &name) const;
     void FlushNames(const std::vector<std::wstring> &names, std::map<std::wstring, expr::Value> *sent, Kind kind);
     void Log(const std::string &line);
     void OpenApi();
@@ -125,7 +137,6 @@ private:
     bool Convert(lua_State *L, int index, expr::Value *out, std::wstring *why);
 
     static Runtime *Of(lua_State *L);
-    static int Keep(lua_State *L);
     static int Act(lua_State *L);
     static int OnKey(lua_State *L);
     static int OnSignal(lua_State *L);
@@ -157,6 +168,11 @@ private:
     bool keysChanged_ = false;
     std::map<std::wstring, std::vector<int>> signals_;
     std::vector<int> onChange_;
+    // The component as its component.alc reads (when Start carried it); the Feed's, the Store's and
+    // the variables' tables (registry references) and the checks of their writes.
+    std::optional<alc::Component> decl_;
+    int feedRef_ = -2, storeRef_ = -2, varsRef_ = -2;  // LUA_NOREF
+    luaenv::WriteCheck feedCheck_, storeCheck_, varCheck_;
     expr::Value data_, store_;  // the data and the store block as last given, to see what changed
     bool ready_ = false;
     std::map<std::string, int> proxies_;               // global name -> the proxy, by reference

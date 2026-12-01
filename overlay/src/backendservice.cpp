@@ -430,6 +430,41 @@ void BackendService::Write(const Message &m, bool fromAgent) {
     }
 }
 
+void BackendService::ScreenWrite(const Message &m) {
+    // A frontend script's write, from the lock screen while it is up: into the store alone, checked as
+    // every write is (componentdata::Apply, Source::Screen). The screen has the store back either way,
+    // so that what the script set and the service did not keep goes back to what is kept.
+    if (!covered_ || m.block != backend::Block::Store || !IsComponentId(m.component)) return;
+    componentdata::Write w;
+    w.source = componentdata::Source::Screen;
+    w.block = componentdata::Block::Store;
+    for (const backend::Change &c : m.changes) w.changes.push_back({c.key, c.remove, c.value});
+    expr::Value after;
+    std::wstring why;
+    const bool kept = data_ && data_->Write(m.component, w, &after, &why);
+    if (!kept) {
+        ALOG(L"backends: %s's frontend wrote %zu key(s) that were not kept -- %s", m.component.c_str(), m.changes.size(), why.c_str());
+        componentdata::ReadBlock(componentdata::StorePath(m.component), &after);
+    }
+    Message s;
+    s.kind = Kind::Store;
+    s.component = m.component;
+    s.whole = after;
+    screen_.Send(s);
+    if (!kept) return;
+    // Its backends, running for either identity, hear of it as written on the screen.
+    if (startup_) startup_->Changed(m.component, backend::Block::Store, m.changes, backend::Source::Screen);
+    if (agent_.Open() && agentHas_.count(m.component)) {
+        Message c;
+        c.kind = Kind::Changed;
+        c.component = m.component;
+        c.block = backend::Block::Store;
+        c.changes = m.changes;
+        c.from = backend::Source::Screen;
+        agent_.Send(c);
+    }
+}
+
 void BackendService::Picture(const Message &m, bool fromAgent) {
     if (fromAgent && !agentHas_.count(m.component)) return;
     // Pixels alone, read with our own strict reader before they are kept (componentdata.h).
@@ -506,6 +541,7 @@ void BackendService::TakeScreen(Message &m) {
         ALOG(L"backends: the screen shows %zu placement(s) of %zu component(s) with a backend", instances_.size(), components.size());
         return;
     }
+    if (m.kind == Kind::Write) return ScreenWrite(m);
     if (m.kind != Kind::Call) return;
     auto refuse = [&](const wchar_t *why) {
         Message r;

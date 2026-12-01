@@ -82,6 +82,17 @@ void ServiceCalls::CallScript(uint64_t tag, const std::wstring &component, const
     link_.Send(m);
 }
 
+void ServiceCalls::Write(const std::wstring &component, const std::vector<animelogon::front::Change> &changes) {
+    Connect();
+    if (!link_.Open() || changes.empty()) return;
+    Message m;
+    m.kind = Kind::Write;
+    m.component = component;
+    m.block = animelogon::backend::Block::Store;
+    for (const animelogon::front::Change &c : changes) m.changes.push_back({c.name, c.remove, c.value});
+    link_.Send(m);
+}
+
 void ServiceCalls::Answered(uint64_t id) {
     const auto it = out_.find(id);
     if (it == out_.end()) return;

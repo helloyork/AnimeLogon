@@ -282,7 +282,9 @@ private:
     std::wstring why_;
 };
 
-const wchar_t *SourceName(Source s) { return s == Source::Feed ? L"the Feed page" : s == Source::Backend ? L"the backend" : L"a push channel"; }
+const wchar_t *SourceName(Source s) {
+    return s == Source::Feed ? L"the Feed page" : s == Source::Backend ? L"the backend" : s == Source::Screen ? L"the frontend script" : L"a push channel";
+}
 
 }  // namespace
 
@@ -314,7 +316,7 @@ bool Deserialize(std::string_view bytes, Value *out, std::wstring *why) {
     return true;
 }
 
-bool Apply(const std::vector<alc::FeedModule> &feed, const Value &current, const Write &write, Value *next,
+bool Apply(const alc::Component &component, const Value &current, const Write &write, Value *next,
            std::vector<std::wstring> *changed, std::wstring *why) {
     if (write.block == Block::Private && write.source != Source::Backend)
         return Refuse(why, L"only the component's backend writes its private data");
@@ -323,17 +325,23 @@ bool Apply(const std::vector<alc::FeedModule> &feed, const Value &current, const
     for (const Change &c : write.changes) {
         if (!IsKey(c.key)) return Refuse(why, L"a key is 1 to 128 characters without control characters");
         if (!keys.insert(c.key).second) return Refuse(why, L"the key " + c.key + L" is written twice in one change");
-        const alc::FeedModule *module = store ? alc::FindModule(feed, c.key) : nullptr;
+        const alc::FeedModule *module = store ? alc::FindModule(component.feed, c.key) : nullptr;
+        const alc::Entry *entry = store && !module ? alc::FindEntry(component.store, c.key) : nullptr;
+        const bool source = store && !module && !entry &&
+                            std::any_of(component.sources.begin(), component.sources.end(), [&](const alc::Source &s) { return s.id == c.key; });
         // A secret never sits in the store, whoever writes; a host is the person's alone, since
         // the network list may name it.
         if (module && module->kind == alc::ModuleKind::Secret) return Refuse(why, c.key + L" is a secret, kept apart from the store");
         if (module && module->kind == alc::ModuleKind::Host && write.source != Source::Feed)
-            return Refuse(why, c.key + L" is an address the person fills in on the Feed page, and nothing else writes it");
+            return Refuse(why, L"Feed." + c.key + L" is an address the person fills in on the Feed page, and nothing else writes it");
         if (write.source == Source::Feed) {
             if (!module) return Refuse(why, c.key + L" is not one of the component's Feed modules");
             if (module->kind == alc::ModuleKind::Status || module->readonly)
                 return Refuse(why, c.key + L" is filled in by the component, not on the Feed page");
         }
+        if (store && !module && !entry && !(source && write.source == Source::Backend))
+            return Refuse(why, source ? c.key + L" is kept by the component's source: its backend writes it"
+                                      : L"Store has no key " + c.key + L": the component declares its keys in <store>");
         if (c.remove) {
             if (module && module->required) return Refuse(why, c.key + L" cannot be empty");
             continue;
@@ -341,6 +349,7 @@ bool Apply(const std::vector<alc::FeedModule> &feed, const Value &current, const
         std::wstring inner;
         if (!IsValue(c.value, &inner)) return Refuse(why, c.key + L": " + inner);
         if (module && !alc::IsModuleValue(*module, c.value, why)) return false;
+        if (entry && !alc::IsEntryValue(*entry, c.value, L"Store." + c.key, why)) return false;
     }
     expr::Table t;
     if (current.table()) t.fields = current.table()->fields;
@@ -427,28 +436,36 @@ DWORD WriteBlock(const std::wstring &file, const Value &block, bool systemOnly) 
 
 namespace {
 
-// The Feed modules of the installed format 2 component `id`.
-bool ModulesOf(const std::wstring &id, std::vector<alc::FeedModule> *out, std::wstring *why) {
+// The installed format 2 component `id`, as its component.alc reads.
+bool ComponentOf(const std::wstring &id, alc::Component *out, std::wstring *why) {
     if (IsBuiltInComponent(id) || !IsComponentId(id)) return Refuse(why, L"there is no such component");
     skin::Skin s;
     std::wstring reason;
     if (!LoadComponent(id, &s, &reason)) return Refuse(why, L"the component cannot be read: " + reason);
     if (!s.format2) return Refuse(why, L"only format 2 components keep data");
-    *out = s.format2->feed;
+    *out = *s.format2;
+    return true;
+}
+
+// Its Feed modules alone.
+bool ModulesOf(const std::wstring &id, std::vector<alc::FeedModule> *out, std::wstring *why) {
+    alc::Component c;
+    if (!ComponentOf(id, &c, why)) return false;
+    *out = std::move(c.feed);
     return true;
 }
 
 }  // namespace
 
 bool Commit(const std::wstring &component, const Write &write, bool systemOnly, Value *after, std::wstring *why) {
-    std::vector<alc::FeedModule> feed;
-    if (!ModulesOf(component, &feed, why)) return false;
+    alc::Component c;
+    if (!ComponentOf(component, &c, why)) return false;
     const std::wstring file = write.block == Block::Store ? StorePath(component) : PrivatePath(component);
     Value current;
     if (!ReadBlock(file, &current, why)) return false;
     Value next;
     std::vector<std::wstring> changed;
-    if (!Apply(feed, current, write, &next, &changed, why)) return false;
+    if (!Apply(c, current, write, &next, &changed, why)) return false;
     if (!changed.empty()) {
         const DWORD e = WriteBlock(file, next, systemOnly);
         if (e != ERROR_SUCCESS) return Refuse(why, Format(L"the data could not be kept (%lu)", e));

@@ -92,7 +92,7 @@ enum class Kind : uint8_t {
 // backend's private block.
 enum class Block : uint8_t { Store = 0, Private = 1 };
 // Who wrote to a block.
-enum class Source : uint8_t { Feed = 0, Backend = 1, Push = 2 };
+enum class Source : uint8_t { Feed = 0, Backend = 1, Push = 2, Screen = 3 };
 
 // A key set to a value, or removed.
 struct Change {

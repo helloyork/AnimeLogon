@@ -218,7 +218,7 @@ TEST(NetworkHostsAreThePersonsAndSecretsStayOutOfTheStore) {
         w.source = source;
         w.changes = {{key, false, v}};
         expr::Value next;
-        return componentdata::Apply(c.feed, componentdata::EmptyBlock(), w, &next, nullptr, nullptr);
+        return componentdata::Apply(c, componentdata::EmptyBlock(), w, &next, nullptr, nullptr);
     };
     CHECK(apply(componentdata::Source::Feed, L"ha", Str(L"http://ha.local:8123")));
     CHECK(!apply(componentdata::Source::Backend, L"ha", Str(L"http://evil.example")));

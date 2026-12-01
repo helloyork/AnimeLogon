@@ -622,7 +622,8 @@ TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
     CHECK(s.Of(Kind::Fetch).empty() && s.Of(Kind::Write).empty());
     // A component with a script of its own runs both, in one backend.
     Bench both;
-    CHECK(both.Start(std::wstring(alcText) + L"<script lang=\"lua\" context=\"service\">Store.mine = 'yes'</script>\n", {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
+    CHECK(both.Start(std::wstring(alcText) + L"<store><text id=\"mine\"/></store>\n<script lang=\"lua\" context=\"service\">Store.mine = 'yes'</script>\n",
+                     {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
     CHECK(both.Store().table()->Field(L"mine").string() == L"yes");
     both.now += 1.5;
     both.runtime.Advance();
@@ -711,7 +712,7 @@ TEST(TheServiceKeepsPicturesTheStoreNamesAndTheMarkupShowsThem) {
     componentdata::CollectPictures(id, Record({}), Record({}));
     CHECK(GetFileAttributesW(componentdata::PicturePath(id, pid).c_str()) != INVALID_FILE_ATTRIBUTES);
     // The markup shows the picture the store names, from what the screen read.
-    const auto c = Parse(L"<panel><image src={Store.pic} size=\"2\"/></panel>");
+    const auto c = Parse(L"<store><text id=\"pic\"/></store><panel><image src={Store.pic} size=\"2\"/></panel>");
     CHECK(c != nullptr);
     if (c) {
         alc::Instance placed(c, {});
@@ -741,6 +742,7 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
     const std::string alcText = "<meta format=\"2\" name=\"Pictures\" author=\"t\"/>\n"
                                 "<network><allow url=\"https://api.example.com/*\" label=\"x\"/></network>\n"
                                 "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
+                                "<store><text id=\"pic\"/><number id=\"w\"/><text id=\"parsed\"/></store>\n"
                                 "<script lang=\"lua\" context=\"service\">\n"
                                 "local p, w, h = picture(" + Quoted(png) + ", 32)\n"
                                 "Store.pic, Store.w = p, w\n"

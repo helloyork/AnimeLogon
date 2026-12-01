@@ -64,8 +64,17 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 <channel listen="dev.raw" label="Raw"/>
 <channel emit="dev.out" label="Out"/>
 <network><allow url="https://example.invalid/*" label="Test"/></network>
+<store>
+  <number id="starts" default="0"/>
+  <text id="session"/>
+  <text id="secret"/>
+  <text id="changed" max="200"/>
+  <record id="pushed"><number id="a"/></record>
+  <text id="raw"/>
+  <toggle id="extra"/>
+</store>
 <script lang="lua" context="service">
-  Store.starts = (Store.starts or 0) + 1
+  Store.starts = Store.starts + 1
   Store.session = Session.state
   Store.secret = secret.token and "filled" or "empty"
   function Service.ping(x) return "pong " .. tostring(x) end
@@ -82,9 +91,8 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 
 const char *kFrontComponent = R"(<meta format="2" name="Dev front" author="tests"/>
 <actions allow="system.volume.set"/>
+<var><number id="count" default="0"/></var>
 <script lang="lua">
-  count = 0
-  keep "count"
   function bump() count = count + 1 end
   function loud() act("system.volume.set", 30) end
   on_key("space", function() count = count + 10 end)
@@ -219,6 +227,7 @@ const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="t
 
 const char *kBinaryComponent = R"(<meta format="2" name="Dev binary" author="tests"/>
 <network><allow url="https://example.invalid/*" label="Test"/></network>
+<store><text id="cover"/></store>
 <script lang="lua" context="service">
   function Service.get()
     local r, why = fetch("https://example.invalid/pic.png", {binary = true})
@@ -413,7 +422,7 @@ TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     CHECK(!b.host->WriteFeed(L"other", expr::Value::String(L"x"), &why));
     CHECK(b.host->WriteFeed(L"name", expr::Value::String(L"abc"), &why));
     CHECK(b.StoreSays(L"name", L"abc"));
-    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"feed:name"); }));
+    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"page:name"); }));
     // A push into the store reaches on_change; one without `into` reaches on_push, which emits.
     auto t = std::make_shared<expr::Table>();
     t->fields[L"a"] = expr::Value::Number(1);
@@ -427,7 +436,7 @@ TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     auto edited = std::make_shared<expr::Table>(*b.host->store().table());
     edited->fields[L"extra"] = expr::Value::Boolean(true);
     CHECK(b.host->SetBlock(componentdata::Block::Store, expr::Value::Of(edited), &why));
-    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"feed:extra"); }));
+    CHECK(b.Until([&] { return b.StoreSays(L"changed", L"page:extra"); }));
     // A secret for development: in the tool's folder only, protected, and the backend sees it filled.
     CHECK(b.host->SetSecret(L"token", L"s3cret-value", &why));
     CHECK(b.host->FilledSecrets() == std::vector<std::wstring>{L"token"});

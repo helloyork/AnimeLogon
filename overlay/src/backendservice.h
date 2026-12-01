@@ -95,6 +95,8 @@ private:
     std::vector<animelogon::backend::Run> Runs() const;
     void SendRuns();
     void Write(const animelogon::backend::Message &m, bool fromAgent);
+    // A frontend script's write the lock screen hands on (servicecalls.h Write).
+    void ScreenWrite(const animelogon::backend::Message &m);
     // A picture a backend made: checked and kept beside the component's store (componentdata.h).
     void Picture(const animelogon::backend::Message &m, bool fromAgent);
     void Reply(const animelogon::backend::Message &m);

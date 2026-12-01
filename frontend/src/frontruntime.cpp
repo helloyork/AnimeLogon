@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
+#include <tuple>
 
 #include "lauxlib.h"
 #include "lua.h"
@@ -160,7 +162,7 @@ void Runtime::OpenApi() {
         const struct {
             const char *name;
             lua_CFunction f;
-        } functions[] = {{"keep", &Runtime::Keep},           {"act", &Runtime::Act},         {"on_key", &Runtime::OnKey},
+        } functions[] = {{"act", &Runtime::Act},             {"on_key", &Runtime::OnKey},
                          {"on_signal", &Runtime::OnSignal},  {"onChange", &Runtime::OnChange},
                          {"every", &Runtime::Every},         {"after", &Runtime::After}};
         for (const auto &f : functions) {
@@ -187,15 +189,54 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     if (!state_->ok()) return fail(L"the script's Lua state could not be made");
     state_->SetModules(start.modules);
     state_->SetPrint([this](const std::string &line) { Log(line); });
+    // The component as its component.alc reads, read again here in the sandbox: what its Feed, its
+    // Store and its variables take.
+    if (!start.alc.empty()) {
+        alc::Component c;
+        std::wstring error;
+        if (!alc::Parse(start.alc, &c, &error)) return fail(L"component.alc: " + error);
+        decl_ = std::move(c);
+    }
+    feedCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(true, key, value, why); };
+    storeCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(false, key, value, why); };
+    varCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) {
+        const alc::Entry *e = decl_ ? alc::FindEntry(decl_->vars, key) : nullptr;
+        return !e || !value || alc::IsEntryValue(*e, *value, key, why);
+    };
     OpenApi();
-    // The overlay sends the store block as the script reads it: {Feed = ..., Store = ...}.
-    Proxy("Feed", FieldOf(start.store, L"Feed"));
-    Proxy("Store", FieldOf(start.store, L"Store"));
+    // The overlay sends the store block as the script reads it, {Feed = ..., Store = ...}: each a
+    // table of its own that a write reaches once it is checked (CheckWrite) and that goes to the
+    // service at the end of the run (FlushWrites).
+    store_ = start.store;
+    state_->Protected([&](lua_State *L) {
+        for (auto [name, ref, check] : {std::tuple{"Feed", &feedRef_, &feedCheck_}, std::tuple{"Store", &storeRef_, &storeCheck_}}) {
+            lua_newtable(L);
+            *ref = luaL_ref(L, LUA_REGISTRYINDEX);
+            luaenv::PushChecked(L, *ref, check, name);
+            luaenv::SetGlobal(L, name);
+        }
+        // Its variables (<var>): read and set by their names alone, kept across lock screens.
+        std::vector<std::string> names;
+        if (decl_)
+            for (const alc::Entry &e : decl_->vars) {
+                names.push_back(ToUtf8(e.id));
+                keepNames_.push_back(e.id);
+            }
+        luaenv::Push(L, decl_ ? alc::VarsOf(*decl_, placement.kept) : EmptyTable());
+        varsRef_ = luaL_ref(L, LUA_REGISTRYINDEX);
+        luaenv::UseVariables(L, varsRef_, std::move(names), &varCheck_);
+    });
+    SetTables(start.store);
+    // What was kept is with the overlay already.
+    if (decl_)
+        for (const alc::Entry &e : decl_->vars) {
+            const expr::Value kept = FieldOf(placement.kept, e.id);
+            if (!kept.nil()) keptSent_[e.id] = kept;
+        }
     Proxy("Settings", placement.settings);
     // The parts of AnimeLogon's data it reads, each a global of its own (Battery, Media ...).
     for (const std::wstring &part : alc::DataParts()) Proxy(ToUtf8(part).c_str(), FieldOf(start.data, part));
     data_ = start.data;
-    store_ = start.store;
     Proxy("Session", SessionValue(start.locked, start.user));
     std::string why;
     int main = LUA_NOREF;
@@ -318,7 +359,119 @@ bool Runtime::Convert(lua_State *L, int index, expr::Value *out, std::wstring *w
     return luaenv::ToValue(L, index, out, why);
 }
 
+bool Runtime::IsVar(const std::wstring &name) const { return decl_ && alc::FindEntry(decl_->vars, name) != nullptr; }
+
+bool Runtime::CheckWrite(bool feed, const std::wstring &key, const expr::Value *value, std::wstring *why) const {
+    // Without its component.alc (tests that start a script alone) nothing is checked here.
+    if (!decl_) return true;
+    if (feed) {
+        const alc::FeedModule *m = alc::FindModule(decl_->feed, key);
+        if (!m || m->kind == alc::ModuleKind::Note) return *why = L"the Feed has no module " + key, false;
+        if (m->kind == alc::ModuleKind::Secret) return *why = L"Feed." + key + L" is a secret: read it as Secret." + key, false;
+        if (m->kind == alc::ModuleKind::Host) return *why = L"Feed." + key + L" is filled in by the person on the Feed page alone", false;
+        if (!value) return m->required ? (*why = L"Feed." + key + L" cannot be empty", false) : true;
+        return alc::IsModuleValue(*m, *value, why);
+    }
+    if (const alc::Entry *e = alc::FindEntry(decl_->store, key)) return !value || alc::IsEntryValue(*e, *value, L"Store." + key, why);
+    if (std::any_of(decl_->sources.begin(), decl_->sources.end(), [&](const alc::Source &src) { return src.id == key; }))
+        return *why = L"Store." + key + L" is kept by the component's source", false;
+    if (alc::FindModule(decl_->feed, key)) return *why = key + L" is a Feed module: write it as Feed." + key, false;
+    return *why = L"Store has no key " + key + L": the component declares its keys in <store>", false;
+}
+
+void Runtime::SetTables(const expr::Value &block) {
+    store_ = block;
+    state_->Protected([&](lua_State *L) {
+        for (auto [ref, part] : {std::pair{feedRef_, L"Feed"}, std::pair{storeRef_, L"Store"}}) {
+            const expr::Value now = FieldOf(block, part);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            const int t = lua_gettop(L);
+            // In place, so a script that holds the table sees it change.
+            std::vector<std::string> keys;
+            lua_pushnil(L);
+            while (lua_next(L, t)) {
+                lua_pop(L, 1);
+                if (lua_type(L, -1) == LUA_TSTRING) keys.push_back(lua_tostring(L, -1));
+            }
+            for (const std::string &k : keys) {
+                lua_pushlstring(L, k.data(), k.size());
+                lua_pushnil(L);
+                lua_rawset(L, t);
+            }
+            if (const expr::Table *fields = now.table())
+                for (const auto &[key, value] : fields->fields) {
+                    const std::string k = ToUtf8(key);
+                    lua_pushlstring(L, k.data(), k.size());
+                    luaenv::Push(L, value);
+                    lua_rawset(L, t);
+                }
+            lua_pop(L, 1);
+        }
+    });
+}
+
+void Runtime::FlushWrites() {
+    std::vector<Change> changes;
+    std::vector<std::pair<std::wstring, std::wstring>> problems;
+    expr::Value next = store_;
+    state_->Protected([&](lua_State *L) {
+        auto table = std::make_shared<expr::Table>();
+        if (const expr::Table *t = store_.table()) table->fields = t->fields;
+        for (auto [ref, part, feed] : {std::tuple{feedRef_, L"Feed", true}, std::tuple{storeRef_, L"Store", false}}) {
+            const expr::Value given = FieldOf(store_, part);
+            auto now = std::make_shared<expr::Table>();
+            if (const expr::Table *g = given.table()) now->fields = g->fields;
+            lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+            const int t = lua_gettop(L);
+            std::set<std::wstring> seen;
+            lua_pushnil(L);
+            while (lua_next(L, t)) {
+                if (lua_type(L, -2) != LUA_TSTRING) {
+                    lua_pop(L, 1);
+                    continue;
+                }
+                const std::wstring key = FromUtf8(lua_tostring(L, -2));
+                seen.insert(key);
+                expr::Value v;
+                std::wstring why;
+                if (!luaenv::ToValue(L, -1, &v, &why)) {
+                    problems.emplace_back(std::wstring(part) + L"." + key, why);
+                } else if (!luaenv::Same(FieldOf(given, key), v)) {
+                    // Changed inside, after the write that set it was checked: checked again now.
+                    if (!CheckWrite(feed, key, &v, &why)) {
+                        problems.emplace_back(std::wstring(part) + L"." + key, why);
+                    } else {
+                        changes.push_back({key, false, v});
+                        now->fields[key] = v;
+                    }
+                }
+                lua_pop(L, 1);
+            }
+            lua_pop(L, 1);
+            if (const expr::Table *g = given.table())
+                for (const auto &[key, value] : g->fields)
+                    if (!seen.count(key)) {
+                        changes.push_back({key, true, {}});
+                        now->fields.erase(key);
+                    }
+            table->fields[part] = expr::Value::Of(now);
+        }
+        next = expr::Value::Of(table);
+    });
+    for (const auto &[name, why] : problems) Log(ToUtf8(name) + " cannot be kept: " + ToUtf8(why));
+    // What could not be kept goes back to what the screen gave.
+    if (!problems.empty()) SetTables(next);
+    if (changes.empty()) return;
+    store_ = next;
+    Message m;
+    m.kind = Kind::Write;
+    m.instance = instance_;
+    m.changes = std::move(changes);
+    send_(m);
+}
+
 void Runtime::Flush() {
+    FlushWrites();
     FlushNames(watched_, &shown_, Kind::Vars);
     FlushNames(keepNames_, &keptSent_, Kind::Keep);
     if (keysChanged_) {
@@ -336,13 +489,16 @@ void Runtime::FlushNames(const std::vector<std::wstring> &names, std::map<std::w
     std::vector<Change> changes;
     std::vector<std::pair<std::wstring, std::wstring>> problems;
     state_->Protected([&](lua_State *L) {
-        // Read raw: a script's metatable on its globals runs nothing here.
+        // Read raw: a script's metatable on its globals runs nothing here. A variable is in its own
+        // table.
         lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
         const int globals = lua_gettop(L);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, varsRef_);
+        const int vars = lua_gettop(L);
         for (const std::wstring &name : names) {
             const std::string key = ToUtf8(name);
             lua_pushlstring(L, key.data(), key.size());
-            lua_rawget(L, globals);
+            lua_rawget(L, IsVar(name) ? vars : globals);
             expr::Value v;
             std::wstring why;
             if (!Convert(L, -1, &v, &why)) {
@@ -355,7 +511,7 @@ void Runtime::FlushNames(const std::vector<std::wstring> &names, std::map<std::w
             if (luaenv::Same(before, v)) continue;
             changes.push_back({name, v.nil(), v});
         }
-        lua_pop(L, 1);
+        lua_pop(L, 2);
     });
     for (const auto &[name, why] : problems) {
         if (unshown_[name] == why) continue;
@@ -434,10 +590,17 @@ void Runtime::Take(const Message &m) {
                 m.values[0].type() != expr::Value::Type::Number)
                 break;
             const std::string name = ToUtf8(m.text);
+            const double to = std::clamp(m.values[0].number(), 0.0, 1.0);
+            std::wstring why;
+            const expr::Value v = expr::Value::Number(to);
+            if (IsVar(m.text) && !varCheck_(m.text, &v, &why)) {
+                Log("a slider cannot set " + name + ": " + ToUtf8(why));
+                break;
+            }
             state_->Protected([&](lua_State *L) {
-                lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+                lua_rawgeti(L, LUA_REGISTRYINDEX, IsVar(m.text) ? varsRef_ : LUA_RIDX_GLOBALS);
                 lua_pushlstring(L, name.data(), name.size());
-                lua_pushnumber(L, std::clamp(m.values[0].number(), 0.0, 1.0));
+                lua_pushnumber(L, to);
                 lua_rawset(L, -3);
                 lua_pop(L, 1);
             });
@@ -445,10 +608,13 @@ void Runtime::Take(const Message &m) {
             break;
         }
         case Kind::Store:
-            // onChange("Feed") and onChange("Store"), for the one that changed.
+            // The service's word on the block, the script's own writes in it or not: the tables take
+            // it, and onChange("Feed") and onChange("Store") are heard for the one that changed.
+        {
+            const expr::Value before = store_;
+            SetTables(m.store);
             for (const wchar_t *part : {L"Feed", L"Store"}) {
-                const expr::Value now = FieldOf(m.store, part), was = FieldOf(store_, part);
-                Back(ToUtf8(part).c_str(), now);
+                const expr::Value now = FieldOf(m.store, part), was = FieldOf(before, part);
                 if (luaenv::Same(now, was)) continue;
                 const std::string name = ToUtf8(part);
                 Handlers(onChange_, [&](lua_State *L) {
@@ -456,8 +622,8 @@ void Runtime::Take(const Message &m) {
                     return 1;
                 });
             }
-            store_ = m.store;
             break;
+        }
         case Kind::Data:
             for (const std::wstring &part : alc::DataParts()) {
                 const expr::Value now = FieldOf(m.data, part), was = FieldOf(data_, part);
@@ -568,31 +734,6 @@ double Runtime::Due() const {
 }
 
 // --- the API ------------------------------------------------------------------------------------
-
-int Runtime::Keep(lua_State *L) {
-    Runtime *r = Of(L);
-    size_t length = 0;
-    const char *text = luaL_checklstring(L, 1, &length);
-    const std::wstring name = FromUtf8(std::string_view(text, length));
-    if (!expr::IsName(name) || name.size() > kMaxNameLength) return luaL_argerror(L, 1, "the name of a global variable");
-    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
-    const int globals = lua_gettop(L);
-    if (std::find(r->keepNames_.begin(), r->keepNames_.end(), name) == r->keepNames_.end()) {
-        if (r->keepNames_.size() >= kMaxKept) return luaL_error(L, "keep: a placement keeps at most %d names", (int)kMaxKept);
-        r->keepNames_.push_back(name);
-        // What it was when the screen last went, if anything was kept: that is where it starts.
-        const expr::Value kept = FieldOf(r->kept_, name);
-        if (!kept.nil()) {
-            lua_pushlstring(L, text, length);
-            luaenv::Push(L, kept);
-            lua_rawset(L, globals);
-            r->keptSent_[name] = kept;  // the overlay has it already
-        }
-    }
-    lua_pushlstring(L, text, length);
-    lua_rawget(L, globals);
-    return 1;
-}
 
 int Runtime::Act(lua_State *L) {
     Runtime *r = Of(L);

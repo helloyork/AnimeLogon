@@ -75,6 +75,7 @@ struct Bench {
     double now = 100.0;
     front::Runtime runtime{7, [this](const front::Message &m) { sent.push_back(m); }, [this] { return now; }};
 
+    std::string alc;  // the component.alc the script's Start carries, if any
     bool Start(const std::string &source, std::vector<std::wstring> watch, expr::Value store = {}, expr::Value kept = {},
                expr::Value settings = {}, bool ready = false) {
         front::Message m;
@@ -83,6 +84,7 @@ struct Bench {
         m.source = source;
         m.line = 1;
         m.store = ForScript(store);
+        m.alc = alc;
         m.instructions = 2'000'000;
         m.memory = 16ull * 1024 * 1024;
         m.locked = true;
@@ -382,26 +384,37 @@ TEST(FrontendScriptsShowTheirVariablesAfterEachRun) {
     CHECK(b.Shown(L"hidden").nil());
 }
 
-TEST(FrontendScriptsKeepWhatTheySayToKeep) {
+TEST(FrontendVariablesAreReadByNameCheckedAndKept) {
     Bench b;
-    CHECK(b.Start("page = 1\nkeep 'page'\nopen = false\nkept_open = keep('open')\n"
-                  "function turn() page = page + 1 end\n",
-                  {L"page"}, {}, Record({{L"page", Num(3)}})));
-    // Kept last time: it starts there, and the screen already has it.
+    b.alc = ToUtf8(kMeta + L"<var><number id=\"page\" default=\"1\" min=\"1\"/><toggle id=\"open\" default=\"false\"/>"
+                           L"<text id=\"label\" max=\"5\"/></var>\n<script lang=\"lua\">\n</script>\n<panel><text>{page}</text></panel>");
+    CHECK(b.Start("function turn() page = page + 1 end\n"
+                  "bad = pcall(function() page = 'two' end)\nlow = pcall(function() page = 0 end)\n"
+                  "long = pcall(function() label = 'too long' end)\nstarted = open\nnone = label == nil\n",
+                  {L"page", L"bad", L"low", L"long", L"started", L"none"}, {},
+                  Record({{L"page", Num(3)}, {L"open", Str(L"not a toggle")}})));
+    // Kept last time: it starts there, and the screen already has it. What was kept that its entry
+    // does not take starts at the entry's default; a write its entry does not take fails.
     CHECK(b.Shown(L"page").number() == 3);
-    CHECK(b.Of(front::Kind::Keep).size() == 1);  // open, not kept before
+    CHECK(!b.Shown(L"bad").boolean() && !b.Shown(L"low").boolean() && !b.Shown(L"long").boolean());
+    CHECK(b.Shown(L"started").type() == expr::Value::Type::Boolean && !b.Shown(L"started").boolean() && b.Shown(L"none").boolean());
+    const std::vector<front::Message> first = b.Of(front::Kind::Keep);
+    CHECK(first.size() == 1 && first[0].changes.size() == 1 && first[0].changes[0].name == L"open");
     b.Send(front::Kind::Event, L"turn");
     const std::vector<front::Message> keeps = b.Of(front::Kind::Keep);
     CHECK(!keeps.empty() && keeps.back().changes.size() == 1 && keeps.back().changes[0].name == L"page" &&
           keeps.back().changes[0].value.number() == 4);
-    Bench many;
-    std::string source;
-    for (int i = 0; i < (int)front::kMaxKept + 1; ++i) source += "keep 'v" + std::to_string(i) + "'\n";
-    CHECK(!many.Start(source, {}));
-    CHECK(!many.Of(front::Kind::Failed).empty() && many.Of(front::Kind::Failed)[0].text.find(L"at most") != std::wstring::npos);
+    // A variable is the script's alone: <var> needs a frontend script, names no reserved name, and
+    // holds at most kMaxVars.
+    std::wstring many;
+    for (size_t i = 0; i <= alc::kMaxVars; ++i) many += L"<number id=\"v" + std::to_wstring(i) + L"\"/>";
+    const std::wstring script = L"<script lang=\"lua\">\n</script><panel><text>x</text></panel>";
+    CHECK(Refused(kMeta + L"<var>" + many + L"</var>" + script, L"declares at most 16 keys"));
+    CHECK(Refused(kMeta + L"<var><number id=\"page\"/></var><panel><text>x</text></panel>", L"needs <script lang=\"lua\">"));
+    CHECK(Refused(kMeta + L"<var><number id=\"every\"/></var>" + script, L"every is a reserved name"));
 }
 
-TEST(FrontendScriptsReadTheirDataButCannotWriteIt) {
+TEST(FrontendScriptsReadTheirDataAndWriteTheStore) {
     Bench b;
     CHECK(b.Start("n = #Store.tasks\nfirst = Store.tasks[1].title\ncount = 0\n"
                   "for k, v in pairs(Store) do count = count + 1 end\n"
@@ -414,8 +427,10 @@ TEST(FrontendScriptsReadTheirDataButCannotWriteIt) {
                   Record({{L"tasks", List({Record({{L"title", Str(L"milk")}})})}}), {}, Record({{L"rows", Num(4)}})));
     CHECK(b.Shown(L"n").number() == 1 && b.Shown(L"first").string() == L"milk" && b.Shown(L"count").number() == 1);
     CHECK(b.Shown(L"rows").number() == 4 && b.Shown(L"who").string() == L"locked/alt");
-    CHECK(b.Shown(L"ok").type() == expr::Value::Type::Boolean && !b.Shown(L"ok").boolean() &&
-          b.Shown(L"err").string().find(L"read-only") != std::wstring::npos && !b.Shown(L"ok2").boolean());
+    // The Store is the script's to write, and goes to the overlay; Settings is the person's.
+    CHECK(b.Shown(L"ok").type() == expr::Value::Type::Boolean && b.Shown(L"ok").boolean() && !b.Shown(L"ok2").boolean());
+    const std::vector<front::Message> wrote = b.Of(front::Kind::Write);
+    CHECK(wrote.size() == 1 && wrote[0].changes.size() == 1 && wrote[0].changes[0].name == L"tasks");
     front::Message store;
     store.kind = front::Kind::Store;
     store.store = ForScript(Record({{L"tasks", List({Num(1), Num(2), Num(3)})}}));
@@ -574,9 +589,10 @@ TEST(FrontendRunsSandboxedForTheScreen) {
     WriteText(dir + L"\\lib\\pages.lua", "return { after = function(p, n) return p % n + 1 end }");
     const std::string alc = ToUtf8(kMeta + L"<settings><number id=\"rows\" label=\"Rows\" default=\"6\" min=\"1\" max=\"20\"/></settings>\n"
                                            L"<actions allow=\"system.volume.set media.seek\"/>\n"
+                                           L"<var><number id=\"page\" default=\"1\"/></var>\n"
                                            L"<script lang=\"lua\">\n"
                                            L"local pages = require 'pages'\n"
-                                           L"page = 1\nkeep 'page'\nopen = false\nwhy = nil\nrows = Settings.rows\n"
+                                           L"open = false\nwhy = nil\nrows = Settings.rows\n"
                                            L"function turn() page = pages.after(page, 3) end\n"
                                            L"function ask() local r, e = Service.nothing() why = e end\n"
                                            L"function loud() act('system.volume.set', 50) end\n"

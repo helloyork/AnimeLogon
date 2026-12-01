@@ -45,6 +45,10 @@ constexpr size_t kMaxModuleName = 32;
 // lowercase letters, digits and _, as an import keeps them (package::IsModuleName).
 std::string ModulePath(std::string_view name);
 
+// A write a script makes to a checked table, seen before it is made: `value` is null for a key
+// set to nil. False, with `why`, refuses it, and the script fails where it wrote, with those words.
+using WriteCheck = std::function<bool(const std::wstring &key, const expr::Value *value, std::wstring *why)>;
+
 class State {
 public:
     explicit State(size_t memoryLimit = kDefaultMemory);
@@ -97,13 +101,20 @@ private:
     volatile long interrupt_ = 0;
     Modules modules_;
     std::function<void(const std::string &)> print_;
-    // GuardGlobals: which names are reserved, and the table they live in (a registry reference).
+    // GuardGlobals: which names are reserved, and the table they live in (a registry reference);
+    // UseVariables: the variables' table, their names and the check of a write.
     std::function<bool(std::string_view)> reserved_;
     int builtins_ = -2;  // LUA_NOREF
+    int vars_ = -2;
+    std::vector<std::string> varNames_;
+    const WriteCheck *varCheck_ = nullptr;
+    bool IsVariable(std::string_view name) const;
 
     friend void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved);
     friend void SetGlobal(lua_State *L, const char *name);
+    friend void UseVariables(lua_State *L, int vars, std::vector<std::string> names, const WriteCheck *check);
     static int SetGuarded(lua_State *L);
+    static int GetGuarded(lua_State *L);
 };
 
 // The State a Lua function runs in (each state keeps a pointer to its State).
@@ -119,6 +130,17 @@ State *Of(lua_State *L);
 void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved);
 // Sets the global `name` to the value on top of the stack, popping it.
 void SetGlobal(lua_State *L, const char *name);
+
+// --- checked tables: the component's data and a placement's variables ------------------------------
+//
+// (WriteCheck: see the top of this file.)
+// Pushes a table that stands for the plain table `backing` (a registry reference): reads go through to
+// it, pairs() and # walk it, and a write goes to it only once `check` passes. `name` is what an error
+// calls it (Store). `check` must outlive the state.
+void PushChecked(lua_State *L, int backing, const WriteCheck *check, const char *name);
+// The globals `names` become the plain table `vars` (a registry reference): a script reads and sets
+// each by its name alone, a write going through `check` first. After GuardGlobals.
+void UseVariables(lua_State *L, int vars, std::vector<std::string> names, const WriteCheck *check);
 
 // Whether `source` compiles as Lua 5.4 text: false with `error` saying "line N: what", N counted
 // from `firstLine`. Nothing runs.

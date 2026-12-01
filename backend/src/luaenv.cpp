@@ -67,16 +67,123 @@ int Trampoline(lua_State *L) {
 
 State *Of(lua_State *L) { return *static_cast<State **>(lua_getextraspace(L)); }
 
+bool State::IsVariable(std::string_view name) const {
+    return vars_ >= 0 && std::find(varNames_.begin(), varNames_.end(), name) != varNames_.end();
+}
+
+namespace {
+
+// Converts the value at `index` and asks `check`: a Lua error, with its words, when it says no.
+void Checked(lua_State *L, const WriteCheck *check, const char *where, std::string_view key, int index) {
+    if (!check) return;
+    expr::Value v;
+    std::wstring why;
+    const bool removed = lua_isnil(L, index);
+    if (!removed && !ToValue(L, index, &v, &why)) {
+        luaL_error(L, "%s%s%s cannot hold that: %s", where, *where ? "." : "", std::string(key).c_str(), ToUtf8(why).c_str());
+        return;
+    }
+    if (!(*check)(FromUtf8(key), removed ? nullptr : &v, &why)) luaL_error(L, "%s", ToUtf8(why).c_str());
+}
+
+}  // namespace
+
 int State::SetGuarded(lua_State *L) {
-    // (globals, key, value): a reserved name is refused, anything else set as it would be.
+    // (globals, key, value): a reserved name is refused, a variable checked and kept apart, anything
+    // else set as it would be.
     State *self = Of(L);
-    if (lua_type(L, 2) == LUA_TSTRING && self->reserved_) {
+    if (lua_type(L, 2) == LUA_TSTRING) {
         size_t n = 0;
         const char *name = lua_tolstring(L, 2, &n);
-        if (self->reserved_(std::string_view(name, n))) return luaL_error(L, "%s is a reserved name: it is AnimeLogon's", name);
+        if (self->reserved_ && self->reserved_(std::string_view(name, n))) return luaL_error(L, "%s is a reserved name: it is AnimeLogon's", name);
+        if (self->IsVariable(std::string_view(name, n))) {
+            Checked(L, self->varCheck_, "", std::string_view(name, n), 3);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, self->vars_);
+            lua_pushvalue(L, 2);
+            lua_pushvalue(L, 3);
+            lua_rawset(L, -3);
+            return 0;
+        }
     }
     lua_rawset(L, 1);
     return 0;
+}
+
+int State::GetGuarded(lua_State *L) {
+    // (globals, key): a variable from its table, else a reserved name from the builtins.
+    State *self = Of(L);
+    if (lua_type(L, 2) == LUA_TSTRING) {
+        size_t n = 0;
+        const char *name = lua_tolstring(L, 2, &n);
+        if (self->IsVariable(std::string_view(name, n))) {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, self->vars_);
+            lua_pushvalue(L, 2);
+            lua_rawget(L, -2);
+            return 1;
+        }
+    }
+    lua_rawgeti(L, LUA_REGISTRYINDEX, self->builtins_);
+    lua_pushvalue(L, 2);
+    lua_rawget(L, -2);
+    return 1;
+}
+
+void UseVariables(lua_State *L, int vars, std::vector<std::string> names, const WriteCheck *check) {
+    State *self = Of(L);
+    self->vars_ = vars;
+    self->varNames_ = std::move(names);
+    self->varCheck_ = check;
+}
+
+namespace {
+
+int CheckedSet(lua_State *L) {
+    // (proxy, key, value), upvalues: the backing table, the check, the name.
+    if (lua_type(L, 2) != LUA_TSTRING) return luaL_error(L, "%s's keys are names", lua_tostring(L, lua_upvalueindex(3)));
+    size_t n = 0;
+    const char *key = lua_tolstring(L, 2, &n);
+    Checked(L, static_cast<const WriteCheck *>(lua_touserdata(L, lua_upvalueindex(2))), lua_tostring(L, lua_upvalueindex(3)),
+            std::string_view(key, n), 3);
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, 3);
+    lua_rawset(L, lua_upvalueindex(1));
+    return 0;
+}
+
+int CheckedPairs(lua_State *L) {
+    // pairs(proxy): next over the backing table.
+    lua_getglobal(L, "next");
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_pushnil(L);
+    return 3;
+}
+
+int CheckedLength(lua_State *L) {
+    lua_pushinteger(L, (lua_Integer)lua_rawlen(L, lua_upvalueindex(1)));
+    return 1;
+}
+
+}  // namespace
+
+void PushChecked(lua_State *L, int backing, const WriteCheck *check, const char *name) {
+    lua_newtable(L);           // the proxy
+    lua_createtable(L, 0, 5);  // its metatable
+    lua_rawgeti(L, LUA_REGISTRYINDEX, backing);
+    lua_setfield(L, -2, "__index");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, backing);
+    lua_pushlightuserdata(L, const_cast<WriteCheck *>(check));
+    lua_pushstring(L, name);
+    lua_pushcclosure(L, &CheckedSet, 3);
+    lua_setfield(L, -2, "__newindex");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, backing);
+    lua_pushcclosure(L, &CheckedPairs, 1);
+    lua_setfield(L, -2, "__pairs");
+    lua_rawgeti(L, LUA_REGISTRYINDEX, backing);
+    lua_pushcclosure(L, &CheckedLength, 1);
+    lua_setfield(L, -2, "__len");
+    lua_pushstring(L, name);  // getmetatable gives this, and setmetatable refuses to change it
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, -2);
 }
 
 void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved) {
@@ -107,7 +214,7 @@ void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved) 
         lua_rawset(L, globals);
     }
     lua_createtable(L, 0, 2);
-    lua_pushvalue(L, builtins);
+    lua_pushcfunction(L, &State::GetGuarded);
     lua_setfield(L, -2, "__index");
     lua_pushcfunction(L, &State::SetGuarded);
     lua_setfield(L, -2, "__newindex");

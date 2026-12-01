@@ -27,6 +27,15 @@
   <allow url="https://api.openweathermap.org/data/2.5/*" label="Reads the temperature from OpenWeatherMap, when you enter a key"/>
 </network>
 
+<!-- The last temperature of each place and unit, by "<place id>/<units>": a map, since the
+     placements' places are only known as it runs. -->
+<store>
+  <map id="weather" max="16">
+    <number id="temp"/>
+    <number id="at"/>
+  </map>
+</store>
+
 <script lang="lua" context="service">
   -- One place and unit: its temperature, or nil and why.
   local function temperature(where, units)
@@ -47,7 +56,6 @@
   end
 
   local function refresh()
-    Store.weather = Store.weather or {}
     local done = {}
     for _, inst in ipairs(Instances) do
       local s = inst.settings

@@ -444,7 +444,7 @@ void DevHost::BackendWrote(Generation &g, const backend::Message &m) {
     expr::Value next;
     std::vector<std::wstring> changed;
     std::wstring why;
-    if (!componentdata::Apply(component_ ? component_->feed : std::vector<alc::FeedModule>{}, block, w, &next, &changed, &why)) {
+    if (!componentdata::Apply(component_ ? *component_ : alc::Component{}, block, w, &next, &changed, &why)) {
         Log(L"tool", Format(L"the backend wrote %zu key(s) of its %s that were not kept: %s", m.changes.size(),
                             w.block == componentdata::Block::Store ? L"store" : L"private block", why.c_str()),
             true);
@@ -790,7 +790,7 @@ bool DevHost::SetBlock(componentdata::Block block, const expr::Value &value, std
     w.changes = Difference(current, value);
     expr::Value next;
     std::vector<std::wstring> changed;
-    if (!componentdata::Apply(component_ ? component_->feed : std::vector<alc::FeedModule>{}, current, w, &next, &changed, why)) return false;
+    if (!componentdata::Apply(component_ ? *component_ : alc::Component{}, current, w, &next, &changed, why)) return false;
     current = next;
     Log(L"tool", Format(L"the %s was edited: %zu key(s) changed", block == componentdata::Block::Store ? L"store" : L"private block", changed.size()),
         true);
@@ -806,7 +806,7 @@ bool DevHost::WriteFeed(const std::wstring &module, const std::optional<expr::Va
     w.changes.push_back({module, !value.has_value(), value ? *value : expr::Value()});
     expr::Value next;
     std::vector<std::wstring> changed;
-    if (!componentdata::Apply(component_->feed, store_, w, &next, &changed, why)) return false;
+    if (!componentdata::Apply(*component_, store_, w, &next, &changed, why)) return false;
     store_ = next;
     Log(L"tool", L"the Feed page wrote " + module, true);
     StoreChanged(componentdata::Block::Store, changed.empty() ? std::vector<componentdata::Change>{} : w.changes, backend::Source::Feed);
@@ -881,7 +881,7 @@ bool DevHost::Push(const std::wstring &channel, const std::optional<expr::Value>
         w.changes.push_back({c->into, !value.has_value(), value ? *value : expr::Value()});
         expr::Value next;
         std::vector<std::wstring> changed;
-        if (!componentdata::Apply(component_->feed, store_, w, &next, &changed, why)) return false;
+        if (!componentdata::Apply(*component_, store_, w, &next, &changed, why)) return false;
         store_ = next;
         StoreChanged(componentdata::Block::Store, changed.empty() ? std::vector<componentdata::Change>{} : w.changes, backend::Source::Push);
     }

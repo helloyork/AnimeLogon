@@ -164,6 +164,44 @@ expr::Value SampleStore(const std::vector<FeedModule> &feed);
 // The most samples a list may give.
 constexpr size_t kMaxListSamples = 20;
 
+// --- the component's own data (<store>) and each placement's variables (<var>) --------------
+//
+// What a component keeps besides what the person fills in on the Feed page is declared, key by key,
+// with its type and its default:
+//   <store>                                   the Store, one for the computer: its frontend and its
+//     <number id="ticked" default="0"/>       backend read and write it, the markup reads it
+//     <list id="history" max="50"><text id="title"/></list>
+//   </store>
+//   <var><number id="page" default="1"/></var> each placement's variables, read and written by name
+//                                             in its frontend script and read by name in its markup,
+//                                             kept across lock screens
+// A key holds what its entry declares, nothing else: a write of another type, or of a key no entry
+// declares, is refused (IsEntryValue). A Store key and a Feed module never share an id.
+struct Entry {
+    // A map is a table by any keys of text (at most kMaxMapKey characters), each value of one kind,
+    // as a list's items are: for what is kept by a name only known as it runs, a place's id say.
+    enum class Kind { Number, Text, Toggle, List, Record, Map } kind = Kind::Number;
+    std::wstring id;                // empty for a list's items when they are not records
+    double min = -1e15, max = 1e15; // Number
+    size_t length = 1000;           // Text: the most characters
+    size_t items = 100;             // List, Map: the most items
+    // List, Map: its items, records of these fields, or (one field without an id) values of that
+    // type; Record: its fields.
+    std::vector<Entry> fields;
+    expr::Value fallback;           // its default as declared: nil when none (a list: empty)
+};
+constexpr size_t kMaxEntries = 64;       // keys one <store> declares
+constexpr size_t kMaxVars = 16;          // variables one <var> declares, as many as a placement keeps
+constexpr size_t kMaxEntryFields = 32;   // fields of one list's items or one record
+constexpr size_t kMaxEntryText = 65536;  // the most characters a text may take (its `max`)
+constexpr size_t kMaxEntryItems = 10000; // the most items a list or a map may take (its `max`)
+constexpr size_t kMaxMapKey = 128;       // characters of a map's key
+// Whether `value` is one `entry` takes: its type and every rule it declares. `why` says what is
+// wrong, naming the place (Store.history[2].title).
+bool IsEntryValue(const Entry &entry, const expr::Value &value, const std::wstring &where, std::wstring *why);
+// The entry of `entries` whose id is `id`; null for none.
+const Entry *FindEntry(const std::vector<Entry> &entries, std::wstring_view id);
+
 // --- markup ---------------------------------------------------------------------------------
 
 // A value written in markup: literal text, one expression, or text with expressions in it.
@@ -385,6 +423,8 @@ struct Component {
     int pages = 1;
     // Its Feed modules (<feed>), in the order written.
     std::vector<FeedModule> feed;
+    // What its Store holds (<store>) and its placements' variables (<var>), in the order written.
+    std::vector<Entry> store, vars;
     // Its network list, in the order written (at most netallow::kMaxEntries).
     std::vector<Allow> network;
     // Its declared sources (<sources>), in the order written.
@@ -592,8 +632,15 @@ const std::vector<std::wstring> &DataRoots();
 const std::vector<std::wstring> &ReservedNames();
 bool IsReserved(std::wstring_view name);
 // A store block (componentdata.h) as the markup and the scripts read it: `feed`, the keys the
-// component's Feed modules fill (by module id), and `store`, the rest. Both tables.
+// component's Feed modules fill (by module id), and `store`, the keys its <store> declares and those
+// its sources keep. A declared key the block does not hold, or holds as something its entry no longer
+// takes (the component changed), reads as its default; a key nothing declares any more is left out.
+// Both tables.
 void SplitStore(const Component &component, const expr::Value &block, expr::Value *feed, expr::Value *store);
+// The variables of a placement as it starts: each of the component's <var> entries as `kept` holds
+// it (a table by name, what was kept last time), or its default where that is nothing or not a
+// value the entry takes. A table.
+expr::Value VarsOf(const Component &component, const expr::Value &kept);
 
 // Reads component.alc. On failure `error` says what and on which line.
 bool Parse(std::string_view utf8, Component *out, std::wstring *error);

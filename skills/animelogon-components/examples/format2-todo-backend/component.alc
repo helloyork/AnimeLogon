@@ -20,6 +20,11 @@
   </list>
 </feed>
 
+<!-- What the backend keeps for the start-up screen: declared, so the Store holds nothing else. -->
+<store>
+  <number id="left" default="0" min="0"/>
+</store>
+
 <script lang="lua" context="service">
   -- How many tasks are left, kept in the store for the start-up screen to show.
   local function count()

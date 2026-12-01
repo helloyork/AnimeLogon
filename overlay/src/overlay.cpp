@@ -1898,6 +1898,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             animelogon::front::Out said = fronts.Tick();
             for (size_t view : said.vars) layer.SetScript(view, fronts.Variables(view));
             for (animelogon::front::Out::Call &c : said.calls) calls.CallScript(c.id, c.component, c.caller, c.function, c.args);
+            for (const animelogon::front::Out::Write &w : said.writes) calls.Write(w.component, w.changes);
             for (const animelogon::front::Out::Act &a : said.acts)
                 if (Pressing()) Act(press::Outcome{false, a.action, a.view}, L"", false, true);
             if (said.keys) takeKeys();

@@ -2,7 +2,7 @@
 
 <!-- Quotes the person writes on the Feed page, one card at a time: the arrows flip through them,
      pressing the card opens or closes its note, and space does the same once. The card it was on
-     comes back at the next lock screen (keep). A frontend script is only worth it when what the
+     comes back at the next lock screen (<var>). A frontend script is only worth it when what the
      interface does next depends on more than a button can say; here the page count follows the
      store. Only one key press each time the lock screen comes up goes to any component. -->
 
@@ -17,10 +17,13 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
+<!-- The card it was on comes back next time: a variable of this placement, read and set by name. -->
+<var>
+  <number id="card" default="1" min="1"/>
+</var>
+
 <script lang="lua">
   -- The markup reads these globals by name.
-  card = 1
-  keep "card"              -- the card it was on comes back next time
   open = false
   total = #(Feed.cards or {})
 
