@@ -40,7 +40,7 @@ constexpr size_t kMaxImportDepth = 8;      // files imported through one another
 constexpr size_t kMaxNodes = 4096;        // markup nodes
 constexpr int kMaxDepth = 32;             // markup nesting
 constexpr size_t kMaxExpressions = 4096;
-constexpr size_t kMaxSettings = 128;  // in groups and ready-made groups too
+constexpr size_t kMaxSettings = 256;  // in groups and ready-made groups too
 constexpr size_t kMaxGroups = 32;     // groups and ready-made groups
 constexpr size_t kMaxLabel = 80;
 

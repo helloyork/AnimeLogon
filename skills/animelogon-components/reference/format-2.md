@@ -146,7 +146,7 @@ settings, not other groups. A group's `id` is never `p` and a number (those name
   Properties card; nothing requires it, but ready-made shadows, reflections and backdrops go in it by
   convention, so every component has them in the same place. `component_check` notes one outside it.
 
-At most 128 settings, those in groups and ready-made groups included, and 32 groups.
+At most 256 settings, those in groups and ready-made groups included, and 32 groups.
 
 A setting belongs to one placement of the component, in one theme. What the component keeps for the
 person whichever theme or display it is placed in -- a list of tasks, a home town -- belongs in its

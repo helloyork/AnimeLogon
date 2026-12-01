@@ -1205,8 +1205,8 @@ TEST(alcmotion_settings_tree_and_ready_made_groups) {
     CHECK(Fails(L"<settings><group id=\"g\" label=\"G\"><toggle id=\"t\" label=\"T\"/></group></settings><panel><text>{Settings.t}</text></panel>",
                 L"there is no setting t"));
     std::wstring many = L"<settings>";
-    for (int i = 0; i < 129; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\"/>";
-    CHECK(Fails(many + L"</settings>", L"at most 128 settings"));
+    for (int i = 0; i < 257; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\"/>";
+    CHECK(Fails(many + L"</settings>", L"at most 256 settings"));
 }
 
 // How the page shows a number: in a unit, and None at 0.

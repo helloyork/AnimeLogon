@@ -125,3 +125,87 @@ TEST(CountdownLooksAsIn10) {
     CHECK(Draws(L"countdown", {}, friday, StandardFormat(L"en-US")));
     if (SUCCEEDED(co)) CoUninitialize();
 }
+
+// A laptop on its battery, one charging, a desktop on mains power with no battery, and a machine that
+// cannot tell; something paused in the person's session, with and without an album, and nothing.
+data::Snapshot Laptop() {
+    data::Snapshot s;
+    s.battery = {data::BatteryState::Discharging, 76, 3 * 3600 + 25 * 60};
+    return s;
+}
+data::Snapshot Charging() {
+    data::Snapshot s;
+    s.battery = {data::BatteryState::Charging, 50, -1, true};
+    return s;
+}
+data::Snapshot Desktop() {
+    data::Snapshot s;
+    s.battery.mains = true;
+    return s;
+}
+data::Snapshot Paused(bool album) {
+    data::Snapshot s = Laptop();
+    s.media.state = data::MediaState::Paused;
+    s.media.title = L"A song with a title long enough to be cut short";
+    s.media.artist = L"Singer";
+    if (album) s.media.album = L"Album";
+    s.media.position = 75.0;
+    s.media.duration = 200.0;
+    return s;
+}
+
+// The battery: its icon, charge and time left on battery, charging and the power source's words where
+// switched on, in each language its words come in.
+TEST(BatteryLooksAsIn10) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const SYSTEMTIME friday = Day(2026, 11, 27);
+    const data::Snapshot laptop = Laptop(), charging = Charging(), desktop = Desktop(), unknown;
+    struct Case {
+        skin::Values values;
+        const data::Snapshot *data;
+    };
+    const std::vector<Case> cases = {
+        {{}, &laptop},
+        {{{L"icon", L"off"}, {L"p1.l1.t2.color", L"#FFC040"}, {L"p1.l1.t3.size", L"1"}, {L"size", L"4"}, {L"position", L"top-left"}}, &laptop},
+        {{{L"status", L"on"}, {L"plate", L"on"}, {L"p1.b.opacity", L"0.7"}, {L"p1.l1.t6.opacity", L"1"}}, &charging},
+        {{{L"mains", L"on"}, {L"p1.l1.t4.rise", L"0.1"}, {L"p1.l1.t5.weight", L"300"}, {L"p1.s2.opacity", L"0"}}, &desktop},
+        {{{L"mains", L"on"}, {L"status", L"on"}}, &unknown},
+        {{{L"remaining", L"off"}, {L"p1.l1.t2.space", L"1"}, {L"color", L"#80C0FF"}, {L"p1.opacity", L"0.6"}, {L"p1.align", L"right"}}, &laptop},
+    };
+    for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"})
+        for (const Case &c : cases) {
+            const size_t off = Apart(L"battery", kFormat1Battery, c.values, friday, StandardFormat(locale), c.data);
+            if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", locale, (size_t)(&c - cases.data()), off);
+            CHECK(off <= 20);
+        }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// What is playing: the title cut short, the artist and album, the progress line led by its icon, the
+// hint when nothing plays, the icon before the title for those who turn it on.
+TEST(MediaLooksAsIn10) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const SYSTEMTIME friday = Day(2026, 11, 27);
+    const data::Snapshot paused = Paused(false), album = Paused(true), quiet = Laptop();
+    struct Case {
+        skin::Values values;
+        const data::Snapshot *data;
+    };
+    const std::vector<Case> cases = {
+        {{}, &paused},
+        {{{L"album", L"on"}, {L"p1.l2.t2.opacity", L"1"}}, &album},
+        {{{L"p1.l1.t1.show", L"true"}, {L"p1.l2.gap", L"0.6"}, {L"p1.l3.r1.length", L"12"}, {L"p1.l3.r1.track-opacity", L"0.6"},
+          {L"time", L"off"}}, &album},
+        {{{L"idle", L"on"}}, &quiet},
+        {{}, &quiet},
+        {{{L"plate", L"on"}, {L"p1.b.shape", L"glow"}, {L"progress", L"off"}, {L"icon", L"off"}, {L"p1.l1.t2.max", L"6"},
+          {L"position", L"top-right"}, {L"p1.l3.t2.color", L"#FF8080"}}, &album},
+    };
+    for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"})
+        for (const Case &c : cases) {
+            const size_t off = Apart(L"media", kFormat1Media, c.values, friday, StandardFormat(locale), c.data);
+            if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", locale, (size_t)(&c - cases.data()), off);
+            CHECK(off <= 20);
+        }
+    if (SUCCEEDED(co)) CoUninitialize();
+}

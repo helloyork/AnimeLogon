@@ -20,116 +20,15 @@ namespace {
 
 constexpr size_t kMaxComponentBytes = 64 * 1024;
 
-// The built-in components below, like the clock in skin.cpp, are templates for components of
-// one's own: their XML may also be used under the MIT License, as in
+// The built-in components, like the clock in skin.cpp, are templates for components of one's own:
+// their sources (common/components/*.alc) may also be used under the MIT License, as in
 // skills/animelogon-components/LICENSE, so what is made from them need not use the MPL.
-const wchar_t *const kPositions = LR"(
-      <option value="top-left" label="左上"/>
-      <option value="top" label="上方居中"/>
-      <option value="top-right" label="右上"/>
-      <option value="left" label="左侧居中"/>
-      <option value="center" label="居中"/>
-      <option value="right" label="右侧居中"/>
-      <option value="bottom-left" label="左下"/>
-      <option value="bottom" label="下方居中"/>
-      <option value="bottom-right" label="右下"/>
-    )";
-
-// What a built-in component draws its words with, so that the three read as one family beside
-// the clock: a tight shadow that lifts the strokes off a light wallpaper and a wide, faint one
-// that darkens just around them. A backdrop is there for those who want a plate behind them; it
-// is off until its switch says otherwise.
-const wchar_t *const kFinish = LR"(
-    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
-    <shadow label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
-    <backdrop label="背景底板" opacity="$plate" shape="plate" radius="0.45" padding-x="0.7" padding-y="0.5" color="#101218"/>)";
-
-// The switch that puts a plate behind a component; its default is off.
-const wchar_t *const kPlate =
-    LR"(<toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="off" on="0.4" off="0"/>)";
-
-// The battery: its icon and charge, and while on battery roughly how long it will last; while
-// plugged in, optionally that it is charging. On a machine with no battery, nothing -- or a plug
-// and 交流电源, when that is switched on; nothing when Windows cannot tell where the power comes
-// from. The texts keep the places they had before (p1.l1.t1 is still the icon), with the newer
-// ones after them, so adjustments made to the older ones still find them.
-std::string BatteryText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="电量" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="top-right">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="电量数字的字号，以屏幕高度的百分比计。" default="2.6" min="1.5" max="8" step="0.1"/>
-    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="icon" label="电池图标" detail="在电量前显示电池图标，图标随电量和充电状态变化。" default="on" on="true" off="false"/>
-    <toggle id="remaining" label="剩余时间" detail="使用电池供电时，显示预计剩余使用时间。" default="on" on="true" off="false"/>
-    <toggle id="status" label="充电状态" detail="接通电源时显示「正在充电」或「已接通电源」。" default="off" on="true" off="false"/>
-    <toggle id="mains" label="无电池时显示电源状态" detail="在没有电池的设备上显示「交流电源」。" default="off" on="true" off="false"/>
-    )" + kPlate + LR"(
-  </settings>
-  <panel anchor="$position" size="$size" margin="4.5" when="power.source">
-    <line>
-      <text label="电池图标" value="{battery.glyph}" show="$icon" font="Segoe Fluent Icons" color="$color" size="1.2" rise="-0.24"/>
-      <text label="电量" value="{battery.percent}%" when="battery.percent" font="$font" weight="semibold" color="$color" space="0.32" figures="tabular"/>
-      <text label="剩余时间" value="{battery.remaining.long}" when="battery.state=discharging" show="$remaining" font="$font" color="$color" opacity="0.85" size="0.72" space="0.5"/>
-      <text label="电源图标" value="&#xE95F;" when="battery.state=none" show="$mains" font="Segoe Fluent Icons" color="$color" size="0.85" rise="-0.12"/>
-      <text label="电源状态" value="{power.status}" when="battery.state=none" show="$mains" font="$font" weight="semibold" color="$color" space="0.32"/>
-      <text label="充电状态" value="{battery.status}" when="power.source=mains" show="$status" font="$font" color="$color" opacity="0.85" size="0.72" space="0.5"/>
-    </line>)" + kFinish + LR"(
-  </panel>
-</component>
-)");
-}
-
-// What is playing in the signed-in person's session, on their own lock screen only. When nothing
-// is, nothing -- as Windows' own media controls go -- unless 未在播放 is switched on. Every line
-// starts at the same edge: the title, the artist, and the progress line led by the play or pause
-// icon. A long title or artist is cut short with an ellipsis rather than shrinking the rest. The
-// icon before the title, which this component once showed, is still there for those who turn it
-// on; it hangs to the left so that the lines below stay under the title.
-std::string MediaText() {
-    return ToUtf8(std::wstring(LR"(<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="正在播放" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-left">)") + kPositions + LR"(</choice>
-    <number id="size" label="大小" detail="标题文字的字号，以屏幕高度的百分比计。" default="2.4" min="1.5" max="8" step="0.1"/>
-    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="icon" label="播放状态图标" detail="在进度条前显示播放或暂停图标。" default="on" on="true" off="false"/>
-    <toggle id="artist" label="艺术家" default="on" on="true" off="false"/>
-    <toggle id="album" label="专辑" detail="显示在艺术家之后。" default="off" on="true" off="false"/>
-    <toggle id="progress" label="进度条" default="on" on="true" off="false"/>
-    <toggle id="time" label="播放时间" detail="在进度条之后显示当前位置和总时长。" default="on" on="true" off="false"/>
-    <toggle id="idle" label="无播放内容时显示提示" detail="没有正在播放的媒体时显示「未在播放」。" default="off" on="true" off="false"/>
-    )" + kPlate + LR"(
-  </settings>
-  <panel anchor="$position" size="$size" margin="4.5">
-    <line>
-      <text label="标题前图标" value="{media.glyph}" show="false" font="Segoe Fluent Icons" color="$color" size="0.62" opacity="0.9" hang="true" rise="0.03"/>
-      <text label="标题" value="{media.title}" font="$font" weight="semibold" color="$color" space="0.45" max="15"/>
-      <text label="提示图标" value="&#xEC4F;" when="!media.title" show="$idle" font="Segoe Fluent Icons" color="$color" opacity="0.7" size="0.7" rise="0.03"/>
-      <text label="播放状态" value="{media.status}" when="!media.title" show="$idle" font="$font" color="$color" opacity="0.7" space="0.35"/>
-    </line>
-    <line gap="0.32" when="media.artist">
-      <text label="艺术家" value="{media.artist}" show="$artist" font="$font" color="$color" opacity="0.8" size="0.78" max="16"/>
-      <text label="专辑" value="  ·  {media.album}" when="media.album" show="$album" font="$font" color="$color" opacity="0.6" size="0.78" max="14"/>
-    </line>
-    <line gap="0.55" when="media.progress">
-      <text label="播放状态图标" value="{media.glyph}" show="$icon" font="Segoe Fluent Icons" color="$color" size="0.5" opacity="0.9" rise="-0.06"/>
-      <bar label="进度条" value="{media.progress}" show="$progress" length="8" thickness="0.09" color="$color" track="$color" track-opacity="0.3" space="0.4"/>
-      <text label="当前位置" value="{media.position}" show="$time" font="$font" color="$color" opacity="0.85" size="0.6" space="0.5" figures="tabular"/>
-      <text label="总时长" value=" / {media.duration}" when="media.duration" show="$time" font="$font" color="$color" opacity="0.6" size="0.6" figures="tabular"/>
-    </line>)" + kFinish + LR"(
-  </panel>
-</component>
-)");
-}
-
+// A built-in component written in format 1. None now: the clock is skin::Default().
 struct BuiltIn {
     const wchar_t *id;
     std::string (*text)();
 };
-const BuiltIn kBuiltIns[] = {{L"battery", BatteryText}, {L"media", MediaText}};
+const BuiltIn kBuiltIns[] = {{L"", nullptr}};
 
 // The built-in components written as format 2: common/components/<id>.alc, built in by
 // common/CMakeLists.txt as the files' bytes. They are templates too, and are read and drawn as any
@@ -152,7 +51,7 @@ const BuiltInFile *BuiltInAlc(const std::wstring &id) {
 
 const BuiltIn *BuiltInXml(const std::wstring &id) {
     for (const BuiltIn &b : kBuiltIns)
-        if (id == b.id) return &b;
+        if (b.text && id == b.id) return &b;
     return nullptr;
 }
 
@@ -264,12 +163,23 @@ void PanelMoves(Moves *out) {
 }
 
 // A format 1 text's adjustments (pN.lN.tN.*), as the settings of the group it is now. A text's show,
-// and its space before it, only where the group has them.
-void TextMoves(Moves *out, const std::wstring &text, const std::wstring &group, bool show, bool space) {
+// its space before it, whether it hangs and its line's gap (pN.lN.gap), only where the group has them.
+void TextMoves(Moves *out, const std::wstring &text, const std::wstring &group, bool show, bool space, bool hang = false,
+               bool gap = false) {
     for (const wchar_t *a : {L"font", L"weight", L"size", L"color", L"opacity", L"tracking", L"rise", L"max", L"figures", L"style", L"case"})
         out->emplace_back(text + L"." + a, group + L"." + a);
     if (show) out->emplace_back(text + L".show", group + L".show");
     if (space) out->emplace_back(text + L".space", group + L".space");
+    if (hang) out->emplace_back(text + L".hang", group + L".hang");
+    if (gap) out->emplace_back(text.substr(0, text.rfind(L'.')) + L".gap", group + L".gap");
+}
+
+// What a built-in component that had the look of the three beside the clock kept: its plate's switch
+// and strength, the plate's look, its two shadows, how its lines align.
+void FinishMoves(Moves *out) {
+    out->insert(out->end(), {{L"p1.align", L"layout.align"}, {L"p1.b.opacity", L"plate_strength"}, {L"p1.b.shape", L"backdrop.shape"},
+                             {L"p1.b.color", L"backdrop.color"}, {L"p1.b.radius", L"backdrop.radius"},
+                             {L"p1.b.padding-x", L"backdrop.padding_x"}, {L"p1.b.padding-y", L"backdrop.padding_y"}});
 }
 
 // A format 1 shadow's adjustments (pN.sM.*), as a ready-made shadow's settings.
@@ -286,14 +196,50 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
     static const Moves countdown = [] {
         Moves out;
         PanelMoves(&out);
-        out.insert(out.end(), {{L"words", L"content.words"}, {L"p1.align", L"layout.align"}, {L"p1.l2.gap", L"layout.gap"},
-                               {L"p1.b.opacity", L"plate_strength"}, {L"p1.b.shape", L"backdrop.shape"}, {L"p1.b.color", L"backdrop.color"},
-                               {L"p1.b.radius", L"backdrop.radius"}, {L"p1.b.padding-x", L"backdrop.padding_x"},
-                               {L"p1.b.padding-y", L"backdrop.padding_y"}});
+        FinishMoves(&out);
+        out.insert(out.end(), {{L"words", L"content.words"}, {L"p1.l2.gap", L"layout.gap"}});
         TextMoves(&out, L"p1.l1.t1", L"prefix", false, false);
         TextMoves(&out, L"p1.l1.t2", L"days", true, true);
         TextMoves(&out, L"p1.l1.t3", L"unit", false, true);
         TextMoves(&out, L"p1.l2.t1", L"today", true, false);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        ShadowMoves(&out, L"p1.s2", L"halo");
+        return out;
+    }();
+    // The battery: the switches of what it shows are the Content card's, its texts groups.
+    static const Moves battery = [] {
+        Moves out;
+        PanelMoves(&out);
+        FinishMoves(&out);
+        for (const wchar_t *c : {L"icon", L"remaining", L"status", L"mains"}) out.emplace_back(c, std::wstring(L"content.") + c);
+        TextMoves(&out, L"p1.l1.t1", L"glyph", false, false);
+        TextMoves(&out, L"p1.l1.t2", L"percent", true, true);
+        TextMoves(&out, L"p1.l1.t3", L"remaining", false, true);
+        TextMoves(&out, L"p1.l1.t4", L"plug", false, true);
+        TextMoves(&out, L"p1.l1.t5", L"power", false, true);
+        TextMoves(&out, L"p1.l1.t6", L"charging", false, true);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        ShadowMoves(&out, L"p1.s2", L"halo");
+        return out;
+    }();
+    // What is playing: likewise, and its progress bar a group of its own.
+    static const Moves media = [] {
+        Moves out;
+        PanelMoves(&out);
+        FinishMoves(&out);
+        for (const wchar_t *c : {L"icon", L"artist", L"album", L"progress", L"time", L"idle"}) out.emplace_back(c, std::wstring(L"content.") + c);
+        TextMoves(&out, L"p1.l1.t1", L"title_icon", true, false, true);
+        TextMoves(&out, L"p1.l1.t2", L"title", true, true);
+        TextMoves(&out, L"p1.l1.t3", L"idle_icon", false, true);
+        TextMoves(&out, L"p1.l1.t4", L"idle_status", false, true);
+        TextMoves(&out, L"p1.l2.t1", L"artist", false, false, false, true);
+        TextMoves(&out, L"p1.l2.t2", L"album", false, true);
+        TextMoves(&out, L"p1.l3.t1", L"state_icon", false, false, false, true);
+        for (const wchar_t *a : {L"length", L"thickness", L"radius", L"space", L"color", L"opacity", L"track"})
+            out.emplace_back(std::wstring(L"p1.l3.r1.") + a, std::wstring(L"bar.") + a);
+        out.emplace_back(L"p1.l3.r1.track-opacity", L"bar.track_opacity");
+        TextMoves(&out, L"p1.l3.t2", L"position", false, true);
+        TextMoves(&out, L"p1.l3.t3", L"duration", false, true);
         ShadowMoves(&out, L"p1.s1", L"shadow");
         ShadowMoves(&out, L"p1.s2", L"halo");
         return out;
@@ -315,7 +261,7 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
             out.emplace_back(std::wstring(L"p1.s1.") + a, std::wstring(L"shadow.") + a);
         return out;
     }();
-    return id == L"spectrum" ? spectrum : id == L"countdown" ? countdown : none;
+    return id == L"spectrum" ? spectrum : id == L"countdown" ? countdown : id == L"battery" ? battery : id == L"media" ? media : none;
 }
 
 skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
@@ -364,14 +310,8 @@ bool IsComponentCategory(const std::wstring &word) {
 
 std::vector<ComponentEntry> ListComponents() {
     std::vector<ComponentEntry> out;
-    // The kinds of the built-in ones written in format 1, which their files cannot say; a format 2
-    // one says it in its <meta category>.
-    auto kindOf = [](const std::wstring &id) -> std::wstring {
-        if (id == kClockComponent || id == L"countdown") return L"time";
-        if (id == L"media") return L"media";
-        if (id == L"battery") return L"system";
-        return L"";
-    };
+    // The clock's kind, which its format 1 file cannot say; a format 2 one says it in its <meta category>.
+    auto kindOf = [](const std::wstring &id) -> std::wstring { return id == kClockComponent ? L"time" : L""; };
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
         if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, s.format2 ? s.format2->category : kindOf(id)});

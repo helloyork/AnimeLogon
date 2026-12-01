@@ -182,7 +182,7 @@ TEST(SpectrumKeepsWhat10Kept) {
                                    {L"shadow.opacity", L"0.6"}, {L"animation.effect", L"rise"}, {L"opacity", L"0.8"},
                                    {L"p1.offset-x", L"4"},  {L"hide", L"off"}};
     CHECK(now == expected);
-    CHECK(Migrated(L"battery", old) == old);
+    CHECK(Migrated(L"0123456789abcdef", old) == old);  // an imported component keeps its keys
     CHECK(OldKeys(L"spectrum", L"mode") == std::vector<std::wstring>{L"p1.l1.a1.mode"});
     CHECK(OldKeys(L"spectrum", L"shadow.color") == std::vector<std::wstring>{L"p1.s1.color"} && OldKeys(L"spectrum", L"hide").empty());
     // Every value moved is one the component takes, and draws.

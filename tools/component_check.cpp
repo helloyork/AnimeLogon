@@ -1011,7 +1011,8 @@ bool CheckPath(const fs::path &path) {
 }
 
 // The built-in components written in format 2, each checked as a component.alc alone in a folder, and
-// held to having nothing to note: they are the starting points others copy (BuiltInSource).
+// held to having nothing to note but what reading the person's data means: they are the starting points
+// others copy (BuiltInSource).
 int CheckBuiltIns() {
     bool ok = true;
     for (const std::wstring &id : BuiltInComponents()) {
@@ -1026,10 +1027,16 @@ int CheckBuiltIns() {
         std::wstring summary;
         CheckFormat2(dir / L"component.alc", &problems, &notes, &summary);
         fs::remove_all(dir, ec);
+        // What the install confirmation would list is said of any component that reads the person's
+        // data, which a built-in one may need to (what is playing); anything else is to be fixed.
+        size_t warnings = 0;
+        for (const std::wstring &n : notes) {
+            Print(id + L": note: " + n);
+            warnings += n.rfind(L"the install confirmation lists", 0) != 0;
+        }
         for (const std::wstring &p : problems) Print(id + L": " + p);
-        for (const std::wstring &n : notes) Print(id + L": note: " + n);
-        if (problems.empty() && notes.empty()) Print(id + L": ok, " + summary);
-        ok = ok && problems.empty() && notes.empty();
+        if (problems.empty() && !warnings) Print(id + L": ok, " + summary);
+        ok = ok && problems.empty() && !warnings;
     }
     return ok ? 0 : 1;
 }

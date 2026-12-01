@@ -2125,7 +2125,7 @@ private:
     }
 
     bool AddSetting(Setting s, size_t at) {
-        if (out_->settings.size() >= kMaxSettings) return Fail(at, L"a component has at most 128 settings, those in its groups included");
+        if (out_->settings.size() >= kMaxSettings) return Fail(at, L"a component has at most 256 settings, those in its groups included");
         out_->settings.push_back(std::move(s));
         return true;
     }

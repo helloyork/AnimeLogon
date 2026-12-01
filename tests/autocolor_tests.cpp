@@ -12,6 +12,9 @@
 #include <vector>
 
 #include "animelogon/autocolor.h"
+#include "animelogon/text.h"
+
+#include "format1_builtins.h"
 #include "animelogon/components.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
@@ -137,9 +140,10 @@ TEST(AutocolorChoosesTheClocksLook) {
 
 // A built-in component with dark shadows of its own: over a light picture they take the picture's
 // shade rather than being made stronger, and its plate is left as it is.
+// A format 1 component's shadows and backdrop by their keys: the battery as 1.0 had it.
 TEST(AutocolorRecoloursTheShadowsAComponentHas) {
     skin::Skin battery;
-    CHECK(BuiltInComponent(L"battery", &battery));
+    CHECK(skin::Parse(ToUtf8(kFormat1Battery), &battery, nullptr));
     const skin::Values light = autocolor::Choose(battery, {}, {Region(0.7f, 0.5f)});
     CHECK(light.count(L"p1.s1.color") && light.count(L"p1.s2.color") && !light.count(L"p1.s1.opacity") && !light.count(L"plate"));
     CHECK(autocolor::Choose(battery, {}, {Region(0.05f, 1.0f)}).empty());

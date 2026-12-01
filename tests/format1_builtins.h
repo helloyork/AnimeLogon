@@ -88,3 +88,91 @@ inline const wchar_t *const kFormat1Countdown = LR"(<?xml version="1.0" encoding
   </panel>
 </component>
 )";
+
+inline const wchar_t *const kFormat1Battery = LR"(<?xml version="1.0" encoding="utf-8"?>
+<component format="1" name="电量" author="AnimeLogon">
+  <settings>
+    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="top-right">
+      <option value="top-left" label="左上"/>
+      <option value="top" label="上方居中"/>
+      <option value="top-right" label="右上"/>
+      <option value="left" label="左侧居中"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右侧居中"/>
+      <option value="bottom-left" label="左下"/>
+      <option value="bottom" label="下方居中"/>
+      <option value="bottom-right" label="右下"/>
+    </choice>
+    <number id="size" label="大小" detail="电量数字的字号，以屏幕高度的百分比计。" default="2.6" min="1.5" max="8" step="0.1"/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+    <color id="color" label="颜色" default="#FFFFFF"/>
+    <toggle id="icon" label="电池图标" detail="在电量前显示电池图标，图标随电量和充电状态变化。" default="on" on="true" off="false"/>
+    <toggle id="remaining" label="剩余时间" detail="使用电池供电时，显示预计剩余使用时间。" default="on" on="true" off="false"/>
+    <toggle id="status" label="充电状态" detail="接通电源时显示「正在充电」或「已接通电源」。" default="off" on="true" off="false"/>
+    <toggle id="mains" label="无电池时显示电源状态" detail="在没有电池的设备上显示「交流电源」。" default="off" on="true" off="false"/>
+    <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="off" on="0.4" off="0"/>
+  </settings>
+  <panel anchor="$position" size="$size" margin="4.5" when="power.source">
+    <line>
+      <text label="电池图标" value="{battery.glyph}" show="$icon" font="Segoe Fluent Icons" color="$color" size="1.2" rise="-0.24"/>
+      <text label="电量" value="{battery.percent}%" when="battery.percent" font="$font" weight="semibold" color="$color" space="0.32" figures="tabular"/>
+      <text label="剩余时间" value="{battery.remaining.long}" when="battery.state=discharging" show="$remaining" font="$font" color="$color" opacity="0.85" size="0.72" space="0.5"/>
+      <text label="电源图标" value="&#xE95F;" when="battery.state=none" show="$mains" font="Segoe Fluent Icons" color="$color" size="0.85" rise="-0.12"/>
+      <text label="电源状态" value="{power.status}" when="battery.state=none" show="$mains" font="$font" weight="semibold" color="$color" space="0.32"/>
+      <text label="充电状态" value="{battery.status}" when="power.source=mains" show="$status" font="$font" color="$color" opacity="0.85" size="0.72" space="0.5"/>
+    </line>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <backdrop label="背景底板" opacity="$plate" shape="plate" radius="0.45" padding-x="0.7" padding-y="0.5" color="#101218"/>
+  </panel>
+</component>
+)";
+
+inline const wchar_t *const kFormat1Media = LR"(<?xml version="1.0" encoding="utf-8"?>
+<component format="1" name="正在播放" author="AnimeLogon">
+  <settings>
+    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="bottom-left">
+      <option value="top-left" label="左上"/>
+      <option value="top" label="上方居中"/>
+      <option value="top-right" label="右上"/>
+      <option value="left" label="左侧居中"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右侧居中"/>
+      <option value="bottom-left" label="左下"/>
+      <option value="bottom" label="下方居中"/>
+      <option value="bottom-right" label="右下"/>
+    </choice>
+    <number id="size" label="大小" detail="标题文字的字号，以屏幕高度的百分比计。" default="2.4" min="1.5" max="8" step="0.1"/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+    <color id="color" label="颜色" default="#FFFFFF"/>
+    <toggle id="icon" label="播放状态图标" detail="在进度条前显示播放或暂停图标。" default="on" on="true" off="false"/>
+    <toggle id="artist" label="艺术家" default="on" on="true" off="false"/>
+    <toggle id="album" label="专辑" detail="显示在艺术家之后。" default="off" on="true" off="false"/>
+    <toggle id="progress" label="进度条" default="on" on="true" off="false"/>
+    <toggle id="time" label="播放时间" detail="在进度条之后显示当前位置和总时长。" default="on" on="true" off="false"/>
+    <toggle id="idle" label="无播放内容时显示提示" detail="没有正在播放的媒体时显示「未在播放」。" default="off" on="true" off="false"/>
+    <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="off" on="0.4" off="0"/>
+  </settings>
+  <panel anchor="$position" size="$size" margin="4.5">
+    <line>
+      <text label="标题前图标" value="{media.glyph}" show="false" font="Segoe Fluent Icons" color="$color" size="0.62" opacity="0.9" hang="true" rise="0.03"/>
+      <text label="标题" value="{media.title}" font="$font" weight="semibold" color="$color" space="0.45" max="15"/>
+      <text label="提示图标" value="&#xEC4F;" when="!media.title" show="$idle" font="Segoe Fluent Icons" color="$color" opacity="0.7" size="0.7" rise="0.03"/>
+      <text label="播放状态" value="{media.status}" when="!media.title" show="$idle" font="$font" color="$color" opacity="0.7" space="0.35"/>
+    </line>
+    <line gap="0.32" when="media.artist">
+      <text label="艺术家" value="{media.artist}" show="$artist" font="$font" color="$color" opacity="0.8" size="0.78" max="16"/>
+      <text label="专辑" value="  ·  {media.album}" when="media.album" show="$album" font="$font" color="$color" opacity="0.6" size="0.78" max="14"/>
+    </line>
+    <line gap="0.55" when="media.progress">
+      <text label="播放状态图标" value="{media.glyph}" show="$icon" font="Segoe Fluent Icons" color="$color" size="0.5" opacity="0.9" rise="-0.06"/>
+      <bar label="进度条" value="{media.progress}" show="$progress" length="8" thickness="0.09" color="$color" track="$color" track-opacity="0.3" space="0.4"/>
+      <text label="当前位置" value="{media.position}" show="$time" font="$font" color="$color" opacity="0.85" size="0.6" space="0.5" figures="tabular"/>
+      <text label="总时长" value=" / {media.duration}" when="media.duration" show="$time" font="$font" color="$color" opacity="0.6" size="0.6" figures="tabular"/>
+    </line>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <backdrop label="背景底板" opacity="$plate" shape="plate" radius="0.45" padding-x="0.7" padding-y="0.5" color="#101218"/>
+  </panel>
+</component>
+)";
