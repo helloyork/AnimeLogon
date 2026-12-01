@@ -9,6 +9,9 @@ add_library(animelogon_common STATIC
     src/clock.cpp
     src/componentdata.cpp
     src/components.cpp
+    src/css.cpp
+    src/css_properties.cpp
+    src/css_values.cpp
     src/data.cpp
     src/draw.cpp
     src/expr.cpp

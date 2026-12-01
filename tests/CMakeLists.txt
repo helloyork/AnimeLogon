@@ -3,6 +3,8 @@ add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp 
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.
 target_sources(animelogon_tests PRIVATE expr_tests.cpp alc_tests.cpp alcrender_tests.cpp alcmotion_tests.cpp)
+# Their styles: CSS read, matched, cascaded and computed.
+target_sources(animelogon_tests PRIVATE css_tests.cpp)
 # Their own data: the store, its strict form, the Feed's modules and the write path the service takes.
 target_sources(animelogon_tests PRIVATE componentdata_tests.cpp)
 # Their backends: the trimmed Lua, the script's API, the messages, and backend.exe in its sandbox.
