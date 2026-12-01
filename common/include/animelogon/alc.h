@@ -445,6 +445,10 @@ std::vector<std::pair<std::wstring, std::wstring>> SourceKeys(const std::vector<
 // id is its entry for that key (nil while there is none). `store` itself when `keys` is empty.
 expr::Value StoreView(const expr::Value &store, const std::vector<std::pair<std::wstring, std::wstring>> &keys);
 
+// <meta paused>: what the component does while the components' frame rate is "pause animation",
+// which only energy saver may choose (settings.h render_component_fps_saver).
+enum class Paused { None, Pause, BatteryRate };
+
 struct Component {
     int format = 2;
     std::wstring name, author;
@@ -455,6 +459,10 @@ struct Component {
     // <meta preview>: an image asset (IsImagePath) the component library shows for it, in place of
     // drawing it with its samples. Empty when not given.
     std::wstring preview;
+    // <meta paused="none|pause|use-battery-fps">: none keeps the components' frame rate for the power
+    // source (mains or battery), pause holds the whole component as it is, use-battery-fps moves at
+    // the battery's. None when not said.
+    Paused paused = Paused::None;
     std::vector<Setting> settings;
     // Each <panel> of the markup in the order it is written, those in blocks too (PanelNodes):
     // the theme page's p1, p2 and so on. A panel an {#each} repeats is one of these.
