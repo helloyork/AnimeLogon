@@ -8,13 +8,14 @@
 #include "lua.h"
 
 #include "animelogon/bitmap.h"
+#include "animelogon/componentdata.h"
 #include "animelogon/data.h"
 #include "animelogon/image.h"
 #include "animelogon/text.h"
 
 namespace animelogon::backend {
 
-// AnimeLogon's own program for declared sources (sources.cpp).
+// AnimeLogon's own program for what a component fetches (sources.cpp).
 extern const char *const kSourcesScript;
 
 namespace {
@@ -118,16 +119,30 @@ void Runtime::OpenApi() {
     state_->Protected([this](lua_State *L) {
         lua_pushlightuserdata(L, this);
         lua_setfield(L, LUA_REGISTRYINDEX, kRuntimeKey);
-        // AnimeLogon's names are reserved: the script reads them and cannot set them.
-        luaenv::GuardGlobals(L, [](std::string_view name) { return alc::IsReserved(FromUtf8(name)); });
+        // AnimeLogon's names are reserved: the script reads them and cannot set them; so are the
+        // names its <fetch>es' results are read by.
+        luaenv::GuardGlobals(
+            L,
+            [this](std::string_view name) {
+                const std::wstring n = FromUtf8(name);
+                return alc::IsReserved(n) || (decl_ && alc::FindSource(*decl_, n));
+            },
+            [this](std::string_view name) {
+                const std::wstring n = FromUtf8(name);
+                return decl_ && alc::FindSource(*decl_, n) ? ToUtf8(n + L" is what <fetch id=\"" + n + L"\"> fetched: a script reads it and cannot set it")
+                                                          : std::string();
+            });
         // Feed and Store stand for tables of their own, which every write reaches only once it is
-        // checked against what the component declares (CheckWrite); Private is a plain table.
+        // checked against what the component declares (CheckWrite); Private is a plain table. What
+        // the fetches keep is a table of its own too, which only AnimeLogon's program for them gets.
         for (auto [name, ref, check] : {std::tuple{"Feed", &feedRef_, &feedCheck_}, std::tuple{"Store", &storeRef_, &storeCheck_}}) {
             lua_newtable(L);
             *ref = luaL_ref(L, LUA_REGISTRYINDEX);
             luaenv::PushChecked(L, *ref, check, name);
             luaenv::SetGlobal(L, name);
         }
+        lua_newtable(L);
+        fetchRef_ = luaL_ref(L, LUA_REGISTRYINDEX);
         lua_newtable(L);
         luaenv::SetGlobal(L, "Private");
         lua_newtable(L);
@@ -182,7 +197,7 @@ bool Runtime::Start(const Message &start) {
         send_(m);
         return false;
     };
-    // Its declared sources and its Feed modules (which keys are the Feed's), from component.alc as
+    // Its <fetch>es and its Feed modules (which keys are the Feed's), from component.alc as
     // installed: read again here, in the sandbox.
     if (!start.bytes.empty()) {
         alc::Component c;
@@ -191,8 +206,9 @@ bool Runtime::Start(const Message &start) {
         sources_ = c.sources;
         decl_ = std::move(c);
     }
-    feedCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(true, key, value, why); };
-    storeCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(false, key, value, why); };
+    feedCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(Part::Feed, key, value, why); };
+    storeCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(Part::Store, key, value, why); };
+    fetchCheck_ = [this](const std::wstring &key, const expr::Value *value, std::wstring *why) { return CheckWrite(Part::Fetch, key, value, why); };
     state_ = std::make_unique<luaenv::State>(start.memory ? (size_t)start.memory : luaenv::kDefaultMemory);
     if (!state_->ok()) return fail(L"the script's Lua state could not be made");
     state_->SetModules(start.modules);
@@ -383,7 +399,7 @@ void Runtime::FlushBlock(Block block) {
     bool replaced = false;
     state_->Protected([&](lua_State *L) {
         std::set<std::wstring> seen;
-        for (const auto &[ref, feed] : Tables(block)) {
+        for (const auto &[ref, part] : Tables(block)) {
             if (ref == LUA_NOREF) {
                 if (lua_getglobal(L, "Private") != LUA_TTABLE) {
                     lua_pop(L, 1);
@@ -413,7 +429,7 @@ void Runtime::FlushBlock(Block block) {
                     problems.emplace_back(key, why);
                 } else if (v.type() != expr::Value::Type::Nil && !luaenv::Same(FieldOf(given, key), v)) {
                     // Changed inside, after the write that set it was checked: checked again now.
-                    if (block == Block::Store && !CheckWrite(feed, key, &v, &why)) {
+                    if (block == Block::Store && !CheckWrite(part, key, &v, &why)) {
                         problems.emplace_back(key, why);
                         putBack.emplace_back(ref, key);
                     } else {
@@ -444,13 +460,16 @@ void Runtime::FlushBlock(Block block) {
         return;
     }
     for (const auto &[key, why] : problems) {
-        const std::wstring said = std::wstring(block == Block::Private ? L"Private." : IsFeedKey(key) ? L"Feed." : L"Store.") + key;
+        const Part part = PartOf(key);
+        const std::wstring said = std::wstring(block == Block::Private ? L"Private." : part == Part::Feed ? L"Feed." : part == Part::Store ? L"Store." : L"") + key;
         if (unkept_[said] == why) continue;
         unkept_[said] = why;
         Log(ToUtf8(said) + " cannot be kept: " + ToUtf8(why));
     }
     if (changes.empty()) return;
     snapshot = Applied(snapshot, changes);
+    if (block == Block::Store && std::any_of(changes.begin(), changes.end(), [&](const Change &c) { return PartOf(c.key) == Part::Fetch; }))
+        SetFetches();
     Message m;
     m.kind = Kind::Write;
     m.component = component_;
@@ -459,12 +478,16 @@ void Runtime::FlushBlock(Block block) {
     send_(m);
 }
 
-std::vector<std::pair<int, bool>> Runtime::Tables(Block block) const {
-    if (block == Block::Store) return {{feedRef_, true}, {storeRef_, false}};
-    return {{LUA_NOREF, false}};
+std::vector<std::pair<int, Runtime::Part>> Runtime::Tables(Block block) const {
+    if (block == Block::Store) return {{feedRef_, Part::Feed}, {storeRef_, Part::Store}, {fetchRef_, Part::Fetch}};
+    return {{LUA_NOREF, Part::Store}};
 }
 
-bool Runtime::IsFeedKey(const std::wstring &key) const { return decl_ && alc::FindModule(decl_->feed, key) != nullptr; }
+Runtime::Part Runtime::PartOf(const std::wstring &key) const {
+    if (decl_ && alc::FindModule(decl_->feed, key)) return Part::Feed;
+    if (decl_ && alc::FindSource(*decl_, key)) return Part::Fetch;
+    return Part::Store;
+}
 
 expr::Value Runtime::View(const expr::Value &block) const {
     if (!decl_) return block.table() ? block : EmptyTable();
@@ -474,13 +497,21 @@ expr::Value Runtime::View(const expr::Value &block) const {
     for (const expr::Value *part : {&feed, &store})
         if (const expr::Table *p = part->table())
             for (const auto &[key, value] : p->fields) t->fields[key] = value;
+    for (const alc::Source &src : decl_->sources) {
+        const expr::Value entry = FieldOf(block, src.id);
+        if (entry.table()) t->fields[src.id] = entry;
+    }
     return expr::Value::Of(t);
 }
 
-bool Runtime::CheckWrite(bool feed, const std::wstring &key, const expr::Value *value, std::wstring *why) const {
+bool Runtime::CheckWrite(Part part, const std::wstring &key, const expr::Value *value, std::wstring *why) const {
     // Without its component.alc (tests that start a script alone) nothing is checked here.
     if (!decl_) return true;
-    if (feed) {
+    if (part == Part::Fetch) {
+        if (!alc::FindSource(*decl_, key)) return *why = L"there is no <fetch id=\"" + key + L"\">", false;
+        return !value || value->table() ? true : (*why = key + L" is kept as a table", false);
+    }
+    if (part == Part::Feed) {
         const alc::FeedModule *m = alc::FindModule(decl_->feed, key);
         if (!m || m->kind == alc::ModuleKind::Note) return *why = L"the Feed has no module " + key, false;
         if (m->kind == alc::ModuleKind::Secret) return *why = L"Feed." + key + L" is a secret: read it as Secret." + key, false;
@@ -489,7 +520,7 @@ bool Runtime::CheckWrite(bool feed, const std::wstring &key, const expr::Value *
         return alc::IsModuleValue(*m, *value, why);
     }
     if (const alc::Entry *e = alc::FindEntry(decl_->store, key)) return !value || alc::IsEntryValue(*e, *value, L"Store." + key, why);
-    if (std::any_of(decl_->sources.begin(), decl_->sources.end(), [&](const alc::Source &src) { return src.id == key; })) return true;
+    if (alc::FindSource(*decl_, key)) return *why = L"Store has no key " + key + L": " + key + L" is what <fetch id=\"" + key + L"\"> fetched, read as " + key, false;
     if (alc::FindModule(decl_->feed, key)) return *why = key + L" is a Feed module: write it as Feed." + key, false;
     return *why = L"Store has no key " + key + L": the component declares its keys in <store>", false;
 }
@@ -498,7 +529,7 @@ void Runtime::SetBlock(Block block, const expr::Value &whole) {
     (block == Block::Store ? store_ : priv_) = whole.table() ? whole : EmptyTable();
     const expr::Value now = block == Block::Store ? View(store_) : priv_;
     state_->Protected([&](lua_State *L) {
-        for (const auto &[ref, feed] : Tables(block)) {
+        for (const auto &[ref, part] : Tables(block)) {
             if (ref == LUA_NOREF) {
                 if (lua_getglobal(L, "Private") != LUA_TTABLE) {
                     lua_pop(L, 1);
@@ -524,7 +555,7 @@ void Runtime::SetBlock(Block block, const expr::Value &whole) {
                 lua_rawset(L, t);
             }
             for (const auto &[key, value] : now.table()->fields) {
-                if (block == Block::Store && feed != IsFeedKey(key)) continue;
+                if (block == Block::Store && part != PartOf(key)) continue;
                 const std::string k = ToUtf8(key);
                 lua_pushlstring(L, k.data(), k.size());
                 luaenv::Push(L, value);
@@ -532,6 +563,29 @@ void Runtime::SetBlock(Block block, const expr::Value &whole) {
             }
             lua_pop(L, 1);
         }
+    });
+    if (block == Block::Store) SetFetches();
+}
+
+void Runtime::SetFetches() {
+    if (!decl_ || decl_->sources.empty()) return;
+    expr::Value results, status;
+    alc::FetchView(*decl_, store_, &results, &status);
+    state_->Protected([&](lua_State *L) {
+        // Fetch.<id>: how fetching went, and of(instance), one placement's result.
+        lua_createtable(L, 0, (int)decl_->sources.size());
+        for (const alc::Source &src : decl_->sources) {
+            const std::string id = ToUtf8(src.id);
+            luaenv::Push(L, FieldOf(status, src.id).table() ? FieldOf(status, src.id) : EmptyTable());
+            lua_pushlstring(L, id.data(), id.size());
+            lua_pushcclosure(L, &Runtime::FetchOf, 1);
+            lua_setfield(L, -2, "of");
+            lua_setfield(L, -2, id.c_str());
+            // The result by its id; nil for one made once per setting, which is each placement's.
+            luaenv::Push(L, FieldOf(results, src.id));
+            luaenv::SetGlobal(L, id.c_str());
+        }
+        luaenv::SetGlobal(L, "Fetch");
     });
 }
 
@@ -923,8 +977,7 @@ int Runtime::Picture(lua_State *L) {
 // each with its address and headers, or why it cannot be fetched.
 int Runtime::Requests(lua_State *L) {
     Runtime *r = Of(L);
-    static const char *const kKinds[] = {"http", "rss", "calendar", "image"};
-    static const char *const kFieldKinds[] = {"number", "text", "toggle", "value"};
+    static const char *const kKinds[] = {"json", "text", "xml", "rss", "ics", "image"};
     auto text = [L](const std::wstring &s) {
         const std::string u = ToUtf8(s);
         lua_pushlstring(L, u.data(), u.size());
@@ -941,32 +994,14 @@ int Runtime::Requests(lua_State *L) {
         lua_setfield(L, -2, "every");
         lua_pushinteger(L, (lua_Integer)s.items);
         lua_setfield(L, -2, "items");
+        lua_pushinteger(L, (lua_Integer)s.chars);
+        lua_setfield(L, -2, "chars");
         lua_pushinteger(L, s.days);
         lua_setfield(L, -2, "days");
         lua_pushinteger(L, s.size);
         lua_setfield(L, -2, "size");
         lua_pushboolean(L, alc::UsesSettings(s));
         lua_setfield(L, -2, "keyed");
-        lua_createtable(L, (int)s.fields.size(), 0);
-        for (size_t f = 0; f < s.fields.size(); ++f) {
-            const alc::SourceField &field = s.fields[f];
-            lua_createtable(L, 0, 4);
-            text(field.id);
-            lua_setfield(L, -2, "id");
-            lua_pushstring(L, kFieldKinds[(int)field.kind]);
-            lua_setfield(L, -2, "kind");
-            lua_pushinteger(L, (lua_Integer)field.max);
-            lua_setfield(L, -2, "max");
-            lua_createtable(L, (int)field.path.size(), 0);
-            for (size_t k = 0; k < field.path.size(); ++k) {
-                if (field.path[k].index >= 0) lua_pushinteger(L, field.path[k].index);
-                else text(field.path[k].key);
-                lua_rawseti(L, -2, (lua_Integer)(k + 1));
-            }
-            lua_setfield(L, -2, "path");
-            lua_rawseti(L, -2, (lua_Integer)(f + 1));
-        }
-        lua_setfield(L, -2, "fields");
         // The Feed modules its address and headers read, so that a change of one fetches it again.
         std::set<std::wstring> feeds;
         for (const alc::SourcePart &p : s.address)
@@ -1022,6 +1057,54 @@ int Runtime::Requests(lua_State *L) {
     return 1;
 }
 
+// fits(value): whether a fetch's result fits what the store keeps (componentdata.h), with why not.
+int Runtime::Fits(lua_State *L) {
+    expr::Value v;
+    std::wstring why;
+    if (!luaenv::ToValue(L, 1, &v, &why) || !componentdata::IsValue(v, &why)) {
+        lua_pushboolean(L, 0);
+        const std::string w = ToUtf8(why);
+        lua_pushlstring(L, w.data(), w.size());
+        return 2;
+    }
+    auto t = std::make_shared<expr::Table>();
+    t->fields[L"value"] = v;
+    if (componentdata::Serialize(expr::Value::Of(t)).empty()) {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, "it is larger than the store keeps");
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+// Fetch.<id>.of(instance) (upvalue: the id): the result the placement reads -- an entry of Instances,
+// or its id; nil while there is none.
+int Runtime::FetchOf(lua_State *L) {
+    Runtime *r = Of(L);
+    const std::wstring id = FromUtf8(lua_tostring(L, lua_upvalueindex(1)));
+    std::wstring which;
+    if (lua_type(L, 1) == LUA_TTABLE) {
+        lua_getfield(L, 1, "id");
+        if (lua_type(L, -1) == LUA_TSTRING) which = FromUtf8(lua_tostring(L, -1));
+        lua_pop(L, 1);
+    } else if (lua_type(L, 1) == LUA_TSTRING) {
+        which = FromUtf8(lua_tostring(L, 1));
+    } else {
+        return luaL_argerror(L, 1, "an instance, as Instances lists them, or its id");
+    }
+    const alc::Source *src = r->decl_ ? alc::FindSource(*r->decl_, id) : nullptr;
+    const auto inst = std::find_if(r->instances_.begin(), r->instances_.end(), [&](const Instance &i) { return i.id == which; });
+    if (!src || inst == r->instances_.end()) {
+        lua_pushnil(L);
+        return 1;
+    }
+    expr::Value entry = FieldOf(r->store_, id);
+    if (alc::UsesSettings(*src)) entry = FieldOf(entry, alc::SourceKey(*src, inst->settings));
+    luaenv::Push(L, FieldOf(entry, L"value"));
+    return 1;
+}
+
 bool Runtime::StartSources() {
     std::string why;
     int chunk = LUA_NOREF;
@@ -1029,11 +1112,13 @@ bool Runtime::StartSources() {
         mainError_ = FromUtf8(why);
         return false;
     }
-    Run(What::Main, 0, [chunk](lua_State *L) {
+    Run(What::Main, 0, [this, chunk](lua_State *L) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, chunk);
         lua_pushcfunction(L, &Runtime::Requests);
         lua_pushcfunction(L, &Runtime::Picture);
-        return 2;
+        luaenv::PushChecked(L, fetchRef_, &fetchCheck_, "the fetches");
+        lua_pushcfunction(L, &Runtime::Fits);
+        return 4;
     });
     state_->Protected([chunk](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, chunk); });
     return mainError_.empty();

@@ -47,7 +47,7 @@
 //                        on_signal): to the placement given (one of Instances, or its id), or to every
 //                        placement of the component without one; at most kMaxSignalsPerSecond a second
 //
-// A component with declared sources (<sources>, alc.h) runs AnimeLogon's own program for them first
+// A component with <fetch>es (alc.h) runs AnimeLogon's own program for them first
 // (backend/src/sources.cpp) in the same state, then its own script, if any: one backend for both.
 //
 // What may go wrong with a request is the network process's to say (backend/src/fetcher.cpp); here
@@ -144,17 +144,22 @@ private:
     void Flush();
     void FlushBlock(Block block);
     void SetBlock(Block block, const expr::Value &whole);
-    // The tables a block is to the script, each with whether it is the Feed: the Feed's and the
-    // Store's (registry references) for the store block; LUA_NOREF for Private, a plain global.
-    std::vector<std::pair<int, bool>> Tables(Block block) const;
-    // Whether `key` of the store block is a Feed module's.
-    bool IsFeedKey(const std::wstring &key) const;
-    // The store block as the script reads it, Feed and Store together: alc::SplitStore's defaults in,
-    // keys nothing declares left out. The block itself without a component.alc.
+    // Which part of the store block a key is in: a Feed module's, the Store's, or a <fetch>'s (what
+    // AnimeLogon's program for them writes, never a script of the author's).
+    enum class Part { Feed, Store, Fetch };
+    Part PartOf(const std::wstring &key) const;
+    // The tables a block is to the script, each with its part: the Feed's, the Store's and the
+    // fetches' (registry references) for the store block; LUA_NOREF for Private, a plain global.
+    std::vector<std::pair<int, Part>> Tables(Block block) const;
+    // The store block as the scripts read it, its parts together: alc::SplitStore's defaults in, keys
+    // nothing declares left out, the fetches' entries as they are. The block itself without a
+    // component.alc.
     expr::Value View(const expr::Value &block) const;
-    // Whether the script may set `key` of the Feed (`feed`) or of the Store to `value` (null: nil),
-    // as the component declares; `why` when not.
-    bool CheckWrite(bool feed, const std::wstring &key, const expr::Value *value, std::wstring *why) const;
+    // Whether `key` of `part` may be set to `value` (null: nil), as the component declares; `why`
+    // when not.
+    bool CheckWrite(Part part, const std::wstring &key, const expr::Value *value, std::wstring *why) const;
+    // Sets the globals of the fetches' results, each by its id, and Fetch, from the store block.
+    void SetFetches();
     void SetInstances(const std::vector<Instance> &instances);
     void PushInstance(lua_State *L, const Instance &i);
     void Log(const std::string &line);
@@ -173,6 +178,8 @@ private:
     static int Offline(lua_State *L);
     static int Picture(lua_State *L);
     static int Requests(lua_State *L);
+    static int Fits(lua_State *L);
+    static int FetchOf(lua_State *L);
     static int Waiting(lua_State *L);
     static int Signal(lua_State *L);
     static Runtime *Of(lua_State *L);
@@ -210,8 +217,8 @@ private:
     // The component as its component.alc reads, when its Start carried it; and the Feed's and the
     // Store's tables with the checks of their writes.
     std::optional<alc::Component> decl_;
-    int feedRef_ = -2, storeRef_ = -2;  // LUA_NOREF until OpenApi
-    luaenv::WriteCheck feedCheck_, storeCheck_;
+    int feedRef_ = -2, storeRef_ = -2, fetchRef_ = -2;  // LUA_NOREF until OpenApi
+    luaenv::WriteCheck feedCheck_, storeCheck_, fetchCheck_;
     std::vector<Message> pictures_;
     int madePictures_ = 0;
     bool StartSources();

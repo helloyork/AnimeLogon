@@ -15,7 +15,7 @@
 //   A Signal is the backend's signal("name", value, placement) for the frontend scripts: `function`
 //   the name, values[0] the value, `caller` the placement's id and `text` its theme (both empty: every
 //   placement of the component).
-//   A Picture is a picture the backend made (picture(), an <image-url> source): `bytes` the canonical
+//   A Picture is a picture the backend made (picture(), a <fetch type="image">): `bytes` the canonical
 //   bitmap its host decoded, `text` its id in 16 hex digits; it goes before the Write that names it.
 //
 // The network (fetch, ws.connect) goes the agent's way: a backend never touches it, nor the network
@@ -150,7 +150,7 @@ struct Message {
     // {last = {channel = the last value pushed}, listen = {channels...}, emit = {channels...}}; a
     // Run carries `last` alone, the Manager adds the rest from component.alc.
     expr::Value channels;
-    // Bytes that are not text. Start: component.alc as installed, for its <sources>; Picture: the
+    // Bytes that are not text. Start: component.alc as installed, for its <fetch>es; Picture: the
     // picture as a canonical bitmap (componentdata.h); Fetched: the body of a fetch asked for as
     // binary (its `body` left out of `values`).
     std::string bytes;

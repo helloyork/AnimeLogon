@@ -7,7 +7,7 @@
 //   <permissions> ... </permissions>           what it may do beyond showing things: the addresses
 //                                              it reaches, the keys it takes, the volume, what plays
 //   <channel listen="todo" into="tasks"/>      push channels
-//   <sources> ... </sources>                   declared sources a built-in backend fetches
+//   <fetch id="wx" type="json" url="..."/>     what a built-in backend fetches, read as wx
 //   <script lang="lua" context="service">      its backend
 //   <script lang="lua">                        its frontend script
 //   ...markup...
@@ -85,7 +85,7 @@ std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store
 // --- the Feed: data the person keeps for the component (<feed>) -------------------------------
 //
 // Each module is a part of the component's store (componentdata.h) the AnimeLogon app's Feed page
-// lets the person fill in, by its id: store.<id>. Whoever writes a module's key -- the Feed page, the
+// lets the person fill in, read as Feed.<id>. Whoever writes a module's key -- the Feed page, the
 // component's backend, a push channel -- the value is checked against the module's rules.
 
 enum class ModuleKind {
@@ -341,37 +341,42 @@ constexpr size_t kMaxChannelName = 64;   // characters of a channel's name
 // example todo, todo.done, com.example.sync.
 bool IsChannelName(std::wstring_view name);
 
-// --- declared sources (<sources>) -------------------------------------------------------------
+// --- what a component fetches (<fetch>) -----------------------------------------------------
 //
 // Data a component fetches without a script of its author's. AnimeLogon's own backend program fetches
-// each source while a signed-in person's lock screen is up -- never on the start-up screen -- from an
-// address the component declares in <permissions>, through the same network process as a script's fetch,
-// and writes what it read into store.<id>:
-//   <http id="wx" url="https://..." every="30m">      JSON, fields picked out by a path
-//     <number id="temp" json="current.temperature_2m"/>
-//     <text id="sky" json="current.weather_code" max="100"/>
-//     <toggle id="day" json="current.is_day"/>
-//     <value id="hours" json="hourly.temperature_2m" max="24"/>   any JSON value, a list cut to max
-//     <header name="Authorization" value="Bearer {secret.token}"/>
-//   </http>                                     store.wx = {temp, sky, day, hours}
-//   <rss id="news" url="..." every="1h" max="20"/>          store.news = {title, link, items}
-//   <calendar id="cal" url="{secret.ics}" every="1h" days="7" max="50"/>  store.cal = {name, events}
-//   <image-url id="pic" url="..." every="6h" size="512"/>   store.pic = {picture, width, height}
-// Each also keeps `updated` (Unix seconds of the last success), `checked` (of the last try) and, while
-// the last try failed, `error` (why); a failure leaves the rest as it was. A source is fetched again
-// once `every` has passed since it was last tried, also across lock screens.
+// each while a signed-in person's lock screen is up -- never on the start-up screen -- from an address
+// the component declares in <permissions>, through the same network process as a script's fetch:
+//   <fetch id="wx" type="json" every="30m" url="https://...?lat={Settings.where.lat}">
+//     <header name="Authorization" value="Bearer {Secret.token}"/>
+//   </fetch>
+// The whole result is read by its id, in the markup and in both scripts: {wx.current.temperature_2m}.
+// What it is, by type:
+//   json    the answer as Lua tables
+//   text    the answer as text, cut to `max` characters (64 KB at most)
+//   xml     the document as xml.decode gives it
+//   rss     {title, link, items = {{title, link, date, summary, image}...}}, `max` items
+//   ics     {name, events = {{summary, location, start, finish, allDay}...}}, the next `days` days and
+//           `max` events, repeating events laid out
+//   image   {picture, width, height}, the picture's longer side `size` pixels at most
+// Fetch.<id> says how fetching went: `updated` (Unix seconds of the last success), `checked` (of the
+// last try) and, while the last try failed, `error` (why); a failure leaves the result as it was. A
+// fetch is made again once `every` has passed since it was last tried, also across lock screens. A
+// result that does not fit the store's limits (componentdata.h) is a failed try.
 //
 // An address is an http:// or https:// address <permissions> declares, or a Feed <host> module's address
-// and a path ({feed.<host id>}/path, declared as <http host={Feed.<id>}>), or a Feed <secret>
-// alone ({secret.<id>}: a private link, checked where it is sent). After its host it may take:
-//   {settings.<id>} and {settings.<id>.<field>}   the placement's setting (a place's lat, lon or id)
-//   {feed.<id>} and {feed.<id>.<field>}           the value of a Feed module (a place's lat, lon, name)
-//   {secret.<id>}                                 a Feed secret, put in by the network process alone
-// Values are percent-encoded in an address; a header's value takes them as they are. A source whose
-// address or headers name a setting is fetched once for each different value among the placements
-// on the screen and keeps each apart, in store.<id>[<key>] (SourceKey); each placement's markup reads
-// store.<id> as its own (StoreView).
-enum class SourceKind { Http, Rss, Calendar, ImageUrl };
+// and a path ({Feed.<host id>}/path, declared as <http host={Feed.<id>}>), or a Feed <secret> alone
+// ({Secret.<id>}: a private link, checked where it is sent). After its host it may take:
+//   {Settings.<id>} and {Settings.<id>.<field>}   the placement's setting (a place's lat, lon or id)
+//   {Feed.<id>} and {Feed.<id>.<field>}           the value of a Feed module (a place's lat, lon, name)
+//   {Secret.<id>}                                 a Feed secret, put in by the network process alone
+// Values are percent-encoded in an address; a header's value takes them as they are. A fetch whose
+// address or headers name a setting is made once for each different value among the placements on
+// the screen and keeps each apart (SourceKey); each placement reads its own (StoreView), the backend
+// one placement's with Fetch.<id>.of(instance).
+//
+// Inside, each lives in the store block under its id, as {value, updated, checked, error} -- or, made
+// once per setting, as a table of those by SourceKey -- written by the backend alone.
+enum class SourceKind { Json, Text, Xml, Rss, Ics, Image };
 
 // A piece of a source's address or of a header's value.
 struct SourcePart {
@@ -382,40 +387,25 @@ struct SourcePart {
     bool origin = false;
 };
 
-// A JSON field an <http> source keeps: the value at `path` in the answer.
-struct SourceField {
-    enum class Kind { Number, Text, Toggle, Value } kind = Kind::Number;
-    std::wstring id;
-    // The path as written (current.temperature_2m, daily.time[0]) in steps: a key, or an index
-    // counted from 0 (`index` >= 0).
-    struct Step {
-        std::wstring key;
-        int index = -1;
-    };
-    std::wstring json;
-    std::vector<Step> path;
-    size_t max = 0;  // Text: characters (1000); Value: items of a list (100)
-};
-
+// One <fetch>.
 struct Source {
-    SourceKind kind = SourceKind::Http;
+    SourceKind kind = SourceKind::Json;
     std::wstring id;
     std::wstring url;  // as written
     std::vector<SourcePart> address;
     std::vector<std::pair<std::wstring, std::vector<SourcePart>>> headers;  // name, value
     double every = 1800;  // seconds
-    std::vector<SourceField> fields;  // Http
-    size_t items = 20;    // Rss: items kept; Calendar: events kept
-    int days = 7;         // Calendar: the days ahead it keeps events of, from today
-    int size = 512;       // ImageUrl: the picture's longer side at most, in pixels
+    size_t items = 20;    // Rss: items kept; Ics: events kept
+    size_t chars = 65536; // Text: characters kept
+    int days = 7;         // Ics: the days ahead it keeps events of, from today
+    int size = 512;       // Image: the picture's longer side at most, in pixels
 };
 
 constexpr size_t kMaxSources = 16;
-constexpr size_t kMaxSourceFields = 32;
 constexpr size_t kMaxSourceHeaders = 8;
-constexpr double kShortestEvery = 300;      // a source is fetched at most every 5 minutes
+constexpr double kShortestEvery = 300;      // a fetch is made at most every 5 minutes
 constexpr double kLongestEvery = 7 * 86400;
-// The size an <image-url> picture, and a picture a backend makes (componentdata.h), may have.
+// The size a <fetch type="image"> picture, and a picture a backend makes (componentdata.h), may have.
 constexpr int kMaxPictureSide = 1024;
 constexpr int kDefaultPictureSide = 512;
 
@@ -423,7 +413,7 @@ constexpr int kDefaultPictureSide = 512;
 bool UsesSettings(const Source &source);
 // Which of the source's fetches a placement whose settings read `settings` (ValueOf, a table) uses:
 // 16 hex digits of a hash of what its settings put into the address and headers; empty when the
-// source names no setting, and keeps a single answer in store.<id> itself.
+// source names no setting, and keeps a single entry under its id itself.
 std::wstring SourceKey(const Source &source, const expr::Value &settings);
 // The source's address and headers for a placement's `settings` and the component's `store` (for
 // {feed.*}); {secret.*} are left as written, for the network process. False, with `why`, when a value
@@ -432,8 +422,8 @@ bool ExpandSource(const Source &source, const expr::Value &settings, const expr:
                   std::vector<std::pair<std::wstring, std::wstring>> *headers, std::wstring *why);
 // The keys of each source that names a setting, for a placement's `settings`: (source id, key).
 std::vector<std::pair<std::wstring, std::wstring>> SourceKeys(const std::vector<Source> &sources, const expr::Value &settings);
-// The store as a placement reads it: for each (source id, key) of `keys`, store.<id> is the entry
-// store.<id>[<key>] (nil while there is none). `store` itself when `keys` is empty.
+// The store block as a placement reads it: for each (source id, key) of `keys`, the entry under the
+// id is its entry for that key (nil while there is none). `store` itself when `keys` is empty.
 expr::Value StoreView(const expr::Value &store, const std::vector<std::pair<std::wstring, std::wstring>> &keys);
 
 struct Component {
@@ -460,7 +450,7 @@ struct Component {
     std::vector<Allow> network;
     // What else it may do (<permissions>).
     Permissions permissions;
-    // Its declared sources (<sources>), in the order written.
+    // What it fetches (<fetch>), in the order written.
     std::vector<Source> sources;
     // Its push channels, in the order written.
     std::vector<Channel> channels;
@@ -482,7 +472,7 @@ struct Component {
     const Channel *FindChannel(Channel::Kind kind, std::wstring_view channel) const;
 };
 
-// Whether the component has a backend to run: a script of its own, declared sources, or both (one
+// Whether the component has a backend to run: a script of its own, <fetch>es, or both (one
 // process runs them together).
 inline bool HasBackend(const Component &component) { return component.backend.has_value() || !component.sources.empty(); }
 
@@ -670,7 +660,7 @@ bool IsSoundFile(const std::wstring &name);
 // `{#if media.cover}` and `src={media.cover or "assets/note.svg"}` work. An <image>'s src takes
 // that value as it takes an asset path, and the renderer draws the pixels the data carries; written
 // out in the markup it is refused, as any src that is not an asset is.
-// A picture a component's backend made (picture(), an <image-url> source) is a value of its store,
+// A picture a component's backend made (picture(), a <fetch type="image">) is a value of its store,
 // "picture#<16 hex digits>" (the name "picture"): the service keeps its pixels beside the store
 // (componentdata.h), and the screen draws them for the component whose store holds it.
 bool IsDataPicture(const std::wstring &value, std::wstring *name = nullptr);
@@ -692,6 +682,12 @@ bool IsReserved(std::wstring_view name);
 // takes (the component changed), reads as its default; a key nothing declares any more is left out.
 // Both tables.
 void SplitStore(const Component &component, const expr::Value &block, expr::Value *feed, expr::Value *store);
+// What the component's <fetch>es hold in a placement's view of the store block (StoreView): `results`
+// by id, each its value; `status` by id, each {updated, checked, error}. A fetch made once per setting
+// whose entry was not picked out (a backend's view) has neither.
+void FetchView(const Component &component, const expr::Value &block, expr::Value *results, expr::Value *status);
+// The <fetch> called `id`, or null.
+const Source *FindSource(const Component &component, std::wstring_view id);
 // The variables of a placement as it starts: each of the component's <var> entries as `kept` holds
 // it (a table by name, what was kept last time), or its default where that is nothing or not a
 // value the entry takes. A table.

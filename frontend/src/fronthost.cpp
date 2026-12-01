@@ -316,13 +316,20 @@ void Screen::WriteKept(Entry &e) {
     e.keepFile = block;
 }
 
-// The store block as a script reads it, {Feed = ..., Store = ...} (alc::SplitStore).
+// The store block as a script reads it, {Feed = ..., Store = ..., Fetch = ...} (alc::SplitStore;
+// Fetch: each <fetch>'s entry as the block holds it, which each placement picks its own of).
 static expr::Value ForScript(const alc::Instance &component, const expr::Value &block) {
     expr::Value feed, store;
     alc::SplitStore(component.component(), block, &feed, &store);
+    auto fetches = std::make_shared<expr::Table>();
+    for (const alc::Source &src : component.component().sources) {
+        const expr::Value entry = block.table() ? block.table()->Field(src.id) : expr::Value();
+        if (entry.table()) fetches->fields[src.id] = entry;
+    }
     auto t = std::make_shared<expr::Table>();
     t->fields[L"Feed"] = feed;
     t->fields[L"Store"] = store;
+    t->fields[L"Fetch"] = expr::Value::Of(fetches);
     return expr::Value::Of(t);
 }
 

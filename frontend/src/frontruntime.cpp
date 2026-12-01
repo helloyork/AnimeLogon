@@ -163,8 +163,19 @@ void Runtime::OpenApi() {
         // whatever the script makes of the global.
         lua_getglobal(L, "next");
         lua_setfield(L, LUA_REGISTRYINDEX, kNextKey);
-        // AnimeLogon's names are reserved: the script reads them and cannot set them.
-        luaenv::GuardGlobals(L, [](std::string_view name) { return alc::IsReserved(FromUtf8(name)); });
+        // AnimeLogon's names are reserved: the script reads them and cannot set them; so are the
+        // names its <fetch>es' results are read by.
+        luaenv::GuardGlobals(
+            L,
+            [this](std::string_view name) {
+                const std::wstring n = FromUtf8(name);
+                return alc::IsReserved(n) || (decl_ && alc::FindSource(*decl_, n));
+            },
+            [this](std::string_view name) {
+                const std::wstring n = FromUtf8(name);
+                return decl_ && alc::FindSource(*decl_, n) ? ToUtf8(n + L" is what <fetch id=\"" + n + L"\"> fetched: a script reads it and cannot set it")
+                                                          : std::string();
+            });
         // Service: the backend's functions by name, and ready.
         lua_newtable(L);
         lua_createtable(L, 0, 3);
@@ -251,6 +262,9 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
             if (!kept.nil()) keptSent_[e.id] = kept;
         }
     Proxy("Settings", placement.settings);
+    settings_ = placement.settings;
+    Proxy("Fetch", EmptyTable());
+    SetFetches();
     // The parts of AnimeLogon's data it reads, each a global of its own (Battery, Media ...).
     for (const std::wstring &part : alc::DataParts()) Proxy(ToUtf8(part).c_str(), FieldOf(start.data, part));
     data_ = start.data;
@@ -391,8 +405,7 @@ bool Runtime::CheckWrite(bool feed, const std::wstring &key, const expr::Value *
         return alc::IsModuleValue(*m, *value, why);
     }
     if (const alc::Entry *e = alc::FindEntry(decl_->store, key)) return !value || alc::IsEntryValue(*e, *value, L"Store." + key, why);
-    if (std::any_of(decl_->sources.begin(), decl_->sources.end(), [&](const alc::Source &src) { return src.id == key; }))
-        return *why = L"Store." + key + L" is kept by the component's source", false;
+    if (alc::FindSource(*decl_, key)) return *why = L"Store has no key " + key + L": " + key + L" is what <fetch id=\"" + key + L"\"> fetched, read as " + key, false;
     if (alc::FindModule(decl_->feed, key)) return *why = key + L" is a Feed module: write it as Feed." + key, false;
     return *why = L"Store has no key " + key + L": the component declares its keys in <store>", false;
 }
@@ -424,6 +437,28 @@ void Runtime::SetTables(const expr::Value &block) {
                     lua_rawset(L, t);
                 }
             lua_pop(L, 1);
+        }
+    });
+    SetFetches();
+}
+
+void Runtime::SetFetches() {
+    if (!decl_ || decl_->sources.empty() || !state_) return;
+    // This placement's entry of each fetch: one made once per setting keeps one for each.
+    auto mine = std::make_shared<expr::Table>();
+    const expr::Value all = FieldOf(store_, L"Fetch");
+    for (const alc::Source &src : decl_->sources) {
+        expr::Value entry = FieldOf(all, src.id);
+        if (alc::UsesSettings(src)) entry = FieldOf(entry, alc::SourceKey(src, settings_));
+        if (entry.table()) mine->fields[src.id] = entry;
+    }
+    expr::Value results, status;
+    alc::FetchView(*decl_, expr::Value::Of(mine), &results, &status);
+    Back("Fetch", status);
+    state_->Protected([&](lua_State *L) {
+        for (const alc::Source &src : decl_->sources) {
+            luaenv::Push(L, FieldOf(results, src.id));
+            luaenv::SetGlobal(L, ToUtf8(src.id).c_str());
         }
     });
 }

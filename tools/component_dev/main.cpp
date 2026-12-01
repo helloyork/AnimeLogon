@@ -11,8 +11,8 @@
 // to it, and anything else that would wake the screen says so in the log.
 //
 // Its backend and frontend scripts run as AnimeLogon runs them (devhost.h): backend.exe, frontend.exe
-// and fetcher.exe in their sandboxes, from beside this program, with the same network list and
-// secret substitution; its declared sources run in the backend as on a lock screen, and the pictures
+// and fetcher.exe in their sandboxes, from beside this program, with the same addresses and secret
+// substitution; its <fetch>es run in the backend as on a lock screen, and the pictures
 // the backend makes are kept in the tool's folder and drawn from there. The panel beside the picture shows and edits its store, fills in its Feed
 // modules, pushes on its channels, lists every call and request with its outcome and how long it
 // took, prints what the scripts print, and switches between the sign-in screen at startup and a lock
@@ -801,12 +801,12 @@ void App::SendComponent() {
         for (const alc::Allow &a : c->network)
             w.BeginObject().Member(L"url", a.url.empty() ? L"Feed." + a.module : a.url).Member(L"label", a.label).EndObject();
         w.EndArray();
-        // Its declared sources, and which entry of each that names a setting this placement reads.
+        // What it fetches (<fetch>), and which entry of each that names a setting this placement reads.
         w.Key(L"sources").BeginArray();
         const auto keys = host_->PlacementKeys();
         for (const alc::Source &src : c->sources) {
-            const wchar_t *kind = src.kind == alc::SourceKind::Rss ? L"rss" : src.kind == alc::SourceKind::Calendar ? L"calendar"
-                                  : src.kind == alc::SourceKind::ImageUrl ? L"image-url" : L"http";
+            static const wchar_t *const kTypes[] = {L"json", L"text", L"xml", L"rss", L"ics", L"image"};
+            const wchar_t *kind = kTypes[(int)src.kind];
             std::wstring key;
             for (const auto &[id, k] : keys)
                 if (id == src.id) key = k;

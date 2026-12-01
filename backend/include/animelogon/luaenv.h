@@ -104,13 +104,14 @@ private:
     // GuardGlobals: which names are reserved, and the table they live in (a registry reference);
     // UseVariables: the variables' table, their names and the check of a write.
     std::function<bool(std::string_view)> reserved_;
+    std::function<std::string(std::string_view)> said_;
     int builtins_ = -2;  // LUA_NOREF
     int vars_ = -2;
     std::vector<std::string> varNames_;
     const WriteCheck *varCheck_ = nullptr;
     bool IsVariable(std::string_view name) const;
 
-    friend void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved);
+    friend void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved, std::function<std::string(std::string_view)> said);
     friend void SetGlobal(lua_State *L, const char *name);
     friend void UseVariables(lua_State *L, int vars, std::vector<std::string> names, const WriteCheck *check);
     static int SetGuarded(lua_State *L);
@@ -126,8 +127,9 @@ State *Of(lua_State *L);
 // globals: a script reads Store or every as a global, but setting one -- to anything, nil too --
 // fails with "<name> is a reserved name". GuardGlobals moves those already set there and puts the
 // guard on the globals; from then on the host sets globals with SetGlobal, which goes past the guard
-// for a reserved name.
-void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved);
+// for a reserved name. `said`, when given, says what setting a name is refused with (empty: the
+// usual words).
+void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved, std::function<std::string(std::string_view)> said = {});
 // Sets the global `name` to the value on top of the stack, popping it.
 void SetGlobal(lua_State *L, const char *name);
 

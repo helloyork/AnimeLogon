@@ -1,5 +1,5 @@
-// Format 2 components' declared sources and what they rest on: the decoders scripts get (xml, rss,
-// ics), hostile text included; <sources> as component.alc declares them, their addresses and keys;
+// What format 2 components fetch (<fetch>) and what it rests on: the decoders scripts get (xml, rss,
+// ics), hostile text included; <fetch> as component.alc declares it, its addresses and keys;
 // AnimeLogon's program for them in a backend, fetching on a schedule and keeping the last values on
 // failure; and pictures, from a binary fetch's bytes through the backend's decoder to the service's
 // files and the markup, also in the real sandbox.
@@ -441,29 +441,23 @@ TEST(IcsDecodeRefusesBrokenCalendarsAndBoundsItsWork) {
     CHECK(why(tooMany + "END:VCALENDAR\n").find("20000") != std::string::npos);
 }
 
-// --- <sources> ---------------------------------------------------------------------------------
+// --- <fetch> -----------------------------------------------------------------------------------
 
 namespace {
 
 const wchar_t *const kWeather = LR"(<settings><place id="where" label="Place" default="31.23,121.47"/></settings>
 <feed><text id="city" label="City"/><secret id="key" label="Key" bind="https://api.example.com/*"/></feed>
 <permissions><http url="https://api.example.com/v1/*" description="Weather"/></permissions>
-<sources>
-  <http id="wx" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
-    <number id="temp" json="current.temp"/>
-    <text id="sky" json="current.sky" max="3"/>
-    <value id="hours" json="hourly" max="2"/>
-    <number id="first" json="hourly[0]"/>
-    <header name="Authorization" value="Bearer {Secret.key}"/>
-  </http>
-  <rss id="news" url="https://api.example.com/v1/feed.xml" every="1h" max="1"/>
-</sources>
-<panel><line><text>{Store.wx and Store.wx.temp}</text></line></panel>
+<fetch id="wx" type="json" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
+  <header name="Authorization" value="Bearer {Secret.key}"/>
+</fetch>
+<fetch id="news" type="rss" url="https://api.example.com/v1/feed.xml" every="1h" max="1"/>
+<panel><line><text>{wx and wx.current.temp}</text><text>{Fetch.wx.error}</text></line></panel>
 )";
 
 }  // namespace
 
-TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
+TEST(FetchesAreReadAndCheckedAgainstTheRestOfTheFile) {
     std::wstring why;
     const auto c = Parse(kWeather, &why);
     CHECK(c && c->sources.size() == 2);
@@ -472,10 +466,13 @@ TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
         return;
     }
     const alc::Source &wx = c->sources[0];
-    CHECK(wx.kind == alc::SourceKind::Http && wx.every == 1800 && wx.fields.size() == 4 && wx.headers.size() == 1);
-    CHECK(wx.fields[3].path.size() == 2 && wx.fields[3].path[1].index == 0);
+    CHECK(wx.kind == alc::SourceKind::Json && wx.every == 1800 && wx.headers.size() == 1);
+    CHECK(c->sources[1].kind == alc::SourceKind::Rss && c->sources[1].items == 1);
     CHECK(alc::UsesSettings(wx) && !alc::UsesSettings(c->sources[1]));
     CHECK(alc::HasBackend(*c) && !c->backend);
+    CHECK(alc::FindSource(*c, L"news") == &c->sources[1] && !alc::FindSource(*c, L"Store"));
+    // The markup reads a result by its id, and Fetch, with no frontend script to hold them.
+    CHECK(c->variables.empty() && alc::ReadsOf(*c).store);
     auto refused = [](const std::wstring &body, const wchar_t *words) {
         std::wstring why;
         if (Parse(body, &why)) return false;
@@ -484,34 +481,46 @@ TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
     };
     const std::wstring list = L"<permissions><http url=\"https://api.example.com/v1/*\" description=\"x\"/></permissions>\n";
     const std::wstring panel = L"<panel><text>a</text></panel>\n";
-    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://other.example.com/x\"/></sources>" + panel, L"is not an address the component declares"));
-    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/{Settings.city}\"/></sources>" + panel, L"names no setting"));
-    CHECK(refused(L"<settings><text id=\"h\" label=\"h\"/></settings>" + list +
-                      L"<sources><rss id=\"n\" url=\"https://{Settings.h}.example.com/v1/x\"/></sources>" + panel,
+    auto one = [&](const std::wstring &attributes, const std::wstring &inside = L"") {
+        return list + L"<fetch " + attributes + (inside.empty() ? L"/>" : L">" + inside + L"</fetch>") + panel;
+    };
+    CHECK(refused(one(L"id=\"n\" type=\"rss\" url=\"https://other.example.com/x\""), L"is not an address the component declares"));
+    CHECK(refused(one(L"id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/{Settings.city}\""), L"names no setting"));
+    CHECK(refused(L"<settings><text id=\"h\" label=\"h\"/></settings>" + one(L"id=\"n\" type=\"rss\" url=\"https://{Settings.h}.example.com/v1/x\""),
                   L"host written out"));
-    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\" every=\"1m\"/></sources>" + panel, L"from 5m to 7d"));
-    CHECK(refused(list + L"<sources><http id=\"n\" url=\"https://api.example.com/v1/x\"><number id=\"a\" json=\"a..b\"/></http></sources>" + panel,
-                  L"json is a path"));
-    CHECK(refused(list + L"<sources><http id=\"n\" url=\"https://api.example.com/v1/x\"></http></sources>" + panel, L"at least one field"));
-    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\"/><rss id=\"n\" url=\"https://api.example.com/v1/y\"/></sources>" +
+    CHECK(refused(one(L"id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/x\" every=\"1m\""), L"from 5m to 7d"));
+    CHECK(refused(one(L"id=\"n\" url=\"https://api.example.com/v1/x\""), L"a <fetch> says what it fetches: type=\"json\""));
+    CHECK(refused(one(L"id=\"n\" type=\"csv\" url=\"https://api.example.com/v1/x\""), L"a <fetch> says what it fetches"));
+    CHECK(refused(one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\" max=\"3\""), L"<fetch> has no attribute max"));
+    CHECK(refused(one(L"id=\"n\" type=\"text\" url=\"https://api.example.com/v1/x\" max=\"70000\""), L"max is a whole number from 1 to 65536"));
+    CHECK(refused(one(L"id=\"n\" type=\"image\" url=\"https://api.example.com/v1/x\" size=\"4096\""), L"size is a whole number from 16 to 1024"));
+    CHECK(refused(one(L"id=\"Wx\" type=\"json\" url=\"https://api.example.com/v1/x\""), L"a <fetch> needs an id"));
+    CHECK(refused(one(L"id=\"json\" type=\"json\" url=\"https://api.example.com/v1/x\""), L"not a reserved name"));
+    CHECK(refused(one(L"id=\"end\" type=\"json\" url=\"https://api.example.com/v1/x\""), L"a <fetch> needs an id"));
+    CHECK(refused(one(L"id=\"n\" type=\"json\" url={x}"), L"<fetch url> is written out, not computed"));
+    CHECK(refused(one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\"", L"<number id=\"a\" json=\"a\"/>"), L"<fetch> holds <header>s alone"));
+    CHECK(refused(list + L"<fetch id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/x\"/><fetch id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/y\"/>" +
                       panel,
-                  L"two sources"));
-    CHECK(refused(L"<feed><text id=\"n\" label=\"n\"/></feed>" + list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\"/></sources>" + panel,
-                  L"Feed module too"));
-    CHECK(refused(list + L"<sources><http id=\"n\" url=\"https://api.example.com/v1/x\"><number id=\"a\" json=\"a\"/>"
-                         L"<header name=\"Host\" value=\"x\"/></http></sources>" + panel,
-                  L"AnimeLogon's to send"));
-    CHECK(refused(L"<feed><host id=\"ha\" label=\"HA\"/></feed>" + list + L"<sources><rss id=\"n\" url=\"{Feed.ha}/x\"/></sources>" + panel,
+                  L"two <fetch>es are called n"));
+    CHECK(refused(L"<feed><text id=\"n\" label=\"n\"/></feed>" + one(L"id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/x\""),
+                  L"the Feed has a module n too"));
+    CHECK(refused(L"<store><text id=\"n\"/></store>" + one(L"id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/x\""), L"<store> has a key n too"));
+    CHECK(refused(L"<var><number id=\"n\"/></var><script lang=\"lua\">\n</script>" + one(L"id=\"n\" type=\"rss\" url=\"https://api.example.com/v1/x\""),
+                  L"<var> has a variable n too"));
+    CHECK(refused(one(L"id=\"n\" type=\"json\" url=\"https://api.example.com/v1/x\"", L"<header name=\"Host\" value=\"x\"/>"), L"AnimeLogon's to send"));
+    CHECK(refused(L"<feed><host id=\"ha\" label=\"HA\"/></feed>" + one(L"id=\"n\" type=\"rss\" url=\"{Feed.ha}/x\""),
                   L"which <permissions> does not declare: <http host={Feed.ha}"));
+    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\"/></sources>" + panel, L"what a component fetches is written <fetch"));
+    CHECK(refused(list + L"<panel><text>{Fetch.nothing.error}</text></panel>", L"there is no <fetch id=\"nothing\">"));
     // A Feed address with its entry, and a private link that is a secret alone, are taken.
     CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><permissions><http host={Feed.ha} description=\"HA\"/></permissions>"
-                L"<sources><http id=\"n\" url=\"{Feed.ha}/api/states\"><text id=\"s\" json=\"state\"/></http></sources>" + panel));
+                L"<fetch id=\"n\" type=\"json\" url=\"{Feed.ha}/api/states\"/>" + panel));
     CHECK(Parse(L"<feed><secret id=\"ics\" label=\"Link\" bind=\"https://calendar.example.com/*\"/></feed>"
                 L"<permissions><http url=\"https://calendar.example.com/*\" description=\"c\"/></permissions>"
-                L"<sources><calendar id=\"cal\" url=\"{Secret.ics}\" days=\"14\"/></sources>" + panel));
+                L"<fetch id=\"cal\" type=\"ics\" url=\"{Secret.ics}\" days=\"14\"/>" + panel));
 }
 
-TEST(SourcesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
+TEST(FetchesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
     const auto c = Parse(kWeather);
     CHECK(c != nullptr);
     if (!c) return;
@@ -528,20 +537,35 @@ TEST(SourcesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
     const std::wstring a = alc::SourceKey(wx, shanghai), b = alc::SourceKey(wx, tokyo);
     CHECK(a.size() == 16 && b.size() == 16 && a != b && a == alc::SourceKey(wx, backend::SettingsOf(*c, {})));
     CHECK(alc::SourceKey(c->sources[1], shanghai).empty());
-    // Each placement reads its own entry as store.wx.
-    const expr::Value kept = Record({{L"wx", Record({{a.c_str(), Record({{L"temp", Num(21)}})}, {b.c_str(), Record({{L"temp", Num(9)}})}})},
-                                     {L"news", Record({{L"title", Str(L"N")}})}});
-    const expr::Value mine = alc::StoreView(kept, alc::SourceKeys(c->sources, tokyo));
-    CHECK(mine.table()->Field(L"wx").table()->Field(L"temp").number() == 9);
-    CHECK(mine.table()->Field(L"news").table()->Field(L"title").string() == L"N");
+    // Each placement reads its own entry's value as wx, and how its fetching went as Fetch.wx.
+    auto entry = [](double temp, const wchar_t *error) {
+        return Record({{L"value", Record({{L"current", Record({{L"temp", Num(temp)}})}})}, {L"updated", Num(5)}, {L"checked", Num(6)},
+                       {L"error", error ? Str(error) : expr::Value()}});
+    };
+    const expr::Value kept = Record({{L"wx", Record({{a.c_str(), entry(21, nullptr)}, {b.c_str(), entry(9, L"status 500")}})},
+                                     {L"news", Record({{L"value", Record({{L"title", Str(L"N")}})}, {L"checked", Num(6)}})}});
+    expr::Value results, status;
+    alc::FetchView(*c, alc::StoreView(kept, alc::SourceKeys(c->sources, tokyo)), &results, &status);
+    CHECK(results.table()->Field(L"wx").table()->Field(L"current").table()->Field(L"temp").number() == 9);
+    CHECK(results.table()->Field(L"news").table()->Field(L"title").string() == L"N");
+    CHECK(status.table()->Field(L"wx").table()->Field(L"error").string() == L"status 500" &&
+          status.table()->Field(L"wx").table()->Field(L"updated").number() == 5 && status.table()->Field(L"wx").table()->Field(L"value").nil());
+    // Unpicked, as a backend holds it: a fetch made per setting has neither.
+    alc::FetchView(*c, kept, &results, &status);
+    CHECK(results.table()->Field(L"wx").nil() && status.table()->Field(L"wx").nil() && !results.table()->Field(L"news").nil());
     alc::Instance placed(c, {{L"where", L"35.68,139.69"}});
     alc::Moment m;
     m.store = &kept;
     const skin::Resolved drawn = placed.Render(m);
-    CHECK(!drawn.panels.empty() && !drawn.panels[0].lines.empty() && drawn.panels[0].lines[0].texts[0].value == L"9");
+    CHECK(!drawn.panels.empty() && !drawn.panels[0].lines.empty() && drawn.panels[0].lines[0].texts[0].value == L"9" &&
+          drawn.panels[0].lines[0].texts[1].value == L"status 500");
+    // The fetches are not in the Store.
+    expr::Value feed, own;
+    alc::SplitStore(*c, kept, &feed, &own);
+    CHECK(own.table()->fields.empty());
 }
 
-TEST(TheSourcesProgramFetchesForEachSettingAndKeepsWhatItRead) {
+TEST(TheFetchProgramFetchesForEachSettingAndKeepsWhatItRead) {
     Bench b;
     std::vector<backend::Instance> placements = {{L"c1", L"i1", L"t1", L"d1", {{L"where", L"31.23,121.47"}}, {}},
                                                   {L"c1", L"i2", L"t1", L"d2", {{L"where", L"35.68,139.69"}}, {}},
@@ -559,7 +583,7 @@ TEST(TheSourcesProgramFetchesForEachSettingAndKeepsWhatItRead) {
     const Message *second = b.Asked(&from);
     CHECK(second && second->text == L"https://api.example.com/v1/35.68/139.69?q=x");
     if (!second) return;
-    b.Answer(second->id, {Ok(LR"({"current":{"temp":"9"}})")});
+    b.Answer(second->id, {Ok(LR"({"current":{"temp":9}})")});
     const Message *third = b.Asked(&from);
     CHECK(third && third->text == L"https://api.example.com/v1/feed.xml");
     if (!third) return;
@@ -571,12 +595,14 @@ TEST(TheSourcesProgramFetchesForEachSettingAndKeepsWhatItRead) {
     const expr::Value wx = b.Store().table()->Field(L"wx");
     CHECK(wx.table() && wx.table()->fields.size() == 2);
     if (!wx.table() || wx.table()->fields.size() != 2) return;
+    // The whole answer is kept.
     const expr::Value one = wx.table()->Field(keyA), two = wx.table()->Field(keyB);
-    CHECK(one.table()->Field(L"temp").number() == 21.5 && one.table()->Field(L"sky").string() == L"cle");
-    CHECK(one.table()->Field(L"hours").table()->list.size() == 2 && one.table()->Field(L"first").number() == 1);
+    const expr::Value answer = one.table()->Field(L"value");
+    CHECK(answer.table()->Field(L"current").table()->Field(L"temp").number() == 21.5 && answer.table()->Field(L"current").table()->Field(L"sky").string() == L"clear");
+    CHECK(answer.table()->Field(L"hourly").table()->list.size() == 3);
     CHECK(one.table()->Field(L"updated").type() == expr::Value::Type::Number && one.table()->Field(L"error").nil());
-    CHECK(two.table()->Field(L"temp").number() == 9 && two.table()->Field(L"sky").nil());
-    const expr::Value news = b.Store().table()->Field(L"news");
+    CHECK(two.table()->Field(L"value").table()->Field(L"current").table()->Field(L"temp").number() == 9);
+    const expr::Value news = b.Store().table()->Field(L"news").table()->Field(L"value");
     CHECK(news.table()->Field(L"title").string() == L"T" && news.table()->Field(L"items").table()->list.size() == 1);
     // Not again until `every` has passed, though the check comes round every 30 seconds.
     b.now += 31;
@@ -584,12 +610,12 @@ TEST(TheSourcesProgramFetchesForEachSettingAndKeepsWhatItRead) {
     CHECK(b.Asked(&from) == nullptr);
 }
 
-TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
+TEST(TheFetchProgramKeepsTheLastValuesWhenAFetchFails) {
     const wchar_t *alcText = LR"(<permissions><http url="https://api.example.com/*" description="x"/></permissions>
-<sources><http id="wx" url="https://api.example.com/now"><number id="temp" json="t"/></http></sources>
-<panel><text>{Store.wx.temp}</text></panel>)";
+<fetch id="wx" type="json" url="https://api.example.com/now"/>
+<panel><text>{wx.t}</text></panel>)";
     // Tried long ago: due at once.
-    const expr::Value before = Record({{L"wx", Record({{L"temp", Num(7)}, {L"updated", Num(1)}, {L"checked", Num(1)}})}});
+    const expr::Value before = Record({{L"wx", Record({{L"value", Record({{L"t", Num(7)}})}, {L"updated", Num(1)}, {L"checked", Num(1)}})}});
     Bench b;
     CHECK(b.Start(alcText, {{L"c1", L"i1", L"t1", L"d1", {}, {}}}, before));
     b.now += 1.5;
@@ -600,31 +626,44 @@ TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
     if (!asked) return;
     b.Answer(asked->id, {expr::Value(), Str(L"offline"), Str(L"there is no network here")});
     const expr::Value wx = b.Store().table()->Field(L"wx");
-    CHECK(wx.table()->Field(L"temp").number() == 7 && wx.table()->Field(L"updated").number() == 1);
+    CHECK(wx.table()->Field(L"value").table()->Field(L"t").number() == 7 && wx.table()->Field(L"updated").number() == 1);
     CHECK(wx.table()->Field(L"error").string() == L"offline: there is no network here" && wx.table()->Field(L"checked").number() > 1);
-    // A status that is not success, and an answer that is not JSON, keep the value too.
-    Bench c;
-    CHECK(c.Start(alcText, {{L"c1", L"i1", L"t1", L"d1", {}, {}}}, before));
-    c.now += 1.5;
-    c.runtime.Advance();
-    from = 0;
-    asked = c.Asked(&from);
-    CHECK(asked != nullptr);
-    if (!asked) return;
-    c.Answer(asked->id, {Ok(L"not json")});
-    CHECK(c.Store().table()->Field(L"wx").table()->Field(L"error").string().rfind(L"not JSON", 0) == 0);
-    CHECK(c.Store().table()->Field(L"wx").table()->Field(L"temp").number() == 7);
+    // A status that is not success, an answer that is not JSON, and one too large to keep, keep the
+    // value too.
+    for (const std::wstring &body : {std::wstring(L"not json"), L"[\"" + std::wstring(70000, L'a') + L"\"]"}) {
+        Bench c;
+        CHECK(c.Start(alcText, {{L"c1", L"i1", L"t1", L"d1", {}, {}}}, before));
+        c.now += 1.5;
+        c.runtime.Advance();
+        from = 0;
+        asked = c.Asked(&from);
+        CHECK(asked != nullptr);
+        if (!asked) return;
+        c.Answer(asked->id, {Ok(body)});
+        const std::wstring error = c.Store().table()->Field(L"wx").table()->Field(L"error").string();
+        CHECK(error.rfind(body == L"not json" ? L"not JSON" : L"too large to keep", 0) == 0);
+        CHECK(c.Store().table()->Field(L"wx").table()->Field(L"value").table()->Field(L"t").number() == 7);
+    }
     // The start-up screen fetches nothing: the store keeps what it has.
     Bench s;
     CHECK(s.Start(alcText, {{L"c1", L"i1", L"t1", L"d1", {}, {}}}, before, false));
     s.now += 60;
     s.runtime.Advance();
     CHECK(s.Of(Kind::Fetch).empty() && s.Of(Kind::Write).empty());
-    // A component with a script of its own runs both, in one backend.
+    // A component with a script of its own runs both, in one backend; the script reads the result by
+    // its id and Fetch by the fetch's, a placement's with of(), and cannot set either.
     Bench both;
-    CHECK(both.Start(std::wstring(alcText) + L"<store><text id=\"mine\"/></store>\n<script lang=\"lua\" context=\"service\">Store.mine = 'yes'</script>\n",
-                     {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
+    CHECK(both.Start(std::wstring(alcText) +
+                         L"<store><text id=\"mine\"/><number id=\"t\"/><number id=\"of\"/><text id=\"set\"/><text id=\"store\"/></store>\n"
+                         L"<script lang=\"lua\" context=\"service\">\n"
+                         L"Store.mine = 'yes'\nStore.t = wx.t\nStore.of = Fetch.wx.of(Instances[1]).t\n"
+                         L"Store.set = select(2, pcall(function() wx = 1 end))\n"
+                         L"Store.store = select(2, pcall(function() Store.wx = 1 end))\n</script>\n",
+                     {{L"c1", L"i1", L"t1", L"d1", {}, {}}}, before));
     CHECK(both.Store().table()->Field(L"mine").string() == L"yes");
+    CHECK(both.Store().table()->Field(L"t").number() == 7 && both.Store().table()->Field(L"of").number() == 7);
+    CHECK(both.Store().table()->Field(L"set").string().find(L"wx is what <fetch id=\"wx\"> fetched: a script reads it and cannot set it") != std::wstring::npos);
+    CHECK(both.Store().table()->Field(L"store").string().find(L"Store has no key wx: wx is what <fetch id=\"wx\"> fetched") != std::wstring::npos);
     both.now += 1.5;
     both.runtime.Advance();
     CHECK(both.Of(Kind::Fetch).size() == 1);
@@ -731,7 +770,7 @@ TEST(TheServiceKeepsPicturesTheStoreNamesAndTheMarkupShowsThem) {
     CHECK(GetFileAttributesW(componentdata::PicturePath(id, pid).c_str()) == INVALID_FILE_ATTRIBUTES);
 }
 
-TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
+TEST(ASandboxedBackendDecodesPicturesAndRunsItsFetches) {
     const std::wstring dir = Box(L"sandboxed-sources");
     CreateDirectoryW(dir.c_str(), nullptr);
     struct Leave {
@@ -741,7 +780,7 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
     const std::string png = Png(120, 60);
     const std::string alcText = "<meta format=\"2\" name=\"Pictures\" author=\"t\"/>\n"
                                 "<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>\n"
-                                "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
+                                "<fetch id=\"news\" type=\"rss\" url=\"https://api.example.com/feed\"/>\n"
                                 "<store><text id=\"pic\"/><number id=\"w\"/><text id=\"parsed\"/></store>\n"
                                 "<script lang=\"lua\" context=\"service\">\n"
                                 "local p, w, h = picture(" + Quoted(png) + ", 32)\n"
@@ -793,7 +832,7 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
         }
         CHECK(named && parsed);
     }
-    // On the start-up screen the sources fetch nothing.
+    // On the start-up screen nothing is fetched.
     for (int i = 0; i < 150; ++i) {
         m.Tick();
         Sleep(10);
@@ -806,8 +845,8 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
     }
 }
 
-TEST(SourcesAloneStartNoBackendOnTheStartUpScreen) {
-    const std::wstring dir = Box(L"sources-alone");
+TEST(FetchesAloneStartNoBackendOnTheStartUpScreen) {
+    const std::wstring dir = Box(L"fetches-alone");
     CreateDirectoryW(dir.c_str(), nullptr);
     struct Leave {
         std::wstring dir;
@@ -815,8 +854,8 @@ TEST(SourcesAloneStartNoBackendOnTheStartUpScreen) {
     } leave{dir};
     const std::string alcText = "<meta format=\"2\" name=\"Alone\" author=\"t\"/>\n"
                                 "<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>\n"
-                                "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
-                                "<panel><text>{Store.news and Store.news.title}</text></panel>\n";
+                                "<fetch id=\"news\" type=\"rss\" url=\"https://api.example.com/feed\"/>\n"
+                                "<panel><text>{news and news.title}</text></panel>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     WriteFile(h, alcText.data(), (DWORD)alcText.size(), &wrote, nullptr);

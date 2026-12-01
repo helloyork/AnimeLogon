@@ -289,11 +289,11 @@ backend::Run DevHost::RunFor(const Generation &g) const {
 }
 
 void DevHost::StartBackend() {
-    // A script of its own or declared sources: one backend runs both (alc::HasBackend).
+    // A script of its own or a <fetch>: one backend runs both (alc::HasBackend).
     if (!alc::HasBackend(*component_)) return;
     if (!situation_.locked && !component_->backend) {
         // As the service does: the start-up screen never has the network, so nothing runs sources there.
-        Log(L"tool", L"no backend on the start-up screen: declared sources alone run only on a lock screen, which has the network", true);
+        Log(L"tool", L"no backend on the start-up screen: <fetch> alone runs only on a lock screen, which has the network", true);
         return;
     }
     if (situation_.backendDown) {
@@ -532,7 +532,7 @@ void DevHost::Relay(Generation &g, const std::wstring &name, const backend::Mess
             r.binary = binary.type() == expr::Value::Type::Boolean && binary.boolean();
         }
         r.url = m.text;
-        // A declared source's, when it is the address one of them comes to for this placement.
+        // A <fetch>'s, when it is the address one of them comes to for this placement.
         if (component_ && !component_->sources.empty()) {
             const expr::Value settings = backend::SettingsOf(*component_, values_);
             for (const alc::Source &source : component_->sources) {

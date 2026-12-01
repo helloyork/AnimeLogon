@@ -233,8 +233,6 @@ void SplitStore(const Component &component, const expr::Value &block, expr::Valu
     if (t)
         for (const auto &[key, value] : t->fields) {
             if (FindModule(component.feed, key)) f->fields[key] = value;
-            else if (std::any_of(component.sources.begin(), component.sources.end(), [&](const Source &src) { return src.id == key; }))
-                s->fields[key] = value;
         }
     for (const Entry &e : component.store) {
         expr::Value held = t ? t->Field(e.id) : expr::Value();
@@ -243,6 +241,32 @@ void SplitStore(const Component &component, const expr::Value &block, expr::Valu
     }
     *feed = expr::Value::Of(f);
     *store = expr::Value::Of(s);
+}
+
+const Source *FindSource(const Component &component, std::wstring_view id) {
+    for (const Source &src : component.sources)
+        if (src.id == id) return &src;
+    return nullptr;
+}
+
+void FetchView(const Component &component, const expr::Value &block, expr::Value *results, expr::Value *status) {
+    auto r = std::make_shared<expr::Table>(), st = std::make_shared<expr::Table>();
+    for (const Source &src : component.sources) {
+        const expr::Value entry = block.table() ? block.table()->Field(src.id) : expr::Value();
+        const expr::Table *e = entry.table();
+        // An entry of its own has `checked` once it was tried; a table of entries by key has not.
+        if (!e || (e->Field(L"checked").nil() && e->Field(L"value").nil())) continue;
+        const expr::Value value = e->Field(L"value");
+        if (!value.nil()) r->fields[src.id] = value;
+        auto one = std::make_shared<expr::Table>();
+        for (const wchar_t *field : {L"updated", L"checked", L"error"}) {
+            const expr::Value v = e->Field(field);
+            if (!v.nil()) one->fields[field] = v;
+        }
+        st->fields[src.id] = expr::Value::Of(one);
+    }
+    *results = expr::Value::Of(r);
+    *status = expr::Value::Of(st);
 }
 
 expr::Value VarsOf(const Component &component, const expr::Value &kept) {
@@ -524,7 +548,7 @@ const std::vector<std::wstring> &DataRoots() {
     static const std::vector<std::wstring> roots = {L"Time",     L"Battery",  L"Power",     L"Media",         L"Session",
                                                     L"System",   L"Network",  L"Keyboard",  L"Wallpaper",
                                                     L"Settings", L"Feed",     L"Store",     L"Service",       L"Component",
-                                                    L"User",     L"Notifications", L"Calendar", L"Focus"};
+                                                    L"User",     L"Notifications", L"Calendar", L"Focus",    L"Fetch"};
     return roots;
 }
 
@@ -545,7 +569,7 @@ std::wstring DataPictureValue(const std::wstring &name, uint64_t id) {
     return name + L"#" + hex;
 }
 
-// --- declared sources -----------------------------------------------------------------------
+// --- what a component fetches (<fetch>) -----------------------------------------------------
 
 namespace {
 
@@ -1344,41 +1368,6 @@ bool ParseEvery(const std::wstring &text, double *out) {
     }
     *out = n * unit;
     return true;
-}
-
-// A JSON path as JavaScript writes it: keys joined by '.', and [n] for an item counted from 0.
-bool ParseJsonPath(const std::wstring &text, std::vector<SourceField::Step> *out) {
-    out->clear();
-    auto keyChar = [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'_' || c == L'-' || c == L'$'; };
-    size_t i = 0;
-    bool key = true;  // a key may come here (the start, or after '.')
-    while (i < text.size()) {
-        if (out->size() >= 16) return false;
-        if (text[i] == L'[') {
-            const size_t close = text.find(L']', i);
-            if (close == std::wstring::npos || close == i + 1 || close - i > 7) return false;
-            int n = 0;
-            for (size_t k = i + 1; k < close; ++k) {
-                if (text[k] < L'0' || text[k] > L'9') return false;
-                n = n * 10 + (text[k] - L'0');
-            }
-            out->push_back({L"", n});
-            i = close + 1;
-        } else if (key) {
-            const size_t start = i;
-            while (i < text.size() && keyChar(text[i])) ++i;
-            if (i == start) return false;
-            out->push_back({text.substr(start, i - start), -1});
-        } else {
-            return false;
-        }
-        key = false;
-        if (i < text.size() && text[i] == L'.') {
-            if (++i >= text.size() || !keyChar(text[i])) return false;
-            key = true;
-        }
-    }
-    return !out->empty();
 }
 
 // Header names a source may not set: the network process sends them itself.
@@ -2323,128 +2312,98 @@ private:
         return m && m->kind == ModuleKind::Host;
     }
 
-    // <sources> (alc.h): each source's form here; what it names of the rest of the file -- settings,
-    // Feed modules, the addresses -- once the whole file is read (CheckSources).
-    bool Sources(const xml::Element &section, size_t at) {
-        if (!section.attributes.empty()) return Fail(at, L"<sources> has no attributes");
-        for (const xml::Element &e : section.children) {
-            const size_t eat = starts_[e.line - 1];
-            Source s;
-            if (e.name == L"http") s.kind = SourceKind::Http;
-            else if (e.name == L"rss") s.kind = SourceKind::Rss;
-            else if (e.name == L"calendar") s.kind = SourceKind::Calendar;
-            else if (e.name == L"image-url") s.kind = SourceKind::ImageUrl;
-            else return Fail(eat, L"unknown source <" + e.name + L">: <http>, <rss>, <calendar> or <image-url>");
-            bool attributes = false;
-            switch (s.kind) {
-                case SourceKind::Http: attributes = OnlyAttributes(e, {L"id", L"url", L"every"}); break;
-                case SourceKind::Rss: attributes = OnlyAttributes(e, {L"id", L"url", L"every", L"max"}); break;
-                case SourceKind::Calendar: attributes = OnlyAttributes(e, {L"id", L"url", L"every", L"days", L"max"}); break;
-                case SourceKind::ImageUrl: attributes = OnlyAttributes(e, {L"id", L"url", L"every", L"size"}); break;
-            }
-            if (!attributes) return false;
-            s.id = Get(e, L"id");
-            if (!IsSettingId(s.id))
-                return Fail(eat, L"<" + e.name + L"> needs an id, read as store.<id>: a lowercase letter, then lowercase letters, digits and _, "
-                                 L"32 at most");
-            for (const Source &o : out_->sources)
-                if (o.id == s.id) return Fail(eat, L"two sources are called " + s.id);
-            s.url = Get(e, L"url");
-            std::wstring why;
-            if (s.url.empty() || s.url.size() > netallow::kMaxEntryText) return Fail(eat, L"<" + e.name + L"> needs a url of at most 512 characters");
-            if (!ParseParts(s.url, &s.address, &why)) return Fail(eat, L"<" + e.name + L" url>: " + why);
-            if (e.Find(L"every") && (!ParseEvery(Get(e, L"every"), &s.every) || s.every < kShortestEvery || s.every > kLongestEvery))
-                return Fail(eat, L"every is how often to fetch, from 5m to 7d: a whole number and s, m, h or d (30m, 2h)");
-            auto whole = [&](const wchar_t *name, long long lo, long long hi, long long *v) {
-                if (!e.Find(name)) return true;
-                long long n = 0;
-                if (!ParseInt(Get(e, name), &n) || n < lo || n > hi)
-                    return Fail(eat, Format(L"%s is a whole number from %lld to %lld", name, lo, hi));
-                *v = n;
-                return true;
-            };
-            long long n = 0;
-            if (s.kind == SourceKind::Rss) {
-                n = 20;
-                if (!whole(L"max", 1, 100, &n)) return false;
-                s.items = (size_t)n;
-            } else if (s.kind == SourceKind::Calendar) {
-                n = 50;
-                if (!whole(L"max", 1, 200, &n)) return false;
-                s.items = (size_t)n;
-                n = 7;
-                if (!whole(L"days", 1, 62, &n)) return false;
-                s.days = (int)n;
-            } else if (s.kind == SourceKind::ImageUrl) {
-                n = kDefaultPictureSide;
-                if (!whole(L"size", 16, kMaxPictureSide, &n)) return false;
-                s.size = (int)n;
-            }
-            if (s.kind != SourceKind::Http && !e.children.empty()) return Fail(eat, L"<" + e.name + L"> holds nothing");
-            for (const xml::Element &f : e.children) {
-                const size_t fat = starts_[f.line - 1];
-                if (f.name == L"header") {
-                    if (!OnlyAttributes(f, {L"name", L"value"})) return false;
-                    const std::wstring header = Get(f, L"name");
-                    std::vector<SourcePart> value;
-                    if (header.empty() || header.size() > 64 ||
-                        std::any_of(header.begin(), header.end(), [](wchar_t c) { return !(std::iswalnum(c) && c < 0x80) && !wcschr(L"!#$%&'*+-.^_`|~", c); }))
-                        return Fail(fat, L"<header> needs a name of letters, digits and !#$%&'*+-.^_`|~");
-                    if (ForbiddenHeader(header)) return Fail(fat, L"the header " + header + L" is AnimeLogon's to send");
-                    if (Get(f, L"value").size() > 2048 || !ParseParts(Get(f, L"value"), &value, &why))
-                        return Fail(fat, L"<header value>: " + (why.empty() ? std::wstring(L"at most 2048 characters") : why));
-                    if (s.headers.size() >= kMaxSourceHeaders) return Fail(fat, L"a source sends at most 8 headers");
-                    s.headers.emplace_back(header, std::move(value));
-                    continue;
-                }
-                SourceField field;
-                if (f.name == L"number") field.kind = SourceField::Kind::Number;
-                else if (f.name == L"text") field.kind = SourceField::Kind::Text;
-                else if (f.name == L"toggle") field.kind = SourceField::Kind::Toggle;
-                else if (f.name == L"value") field.kind = SourceField::Kind::Value;
-                else return Fail(fat, L"<http> holds <number>, <text>, <toggle>, <value> and <header>, not <" + f.name + L">");
-                const bool sized = field.kind == SourceField::Kind::Text || field.kind == SourceField::Kind::Value;
-                if (!(sized ? OnlyAttributes(f, {L"id", L"json", L"max"}) : OnlyAttributes(f, {L"id", L"json"}))) return false;
-                field.id = Get(f, L"id");
-                if (!IsSettingId(field.id) || field.id == L"updated" || field.id == L"checked" || field.id == L"error")
-                    return Fail(fat, L"a field needs an id: a lowercase letter, then lowercase letters, digits and _; not updated, checked or error");
-                for (const SourceField &o : s.fields)
-                    if (o.id == field.id) return Fail(fat, L"two fields of " + s.id + L" are called " + field.id);
-                field.json = Get(f, L"json");
-                if (!ParseJsonPath(field.json, &field.path))
-                    return Fail(fat, L"json is a path in the answer as JavaScript writes it: current.temperature_2m, daily.time[0]");
-                if (sized) {
-                    n = field.kind == SourceField::Kind::Text ? 1000 : 100;
-                    if (f.Find(L"max") && (!ParseInt(Get(f, L"max"), &n) || n < 1 || n > (field.kind == SourceField::Kind::Text ? 4096 : 1000)))
-                        return Fail(fat, field.kind == SourceField::Kind::Text ? L"max is the most characters, from 1 to 4096"
-                                                                             : L"max is the most items of a list, from 1 to 1000");
-                    field.max = (size_t)n;
-                }
-                if (s.fields.size() >= kMaxSourceFields) return Fail(fat, L"a source keeps at most 32 fields");
-                s.fields.push_back(std::move(field));
-            }
-            if (s.kind == SourceKind::Http && s.fields.empty()) return Fail(eat, L"<http> keeps at least one field: <number>, <text>, <toggle> or <value>");
-            if (out_->sources.size() >= kMaxSources) return Fail(eat, L"a component has at most 16 sources");
-            out_->sources.push_back(std::move(s));
+    // <fetch> (alc.h): its form here; what it names of the rest of the file -- settings, Feed modules,
+    // the addresses, the other names -- once the whole file is read (CheckSources).
+    bool FetchOf(const xml::Element &e, size_t at) {
+        static const wchar_t *const kTypes[] = {L"json", L"text", L"xml", L"rss", L"ics", L"image"};
+        Source s;
+        const std::wstring type = e.Find(L"type") ? Get(e, L"type") : L"";
+        size_t kind = 0;
+        while (kind < std::size(kTypes) && type != kTypes[kind]) ++kind;
+        if (kind == std::size(kTypes)) return Fail(at, L"a <fetch> says what it fetches: type=\"json\", \"text\", \"xml\", \"rss\", \"ics\" or \"image\"");
+        s.kind = (SourceKind)kind;
+        bool attributes = false;
+        switch (s.kind) {
+            case SourceKind::Json:
+            case SourceKind::Xml: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every"}); break;
+            case SourceKind::Text:
+            case SourceKind::Rss: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"max"}); break;
+            case SourceKind::Ics: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"days", L"max"}); break;
+            case SourceKind::Image: attributes = OnlyAttributes(e, {L"id", L"type", L"url", L"every", L"size"}); break;
         }
+        if (!attributes) return false;
+        s.id = Get(e, L"id");
+        if (!IsSettingId(s.id) || !expr::IsName(s.id) || IsReserved(s.id))
+            return Fail(at, L"a <fetch> needs an id, the name its result is read by: a lowercase letter, then lowercase letters, digits and _, "
+                            L"32 at most, and not a reserved name");
+        for (const Source &o : out_->sources)
+            if (o.id == s.id) return Fail(at, L"two <fetch>es are called " + s.id);
+        s.url = Get(e, L"url");
+        std::wstring why;
+        if (s.url.empty() || s.url.size() > netallow::kMaxEntryText) return Fail(at, L"<fetch> needs a url of at most 512 characters");
+        if (!ParseParts(s.url, &s.address, &why)) return Fail(at, L"<fetch url>: " + why);
+        if (e.Find(L"every") && (!ParseEvery(Get(e, L"every"), &s.every) || s.every < kShortestEvery || s.every > kLongestEvery))
+            return Fail(at, L"every is how often to fetch, from 5m to 7d: a whole number and s, m, h or d (30m, 2h)");
+        auto whole = [&](const wchar_t *name, long long lo, long long hi, long long *v) {
+            if (!e.Find(name)) return true;
+            long long n = 0;
+            if (!ParseInt(Get(e, name), &n) || n < lo || n > hi) return Fail(at, Format(L"%s is a whole number from %lld to %lld", name, lo, hi));
+            *v = n;
+            return true;
+        };
+        long long n = 0;
+        if (s.kind == SourceKind::Text) {
+            n = 65536;
+            if (!whole(L"max", 1, 65536, &n)) return false;
+            s.chars = (size_t)n;
+        } else if (s.kind == SourceKind::Rss) {
+            n = 20;
+            if (!whole(L"max", 1, 100, &n)) return false;
+            s.items = (size_t)n;
+        } else if (s.kind == SourceKind::Ics) {
+            n = 50;
+            if (!whole(L"max", 1, 200, &n)) return false;
+            s.items = (size_t)n;
+            n = 7;
+            if (!whole(L"days", 1, 62, &n)) return false;
+            s.days = (int)n;
+        } else if (s.kind == SourceKind::Image) {
+            n = kDefaultPictureSide;
+            if (!whole(L"size", 16, kMaxPictureSide, &n)) return false;
+            s.size = (int)n;
+        }
+        for (const xml::Element &f : e.children) {
+            const size_t fat = starts_[f.line - 1];
+            if (f.name != L"header") return Fail(fat, L"<fetch> holds <header>s alone, not <" + f.name + L">");
+            if (!OnlyAttributes(f, {L"name", L"value"})) return false;
+            const std::wstring header = Get(f, L"name");
+            std::vector<SourcePart> value;
+            if (header.empty() || header.size() > 64 ||
+                std::any_of(header.begin(), header.end(), [](wchar_t c) { return !(std::iswalnum(c) && c < 0x80) && !wcschr(L"!#$%&'*+-.^_`|~", c); }))
+                return Fail(fat, L"<header> needs a name of letters, digits and !#$%&'*+-.^_`|~");
+            if (ForbiddenHeader(header)) return Fail(fat, L"the header " + header + L" is AnimeLogon's to send");
+            if (Get(f, L"value").size() > 2048 || !ParseParts(Get(f, L"value"), &value, &why))
+                return Fail(fat, L"<header value>: " + (why.empty() ? std::wstring(L"at most 2048 characters") : why));
+            if (s.headers.size() >= kMaxSourceHeaders) return Fail(fat, L"a <fetch> sends at most 8 headers");
+            s.headers.emplace_back(header, std::move(value));
+        }
+        if (out_->sources.size() >= kMaxSources) return Fail(at, L"a component has at most 16 <fetch>es");
+        out_->sources.push_back(std::move(s));
         return true;
     }
 
-    // What each source names: settings and Feed modules that are there and that an address can take,
-    // its key in the store free, its address one <permissions> declares.
+    // What each <fetch> names: settings and Feed modules that are there and that an address can take,
+    // its id free, its address one <permissions> declares.
     bool CheckSources() {
         for (Source &s : out_->sources) {
-            const std::wstring said = L"the source " + s.id + L": ";
-            if (const FeedModule *m = FindModule(out_->feed, s.id)) {
-                (void)m;
-                message_ = said + L"store." + s.id + L" is a Feed module too; a source keeps a key of its own";
-                return false;
-            }
+            const std::wstring said = L"<fetch id=\"" + s.id + L"\">: ";
+            // Its id is its own: in the store block, beside the Feed's modules and the Store's keys,
+            // and as a name, beside the placement's variables.
+            if (FindModule(out_->feed, s.id)) return message_ = said + L"the Feed has a module " + s.id + L" too; give one another id", false;
+            if (FindEntry(out_->store, s.id)) return message_ = said + L"<store> has a key " + s.id + L" too; give one another id", false;
+            if (FindEntry(out_->vars, s.id)) return message_ = said + L"<var> has a variable " + s.id + L" too; give one another id", false;
             for (const Channel &c : out_->channels)
-                if (c.into == s.id) {
-                    message_ = said + L"the channel " + c.name + L" goes into store." + s.id + L" too; a source keeps a key of its own";
-                    return false;
-                }
+                if (c.into == s.id) return message_ = said + L"the channel " + c.name + L" goes into " + s.id + L" too; give one another id", false;
             auto check = [&](std::vector<SourcePart> &parts, bool address) {
                 for (size_t i = 0; i < parts.size(); ++i) {
                     SourcePart &p = parts[i];
@@ -2539,7 +2498,7 @@ private:
         if (!Plain(&e, 0)) return false;
         if (name == L"meta") return Meta(e, at);
         seenOther_ = true;
-        const bool repeats = name == L"channel" || name == L"permissions";
+        const bool repeats = name == L"channel" || name == L"permissions" || name == L"fetch";
         if (!repeats && !sections_.insert(name).second) return Fail(at, L"<" + name + L"> is written twice");
         if (name == L"settings") return Settings(e, at);
         if (name == L"feed") return Feed(e, at);
@@ -2547,7 +2506,9 @@ private:
         if (name == L"permissions") return PermissionsOf(e, at);
         if (name == L"channel") return ChannelOf(e, at);
         if (name == L"reflection") return ReflectionOf(e, at);
-        if (name == L"sources") return Sources(e, at);
+        if (name == L"fetch") return FetchOf(e, at);
+        if (name == L"sources")
+            return Fail(at, L"what a component fetches is written <fetch id=\"...\" type=\"json\" url=\"...\"/>, each on its own, and read by its id");
         // Written as they were before <permissions>.
         if (name == L"network") return Fail(at, L"addresses are declared in <permissions>: <http url=\"...\" description=\"...\"/>");
         if (name == L"keys") return Fail(at, L"keys are declared in <permissions>: <keys key=\"space\" action={...} description=\"...\"/>");
@@ -2810,7 +2771,7 @@ private:
                 pos_ = at;
                 static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
                                                            L"sources", L"keys",     L"script", L"reflection", L"actions",
-                                                           L"store",   L"var",      L"permissions"};
+                                                           L"store",   L"var",      L"permissions", L"fetch"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;
@@ -3340,8 +3301,14 @@ private:
         for (const std::wstring &path : e.paths()) {
             const std::wstring root = path.substr(0, path.find(L'.'));
             if (std::find(locals.begin(), locals.end(), root) != locals.end()) continue;
+            // A <fetch>'s result, read by its id.
+            if (FindSource(*out_, root)) continue;
             const auto &roots = DataRoots();
             if (std::find(roots.begin(), roots.end(), root) != roots.end()) {
+                if (root == L"Fetch" && path.size() > 6) {
+                    const std::wstring id = path.substr(6, path.find(L'.', 6) - 6);
+                    if (!FindSource(*out_, id)) return Fail(at, L"there is no <fetch id=\"" + id + L"\">");
+                }
                 if (root == L"Settings" && path.size() > 9) {
                     const std::wstring id = path.substr(9, path.find(L'.', 9) - 9);
                     if (!out_->FindSetting(id)) return Fail(at, L"there is no setting " + id);

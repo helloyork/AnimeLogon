@@ -2,7 +2,7 @@
 // app's reading of its logs and last crash (app/src/componentlogs.h), and component_dev's screen
 // without its window (tools/component_dev/devhost.h) -- the real backend.exe and frontend.exe in their
 // sandboxes, made to play the start-up screen, a backend that is down and a machine off the network;
-// its declared sources, binary bodies and the pictures its backend makes, answered by a stand-in for the
+// its <fetch>es, binary bodies and the pictures its backend makes, answered by a stand-in for the
 // network, never the network itself.
 #include <windows.h>
 
@@ -217,13 +217,11 @@ Network StandIn(const std::string &png, std::vector<std::wstring> *asked) {
 const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="tests"/>
 <settings><text id="city" label="City" default="a"/></settings>
 <permissions><http url="https://example.invalid/*" description="Test"/></permissions>
-<sources>
-  <http id="wx" every="5m" url="https://example.invalid/wx?city={Settings.city}"><number id="temp" json="current.t"/></http>
-  <image-url id="pic" every="5m" size="64" url="https://example.invalid/pic.png"/>
-</sources>
+<fetch id="wx" type="json" every="5m" url="https://example.invalid/wx?city={Settings.city}"/>
+<fetch id="pic" type="image" every="5m" size="64" url="https://example.invalid/pic.png"/>
 <panel>
-  <line><text>{Store.wx and Store.wx.temp or "none"}</text></line>
-  <line><image src={Store.pic and Store.pic.picture} size="2"/></line>
+  <line><text>{wx and wx.current.t or "none"}</text></line>
+  <line><image src={pic and pic.picture} size="2"/></line>
 </panel>
 )";
 
@@ -506,7 +504,7 @@ TEST(ComponentDevRunsTheFrontendAndGivesItTheOneKey) {
     CHECK(count() == 11);
 }
 
-TEST(ComponentDevRunsDeclaredSourcesAndDrawsTheirPictures) {
+TEST(ComponentDevRunsItsFetchesAndDrawsTheirPictures) {
     // Under a sandbox of AnimeLogon's data, which nothing here may touch.
     const std::wstring box = TempDir(L"sources-box");
     secure::RemoveTree(box);
@@ -522,25 +520,27 @@ TEST(ComponentDevRunsDeclaredSourcesAndDrawsTheirPictures) {
     std::vector<std::wstring> asked;
     {
         Bench b(L"sources", kSourcesComponent, true, StandIn(png, &asked));
-        // Sources alone, no script: a backend all the same on a lock screen.
+        // Fetches alone, no script: a backend all the same on a lock screen.
         const auto entry = [&](const wchar_t *source) {
             const expr::Value v = alc::StoreView(b.host->store(), b.host->PlacementKeys());
             return v.table() ? v.table()->Field(source) : expr::Value();
         };
         const auto temp = [&] {
             const expr::Value wx = entry(L"wx");
-            return wx.table() ? wx.table()->Field(L"temp").number() : 0.0;
+            const expr::Value current = wx.table() && wx.table()->Field(L"value").table() ? wx.table()->Field(L"value").table()->Field(L"current") : expr::Value();
+            return current.table() ? current.table()->Field(L"t").number() : 0.0;
         };
         const auto pictureName = [&] {
             const expr::Value pic = b.Store(L"pic");
-            const expr::Value name = pic.table() ? pic.table()->Field(L"picture") : expr::Value();
+            const expr::Value value = pic.table() ? pic.table()->Field(L"value") : expr::Value();
+            const expr::Value name = value.table() ? value.table()->Field(L"picture") : expr::Value();
             return name.type() == expr::Value::Type::String ? name.string() : std::wstring();
         };
         const bool fetched = b.Until([&] { return temp() == 11 && !pictureName().empty(); });
         SKIP_WITHOUT_SANDBOX(b);
         CHECK(fetched);
         CHECK(b.host->ready());
-        // Each source's request listed as a fetch, with its size, the picture's as bytes.
+        // Each <fetch>'s request listed, with its size, the picture's as bytes.
         bool wx = false, pic = false;
         for (const devtool::RequestRecord &r : b.host->requests()) {
             if (r.source == L"wx")
@@ -548,7 +548,7 @@ TEST(ComponentDevRunsDeclaredSourcesAndDrawsTheirPictures) {
             if (r.source == L"pic") pic = r.outcome == L"ok" && r.binary && r.bytes == png.size();
         }
         CHECK(wx && pic);
-        // The source's state beside its values; the setting keeps an entry of its own.
+        // How the fetch went beside its value; the setting keeps an entry of its own.
         const expr::Value kept = entry(L"wx");
         CHECK(kept.table() && kept.table()->Field(L"updated").number() > 0 && kept.table()->Field(L"checked").number() > 0);
         CHECK(b.host->PlacementKeys().size() == 1);
@@ -586,12 +586,12 @@ TEST(ComponentDevRunsDeclaredSourcesAndDrawsTheirPictures) {
         CHECK(both.table() && both.table()->fields.size() == 2);
         drawn = drawnWith(shown);
         CHECK(!drawn.panels.empty() && drawn.panels[0].lines[0].texts[0].value == L"22");
-        // The start-up screen starts nothing for sources alone, and asks nothing.
+        // The start-up screen starts nothing for fetches alone, and asks nothing.
         const size_t before = asked.size();
         devtool::Situation startup = b.host->situation();
         startup.locked = false;
         b.host->SetSituation(startup);
-        CHECK(b.Logged(L"declared sources alone run only on a lock screen"));
+        CHECK(b.Logged(L"<fetch> alone runs only on a lock screen"));
         for (int i = 0; i < 100; ++i) {
             b.host->Tick();
             Sleep(10);

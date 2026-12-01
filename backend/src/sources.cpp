@@ -1,20 +1,22 @@
-// AnimeLogon's own program for a component's declared sources (<sources>, alc.h), run by the
-// component's backend (backendruntime.h) in the same sandboxed state as the component's own script,
-// before it. It is Lua so that it goes through exactly what a script's fetch goes through: the network
-// process, the network list, the secrets put in only where they are bound. The runtime gives it two
-// functions of its own:
-//   requests()   each source: {id, kind, every, items, days, size, keyed, fields = {{id, kind, max,
-//                path}...}, feeds = {<Feed module id> = true}, fetches = {{key, url, headers} or
-//                {key, error}...}}, the addresses worked out for the placements on the screen now
+// AnimeLogon's own program for what a component fetches (<fetch>, alc.h), run by the component's
+// backend (backendruntime.h) in the same sandboxed state as the component's own script, before it. It
+// is Lua so that it goes through exactly what a script's fetch goes through: the network process, the
+// addresses the component declares, the secrets put in only where they are bound. The runtime gives
+// it what is its own:
+//   requests()   each fetch: {id, kind, every, items, chars, days, size, keyed, feeds = {<Feed module
+//                id> = true}, fetches = {{key, url, headers} or {key, error}...}}, the addresses worked
+//                out for the placements on the screen now
 //   picture      picture(bytes, side), as a script has it
-// It writes store.<id> (or store.<id>[key] for a source fetched once per setting) as alc.h says:
-// what it read, `updated`, `checked` and `error`.
+//   results      the fetches' part of the store block, by id, which no script of the author's gets
+//   fits         fits(value): whether a result fits what the store keeps, and why not
+// It writes each entry as alc.h says: {value, updated, checked, error}, under the id, or under the
+// id and the key for a fetch made once per setting.
 namespace animelogon::backend {
 
 extern const char *const kSourcesScript;
 const char *const kSourcesScript = R"lua(
-local requests, picture = ...
-local fetch, json_decode, rss_decode, ics_decode = fetch, json.decode, rss.decode, ics.decode
+local requests, picture, results, fits = ...
+local fetch, json_decode, xml_decode, rss_decode, ics_decode = fetch, json.decode, xml.decode, rss.decode, ics.decode
 local every, after, onInstances, onChange = every, after, onInstances, onChange
 local time, date, sort, offset, mathtype, min = os.time, os.date, table.sort, utf8.offset, math.type, math.min
 
@@ -22,7 +24,7 @@ local time, date, sort, offset, mathtype, min = os.time, os.date, table.sort, ut
 if Session.state ~= "locked" then return end
 
 local RETRY = 120     -- seconds before a fetch that failed is tried again (or its every, if sooner)
-local MAX_KEYS = 16   -- entries a source fetched once per setting keeps
+local MAX_KEYS = 16   -- entries a fetch made once per setting keeps
 local MAX_WHY = 200   -- characters of an error
 local PER_ROUND = 8   -- fetches one check makes; the rest wait for the next, 30 seconds later
 
@@ -33,14 +35,14 @@ local function cut(s, n)
   return s
 end
 
--- The table one fetch writes: store.<id>, or its entry store.<id>[key]; made when `make`.
+-- The table one fetch writes: results[id], or its entry results[id][key]; made when `make`.
 local function entry(src, f, make)
-  local here = Store[src.id]
+  local here = results[src.id]
   if f.key then
     if type(here) ~= "table" or here.checked ~= nil then
       if not make then return nil end
       here = {}
-      Store[src.id] = here
+      results[src.id] = here
     end
     local e = here[f.key]
     if type(e) ~= "table" then
@@ -53,42 +55,9 @@ local function entry(src, f, make)
   if type(here) ~= "table" then
     if not make then return nil end
     here = {}
-    Store[src.id] = here
+    results[src.id] = here
   end
   return here
-end
-
-local function walk(value, path)
-  for _, step in ipairs(path) do
-    if type(value) ~= "table" then return nil end
-    if mathtype(step) == "integer" then value = value[step + 1] else value = value[step] end
-  end
-  return value
-end
-
--- What a field keeps of the value its path found, or nil.
-local function kept(field, value)
-  local kind = field.kind
-  if kind == "number" then
-    if type(value) == "number" then return value end
-    if type(value) == "string" then return tonumber(value) end
-    return nil
-  elseif kind == "text" then
-    if type(value) == "string" then return cut(value, field.max) end
-    if type(value) == "number" or type(value) == "boolean" then return tostring(value) end
-    return nil
-  elseif kind == "toggle" then
-    if type(value) == "boolean" then return value end
-    if type(value) == "number" then return value ~= 0 end
-    if value == "true" then return true elseif value == "false" then return false end
-    return nil
-  end
-  if type(value) == "table" and #value > field.max then
-    local list = {}
-    for i = 1, field.max do list[i] = value[i] end
-    return list
-  end
-  return value
 end
 
 local function why_of(why, detail)
@@ -120,11 +89,17 @@ local function get(src, f)
     return why ~= "offline" and why ~= "busy"
   end
   if not res.ok then e.error = "status " .. tostring(res.status) return end
-  local kind = src.kind
-  if kind == "http" then
+  local kind, value = src.kind, nil
+  if kind == "json" then
     local data, bad = json_decode(res.body)
     if data == nil and bad then e.error = why_of("not JSON", bad) return end
-    for _, field in ipairs(src.fields) do e[field.id] = kept(field, walk(data, field.path)) end
+    value = data
+  elseif kind == "text" then
+    value = cut(res.body, src.chars)
+  elseif kind == "xml" then
+    local doc, bad = xml_decode(res.body)
+    if not doc then e.error = why_of("not XML", bad) return end
+    value = doc
   elseif kind == "rss" then
     local feed, bad = rss_decode(res.body, {max = src.items})
     if not feed then e.error = why_of("not a feed", bad) return end
@@ -132,8 +107,8 @@ local function get(src, f)
     for i, it in ipairs(feed.items) do
       items[i] = {title = it.title, link = it.link, date = it.date, summary = cut(it.summary, 300), image = it.image}
     end
-    e.title, e.link, e.items = feed.title, feed.link, items
-  elseif kind == "calendar" then
+    value = {title = feed.title, link = feed.link, items = items}
+  elseif kind == "ics" then
     local from = today()
     local cal, bad = ics_decode(res.body, {from = from, to = from + src.days * 86400, max = src.items})
     if not cal then e.error = why_of("not a calendar", bad) return end
@@ -141,12 +116,15 @@ local function get(src, f)
     for i, ev in ipairs(cal.events) do
       events[i] = {summary = ev.summary, location = ev.location, start = ev.start, finish = ev.finish, allDay = ev.allDay}
     end
-    e.name, e.events = cal.name, events
+    value = {name = cal.name, events = events}
   else
-    local value, w, h = picture(res.body, src.size)
-    if not value then e.error = why_of("not a picture", w) return end
-    e.picture, e.width, e.height = value, w, h
+    local pic, w, h = picture(res.body, src.size)
+    if not pic then e.error = why_of("not a picture", w) return end
+    value = {picture = pic, width = w, height = h}
   end
+  local ok, why_not = fits(value)
+  if not ok then e.error = why_of("too large to keep", why_not) return end
+  e.value = value
   e.updated = now
   e.error = nil
 end
@@ -158,10 +136,10 @@ local function due(src, e)
   return time() >= e.checked + wait
 end
 
--- A source fetched once per setting keeps at most MAX_KEYS entries: those the screen uses now, then
--- the most recently tried.
+-- A fetch made once per setting keeps at most MAX_KEYS entries: those the screen uses now, then the
+-- most recently tried.
 local function prune(src, used)
-  local here = Store[src.id]
+  local here = results[src.id]
   if not src.keyed or type(here) ~= "table" then return end
   local keys = {}
   for k in pairs(here) do keys[#keys + 1] = k end
@@ -201,12 +179,12 @@ local function check()
             all = false
           end
         end
-        -- A forced source not reached this round is forced again in the next.
+        -- A forced fetch not reached this round is forced again in the next.
         if all then force[src.id] = nil end
         prune(src, used)
       end
     end)
-    if not ok then print("sources: " .. tostring(problem)) end
+    if not ok then print("fetch: " .. tostring(problem)) end
   until not again
   busy = false
 end
@@ -214,7 +192,7 @@ end
 every(30, check)
 after(1, check)
 onInstances(function() check() end)
--- A Feed value an address uses changed: those sources are fetched again at once.
+-- A Feed value an address uses changed: those are fetched again at once.
 onChange(function(keys)
   local any = false
   for _, src in ipairs(requests()) do

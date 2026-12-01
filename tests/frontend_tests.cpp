@@ -31,10 +31,11 @@ namespace {
 const std::wstring kMeta = L"<meta format=\"2\" name=\"Front\" author=\"t\" pages=\"3\"/>\n";
 
 // A store block as the screen sends it to a script: no Feed modules, everything in Store.
-expr::Value ForScript(const expr::Value &store) {
+expr::Value ForScript(const expr::Value &store, const expr::Value &fetches = {}) {
     auto t = std::make_shared<expr::Table>();
     t->fields[L"Feed"] = expr::Value::Of(std::make_shared<expr::Table>());
     t->fields[L"Store"] = store.table() ? store : expr::Value::Of(std::make_shared<expr::Table>());
+    if (fetches.table()) t->fields[L"Fetch"] = fetches;
     return expr::Value::Of(t);
 }
 
@@ -75,7 +76,8 @@ struct Bench {
     double now = 100.0;
     front::Runtime runtime{7, [this](const front::Message &m) { sent.push_back(m); }, [this] { return now; }};
 
-    std::string alc;  // the component.alc the script's Start carries, if any
+    std::string alc;      // the component.alc the script's Start carries, if any
+    expr::Value fetches;  // the <fetch>es' entries of the store block, by id
     bool Start(const std::string &source, std::vector<std::wstring> watch, expr::Value store = {}, expr::Value kept = {},
                expr::Value settings = {}, bool ready = false) {
         front::Message m;
@@ -83,7 +85,7 @@ struct Bench {
         m.component = L"c1";
         m.source = source;
         m.line = 1;
-        m.store = ForScript(store);
+        m.store = ForScript(store, fetches);
         m.alc = alc;
         m.instructions = 2'000'000;
         m.memory = 16ull * 1024 * 1024;
@@ -514,6 +516,41 @@ TEST(FrontendScriptsCallAnimeLogonsMethods) {
     CHECK(declared.Shown(L"paused").boolean() && !declared.Shown(L"ok").boolean());
     CHECK(declared.Shown(L"why").string().find(L"Media.next is not declared: add next to <media allow>") != std::wstring::npos);
     CHECK(declared.Of(front::Kind::Act).size() == 1);
+}
+
+TEST(FrontendScriptsReadWhatTheComponentFetches) {
+    const std::wstring text = kMeta + L"<settings><text id=\"city\" label=\"City\" default=\"a\"/></settings>"
+                                      L"<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>"
+                                      L"<fetch id=\"wx\" type=\"json\" url=\"https://api.example.com/now\"/>"
+                                      L"<fetch id=\"per\" type=\"text\" url=\"https://api.example.com/{Settings.city}\"/>"
+                                      L"<script lang=\"lua\">\n</script><panel><text>x</text></panel>";
+    const auto c = Parse(text);
+    CHECK(c != nullptr);
+    if (!c) return;
+    // A fetch made per setting keeps an entry for each; this placement reads its own.
+    const expr::Value settings = Record({{L"city", Str(L"b")}});
+    const std::wstring key = alc::SourceKey(c->sources[1], settings);
+    auto entries = [&](double t) {
+        return Record({{L"wx", Record({{L"value", Record({{L"t", Num(t)}})}, {L"updated", Num(5)}, {L"checked", Num(6)}})},
+                       {L"per", Record({{key.c_str(), Record({{L"value", Str(L"mine")}, {L"checked", Num(6)}})},
+                                        {L"0123456789abcdef", Record({{L"value", Str(L"theirs")}, {L"checked", Num(6)}})}})}});
+    };
+    Bench b;
+    b.alc = ToUtf8(text);
+    b.fetches = entries(7);
+    CHECK(b.Start("t = wx.t\nwhen = Fetch.wx.updated\nmine = per\nset = select(2, pcall(function() wx = 1 end))\n"
+                  "store = select(2, pcall(function() Store.wx = 1 end))\nfunction again() t = wx.t end\n",
+                  {L"t", L"when", L"mine", L"set", L"store"}, {}, {}, settings));
+    CHECK(b.Shown(L"t").number() == 7 && b.Shown(L"when").number() == 5 && b.Shown(L"mine").string() == L"mine");
+    CHECK(b.Shown(L"set").string().find(L"wx is what <fetch id=\"wx\"> fetched: a script reads it and cannot set it") != std::wstring::npos);
+    CHECK(b.Shown(L"store").string().find(L"Store has no key wx: wx is what <fetch id=\"wx\"> fetched") != std::wstring::npos);
+    // A new answer reaches the script with the store.
+    front::Message store;
+    store.kind = front::Kind::Store;
+    store.store = ForScript({}, entries(8));
+    b.runtime.Take(store);
+    b.Send(front::Kind::Event, L"again");
+    CHECK(b.Shown(L"t").number() == 8);
 }
 
 TEST(FrontendScriptsCallTheBackendAndWait) {

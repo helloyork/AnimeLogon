@@ -27,8 +27,8 @@
 //   Settings  the placement's values for the component's settings (alc::ValueOf).
 //   Component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   Feed, Store  the component's own data (componentdata.h), the same for every placement of it:
-//             Feed the keys its Feed modules fill, Store the rest -- but for a declared source
-//             fetched once per setting, Store.<id> is this placement's entry.
+//             Feed the keys its Feed modules fill, Store its <store>'s, each <fetch>'s result by
+//             its id and Fetch how fetching went -- for one made once per setting, this placement's.
 //             A "picture#..." value in it is a picture the component's backend made, which an
 //             <image src> shows (IsDataPicture, Moment::pictures).
 //   Service   ready: whether the component's backend is up to take calls.
@@ -188,7 +188,7 @@ private:
     std::shared_ptr<const Component> component_;
     std::shared_ptr<const Images> images_;
     expr::Value settings_;  // a table, by setting id
-    // For each source fetched once per setting, the entry of store.<id> this placement reads
+    // For each <fetch> made once per setting, the entry under its id this placement reads
     // (SourceKeys, StoreView).
     std::vector<std::pair<std::wstring, std::wstring>> views_;
     Reads reads_;

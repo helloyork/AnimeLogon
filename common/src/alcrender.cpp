@@ -305,13 +305,19 @@ public:
         roots_[L"Media"] = MediaTable(m);
         roots_[L"Session"] = SessionTable(m);
         roots_[L"Settings"] = settings;
-        // The store block holds what the person fills in on the Feed page, by module id, and the
-        // component's own data; the markup reads the one as Feed and the other as Store. A source
-        // fetched once per setting keeps one entry for each; the placement reads its own.
-        Value feed, store;
-        SplitStore(c, m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({}), &feed, &store);
+        // The store block holds what the person fills in on the Feed page, by module id, the
+        // component's own data and what its <fetch>es fetched; the markup reads them as Feed, Store
+        // and each fetch's id. A fetch made once per setting keeps one entry for each; the placement
+        // reads its own.
+        Value feed, store, results, status;
+        const Value block = m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({});
+        SplitStore(c, block, &feed, &store);
         roots_[L"Feed"] = feed;
         roots_[L"Store"] = store;
+        // What each <fetch> fetched, by its id, and how fetching went (Fetch.<id>).
+        FetchView(c, block, &results, &status);
+        for (const Source &src : c.sources) roots_[src.id] = results.table() ? results.table()->Field(src.id) : Value();
+        roots_[L"Fetch"] = status;
         roots_[L"System"] = SystemTable(m);
         roots_[L"Network"] = NetworkTable(m);
         roots_[L"Keyboard"] = KeyboardTable(m);
@@ -994,7 +1000,8 @@ Reads ReadsOf(const Component &c) {
                 if (starts(path, name)) r.machine = true;
             if (starts(path, L"Network")) r.network = true;
             if (starts(path, L"Keyboard")) r.keyboard = true;
-            if (starts(path, L"Store") || starts(path, L"Feed")) r.store = true;
+            if (starts(path, L"Store") || starts(path, L"Feed") || starts(path, L"Fetch") || FindSource(c, path.substr(0, path.find(L'.'))))
+                r.store = true;
             if (starts(path, L"Service")) r.service = true;
             if (starts(path, L"Notifications")) r.notifications = true;
             if (starts(path, L"Calendar")) r.calendar = true;

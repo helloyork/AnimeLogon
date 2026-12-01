@@ -2,7 +2,7 @@
 // with its backend and frontend scripts run as AnimeLogon runs them -- backend.exe and frontend.exe
 // in their sandboxes, its requests through the network process (fetcher.exe) with the same network
 // list and secret substitution -- but on the author's own desktop, from their own token, as a tool
-// rather than a lock screen. Its declared sources run as on a lock screen too, in the same backend.
+// rather than a lock screen. Its <fetch>es run as on a lock screen too, in the same backend.
 // Nothing here is installed or reaches AnimeLogon's own data: the component's store, the pictures its
 // backend makes, what its frontend keeps, the crash counts and the secrets entered for development all
 // live in the tool's own folder for the component (Options::scratch).
@@ -74,11 +74,11 @@ struct CallRecord {
     std::wstring answer;  // the values returned, or why it failed
 };
 
-// A request the backend made: fetch, or ws.connect's opening; a declared source's fetch too.
+// A request the backend made: fetch, or ws.connect's opening; a <fetch>'s too.
 struct RequestRecord {
     uint64_t seq = 0, rev = 0;
     std::wstring kind, method, url;  // url as the script wrote it, {secret.x} and all
-    std::wstring source;   // the declared source it is for (its id), when it is one's
+    std::wstring source;   // the <fetch> it is for (its id), when it is one's
     bool binary = false;   // fetch(url, {binary = true}): the body comes back as bytes
     double started = 0, ended = -1;
     std::wstring outcome;  // "" while waiting; ok, or fetch's reason: blocked, secret, invalid, failed, timeout, too large, offline
@@ -150,7 +150,7 @@ public:
     // their pixels, all told.
     const std::wstring &picturesDir() const { return pictures_; }
     void PictureStats(size_t *count, uint64_t *pixels) const;
-    // Which entry of each declared source that names a setting the placement reads (alc::SourceKeys):
+    // Which entry of each <fetch> that names a setting the placement reads (alc::SourceKeys):
     // (source id, key).
     std::vector<std::pair<std::wstring, std::wstring>> PlacementKeys() const;
     // The keys the component takes now, with their virtual-key codes; whether this screen's one key

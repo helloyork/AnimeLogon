@@ -182,7 +182,7 @@ Answer Serve(const Request &request, bool systemOnly);
 
 // --- pictures -------------------------------------------------------------------------------
 //
-// Pictures a component's backend made from bytes it fetched (picture(), an <image-url> source). The
+// Pictures a component's backend made from bytes it fetched (picture(), a <fetch type="image">). The
 // backend's sandboxed process decodes them (image.h DecodeImage: the decoder and rules of an imported
 // image) into a canonical bitmap with its transparency (bitmap.h), and only that crosses: the service
 // checks it with the reader here and keeps it in <the component's folder>\pictures\<16 hex>.bmp,

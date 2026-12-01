@@ -211,9 +211,8 @@ function drawComponent() {
   drawSources();
 }
 
-// Each declared source and what the store keeps of its last try: when it last succeeded, when it was
-// last tried and why that failed. A source that names a setting keeps an entry for each value; this
-// placement's is marked.
+// Each <fetch> and how its last try went: when it last succeeded, when it was last tried and why that
+// failed. One that names a setting keeps an entry for each value; this placement's is marked.
 const clock = t => typeof t === 'number' ? new Date(t * 1000).toLocaleTimeString() : 'never';
 function drawSources() {
   const box = $('sourceList');
@@ -222,13 +221,13 @@ function drawSources() {
   if (!list.length) return;
   const every = n => n % 86400 === 0 ? n / 86400 + 'd' : n % 3600 === 0 ? n / 3600 + 'h' : n % 60 === 0 ? n / 60 + 'm' : n + 's';
   const store = blocks.store && !Array.isArray(blocks.store) ? blocks.store : {};
-  const kids = [el('h3', { text: 'Declared sources' })];
+  const kids = [el('h3', { text: 'Fetches' })];
   for (const src of list) {
     kids.push(el('div', {}, el('b', { text: src.id }), el('span', { class: 'dim', text: '  ' + src.kind + ' · every ' + every(src.every) + (src.keyed ? ' · one entry per setting value' : '') })));
     kids.push(el('div', { class: 'mono dim', text: src.url }));
     const kept = store[src.id];
     const entries = !kept || typeof kept !== 'object' ? [] : src.keyed ? Object.entries(kept) : [['', kept]];
-    if (!entries.length) kids.push(el('div', { class: 'dim', text: 'nothing in the store yet' }));
+    if (!entries.length) kids.push(el('div', { class: 'dim', text: 'not fetched yet' }));
     for (const [key, e] of entries) {
       if (!e || typeof e !== 'object') continue;
       const mine = src.keyed && key === src.key;

@@ -95,7 +95,11 @@ int State::SetGuarded(lua_State *L) {
     if (lua_type(L, 2) == LUA_TSTRING) {
         size_t n = 0;
         const char *name = lua_tolstring(L, 2, &n);
-        if (self->reserved_ && self->reserved_(std::string_view(name, n))) return luaL_error(L, "%s is a reserved name: it is AnimeLogon's", name);
+        if (self->reserved_ && self->reserved_(std::string_view(name, n))) {
+            const std::string why = self->said_ ? self->said_(std::string_view(name, n)) : std::string();
+            if (!why.empty()) return luaL_error(L, "%s", why.c_str());
+            return luaL_error(L, "%s is a reserved name: it is AnimeLogon's", name);
+        }
         if (self->IsVariable(std::string_view(name, n))) {
             Checked(L, self->varCheck_, "", std::string_view(name, n), 3);
             lua_rawgeti(L, LUA_REGISTRYINDEX, self->vars_);
@@ -186,9 +190,10 @@ void PushChecked(lua_State *L, int backing, const WriteCheck *check, const char 
     lua_setmetatable(L, -2);
 }
 
-void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved) {
+void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved, std::function<std::string(std::string_view)> said) {
     State *self = Of(L);
     self->reserved_ = std::move(reserved);
+    self->said_ = std::move(said);
     lua_newtable(L);
     const int builtins = lua_gettop(L);
     lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);

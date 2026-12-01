@@ -44,12 +44,12 @@ struct Script {
     int line = 1;                 // the file's line it starts on
     luaenv::Modules modules;      // lib\<name>.lua by name
     std::wstring hash;            // of component.alc, so a component that changed is known
-    std::string alc;              // component.alc, for a backend with declared sources
+    std::string alc;              // component.alc, which the backend reads again
 };
 
 // Reads the backend of the component in `directory`: its component.alc and lib\ modules, each an
 // administrator's file (secure::IsTrusted) when `trusted`. False with `why` when it has no backend: no
-// script of its own and no declared sources (alc::HasBackend).
+// script of its own and no <fetch> (alc::HasBackend).
 bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::wstring *why);
 // Adds a line to a backend's log `file`, with the time; past `cap` bytes the file moves to <file>.old
 // (replacing the one before) and a new one starts.

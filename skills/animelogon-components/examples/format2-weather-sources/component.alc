@@ -1,9 +1,9 @@
 <meta format="2" name="Weather without a script" author="AnimeLogon" category="weather"/>
 
-<!-- The temperature where each placement says, with no script: AnimeLogon fetches the source while the
+<!-- The temperature where each placement says, with no script: AnimeLogon fetches it while the
      computer is locked, every half hour, from Open-Meteo, which needs no token. The address names the
      placement's place and unit, so two placements showing two cities are fetched apart, and each reads
-     its own as Store.wx. The start-up screen, which never has the network, shows the last temperature;
+     its own answer as wx. The start-up screen, which never has the network, shows the last temperature;
      a failed fetch keeps it too. -->
 <settings>
   <place id="where" label="Place" default="31.23,121.47"/>
@@ -18,21 +18,15 @@
   <http url="https://api.open-meteo.com/v1/*" description="Reads the weather for the places the weather placements show"/>
 </permissions>
 
-<sources>
-  <http id="wx" every="30m"
-        url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;temperature_unit={Settings.units}&amp;current=temperature_2m,weather_code,is_day">
-    <number id="temp" json="current.temperature_2m"/>
-    <number id="code" json="current.weather_code"/>
-    <toggle id="day" json="current.is_day"/>
-  </http>
-</sources>
+<fetch id="wx" type="json" every="30m"
+       url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;temperature_unit={Settings.units}&amp;current=temperature_2m,weather_code,is_day"/>
 
 <panel anchor="top-right" size="4" margin="6">
-  {@const w = Store.wx}
+  {@const w = wx and wx.current}
   <line>
-    {#if w and w.temp}
-      <text size="1.1" weight="light" color={Settings.ink}>{math.floor(w.temp + 0.5)}°</text>
-      <text size="0.45" opacity="0.7" color={Settings.ink}>{w.code == 0 and (w.day and "Clear" or "Clear night") or w.code <= 3 and "Cloudy" or w.code < 60 and "Fog" or w.code < 70 and "Rain" or w.code < 80 and "Snow" or "Showers"}</text>
+    {#if w and w.temperature_2m}
+      <text size="1.1" weight="light" color={Settings.ink}>{math.floor(w.temperature_2m + 0.5)}°</text>
+      <text size="0.45" opacity="0.7" color={Settings.ink}>{w.weather_code == 0 and (w.is_day == 1 and "Clear" or "Clear night") or w.weather_code <= 3 and "Cloudy" or w.weather_code < 60 and "Fog" or w.weather_code < 70 and "Rain" or w.weather_code < 80 and "Snow" or "Showers"}</text>
     {:else}
       <text size="1.1" weight="light" opacity="0.5" color={Settings.ink}>--°</text>
     {/if}

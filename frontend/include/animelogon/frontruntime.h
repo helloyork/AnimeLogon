@@ -145,6 +145,9 @@ private:
     static int ServiceCall(lua_State *L);
     static int ReadOnly(lua_State *L);
     static int ProxyIndex(lua_State *L);
+    // Sets the globals of the <fetch>es' results, each by its id, and Fetch, from this placement's
+    // entries of the store block.
+    void SetFetches();
     static int MethodCall(lua_State *L);
     static int Pairs(lua_State *L);
     static int Length(lua_State *L);
@@ -171,6 +174,7 @@ private:
     int feedRef_ = -2, storeRef_ = -2, varsRef_ = -2;  // LUA_NOREF
     luaenv::WriteCheck feedCheck_, storeCheck_, varCheck_;
     expr::Value data_, store_;  // the data and the store block as last given, to see what changed
+    expr::Value settings_;      // the placement's settings, which pick its entry of a fetch made per setting
     bool ready_ = false;
     std::map<std::string, int> proxies_;               // global name -> the proxy, by reference
     std::vector<Timer> timers_;
