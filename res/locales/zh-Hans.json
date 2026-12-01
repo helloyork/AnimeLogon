@@ -1504,7 +1504,7 @@
   "uninstall.problem.data": "删除数据文件夹",
   "uninstall.problem.entry": "删除卸载项",
   "uninstall.problem.file_type": "删除 .altheme 文件关联",
-  "uninstall.problem.file_type.component": "删除 .alcomponent 文件关联",
+  "uninstall.problem.file_type.component": "删除 .alcomp 文件关联",
   "uninstall.problem.file_type.plugin": "删除 .alplugin 文件关联",
   "uninstall.problem.files": "删除程序文件",
   "uninstall.problem.lock_screen": "恢复 Windows 锁屏设置",

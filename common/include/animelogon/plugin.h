@@ -52,7 +52,7 @@
 //
 // The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
 // "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
-// package carries them (theme/components/<name>.xml or .alcomponent), and nothing else under theme/.
+// package carries them (theme/components/<name>.xml or .alcomp), and nothing else under theme/.
 // A font value that is the SHA-256 of a font file the plugin lists names that file, so a plugin gives
 // its theme a face it already carries without a second copy. The first install makes the plugin's
 // theme from it -- its components installed, its fonts kept in the library -- instead of the theme

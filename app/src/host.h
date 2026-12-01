@@ -158,7 +158,7 @@ private:
     void FindWorkshop();
     void FoundWorkshop();
     void ImportWorkshop(const json::Value &ids, bool wallpaper);
-    // A component the person picks, or `path`, as a double click on an .alcomponent file gives it:
+    // A component the person picks, or `path`, as a double click on an .alcomp file gives it:
     // staged, its capabilities confirmed if it has any, then installed; with `add`, also added to
     // the theme that is open.
     void ImportComponent(bool add);

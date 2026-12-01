@@ -166,7 +166,7 @@ which font -- by carrying the files a theme package would, under `theme/`:
 
 ```text
 theme/theme.xml                       a theme package's theme.xml
-theme/components/clock.alcomponent    each component file it names
+theme/components/clock.alcomp         each component file it names
 theme/components/date.xml
 ```
 
@@ -175,7 +175,7 @@ theme/components/date.xml
   `<wallpaper ref="none" .../>`: the plugin takes the wallpaper's place. It names no music file. Its
   name is not used; the theme takes the plugin's name.
 - Each component file it names is under `theme/`, as `theme/components/<name>.xml` or
-  `theme/components/<name>.alcomponent`; nothing else is under `theme/`. They are listed in `<files>`
+  `theme/components/<name>.alcomp`; nothing else is under `theme/`. They are listed in `<files>`
   like every other file.
 - A font value (`<set key="font" value="..."/>`) that is the SHA-256 of a `.ttf`, `.otf` or `.ttc`
   file the plugin lists names that file, so a plugin can give its components a face it already

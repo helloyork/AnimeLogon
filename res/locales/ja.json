@@ -1504,7 +1504,7 @@
   "uninstall.problem.data": "データ フォルダーの削除",
   "uninstall.problem.entry": "アンインストール情報の削除",
   "uninstall.problem.file_type": ".altheme ファイルの関連付けの削除",
-  "uninstall.problem.file_type.component": ".alcomponent ファイルの関連付けの削除",
+  "uninstall.problem.file_type.component": ".alcomp ファイルの関連付けの削除",
   "uninstall.problem.file_type.plugin": ".alplugin ファイルの関連付けの削除",
   "uninstall.problem.files": "プログラム ファイルの削除",
   "uninstall.problem.lock_screen": "Windows のロック画面の設定の復元",

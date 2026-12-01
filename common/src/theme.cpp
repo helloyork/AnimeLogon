@@ -24,7 +24,7 @@ const wchar_t *const kPackageMusic[] = {L"music.wav", L"music.mp3", L"music.m4a"
 constexpr wchar_t kComponentsPrefix[] = L"components/";
 constexpr wchar_t kXmlSuffix[] = L".xml";
 // A format 2 component travels in a theme package as its own component archive.
-constexpr wchar_t kAlcomponentSuffix[] = L".alcomponent";
+constexpr wchar_t kAlcompSuffix[] = L".alcomp";
 
 bool EndsWith(const std::wstring &s, const wchar_t *suffix) {
     const size_t n = wcslen(suffix);
@@ -275,9 +275,9 @@ bool IsPackageMusicRef(const std::wstring &ref) {
 
 bool IsPackageComponentRef(const std::wstring &ref) {
     const size_t prefix = wcslen(kComponentsPrefix);
-    const size_t suffix = wcslen(EndsWith(ref, kAlcomponentSuffix) ? kAlcomponentSuffix : kXmlSuffix);
+    const size_t suffix = wcslen(EndsWith(ref, kAlcompSuffix) ? kAlcompSuffix : kXmlSuffix);
     if (ref.size() <= prefix + suffix || ref.compare(0, prefix, kComponentsPrefix) != 0 ||
-        !(EndsWith(ref, kXmlSuffix) || EndsWith(ref, kAlcomponentSuffix)))
+        !(EndsWith(ref, kXmlSuffix) || EndsWith(ref, kAlcompSuffix)))
         return false;
     const std::wstring name = ref.substr(prefix, ref.size() - prefix - suffix);
     if (name.size() > kMaxPackageName) return false;
@@ -289,7 +289,7 @@ bool IsPackageComponentRef(const std::wstring &ref) {
     return true;
 }
 
-bool IsPackageFormat2Ref(const std::wstring &ref) { return IsPackageComponentRef(ref) && EndsWith(ref, kAlcomponentSuffix); }
+bool IsPackageFormat2Ref(const std::wstring &ref) { return IsPackageComponentRef(ref) && EndsWith(ref, kAlcompSuffix); }
 
 std::vector<std::wstring> PackageFiles(const Theme &theme) {
     std::vector<std::wstring> files;

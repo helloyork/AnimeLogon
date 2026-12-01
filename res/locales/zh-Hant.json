@@ -1504,7 +1504,7 @@
   "uninstall.problem.data": "刪除資料資料夾",
   "uninstall.problem.entry": "移除解除安裝項目",
   "uninstall.problem.file_type": "移除 .altheme 檔案關聯",
-  "uninstall.problem.file_type.component": "移除 .alcomponent 檔案關聯",
+  "uninstall.problem.file_type.component": "移除 .alcomp 檔案關聯",
   "uninstall.problem.file_type.plugin": "移除 .alplugin 檔案關聯",
   "uninstall.problem.files": "刪除程式檔案",
   "uninstall.problem.lock_screen": "還原 Windows 鎖定畫面設定",

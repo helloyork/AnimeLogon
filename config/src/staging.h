@@ -97,7 +97,7 @@ Result PluginTheme(const std::wstring &source, const std::wstring &dir, const st
 Result Plugin(const std::wstring &source, const std::wstring &dir);
 
 // A component file (.xml), staged for --commit-component as dir\component.xml, normalised. A
-// format 2 component -- a component.alc, standing for the folder it is in, or an .alcomponent --
+// format 2 component -- a component.alc, standing for the folder it is in, or an .alcomp --
 // is staged as dir\component.alc once it reads, with its assets as they are under dir\assets\,
 // each image decoded into the canonical bitmap the logon screen reads (alc::ImageFile) under
 // dir\images\, each sound into the samples it plays (alc::SoundFile) under dir\sounds\ -- refused

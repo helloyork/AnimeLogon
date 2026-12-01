@@ -60,7 +60,7 @@ music and font files, for sharing. AnimeLogon exports and imports them; you can 
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
     under different ids.
   - `ref`: a built-in component (`clock`, `battery`, `media`, `countdown`, `spectrum`) or a file in
-    the package: `components/<name>.xml` for a format 1 component, or `components/<name>.alcomponent`
+    the package: `components/<name>.xml` for a format 1 component, or `components/<name>.alcomp`
     for a format 2 one ([format-2.md](format-2.md)), where `<name>` is 1–32 characters of lowercase
     letters, digits, `_` and `-`, starting with a letter or digit. A theme that places a format 2
     component says `format="2"`.
@@ -84,7 +84,7 @@ these entries, with these lowercase names, and nothing else:
 | `theme.xml` | required, at most 64 KB |
 | `wallpaper.mp4`, `.png`, `.jpg` or `.webp` | the one `theme.xml` names; none when it names `default` or `none` |
 | `components/<name>.xml` | each component file `theme.xml` names, and no others; up to 64 in all, each at most 64 KB |
-| `components/<name>.alcomponent` | likewise, a format 2 component as its own `.alcomponent` (stored inside as it is), each at most 256 MB |
+| `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
 | `fonts/<sha256>.ttf`, `.otf` or `.ttc` | font files a `<set>` value names, up to 16, each at most 32 MB: named by the SHA-256 of the file's bytes in lowercase hex, and of the format its extension says (TrueType, OpenType with PostScript outlines, or a collection). AnimeLogon keeps each in its own library when the package is imported, where every theme can use it and it stays, even after the theme is deleted, until the user deletes it. |
 | `preview.png` | optional, at most 16 MB |
@@ -105,7 +105,7 @@ evening\
     3f1c…e9.ttf            optional: a font file named by the SHA-256 of its bytes
   components\
     weekday.xml
-    greeting.alcomponent   a format 2 component: component_check --pack-component greeting greeting.alcomponent
+    greeting.alcomp   a format 2 component: component_check --pack-component greeting greeting.alcomp
 ```
 
 Then pack it, by one of:

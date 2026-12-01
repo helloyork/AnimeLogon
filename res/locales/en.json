@@ -1504,7 +1504,7 @@
   "uninstall.problem.data": "Deleting the data folder",
   "uninstall.problem.entry": "Removing the uninstall entry",
   "uninstall.problem.file_type": "Removing the .altheme file association",
-  "uninstall.problem.file_type.component": "Removing the .alcomponent file association",
+  "uninstall.problem.file_type.component": "Removing the .alcomp file association",
   "uninstall.problem.file_type.plugin": "Removing the .alplugin file association",
   "uninstall.problem.files": "Deleting the program files",
   "uninstall.problem.lock_screen": "Restoring the Windows lock screen settings",

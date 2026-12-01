@@ -10,7 +10,7 @@
 //   push, listen     a push channel's command line instead of the window (pushcli.h); only
 //                    --sandbox <dir> may come before it
 //   <file>           a theme package or a component package to import, or a plugin to install, as
-//                    a double click on an .altheme, .alcomponent or .alplugin file asks for
+//                    a double click on an .altheme, .alcomp or .alplugin file asks for
 //                    (installer/src/assoc.h); in the window already open, if there is one
 #pragma once
 
@@ -52,7 +52,7 @@ bool IsShowTarget(std::wstring_view what);
 bool IsPackagePath(std::wstring_view path);
 // Whether `path` is named as a plugin is: ending in .alplugin, in any case.
 bool IsPluginPath(std::wstring_view path);
-// Whether `path` is named as a component package is: ending in .alcomponent, in any case.
+// Whether `path` is named as a component package is: ending in .alcomp, in any case.
 bool IsComponentPackagePath(std::wstring_view path);
 
 }  // namespace app

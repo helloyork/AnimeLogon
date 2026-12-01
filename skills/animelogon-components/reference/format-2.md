@@ -10,8 +10,8 @@ my-component/
   lib/              Lua modules its backend script requires: lib/<name>.lua
 ```
 
-Pack it into an `.alcomponent` (a zip of stored entries) with
-`component_check --pack-component my-component my-component.alcomponent`, or import the folder
+Pack it into an `.alcomp` (a zip of stored entries) with
+`component_check --pack-component my-component my-component.alcomp`, or import the folder
 itself: in the AnimeLogon app, import a component and pick its `component.alc`. AnimeLogon reads
 everything when it is imported. Images are decoded then, as the signed-in user, into plain bitmaps,
 and sounds into plain samples; the lock screen never decodes a file.
@@ -1331,7 +1331,7 @@ confirmed like a new component.
 
 ## Checking and looking
 
-- `component_check component.alc` (or the folder's `.alcomponent`) reads it as the importer does,
+- `component_check component.alc` (or the folder's `.alcomp`) reads it as the importer does,
   decodes every asset (saying how an animated image plays and which parts a Lottie animation
   names), and says what it reads. A `segment` naming a part the image does not have is an error.
 - `skin_preview picture.png out.png --skin component.alc [--startup] [--data sample]

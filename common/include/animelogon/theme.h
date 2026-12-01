@@ -108,10 +108,10 @@ bool IsInstanceId(const std::wstring &id);
 // A setting id or an adjustment key, by shape alone.
 bool IsSetKey(const std::wstring &key);
 bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .jpg, .webp
-// components/<name>.xml, or components/<name>.alcomponent for a format 2 component; name
+// components/<name>.xml, or components/<name>.alcomp for a format 2 component; name
 // [a-z0-9][a-z0-9_-]{0,31}.
 bool IsPackageComponentRef(const std::wstring &ref);
-bool IsPackageFormat2Ref(const std::wstring &ref);  // components/<name>.alcomponent
+bool IsPackageFormat2Ref(const std::wstring &ref);  // components/<name>.alcomp
 bool IsPackageMusicRef(const std::wstring &ref);      // music.wav, .mp3, .m4a, .flac
 
 // The files a package-form theme names: its wallpaper file, if it names one, then each

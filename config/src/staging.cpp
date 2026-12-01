@@ -213,7 +213,7 @@ std::wstring RealPath(const std::wstring &dir) {
 }
 
 // A format 2 component a theme package carries as its own archive, staged into `dir` the way
-// Component stages an .alcomponent; defined with that below.
+// Component stages an .alcomp; defined with that below.
 Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir);
 
 constexpr UINT kFrameWidth = 960;
@@ -556,7 +556,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
     for (const std::wstring &file : named) {
         if (theme::IsPackageFormat2Ref(file)) {
-            // components\<name>\ for components/<name>.alcomponent, holding what --commit-component takes.
+            // components\<name>\ for components/<name>.alcomp, holding what --commit-component takes.
             const std::wstring leaf = file.substr(file.find(L'/') + 1);
             const std::wstring sub = dir + L"\\components\\" + leaf.substr(0, leaf.rfind(L'.'));
             package::Reader packed;
@@ -765,7 +765,7 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
     std::vector<uint8_t> alcBytes;
     Files files;
     std::wstring why;
-    if (Extension(source) == L"alcomponent") {
+    if (Extension(source) == L"alcomp") {
         package::Reader archive;
         if (!archive.Open(source, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
         return PackedFormatTwo(archive, dir);
@@ -861,7 +861,7 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
 
 Result Component(const std::wstring &source, const std::wstring &dir) {
     const std::wstring ext = Extension(source);
-    if (ext == L"alc" || ext == L"alcomponent") return FormatTwo(source, dir);
+    if (ext == L"alc" || ext == L"alcomp") return FormatTwo(source, dir);
     std::vector<uint8_t> bytes;
     skin::Skin parsed;
     std::wstring why;

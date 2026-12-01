@@ -611,7 +611,7 @@ function receive(m: FromNative) {
 // settings page; or the lock-screen preview of what the main display shows. Or a theme package was
 // opened (a double click on an .altheme file), which is imported as from the library: the library.
 // Or plugins were opened (.alplugin), which are installed from the settings page and listed there.
-// Or a component package was (.alcomponent), which is imported into the component library: there.
+// Or a component package was (.alcomp), which is imported into the component library: there.
 // While the setup wizard is up, the window coming forward is all: switching on is what it is for.
 function show(what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components') {
   if (state.setup) return;

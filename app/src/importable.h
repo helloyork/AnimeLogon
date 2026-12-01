@@ -24,8 +24,8 @@ inline constexpr const wchar_t *kPictures[] = {L"png", L"jpg", L"jpeg", L"webp",
                                                L"tif", L"tiff", L"heic", L"heif", L"avif"};
 inline constexpr const wchar_t *kPackages[] = {L"altheme"};
 // A component on its own: a format 1 component.xml, a format 2 component.alc (standing for the folder
-// it is in), or a format 2 component packed for sharing (.alcomponent).
-inline constexpr const wchar_t *kComponents[] = {L"xml", L"alc", L"alcomponent"};
+// it is in), or a format 2 component packed for sharing (.alcomp).
+inline constexpr const wchar_t *kComponents[] = {L"xml", L"alc", L"alcomp"};
 
 // A list of types as a file dialog's patterns: *.mp4;*.mkv;...
 template <size_t N>
