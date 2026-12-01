@@ -32,7 +32,7 @@ import {
   askPreview,
   type Lift,
 } from '../preview';
-import { addComponent, displayName, getState, instOf, multiPanel, panelKey, ratioLabel, screenOf, select, setState, shapeOf, spanning, useStore, wallSlices } from '../store';
+import { addComponent, displayName, getState, instOf, multiPanel, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, spanning, useStore, wallSlices } from '../store';
 import { componentLayerUrl } from '../native';
 import { DRAG_TYPE } from './AddPanel';
 import type { Bound } from '../types';
@@ -222,7 +222,7 @@ export function Canvas() {
     }
     e.preventDefault();
     const sel = getState().sel, pk = hit.key.split('.')[0], multi = multiPanel(hit.instance);
-    const was = sel.inst === hit.instance && (!multi || (!!sel.part && panelKey(sel) === pk));
+    const was = sel.inst === hit.instance && (!multi || panelOf(sel) === pk);
     setState({ screen: hit.screen });
     if (!was) select(hit.instance, multi || hit.instance === 'wallpaper' ? pk : null);
     const part = was && hit.key.includes('.') && !!instOf(hit.instance)?.parts?.some(p => p.key === hit.key);
@@ -387,7 +387,7 @@ export function Canvas() {
 
   /* --- the marks --- */
   const sel = s.sel;
-  const whole = !!sel.inst && multiPanel(sel.inst) && !sel.part;
+  const whole = !!sel.inst && multiPanel(sel.inst) && !panelOf(sel);
   const pk = panelKey(sel);
   let selRect: Rect | null = null, partRect: Rect | null = null;
   if (sel.inst && k) {
@@ -421,7 +421,7 @@ export function Canvas() {
   if (hover && !drag && instOf(hover.inst) && k) {
     for (const b of panelBounds(hover.inst)) {
       if (hover.pk && b.key !== hover.pk) continue;
-      if (sel.inst === hover.inst && (!multiPanel(hover.inst) || !sel.part || panelKey(sel) === b.key)) continue;
+      if (sel.inst === hover.inst && (!multiPanel(hover.inst) || !panelOf(sel) || panelKey(sel) === b.key)) continue;
       hoverRects.push(rectOf(b, k));
     }
   }

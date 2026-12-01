@@ -7,7 +7,7 @@ import { ArrowLeft16Regular, ArrowRedo16Regular, ArrowUndo16Regular, ChevronDown
 import { t as tr } from '../i18n';
 import { ThemeMenuItems } from '../library/LibraryPage';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
-import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, select, setState, themeOf, usedOn, useStore } from '../store';
+import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, panelOf, select, setState, themeOf, usedOn, useStore } from '../store';
 import { Button, Crumbs, IconButton } from '../ui/controls';
 import { Canvas } from './Canvas';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf } from './geometry';
@@ -101,7 +101,7 @@ function useKeys() {
       }
       const step = e.shiftKey ? 1 : 0.1;
       const d = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, number[]>)[e.key];
-      if (!d || (multiPanel(inst.id) && !sel.part)) return;  // several panels: the arrows move one at a time
+      if (!d || (multiPanel(inst.id) && !panelOf(sel))) return;  // several panels: the arrows move one at a time
       e.preventDefault();
       const pk = panelKey(sel), now = performance.now();
       if (now - nudge.at > 700) nudge.gesture = newGesture();
