@@ -893,9 +893,12 @@ bool Library::SetWallpaper(const std::wstring &ref, const Rechosen *rechosen) {
             const theme::Instance *shown = before.Find(instance);
             skin::Skin skin;
             if (!shown || !LoadSkin(shown->ref, &skin)) continue;
-            // Another component in its place: the theme's values were for the one it replaced.
-            const skin::Values none;
-            const skin::Values &theirs = base && base->ref == shown->ref ? base->sets : none;
+            // Another component in its place: the theme's values were for the one it replaced. A built-in
+            // component's values under the keys it had before format 2 are read, and kept, under its
+            // keys now (Migrated), so what is chosen here is not hidden behind an old key.
+            const skin::Values theirs = base && base->ref == shown->ref ? Migrated(base->ref, base->sets) : skin::Values{};
+            if (const auto io = Overrides().instances.find(instance); io != Overrides().instances.end())
+                io->second.values = Migrated(shown->ref, io->second.values);
             std::set<std::wstring> keys;
             for (const auto &[key, value] : picks.was) keys.insert(key);
             for (const auto &[key, value] : picks.now) keys.insert(key);
