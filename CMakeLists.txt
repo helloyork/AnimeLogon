@@ -40,6 +40,7 @@ add_subdirectory(vendor/webview2)
 add_subdirectory(vendor/thorvg)
 add_subdirectory(vendor/directxtex)
 add_subdirectory(vendor/lua)
+add_subdirectory(vendor/yoga)
 
 include(cmake/AnimeLogon.cmake)
 

@@ -20,6 +20,7 @@ set(payload_documents
     "licenses/ThorVG.txt"            "${PROJECT_SOURCE_DIR}/vendor/thorvg/LICENSE"
     "licenses/RapidJSON.txt"         "${PROJECT_SOURCE_DIR}/vendor/thorvg/src/loaders/lottie/rapidjson/LICENSE"
     "licenses/Lua.txt"               "${PROJECT_SOURCE_DIR}/vendor/lua/LICENSE"
+    "licenses/Yoga.txt"              "${PROJECT_SOURCE_DIR}/vendor/yoga/LICENSE"
     "licenses/PublicSuffixList.txt"  "${PROJECT_SOURCE_DIR}/vendor/psl/LICENSE"
     # The npm packages bundled into the settings app's page (app/web/build.mjs writes it).
     "licenses/npm.txt"               "${ANIMELOGON_NPM_NOTICES}")
