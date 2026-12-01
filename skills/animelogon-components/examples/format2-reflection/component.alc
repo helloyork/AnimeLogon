@@ -1,8 +1,13 @@
 <meta format="2" name="Spectrum on glass" author="AnimeLogon" category="media"/>
-<!-- The sound playing, standing on glass: the reflection is the component's, and the person can
-     change its edge, strength, length, gap, fold and blur for each placement in the theme editor. -->
-<reflection edge="bottom" opacity="0.4" length="0.8" gap="0.08" angle="-25"/>
+<!-- The sound playing, standing on glass. The panel names the ready-made <reflection/> in its
+     extend, so it is drawn with that group's values; the person changes its edge, strength,
+     length, gap, fold and blur for each placement under Properties in the theme editor. -->
+<settings>
+  <properties>
+    <reflection edge="bottom" opacity="0.4" length="0.8" gap="0.08" angle="-25"/>
+  </properties>
+</settings>
 
-<panel anchor="bottom" size="8" label="Spectrum">
+<panel anchor="bottom" size="8" label="Spectrum" extend="reflection">
   <spectrum length="12" height="1" bands="48" gap="0.4" radius="0.5" colors="#5DCAA5 0%, #8FB6FF 100%"/>
 </panel>

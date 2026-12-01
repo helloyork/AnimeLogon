@@ -120,7 +120,7 @@ enum class Op : unsigned char {
 
 enum class Builtin {
     Floor, Ceil, Abs, Min, Max, Sqrt, Sin, Cos, Atan, Round, Clamp, Lerp,
-    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring,
+    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days,
 };
 
 struct Node {
@@ -168,7 +168,7 @@ const BuiltinInfo kBuiltins[] = {
     {L"sub", Builtin::Sub, 2, 3},            {L"len", Builtin::Len, 1, 1},
     {L"string.format", Builtin::Format, 1, -1}, {L"tostring", Builtin::ToString, 1, 1},
     {L"tonumber", Builtin::ToNumber, 1, 1},  {L"tween", Builtin::Tween, 1, 2},
-    {L"spring", Builtin::Spring, 1, 3},
+    {L"spring", Builtin::Spring, 1, 3},      {L"days", Builtin::Days, 1, 1},
 };
 
 const BuiltinInfo *FindBuiltin(const std::wstring &name) {
@@ -727,6 +727,44 @@ bool ContainsOp(const std::vector<Node> &nodes, int index, Op op, int skip) {
     return false;
 }
 
+bool ContainsDays(const std::vector<Node> &nodes, int index) {
+    if (index < 0) return false;
+    const Node &node = nodes[index];
+    if (node.op == Op::Call && node.builtin == Builtin::Days) return true;
+    if (ContainsDays(nodes, node.a) || ContainsDays(nodes, node.b)) return true;
+    for (int item : node.items)
+        if (ContainsDays(nodes, item)) return true;
+    return false;
+}
+
+// The days from 1970-01-01 to a day of the proleptic Gregorian calendar.
+long long DaysFromCivil(long long y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    const long long era = (y >= 0 ? y : y - 399) / 400;
+    const unsigned yoe = (unsigned)(y - era * 400);
+    const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (long long)doe - 719468;
+}
+
+// "YYYY-MM-DD", a day there is, years 1 to 9999.
+bool ParseDay(const std::wstring &text, long long *days) {
+    if (text.size() != 10 || text[4] != L'-' || text[7] != L'-') return false;
+    unsigned v[3] = {0, 0, 0};
+    const size_t at[3] = {0, 5, 8}, len[3] = {4, 2, 2};
+    for (int k = 0; k < 3; ++k)
+        for (size_t i = at[k]; i < at[k] + len[k]; ++i) {
+            if (text[i] < L'0' || text[i] > L'9') return false;
+            v[k] = v[k] * 10 + (text[i] - L'0');
+        }
+    static const unsigned kLast[] = {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if (v[0] < 1 || v[1] < 1 || v[1] > 12 || v[2] < 1 || v[2] > kLast[v[1] - 1]) return false;
+    const bool leap = (v[0] % 4 == 0 && v[0] % 100 != 0) || v[0] % 400 == 0;
+    if (v[1] == 2 && v[2] == 29 && !leap) return false;
+    *days = DaysFromCivil(v[0], v[1], v[2]);
+    return true;
+}
+
 bool ContainsMotion(const std::vector<Node> &nodes, int index, int skip) {
     if (index < 0) return false;
     const Node &node = nodes[index];
@@ -782,6 +820,9 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
     } else {
         e.paths_ = CollectPaths(e.nodes_, root);
     }
+    // days() counts from today, which it reads from Time: what reads it changes with the day.
+    if (ContainsDays(e.nodes_, root) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.day") == e.paths_.end())
+        e.paths_.push_back(L"Time.day");
     // tween() and spring() wrap a whole attribute value.
     const Node &top = e.nodes_[root];
     const bool topMotion = mode == Mode::Value && top.op == Op::Call && (top.builtin == Builtin::Tween || top.builtin == Builtin::Spring);
@@ -1018,6 +1059,18 @@ private:
                 if (args.size() > 1 && (!number(1, &digits) || digits != std::floor(digits) || digits < 0 || digits > 10)) return {};
                 const double scale = std::pow(10.0, digits);
                 return Value::Number(std::round(x * scale) / scale);
+            }
+            // The days from today, as Time says it is, to a date written YYYY-MM-DD: negative once it
+            // is past, nil for anything else or without a Time to read.
+            case Builtin::Days: {
+                Value time;
+                long long to = 0;
+                if (args[0].type() != Value::Type::String || !ParseDay(args[0].string(), &to) || !scope_.Lookup(L"Time", &time) || !time.table())
+                    return {};
+                const Value year = time.table()->Field(L"year"), month = time.table()->Field(L"month"), day = time.table()->Field(L"day");
+                if (year.type() != Value::Type::Number || month.type() != Value::Type::Number || day.type() != Value::Type::Number) return {};
+                const long long today = DaysFromCivil((long long)year.number(), (unsigned)month.number(), (unsigned)day.number());
+                return Value::Number((double)(to - today));
             }
             case Builtin::Clamp:
                 if (!number(0, &x) || !number(1, &y) || !number(2, &z)) return {};

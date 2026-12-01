@@ -51,6 +51,9 @@ Value TimeTable(const Moment &m) {
     Put(time, L"long", words(L"{date.long}"));
     Put(time, L"dayname", words(L"{weekday}"));
     Put(time, L"monthname", words(L"{month}"));
+    // The clock's language as a locale name (zh-CN, ja-JP, en-US), for words a component brings in
+    // several languages of its own.
+    Put(time, L"language", Value::String(m.format.locale));
     return TableOf(std::move(time));
 }
 

@@ -1092,6 +1092,21 @@ TEST(alcmotion_media_controls_read_what_plays) {
     CHECK(Fails(L"<panel><slider bind:value={Media.position}/></panel>", L"Media.progress or Wallpaper.volume, not Media.position"));
 }
 
+TEST(alcmotion_days_count_from_today_in_the_clocks_language) {
+    // Friday 27 November 2026, in English.
+    const auto c = Compile(LR"(<settings><date id="day" label="Day" default="2027-01-01"/></settings>
+<panel><line><text>{days(Settings.day)}</text><text>{days("2026-11-27")}</text><text>{days("2026-11-20")}</text><text>{days("2026-02-30") or "none"}</text><text>{Time.language}</text></line></panel>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const skin::Resolved r = alc::Instance(c, {}).Render(At());
+    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == 5);
+    if (r.panels.size() != 1 || r.panels[0].lines[0].texts.size() != 5) return;
+    const auto &t = r.panels[0].lines[0].texts;
+    CHECK(t[0].value == L"35" && t[1].value == L"0" && t[2].value == L"-7" && t[3].value == L"none" && t[4].value == L"en-US");
+    CHECK(alc::Instance(c, {{L"day", L"2028-02-29"}}).Render(At()).panels[0].lines[0].texts[0].value == L"459");
+    CHECK(Fails(L"<panel><text>{days()}</text></panel>", L"days"));
+}
+
 TEST(alcmotion_settings_tree_and_ready_made_groups) {
     // The page's tree: top-level settings, a switch with what it shows under it, a group as a card,
     // <properties> with a group of its own and ready-made groups, and defaults that follow others.

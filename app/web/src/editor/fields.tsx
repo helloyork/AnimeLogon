@@ -81,7 +81,8 @@ export function viewFor(key: string, step: number): View {
     }
   }
   // A format 2 component's reflection folds by degrees.
-  if (key === 'reflection.angle') return plain('°', 0);
+  // A reflection's fold, in a group of a component's settings (glass.angle).
+  if (/^[a-z0-9_]+\.angle$/.test(key)) return plain('°', 0);
   switch (attr) {
     case 'offset-x': return plain(t('unit.screen_width'), 1);
     case 'offset-y': return plain(t('unit.screen_height'), 1);
@@ -593,14 +594,20 @@ function StrengthField({ instId, setting: s, strength, onReset }: { instId: stri
 
 // `onReset` is given the keys to put back: the setting's own, with a strength its slider's, and the
 // one value it stands for when it is all there is to it (the native side writes either, as the value asked takes).
-export function SettingField({ instId, setting: s, onReset }: { instId: string; setting: Setting; onReset: (keys: string[]) => void }) {
+// `sub` sets it under the switch above it. A setting that takes another's value until set says so.
+// `viewKey` is the key its units are read from (viewFor), where that is not its own.
+export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
+  instId: string; setting: Setting; onReset: (keys: string[]) => void; sub?: boolean; viewKey?: string;
+}) {
   if (s.kind === 'toggle' && s.strength) return <StrengthField instId={instId} setting={s} strength={s.strength} onReset={onReset} />;
   const id = `set-${instId}-${s.id}`;
   const write = writer(instId, s.id);
-  const common = { id, label: s.label, detail: s.detail || undefined, modified: s.modified, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };
+  const follows = s.follows && !s.modified ? t('inspector.follows', { name: s.followsLabel ?? s.follows }) : '';
+  const detail = [follows, s.detail].filter(Boolean).join(' ') || undefined;
+  const common = { id, label: s.label, detail, modified: s.modified, sub, onReset: () => onReset(s.adjusts ? [s.id, s.adjusts] : [s.id]) };
   switch (s.kind) {
     case 'number':
-      return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value} view={viewFor(s.id, s.step)} write={write} />;
+      return <NumberField {...common} min={s.min} max={s.max} step={s.step} value={s.value} view={viewFor(viewKey ?? s.id, s.step)} write={write} />;
     case 'toggle':
       return <ToggleField {...common} value={s.value === 'on'} write={on => write(on ? 'on' : 'off')} />;
     case 'color':

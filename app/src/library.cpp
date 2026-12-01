@@ -77,7 +77,7 @@ bool Empty(const ThemeOverrides &o) {
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
 std::wstring ValueFor(const skin::Skin &skin, const skin::Values &values, const std::wstring &key) {
-    if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(*s, values);
+    if (const skin::Setting *s = skin.Find(key)) return skin::ValueOf(skin, *s, values);
     for (const skin::Part &p : skin::Parts(skin))
         for (const skin::Adjustment &a : p.adjustments)
             if (a.key == key) return skin::Effective(skin, values, a);
@@ -180,6 +180,17 @@ std::wstring StrengthLabel(const skin::Adjustment &a) {
     if (EndsWith(a.key, L".opacity") && (name == L"b" || (name.size() > 1 && name[0] == L's')))
         return i18n::Tr("inspector.strength");
     return i18n::Label(a.label);
+}
+
+// What a ready-made group is called on the page when its component gives it no label.
+std::wstring PresetLabel(alc::Preset preset) {
+    switch (preset) {
+    case alc::Preset::Animation: return i18n::Tr("inspector.enter");
+    case alc::Preset::Shadow: return i18n::Label(L"阴影");
+    case alc::Preset::Reflection: return i18n::Label(L"倒影");
+    case alc::Preset::Backdrop: return i18n::Label(L"背景遮罩");
+    default: return L"";
+    }
 }
 
 const wchar_t *KindName(skin::SettingKind kind) {
@@ -1851,8 +1862,16 @@ void Library::WriteOpen(json::Writer &w) const {
                 w.Member(L"id", s.id).Member(L"kind", KindName(s.kind)).Member(L"label", i18n::Label(s.label));
                 w.Member(L"detail", i18n::Label(s.detail)).Member(L"folded", Folded(skin, s.id));
                 w.Member(L"content", Content(skin, s));
+                // A format 2 setting's place on the page (alc.h): its group, the switch it shows under
+                // and in which state, and the setting whose value it takes until set.
+                if (!s.group.empty()) w.Member(L"groupId", s.group);
+                if (!s.parent.empty()) w.Member(L"parent", s.parent).Member(L"whileOff", s.whileOff);
+                if (!s.follows.empty()) {
+                    const skin::Setting *f = skin.Find(s.follows);
+                    w.Member(L"follows", s.follows).Member(L"followsLabel", f ? i18n::Label(f->label) : s.follows);
+                }
                 if (!only) {
-                    w.Member(L"value", skin::ValueOf(s, i.sets)).Member(L"modified", mine.count(s.id) > 0);
+                    w.Member(L"value", skin::ValueOf(skin, s, i.sets)).Member(L"modified", mine.count(s.id) > 0);
                     w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
                     WriteOptions(w, s.options);
                 } else {
@@ -1860,7 +1879,7 @@ void Library::WriteOpen(json::Writer &w) const {
                     // the setting back puts back both (the page's reset clears `adjusts` too).
                     withSetting.insert(only->key);
                     w.Member(L"adjusts", only->key);
-                    w.Member(L"value", i.sets.count(only->key) ? skin::Effective(skin, i.sets, *only) : skin::ValueOf(s, i.sets));
+                    w.Member(L"value", i.sets.count(only->key) ? skin::Effective(skin, i.sets, *only) : skin::ValueOf(skin, s, i.sets));
                     w.Member(L"modified", mine.count(s.id) > 0 || mine.count(only->key) > 0);
                     const bool number = s.kind == skin::SettingKind::Number;
                     w.Member(L"min", number ? std::min(s.min, only->min) : s.min);
@@ -1886,6 +1905,21 @@ void Library::WriteOpen(json::Writer &w) const {
                 w.EndObject();
             }
             w.EndArray();
+
+            // A format 2 component's groups, in the order written: cards of their own, or rows of
+            // the Properties card that open to a page. A ready-made group without a label of its
+            // own is called what it is.
+            if (skin.format2) {
+                w.Key(L"groups").BeginArray();
+                for (const alc::Group &g : skin.format2->groups) {
+                    bool modified = false;
+                    for (const skin::Setting &s : skin.settings) modified = modified || (s.group == g.id && mine.count(s.id));
+                    w.BeginObject().Member(L"id", g.id).Member(L"label", !g.label.empty() ? g.label : PresetLabel(g.preset));
+                    w.Member(L"preset", alc::PresetName(g.preset)).Member(L"properties", g.properties);
+                    w.Member(L"toggle", g.toggle).Member(L"modified", modified).EndObject();
+                }
+                w.EndArray();
+            }
 
             w.Key(L"parts").BeginArray();
             for (const skin::Part &whole : parts) {

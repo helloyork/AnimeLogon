@@ -247,6 +247,14 @@ export interface Setting {
   options: Option[];
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
+  // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
+  // switch it shows under -- while that switch is on, or off with `whileOff` -- and the setting whose
+  // value it takes until set, by key and as that setting is called.
+  groupId?: string;
+  parent?: string;
+  whileOff?: boolean;
+  follows?: string;
+  followsLabel?: string;
   // A plugin's file setting: only the library's files (a font: its font files, not the installed
   // families); empty is the plugin's own file. A sound's chosen file by name, or missing.
   files?: boolean;
@@ -278,6 +286,18 @@ export interface Part {
   adjustments: Adjustment[];
 }
 
+// A format 2 component's group of settings: a card of its own, or with `properties` a row of the
+// Properties card that opens to a page. A ready-made one (`preset`: animation, shadow, reflection,
+// backdrop) has settings AnimeLogon draws with. `toggle` is the key of the switch its row carries.
+export interface Group {
+  id: string;
+  label: string;
+  preset: '' | 'animation' | 'shadow' | 'reflection' | 'backdrop';
+  properties: boolean;
+  toggle: string;
+  modified: boolean;
+}
+
 export interface Instance {
   id: string;
   ref: string;
@@ -293,6 +313,7 @@ export interface Instance {
   panels?: number;
   settings?: Setting[];
   parts?: Part[];
+  groups?: Group[];
 }
 
 // A scene wallpaper's controls, shaped like an instance so the same panels can show them.

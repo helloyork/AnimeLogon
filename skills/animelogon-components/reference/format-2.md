@@ -63,23 +63,131 @@ UTF-8, at most 512 KB.
 
 ## Settings
 
+`<settings>` is laid out as the component's page in the theme editor is, so what the file nests is
+what the person sees:
+
+| Written | On the component's page |
+|---|---|
+| straight in `<settings>` | the first card, Look |
+| in a `<toggle>` | under that switch, while it is on (or off, with `while="off"`) |
+| a `<group>` in `<settings>` | a card of its own, titled by its `label` |
+| a ready-made group in `<settings>` | a card of its own; `<animation/>` is the card How it comes in |
+| `<properties>` | the Properties card: each group and ready-made group in it is a row that opens to a page |
+| (always) | where each panel is and how large ([Where the person puts it](#where-the-person-puts-it)) |
+
+```svelte
+<settings>
+  <font id="font" label="Font"/>
+  <color id="color" label="Colour" default="#FFFFFF"/>
+  <toggle id="shade" label="Shade" default="true">
+    <number id="strength" label="Strength" default="0.22" min="0" max="1" step="0.01"/>
+  </toggle>
+
+  <group id="content" label="Shows">
+    <toggle id="date" label="Date" default="true"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="date" label="Date" toggle={Settings.content.date}>
+      <color id="color" label="Colour" default={Settings.color}/>
+      <number id="size" label="Size" default="0.36" min="0.05" max="2" step="0.01"/>
+    </group>
+    <shadow blur="0.08" opacity="0.3" y="0.02"/>
+  </properties>
+</settings>
+
+<panel anchor="top" size="10" extend="animation shadow">
+  <backdrop opacity={Settings.shade and Settings.strength or 0}/>
+  <line><text font={Settings.font} color={Settings.color}>{Time.text}</text></line>
+  {#if Settings.content.date}
+    <line><text color={Settings.date.color} size={Settings.date.size}>{Time.date}</text></line>
+  {/if}
+</panel>
+```
+
 | Element | Value in expressions | Attributes |
 |---|---|---|
 | `<number>` | a number | `min`, `max`, `step` |
-| `<toggle>` | `true` or `false` | |
+| `<toggle>` | `true` or `false` | the settings shown under it, as children |
 | `<choice>` | the chosen `<option value>`; with `from` and none chosen, `nil` | `<option value="..." label="..."/>` children; `from` ([options from the store](#options-from-the-store)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
+| `<colors>` | colour stops, as a spectrum's `colors` takes them: `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8 stops); the page shows a gradient editor | `default` is required |
+| `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
 | `<text>` | a string, at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family name, `""` for the default; a font file imported in the app is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id}` | `default` is required: `"31.23,121.47"` |
 
 Every setting has `id` (a lowercase letter, then lowercase letters, digits and `_`, at most 32),
-`label`, an optional `detail`, and a `default` the setting can take. Expressions read it as
-`settings.<id>`.
+`label`, an optional `detail`, and a `default`. Written out, the default is a value the setting can
+take. Written `default={Settings.<id>}` (or `{Settings.<group>.<id>}`), the setting follows that
+setting, of the same kind: until the person sets it, it has that setting's value, and putting it back
+makes it follow again. So a date's colour can follow the component's colour and still be set apart.
+Chains are fine; a loop is refused.
+
+A setting at the top level is read as `Settings.<id>`, and kept for the placement under `<id>`. A
+setting in a group is read as `Settings.<group>.<id>` and kept under `<group>.<id>`, so each group may
+have its own `color` or `size`. Top-level settings and groups share one set of names; groups hold
+settings, not other groups. A group's `id` is never `p` and a number (those name panels).
+
+- A `<toggle>` may hold settings, shown under it while it is on, or while it is off for those written
+  `while="off"`. They are read as any setting at their level is; a toggle in a toggle holds nothing.
+- `<group id="..." label="...">` holds settings. `toggle={Settings...}` names a switch the group's
+  row (or card) carries, which usually also decides in the markup whether the group's part is drawn.
+- `<properties>` is written once, straight in `<settings>`. It is a group like the others, the
+  Properties card; nothing requires it, but ready-made shadows, reflections and backdrops go in it by
+  convention, so every component has them in the same place. `component_check` notes one outside it.
+
+At most 128 settings, those in groups and ready-made groups included, and 32 groups.
 
 A setting belongs to one placement of the component, in one theme. What the component keeps for the
 person whichever theme or display it is placed in -- a list of tasks, a home town -- belongs in its
 Feed instead ([The Feed and the store](#the-feed-and-the-store)). One id is never both.
+
+### Ready-made groups
+
+A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them:
+a panel that names one in `extend` is drawn with its values. Each is written as an empty element whose
+attributes are the defaults of its settings, written out or following a setting
+(`color={Settings.color}`); its `id` is its tag unless it says another, and its `label` the page's
+own name for it unless it gives one. Read its values as any group's: `Settings.shadow.opacity`,
+`Settings.backdrop.padding_x`.
+
+| Element | Its settings, with their defaults | Drawn on a panel that extends it |
+|---|---|---|
+| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in when the lock screen appears: its `enter`, `enter-delay` and `enter-duration`. |
+| `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, as a `<shadow>` in it. |
+| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge ([Reflection](#reflection)). |
+| `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A soft glow or a plate behind the panel, as a `<backdrop>` in it; `blur` frosts what is under a plate. |
+
+The ranges are a panel's, a shadow's and a backdrop's own ([attributes.md](attributes.md)). Without
+`<animation/>` a component may write its own group for how it comes in and put the values into the
+panel's `enter`, `enter-delay` and `enter-duration`; any ready-made group can be replaced by a group of
+the component's own in the same way.
+
+**`extend`** is written on a `<panel>`, as words: the ids of ready-made groups, apart by spaces, each
+once, at most 8.
+
+```svelte
+<settings>
+  <properties>
+    <shadow id="near" label="Near shadow" blur="0.04" opacity="0.5"/>
+    <shadow id="far" label="Far shadow" blur="0.2" opacity="0.25" y="0.06"/>
+  </properties>
+</settings>
+
+<panel anchor="bottom" size="8" extend="near far">...</panel>
+```
+
+- It names groups by `id`, not by kind: with two shadows, each has an id and the panel names the one
+  it wants, or both.
+- Shadows add up in the order named, with the panel's own `<shadow>`s first (4 in all). A backdrop or
+  a reflection named takes the place of one the panel writes.
+- A panel comes in one way: it names at most one `<animation/>`.
+- Naming anything else -- a group of the component's own, whose meaning only it knows, or an id with
+  no ready-made group -- is refused where it is written. `component_check` notes a ready-made group no
+  panel names: AnimeLogon draws nothing with it.
 
 ## The Feed and the store
 
@@ -1113,29 +1221,35 @@ drawn apart from its wallpaper, shows a plate's tint without the blur and blends
 
 ## Reflection
 
-A component can stand on glass: each of its panels mirrored across one edge of its box, fading away
-from it. `<reflection/>` at the top of the file gives the component one as it comes; the person can
-turn it on, off or change any value for each placement in the theme editor (where it is the
-component's, not a panel's), so a component without `<reflection>` can have one too.
+A panel can stand on glass: mirrored across one edge of its box, fading away from it. The component
+declares the ready-made `<reflection/>` in `<settings>` (in its `<properties>`, as a rule), with the
+defaults it comes with, and names it in the panel's `extend`; the person can turn it on, off or change
+any value for each placement under Properties in the theme editor.
 
 ```svelte
-<reflection edge="bottom" opacity="0.45" length="0.7" gap="0.05" angle="-20"/>
+<settings>
+  <properties>
+    <reflection edge="bottom" opacity="0.45" length="0.7" gap="0.05" angle="-20"/>
+  </properties>
+</settings>
+
+<panel anchor="bottom" size="6" extend="reflection">...</panel>
 ```
 
-| Attribute | Default | What it is |
+| Setting | Default | What it is |
 |---|---|---|
-| `edge` | `none` | `bottom`, `top`, `left` or `right`: the edge of each panel's box the reflection appears beyond (the box around a plate backdrop, if it has one). `none` draws none. |
+| `edge` | `none` | `bottom`, `top`, `left` or `right`: the edge of the panel's box the reflection appears beyond (the box around a plate backdrop, if it has one). `none` draws none. |
 | `opacity` | `0.4` | 0 to 1: how strong it is right at the edge. |
 | `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
 | `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
 | `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
 | `blur` | `0` | 0 to 0.5 em: softens it. |
 
-Values are written out, not computed, and `<reflection>` is written once. The reflection shows all
-that a panel draws, its backdrop and shadows too, but not the blur of glass; it is not part of the
-panel's box, so it does not move the panel or take presses. A short, wide panel such as a spectrum
-reflects best; give the words above it a panel of their own if only the spectrum should be
-mirrored. `format2-reflection` is an example.
+The reflection shows all that a panel draws, its backdrop and shadows too, but not the blur of glass;
+it is not part of the panel's box, so it does not move the panel or take presses. Only the panels
+that name it have one: give the words above a spectrum a panel of their own, without `extend`, if only
+the spectrum should be mirrored. A short, wide panel such as a spectrum reflects best.
+`format2-reflection` is an example.
 
 ## Motion
 
@@ -1214,6 +1328,12 @@ The expression part of Lua 5.4: numbers, strings, `true`, `false`, `nil`, `a.b`,
 `math.atan`, `math.pi`, `math.huge`, `round`, `clamp(x, lo, hi)`, `lerp(a, b, t)`, `upper`,
 `lower`, `sub(s, i, j)`, `len`, `string.format` (`%d %i %x %X %f %F %e %E %g %G %s %%`), `tostring`,
 `tonumber`, and around a whole attribute value `tween` and `spring` ([Motion](#motion)).
+
+`days(date)` counts the days from today to a date written `YYYY-MM-DD`, such as a `<date>` setting's
+value: 0 on the day, negative once it is past, `nil` for anything that is not a date. `Time.language`
+is the clock's language as a locale name (`zh-CN`, `ja-JP`, `en-US`), for words a component brings in
+several languages of its own. Together they make a countdown:
+`{days(Settings.day) > 0 and days(Settings.day) .. (sub(Time.language, 1, 2) == "en" and " days" or "天") or ""}`.
 
 A missing value is `nil`, and `nil` in arithmetic or concatenation gives `nil`, which draws
 nothing: `{w.temp .. "°"}` shows nothing until there is a temperature. Fall back with `or`:

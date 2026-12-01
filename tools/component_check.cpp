@@ -49,6 +49,7 @@
 #include <iterator>
 #include <map>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -731,6 +732,31 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         }
     };
     scan(c->markup);
+    // Ready-made groups: by convention in <properties>, where every component's shadows and
+    // reflections are found in the same place; and named by a panel's extend, without which
+    // AnimeLogon draws nothing with them and only the component's own markup reads them.
+    std::set<std::wstring> extended;
+    std::function<void(const std::vector<alc::Node> &)> extends = [&](const std::vector<alc::Node> &nodes) {
+        for (const alc::Node &n : nodes) {
+            if (const alc::Attribute *x = n.kind == alc::Node::Kind::Element && n.name == L"panel" ? n.Find(L"extend") : nullptr) {
+                std::wistringstream words(x->literal);
+                for (std::wstring id; words >> id;) extended.insert(id);
+            }
+            extends(n.children);
+            for (const auto &b : n.branches) extends(b);
+            extends(n.otherwise);
+        }
+    };
+    extends(c->markup);
+    for (const alc::Group &g : c->groups) {
+        if (g.preset == alc::Preset::None) continue;
+        const std::wstring tag = L"<" + std::wstring(alc::PresetName(g.preset)) + (g.id != alc::PresetName(g.preset) ? L" id=\"" + g.id + L"\"" : L"") + L"/>";
+        if (!g.properties && g.preset != alc::Preset::Animation)
+            notes->push_back(tag + L" is outside <properties>: ready-made shadows, reflections and backdrops go in <properties> by convention, "
+                                   L"so that they show under Properties as every component's do");
+        if (!extended.count(g.id))
+            notes->push_back(tag + L" is named by no panel's extend: AnimeLogon draws nothing with it, and only the component's markup reads it");
+    }
     // The component library: its kind, and the picture it shows in place of drawing it.
     if (c->category.empty())
         notes->push_back(L"<meta> gives no category: the component library lists it under Other");

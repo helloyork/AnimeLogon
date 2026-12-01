@@ -29,7 +29,7 @@ import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, openFeed, select, setState, showSoundSettings, useStore } from '../store';
-import type { Greeting, Instance, Music, Part, SceneControls, Setting } from '../types';
+import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
@@ -148,7 +148,8 @@ export function Inspector() {
   }, [key, depth]);
 
   let view: ReactNode;
-  if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
+  if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
+  else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else view = <Overview />;
   return (
@@ -528,14 +529,60 @@ function Overview() {
   );
 }
 
+/* --- a format 2 component's settings, laid out as its <settings> is --- */
+// The settings in the order written, each switch with those written in it under it while it is in
+// their state: on, or off for those written while="off".
+function settingFields(inst: Instance, list: Setting[], viewKey?: (st: Setting) => string | undefined) {
+  const out: ReactNode[] = [];
+  for (const st of list) {
+    if (st.parent) continue;
+    out.push(<SettingField key={st.id} instId={inst.id} setting={st} viewKey={viewKey?.(st)} onReset={k => clearValues(inst.id, k)} />);
+    if (st.kind !== 'toggle') continue;
+    const on = st.value === 'on';
+    for (const c of list)
+      if (c.parent === st.id && on !== !!c.whileOff)
+        out.push(<SettingField key={c.id} instId={inst.id} setting={c} sub viewKey={viewKey?.(c)} onReset={k => clearValues(inst.id, k)} />);
+  }
+  return out;
+}
+
+// A ready-made group's setting in the units the same value has on a format 1 panel: a shadow's and a
+// backdrop's lengths in em, an animation's times in seconds.
+function presetViewKey(g: Group, st: Setting) {
+  const name = st.id.slice(g.id.length + 1);
+  if (g.preset === 'shadow') return 'p1.s1.' + name;
+  if (g.preset === 'backdrop') return 'p1.b.' + name.replace('_', '-');
+  if (g.preset === 'animation') return 'p1.enter-' + name;
+  return undefined;
+}
+
+// A group's settings. A ready-made group shows what means something now: a reflection's values
+// once it has an edge, a backdrop's corners, padding and glass for a plate, an animation's length
+// while it has an effect.
+function groupFields(inst: Instance, g: Group) {
+  const list = (inst.settings || []).filter(st => st.groupId === g.id);
+  const value = (name: string) => list.find(st => st.id === g.id + '.' + name)?.value;
+  const hidden = (st: Setting) => {
+    const name = st.id.slice(g.id.length + 1);
+    if (g.preset === 'reflection') return name !== 'edge' && value('edge') === 'none';
+    if (g.preset === 'backdrop') return value('shape') === 'glow' && ['radius', 'padding_x', 'padding_y', 'blur'].includes(name);
+    if (g.preset === 'animation') return name === 'duration' && value('effect') === 'none';
+    return false;
+  };
+  return settingFields(inst, list.filter(st => !hidden(st)), st => presetViewKey(g, st));
+}
+
 /* --- one component --- */
 function InstanceView({ inst }: { inst: Instance }) {
   const sections = useSections('component', ['look', 'content', 'layout', 'parts']);
-  // A single panel's own adjustments are on this page, so its row is left out. A format 2
-  // component's reflection is the whole component's: its row comes last, after its panels' parts.
-  const parts = (inst.parts || []).filter(p => p.key === 'reflection' || (inst.panels ?? 1) > 1 || p.key.includes('.'));
+  // A single panel's own adjustments are on this page, so its row is left out.
+  const parts = (inst.parts || []).filter(p => (inst.panels ?? 1) > 1 || p.key.includes('.'));
+  // A format 2 component's groups: cards of their own, and rows of the Properties card.
+  const cards = (inst.groups || []).filter(g => !g.properties);
+  const rows = (inst.groups || []).filter(g => g.properties);
+  const valueOf = (key: string) => inst.settings?.find(st => st.id === key)?.value;
   // How it looks first, then what it shows: switches that only show or hide parts of it.
-  const own = (inst.settings || []).filter(st => !st.folded && !st.content);
+  const own = (inst.settings || []).filter(st => !st.groupId && !st.folded && !st.content);
   const content = (inst.settings || []).filter(st => !st.folded && st.content);
   // Everything the component's reset puts back: its settings, the values its switches turn on and the
   // values its settings stand for, its parts.
@@ -591,7 +638,7 @@ function InstanceView({ inst }: { inst: Instance }) {
                 {single && <PanelField instId={inst.id} pk="p1" attr="size" />}
                 {single && <PanelField instId={inst.id} pk="p1" attr="width" />}
                 {single && <PanelField instId={inst.id} pk="p1" attr="height" />}
-                {own.map(st => <SettingField key={st.id} instId={inst.id} setting={st} onReset={k => clearValues(inst.id, k)} />)}
+                {settingFields(inst, own)}
                 {single && <PanelField instId={inst.id} pk="p1" attr="opacity" label={tr('inspector.component_opacity')} />}
               </div>
             </Section>
@@ -603,7 +650,12 @@ function InstanceView({ inst }: { inst: Instance }) {
               </div>
             </Section>
           )}
-          {parts.length > 0 && (
+          {cards.map(g => (
+            <Section key={g.id} value={'g:' + g.id} title={g.label} sections={sections}>
+              <div className="props">{groupFields(inst, g)}</div>
+            </Section>
+          ))}
+          {parts.length + rows.length > 0 && (
             <Section value="parts" title={tr('inspector.parts')} sections={sections}>
               <div className="list">
                 {parts.map(p => {
@@ -611,6 +663,10 @@ function InstanceView({ inst }: { inst: Instance }) {
                   return <OpenRow key={p.key} title={p.label} onOpen={() => select(inst.id, p.key)}
                     shown={show?.value !== 'false'} onShow={show && (on => setValue(inst.id, show.key, on ? 'true' : 'false'))} />;
                 })}
+                {rows.map(g => (
+                  <OpenRow key={'g:' + g.id} title={g.label} onOpen={() => select(inst.id, 'g:' + g.id)}
+                    shown={!g.toggle || valueOf(g.toggle) === 'on'} onShow={g.toggle ? (on => setValue(inst.id, g.toggle, on ? 'on' : 'off')) : undefined} />
+                ))}
               </div>
             </Section>
           )}
@@ -631,6 +687,28 @@ function InstanceView({ inst }: { inst: Instance }) {
           )}
         </>
       )}
+    </>
+  );
+}
+
+/* --- one group of a format 2 component's settings, opened from its Properties card --- */
+function GroupView({ inst, id }: { inst: Instance; id: string }) {
+  const sections = useSections('group', ['look']);
+  const g = inst.groups?.find(x => x.id === id);
+  if (!g) return null;
+  const keys = (inst.settings || []).filter(st => st.groupId === id).map(st => st.id);
+  const crumbs = [{ label: tr('inspector.components'), go: () => select(null) }, { label: inst.label, go: () => select(inst.id) }, { label: g.label }];
+  return (
+    <>
+      <div className="ihead">
+        <div className="top"><Crumbs label={tr('inspector.crumbs')} items={crumbs} /></div>
+      </div>
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">{groupFields(inst, g)}</div>
+      </Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!g.modified} onClick={() => clearValues(inst.id, keys)}>{tr('inspector.reset_part', { name: g.label })}</Button>
+      </div>
     </>
   );
 }
@@ -682,8 +760,6 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
         )}
       </>
     );
-  } else if (pt.key === 'reflection') {
-    body = <Section value="look" title={tr('inspector.look')} sections={sections}><ReflectionFields instId={inst.id} part={pt} /></Section>;
   } else {
     const glow = pt.adjustments.find(a => a.key === pt.key + '.shape')?.value === 'glow';
     const shown = pt.adjustments.filter(a => !(glow && PLATE_ONLY.includes(attr(a.key))));
@@ -735,22 +811,6 @@ function LayoutFields({ inst, pk }: { inst: Instance; pk: string }) {
       {align && <AdjustmentField instId={inst.id} a={{ ...align, value: draft?.[align.key] ?? align.value }} onReset={() => clearValues(inst.id, [align.key])} />}
       {rows.map(({ label, a }) => (
         <AdjustmentField key={a.key} instId={inst.id} a={{ ...a, label }} onReset={() => clearValues(inst.id, [a.key])} />
-      ))}
-    </div>
-  );
-}
-
-// A format 2 component's reflection: which edge it is mirrored across, then -- while it has one --
-// how strong it is, how far it fades, how far from the edge it starts, how far it folds and how soft
-// it is. Each panel of the component is mirrored across that edge of its own. Its page is opened
-// from the component's list of parts.
-function ReflectionFields({ instId, part }: { instId: string; part: Part }) {
-  const edge = part.adjustments.find(a => a.key === 'reflection.edge');
-  const on = !!edge && edge.value !== 'none';
-  return (
-    <div className="props">
-      {part.adjustments.map(a => (a === edge || on) && (
-        <AdjustmentField key={a.key} instId={instId} a={a} onReset={() => clearValues(instId, [a.key])} />
       ))}
     </div>
   );
