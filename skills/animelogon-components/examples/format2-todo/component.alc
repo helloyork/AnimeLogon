@@ -24,30 +24,30 @@
 </feed>
 
 <panel anchor="top-left" size="4" margin="6">
-  {#if session.state == "locked"}
+  {#if Session.state == "locked"}
     <line>
-      <text weight="semibold" size="0.55" opacity="0.7" color={settings.ink}>TODAY</text>
+      <text weight="semibold" size="0.55" opacity="0.7" color={Settings.ink}>TODAY</text>
     </line>
-    {#each store.tasks as t, i}
-      {#if i <= settings.rows}
+    {#each Feed.tasks as t, i}
+      {#if i <= Settings.rows}
         <line gap="0.25">
-          <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
-          <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={settings.ink}>{t.title}</text>
+          <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={Settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
+          <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={Settings.ink}>{t.title}</text>
         </line>
       {/if}
     {:else}
       <line gap="0.25">
-        <text size="0.5" opacity="0.6" color={settings.ink}>Nothing on the list yet</text>
+        <text size="0.5" opacity="0.6" color={Settings.ink}>Nothing on the list yet</text>
       </line>
     {/each}
-    {#if store.tasks and #store.tasks > settings.rows}
+    {#if Feed.tasks and #Feed.tasks > Settings.rows}
       <line gap="0.2">
-        <text size="0.45" opacity="0.6" color={settings.ink}>and {(#store.tasks - settings.rows)} more</text>
+        <text size="0.45" opacity="0.6" color={Settings.ink}>and {(#Feed.tasks - Settings.rows)} more</text>
       </line>
     {/if}
-  {:else if store.tasks and #store.tasks > 0}
+  {:else if Feed.tasks and #Feed.tasks > 0}
     <line>
-      <text size="0.6" opacity="0.8" color={settings.ink}>{(#store.tasks)} {(#store.tasks == 1) and "task" or "tasks"} today</text>
+      <text size="0.6" opacity="0.8" color={Settings.ink}>{(#Feed.tasks)} {(#Feed.tasks == 1) and "task" or "tasks"} today</text>
     </line>
   {/if}
 </panel>

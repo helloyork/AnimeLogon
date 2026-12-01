@@ -3,36 +3,38 @@
 // evaluates a placement again whenever something it reads changes: the minute, or the second if
 // it reads seconds; the battery; what is playing.
 //
-// What the markup reads, besides its own {#each} and {@const} names:
-//   time      hour, minute, second, year, month, day, weekday (1 Monday .. 7 Sunday) as numbers;
+// What the markup reads, besides its own {#each} and {@const} names, under reserved names
+// (alc::IsReserved):
+//   Time      hour, minute, second, year, month, day, weekday (1 Monday .. 7 Sunday) as numbers;
 //             text, ampm, date, long, dayname, monthname as words in the clock's style and
 //             language, the same words format 1's {time}, {ampm}, {date}, {date.long}, {weekday}
 //             and {month} give.
-//   battery   percent (0..100), level (0..1), seconds_left, saver; state (none, charging,
-//             discharging, plugged); remaining, remaining_long, status and glyph as words.
-//   power     source (none, battery, mains); status as words.
-//   media     state (none, playing, paused); title, artist, album, app; position and duration in
-//             seconds, progress (0..1); position_text, duration_text, glyph and status as words.
+//   Battery   percent (0..100), level (0..1), secondsLeft, saver; state (none, charging,
+//             discharging, plugged); remaining, remainingLong, status and glyph as words.
+//   Power     source (none, battery, mains); status as words.
+//   Media     state (none, playing, paused); title, artist, album, app; position and duration in
+//             seconds, progress (0..1); positionText, durationText, glyph and status as words.
 //             cover, the picture of what plays (IsDataPicture), while its app gives one.
-//   session   state ("locked" while somebody signed in has locked the computer, else "startup");
+//   Session   state ("locked" while somebody signed in has locked the computer, else "startup");
 //             user, the signed-in person's name while locked.
-//   user      picture, their account picture (IsDataPicture), while locked and they have one.
-//   notifications  count, those in the person's notification centre, and latest, a list of the
-//             newest (data::kMaxLatest at most) each {app, title, text, minutes_ago}; while locked.
-//   calendar  the next event of the person's calendars that has not ended, within a week: title,
-//             location, all_day, minutes (until it starts, 0 once it has), ongoing, time (its start
+//   User      picture, their account picture (IsDataPicture), while locked and they have one.
+//   Notifications  count, those in the person's notification centre, and latest, a list of the
+//             newest (data::kMaxLatest at most) each {app, title, text, minutesAgo}; while locked.
+//   Calendar  the next event of the person's calendars that has not ended, within a week: title,
+//             location, allDay, minutes (until it starts, 0 once it has), ongoing, time (its start
 //             in the clock's style; not for an all-day one), dayname, today; while locked.
-//   focus     active (a focus session runs) and do_not_disturb; while locked.
-//   settings  the placement's values for the component's settings (alc::ValueOf).
-//   component page, the placement's page on the screen (from 1), and pages (<meta pages>).
-//   store     the component's own data (componentdata.h), the same for every placement of it, but
-//             for a declared source fetched once per setting: store.<id> is this placement's entry.
+//   Focus     active (a focus session runs) and doNotDisturb; while locked.
+//   Settings  the placement's values for the component's settings (alc::ValueOf).
+//   Component page, the placement's page on the screen (from 1), and pages (<meta pages>).
+//   Feed, Store  the component's own data (componentdata.h), the same for every placement of it:
+//             Feed the keys its Feed modules fill, Store the rest -- but for a declared source
+//             fetched once per setting, Store.<id> is this placement's entry.
 //             A "picture#..." value in it is a picture the component's backend made, which an
 //             <image src> shows (IsDataPicture, Moment::pictures).
-//   service   ready: whether the component's backend is up to take calls.
+//   Service   ready: whether the component's backend is up to take calls.
 // A component with a frontend script also reads the script's globals by their bare names
 // (Component::variables), as the script last left them; those come first, though they never share a
-// name with the roots above (alc.h refuses that).
+// name with the roots above (a script cannot set a reserved name).
 // Whatever has no value is nil, and words that would be empty are nil too, so `a or b` falls back.
 #pragma once
 
@@ -82,7 +84,7 @@ struct Moment {
 // change.
 struct Reads {
     bool seconds = false;   // time.second, or the whole time table
-    bool playback = false;  // where playback is (media.position, progress, position_text)
+    bool playback = false;  // where playback is (Media.position, progress, positionText)
     bool battery = false;   // battery.* or power.*
     bool media = false;
     bool session = false;
@@ -90,9 +92,9 @@ struct Reads {
     // system.volume, .mute, .device or .brightness, a slider that sets one, or a button or key that
     // acts on the machine (alc::SystemAction).
     bool system = false;
-    // How busy the machine is: system.cpu, .memory, .memory_used, .memory_total, .disk, .disk_free,
-    // .disk_total, .gpu, .uptime, .restart, or the histories .cpu_history, .memory_history and
-    // .gpu_history.
+    // How busy the machine is: System.cpu, .memory, .memoryUsed, .memoryTotal, .disk, .diskFree,
+    // .diskTotal, .gpu, .uptime, .restart, or the histories .cpuHistory, .memoryHistory and
+    // .gpuHistory.
     bool machine = false;
     bool network = false;   // network.*
     bool keyboard = false;  // keyboard.*

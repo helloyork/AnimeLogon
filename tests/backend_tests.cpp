@@ -242,13 +242,13 @@ TEST(BackendScriptCompileErrorsSayTheLine) {
     CHECK(!luaenv::Check("\x1bLua", 1, &why));
     // The import's check names which script.
     std::wstring error;
-    auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction service.go(\nend\n</script>\n<panel><text>a</text></panel>", &error);
+    auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.go(\nend\n</script>\n<panel><text>a</text></panel>", &error);
     CHECK(c != nullptr);
     if (c) {
         CHECK(!scriptcheck::Compiles(*c, {}, &why));
         CHECK(why.find(L"backend script does not compile: line 4:") != std::wstring::npos);
     }
-    auto ok = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction service.go() return 1 end\n</script>\n<panel><text>a</text></panel>");
+    auto ok = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.go() return 1 end\n</script>\n<panel><text>a</text></panel>");
     CHECK(ok && scriptcheck::Compiles(*ok, {{L"lib/util.lua", "return {}"}}, &why));
     CHECK(ok && !scriptcheck::Compiles(*ok, {{L"lib/util.lua", "return {"}}, &why) && why.find(L"lib/util.lua does not compile: line 1:") == 0);
     auto front = Parse(L"<script lang=\"lua\">\nlocal = 1\n</script>\n<panel><text>a</text></panel>", &error);
@@ -258,12 +258,12 @@ TEST(BackendScriptCompileErrorsSayTheLine) {
 }
 
 TEST(BackendScriptsServiceFunctionsAreFoundForAWarning) {
-    const auto defined = scriptcheck::Defined(L"function service.finish(i) end\nservice.add = function() end\nlocal x = service.read\n"
-                                              L"if service.a == 1 then end\nfunction  service.spaced() end\nmyservice.no = 1");
+    const auto defined = scriptcheck::Defined(L"function Service.finish(i) end\nService.add = function() end\nlocal x = Service.read\n"
+                                              L"if Service.a == 1 then end\nfunction  Service.spaced() end\nmyservice.no = 1");
     CHECK(defined.count(L"finish") && defined.count(L"add") && defined.count(L"spaced"));
     CHECK(!defined.count(L"read") && !defined.count(L"a") && !defined.count(L"no"));
-    auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction service.finish() end\n</script>\n"
-                   L"<panel><line><button on:press={service.finish(1)} on:longpress={service.other()}><text>a</text></button></line></panel>");
+    auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.finish() end\n</script>\n"
+                   L"<panel><line><button on:press={Service.finish(1)} on:longpress={Service.other()}><text>a</text></button></line></panel>");
     CHECK(c != nullptr);
     if (c) {
         const auto called = scriptcheck::Called(*c);
@@ -433,15 +433,15 @@ TEST(BackendStoreChangesGoOutBeforeTheAnswer) {
     CHECK(b.Start(R"(
         local function count()
           local left = 0
-          for _, t in ipairs(store.tasks or {}) do if not t.done then left = left + 1 end end
-          store.left = left
+          for _, t in ipairs(Store.tasks or {}) do if not t.done then left = left + 1 end end
+          Store.left = left
         end
-        function service.finish(i, caller)
-          local t = store.tasks and store.tasks[i]
+        function Service.finish(i, caller)
+          local t = Store.tasks and Store.tasks[i]
           if not t then return nil, "gone" end
           t.done = not t.done
           count()
-          private.last = caller and caller.id
+          Private.last = caller and caller.id
           return true, i
         end
         count()
@@ -469,24 +469,24 @@ TEST(BackendStoreChangesGoOutBeforeTheAnswer) {
 
 TEST(BackendStoreKeysThatCannotBeKeptAreLeftAndSaidOnce) {
     Bench b;
-    CHECK(b.Start("store.f = print; store.ok = 1; store.mixed = {1, x = 2}; function service.noop() end"));
+    CHECK(b.Start("Store.f = print; Store.ok = 1; Store.mixed = {1, x = 2}; function Service.noop() end"));
     const auto writes = b.Of(Kind::Write);
     CHECK(writes.size() == 1 && writes[0].changes.size() == 1 && writes[0].changes[0].key == L"ok");
-    CHECK(b.Logged(L"store.f cannot be kept") && b.Logged(L"store.mixed cannot be kept"));
+    CHECK(b.Logged(L"Store.f cannot be kept") && b.Logged(L"Store.mixed cannot be kept"));
     // Said once: the next run that ends with them the same keeps quiet.
     b.sent.clear();
     b.Call(1, L"noop");
     CHECK(b.Of(Kind::Log).empty() && b.Of(Kind::Write).empty());
     // Removing a key, and replacing the whole table.
     Bench c;
-    CHECK(c.Start("store.gone = nil; function service.drop() store.x = nil end; function service.swap() store = 5 end",
+    CHECK(c.Start("Store.gone = nil; function Service.drop() Store.x = nil end; function Service.swap() Store = 5 end",
                   Record({{L"x", Num(1)}, {L"y", Num(2)}})));
     c.Call(1, L"drop");
     const auto drops = c.Of(Kind::Write);
     CHECK(drops.size() == 1 && drops[0].changes.size() == 1 && drops[0].changes[0].key == L"x" && drops[0].changes[0].remove);
     c.sent.clear();
     c.Call(2, L"swap");
-    CHECK(c.Of(Kind::Write).empty() && c.Logged(L"store stays a table"));
+    CHECK(c.Of(Kind::Write).empty() && c.Logged(L"Store is a reserved name"));
     CHECK(luaenv::Same(c.runtime.Snapshot(backend::Block::Store), Record({{L"y", Num(2)}})));
 }
 
@@ -494,9 +494,9 @@ TEST(BackendTimersRunAtTheirTimes) {
     Bench b;
     CHECK(b.Start(R"(
         ticks, once, fast = 0, 0, 0
-        every(2, function() ticks = ticks + 1; store.ticks = ticks end)
-        after(1, function() once = once + 1; store.once = once end)
-        every(0.1, function() fast = fast + 1; store.fast = fast end)
+        every(2, function() ticks = ticks + 1; Store.ticks = ticks end)
+        after(1, function() once = once + 1; Store.once = once end)
+        every(0.1, function() fast = fast + 1; Store.fast = fast end)
     )"));
     CHECK(b.runtime.Due() > 0.9 && b.runtime.Due() <= 1.0);
     b.sent.clear();
@@ -522,9 +522,9 @@ TEST(BackendHandlersWaitWithoutHoldingOthersUp) {
     Bench b;
     std::vector<uint64_t> tokens;
     CHECK(b.Start(R"(
-        function service.slow(x) local a, b = wait_test(x) store.got = a .. b return a end
-        function service.quick() store.quick = true return 1 end
-        function service.inside() return coroutine.wrap(function() return wait_test(1) end)() end
+        function Service.slow(x) local a, b = wait_test(x) Store.got = a .. b return a end
+        function Service.quick() Store.quick = true return 1 end
+        function Service.inside() return coroutine.wrap(function() return wait_test(1) end)() end
     )"));
     b.runtime.AddWaiting("wait_test", [&](uint64_t token, const std::vector<expr::Value> &args) {
         tokens.push_back(token);
@@ -551,9 +551,9 @@ TEST(BackendHandlersWaitWithoutHoldingOthersUp) {
 TEST(BackendFailuresAreAnsweredAndCounted) {
     Bench b;
     CHECK(b.Start(R"(
-        function service.oops() local t = nil return t.x end
-        function service.spin() while true do end end
-        function service.catches() while true do pcall(function() while true do end end) end end
+        function Service.oops() local t = nil return t.x end
+        function Service.spin() while true do end end
+        function Service.catches() while true do pcall(function() while true do end end) end end
     )"));
     b.Call(1, L"nothing");
     b.Call(2, L"oops");
@@ -583,10 +583,10 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
     backend::Instance i1{L"c1", L"i1", L"t1", L"\\\\.\\DISPLAY1", {}, Record({{L"rows", Num(3)}})};
     CHECK(b.Start(R"(
         heard = {}
-        on_change(function(keys, from) store.heard = from .. ":" .. table.concat(keys, ",") .. ":" .. tostring(store.tasks) end)
-        on_instances(function(list) store.placed = #list .. ":" .. list[#list].settings.rows end)
-        store.first = #instances .. ":" .. instances[1].theme .. ":" .. session.state .. ":" .. session.user
-        store.offline = select(2, fetch("https://example.com")) .. "," .. select(2, ws.connect("wss://example.com")) .. "," ..
+        onChange(function(keys, from) Store.heard = from .. ":" .. table.concat(keys, ",") .. ":" .. tostring(Store.tasks) end)
+        onInstances(function(list) Store.placed = #list .. ":" .. list[#list].settings.rows end)
+        Store.first = #Instances .. ":" .. Instances[1].theme .. ":" .. Session.state .. ":" .. Session.user
+        Store.offline = select(2, fetch("https://example.com")) .. "," .. select(2, ws.connect("wss://example.com")) .. "," ..
                         xml.decode("<a/>").name
     )",
                   {}, {i1}));
@@ -628,7 +628,7 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
 
 TEST(BackendPrintingIsCutShortEachRun) {
     Bench b;
-    CHECK(b.Start("function service.chatty() for i = 1, 500 do print('line', i) end end"));
+    CHECK(b.Start("function Service.chatty() for i = 1, 500 do print('line', i) end end"));
     b.sent.clear();
     b.Call(1, L"chatty");
     CHECK(b.Of(Kind::Log).size() == (size_t)backend::kMaxLogLines + 1 && b.Logged(L"left out"));
@@ -639,7 +639,7 @@ TEST(BackendPrintingIsCutShortEachRun) {
 
 TEST(BackendStopRunsOnStop) {
     Bench b;
-    CHECK(b.Start("on_stop(function() store.stopped = true end)"));
+    CHECK(b.Start("onStop(function() Store.stopped = true end)"));
     b.sent.clear();
     b.runtime.Stop();
     CHECK(b.Where(Kind::Write) >= 0 && b.Where(Kind::Stopped) > b.Where(Kind::Write));
@@ -682,13 +682,13 @@ TEST(BackendThreeStrikesInARowStopAComponentUntilItChanges) {
 TEST(BackendButtonsCallWithTheirItemsAndShowPending) {
     std::wstring error;
     auto c = Parse(LR"(<script lang="lua" context="service">
-function service.finish(i) end
+function Service.finish(i) end
 </script>
 <panel>
-  {#each store.tasks as t, i}
-    <line><button on:press={service.finish(i)} on:longpress={service.finish(t.title, i)} pending:opacity="0.4"><text pending:scale="0.9">{t.title}</text></button></line>
+  {#each Store.tasks as t, i}
+    <line><button on:press={Service.finish(i)} on:longpress={Service.finish(t.title, i)} pending:opacity="0.4"><text pending:scale="0.9">{t.title}</text></button></line>
   {/each}
-  <line><text>{service.ready and "up" or "down"}</text></line>
+  <line><text>{Service.ready and "up" or "down"}</text></line>
 </panel>)",
                    &error);
     CHECK(c != nullptr);
@@ -733,19 +733,19 @@ function service.finish(i) end
 }
 
 TEST(BackendHandlersAreCheckedWhereTheyAreWritten) {
-    const std::wstring script = L"<script lang=\"lua\" context=\"service\">\nfunction service.go() end\n</script>\n";
+    const std::wstring script = L"<script lang=\"lua\" context=\"service\">\nfunction Service.go() end\n</script>\n";
     std::wstring error;
-    CHECK(!Parse(script + L"<panel><line><text on:press={service.go()}>a</text></line></panel>", &error) &&
+    CHECK(!Parse(script + L"<panel><line><text on:press={Service.go()}>a</text></line></panel>", &error) &&
           error.find(L"works on a <button>") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button on:hover={service.go()}><text>a</text></button></line></panel>", &error) &&
+    CHECK(!Parse(script + L"<panel><line><button on:hover={Service.go()}><text>a</text></button></line></panel>", &error) &&
           error.find(L"on:press, on:longpress, on:wheel-up and on:wheel-down") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button action=\"wake\" on:press={service.go()}><text>a</text></button></line></panel>", &error) &&
+    CHECK(!Parse(script + L"<panel><line><button action=\"wake\" on:press={Service.go()}><text>a</text></button></line></panel>", &error) &&
           error.find(L"not both") != std::wstring::npos);
-    CHECK(Parse(script + L"<panel><line><button action=\"wake\" on:longpress={service.go()}><text>a</text></button></line></panel>"));
+    CHECK(Parse(script + L"<panel><line><button action=\"wake\" on:longpress={Service.go()}><text>a</text></button></line></panel>"));
     CHECK(!Parse(script + L"<panel><line><text pending:opacity=\"0.5\">a</text></line></panel>", &error) &&
           error.find(L"pending: works on a <button>") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button on:press={service.go()} pending:size=\"2\"><text>a</text></button></line></panel>", &error));
-    CHECK(Parse(script + L"<panel><line><button on:wheel-up={service.go()} on:wheel-down={service.go()} pending:opacity=\"0.5\"><text>a</text></button></line></panel>"));
+    CHECK(!Parse(script + L"<panel><line><button on:press={Service.go()} pending:size=\"2\"><text>a</text></button></line></panel>", &error));
+    CHECK(Parse(script + L"<panel><line><button on:wheel-up={Service.go()} on:wheel-down={Service.go()} pending:opacity=\"0.5\"><text>a</text></button></line></panel>"));
 }
 
 TEST(BackendPressesCallTheBackend) {
@@ -793,14 +793,14 @@ TEST(BackendRunsSandboxedAndAnswersInOrder) {
 <settings><number id="rows" label="Rows" default="6" min="1" max="20"/></settings>
 <script lang="lua" context="service">
 local util = require "util"
-function service.add(n) store.count = util.add(store.count or 0, n) return store.count end
-function service.spin() while true do end end
-function service.slow() local x = 0 for i = 1, 3000000 do x = x + i end return x end
-function service.where(caller) return caller and caller.settings.rows, session.state, io == nil, os.execute == nil end
-on_stop(function() print("stopping now") end)
-print("hello from the " .. session.state .. " screen")
+function Service.add(n) Store.count = util.add(Store.count or 0, n) return Store.count end
+function Service.spin() while true do end end
+function Service.slow() local x = 0 for i = 1, 3000000 do x = x + i end return x end
+function Service.where(caller) return caller and caller.settings.rows, Session.state, io == nil, os.execute == nil end
+onStop(function() print("stopping now") end)
+print("hello from the " .. Session.state .. " screen")
 </script>
-<panel><line><text>{store.count}</text></line></panel>
+<panel><line><text>{Store.count}</text></line></panel>
 )");
     std::vector<Message> got;
     backend::Manager::Options o;
@@ -887,7 +887,7 @@ print("hello from the " .. session.state .. " screen")
 
     // A call not answered in time is answered "timeout" here, and the late answer is let go.
     WriteText(dir + L"\\component.alc", "<meta format=\"2\" name=\"x\" author=\"t\"/>\n<script lang=\"lua\" context=\"service\">\n"
-                                        "function service.slow() local x = 0 for i = 1, 20000000 do x = x + i end return x end\n"
+                                        "function Service.slow() local x = 0 for i = 1, 20000000 do x = x + i end return x end\n"
                                         "</script>\n<panel><text>a</text></panel>\n");
     got.clear();
     o.timeout = 0.02;

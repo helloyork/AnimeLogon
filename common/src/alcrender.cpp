@@ -77,12 +77,12 @@ Value BatteryTable(const Moment &m) {
             Put(battery, L"percent", Value::Number(b.percent));
             Put(battery, L"level", Value::Number(b.percent / 100.0));
         }
-        if (b.secondsLeft >= 0) Put(battery, L"seconds_left", Value::Number(b.secondsLeft));
+        if (b.secondsLeft >= 0) Put(battery, L"secondsLeft", Value::Number(b.secondsLeft));
         Put(battery, L"saver", Value::Boolean(b.saver));
     }
     Put(battery, L"state", State(L"battery.state", m));
     Put(battery, L"remaining", Filled(L"battery.remaining", m));
-    Put(battery, L"remaining_long", Filled(L"battery.remaining.long", m));
+    Put(battery, L"remainingLong", Filled(L"battery.remaining.long", m));
     Put(battery, L"status", Filled(L"battery.status", m));
     Put(battery, L"glyph", Filled(L"battery.glyph", m));
     return TableOf(std::move(battery));
@@ -112,8 +112,8 @@ Value MediaTable(const Moment &m) {
         if (d.duration > 0.0) Put(media, L"duration", Value::Number(std::floor(d.duration)));
     }
     Put(media, L"progress", Fraction(L"media.progress", m));
-    Put(media, L"position_text", Filled(L"media.position", m));
-    Put(media, L"duration_text", Filled(L"media.duration", m));
+    Put(media, L"positionText", Filled(L"media.position", m));
+    Put(media, L"durationText", Filled(L"media.duration", m));
     Put(media, L"glyph", Filled(L"media.glyph", m));
     Put(media, L"status", Filled(L"media.status", m));
     // The cover belongs to what plays: none while nothing does.
@@ -142,7 +142,7 @@ Value NotificationsTable(const Moment &m) {
             Put(item, L"app", Words(x.app));
             Put(item, L"title", Words(x.title));
             Put(item, L"text", Words(x.text));
-            if (x.at && m.utc >= x.at) Put(item, L"minutes_ago", Value::Number(std::floor((double)(m.utc - x.at) / 6e8)));
+            if (x.at && m.utc >= x.at) Put(item, L"minutesAgo", Value::Number(std::floor((double)(m.utc - x.at) / 6e8)));
             latest.list.push_back(TableOf(std::move(item)));
         }
         Put(notifications, L"latest", TableOf(std::move(latest)));
@@ -164,7 +164,7 @@ Value CalendarTable(const Moment &m) {
         const data::Calendar &c = m.data->calendar;
         Put(calendar, L"title", Words(c.title));
         Put(calendar, L"location", Words(c.location));
-        Put(calendar, L"all_day", Value::Boolean(c.allDay));
+        Put(calendar, L"allDay", Value::Boolean(c.allDay));
         // Whole minutes until it starts, counted up so that "in 1 minute" lasts until it does.
         Put(calendar, L"minutes", Value::Number(c.start > m.utc ? std::ceil((double)(c.start - m.utc) / 6e8) : 0.0));
         Put(calendar, L"ongoing", Value::Boolean(c.start <= m.utc));
@@ -183,7 +183,7 @@ Value FocusTable(const Moment &m) {
     expr::Table focus;
     if (m.locked && m.data) {
         if (m.data->focus.active >= 0) Put(focus, L"active", Value::Boolean(m.data->focus.active != 0));
-        if (m.data->focus.dnd >= 0) Put(focus, L"do_not_disturb", Value::Boolean(m.data->focus.dnd != 0));
+        if (m.data->focus.dnd >= 0) Put(focus, L"doNotDisturb", Value::Boolean(m.data->focus.dnd != 0));
     }
     return TableOf(std::move(focus));
 }
@@ -228,11 +228,11 @@ Value SystemTable(const Moment &m) {
         };
         share(L"cpu", k.cpu);
         share(L"memory", k.memory);
-        bytes(L"memory_used", k.memoryUsed);
-        bytes(L"memory_total", k.memoryTotal);
+        bytes(L"memoryUsed", k.memoryUsed);
+        bytes(L"memoryTotal", k.memoryTotal);
         share(L"disk", k.disk);
-        bytes(L"disk_free", k.diskFree);
-        bytes(L"disk_total", k.diskTotal);
+        bytes(L"diskFree", k.diskFree);
+        bytes(L"diskTotal", k.diskTotal);
         share(L"gpu", k.gpu);
         auto history = [&](const wchar_t *name, const std::vector<float> &values) {
             if (values.empty()) return;
@@ -240,9 +240,9 @@ Value SystemTable(const Moment &m) {
             for (float v : values) list.list.push_back(Value::Number(std::round(std::clamp(v, 0.0f, 1.0f) * 100.0f) / 100.0));
             Put(system, name, TableOf(std::move(list)));
         };
-        history(L"cpu_history", k.cpuHistory);
-        history(L"memory_history", k.memoryHistory);
-        history(L"gpu_history", k.gpuHistory);
+        history(L"cpuHistory", k.cpuHistory);
+        history(L"memoryHistory", k.memoryHistory);
+        history(L"gpuHistory", k.gpuHistory);
         // Whole seconds since Windows started, as of this evaluation.
         if (k.bootAt && m.utc >= k.bootAt) Put(system, L"uptime", Value::Number(std::floor((double)(m.utc - k.bootAt) / 1e7)));
         if (k.bootAt) Put(system, L"restart", Value::Boolean(k.restart));
@@ -294,33 +294,39 @@ Value SessionTable(const Moment &m) {
     return TableOf(std::move(session));
 }
 
-// The root names, as one moment gives them.
+// The root names, as one moment gives them: AnimeLogon's objects under their reserved names
+// (alc::IsReserved), and the frontend script's variables.
 class Roots : public expr::Scope {
 public:
-    Roots(const Moment &m, const Value &settings, int pages, const std::vector<std::pair<std::wstring, std::wstring>> &views) {
-        roots_[L"time"] = TimeTable(m);
-        roots_[L"battery"] = BatteryTable(m);
-        roots_[L"power"] = PowerTable(m);
-        roots_[L"media"] = MediaTable(m);
-        roots_[L"session"] = SessionTable(m);
-        roots_[L"settings"] = settings;
-        // A source fetched once per setting keeps one entry for each; the placement reads its own.
-        roots_[L"store"] = m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({});
-        roots_[L"system"] = SystemTable(m);
-        roots_[L"network"] = NetworkTable(m);
-        roots_[L"keyboard"] = KeyboardTable(m);
-        roots_[L"wallpaper"] = WallpaperTable(m);
-        roots_[L"user"] = UserTable(m);
-        roots_[L"notifications"] = NotificationsTable(m);
-        roots_[L"calendar"] = CalendarTable(m);
-        roots_[L"focus"] = FocusTable(m);
+    Roots(const Moment &m, const Component &c, const Value &settings, const std::vector<std::pair<std::wstring, std::wstring>> &views) {
+        roots_[L"Time"] = TimeTable(m);
+        roots_[L"Battery"] = BatteryTable(m);
+        roots_[L"Power"] = PowerTable(m);
+        roots_[L"Media"] = MediaTable(m);
+        roots_[L"Session"] = SessionTable(m);
+        roots_[L"Settings"] = settings;
+        // The store block holds what the person fills in on the Feed page, by module id, and the
+        // component's own data; the markup reads the one as Feed and the other as Store. A source
+        // fetched once per setting keeps one entry for each; the placement reads its own.
+        Value feed, store;
+        SplitStore(c, m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({}), &feed, &store);
+        roots_[L"Feed"] = feed;
+        roots_[L"Store"] = store;
+        roots_[L"System"] = SystemTable(m);
+        roots_[L"Network"] = NetworkTable(m);
+        roots_[L"Keyboard"] = KeyboardTable(m);
+        roots_[L"Wallpaper"] = WallpaperTable(m);
+        roots_[L"User"] = UserTable(m);
+        roots_[L"Notifications"] = NotificationsTable(m);
+        roots_[L"Calendar"] = CalendarTable(m);
+        roots_[L"Focus"] = FocusTable(m);
         expr::Table service;
         service.fields[L"ready"] = Value::Boolean(m.ready);
-        roots_[L"service"] = TableOf(std::move(service));
+        roots_[L"Service"] = TableOf(std::move(service));
         expr::Table component;
-        Put(component, L"page", Value::Number(std::clamp(m.page, 1, std::max(1, pages))));
-        Put(component, L"pages", Value::Number(std::max(1, pages)));
-        roots_[L"component"] = TableOf(std::move(component));
+        Put(component, L"page", Value::Number(std::clamp(m.page, 1, std::max(1, c.pages))));
+        Put(component, L"pages", Value::Number(std::max(1, c.pages)));
+        roots_[L"Component"] = TableOf(std::move(component));
         script_ = m.script ? m.script->table() : nullptr;
     }
 
@@ -579,7 +585,7 @@ private:
         expr::Table box;
         Put(box, L"width", Value::Number(panel.width));
         Put(box, L"height", Value::Number(panel.height));
-        inside.Set(L"panel", TableOf(std::move(box)));
+        inside.Set(L"Panel", TableOf(std::move(box)));
         // Inline elements written straight in the panel, one after another, share a line; in a
         // free panel each is a line of its own, placed by its x and y.
         skin::Line *open = nullptr;
@@ -722,7 +728,7 @@ private:
                 (size_t)d.value.expression >= c_.expressions.size())
                 continue;
             const expr::Expression &e = c_.expressions[d.value.expression];
-            const bool service = e.callee().compare(0, 8, L"service.") == 0;
+            const bool service = e.callee().compare(0, 8, L"Service.") == 0;
             if (!service && !c_.frontend) continue;
             skin::Call *call = d.value.name == L"press"        ? &button->callPress
                                : d.value.name == L"longpress"  ? &button->callLongpress
@@ -901,6 +907,8 @@ private:
         // A value AnimeLogon sets, or a variable of the frontend script (alc::ScriptBind).
         const bool variable = std::find(c_.variables.begin(), c_.variables.end(), button.binds) != c_.variables.end();
         if (!IsBindable(button.binds) && !variable) return;
+        // What the screen sets for it: system.volume for System.volume (press.h adds .set:N).
+        if (!variable) button.binds = BoundAction(button.binds);
         for (const auto &[name, value] : *attributes)
             if (name == L"step" && skin::IsAttributeValue(L"slider", name, value)) button.step = (float)std::wcstod(value.c_str(), nullptr);
         std::vector<std::wstring> changes;
@@ -953,32 +961,32 @@ Reads ReadsOf(const Component &c) {
     };
     for (const expr::Expression &e : c.expressions)
         for (const std::wstring &path : e.paths()) {
-            if (path == L"time" || starts(path, L"time.second")) r.seconds = true;
-            if (starts(path, L"battery") || starts(path, L"power")) r.battery = true;
-            if (starts(path, L"media")) {
+            if (path == L"Time" || starts(path, L"Time.second")) r.seconds = true;
+            if (starts(path, L"Battery") || starts(path, L"Power")) r.battery = true;
+            if (starts(path, L"Media")) {
                 r.media = true;
-                if (path == L"media" || starts(path, L"media.position") || starts(path, L"media.progress") ||
-                    starts(path, L"media.position_text"))
+                if (path == L"Media" || starts(path, L"Media.position") || starts(path, L"Media.progress") ||
+                    starts(path, L"Media.positionText"))
                     r.playback = true;
-                if (path == L"media" || starts(path, L"media.cover")) r.cover = true;
+                if (path == L"Media" || starts(path, L"Media.cover")) r.cover = true;
             }
-            if (starts(path, L"user")) r.picture = true;
-            if (starts(path, L"session")) r.session = true;
-            if (path == L"system") r.system = r.machine = true;
-            for (const wchar_t *name : {L"system.volume", L"system.mute", L"system.device", L"system.brightness"})
+            if (starts(path, L"User")) r.picture = true;
+            if (starts(path, L"Session")) r.session = true;
+            if (path == L"System") r.system = r.machine = true;
+            for (const wchar_t *name : {L"System.volume", L"System.mute", L"System.device", L"System.brightness"})
                 if (starts(path, name)) r.system = true;
-            for (const wchar_t *name : {L"system.cpu", L"system.memory", L"system.memory_used", L"system.memory_total",
-                                        L"system.disk", L"system.disk_free", L"system.disk_total", L"system.gpu",
-                                        L"system.uptime", L"system.restart", L"system.cpu_history",
-                                        L"system.memory_history", L"system.gpu_history"})
+            for (const wchar_t *name : {L"System.cpu", L"System.memory", L"System.memoryUsed", L"System.memoryTotal",
+                                        L"System.disk", L"System.diskFree", L"System.diskTotal", L"System.gpu",
+                                        L"System.uptime", L"System.restart", L"System.cpuHistory",
+                                        L"System.memoryHistory", L"System.gpuHistory"})
                 if (starts(path, name)) r.machine = true;
-            if (starts(path, L"network")) r.network = true;
-            if (starts(path, L"keyboard")) r.keyboard = true;
-            if (starts(path, L"store")) r.store = true;
-            if (starts(path, L"service")) r.service = true;
-            if (starts(path, L"notifications")) r.notifications = true;
-            if (starts(path, L"calendar")) r.calendar = true;
-            if (starts(path, L"focus")) r.focus = true;
+            if (starts(path, L"Network")) r.network = true;
+            if (starts(path, L"Keyboard")) r.keyboard = true;
+            if (starts(path, L"Store") || starts(path, L"Feed")) r.store = true;
+            if (starts(path, L"Service")) r.service = true;
+            if (starts(path, L"Notifications")) r.notifications = true;
+            if (starts(path, L"Calendar")) r.calendar = true;
+            if (starts(path, L"Focus")) r.focus = true;
         }
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {
@@ -988,8 +996,8 @@ Reads ReadsOf(const Component &c) {
                     if (d.kind == Directive::Kind::Bind && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size()) {
                         const auto &paths = c.expressions[d.value.expression].paths();
                         auto binds = [&](const wchar_t *path) { return std::find(paths.begin(), paths.end(), path) != paths.end(); };
-                        if (binds(L"media.progress")) r.controlsMedia = true;
-                        if (binds(L"system.volume") || binds(L"system.brightness")) r.system = true;
+                        if (binds(L"Media.progress")) r.controlsMedia = true;
+                        if (binds(L"System.volume") || binds(L"System.brightness")) r.system = true;
                     }
             if (n.kind == Node::Kind::Element && n.name == L"button") {
                 for (const Attribute &a : n.attributes) {
@@ -1000,7 +1008,7 @@ Reads ReadsOf(const Component &c) {
                 // A button that calls the backend shows its pending: while the call is out.
                 for (const Directive &d : n.directives)
                     if (d.kind == Directive::Kind::On && d.value.expression >= 0 && (size_t)d.value.expression < c.expressions.size() &&
-                        c.expressions[d.value.expression].callee().compare(0, 8, L"service.") == 0)
+                        c.expressions[d.value.expression].callee().compare(0, 8, L"Service.") == 0)
                         r.service = true;
             }
             scan(n.children);
@@ -1028,14 +1036,14 @@ Reads ReadsOf(const Component &c) {
 expr::Value DataOf(const Moment &m, const std::vector<std::wstring> &parts) {
     expr::Table t;
     for (const std::wstring &part : parts) {
-        if (part == L"battery") t.fields[part] = BatteryTable(m);
-        else if (part == L"power") t.fields[part] = PowerTable(m);
-        else if (part == L"media") t.fields[part] = MediaTable(m);
-        else if (part == L"system") t.fields[part] = SystemTable(m);
-        else if (part == L"network") t.fields[part] = NetworkTable(m);
-        else if (part == L"keyboard") t.fields[part] = KeyboardTable(m);
-        else if (part == L"wallpaper") t.fields[part] = WallpaperTable(m);
-        else if (part == L"user") t.fields[part] = UserTable(m);
+        if (part == L"Battery") t.fields[part] = BatteryTable(m);
+        else if (part == L"Power") t.fields[part] = PowerTable(m);
+        else if (part == L"Media") t.fields[part] = MediaTable(m);
+        else if (part == L"System") t.fields[part] = SystemTable(m);
+        else if (part == L"Network") t.fields[part] = NetworkTable(m);
+        else if (part == L"Keyboard") t.fields[part] = KeyboardTable(m);
+        else if (part == L"Wallpaper") t.fields[part] = WallpaperTable(m);
+        else if (part == L"User") t.fields[part] = UserTable(m);
     }
     return TableOf(std::move(t));
 }
@@ -1142,12 +1150,12 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
 }
 
 skin::Resolved Instance::Render(const Moment &moment) const {
-    const Roots roots(moment, settings_, component_->pages, views_);
+    const Roots roots(moment, *component_, settings_, views_);
     return Renderer(*component_, ids_, placements_, moment).Run(roots);
 }
 
 std::map<std::wstring, std::wstring> Instance::Authored(const Moment &moment) const {
-    const Roots roots(moment, settings_, component_->pages, views_);
+    const Roots roots(moment, *component_, settings_, views_);
     std::map<std::wstring, std::wstring> out;
     Renderer(*component_, ids_, placements_, moment, &out).Run(roots);
     return out;

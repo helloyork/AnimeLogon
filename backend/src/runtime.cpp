@@ -32,7 +32,7 @@ double SteadySeconds() {
     return (double)now.QuadPart / (double)frequency.QuadPart;
 }
 
-const char *BlockName(Block b) { return b == Block::Store ? "store" : "private"; }
+const char *BlockName(Block b) { return b == Block::Store ? "the store" : "Private"; }
 
 expr::Value EmptyTable() { return expr::Value::Of(std::make_shared<expr::Table>()); }
 
@@ -117,12 +117,14 @@ void Runtime::OpenApi() {
     state_->Protected([this](lua_State *L) {
         lua_pushlightuserdata(L, this);
         lua_setfield(L, LUA_REGISTRYINDEX, kRuntimeKey);
-        luaenv::Push(L, store_);
-        lua_setglobal(L, "store");
-        luaenv::Push(L, priv_);
-        lua_setglobal(L, "private");
+        // AnimeLogon's names are reserved: the script reads them and cannot set them.
+        luaenv::GuardGlobals(L, [](std::string_view name) { return alc::IsReserved(FromUtf8(name)); });
+        for (const char *block : {"Feed", "Store", "Private"}) {
+            lua_newtable(L);
+            luaenv::SetGlobal(L, block);
+        }
         lua_newtable(L);
-        lua_setglobal(L, "service");
+        luaenv::SetGlobal(L, "Service");
         lua_createtable(L, 0, 2);
         lua_pushstring(L, locked_ ? "locked" : "startup");
         lua_setfield(L, -2, "state");
@@ -131,27 +133,27 @@ void Runtime::OpenApi() {
             lua_pushlstring(L, user.data(), user.size());
             lua_setfield(L, -2, "user");
         }
-        lua_setglobal(L, "session");
+        luaenv::SetGlobal(L, "Session");
         // A one-time word to the frontend scripts.
         lua_pushcfunction(L, &Runtime::Signal);
-        lua_setglobal(L, "signal");
+        luaenv::SetGlobal(L, "signal");
         const struct {
             const char *name;
             lua_CFunction f;
-        } functions[] = {{"every", &Runtime::Every},         {"after", &Runtime::After},       {"on_change", &Runtime::OnChange},
-                         {"on_instances", &Runtime::OnInstances}, {"on_stop", &Runtime::OnStop}, {"fetch", &Runtime::Offline},
+        } functions[] = {{"every", &Runtime::Every},         {"after", &Runtime::After},       {"onChange", &Runtime::OnChange},
+                         {"onInstances", &Runtime::OnInstances}, {"onStop", &Runtime::OnStop}, {"fetch", &Runtime::Offline},
                          {"on_push", &Runtime::OnPush},        {"emit", &Runtime::Emit}};
         for (const auto &f : functions) {
             lua_pushcfunction(L, f.f);
-            lua_setglobal(L, f.name);
+            luaenv::SetGlobal(L, f.name);
         }
         lua_newtable(L);
         lua_pushcfunction(L, &Runtime::Offline);
         lua_setfield(L, -2, "connect");
-        lua_setglobal(L, "ws");
+        luaenv::SetGlobal(L, "ws");
         // Pictures from bytes (a fetch's binary body), for the markup to show.
         lua_pushcfunction(L, &Runtime::Picture);
-        lua_setglobal(L, "picture");
+        luaenv::SetGlobal(L, "picture");
     });
 }
 
@@ -173,18 +175,22 @@ bool Runtime::Start(const Message &start) {
         send_(m);
         return false;
     };
-    // Its declared sources, from component.alc as installed: read again here, in the sandbox.
+    // Its declared sources and its Feed modules (which keys are the Feed's), from component.alc as
+    // installed: read again here, in the sandbox.
     if (!start.bytes.empty()) {
         alc::Component c;
         std::wstring error;
         if (!alc::Parse(start.bytes, &c, &error)) return fail(L"component.alc: " + error);
         sources_ = std::move(c.sources);
+        feed_ = std::move(c.feed);
     }
     state_ = std::make_unique<luaenv::State>(start.memory ? (size_t)start.memory : luaenv::kDefaultMemory);
     if (!state_->ok()) return fail(L"the script's Lua state could not be made");
     state_->SetModules(start.modules);
     state_->SetPrint([this](const std::string &line) { Log(line); });
     OpenApi();
+    SetBlock(Block::Store, store_);
+    SetBlock(Block::Private, priv_);
     SetSecrets(secrets_);
     if (network_) OpenNetwork();
     SetInstances(start.instances);
@@ -199,7 +205,7 @@ bool Runtime::Start(const Message &start) {
     }
     state_->Protected([&](lua_State *L) {
         luaenv::Push(L, last.table() ? last : EmptyTable());
-        lua_setglobal(L, "channels");
+        luaenv::SetGlobal(L, "channels");
     });
     // AnimeLogon's program for the sources first, so it has the functions as they are given; then
     // the component's own script, when it has one.
@@ -364,48 +370,58 @@ void Runtime::FlushBlock(Block block) {
     std::vector<std::pair<std::wstring, std::wstring>> problems;
     bool replaced = false;
     state_->Protected([&](lua_State *L) {
-        if (lua_getglobal(L, BlockName(block)) != LUA_TTABLE) {
-            lua_pop(L, 1);
-            replaced = true;
-            return;
-        }
-        const int t = lua_gettop(L);
+        // The store block is two tables to the script: Feed, the keys its Feed modules fill, and
+        // Store, the rest. Private is the private block as it is.
         std::set<std::wstring> seen;
-        lua_pushnil(L);
-        while (lua_next(L, t)) {
-            if (lua_type(L, -2) != LUA_TSTRING) {
-                problems.emplace_back(L"?", L"its keys are strings");
+        for (const char *global : BlockGlobals(block)) {
+            const bool feed = std::string(global) == "Feed";
+            if (lua_getglobal(L, global) != LUA_TTABLE) {
                 lua_pop(L, 1);
-                continue;
+                replaced = true;
+                return;
             }
-            size_t n = 0;
-            const char *k = lua_tolstring(L, -2, &n);
-            const std::wstring key = FromUtf8(std::string_view(k, n));
-            seen.insert(key);
-            expr::Value v;
-            std::wstring why;
-            if (ToUtf8(key) != std::string(k, n)) {
-                problems.emplace_back(key, L"its keys are UTF-8 text");
-            } else if (!luaenv::ToValue(L, -1, &v, &why)) {
-                problems.emplace_back(key, why);
-            } else if (v.type() != expr::Value::Type::Nil && !luaenv::Same(FieldOf(snapshot, key), v)) {
-                changes.push_back({key, false, std::move(v)});
-                unkept_.erase(key);
+            const int t = lua_gettop(L);
+            lua_pushnil(L);
+            while (lua_next(L, t)) {
+                if (lua_type(L, -2) != LUA_TSTRING) {
+                    problems.emplace_back(L"?", L"its keys are strings");
+                    lua_pop(L, 1);
+                    continue;
+                }
+                size_t n = 0;
+                const char *k = lua_tolstring(L, -2, &n);
+                const std::wstring key = FromUtf8(std::string_view(k, n));
+                expr::Value v;
+                std::wstring why;
+                if (ToUtf8(key) != std::string(k, n)) {
+                    problems.emplace_back(key, L"its keys are UTF-8 text");
+                } else if (block == Block::Store && feed != IsFeedKey(key)) {
+                    problems.emplace_back(key, feed ? L"the Feed has no module of that id" : L"it is a Feed module: write it as Feed." + key);
+                } else if (!luaenv::ToValue(L, -1, &v, &why)) {
+                    seen.insert(key);
+                    problems.emplace_back(key, why);
+                } else {
+                    seen.insert(key);
+                    if (v.type() != expr::Value::Type::Nil && !luaenv::Same(FieldOf(snapshot, key), v)) {
+                        changes.push_back({key, false, std::move(v)});
+                        unkept_.erase(key);
+                    }
+                }
+                lua_pop(L, 1);
             }
             lua_pop(L, 1);
         }
-        lua_pop(L, 1);
         if (const expr::Table *was = snapshot.table())
             for (const auto &[key, value] : was->fields)
                 if (!seen.count(key)) changes.push_back({key, true, {}});
     });
     if (replaced) {
-        Log(std::string(BlockName(block)) + " stays a table -- it is set back to what was kept");
+        Log(std::string(block == Block::Store ? "Feed and Store stay tables" : "Private stays a table") + " -- set back to what was kept");
         SetBlock(block, snapshot);
         return;
     }
     for (const auto &[key, why] : problems) {
-        const std::wstring said = std::wstring(block == Block::Store ? L"store." : L"private.") + key;
+        const std::wstring said = std::wstring(block == Block::Private ? L"Private." : IsFeedKey(key) ? L"Feed." : L"Store.") + key;
         if (unkept_[said] == why) continue;
         unkept_[said] = why;
         Log(ToUtf8(said) + " cannot be kept: " + ToUtf8(why));
@@ -420,35 +436,45 @@ void Runtime::FlushBlock(Block block) {
     send_(m);
 }
 
+std::vector<const char *> Runtime::BlockGlobals(Block block) {
+    if (block == Block::Store) return {"Feed", "Store"};
+    return {"Private"};
+}
+
+bool Runtime::IsFeedKey(const std::wstring &key) const { return alc::FindModule(feed_, key) != nullptr; }
+
 void Runtime::SetBlock(Block block, const expr::Value &whole) {
     (block == Block::Store ? store_ : priv_) = whole.table() ? whole : EmptyTable();
     const expr::Value &now = block == Block::Store ? store_ : priv_;
     state_->Protected([&](lua_State *L) {
-        if (lua_getglobal(L, BlockName(block)) != LUA_TTABLE) {
-            lua_pop(L, 1);
-            lua_newtable(L);
-            lua_pushvalue(L, -1);
-            lua_setglobal(L, BlockName(block));
-        }
-        // Changed in place, so a script that holds the table sees it too.
-        const int t = lua_gettop(L);
-        std::vector<std::string> gone;
-        lua_pushnil(L);
-        while (lua_next(L, t)) {
-            lua_pop(L, 1);
-            if (lua_type(L, -1) != LUA_TSTRING || FieldOf(now, FromUtf8(lua_tostring(L, -1))).nil()) {
+        for (const char *global : BlockGlobals(block)) {
+            const bool feed = std::string(global) == "Feed";
+            if (lua_getglobal(L, global) != LUA_TTABLE) {
+                lua_pop(L, 1);
+                lua_newtable(L);
                 lua_pushvalue(L, -1);
-                lua_pushnil(L);
-                lua_rawset(L, t);  // setting an existing key to nil is safe during the walk
+                luaenv::SetGlobal(L, global);
             }
+            // Changed in place, so a script that holds the table sees it too.
+            const int t = lua_gettop(L);
+            lua_pushnil(L);
+            while (lua_next(L, t)) {
+                lua_pop(L, 1);
+                if (lua_type(L, -1) != LUA_TSTRING || FieldOf(now, FromUtf8(lua_tostring(L, -1))).nil()) {
+                    lua_pushvalue(L, -1);
+                    lua_pushnil(L);
+                    lua_rawset(L, t);  // setting an existing key to nil is safe during the walk
+                }
+            }
+            for (const auto &[key, value] : now.table()->fields) {
+                if (block == Block::Store && feed != IsFeedKey(key)) continue;
+                const std::string k = ToUtf8(key);
+                lua_pushlstring(L, k.data(), k.size());
+                luaenv::Push(L, value);
+                lua_rawset(L, t);
+            }
+            lua_pop(L, 1);
         }
-        for (const auto &[key, value] : now.table()->fields) {
-            const std::string k = ToUtf8(key);
-            lua_pushlstring(L, k.data(), k.size());
-            luaenv::Push(L, value);
-            lua_rawset(L, t);
-        }
-        lua_pop(L, 1);
     });
 }
 
@@ -460,7 +486,7 @@ void Runtime::SetInstances(const std::vector<Instance> &instances) {
             PushInstance(L, instances_[i]);
             lua_rawseti(L, -2, (lua_Integer)(i + 1));
         }
-        lua_setglobal(L, "instances");
+        luaenv::SetGlobal(L, "Instances");
     });
 }
 
@@ -479,14 +505,14 @@ void Runtime::Take(const Message &m) {
         case Kind::Instances:
             SetInstances(m.instances);
             Handlers(onInstances_, What::Instances, [](lua_State *L) {
-                lua_getglobal(L, "instances");
+                lua_getglobal(L, "Instances");
                 return 1;
             });
             break;
         case Kind::Call: {
             const std::string name = ToUtf8(m.function);
             const bool started = Run(What::Call, m.id, [&](lua_State *L) -> int {
-                if (lua_getglobal(L, "service") != LUA_TTABLE) return -1;
+                if (lua_getglobal(L, "Service") != LUA_TTABLE) return -1;
                 lua_getfield(L, -1, name.c_str());
                 lua_remove(L, -2);
                 if (!lua_isfunction(L, -1)) return -1;
@@ -644,7 +670,7 @@ void Runtime::AddWaiting(const char *name, std::function<void(uint64_t, const st
     state_->Protected([&](lua_State *L) {
         lua_pushlightuserdata(L, function);
         lua_pushcclosure(L, &Runtime::Waiting, 1);
-        lua_setglobal(L, name);
+        luaenv::SetGlobal(L, name);
     });
 }
 
@@ -702,15 +728,15 @@ int Runtime::AddHandler(lua_State *L, std::vector<int> &list, const char *name) 
 
 int Runtime::OnChange(lua_State *L) {
     Runtime *r = Of(L);
-    return r->AddHandler(L, r->onChange_, "on_change");
+    return r->AddHandler(L, r->onChange_, "onChange");
 }
 int Runtime::OnInstances(lua_State *L) {
     Runtime *r = Of(L);
-    return r->AddHandler(L, r->onInstances_, "on_instances");
+    return r->AddHandler(L, r->onInstances_, "onInstances");
 }
 int Runtime::OnStop(lua_State *L) {
     Runtime *r = Of(L);
-    return r->AddHandler(L, r->onStop_, "on_stop");
+    return r->AddHandler(L, r->onStop_, "onStop");
 }
 
 int Runtime::Signal(lua_State *L) {
@@ -998,7 +1024,7 @@ void Runtime::SetSecrets(const std::vector<std::wstring> &names) {
             lua_pop(L, 1);
             lua_newtable(L);
             lua_pushvalue(L, -1);
-            lua_setglobal(L, "secret");
+            luaenv::SetGlobal(L, "secret");
         }
         // In place, so a script that holds the table sees it change.
         const int t = lua_gettop(L);
@@ -1054,7 +1080,7 @@ void Runtime::OpenNetwork() {
                     }
                     send_(m);
                 });
-                lua_setglobal(L, "fetch");
+                luaenv::SetGlobal(L, "fetch");
             },
             &why))
         Log("fetch could not be set up: " + why);

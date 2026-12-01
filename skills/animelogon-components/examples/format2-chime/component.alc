@@ -10,15 +10,15 @@
 
 <panel anchor="bottom-left" size="7" margin="6">
   <shadow blur="0.1" opacity="0.35"/>
-  {#if time.minute == 0}
+  {#if Time.minute == 0}
     <sound src="assets/chime.m4a" volume="0.8"/>
   {/if}
   <line>
     <button action="component.page.next" sound="assets/click.m4a" pressed:scale="0.97">
-      {#if component.page == 1}
-        <text weight="semibold" figures="tabular" color={settings.ink}>{time.text}</text>
+      {#if Component.page == 1}
+        <text weight="semibold" figures="tabular" color={Settings.ink}>{Time.text}</text>
       {:else}
-        <text size="0.5" color={settings.ink} transition:fade>{time.date}</text>
+        <text size="0.5" color={Settings.ink} transition:fade>{Time.date}</text>
       {/if}
     </button>
   </line>

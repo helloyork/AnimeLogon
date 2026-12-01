@@ -2,7 +2,7 @@
 
 <!-- Tasks kept in a file on the computer, such as an Obsidian note: a sync tool reads the file and
      pushes the list on the channel todo (animelogon.exe push todo tasks.json), and the list goes
-     straight into store.tasks. sync-todo.ps1 beside this file is such a tool.
+     straight into Feed.tasks. sync-todo.ps1 beside this file is such a tool.
 
      With a backend, pressing a task on the lock screen ticks it and emits todo.done; the sync tool
      listens on that channel (animelogon.exe listen todo.done) and ticks the task in its own file.
@@ -30,8 +30,8 @@
 <script lang="lua" context="service">
   -- Pressing task i on the lock screen ticks it, or unticks it, and tells the sync tool. What changes
   -- in the store reaches the lock screen before this answer does.
-  function service.finish(i)
-    local t = store.tasks and store.tasks[i]
+  function Service.finish(i)
+    local t = Feed.tasks and Feed.tasks[i]
     if not t then return nil, "gone" end
     t.done = not t.done
     emit("todo.done", { title = t.title, done = t.done })
@@ -40,27 +40,27 @@
 </script>
 
 <panel anchor="top-left" size="4" margin="6">
-  {#if session.state == "locked"}
+  {#if Session.state == "locked"}
     <line>
-      <text weight="semibold" size="0.55" opacity="0.7" color={settings.ink}>TODAY</text>
+      <text weight="semibold" size="0.55" opacity="0.7" color={Settings.ink}>TODAY</text>
     </line>
-    {#each store.tasks as t, i}
-      {#if i <= settings.rows}
+    {#each Feed.tasks as t, i}
+      {#if i <= Settings.rows}
         <line gap="0.25">
-          <button on:press={service.finish(i)} hover:opacity="1" pressed:scale="0.97">
-            <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
-            <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={settings.ink}>{t.title}</text>
+          <button on:press={Service.finish(i)} hover:opacity="1" pressed:scale="0.97">
+            <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={Settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
+            <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={Settings.ink}>{t.title}</text>
           </button>
         </line>
       {/if}
     {:else}
       <line gap="0.25">
-        <text size="0.5" opacity="0.6" color={settings.ink}>Nothing pushed yet</text>
+        <text size="0.5" opacity="0.6" color={Settings.ink}>Nothing pushed yet</text>
       </line>
     {/each}
-  {:else if store.tasks and #store.tasks > 0}
+  {:else if Feed.tasks and #Feed.tasks > 0}
     <line>
-      <text size="0.6" opacity="0.8" color={settings.ink}>{(#store.tasks)} {(#store.tasks == 1) and "task" or "tasks"} today</text>
+      <text size="0.6" opacity="0.8" color={Settings.ink}>{(#Feed.tasks)} {(#Feed.tasks == 1) and "task" or "tasks"} today</text>
     </line>
   {/if}
 </panel>

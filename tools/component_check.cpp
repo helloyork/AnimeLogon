@@ -800,7 +800,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         const std::set<std::wstring> defined = scriptcheck::Defined(c->backend->source);
         for (const std::wstring &name : scriptcheck::Called(*c))
             if (!defined.count(name))
-                notes->push_back(L"warning: the markup calls service." + name + L", which the backend script does not seem to define (a call "
+                notes->push_back(L"warning: the markup calls Service." + name + L", which the backend script does not seem to define (a call "
                                  L"of it answers \"undefined\")");
     }
     if (c->frontend) {
@@ -860,22 +860,25 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                          (notesOnly ? Format(L"; %zu note(s)", notesOnly) : L"") +
                          L". What is filled in there is shared by every person on the computer and shows on the start-up screen too");
     }
-    // Keys the markup reads from the store that nothing here writes: a Feed module, a backend, a push
-    // channel (into). Written only by something to come, they read as nil.
+    // Keys the markup reads from the Feed and the Store that nothing here writes: a Feed module, a
+    // backend, a push channel (into), a source. Written only by something to come, they read as nil.
     {
-        std::set<std::wstring> read;
+        std::set<std::wstring> read;  // as written: Feed.<id> or Store.<key>
         for (const expr::Expression &e : c->expressions)
             for (const std::wstring &path : e.paths())
-                if (path.compare(0, 6, L"store.") == 0) read.insert(path.substr(6, path.find(L'.', 6) - 6));
+                for (const wchar_t *root : {L"Feed.", L"Store."}) {
+                    const size_t n = wcslen(root);
+                    if (path.compare(0, n, root) == 0) read.insert(path.substr(0, path.find(L'.', n)));
+                }
         for (const alc::Setting &s : c->settings)
-            if (!s.from.empty()) read.insert(s.from.substr(6, s.from.find(L'.', 6) - 6));
+            if (!s.from.empty()) read.insert(s.from.substr(0, s.from.find(L'.', 5)));
         for (const alc::Channel &ch : c->channels)
-            if (!ch.into.empty()) read.erase(ch.into);
-        for (const alc::FeedModule &m : c->feed) read.erase(m.id);
-        for (const alc::Source &src : c->sources) read.erase(src.id);
+            if (!ch.into.empty()) read.erase(L"Feed." + ch.into), read.erase(L"Store." + ch.into);
+        for (const alc::FeedModule &m : c->feed) read.erase(L"Feed." + m.id);
+        for (const alc::Source &src : c->sources) read.erase(L"Store." + src.id);
         if (!c->backend)
-            for (const std::wstring &key : read)
-                notes->push_back(L"the markup reads store." + key + L", which no Feed module, backend or push channel writes: it is always nil");
+            for (const std::wstring &name : read)
+                notes->push_back(L"the markup reads " + name + L", which no Feed module, backend, push channel or source writes: it is always nil");
     }
     // Its network list keeps to the rules, public suffixes and all, as the import requires.
     if (!netallow::CheckComponent(*c, &why)) problems->push_back(why);
@@ -890,8 +893,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
                                    : every >= 3600 && std::fmod(every, 3600) == 0  ? Format(L"%gh", every / 3600)
                                                                                    : Format(L"%gm", every / 60);
         std::wstring line = L"its source " + src.id + L" fetches " + kKinds[(int)src.kind] + L" from " + src.url + L" every " + often +
-                            L" while a person's lock screen is up (never on the start-up screen) into store." + src.id;
-        if (alc::UsesSettings(src)) line += L", once for each different setting among the placements (each placement reads its own as store." + src.id + L")";
+                            L" while a person's lock screen is up (never on the start-up screen) into Store." + src.id;
+        if (alc::UsesSettings(src)) line += L", once for each different setting among the placements (each placement reads its own as Store." + src.id + L")";
         if (src.kind == alc::SourceKind::Http) {
             std::wstring fields;
             for (const alc::SourceField &f : src.fields) fields += (fields.empty() ? L"" : L", ") + f.id + L" = " + f.json;
@@ -910,7 +913,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
         if (ch.into.empty()) {
             line += L"reaches its backend (on_push, channels." + ch.name + L")";
         } else {
-            line += L"writes store." + ch.into;
+            line += L"writes " + std::wstring(alc::FindModule(c->feed, ch.into) ? L"Feed." : L"Store.") + ch.into;
             if (const alc::FeedModule *m = alc::FindModule(c->feed, ch.into))
                 line += m->readonly || m->kind == alc::ModuleKind::Status
                             ? L", the Feed module it fills (checked by its rules)"

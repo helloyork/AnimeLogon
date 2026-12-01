@@ -1221,7 +1221,7 @@ TEST(ImportFormat2Component) {
     PlainTarget t(scratch + L"\\data");
     const std::string alcText =
         "<meta format=\"2\" name=\"Sky\" author=\"someone\"/>\n"
-        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{time.text}</text></line></panel>\n";
+        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{Time.text}</text></line></panel>\n";
     const std::string svg =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#FFD54A\"/></svg>";
     std::vector<uint8_t> dot((size_t)8 * 8 * 4, 255);
@@ -1315,7 +1315,7 @@ TEST(ImportFormat2Sound) {
     paths::CreateDirectories(src + L"\\assets\\bells");
     WriteAll(src + L"\\component.alc",
              std::string("<meta format=\"2\" name=\"Chime\"/>\n<panel><line><button action=\"wake\" sound=\"assets/click.wav\">"
-                         "<text>a</text></button></line>{#if time.minute == 0}<sound src=\"assets/bells/hour.wav\"/>{/if}</panel>\n"));
+                         "<text>a</text></button></line>{#if Time.minute == 0}<sound src=\"assets/bells/hour.wav\"/>{/if}</panel>\n"));
     const std::vector<uint8_t> click = Tone(44100, 1, 0.1), hour = Tone(48000, 2, 1.0);
     WriteAll(src + L"\\assets\\click.wav", click.data(), click.size());
     WriteAll(src + L"\\assets\\bells\\hour.wav", hour.data(), hour.size());
@@ -1395,7 +1395,7 @@ TEST(ThemePackageCarriesFormat2Component) {
     const std::string alcText =
         "<meta format=\"2\" name=\"Sky\" author=\"someone\"/>\n"
         "<settings><text id=\"words\" label=\"Words\" default=\"hi\" max=\"20\"/></settings>\n"
-        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{settings.words}</text></line></panel>\n";
+        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{Settings.words}</text></line></panel>\n";
     const std::string svg =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#FFD54A\"/></svg>";
     std::vector<uint8_t> dot((size_t)8 * 8 * 4, 200);

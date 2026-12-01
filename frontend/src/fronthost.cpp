@@ -317,6 +317,16 @@ void Screen::WriteKept(Entry &e) {
     e.keepFile = block;
 }
 
+// The store block as a script reads it, {Feed = ..., Store = ...} (alc::SplitStore).
+static expr::Value ForScript(const alc::Instance &component, const expr::Value &block) {
+    expr::Value feed, store;
+    alc::SplitStore(component.component(), block, &feed, &store);
+    auto t = std::make_shared<expr::Table>();
+    t->fields[L"Feed"] = feed;
+    t->fields[L"Store"] = store;
+    return expr::Value::Of(t);
+}
+
 expr::Value Screen::DataFor(const Entry &e) const {
     if (e.dataParts.empty() || !data_) return expr::Value::Of(std::make_shared<expr::Table>());
     alc::Moment m;
@@ -464,8 +474,8 @@ void Screen::Start(Entry &e) {
     start.line = e.line;
     start.modules = e.modules;
     const auto store = stores_.find(e.component);
-    start.store = store != stores_.end() ? store->second : componentdata::EmptyBlock();
-    e.storeSent = start.store;
+    e.storeSent = store != stores_.end() ? store->second : componentdata::EmptyBlock();
+    start.store = ForScript(*e.format2, e.storeSent);
     start.data = DataFor(e);
     e.dataSent = start.data;
     start.locked = locked_;
@@ -711,7 +721,7 @@ void Screen::Store(const std::wstring &component, const expr::Value &block) {
     e.storeSent = block;
     Message m;
     m.kind = Kind::Store;
-    m.store = block;
+    m.store = ForScript(*e.format2, block);
     e.host->Send(m);
 }
 

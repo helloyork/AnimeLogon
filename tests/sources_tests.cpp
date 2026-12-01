@@ -382,7 +382,7 @@ TEST(IcsDecodeExpandsRecurringEventsInsideTheWindow) {
     CHECK(Lua(std::string("local c = ics.decode(") + Quoted(kCalendar) + ", {from = 1795996800, to = 1796601600})\n"
                   "local list = {}\n"
                   "for _, e in ipairs(c.events) do\n"
-                  "  if e.all_day then\n"
+                  "  if e.allDay then\n"
                   "    local a, b = os.date('*t', e.start), os.date('*t', e.finish)\n"
                   "    list[#list + 1] = e.summary .. '@' .. a.day .. '-' .. b.day .. ':' .. a.hour\n"
                   "  else list[#list + 1] = e.summary .. '@' .. e.start end\n"
@@ -449,16 +449,16 @@ const wchar_t *const kWeather = LR"(<settings><place id="where" label="Place" de
 <feed><text id="city" label="City"/><secret id="key" label="Key" bind="https://api.example.com/*"/></feed>
 <network><allow url="https://api.example.com/v1/*" label="Weather"/></network>
 <sources>
-  <http id="wx" every="30m" url="https://api.example.com/v1/{settings.where.lat}/{settings.where.lon}?q={feed.city}">
+  <http id="wx" every="30m" url="https://api.example.com/v1/{Settings.where.lat}/{Settings.where.lon}?q={Feed.city}">
     <number id="temp" json="current.temp"/>
     <text id="sky" json="current.sky" max="3"/>
     <value id="hours" json="hourly" max="2"/>
     <number id="first" json="hourly[0]"/>
-    <header name="Authorization" value="Bearer {secret.key}"/>
+    <header name="Authorization" value="Bearer {Secret.key}"/>
   </http>
   <rss id="news" url="https://api.example.com/v1/feed.xml" every="1h" max="1"/>
 </sources>
-<panel><line><text>{store.wx and store.wx.temp}</text></line></panel>
+<panel><line><text>{Store.wx and Store.wx.temp}</text></line></panel>
 )";
 
 }  // namespace
@@ -485,9 +485,9 @@ TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
     const std::wstring list = L"<network><allow url=\"https://api.example.com/v1/*\" label=\"x\"/></network>\n";
     const std::wstring panel = L"<panel><text>a</text></panel>\n";
     CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://other.example.com/x\"/></sources>" + panel, L"not on the component's network list"));
-    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/{settings.city}\"/></sources>" + panel, L"names no setting"));
+    CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/{Settings.city}\"/></sources>" + panel, L"names no setting"));
     CHECK(refused(L"<settings><text id=\"h\" label=\"h\"/></settings>" + list +
-                      L"<sources><rss id=\"n\" url=\"https://{settings.h}.example.com/v1/x\"/></sources>" + panel,
+                      L"<sources><rss id=\"n\" url=\"https://{Settings.h}.example.com/v1/x\"/></sources>" + panel,
                   L"host written out"));
     CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\" every=\"1m\"/></sources>" + panel, L"from 5m to 7d"));
     CHECK(refused(list + L"<sources><http id=\"n\" url=\"https://api.example.com/v1/x\"><number id=\"a\" json=\"a..b\"/></http></sources>" + panel,
@@ -501,14 +501,14 @@ TEST(SourcesAreReadAndCheckedAgainstTheRestOfTheFile) {
     CHECK(refused(list + L"<sources><http id=\"n\" url=\"https://api.example.com/v1/x\"><number id=\"a\" json=\"a\"/>"
                          L"<header name=\"Host\" value=\"x\"/></http></sources>" + panel,
                   L"AnimeLogon's to send"));
-    CHECK(refused(L"<feed><host id=\"ha\" label=\"HA\"/></feed>" + list + L"<sources><rss id=\"n\" url=\"{feed.ha}/x\"/></sources>" + panel,
+    CHECK(refused(L"<feed><host id=\"ha\" label=\"HA\"/></feed>" + list + L"<sources><rss id=\"n\" url=\"{Feed.ha}/x\"/></sources>" + panel,
                   L"does not allow"));
     // A Feed address with its entry, and a private link that is a secret alone, are taken.
     CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><network><allow host=\"feed.ha\" label=\"HA\"/></network>"
-                L"<sources><http id=\"n\" url=\"{feed.ha}/api/states\"><text id=\"s\" json=\"state\"/></http></sources>" + panel));
+                L"<sources><http id=\"n\" url=\"{Feed.ha}/api/states\"><text id=\"s\" json=\"state\"/></http></sources>" + panel));
     CHECK(Parse(L"<feed><secret id=\"ics\" label=\"Link\" bind=\"https://calendar.example.com/*\"/></feed>"
                 L"<network><allow url=\"https://calendar.example.com/*\" label=\"c\"/></network>"
-                L"<sources><calendar id=\"cal\" url=\"{secret.ics}\" days=\"14\"/></sources>" + panel));
+                L"<sources><calendar id=\"cal\" url=\"{Secret.ics}\" days=\"14\"/></sources>" + panel));
 }
 
 TEST(SourcesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
@@ -587,7 +587,7 @@ TEST(TheSourcesProgramFetchesForEachSettingAndKeepsWhatItRead) {
 TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
     const wchar_t *alcText = LR"(<network><allow url="https://api.example.com/*" label="x"/></network>
 <sources><http id="wx" url="https://api.example.com/now"><number id="temp" json="t"/></http></sources>
-<panel><text>{store.wx.temp}</text></panel>)";
+<panel><text>{Store.wx.temp}</text></panel>)";
     // Tried long ago: due at once.
     const expr::Value before = Record({{L"wx", Record({{L"temp", Num(7)}, {L"updated", Num(1)}, {L"checked", Num(1)}})}});
     Bench b;
@@ -622,7 +622,7 @@ TEST(TheSourcesProgramKeepsTheLastValuesWhenAFetchFails) {
     CHECK(s.Of(Kind::Fetch).empty() && s.Of(Kind::Write).empty());
     // A component with a script of its own runs both, in one backend.
     Bench both;
-    CHECK(both.Start(std::wstring(alcText) + L"<script lang=\"lua\" context=\"service\">store.mine = 'yes'</script>\n", {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
+    CHECK(both.Start(std::wstring(alcText) + L"<script lang=\"lua\" context=\"service\">Store.mine = 'yes'</script>\n", {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
     CHECK(both.Store().table()->Field(L"mine").string() == L"yes");
     both.now += 1.5;
     both.runtime.Advance();
@@ -636,15 +636,15 @@ TEST(ABackendMakesPicturesFromBinaryBytesAndOnlyPixelsLeave) {
     Bench b;
     CHECK(b.Start(LR"(<network><allow url="https://img.example.com/*" label="x"/></network>
 <script lang="lua" context="service">
-function service.get()
+function Service.get()
   local res = fetch("https://img.example.com/a.png", {binary = true})
   local p, w, h = picture(res.body, 64)
-  store.pic, store.w, store.h = p, w, h
-  store.bad = select(2, picture("not an image"))
+  Store.pic, Store.w, Store.h = p, w, h
+  Store.bad = select(2, picture("not an image"))
   return true
 end
 </script>
-<panel><image src={store.pic}/></panel>)",
+<panel><image src={Store.pic}/></panel>)",
                   {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
     Message call;
     call.kind = Kind::Call;
@@ -711,7 +711,7 @@ TEST(TheServiceKeepsPicturesTheStoreNamesAndTheMarkupShowsThem) {
     componentdata::CollectPictures(id, Record({}), Record({}));
     CHECK(GetFileAttributesW(componentdata::PicturePath(id, pid).c_str()) != INVALID_FILE_ATTRIBUTES);
     // The markup shows the picture the store names, from what the screen read.
-    const auto c = Parse(L"<panel><image src={store.pic} size=\"2\"/></panel>");
+    const auto c = Parse(L"<panel><image src={Store.pic} size=\"2\"/></panel>");
     CHECK(c != nullptr);
     if (c) {
         alc::Instance placed(c, {});
@@ -743,9 +743,9 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsSources) {
                                 "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
                                 "<script lang=\"lua\" context=\"service\">\n"
                                 "local p, w, h = picture(" + Quoted(png) + ", 32)\n"
-                                "store.pic, store.w = p, w\n"
-                                "store.parsed = xml.decode('<a b=\"c\"/>').attr.b\n"
-                                "</script>\n<panel><image src={store.pic}/></panel>\n";
+                                "Store.pic, Store.w = p, w\n"
+                                "Store.parsed = xml.decode('<a b=\"c\"/>').attr.b\n"
+                                "</script>\n<panel><image src={Store.pic}/></panel>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     WriteFile(h, alcText.data(), (DWORD)alcText.size(), &wrote, nullptr);
@@ -814,7 +814,7 @@ TEST(SourcesAloneStartNoBackendOnTheStartUpScreen) {
     const std::string alcText = "<meta format=\"2\" name=\"Alone\" author=\"t\"/>\n"
                                 "<network><allow url=\"https://api.example.com/*\" label=\"x\"/></network>\n"
                                 "<sources><rss id=\"news\" url=\"https://api.example.com/feed\"/></sources>\n"
-                                "<panel><text>{store.news and store.news.title}</text></panel>\n";
+                                "<panel><text>{Store.news and Store.news.title}</text></panel>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     WriteFile(h, alcText.data(), (DWORD)alcText.size(), &wrote, nullptr);

@@ -47,33 +47,33 @@
   end
 
   local function refresh()
-    store.weather = store.weather or {}
+    Store.weather = Store.weather or {}
     local done = {}
-    for _, inst in ipairs(instances) do
+    for _, inst in ipairs(Instances) do
       local s = inst.settings
       local key = s.where.id .. "/" .. s.units
       if not done[key] then
         done[key] = true
         local temp, why = temperature(s.where, s.units)
         -- On failure the store keeps the last temperature.
-        if temp then store.weather[key] = { temp = temp, at = os.time() }
+        if temp then Store.weather[key] = { temp = temp, at = os.time() }
         else print("no temperature for " .. key .. ": " .. tostring(why)) end
       end
     end
   end
 
-  on_instances(refresh)
+  onInstances(refresh)
   every(30 * 60, refresh)
   refresh()
 </script>
 
 <panel anchor="top-right" size="4" margin="6">
-  {@const w = store.weather and store.weather[settings.where.id .. "/" .. settings.units]}
+  {@const w = Store.weather and Store.weather[Settings.where.id .. "/" .. Settings.units]}
   <line>
     {#if w}
-      <text size="1.1" weight="light" color={settings.ink}>{math.floor(w.temp + 0.5)}°</text>
+      <text size="1.1" weight="light" color={Settings.ink}>{math.floor(w.temp + 0.5)}°</text>
     {:else}
-      <text size="1.1" weight="light" opacity="0.5" color={settings.ink}>--°</text>
+      <text size="1.1" weight="light" opacity="0.5" color={Settings.ink}>--°</text>
     {/if}
   </line>
 </panel>

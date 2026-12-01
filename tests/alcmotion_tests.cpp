@@ -231,7 +231,7 @@ TEST(alcmotion_evaluation_keeps_elements_apart_and_says_what_moves) {
         L"<panel transition:fade={{ duration = 0.8, delay = 0.1 }}>"
         L"{#each {1, 2} as n}<line in:rise><text size={tween(n, 2)} color={spring('#FF0000')}>{n}"
         L"<animate attribute=\"dx\" values=\"0; 1\" duration=\"3\"/></text></line>{/each}"
-        L"<line><bar value={tween(battery.level, 0.5)}/><text>{tween(battery.percent, 1)}</text></line></panel>",
+        L"<line><bar value={tween(Battery.level, 0.5)}/><text>{tween(Battery.percent, 1)}</text></line></panel>",
         &s);
     CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 3);
     if (r.panels.size() != 1 || r.panels[0].lines.size() != 3) return;
@@ -265,7 +265,7 @@ TEST(alcmotion_evaluation_keeps_elements_apart_and_says_what_moves) {
 
 TEST(alcmotion_attributes_ease_toward_new_values) {
     Canvas c;
-    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width={tween((battery.level or 0) * 4, 1)} "
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width={tween((Battery.level or 0) * 4, 1)} "
                  L"height=\"1\" color=\"#FF0000\"/></line></panel>",
                  25));
     c.Draw();
@@ -284,7 +284,7 @@ TEST(alcmotion_attributes_ease_toward_new_values) {
     CHECK(Near(width(), px * 3.0f, 2.0f) && !c.view.Animating());
 
     // A spring overshoots and settles.
-    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width={spring((battery.level or 0) * 4, 0.2, 0.3)} "
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><line><shape kind=\"rect\" width={spring((Battery.level or 0) * 4, 0.2, 0.3)} "
                  L"height=\"1\"/></line></panel>",
                  25));
     c.clock = 10.0;
@@ -300,7 +300,7 @@ TEST(alcmotion_attributes_ease_toward_new_values) {
     CHECK(Near(c.view.Drawn().panels[0].lines[0].texts[0].length, 3.0f, 0.01f) && !c.view.Animating());
 
     // A number written as the words counts its way there.
-    CHECK(c.Show(L"<panel anchor=\"center\"><text>{tween(battery.percent, 1)}</text></panel>", 20));
+    CHECK(c.Show(L"<panel anchor=\"center\"><text>{tween(Battery.percent, 1)}</text></panel>", 20));
     c.clock = 20.0;
     c.Draw();
     c.SetBattery(60);
@@ -314,7 +314,7 @@ TEST(alcmotion_attributes_ease_toward_new_values) {
 
 TEST(alcmotion_transitions_bring_elements_in_and_take_them_out) {
     Canvas c;
-    const std::wstring markup = L"{#if battery.percent > 50}<panel anchor=\"center\" size=\"20\" transition:fade={{ duration = 1 }}>"
+    const std::wstring markup = L"{#if Battery.percent > 50}<panel anchor=\"center\" size=\"20\" transition:fade={{ duration = 1 }}>"
                                 L"<line><shape kind=\"rect\" width=\"2\" height=\"2\" color=\"#FF0000\"/></line></panel>{/if}";
     CHECK(c.Show(markup, 75));
     CHECK(Canvas::Reddest(c.Draw()) == 255);  // there from the first, without its way in
@@ -333,7 +333,7 @@ TEST(alcmotion_transitions_bring_elements_in_and_take_them_out) {
     CHECK(Canvas::Reddest(c.Draw()) == 255 && !c.view.Animating());
 
     // A line rising in among others; an element going out keeps its place until it is gone.
-    CHECK(c.Show(L"<panel anchor=\"center\" size=\"10\">{#if battery.percent > 50}<line in:rise out:fade={{ duration = 0.4 }}>"
+    CHECK(c.Show(L"<panel anchor=\"center\" size=\"10\">{#if Battery.percent > 50}<line in:rise out:fade={{ duration = 0.4 }}>"
                  L"<text>up</text></line>{/if}<line><text>stays</text></line></panel>",
                  25));
     c.clock = 5.0;
@@ -673,13 +673,13 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     CHECK(Fails(L"<panel resize=\"free\"><text>a</text></panel>", L"resize=\"free\" is for a panel with layout=\"free\""));
     CHECK(Fails(L"<panel label={\"Clock\"}><text>a</text></panel>", L"a panel's label is written as words"));
     // What a panel holds reads its box; nothing outside a panel does.
-    CHECK(Fails(L"{#if panel.width}<panel><text>a</text></panel>{/if}", L"unknown name panel"));
+    CHECK(Fails(L"{#if Panel.width}<panel><text>a</text></panel>{/if}", L"Panel is not something the markup reads"));
 
     // The panels in the order written, those in blocks counted.
     const auto c = Compile(L"<panel label=\"Clock\"><text>a</text></panel>"
                            L"{#if false}<panel resize=\"none\"><text>b</text></panel>{/if}"
                            L"<panel layout=\"free\" width=\"3\" height=\"2\" resize=\"free\" anchor=\"bottom-right\" size={4 + 2}>"
-                           L"<shape kind=\"rect\" x={panel.width / 2} y={panel.height / 2} width=\"1\" height=\"1\" color=\"#FF0000\"/>"
+                           L"<shape kind=\"rect\" x={Panel.width / 2} y={Panel.height / 2} width=\"1\" height=\"1\" color=\"#FF0000\"/>"
                            L"</panel>");
     CHECK(c && c->panels.size() == 3);
     if (!c || c->panels.size() != 3) return;
@@ -738,7 +738,7 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
 
     // Drawn: moved, made larger and its box widened, what it holds placed by the new box.
     const std::wstring box = L"<panel layout=\"free\" width=\"2\" height=\"2\" resize=\"free\" anchor=\"top-left\" margin=\"0\" size=\"10\">"
-                             L"<shape kind=\"rect\" x={panel.width - 0.5} y=\"1\" width=\"1\" height=\"1\" color=\"#FF0000\"/></panel>";
+                             L"<shape kind=\"rect\" x={Panel.width - 0.5} y=\"1\" width=\"1\" height=\"1\" color=\"#FF0000\"/></panel>";
     Canvas plain;
     CHECK(plain.Show(box));
     plain.Draw();
@@ -790,7 +790,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     CHECK(alc::Parse(ToUtf8(L"<meta format=\"2\" name=\"T\" pages=\"3\"/>"
                             L"<panel><line><button action=\"component.page.next\" longpress=\"wake\" hover:opacity=\"0.8\" pressed:scale=\"0.9\">"
                             L"<shape kind=\"rect\" width=\"1\" height=\"1\" color=\"#FFFFFF\" pressed:color=\"#FF0000\"/>"
-                            L"<text>Next {component.page}/{component.pages}</text></button></line></panel>"),
+                            L"<text>Next {Component.page}/{Component.pages}</text></button></line></panel>"),
                      c.get(), nullptr));
     alc::Moment m = At();
     m.page = 2;
@@ -859,16 +859,16 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     // A slider sets a value AnimeLogon can set, named alone; it holds nothing and sits where an
     // inline element does, though not in a button.
     CHECK(Fails(L"<panel><slider/></panel>", L"a <slider> needs bind:value"));
-    CHECK(Fails(L"<panel><slider bind:value={battery.level}/></panel>",
-                L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume"));
-    CHECK(Fails(L"<panel><slider bind:value={system.volume * 2}/></panel>", L"a <slider> sets system.volume"));
-    CHECK(Fails(L"<panel><slider bind:value={system.volume}></slider></panel>", L"<slider> holds nothing"));
-    CHECK(Fails(L"<panel><button action=\"wake\"><slider bind:value={system.volume}/></button></panel>", L"<button> cannot hold <slider>"));
-    CHECK(Fails(L"<panel><slider bind:value={system.volume} value=\"0.5\"/></panel>", L"<slider> has no attribute value"));
-    CHECK(Fails(L"<panel><slider bind:value={system.volume} thumb=\"3\"/></panel>", L"is not a value for thumb"));
-    CHECK(Fails(L"<panel><slider bind:value={system.volume} hover:color=\"#FF0000\" pressed:step=\"0.1\"/></panel>",
+    CHECK(Fails(L"<panel><slider bind:value={Battery.level}/></panel>",
+                L"a <slider> sets System.volume, System.brightness, Media.progress or Wallpaper.volume"));
+    CHECK(Fails(L"<panel><slider bind:value={System.volume * 2}/></panel>", L"a <slider> sets System.volume"));
+    CHECK(Fails(L"<panel><slider bind:value={System.volume}></slider></panel>", L"<slider> holds nothing"));
+    CHECK(Fails(L"<panel><button action=\"wake\"><slider bind:value={System.volume}/></button></panel>", L"<button> cannot hold <slider>"));
+    CHECK(Fails(L"<panel><slider bind:value={System.volume} value=\"0.5\"/></panel>", L"<slider> has no attribute value"));
+    CHECK(Fails(L"<panel><slider bind:value={System.volume} thumb=\"3\"/></panel>", L"is not a value for thumb"));
+    CHECK(Fails(L"<panel><slider bind:value={System.volume} hover:color=\"#FF0000\" pressed:step=\"0.1\"/></panel>",
                 L"pressed:step is not an attribute that can change on <slider>"));
-    CHECK(Compile(L"<panel><line><slider bind:value={ system.brightness } thumb=\"0.4\" hover:thumb=\"0.5\"/></line></panel>") != nullptr);
+    CHECK(Compile(L"<panel><line><slider bind:value={ System.brightness } thumb=\"0.4\" hover:thumb=\"0.5\"/></line></panel>") != nullptr);
 
     // The system actions, written as words.
     alc::SystemAction a;
@@ -880,8 +880,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     CHECK(alc::ParseSystemAction(L"system.mute.toggle", &a) && a.what == alc::SystemAction::What::Mute);
     CHECK(alc::ParseSystemAction(L"display.off", &a) && a.what == alc::SystemAction::What::Display);
     for (const wchar_t *bad : {L"system.volume.step:5", L"system.volume.step:+0", L"system.volume.step:+101", L"system.volume.set:101",
-                               L"system.volume.set:05", L"system.volume.set:-1", L"system.volume.set:", L"system.mute.on",
-                               L"system.brightness", L"display.on", L"system.volume.step:+5 "})
+                               L"system.volume.set:05", L"system.volume.set:-1", L"system.volume.set:", L"System.mute.on",
+                               L"System.brightness", L"display.on", L"system.volume.step:+5 "})
         CHECK(!alc::ParseSystemAction(bad, nullptr) && !alc::IsAction(bad, 1));
     CHECK(alc::IsAction(L"display.off", 1) && alc::IsAction(L"system.volume.step:-2", 1));
     CHECK(Compile(L"<panel><line><button action=\"system.mute.toggle\" wheel-up=\"system.volume.step:+2\" "
@@ -894,8 +894,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     d.system.device = L"Speakers";
     d.system.brightness = 0.75f;
     auto c = std::make_shared<alc::Component>();
-    CHECK(alc::Parse(ToUtf8(kMeta + L"<panel><line><text>{system.volume} {system.mute} {system.device} {system.brightness}</text>"
-                                    L"<slider bind:value={system.volume} length=\"4\" thumb=\"0.3\" step=\"0.1\" hover:thumb=\"0.5\" "
+    CHECK(alc::Parse(ToUtf8(kMeta + L"<panel><line><text>{System.volume} {System.mute} {System.device} {System.brightness}</text>"
+                                    L"<slider bind:value={System.volume} length=\"4\" thumb=\"0.3\" step=\"0.1\" hover:thumb=\"0.5\" "
                                     L"pressed:thickness=\"0.3\"/></line></panel>"),
                      c.get(), nullptr));
     CHECK(alc::Instance(c, {}).reads().system);
@@ -922,7 +922,7 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     // Drawn: pressed along its track, at least kGrip em tall, its ends where the track's are.
     Canvas flow;
     CHECK(flow.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\"><line><text>A</text>"
-                    L"<slider bind:value={system.volume} length=\"4\" thickness=\"0.1\" space=\"1\" color=\"#FF0000\"/></line></panel>"));
+                    L"<slider bind:value={System.volume} length=\"4\" thickness=\"0.1\" space=\"1\" color=\"#FF0000\"/></line></panel>"));
     flow.Draw();
     const float em = Canvas::kHeight * 0.2f;
     const std::vector<SkinView::Region> regions = flow.view.Regions(0);
@@ -937,7 +937,7 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     // Turned upright in a free panel, empty at the bottom: its ends are one above the other.
     Canvas upright;
     CHECK(upright.Show(L"<panel anchor=\"top-left\" margin=\"0\" size=\"20\" layout=\"free\" width=\"4\" height=\"4\">"
-                       L"<slider x=\"2\" y=\"2\" rotate=\"-90\" bind:value={system.volume} length=\"3\" thumb=\"0.4\"/></panel>"));
+                       L"<slider x=\"2\" y=\"2\" rotate=\"-90\" bind:value={System.volume} length=\"3\" thumb=\"0.4\"/></panel>"));
     upright.Draw();
     const std::vector<SkinView::Region> standing = upright.view.Regions(0);
     CHECK(standing.size() == 1);
@@ -962,17 +962,17 @@ TEST(alcmotion_wallpaper_actions_and_data) {
     CHECK(alc::ParseWallpaperAction(L"wallpaper.play", &a) && a.what == alc::WallpaperAction::What::Play);
     CHECK(alc::ParseWallpaperAction(L"wallpaper.pause", &a) && a.what == alc::WallpaperAction::What::Pause);
     for (const wchar_t *bad : {L"wallpaper.volume.step:5", L"wallpaper.volume.step:+0", L"wallpaper.volume.set:101", L"wallpaper.volume.set:07",
-                               L"wallpaper.volume", L"wallpaper.mute", L"wallpaper.sound.toggle", L"wallpaper.pause.toggle", L"wallpaper",
+                               L"Wallpaper.volume", L"Wallpaper.mute", L"Wallpaper.sound.toggle", L"wallpaper.pause.toggle", L"wallpaper",
                                L"theme.next:2", L"theme.random", L"scene.set:speed=2"})
         CHECK(!alc::ParseWallpaperAction(bad, nullptr) && !alc::IsAction(bad, 1));
     CHECK(alc::IsAction(L"theme.next", 1) && alc::IsAction(L"theme.previous", 1) && alc::IsAction(L"wallpaper.toggle", 1));
-    CHECK(alc::IsBindable(L"wallpaper.volume") && !alc::IsBindable(L"wallpaper.mute"));
+    CHECK(alc::IsBindable(L"Wallpaper.volume") && !alc::IsBindable(L"Wallpaper.mute"));
     CHECK(Compile(L"<keys take=\"right\" action=\"theme.next\"/><panel><line><button action=\"theme.previous\"><text>a</text></button>"
                   L"<button action=\"wallpaper.toggle\" longpress=\"wallpaper.mute.toggle\"><text>b</text></button></line></panel>") != nullptr);
 
     // Evaluated: what the wallpaper is now, and a slider on the music's level.
-    const auto c = Compile(L"<panel><line><text>{wallpaper.volume} {wallpaper.mute} {wallpaper.paused}</text>"
-                           L"<slider bind:value={wallpaper.volume} step=\"0.05\"/></line></panel>");
+    const auto c = Compile(L"<panel><line><text>{Wallpaper.volume} {Wallpaper.mute} {Wallpaper.paused}</text>"
+                           L"<slider bind:value={Wallpaper.volume} step=\"0.05\"/></line></panel>");
     CHECK(c != nullptr);
     if (!c) return;
     CHECK(!alc::Instance(c, {}).reads().system && !alc::Instance(c, {}).reads().media);
@@ -994,7 +994,7 @@ TEST(alcmotion_wallpaper_actions_and_data) {
 
 TEST(alcmotion_sounds_come_in) {
     // Written: a <sound> in a panel or a line, a sound in assets/ named outright; a button's sound too.
-    CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\" volume={settings.x}/></line></panel>") ==
+    CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\" volume={Settings.x}/></line></panel>") ==
           nullptr);  // no setting x
     CHECK(Compile(L"<panel><sound src=\"assets/chime.wav\" volume=\"0.5\"/><line><sound src=\"assets/a.mp3\"/></line>"
                   L"<line><button action=\"wake\" sound=\"assets/click.wav\"><text>a</text></button></line></panel>") != nullptr);
@@ -1012,7 +1012,7 @@ TEST(alcmotion_sounds_come_in) {
 
     // Evaluated: what is in the component this time, each known by its key.
     const auto c = Compile(L"<panel><line><button action=\"wake\" sound=\"assets/click.wav\"><text>a</text></button></line>"
-                           L"{#if battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}</panel>");
+                           L"{#if Battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}</panel>");
     CHECK(c != nullptr);
     if (!c) return;
     data::Snapshot d;
@@ -1026,7 +1026,7 @@ TEST(alcmotion_sounds_come_in) {
 
     // On the screen: a sound plays as it comes in, not when the component first shows.
     Canvas low;
-    CHECK(low.Show(L"<panel>{#if battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}<line><text>a</text></line></panel>", 10));
+    CHECK(low.Show(L"<panel>{#if Battery.percent < 20}<sound src=\"assets/low.wav\" volume=\"0.5\"/>{/if}<line><text>a</text></line></panel>", 10));
     CHECK(low.view.TakeSounds().empty());  // there from the start
     low.SetBattery(50);
     CHECK(low.view.TakeSounds().empty());
@@ -1060,7 +1060,7 @@ TEST(alcmotion_media_controls_read_what_plays) {
     // A slider on where the track is, and buttons that ask things of what plays.
     const auto c = Compile(L"<panel><line><button action=\"media.previous\"><text>a</text></button>"
                            L"<button action=\"media.toggle\" wheel-up=\"media.seek:+10\" wheel-down=\"media.seek:-10\"><text>b</text></button>"
-                           L"<slider bind:value={media.progress}/></line></panel>");
+                           L"<slider bind:value={Media.progress}/></line></panel>");
     CHECK(c != nullptr);
     if (!c) return;
     const alc::Reads reads = alc::Instance(c, {}).reads();
@@ -1074,7 +1074,7 @@ TEST(alcmotion_media_controls_read_what_plays) {
     CHECK(r.buttons.size() == 3 && r.panels.size() == 1);
     if (r.buttons.size() != 3 || r.panels.size() != 1) return;
     CHECK(r.buttons[2].binds == L"media.progress" && Near(r.panels[0].lines[0].texts[2].fraction, 0.25f, 0.001f));
-    CHECK(Fails(L"<panel><slider bind:value={media.position}/></panel>", L"media.progress or wallpaper.volume, not media.position"));
+    CHECK(Fails(L"<panel><slider bind:value={Media.position}/></panel>", L"Media.progress or Wallpaper.volume, not Media.position"));
 }
 
 TEST(alcmotion_reflections_mirror_fade_and_fold) {

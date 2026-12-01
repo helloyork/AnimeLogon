@@ -13,14 +13,14 @@
   {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
     <!-- Moved up from the middle, then turned about it. -->
     <shape x="2" y="2" width="0.08" height={a % 90 == 0 and 0.4 or 0.25} dy="-1.6" rotate={a}
-           color={settings.ink} opacity="0.8"/>
+           color={Settings.ink} opacity="0.8"/>
   {/each}
   <shape x="2" y="2" origin="bottom" width="0.14" height="1.05" radius="0.07"
-         rotate={time.hour % 12 * 30 + time.minute / 2} color={settings.ink}/>
+         rotate={Time.hour % 12 * 30 + Time.minute / 2} color={Settings.ink}/>
   <shape x="2" y="2" origin="bottom" width="0.09" height="1.5" radius="0.045"
-         rotate={time.minute * 6 + time.second / 10} color={settings.ink}/>
-  {#if settings.seconds}
-    <shape x="2" y="2" origin="bottom" width="0.035" height="1.6" rotate={time.second * 6} color="#FF6060"/>
+         rotate={Time.minute * 6 + Time.second / 10} color={Settings.ink}/>
+  {#if Settings.seconds}
+    <shape x="2" y="2" origin="bottom" width="0.035" height="1.6" rotate={Time.second * 6} color="#FF6060"/>
   {/if}
   <shape kind="ellipse" x="2" y="2" width="0.22" height="0.22" color="#FF6060"/>
   <shape kind="ellipse" x="2" y="0.85" width="0.12" height="0.12" color="#FF6060">

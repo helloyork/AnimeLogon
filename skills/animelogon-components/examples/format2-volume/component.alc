@@ -12,24 +12,24 @@
   <line>
     <button action="system.mute.toggle" wheel-up="system.volume.step:+2" wheel-down="system.volume.step:-2"
             hover:opacity="1" pressed:scale="0.88">
-      <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={settings.ink}>{system.mute and "\u{E74F}" or "\u{E767}"}</text>
+      <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={Settings.ink}>{System.mute and "\u{E74F}" or "\u{E767}"}</text>
     </button>
-    <slider bind:value={system.volume} length="5" thickness="0.08" thumb="0.3" space="0.35" color={settings.ink}
-            track={settings.ink} opacity={system.mute and 0.45 or 1} hover:thumb="0.38" pressed:thickness="0.12"/>
-    <text size="0.5" figures="tabular" space="0.35" opacity="0.75" color={settings.ink}>{system.volume and math.floor(system.volume * 100 + 0.5) or "--"}</text>
+    <slider bind:value={System.volume} length="5" thickness="0.08" thumb="0.3" space="0.35" color={Settings.ink}
+            track={Settings.ink} opacity={System.mute and 0.45 or 1} hover:thumb="0.38" pressed:thickness="0.12"/>
+    <text size="0.5" figures="tabular" space="0.35" opacity="0.75" color={Settings.ink}>{System.volume and math.floor(System.volume * 100 + 0.5) or "--"}</text>
   </line>
-  {#if system.brightness}
+  {#if System.brightness}
     <line gap="0.35">
-      <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={settings.ink}>&#xE706;</text>
-      <slider bind:value={system.brightness} length="5" thickness="0.08" thumb="0.3" space="0.35" step="0.05"
-              color={settings.ink} track={settings.ink} hover:thumb="0.38" pressed:thickness="0.12"/>
-      <text size="0.5" figures="tabular" space="0.35" opacity="0.75" color={settings.ink}>{math.floor(system.brightness * 100 + 0.5)}</text>
+      <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={Settings.ink}>&#xE706;</text>
+      <slider bind:value={System.brightness} length="5" thickness="0.08" thumb="0.3" space="0.35" step="0.05"
+              color={Settings.ink} track={Settings.ink} hover:thumb="0.38" pressed:thickness="0.12"/>
+      <text size="0.5" figures="tabular" space="0.35" opacity="0.75" color={Settings.ink}>{math.floor(System.brightness * 100 + 0.5)}</text>
     </line>
   {/if}
   <line gap="0.35">
     <button action="display.off" hover:opacity="1" pressed:scale="0.92">
-      <text font="Segoe Fluent Icons" size="0.5" opacity="0.6" color={settings.ink}>&#xE708;</text>
-      <text size="0.45" space="0.3" opacity="0.6" color={settings.ink}>Screen off</text>
+      <text font="Segoe Fluent Icons" size="0.5" opacity="0.6" color={Settings.ink}>&#xE708;</text>
+      <text size="0.45" space="0.3" opacity="0.6" color={Settings.ink}>Screen off</text>
     </button>
   </line>
 </panel>

@@ -1645,7 +1645,7 @@ int IcsDecode(lua_State *L) {
         lua_pushinteger(L, (lua_Integer)o.finish);
         lua_setfield(L, -2, "finish");
         lua_pushboolean(L, o.allDay);
-        lua_setfield(L, -2, "all_day");
+        lua_setfield(L, -2, "allDay");
         lua_pushboolean(L, o.recurring);
         lua_setfield(L, -2, "recurring");
         lua_rawseti(L, -2, ++i);

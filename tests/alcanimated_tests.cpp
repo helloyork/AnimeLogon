@@ -357,7 +357,7 @@ TEST(alcanimated_segment_values_read) {
 
     // The reader takes them on an <image>, written or computed; nothing else takes them.
     CHECK(Compile(L"<panel><image src=\"assets/a.json\" segment=\"play\" loop=\"false\"/></panel>"));
-    CHECK(Compile(L"<panel><image src=\"assets/a.gif\" segment={time.second % 10 < 5 and \"a\" or \"b\"} loop={true}/></panel>"));
+    CHECK(Compile(L"<panel><image src=\"assets/a.gif\" segment={Time.second % 10 < 5 and \"a\" or \"b\"} loop={true}/></panel>"));
     CHECK(Fails(L"<panel><image src=\"assets/a.gif\" segment=\"30-12\"/></panel>", L"is not a value for segment"));
     CHECK(Fails(L"<panel><image src=\"assets/a.gif\" loop=\"once\"/></panel>", L"is not a value for loop"));
     CHECK(Fails(L"<panel><text segment=\"a\">x</text></panel>", L"has no attribute segment"));
@@ -402,7 +402,7 @@ TEST(alcanimated_lottie_is_drawn_as_large_as_it_is_shown) {
     CHECK(c && alc::ImageShare(*c, L"assets/a.json") == 6.0f && alc::ImageShare(*c, L"assets/b.json") == 30.0f &&
           alc::ImageShare(*c, L"assets/c.json") == 0.0f);
     // An image whose src is computed may show any of them, at a computed size of 1 em.
-    const auto d = Compile(L"<panel size={4 + 2}><image src=\"assets/{time.second}.json\" size={2}/></panel>"
+    const auto d = Compile(L"<panel size={4 + 2}><image src=\"assets/{Time.second}.json\" size={2}/></panel>"
                            L"<panel size=\"4\"><image src=\"assets/a.json\" size=\"1.5\"/></panel>");
     CHECK(d && alc::ImageShare(*d, L"assets/a.json") == 10.0f && alc::ImageShare(*d, L"assets/z.json") == 10.0f);
     CHECK(LottieSide(0.0f) == kLottieSideUnseen && LottieSide(4.0f) == 130 && LottieSide(1.0f) == kMinLottieSide &&
@@ -576,7 +576,7 @@ TEST(alcanimated_segments_play_on_the_clock) {
     // when it began.
     Canvas c;
     CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" "
-                 L"segment={battery.level > 0.5 and \"b\" or \"a\"}/></panel>"));
+                 L"segment={Battery.level > 0.5 and \"b\" or \"a\"}/></panel>"));
     c.clock = 10.0;
     CHECK(c.Frame() == 3 && !c.view.Animating());
     c.clock = 10.15;
@@ -645,7 +645,7 @@ TEST(alcanimated_import_keeps_frames_and_parts_the_elevated_helper_checks) {
     paths::CreateDirectories(src + L"\\assets");
     const std::string alc =
         "<meta format=\"2\" name=\"Moving\"/>\n"
-        "<panel size=\"4\"><line><image src=\"assets/eq.json\" segment={time.second % 10 < 5 and \"red\" or \"blue\"}/>"
+        "<panel size=\"4\"><line><image src=\"assets/eq.json\" segment={Time.second % 10 < 5 and \"red\" or \"blue\"}/>"
         "<image src=\"assets/a.png\"/></line></panel>\n";
     ApngFrame red{SolidPng(4, 4, 0, 0, 255)}, blue{SolidPng(4, 4, 255, 0, 0)};
     const std::vector<uint8_t> apng = Apng({red, blue});

@@ -67,6 +67,68 @@ int Trampoline(lua_State *L) {
 
 State *Of(lua_State *L) { return *static_cast<State **>(lua_getextraspace(L)); }
 
+int State::SetGuarded(lua_State *L) {
+    // (globals, key, value): a reserved name is refused, anything else set as it would be.
+    State *self = Of(L);
+    if (lua_type(L, 2) == LUA_TSTRING && self->reserved_) {
+        size_t n = 0;
+        const char *name = lua_tolstring(L, 2, &n);
+        if (self->reserved_(std::string_view(name, n))) return luaL_error(L, "%s is a reserved name: it is AnimeLogon's", name);
+    }
+    lua_rawset(L, 1);
+    return 0;
+}
+
+void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved) {
+    State *self = Of(L);
+    self->reserved_ = std::move(reserved);
+    lua_newtable(L);
+    const int builtins = lua_gettop(L);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+    const int globals = lua_gettop(L);
+    // Those set already move behind the guard.
+    std::vector<std::string> names;
+    lua_pushnil(L);
+    while (lua_next(L, globals)) {
+        lua_pop(L, 1);
+        if (lua_type(L, -1) == LUA_TSTRING) {
+            size_t n = 0;
+            const char *name = lua_tolstring(L, -1, &n);
+            if (self->reserved_(std::string_view(name, n))) names.emplace_back(name, n);
+        }
+    }
+    for (const std::string &name : names) {
+        lua_pushlstring(L, name.data(), name.size());
+        lua_pushvalue(L, -1);
+        lua_rawget(L, globals);
+        lua_rawset(L, builtins);
+        lua_pushlstring(L, name.data(), name.size());
+        lua_pushnil(L);
+        lua_rawset(L, globals);
+    }
+    lua_createtable(L, 0, 2);
+    lua_pushvalue(L, builtins);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, &State::SetGuarded);
+    lua_setfield(L, -2, "__newindex");
+    lua_setmetatable(L, globals);
+    lua_pushvalue(L, builtins);
+    self->builtins_ = luaL_ref(L, LUA_REGISTRYINDEX);
+    lua_pop(L, 2);
+}
+
+void SetGlobal(lua_State *L, const char *name) {
+    State *self = Of(L);
+    if (self->builtins_ >= 0 && self->reserved_ && self->reserved_(name)) {
+        lua_rawgeti(L, LUA_REGISTRYINDEX, self->builtins_);
+        lua_insert(L, -2);
+        lua_setfield(L, -2, name);
+        lua_pop(L, 1);
+        return;
+    }
+    lua_setglobal(L, name);
+}
+
 State::State(size_t memoryLimit) : limit_(memoryLimit) {
     L_ = lua_newstate(&State::Allocate, this);
     if (!L_) return;

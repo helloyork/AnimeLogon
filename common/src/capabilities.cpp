@@ -96,11 +96,11 @@ const Rule kRules[] = {
     {"media_control", [](const Component &, const Reads &r, const Asks &, Details *) { return r.controlsMedia; }},
     {"volume",
      [](const Component &, const Reads &, const Asks &a, Details *) {
-         return Sets(a, {SystemAction::What::Volume, SystemAction::What::Mute}, L"system.volume");
+         return Sets(a, {SystemAction::What::Volume, SystemAction::What::Mute}, L"System.volume");
      }},
     {"brightness",
      [](const Component &, const Reads &, const Asks &a, Details *) {
-         return Sets(a, {SystemAction::What::Brightness}, L"system.brightness");
+         return Sets(a, {SystemAction::What::Brightness}, L"System.brightness");
      }},
     {"keys",
      [](const Component &c, const Reads &, const Asks &, Details *d) {

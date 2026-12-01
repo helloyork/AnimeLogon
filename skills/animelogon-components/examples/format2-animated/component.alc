@@ -8,12 +8,12 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
-{#if media.state ~= "none"}
+{#if Media.state ~= "none"}
   <panel anchor="bottom-left" size="4" margin="6">
     <shadow blur="0.1" opacity="0.35"/>
     <line>
-      <image src="assets/equalizer.json" size="1.2" segment={media.state == "playing" and "playing" or "paused"}/>
-      <text size="0.7" max="12" space="0.3" color={settings.ink}>{media.title}</text>
+      <image src="assets/equalizer.json" size="1.2" segment={Media.state == "playing" and "playing" or "paused"}/>
+      <text size="0.7" max="12" space="0.3" color={Settings.ink}>{Media.title}</text>
     </line>
   </panel>
 {/if}

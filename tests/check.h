@@ -36,6 +36,7 @@ inline int RunAll() {
         const int before = Failures();
         c.run();
         std::printf("%s  %s\n", Failures() == before ? "ok  " : "FAIL", c.name);
+        std::fflush(stdout);  // so that a test that crashes the run is the one after the last line
     }
     std::printf("%d failure(s)\n", Failures());
     return Failures() ? 1 : 0;

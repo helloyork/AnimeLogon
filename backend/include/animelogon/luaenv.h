@@ -97,10 +97,28 @@ private:
     volatile long interrupt_ = 0;
     Modules modules_;
     std::function<void(const std::string &)> print_;
+    // GuardGlobals: which names are reserved, and the table they live in (a registry reference).
+    std::function<bool(std::string_view)> reserved_;
+    int builtins_ = -2;  // LUA_NOREF
+
+    friend void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved);
+    friend void SetGlobal(lua_State *L, const char *name);
+    static int SetGuarded(lua_State *L);
 };
 
 // The State a Lua function runs in (each state keeps a pointer to its State).
 State *Of(lua_State *L);
+
+// --- reserved names ----------------------------------------------------------------------------
+//
+// The names AnimeLogon gives a script (alc::ReservedNames) live in a table of their own behind the
+// globals: a script reads Store or every as a global, but setting one -- to anything, nil too --
+// fails with "<name> is a reserved name". GuardGlobals moves those already set there and puts the
+// guard on the globals; from then on the host sets globals with SetGlobal, which goes past the guard
+// for a reserved name.
+void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved);
+// Sets the global `name` to the value on top of the stack, popping it.
+void SetGlobal(lua_State *L, const char *name);
 
 // Whether `source` compiles as Lua 5.4 text: false with `error` saying "line N: what", N counted
 // from `firstLine`. Nothing runs.
@@ -136,7 +154,7 @@ void OpenJson(lua_State *L);
 //                           `max` items (100; at most 1000) in the feed's order. Dates are Unix
 //                           seconds; titles and summaries plain text, HTML taken out.
 // ics.decode(text [, {from, to, max}])  an iCalendar file: {name, events = {{summary, location,
-//                           description, uid, start, finish, all_day, recurring}...}} sorted by
+//                           description, uid, start, finish, allDay, recurring}...}} sorted by
 //                           start. With from and to (Unix seconds, at most a year apart) each event's
 //                           occurrences inside the window, recurring ones expanded (FREQ DAILY to
 //                           YEARLY with INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, WKST;

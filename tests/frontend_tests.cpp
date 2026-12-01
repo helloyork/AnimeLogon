@@ -30,6 +30,14 @@ namespace {
 
 const std::wstring kMeta = L"<meta format=\"2\" name=\"Front\" author=\"t\" pages=\"3\"/>\n";
 
+// A store block as the screen sends it to a script: no Feed modules, everything in Store.
+expr::Value ForScript(const expr::Value &store) {
+    auto t = std::make_shared<expr::Table>();
+    t->fields[L"Feed"] = expr::Value::Of(std::make_shared<expr::Table>());
+    t->fields[L"Store"] = store.table() ? store : expr::Value::Of(std::make_shared<expr::Table>());
+    return expr::Value::Of(t);
+}
+
 std::shared_ptr<alc::Component> Parse(const std::wstring &text, std::wstring *error = nullptr) {
     auto c = std::make_shared<alc::Component>();
     std::wstring why;
@@ -74,7 +82,7 @@ struct Bench {
         m.component = L"c1";
         m.source = source;
         m.line = 1;
-        m.store = store;
+        m.store = ForScript(store);
         m.instructions = 2'000'000;
         m.memory = 16ull * 1024 * 1024;
         m.locked = true;
@@ -196,7 +204,7 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
                                  L"function turn(n) page = n end\n"
                                  L"function quiet() act(\"system.volume.set\", 10) act(\"wake\") act(\"component.page.set:2\") end\n"
                                  L"on_key(\"space\", function() page = 2 end)\non_key(\"f5\", function() end)\n"
-                                 L"local b = data.battery\n"
+                                 L"local b = Battery\n"
                                  L"</script>\n"
                                  L"<panel><line><button on:press={turn(2)}><text>{page}</text></button><slider bind:value={level}/>"
                                  L"{#each items as it}<text>{it}</text>{/each}</line></panel>");
@@ -207,7 +215,7 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
     CHECK((c->scriptKeys == std::vector<std::wstring>{L"space", L"f5"}));
     CHECK(alc::ScriptMayAct(*c, L"system.volume.set:40") && alc::ScriptMayAct(*c, L"wake") && alc::ScriptMayAct(*c, L"component.page.set:3"));
     CHECK(!alc::ScriptMayAct(*c, L"system.volume.set:400") && !alc::ScriptMayAct(*c, L"theme.next") && !alc::ScriptMayAct(*c, L"display.off"));
-    CHECK((alc::ScriptData(*c) == std::vector<std::wstring>{L"battery"}));
+    CHECK((alc::ScriptData(*c) == std::vector<std::wstring>{L"Battery"}));
     std::wstring name;
     double value = 0;
     CHECK(alc::ScriptBind(L"level.set:25", {}, &name, &value) && name == L"level" && value == 0.25);
@@ -228,8 +236,8 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
 
     // What a frontend script may not say, refused as the component is read.
     const std::wstring tail = L"</script><panel><text>x</text></panel>";
-    CHECK(Refused(kMeta + L"<script lang=\"lua\">\nstore = {}\n" + tail, L"sets store, a name the markup reads"));
-    CHECK(Refused(kMeta + L"<script lang=\"lua\">\nfunction time() end\n" + tail, L"sets time"));
+    // Names that are not reserved are the script's; setting a reserved one fails as it runs.
+    CHECK(Parse(kMeta + L"<script lang=\"lua\">\nstore = {}\nfunction time() end\n" + tail) != nullptr);
     CHECK(Parse(kMeta + L"<script lang=\"lua\">\nlocal time = 1\nlocal t = { media = 2 }\n" + tail) != nullptr);
     // What its act() may ask for is what <actions> allows, whatever the script writes or computes.
     const auto unlisted = Parse(kMeta + L"<script lang=\"lua\">\nact(\"launch.notepad\")\nact(\"theme.next\")\n" + tail);
@@ -250,7 +258,7 @@ TEST(FrontendComponentNamesItsVariablesActionsAndKeys) {
     CHECK(Refused(kMeta + L"<actions allow=\"wake wake\"/>" + script, L"names wake twice"));
     CHECK(Refused(kMeta + L"<actions allow=\" \"/>" + script, L"at least one action"));
     CHECK(Refused(kMeta + L"<actions allow=\"{x}\"/>" + script, L"written out, not computed"));
-    CHECK(Refused(kMeta + L"<actions allow={x}/>" + script, L"must be quoted"));
+    CHECK(Refused(kMeta + L"<actions allow={x}/>" + script, L"is written out, not computed"));
     CHECK(Refused(kMeta + L"<actions allow=\"wake\" deny=\"theme.next\"/>" + script, L"has no attribute deny"));
     CHECK(Refused(kMeta + L"<actions allow=\"wake\"/><actions allow=\"theme.next\"/>" + script, L"written twice"));
     CHECK(Refused(kMeta + L"<actions allow=\"wake\"/><panel><text>x</text></panel>", L"it needs <script lang=\"lua\">"));
@@ -292,9 +300,9 @@ TEST(FrontendVariablesHandlersAndSlidersReachTheMarkup) {
     snapshot.battery.percent = 42;
     alc::Moment dm;
     dm.data = &snapshot;
-    const expr::Value d = alc::DataOf(dm, {L"battery"});
-    CHECK(d.table() && d.table()->fields.size() == 1 && d.table()->Field(L"battery").table() &&
-          d.table()->Field(L"battery").table()->Field(L"percent").number() == 42);
+    const expr::Value d = alc::DataOf(dm, {L"Battery"});
+    CHECK(d.table() && d.table()->fields.size() == 1 && d.table()->Field(L"Battery").table() &&
+          d.table()->Field(L"Battery").table()->Field(L"percent").number() == 42);
 }
 
 // --- the messages -----------------------------------------------------------------------------------
@@ -395,13 +403,13 @@ TEST(FrontendScriptsKeepWhatTheySayToKeep) {
 
 TEST(FrontendScriptsReadTheirDataButCannotWriteIt) {
     Bench b;
-    CHECK(b.Start("n = #store.tasks\nfirst = store.tasks[1].title\ncount = 0\n"
-                  "for k, v in pairs(store) do count = count + 1 end\n"
-                  "rows = settings.rows\nwho = session.state .. '/' .. session.user\n"
-                  "ok, err = pcall(function() store.tasks = {} end)\n"
-                  "ok2 = pcall(function() settings.rows = 1 end)\n"
-                  "changes = 0\non_data(function(what) changes = changes + 1 last = what n = #store.tasks end)\n"
-                  "percent = data.battery and data.battery.percent\n",
+    CHECK(b.Start("n = #Store.tasks\nfirst = Store.tasks[1].title\ncount = 0\n"
+                  "for k, v in pairs(Store) do count = count + 1 end\n"
+                  "rows = Settings.rows\nwho = Session.state .. '/' .. Session.user\n"
+                  "ok, err = pcall(function() Store.tasks = {} end)\n"
+                  "ok2 = pcall(function() Settings.rows = 1 end)\n"
+                  "changes = 0\nonChange(function(what) changes = changes + 1 last = what n = #Store.tasks end)\n"
+                  "percent = Battery and Battery.percent\n",
                   {L"n", L"first", L"count", L"rows", L"who", L"ok", L"err", L"ok2", L"changes", L"last", L"percent"},
                   Record({{L"tasks", List({Record({{L"title", Str(L"milk")}})})}}), {}, Record({{L"rows", Num(4)}})));
     CHECK(b.Shown(L"n").number() == 1 && b.Shown(L"first").string() == L"milk" && b.Shown(L"count").number() == 1);
@@ -410,14 +418,22 @@ TEST(FrontendScriptsReadTheirDataButCannotWriteIt) {
           b.Shown(L"err").string().find(L"read-only") != std::wstring::npos && !b.Shown(L"ok2").boolean());
     front::Message store;
     store.kind = front::Kind::Store;
-    store.store = Record({{L"tasks", List({Num(1), Num(2), Num(3)})}});
+    store.store = ForScript(Record({{L"tasks", List({Num(1), Num(2), Num(3)})}}));
     b.runtime.Take(store);
-    CHECK(b.Shown(L"changes").number() == 1 && b.Shown(L"last").string() == L"store" && b.Shown(L"n").number() == 3);
+    CHECK(b.Shown(L"changes").number() == 1 && b.Shown(L"last").string() == L"Store" && b.Shown(L"n").number() == 3);
     front::Message d;
     d.kind = front::Kind::Data;
-    d.data = Record({{L"battery", Record({{L"percent", Num(61)}})}});
+    d.data = Record({{L"Battery", Record({{L"percent", Num(61)}})}});
     b.runtime.Take(d);
-    CHECK(b.Shown(L"last").string() == L"data");
+    CHECK(b.Shown(L"last").string() == L"Battery");
+    // A reserved name is AnimeLogon's: setting it fails, to nil too, and every other name stays the
+    // script's, whatever its case.
+    Bench reserved;
+    CHECK(reserved.Start("a = pcall(function() Store = 1 end)\nb = pcall(function() every = nil end)\n"
+                         "c = pcall(function() Vector = {} end)\nkind = type(Store)\n",
+                         {L"a", L"b", L"c", L"kind"}));
+    CHECK(!reserved.Shown(L"a").boolean() && !reserved.Shown(L"b").boolean() && reserved.Shown(L"c").boolean() &&
+          reserved.Shown(L"kind").string() == L"table");
 }
 
 TEST(FrontendScriptsAskForActionsAndTakeKeys) {
@@ -442,9 +458,9 @@ TEST(FrontendScriptsAskForActionsAndTakeKeys) {
 TEST(FrontendScriptsCallTheBackendAndWait) {
     Bench b;
     CHECK(b.Start("result = nil\nwhy = nil\n"
-                  "function go(n) local r, e = service.add(n, { k = 1 }) result = r why = e end\n"
-                  "ready = service.ready\n"
-                  "outside = pcall(function() return coroutine.wrap(function() return service.add(1) end)() end)\n",
+                  "function go(n) local r, e = Service.add(n, { k = 1 }) result = r why = e end\n"
+                  "ready = Service.ready\n"
+                  "outside = pcall(function() return coroutine.wrap(function() return Service.add(1) end)() end)\n",
                   {L"result", L"why", L"ready", L"outside"}, {}, {}, {}, true));
     CHECK(b.Shown(L"ready").boolean() && !b.Shown(L"outside").boolean());
     b.Send(front::Kind::Event, L"go", {Num(2)});
@@ -476,7 +492,7 @@ TEST(FrontendScriptsHearSignalsSessionsAndTime) {
     Bench b;
     CHECK(b.Start("got = nil\nwho = nil\nticks = 0\n"
                   "on_signal('ping', function(v) got = v end)\n"
-                  "on_session(function(s) who = s.state end)\n"
+                  "onChange(function(what) if what == 'Session' then who = Session.state end end)\n"
                   "every(1, function() ticks = ticks + 1 end)\n",
                   {L"got", L"who", L"ticks"}));
     b.Send(front::Kind::Signal, L"ping", {Record({{L"n", Num(4)}})});
@@ -514,7 +530,7 @@ TEST(BackendSignalsGoToItsFrontendScripts) {
     backend::Message start;
     start.kind = backend::Kind::Start;
     start.component = L"c1";
-    start.source = "signal('hello', { n = 1 }, instances[1])\nsignal('all', 2)\nsignal('byid', 3, 'i2')\n"
+    start.source = "signal('hello', { n = 1 }, Instances[1])\nsignal('all', 2)\nsignal('byid', 3, 'i2')\n"
                    "for i = 1, 30 do signal('flood', i) end\n"
                    "bad = pcall(signal, 'not a name', 1)\n";
     start.instructions = 2'000'000;
@@ -560,9 +576,9 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"<actions allow=\"system.volume.set media.seek\"/>\n"
                                            L"<script lang=\"lua\">\n"
                                            L"local pages = require 'pages'\n"
-                                           L"page = 1\nkeep 'page'\nopen = false\nwhy = nil\nrows = settings.rows\n"
+                                           L"page = 1\nkeep 'page'\nopen = false\nwhy = nil\nrows = Settings.rows\n"
                                            L"function turn() page = pages.after(page, 3) end\n"
-                                           L"function ask() local r, e = service.nothing() why = e end\n"
+                                           L"function ask() local r, e = Service.nothing() why = e end\n"
                                            L"function loud() act('system.volume.set', 50) end\n"
                                            L"function sneaky() local name = 'theme' .. '.next' act(name) end\n"
                                            L"function back() local name = 'media' .. '.seek' act(name, -5) end\n"

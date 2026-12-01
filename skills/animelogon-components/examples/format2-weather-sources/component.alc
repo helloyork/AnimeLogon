@@ -3,7 +3,7 @@
 <!-- The temperature where each placement says, with no script: AnimeLogon fetches the source while the
      computer is locked, every half hour, from Open-Meteo, which needs no token. The address names the
      placement's place and unit, so two placements showing two cities are fetched apart, and each reads
-     its own as store.wx. The start-up screen, which never has the network, shows the last temperature;
+     its own as Store.wx. The start-up screen, which never has the network, shows the last temperature;
      a failed fetch keeps it too. -->
 <settings>
   <place id="where" label="Place" default="31.23,121.47"/>
@@ -20,7 +20,7 @@
 
 <sources>
   <http id="wx" every="30m"
-        url="https://api.open-meteo.com/v1/forecast?latitude={settings.where.lat}&amp;longitude={settings.where.lon}&amp;temperature_unit={settings.units}&amp;current=temperature_2m,weather_code,is_day">
+        url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;temperature_unit={Settings.units}&amp;current=temperature_2m,weather_code,is_day">
     <number id="temp" json="current.temperature_2m"/>
     <number id="code" json="current.weather_code"/>
     <toggle id="day" json="current.is_day"/>
@@ -28,13 +28,13 @@
 </sources>
 
 <panel anchor="top-right" size="4" margin="6">
-  {@const w = store.wx}
+  {@const w = Store.wx}
   <line>
     {#if w and w.temp}
-      <text size="1.1" weight="light" color={settings.ink}>{math.floor(w.temp + 0.5)}°</text>
-      <text size="0.45" opacity="0.7" color={settings.ink}>{w.code == 0 and (w.day and "Clear" or "Clear night") or w.code <= 3 and "Cloudy" or w.code < 60 and "Fog" or w.code < 70 and "Rain" or w.code < 80 and "Snow" or "Showers"}</text>
+      <text size="1.1" weight="light" color={Settings.ink}>{math.floor(w.temp + 0.5)}°</text>
+      <text size="0.45" opacity="0.7" color={Settings.ink}>{w.code == 0 and (w.day and "Clear" or "Clear night") or w.code <= 3 and "Cloudy" or w.code < 60 and "Fog" or w.code < 70 and "Rain" or w.code < 80 and "Snow" or "Showers"}</text>
     {:else}
-      <text size="1.1" weight="light" opacity="0.5" color={settings.ink}>--°</text>
+      <text size="1.1" weight="light" opacity="0.5" color={Settings.ink}>--°</text>
     {/if}
   </line>
 </panel>

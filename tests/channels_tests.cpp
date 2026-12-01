@@ -114,19 +114,19 @@ const wchar_t *const kTasks = LR"(<meta format="2" name="Tasks"/>
 <channel listen="todo" into="tasks" label="Tasks your sync tool pushes"/>
 <channel emit="todo.done" label="A task ticked on the lock screen"/>
 <script lang="lua" context="service">
-function service.finish(i) emit("todo.done", { title = store.tasks[i].title }) return true end
+function Service.finish(i) emit("todo.done", { title = Feed.tasks[i].title }) return true end
 </script>
-<panel>{#each store.tasks as t}<line><text>{t.title}</text></line>{/each}</panel>
+<panel>{#each Feed.tasks as t}<line><text>{t.title}</text></line>{/each}</panel>
 )";
 const wchar_t *const kCounter = LR"(<meta format="2" name="Counter"/>
 <channel listen="todo" label="Counts what is pushed"/>
 <script lang="lua" context="service">
-on_push("todo", function(v) store.n = (store.n or 0) + 1 end)
+on_push("todo", function(v) Store.n = (Store.n or 0) + 1 end)
 </script>
-<panel><line><text>{store.n}</text></line></panel>
+<panel><line><text>{Store.n}</text></line></panel>
 )";
 const wchar_t *const kPlain = LR"(<meta format="2" name="Plain"/>
-<panel><line><text>{time.text}</text></line></panel>
+<panel><line><text>{Time.text}</text></line></panel>
 )";
 const std::wstring kTasksId = L"00000000000000a1", kCounterId = L"00000000000000a2", kPlainId = L"00000000000000a3";
 
@@ -722,19 +722,19 @@ Value Channels(Value last, std::vector<std::wstring> listen, std::vector<std::ws
 TEST(ABackendTakesPushesAndEmitsEvents) {
     ChannelBench b;
     CHECK(b.Start(R"(
-        store.started = channels.todo and #channels.todo or 0
+        Store.started = channels.todo and #channels.todo or 0
         on_push("todo", function(value, name)
-            store.pushes = (store.pushes or 0) + 1
-            store.seen = name .. ":" .. #value .. ":" .. #channels.todo
+            Store.pushes = (Store.pushes or 0) + 1
+            Store.seen = name .. ":" .. #value .. ":" .. #channels.todo
         end)
-        function service.finish(i)
-            store.ticked = i
+        function Service.finish(i)
+            Store.ticked = i
             emit("todo.done", { title = "Milk", done = true })
             return true
         end
-        function service.nothing() return emit("todo.done") end
-        function service.undeclared() emit("todo") end
-        function service.listen_undeclared() on_push("other", function() end) end
+        function Service.nothing() return emit("todo.done") end
+        function Service.undeclared() emit("todo") end
+        function Service.listen_undeclared() on_push("other", function() end) end
     )",
                   Channels(Map({{L"todo", List({Str(L"a"), Str(L"b")})}}), {L"todo"}, {L"todo.done"})));
     CHECK(b.Stored(L"started").number() == 2);
@@ -794,9 +794,9 @@ TEST(ABackendStartsWithoutChannels) {
     // any name.
     ChannelBench b;
     CHECK(b.Start(R"(
-        store.empty = next(channels) == nil
-        store.listen = pcall(on_push, "todo", function() end)
-        store.emit = pcall(emit, "todo.done", 1)
+        Store.empty = next(channels) == nil
+        Store.listen = pcall(on_push, "todo", function() end)
+        Store.emit = pcall(emit, "todo.done", 1)
     )",
                   Value()));
     CHECK(b.Stored(L"empty").boolean() && !b.Stored(L"listen").boolean() && !b.Stored(L"emit").boolean());
@@ -814,9 +814,9 @@ TEST(ASandboxedBackendTakesPushesAndEmits) {
         std::wstring dir;
         ~Leave() { secure::RemoveTree(dir); }
     } leave{dir};
-    const std::string alc = ToUtf8(kTasks).replace(ToUtf8(kTasks).find("function service.finish"), 0,
-                                                    "store.last = channels.todo and #channels.todo or 0\n"
-                                                    "on_push('todo', function(v) store.pushed = #v end)\n");
+    const std::string alc = ToUtf8(kTasks).replace(ToUtf8(kTasks).find("function Service.finish"), 0,
+                                                    "Store.last = channels.todo and #channels.todo or 0\n"
+                                                    "on_push('todo', function(v) Store.pushed = #v end)\n");
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, alc.data(), (DWORD)alc.size(), &wrote, nullptr));

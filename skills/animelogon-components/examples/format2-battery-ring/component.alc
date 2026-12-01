@@ -6,20 +6,20 @@
   <number id="low" label="Low below" default="20" min="5" max="50" step="5"/>
 </settings>
 
-{#if battery.percent}
+{#if Battery.percent}
   <panel anchor="top-right" size="3.5" margin="5">
     <backdrop opacity="0.3" shape="plate"/>
-    {@const low = battery.percent < settings.low}
+    {@const low = Battery.percent < Settings.low}
     <line>
-      <shape kind="ring" width="1" height="1" thickness="0.14" sweep={tween(battery.level * 360, 0.8)}
+      <shape kind="ring" width="1" height="1" thickness="0.14" sweep={tween(Battery.level * 360, 0.8)}
              color={low and "#FF6060" or "#7CE38B"} stroke="#FFFFFF" stroke-opacity="0.25"/>
-      <text space="0.35" figures="tabular">{battery.percent}%</text>
-      {#if battery.state == "charging"}
-        <text font="Segoe Fluent Icons" size="0.7" space="0.25">{battery.glyph}</text>
+      <text space="0.35" figures="tabular">{Battery.percent}%</text>
+      {#if Battery.state == "charging"}
+        <text font="Segoe Fluent Icons" size="0.7" space="0.25">{Battery.glyph}</text>
       {/if}
     </line>
-    {#if battery.remaining}
-      <line gap="0.2"><text size="0.6" opacity="0.75">{battery.remaining}</text></line>
+    {#if Battery.remaining}
+      <line gap="0.2"><text size="0.6" opacity="0.75">{Battery.remaining}</text></line>
     {/if}
   </panel>
 {/if}

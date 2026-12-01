@@ -55,9 +55,9 @@ struct Setting {
     std::vector<Option> options;               // Choice
     double min = 0, max = 100, step = 1;       // Number
     size_t length = 128;                       // Text: the most characters, 128 at most (settings.ini's)
-    // Choice: where more options come from, the component's own data (its store), as written:
-    // store.<key> for a list of words, each an option, or store.<key>.<field> for a list of tables,
-    // each item's <field> an option (OptionsFrom). Empty for none.
+    // Choice: where more options come from, a Feed module, as the reference names it (from={...}):
+    // Feed.<id> for a list of words, each an option, or Feed.<id>.<field> for a list of tables, each
+    // item's <field> an option (OptionsFrom). Empty for none.
     std::wstring from;
 };
 
@@ -77,7 +77,7 @@ bool IsSettingId(const std::wstring &id);
 // from the store with none chosen is nil.
 expr::Value ValueOf(const Setting &setting, const std::wstring *stored);
 // The options a choice with `from` offers from `store` (the component's store block, a table), after
-// its own: each word of the list at store.<key>, or each item's <field> of a list of tables -- words,
+// its own: each word of the list at Feed.<id>, or each item's <field> of a list of tables -- words,
 // or numbers written as words -- the first time it appears, up to kMaxStoreOptions, each value and
 // its label the same. Values that are empty, too long or hold control characters are passed over.
 std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store);
@@ -423,11 +423,11 @@ inline bool HasBackend(const Component &component) { return component.backend.ha
 bool ScriptMayAct(const Component &component, const std::wstring &action);
 // The family of an action: what comes before its ':' (the whole action when it has none).
 std::wstring ActionFamily(const std::wstring &action);
-// The parts of AnimeLogon's data a frontend script reads as data.<part> -- battery, power, media,
-// system, network, keyboard, wallpaper, user -- all of them when it uses `data` some other way, and
-// none without a frontend script.
+// The parts of AnimeLogon's data a frontend script reads, each a global of its own -- Battery,
+// Power, Media, System, Network, Keyboard, Wallpaper, User -- those it names in so many words; none
+// without a frontend script.
 std::vector<std::wstring> ScriptData(const Component &component);
-// The parts data.<part> may name, in that order.
+// Those parts, in that order.
 const std::vector<std::wstring> &DataParts();
 // What a <slider> bound to a frontend script's variable asks for (press.h writes it as for any bound
 // value): `name`.set:N, N percent of 0..1, or `name`.step:+N / -N. True when `action` is one, with the
@@ -477,11 +477,14 @@ struct WallpaperAction {
 };
 bool ParseWallpaperAction(const std::wstring &action, WallpaperAction *out);
 
-// A value a <slider> may set with bind:value: system.volume, system.brightness, media.progress or
-// wallpaper.volume, each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
+// A value a <slider> may set with bind:value: System.volume, System.brightness, Media.progress or
+// Wallpaper.volume, each from 0 to 1. Its slider sets it with the value's .set:N and .step:+N/-N actions.
 // A component with a frontend script may also bind one of the script's variables, written as its
 // name alone (bind:value={level}): the slider sets it from 0 to 1 (ScriptBind).
 bool IsBindable(const std::wstring &path);
+// The name the lock screen's actions give a value IsBindable takes: system.volume for System.volume,
+// to which a slider adds .set:N or .step:+N (press.h). Anything else as it is.
+std::wstring BoundAction(const std::wstring &path);
 // The page an action leads to from `page`, of `pages`; `page` itself for any other action. Next
 // and previous go round.
 int PageAfter(const std::wstring &action, int page, int pages);
@@ -579,9 +582,18 @@ bool IsDataPicture(const std::wstring &value, std::wstring *name = nullptr);
 // The value a data picture is read as, for `name` (media.cover, user.picture) and the picture's id.
 std::wstring DataPictureValue(const std::wstring &name, uint64_t id);
 
-// The root names markup may read besides its own locals: data, settings, the store, and the
-// backend (service.ready; service.name(...) in handlers).
+// The root names markup may read as AnimeLogon's own objects: data (Time, Battery, Media ...), the
+// placement's Settings, the Feed and the Store, the backend (Service.ready; Service.name(...) in
+// handlers) and Component. Each is a reserved name (IsReserved).
 const std::vector<std::wstring> &DataRoots();
+// The names reserved in format 2 (the version <meta format> gives): AnimeLogon's objects and the
+// functions it gives the scripts. A script may not set a global of one of these names, nor a block
+// in the markup name its item so; every other name, whatever its case, is the author's.
+const std::vector<std::wstring> &ReservedNames();
+bool IsReserved(std::wstring_view name);
+// A store block (componentdata.h) as the markup and the scripts read it: `feed`, the keys the
+// component's Feed modules fill (by module id), and `store`, the rest. Both tables.
+void SplitStore(const Component &component, const expr::Value &block, expr::Value *feed, expr::Value *store);
 
 // Reads component.alc. On failure `error` says what and on which line.
 bool Parse(std::string_view utf8, Component *out, std::wstring *error);

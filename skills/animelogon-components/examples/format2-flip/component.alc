@@ -22,10 +22,10 @@
   card = 1
   keep "card"              -- the card it was on comes back next time
   open = false
-  total = #(store.cards or {})
+  total = #(Feed.cards or {})
 
   local function settle()
-    total = #(store.cards or {})
+    total = #(Feed.cards or {})
     if total == 0 then card = 1 elseif card > total then card = total end
   end
 
@@ -40,34 +40,34 @@
   end
 
   on_key("space", toggle)  -- one key press each time the screen comes up
-  on_data(settle)          -- the Feed page changed the cards
+  onChange(settle)          -- the Feed page changed the cards
   settle()
 </script>
 
 <panel anchor="top-right" size="4" margin="6">
   <shadow blur="0.1" opacity="0.35"/>
   {#if total and total > 0}
-    {@const c = store.cards[card]}
+    {@const c = Feed.cards[card]}
     <line>
       <button on:press={flip(-1)} hover:opacity="1" pressed:scale="0.9">
-        <text opacity="0.6" color={settings.ink}>‹</text>
+        <text opacity="0.6" color={Settings.ink}>‹</text>
       </button>
       <button on:press={toggle()} pressed:scale="0.97">
-        <text size="0.5" max="9" color={settings.ink}>{c and c.quote}</text>
+        <text size="0.5" max="9" color={Settings.ink}>{c and c.quote}</text>
       </button>
       <button on:press={flip(1)} hover:opacity="1" pressed:scale="0.9">
-        <text opacity="0.6" color={settings.ink}>›</text>
+        <text opacity="0.6" color={Settings.ink}>›</text>
       </button>
     </line>
     {#if open and c and c.note}
       <line gap="0.15" transition:fade>
-        <text size="0.3" opacity="0.8" lines="3" max="10" color={settings.ink}>{c.note}</text>
+        <text size="0.3" opacity="0.8" lines="3" max="10" color={Settings.ink}>{c.note}</text>
       </line>
     {/if}
     <line gap="0.1">
-      <text size="0.24" opacity="0.5" color={settings.ink}>{card} / {total}</text>
+      <text size="0.24" opacity="0.5" color={Settings.ink}>{card} / {total}</text>
     </line>
   {:else}
-    <line><text size="0.3" opacity="0.6" color={settings.ink}>Write cards on the AnimeLogon app's data page</text></line>
+    <line><text size="0.3" opacity="0.6" color={Settings.ink}>Write cards on the AnimeLogon app's data page</text></line>
   {/if}
 </panel>

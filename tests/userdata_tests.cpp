@@ -187,7 +187,7 @@ TEST(LivePictureMessagesSayWhichPictureAndWhatItIs) {
     CHECK(!live::ParsePictureMessage("picture=desktop\n", &kind, &file, &why));
     CHECK(!live::ParsePictureMessage("picture=media.cover\nnot a bitmap", &kind, &file, &why));
     CHECK(!live::ParsePictureMessage("picture=media.cover", &kind, &file));
-    CHECK(!live::IsPictureMessage("format=1\nmedia.state=none\n"));
+    CHECK(!live::IsPictureMessage("format=1\nMedia.state=none\n"));
     std::string huge = "picture=media.cover\n";
     huge.resize(live::kMaxPictureMessageBytes + 1, '\0');
     CHECK(!live::ParsePictureMessage(huge, &kind, &file, &why) && why == L"too long");
@@ -208,7 +208,7 @@ TEST(ServiceReadsAPictureWholeFromAPipeOfTextSizedBuffers) {
                                      (DWORD)live::kMaxActionBytes * 16, (DWORD)live::kMaxBytes, 0, nullptr);
     CHECK(server != INVALID_HANDLE_VALUE);
     if (server == INVALID_HANDLE_VALUE) return;
-    const std::string text = "format=1\nmedia.state=none\n";
+    const std::string text = "format=1\nMedia.state=none\n";
     const std::string picture = live::PictureMessage(live::PictureKind::Cover, Solid(data::kMaxPictureSide, data::kMaxPictureSide, 1, 2, 3));
     std::string over = "picture=media.cover\n";
     over.resize(live::kMaxPictureMessageBytes + 100, 'x');
@@ -280,11 +280,11 @@ TEST(SnapshotsTellPicturesApartByTheirId) {
 
 TEST(AlcReadsPicturesOnlyWhereTheMarkupNamesThem) {
     auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
-    alc::Reads r = reads(L"<panel><line><image src={media.cover}/></line></panel>");
+    alc::Reads r = reads(L"<panel><line><image src={Media.cover}/></line></panel>");
     CHECK(r.cover && r.media && !r.picture);
-    r = reads(L"<panel><line><image src={user.picture or 'assets/me.png'}/></line></panel>");
+    r = reads(L"<panel><line><image src={User.picture or 'assets/me.png'}/></line></panel>");
     CHECK(r.picture && !r.cover && !r.media);
-    r = reads(L"<panel><text>{media.title}</text></panel>");
+    r = reads(L"<panel><text>{Media.title}</text></panel>");
     CHECK(r.media && !r.cover && !r.picture);
     // Data pictures are values from data, never written out.
     std::wstring error;
@@ -296,10 +296,10 @@ TEST(AlcReadsPicturesOnlyWhereTheMarkupNamesThem) {
 }
 
 TEST(AlcImageTakesAPictureFromData) {
-    const auto c = Compile(kMeta + L"<panel><line><image src={media.cover} size=\"2\" mask=\"ellipse\"/>"
-                                   L"<image src={user.picture} radius=\"0.3\"/>"
-                                   L"<image src={media.cover or 'assets/note.svg'}/>"
-                                   L"<text>{media.cover and 'yes' or 'no'}</text></line></panel>");
+    const auto c = Compile(kMeta + L"<panel><line><image src={Media.cover} size=\"2\" mask=\"ellipse\"/>"
+                                   L"<image src={User.picture} radius=\"0.3\"/>"
+                                   L"<image src={Media.cover or 'assets/note.svg'}/>"
+                                   L"<text>{Media.cover and 'yes' or 'no'}</text></line></panel>");
     CHECK(c != nullptr);
     if (!c) return;
     const alc::Instance instance(c, {});
@@ -333,7 +333,7 @@ TEST(AlcImageTakesAPictureFromData) {
 
 TEST(SkinViewDrawsAPictureFromDataMaskedAsAnAssetIs) {
     const auto c = Compile(kMeta + L"<panel anchor=\"center\" size=\"20\"><line>"
-                                   L"<image src={media.cover} size=\"4\" width=\"4\" fit=\"cover\" mask=\"ellipse\"/>"
+                                   L"<image src={Media.cover} size=\"4\" width=\"4\" fit=\"cover\" mask=\"ellipse\"/>"
                                    L"</line></panel>");
     CHECK(c != nullptr);
     if (!c) return;
@@ -376,16 +376,16 @@ TEST(SkinViewDrawsAPictureFromDataMaskedAsAnAssetIs) {
 }
 
 TEST(CapabilitiesComeFromWhatAComponentDoes) {
-    CHECK(IdsOf(L"<panel><text>{time.text} {battery.percent} {system.cpu}</text></panel>").empty());
-    CHECK(IdsOf(L"<panel><text>{media.title}</text></panel>") == std::vector<std::string>{"media"});
-    CHECK((IdsOf(L"<panel><line><image src={media.cover}/></line></panel>") == std::vector<std::string>{"media", "cover"}));
-    CHECK(IdsOf(L"<panel><line><image src={user.picture}/></line></panel>") == std::vector<std::string>{"picture"});
+    CHECK(IdsOf(L"<panel><text>{Time.text} {Battery.percent} {System.cpu}</text></panel>").empty());
+    CHECK(IdsOf(L"<panel><text>{Media.title}</text></panel>") == std::vector<std::string>{"media"});
+    CHECK((IdsOf(L"<panel><line><image src={Media.cover}/></line></panel>") == std::vector<std::string>{"media", "cover"}));
+    CHECK(IdsOf(L"<panel><line><image src={User.picture}/></line></panel>") == std::vector<std::string>{"picture"});
     CHECK((IdsOf(L"<panel><button action=\"media.toggle\"><text>p</text></button></panel>") ==
            std::vector<std::string>{"media", "media_control"}));
     CHECK(IdsOf(L"<panel><button action=\"system.volume.step:+5\"><text>+</text></button></panel>") == std::vector<std::string>{"volume"});
     CHECK(IdsOf(L"<panel><button longpress=\"system.mute.toggle\" action=\"wake\"><text>m</text></button></panel>") ==
           std::vector<std::string>{"volume"});
-    CHECK(IdsOf(L"<panel><line><slider bind:value={system.brightness}/></line></panel>") == std::vector<std::string>{"brightness"});
+    CHECK(IdsOf(L"<panel><line><slider bind:value={System.brightness}/></line></panel>") == std::vector<std::string>{"brightness"});
     CHECK(IdsOf(L"<panel><button action=\"display.off\"><text>o</text></button><button action=\"component.page.next\">"
                 L"<text>n</text></button></panel>")
               .empty());
@@ -394,7 +394,7 @@ TEST(CapabilitiesComeFromWhatAComponentDoes) {
           std::vector<std::string>{"sounds"});
     // Data the person fills in on the Feed page, which every person on the computer shares.
     CHECK(IdsOf(L"<feed><list id=\"tasks\" label=\"Tasks\"><text id=\"title\" label=\"Task\"/></list></feed>"
-                L"<panel><text>{store.tasks}</text></panel>") == std::vector<std::string>{"feed"});
+                L"<panel><text>{Feed.tasks}</text></panel>") == std::vector<std::string>{"feed"});
     CHECK(IdsOf(L"<feed><note text=\"Only words.\"/></feed><panel><text>x</text></panel>").empty());
     const auto keyed = Compile(L"<meta format=\"2\" name=\"Test\" pages=\"2\"/>\n<keys take=\"space\" action=\"component.page.next\"/>"
                                        L"<keys take=\"f5\" action=\"media.next\"/><panel><text>x</text></panel>");
@@ -404,9 +404,9 @@ TEST(CapabilitiesComeFromWhatAComponentDoes) {
         CHECK(!list.empty() && list.back().details == std::vector<std::wstring>({L"space", L"f5"}));
     }
     // Every line has its words: the name and what it means.
-    const auto all = Compile(kMeta + L"<keys take=\"a\" action=\"media.next\"/><panel><line><image src={media.cover}/>"
-                                     L"<image src={user.picture}/><slider bind:value={system.volume}/>"
-                                     L"<slider bind:value={system.brightness}/></line><sound src=\"assets/a.wav\"/></panel>");
+    const auto all = Compile(kMeta + L"<keys take=\"a\" action=\"media.next\"/><panel><line><image src={Media.cover}/>"
+                                     L"<image src={User.picture}/><slider bind:value={System.volume}/>"
+                                     L"<slider bind:value={System.brightness}/></line><sound src=\"assets/a.wav\"/></panel>");
     CHECK(all && Ids(alc::CapabilitiesOf(*all)).size() == 8);
     if (all)
         for (const alc::Capability &cap : alc::CapabilitiesOf(*all)) {
@@ -419,12 +419,12 @@ TEST(CapabilitiesComeFromWhatAComponentDoes) {
 TEST(StagedComponentsListWhatTheyCanDoOncePerComponent) {
     const std::wstring dir = Temp(L"staged-caps-");
     // A component's import, and a theme package's with two components, one of them listed.
-    WriteText(dir + L"\\component.alc", ToUtf8(L"<meta format=\"2\" name=\"Cover\"/>\n<panel><line><image src={media.cover}/></line></panel>"));
+    WriteText(dir + L"\\component.alc", ToUtf8(L"<meta format=\"2\" name=\"Cover\"/>\n<panel><line><image src={Media.cover}/></line></panel>"));
     const std::wstring package = Temp(L"staged-theme-");
     CreateDirectoryW((package + L"\\components").c_str(), nullptr);
     for (const wchar_t *name : {L"one", L"two"}) CreateDirectoryW((package + L"\\components\\" + name).c_str(), nullptr);
-    WriteText(package + L"\\components\\one\\component.alc", ToUtf8(L"<meta format=\"2\" name=\"Cover\"/>\n<panel><line><image src={media.cover}/></line></panel>"));
-    WriteText(package + L"\\components\\two\\component.alc", ToUtf8(L"<meta format=\"2\"/>\n<panel><text>{time.text}</text></panel>"));
+    WriteText(package + L"\\components\\one\\component.alc", ToUtf8(L"<meta format=\"2\" name=\"Cover\"/>\n<panel><line><image src={Media.cover}/></line></panel>"));
+    WriteText(package + L"\\components\\two\\component.alc", ToUtf8(L"<meta format=\"2\"/>\n<panel><text>{Time.text}</text></panel>"));
     const std::vector<app::ComponentCapabilities> list = app::StagedCapabilities({dir, package});
     CHECK(list.size() == 1 && list[0].name == L"Cover" && Ids(list[0].capabilities) == std::vector<std::string>({"media", "cover"}));
     CHECK(app::StagedCapabilities({package + L"\\components\\two"}).empty());

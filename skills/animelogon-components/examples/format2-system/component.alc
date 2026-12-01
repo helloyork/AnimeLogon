@@ -12,40 +12,40 @@
 
 <panel anchor="top-right" size="4" margin="5">
   <backdrop shape="plate" opacity="0.3" blur="0.3"/>
-  {#each {{"CPU", system.cpu}, {"Memory", system.memory}, {"GPU", system.gpu}, {"Disk", system.disk}} as row}
+  {#each {{"CPU", System.cpu}, {"Memory", System.memory}, {"GPU", System.gpu}, {"Disk", System.disk}} as row}
     {#if row[2]}
       <line gap="0.2">
-        <text size="0.45" max="3" color={settings.ink}>{row[1]}</text>
-        <bar value={row[2]} length="5" thickness="0.12" space="0.4" color={settings.fill} track={settings.ink}/>
-        <text size="0.45" figures="tabular" space="0.4" color={settings.ink}>{math.floor(row[2] * 100 + 0.5) .. "%"}</text>
+        <text size="0.45" max="3" color={Settings.ink}>{row[1]}</text>
+        <bar value={row[2]} length="5" thickness="0.12" space="0.4" color={Settings.fill} track={Settings.ink}/>
+        <text size="0.45" figures="tabular" space="0.4" color={Settings.ink}>{math.floor(row[2] * 100 + 0.5) .. "%"}</text>
       </line>
     {/if}
   {/each}
-  {#if system.memory_used and system.memory_total}
+  {#if System.memoryUsed and System.memoryTotal}
     <line gap="0.1">
-      <text size="0.35" opacity="0.6" color={settings.ink}>{string.format("%.1f / %.1f GB", system.memory_used / 2^30, system.memory_total / 2^30)}</text>
+      <text size="0.35" opacity="0.6" color={Settings.ink}>{string.format("%.1f / %.1f GB", System.memoryUsed / 2^30, System.memoryTotal / 2^30)}</text>
     </line>
   {/if}
-  {#if system.cpu_history}
+  {#if System.cpuHistory}
     <line gap="0.4">
-      <chart kind="area" values={system.cpu_history} min="0" max="1" count="60" width="8.5" height="1" smooth="true" color={settings.fill}/>
+      <chart kind="area" values={System.cpuHistory} min="0" max="1" count="60" width="8.5" height="1" smooth="true" color={Settings.fill}/>
     </line>
   {/if}
-  {#if system.uptime}
+  {#if System.uptime}
     <line gap="0.3">
-      <text size="0.4" opacity="0.8" color={settings.ink}>{string.format("Up %dd %dh %dm", system.uptime // 86400, system.uptime % 86400 // 3600, system.uptime % 3600 // 60)}</text>
-      {#if system.restart}
+      <text size="0.4" opacity="0.8" color={Settings.ink}>{string.format("Up %dd %dh %dm", System.uptime // 86400, System.uptime % 86400 // 3600, System.uptime % 3600 // 60)}</text>
+      {#if System.restart}
         <text size="0.4" space="0.5" color="#FFC060">Restart to finish updating</text>
       {/if}
     </line>
   {/if}
   <line gap="0.3">
-    <text size="0.4" opacity="0.8" color={settings.ink}>{network.state == "internet" and (network.name or network.kind) or network.state == "local" and "Local network only" or "Offline"}</text>
-    {#if network.signal}
-      <text size="0.4" figures="tabular" space="0.5" opacity="0.6" color={settings.ink}>{math.floor(network.signal * 100 + 0.5) .. "%"}</text>
+    <text size="0.4" opacity="0.8" color={Settings.ink}>{Network.state == "internet" and (Network.name or Network.kind) or Network.state == "local" and "Local network only" or "Offline"}</text>
+    {#if Network.signal}
+      <text size="0.4" figures="tabular" space="0.5" opacity="0.6" color={Settings.ink}>{math.floor(Network.signal * 100 + 0.5) .. "%"}</text>
     {/if}
   </line>
-  {#if keyboard.caps}
+  {#if Keyboard.caps}
     <line gap="0.3" transition:fade>
       <text size="0.4" weight="semibold" color="#FFC060">Caps Lock is on</text>
     </line>

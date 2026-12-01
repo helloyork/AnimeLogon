@@ -17,9 +17,9 @@ namespace animelogon::scriptcheck {
 bool Compiles(const alc::Component &component, const std::vector<std::pair<std::wstring, std::string>> &modules, std::wstring *why);
 
 // The service functions a backend script defines, as far as reading it shows: `function
-// service.name(` and `service.name =`. For a warning only: a script can define them other ways.
+// Service.name(` and `Service.name =`. For a warning only: a script can define them other ways.
 std::set<std::wstring> Defined(const std::wstring &source);
-// The service functions the markup's handlers call (on:press={service.name(...)}).
+// The service functions the markup's handlers call (on:press={Service.name(...)}).
 std::set<std::wstring> Called(const alc::Component &component);
 
 }  // namespace animelogon::scriptcheck

@@ -47,12 +47,12 @@ expr::Value FieldOf(const expr::Value &table, const std::wstring &name) {
 }
 
 // The words a read-only table's writes fail with.
-const char *ReadOnlyWords(const std::string &name) {
-    if (name == "store") return "store is read-only in the frontend script: call the backend (service.name) to change it";
-    if (name == "settings") return "settings is read-only: the person sets them on the theme page";
-    if (name == "service") return "service holds the backend's functions: the frontend script calls them, it does not set them";
-    if (name == "session") return "session is read-only";
-    return "data is read-only";
+std::string ReadOnlyWords(const std::string &name) {
+    if (name == "Feed" || name == "Store")
+        return name + " is read-only in the frontend script: call the backend (Service.name) to change it";
+    if (name == "Settings") return "Settings is read-only: the person sets them on the theme page";
+    if (name == "Service") return "Service holds the backend's functions: the frontend script calls them, it does not set them";
+    return name + " is read-only: it is what AnimeLogon reads";
 }
 
 }  // namespace
@@ -118,7 +118,7 @@ void Runtime::Proxy(const char *name, const expr::Value &backing) {
         lua_setmetatable(L, -2);
         lua_pushvalue(L, -1);
         proxies_[name] = luaL_ref(L, LUA_REGISTRYINDEX);
-        lua_setglobal(L, name);
+        luaenv::SetGlobal(L, name);
     });
 }
 
@@ -143,27 +143,29 @@ void Runtime::OpenApi() {
         // whatever the script makes of the global.
         lua_getglobal(L, "next");
         lua_setfield(L, LUA_REGISTRYINDEX, kNextKey);
-        // service: its functions by name, and ready.
+        // AnimeLogon's names are reserved: the script reads them and cannot set them.
+        luaenv::GuardGlobals(L, [](std::string_view name) { return alc::IsReserved(FromUtf8(name)); });
+        // Service: the backend's functions by name, and ready.
         lua_newtable(L);
         lua_createtable(L, 0, 3);
         lua_pushcfunction(L, &Runtime::ServiceIndex);
         lua_setfield(L, -2, "__index");
-        lua_pushstring(L, "service");
+        lua_pushstring(L, "Service");
         lua_pushcclosure(L, &Runtime::ReadOnly, 1);
         lua_setfield(L, -2, "__newindex");
-        lua_pushstring(L, "service");
+        lua_pushstring(L, "Service");
         lua_setfield(L, -2, "__metatable");
         lua_setmetatable(L, -2);
-        lua_setglobal(L, "service");
+        luaenv::SetGlobal(L, "Service");
         const struct {
             const char *name;
             lua_CFunction f;
         } functions[] = {{"keep", &Runtime::Keep},           {"act", &Runtime::Act},         {"on_key", &Runtime::OnKey},
-                         {"on_signal", &Runtime::OnSignal},  {"on_data", &Runtime::OnData},  {"on_session", &Runtime::OnSession},
+                         {"on_signal", &Runtime::OnSignal},  {"onChange", &Runtime::OnChange},
                          {"every", &Runtime::Every},         {"after", &Runtime::After}};
         for (const auto &f : functions) {
             lua_pushcfunction(L, f.f);
-            lua_setglobal(L, f.name);
+            luaenv::SetGlobal(L, f.name);
         }
     });
 }
@@ -186,10 +188,15 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     state_->SetModules(start.modules);
     state_->SetPrint([this](const std::string &line) { Log(line); });
     OpenApi();
-    Proxy("store", start.store);
-    Proxy("settings", placement.settings);
-    Proxy("data", start.data);
-    Proxy("session", SessionValue(start.locked, start.user));
+    // The overlay sends the store block as the script reads it: {Feed = ..., Store = ...}.
+    Proxy("Feed", FieldOf(start.store, L"Feed"));
+    Proxy("Store", FieldOf(start.store, L"Store"));
+    Proxy("Settings", placement.settings);
+    // The parts of AnimeLogon's data it reads, each a global of its own (Battery, Media ...).
+    for (const std::wstring &part : alc::DataParts()) Proxy(ToUtf8(part).c_str(), FieldOf(start.data, part));
+    data_ = start.data;
+    store_ = start.store;
+    Proxy("Session", SessionValue(start.locked, start.user));
     std::string why;
     int main = LUA_NOREF;
     if (!state_->Load(start.source, "component.alc", start.line, &why, &main)) return fail(FromUtf8(why));
@@ -438,23 +445,36 @@ void Runtime::Take(const Message &m) {
             break;
         }
         case Kind::Store:
-            Back("store", m.store);
-            Handlers(onData_, [](lua_State *L) {
-                lua_pushliteral(L, "store");
-                return 1;
-            });
+            // onChange("Feed") and onChange("Store"), for the one that changed.
+            for (const wchar_t *part : {L"Feed", L"Store"}) {
+                const expr::Value now = FieldOf(m.store, part), was = FieldOf(store_, part);
+                Back(ToUtf8(part).c_str(), now);
+                if (luaenv::Same(now, was)) continue;
+                const std::string name = ToUtf8(part);
+                Handlers(onChange_, [&](lua_State *L) {
+                    lua_pushlstring(L, name.data(), name.size());
+                    return 1;
+                });
+            }
+            store_ = m.store;
             break;
         case Kind::Data:
-            Back("data", m.data);
-            Handlers(onData_, [](lua_State *L) {
-                lua_pushliteral(L, "data");
-                return 1;
-            });
+            for (const std::wstring &part : alc::DataParts()) {
+                const expr::Value now = FieldOf(m.data, part), was = FieldOf(data_, part);
+                const std::string name = ToUtf8(part);
+                Back(name.c_str(), now);
+                if (luaenv::Same(now, was)) continue;
+                Handlers(onChange_, [&](lua_State *L) {
+                    lua_pushlstring(L, name.data(), name.size());
+                    return 1;
+                });
+            }
+            data_ = m.data;
             break;
         case Kind::Session:
-            Back("session", SessionValue(m.locked, m.user));
-            Handlers(onSession_, [this](lua_State *L) {
-                lua_rawgeti(L, LUA_REGISTRYINDEX, proxies_["session"]);
+            Back("Session", SessionValue(m.locked, m.user));
+            Handlers(onChange_, [](lua_State *L) {
+                lua_pushliteral(L, "Session");
                 return 1;
             });
             break;
@@ -644,21 +664,12 @@ int Runtime::OnSignal(lua_State *L) {
     return 0;
 }
 
-int Runtime::OnData(lua_State *L) {
+int Runtime::OnChange(lua_State *L) {
     Runtime *r = Of(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (r->onData_.size() >= kMaxHandlers) return luaL_error(L, "on_data takes at most %d functions", (int)kMaxHandlers);
+    if (r->onChange_.size() >= kMaxHandlers) return luaL_error(L, "onChange takes at most %d functions", (int)kMaxHandlers);
     lua_settop(L, 1);
-    r->onData_.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
-    return 0;
-}
-
-int Runtime::OnSession(lua_State *L) {
-    Runtime *r = Of(L);
-    luaL_checktype(L, 1, LUA_TFUNCTION);
-    if (r->onSession_.size() >= kMaxHandlers) return luaL_error(L, "on_session takes at most %d functions", (int)kMaxHandlers);
-    lua_settop(L, 1);
-    r->onSession_.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
+    r->onChange_.push_back(luaL_ref(L, LUA_REGISTRYINDEX));
     return 0;
 }
 
@@ -722,7 +733,7 @@ int Runtime::ServiceCall(lua_State *L) {
     return lua_yield(L, 0);
 }
 
-int Runtime::ReadOnly(lua_State *L) { return luaL_error(L, "%s", ReadOnlyWords(lua_tostring(L, lua_upvalueindex(1)))); }
+int Runtime::ReadOnly(lua_State *L) { return luaL_error(L, "%s", ReadOnlyWords(lua_tostring(L, lua_upvalueindex(1))).c_str()); }
 
 int Runtime::Pairs(lua_State *L) {
     if (!lua_getmetatable(L, 1)) return luaL_error(L, "not a read-only table");

@@ -54,9 +54,9 @@ const wchar_t *const kWeather = LR"(<meta format="2" name="天气" author="someo
   end
 </script>
 
-{#if session.state == "locked"}
+{#if Session.state == "locked"}
   <panel anchor="top-right" size="4">
-    {@const w = store.weather and store.weather[settings.where.id .. "/" .. settings.units]}
+    {@const w = Store.weather and Store.weather[Settings.where.id .. "/" .. Settings.units]}
     {#if w}
       <line transition:fade>
         <image src="assets/{w.sky}.svg"/>
@@ -80,21 +80,21 @@ const wchar_t *const kTodo = LR"(<meta format="2" name="今日待办"/>
   </list>
 </feed>
 <script lang="lua" context="service">
-  function service.finish(i) return true end
+  function Service.finish(i) return true end
 </script>
 <panel anchor="top-left" size="3">
-  {#if session.state == "locked"}
-    {#each store.tasks as t, i}
-      {#if i <= settings.rows}
-        <button on:press={service.finish(i)} pressed:scale="0.97" pending:opacity="0.6">
+  {#if Session.state == "locked"}
+    {#each Feed.tasks as t, i}
+      {#if i <= Settings.rows}
+        <button on:press={Service.finish(i)} pressed:scale="0.97" pending:opacity="0.6">
           <text opacity={t.done and 0.45 or 1} strike={t.done}>{t.title}</text>
         </button>
       {/if}
     {:else}
       <text opacity="0.6">在 Feed 里写下今天的待办</text>
     {/each}
-  {:else if store.left and store.left > 0}
-    <line><text>今天还有 {store.left} 件事</text></line>
+  {:else if Store.left and Store.left > 0}
+    <line><text>今天还有 {Store.left} 件事</text></line>
   {/if}
 </panel>
 )";
@@ -152,13 +152,13 @@ TEST(alc_reads_a_todo_component) {
     CHECK(button.name == L"button" && button.directives.size() == 3);
     const alc::Directive &press = button.directives[0];
     CHECK(press.kind == alc::Directive::Kind::On && press.value.name == L"press");
-    CHECK(c.expressions[press.value.expression].callee() == L"service.finish");
+    CHECK(c.expressions[press.value.expression].callee() == L"Service.finish");
     CHECK(button.directives[2].kind == alc::Directive::Kind::Pending);
 }
 
 TEST(alc_text_collapses_spaces_and_decodes) {
     alc::Component c;
-    CHECK(Read(kMeta + L"<panel><line><text>\n   Hello,\n   {session.user} &amp; &#x263A;   </text></line></panel>", &c));
+    CHECK(Read(kMeta + L"<panel><line><text>\n   Hello,\n   {Session.user} &amp; &#x263A;   </text></line></panel>", &c));
     const Node &text = c.markup[0].children[0].children[0];
     CHECK(text.children.size() == 1);
     const Node &words = text.children[0];
@@ -170,7 +170,7 @@ TEST(alc_text_collapses_spaces_and_decodes) {
 
 TEST(alc_attribute_values) {
     alc::Component c;
-    CHECK(Read(kMeta + L"<panel size=\"4\" opacity={battery.level} margin=\"{battery.level}\" anchor='x {time.hour} y'><line/></panel>", &c));
+    CHECK(Read(kMeta + L"<panel size=\"4\" opacity={Battery.level} margin=\"{Battery.level}\" anchor='x {Time.hour} y'><line/></panel>", &c));
     const Node &panel = c.markup[0];
     CHECK(panel.Find(L"size")->kind == alc::Attribute::Kind::Literal);
     CHECK(panel.Find(L"opacity")->kind == alc::Attribute::Kind::Expression);
@@ -226,11 +226,11 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<panel>hello</panel>", L"words go inside <text>"));
     CHECK(Fails(kMeta + L"<panel><line><text><image/></text></line></panel>", L"holds words, and <animate>, not elements"));
     CHECK(Fails(kMeta + L"<panel><line><text>{nosuch}</text></line></panel>", L"unknown name nosuch"));
-    CHECK(Fails(kMeta + L"<panel><line><text>{settings.nosuch}</text></line></panel>", L"no setting nosuch"));
-    CHECK(Fails(kMeta + L"<panel><line><button on:press={service.go()}/></line></panel>", L"needs a backend script"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{Settings.nosuch}</text></line></panel>", L"no setting nosuch"));
+    CHECK(Fails(kMeta + L"<panel><line><button on:press={Service.go()}/></line></panel>", L"needs a backend script"));
     CHECK(Fails(kMeta + L"<panel><line><button on:press={go()}/></line></panel>", L"needs a frontend script"));
     CHECK(Fails(kMeta + L"<panel><line><button on:press/></line></panel>", L"needs a handler"));
-    CHECK(Fails(kMeta + L"<panel><line><text>{service.go}</text></line></panel>", L"called in a handler"));
+    CHECK(Fails(kMeta + L"<panel><line><text>{Service.go}</text></line></panel>", L"called in a handler"));
     CHECK(Fails(kMeta + L"{#if true}<panel/>", L"{#if} is not closed with {/if}"));
     CHECK(Fails(kMeta + L"<panel>{#if true}</panel>{/if}", L"{/if} is expected before </panel>"));
     CHECK(Fails(kMeta + L"{:else}", L"is not inside a block"));
@@ -252,14 +252,14 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<network><allow url=\"https://a.com/*\"/></network>", L"needs a label"));
     CHECK(Fails(kMeta + L"<channel listen=\"a\" emit=\"b\" label=\"x\"/>", L"listens or emits"));
     CHECK(Fails(kMeta + L"<panel><line><text>{1 +}</text></line></panel>", L"line 2: {1 +}"));
-    CHECK(Fails(kMeta + L"{#each store.tasks}<panel/>{/each}", L"names the item"));
+    CHECK(Fails(kMeta + L"{#each Feed.tasks}<panel/>{/each}", L"names the item"));
     CHECK(Fails(kMeta + L"<panel><line><text>{'open}</text></line></panel>", L"not closed"));
     // Format 1's elements take format 1's attributes, written the same way.
     CHECK(Fails(kMeta + L"<panel><line><text value=\"x\">y</text></line></panel>", L"holds its words inside it"));
     CHECK(Fails(kMeta + L"<panel color=\"#FFFFFF\"/>", L"<panel> has no attribute color"));
     CHECK(Fails(kMeta + L"<panel anchor=\"middle\"/>", L"is not a value for anchor"));
     CHECK(Fails(kMeta + L"<panel size=\"$big\"/>", L"is not a value for size"));
-    CHECK(Fails(kMeta + L"<panel><line when=\"media.title\"/></panel>", L"<line> has no attribute when"));
+    CHECK(Fails(kMeta + L"<panel><line when=\"Media.title\"/></panel>", L"<line> has no attribute when"));
     CHECK(Fails(kMeta + L"<panel><line><bar/></line></panel>", L"needs a value from 0 to 1"));
     CHECK(Fails(kMeta + L"<panel><shadow></shadow></panel>", L"holds nothing"));
     CHECK(Fails(kMeta + L"<panel><line><shadow/></line></panel>", L"<line> cannot hold <shadow>"));
@@ -291,7 +291,7 @@ TEST(alc_keys_name_a_key_and_an_action) {
     CHECK(Fails(kMeta + L"<keys take=\"shift\" action=\"wake\"/>", L"<keys take> names a key"));
     CHECK(Fails(kMeta + L"<keys take=\"Space\" action=\"wake\"/>", L"not Space"));
     CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"component.page.set:2\"/>", L"an action a <button> may name"));
-    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"service.go()\"/>", L"an action a <button> may name"));
+    CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"Service.go()\"/>", L"an action a <button> may name"));
     CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"wake\"/><keys take=\"space\" action=\"media.next\"/>", L"taken twice"));
     CHECK(Fails(kMeta + L"<keys take=\"space\"/>", L"needs take and action"));
     CHECK(Fails(kMeta + L"<keys take=\"space\" action=\"wake\" when=\"x\"/>", L"when"));
@@ -308,16 +308,16 @@ TEST(alc_reads_format_1_elements) {
                &c));
     const Node &panel = c.markup[0];
     CHECK(panel.children.size() == 3 && panel.children[0].name == L"shadow" && panel.children[1].name == L"backdrop");
-    CHECK(Read(kMeta + L"<panel opacity={battery.level} anchor=\"{'top'}\"><line><bar value={media.progress}/></line></panel>", &c));
+    CHECK(Read(kMeta + L"<panel opacity={Battery.level} anchor=\"{'top'}\"><line><bar value={Media.progress}/></line></panel>", &c));
 }
 
 TEST(alc_locals_follow_blocks) {
     alc::Component c;
     // {#each} names are seen only inside its body; {@const} names by what follows them.
-    CHECK(Fails(kMeta + L"<panel>{#each store.tasks as t}<line/>{/each}<line><text>{t}</text></line></panel>", L"unknown name t"));
+    CHECK(Fails(kMeta + L"<panel>{#each Feed.tasks as t}<line/>{/each}<line><text>{t}</text></line></panel>", L"unknown name t"));
     CHECK(Fails(kMeta + L"<panel><line><text>{w}</text></line>{@const w = 1}</panel>", L"unknown name w"));
     CHECK(Read(kMeta + L"<panel>{@const w = 1}<line><text>{w}</text></line></panel>", &c));
-    CHECK(Read(kMeta + L"<panel>{#each store.tasks as t, i}<line><text>{i}. {t.title}</text></line>{/each}</panel>", &c));
+    CHECK(Read(kMeta + L"<panel>{#each Feed.tasks as t, i}<line><text>{i}. {t.title}</text></line>{/each}</panel>", &c));
 }
 
 TEST(alc_chart_needs_values_it_can_read) {
@@ -327,6 +327,6 @@ TEST(alc_chart_needs_values_it_can_read) {
     CHECK(Fails(kMeta + L"<panel><line><chart values=\"1 2\" bars=\"3\"/></line></panel>", L"has no attribute bars"));
     alc::Component c;
     CHECK(Read(kMeta + L"<panel><line><chart values=\"1, 2 - 4\" kind=\"area\" smooth=\"true\" count=\"60\" min=\"0\" max=\"5\"/>"
-                       L"<chart values={system.cpu_history}/></line></panel>",
+                       L"<chart values={System.cpuHistory}/></line></panel>",
                &c));
 }

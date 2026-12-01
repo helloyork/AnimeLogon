@@ -15,11 +15,11 @@ extern const char *const kSourcesScript;
 const char *const kSourcesScript = R"lua(
 local requests, picture = ...
 local fetch, json_decode, rss_decode, ics_decode = fetch, json.decode, rss.decode, ics.decode
-local every, after, on_instances, on_change = every, after, on_instances, on_change
+local every, after, onInstances, onChange = every, after, onInstances, onChange
 local time, date, sort, offset, mathtype, min = os.time, os.date, table.sort, utf8.offset, math.type, math.min
 
 -- The start-up screen never has the network: the store keeps what was fetched last.
-if session.state ~= "locked" then return end
+if Session.state ~= "locked" then return end
 
 local RETRY = 120     -- seconds before a fetch that failed is tried again (or its every, if sooner)
 local MAX_KEYS = 16   -- entries a source fetched once per setting keeps
@@ -35,12 +35,12 @@ end
 
 -- The table one fetch writes: store.<id>, or its entry store.<id>[key]; made when `make`.
 local function entry(src, f, make)
-  local here = store[src.id]
+  local here = Store[src.id]
   if f.key then
     if type(here) ~= "table" or here.checked ~= nil then
       if not make then return nil end
       here = {}
-      store[src.id] = here
+      Store[src.id] = here
     end
     local e = here[f.key]
     if type(e) ~= "table" then
@@ -53,7 +53,7 @@ local function entry(src, f, make)
   if type(here) ~= "table" then
     if not make then return nil end
     here = {}
-    store[src.id] = here
+    Store[src.id] = here
   end
   return here
 end
@@ -139,7 +139,7 @@ local function get(src, f)
     if not cal then e.error = why_of("not a calendar", bad) return end
     local events = {}
     for i, ev in ipairs(cal.events) do
-      events[i] = {summary = ev.summary, location = ev.location, start = ev.start, finish = ev.finish, all_day = ev.all_day}
+      events[i] = {summary = ev.summary, location = ev.location, start = ev.start, finish = ev.finish, allDay = ev.allDay}
     end
     e.name, e.events = cal.name, events
   else
@@ -161,7 +161,7 @@ end
 -- A source fetched once per setting keeps at most MAX_KEYS entries: those the screen uses now, then
 -- the most recently tried.
 local function prune(src, used)
-  local here = store[src.id]
+  local here = Store[src.id]
   if not src.keyed or type(here) ~= "table" then return end
   local keys = {}
   for k in pairs(here) do keys[#keys + 1] = k end
@@ -213,9 +213,9 @@ end
 
 every(30, check)
 after(1, check)
-on_instances(function() check() end)
+onInstances(function() check() end)
 -- A Feed value an address uses changed: those sources are fetched again at once.
-on_change(function(keys)
+onChange(function(keys)
   local any = false
   for _, src in ipairs(requests()) do
     for _, k in ipairs(keys) do

@@ -45,9 +45,9 @@ TEST(MediaActionsAreWords) {
     const MediaAction on = Parsed(L"media.progress.step:+5");
     CHECK(on.relative && on.amount == 5);
     for (const wchar_t *bad : {L"media.seek:10", L"media.seek:+0", L"media.seek:+3601", L"media.seek:+010", L"media.progress.set:101",
-                               L"media.progress.set:+5", L"media.progress.step:5", L"media.stop", L"media", L"media.toggle "})
+                               L"media.progress.set:+5", L"media.progress.step:5", L"Media.stop", L"media", L"media.toggle "})
         CHECK(!alc::ParseMediaAction(bad, nullptr) && !alc::IsAction(bad, 1));
-    CHECK(alc::IsAction(L"media.next", 1) && alc::IsBindable(L"media.progress") && !alc::IsBindable(L"media.position"));
+    CHECK(alc::IsAction(L"media.next", 1) && alc::IsBindable(L"Media.progress") && !alc::IsBindable(L"Media.position"));
 }
 
 TEST(MediaSeeksLandInTheTrack) {

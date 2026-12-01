@@ -12,14 +12,14 @@
   </choice>
 </settings>
 
-<panel anchor={settings.corner} size="9" enter="rise">
+<panel anchor={Settings.corner} size="9" enter="rise">
   <shadow blur="0.12" opacity="0.35" y="0.03"/>
   <line>
-    <text weight="semibold" figures="tabular" color={settings.ink}>{time.text}</text>
-    {#if settings.seconds}
-      <text size="0.4" opacity="0.7" space="0.15" figures="tabular" color={settings.ink}>{string.format("%02d", time.second)}</text>
+    <text weight="semibold" figures="tabular" color={Settings.ink}>{Time.text}</text>
+    {#if Settings.seconds}
+      <text size="0.4" opacity="0.7" space="0.15" figures="tabular" color={Settings.ink}>{string.format("%02d", Time.second)}</text>
     {/if}
-    <text size="0.32" hang space="0.2" color={settings.ink}>{time.ampm}</text>
+    <text size="0.32" hang space="0.2" color={Settings.ink}>{Time.ampm}</text>
   </line>
-  <line gap="0.15"><text size="0.32" opacity="0.9" color={settings.ink}>{time.date}</text></line>
+  <line gap="0.15"><text size="0.32" opacity="0.9" color={Settings.ink}>{Time.date}</text></line>
 </panel>

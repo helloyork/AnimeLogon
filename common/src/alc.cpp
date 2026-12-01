@@ -197,7 +197,42 @@ double SeekTo(const MediaAction &a, double position, double duration) {
 }
 
 bool IsBindable(const std::wstring &path) {
-    return path == L"system.volume" || path == L"system.brightness" || path == L"media.progress" || path == L"wallpaper.volume";
+    return path == L"System.volume" || path == L"System.brightness" || path == L"Media.progress" || path == L"Wallpaper.volume";
+}
+
+std::wstring BoundAction(const std::wstring &path) {
+    if (path == L"System.volume") return L"system.volume";
+    if (path == L"System.brightness") return L"system.brightness";
+    if (path == L"Media.progress") return L"media.progress";
+    if (path == L"Wallpaper.volume") return L"wallpaper.volume";
+    return path;
+}
+
+const std::vector<std::wstring> &ReservedNames() {
+    // Format 2's: what AnimeLogon puts in a component's markup and scripts under its own names. A
+    // later format that adds a name raises the format number, so a component written for this one
+    // keeps every name not listed here for its own.
+    static const std::vector<std::wstring> names = {
+        L"Time",     L"Battery",  L"Power",         L"Media",       L"Session",  L"User",     L"Settings",
+        L"Component", L"System",  L"Network",       L"Keyboard",    L"Wallpaper", L"Panel",   L"Screen",
+        L"Theme",    L"Store",    L"Feed",          L"Private",     L"Service",  L"Notifications",
+        L"Calendar", L"Focus",    L"Fetch",         L"Secret",      L"Signals",  L"Events",   L"Instances",
+        L"every",    L"after",    L"fetch",         L"ws",          L"json",     L"xml",      L"rss",
+        L"ics",      L"picture",  L"onChange",      L"onInstances", L"onStop"};
+    return names;
+}
+
+bool IsReserved(std::wstring_view name) {
+    const auto &names = ReservedNames();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+void SplitStore(const Component &component, const expr::Value &block, expr::Value *feed, expr::Value *store) {
+    auto f = std::make_shared<expr::Table>(), s = std::make_shared<expr::Table>();
+    if (const expr::Table *t = block.table())
+        for (const auto &[key, value] : t->fields) (FindModule(component.feed, key) ? f : s)->fields[key] = value;
+    *feed = expr::Value::Of(f);
+    *store = expr::Value::Of(s);
 }
 
 bool IsAction(const std::wstring &action, int pages) {
@@ -218,17 +253,17 @@ bool ScriptMayAct(const Component &component, const std::wstring &action) {
 }
 
 const std::vector<std::wstring> &DataParts() {
-    static const std::vector<std::wstring> parts = {L"battery", L"power", L"media", L"system", L"network", L"keyboard", L"wallpaper", L"user"};
+    static const std::vector<std::wstring> parts = {L"Battery", L"Power", L"Media", L"System", L"Network", L"Keyboard", L"Wallpaper", L"User"};
     return parts;
 }
 
 std::vector<std::wstring> ScriptData(const Component &component) {
     if (!component.frontend) return {};
-    bool whole = false;
-    const std::set<std::wstring> named = luascan::FieldsOf(component.frontend->source, L"data", &whole);
     std::vector<std::wstring> out;
-    for (const std::wstring &part : DataParts())
-        if (whole || named.count(part)) out.push_back(part);
+    for (const std::wstring &part : DataParts()) {
+        bool whole = false;
+        if (!luascan::FieldsOf(component.frontend->source, part, &whole).empty() || whole) out.push_back(part);
+    }
     return out;
 }
 
@@ -331,10 +366,10 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 }
 
 const std::vector<std::wstring> &DataRoots() {
-    static const std::vector<std::wstring> roots = {L"time",      L"battery",  L"power",    L"media", L"session",
-                                                    L"system",    L"network",  L"keyboard", L"wallpaper",
-                                                    L"settings",  L"store",    L"service",  L"component",
-                                                    L"user",      L"notifications", L"calendar", L"focus"};
+    static const std::vector<std::wstring> roots = {L"Time",     L"Battery",  L"Power",     L"Media",         L"Session",
+                                                    L"System",   L"Network",  L"Keyboard",  L"Wallpaper",
+                                                    L"Settings", L"Feed",     L"Store",     L"Service",       L"Component",
+                                                    L"User",     L"Notifications", L"Calendar", L"Focus"};
     return roots;
 }
 
@@ -542,10 +577,10 @@ bool IsKeyName(std::wstring_view name) {
     return true;
 }
 
-// store.<key> or store.<key>.<field>.
-bool IsStorePath(const std::wstring &path) {
-    if (path.compare(0, 6, L"store.") != 0) return false;
-    const std::wstring_view rest = std::wstring_view(path).substr(6);
+// Feed.<id> or Feed.<id>.<field>.
+bool IsFeedPath(const std::wstring &path) {
+    if (path.compare(0, 5, L"Feed.") != 0) return false;
+    const std::wstring_view rest = std::wstring_view(path).substr(5);
     const size_t dot = rest.find(L'.');
     if (dot == std::wstring_view::npos) return IsKeyName(rest);
     return IsKeyName(rest.substr(0, dot)) && IsKeyName(rest.substr(dot + 1));
@@ -559,7 +594,7 @@ bool IsStoreWord(const std::wstring &value) { return !value.empty() && value.siz
 std::vector<Option> OptionsFrom(const Setting &setting, const expr::Value &store) {
     std::vector<Option> out;
     if (setting.from.empty() || !store.table()) return out;
-    const std::wstring rest = setting.from.substr(6);
+    const std::wstring rest = setting.from.substr(5);
     const size_t dot = rest.find(L'.');
     const std::wstring key = rest.substr(0, dot), field = dot == std::wstring::npos ? L"" : rest.substr(dot + 1);
     const expr::Value list = store.table()->Field(key);
@@ -1000,6 +1035,10 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
 
 namespace {
 
+// What a section's attribute written as a reference (name={...}) is kept as: this character, then the
+// text between the braces. No quoted value holds it: Decode refuses control characters.
+constexpr wchar_t kReference = L'';
+
 const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", L"shape", L"bar",    L"spectrum",
                                     L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop", L"sound"};
 // The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
@@ -1009,8 +1048,8 @@ const wchar_t *const kChecked[] = {L"panel",    L"line",  L"text",  L"bar",     
 // The transitions transition:, in: and out: may name.
 const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
 const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
-// A source's address or header value in pieces: words, and {settings.<id>[.<field>]},
-// {feed.<id>[.<field>]} or {secret.<id>}. What they name is checked once the file is read.
+// A source's address or header value in pieces: words, and {Settings.<id>[.<field>]},
+// {Feed.<id>[.<field>]} or {Secret.<id>}. What they name is checked once the file is read.
 bool ParseParts(const std::wstring &text, std::vector<SourcePart> *out, std::wstring *why) {
     out->clear();
     std::wstring words;
@@ -1034,13 +1073,13 @@ bool ParseParts(const std::wstring &text, std::vector<SourcePart> *out, std::wst
             a = b + 1;
         }
         SourcePart p;
-        if (names[0] == L"settings") p.kind = SourcePart::Kind::Setting;
-        else if (names[0] == L"feed") p.kind = SourcePart::Kind::Feed;
-        else if (names[0] == L"secret") p.kind = SourcePart::Kind::Secret;
-        else return *why = L"{" + inner + L"} is not {settings.<id>}, {feed.<id>} or {secret.<id>}", false;
+        if (names[0] == L"Settings") p.kind = SourcePart::Kind::Setting;
+        else if (names[0] == L"Feed") p.kind = SourcePart::Kind::Feed;
+        else if (names[0] == L"Secret") p.kind = SourcePart::Kind::Secret;
+        else return *why = L"{" + inner + L"} is not {Settings.<id>}, {Feed.<id>} or {Secret.<id>}", false;
         const size_t most = p.kind == SourcePart::Kind::Secret ? 2 : 3;
         if (names.size() < 2 || names.size() > most || !IsSettingId(names[1]))
-            return *why = L"{" + inner + L"} is not {settings.<id>}, {settings.<id>.<field>}, {feed.<id>}, {feed.<id>.<field>} or {secret.<id>}", false;
+            return *why = L"{" + inner + L"} is not {Settings.<id>}, {Settings.<id>.<field>}, {Feed.<id>}, {Feed.<id>.<field>} or {Secret.<id>}", false;
         p.text = names[1];
         if (names.size() == 3) p.field = names[2];
         if (!words.empty()) out->push_back({SourcePart::Kind::Text, words, L""}), words.clear();
@@ -1379,6 +1418,15 @@ private:
             if (!At(L"=")) return Fail(pos_, L"the attribute " + name + L" needs a value");
             ++pos_;
             SkipSpace();
+            if (pos_ < text_.size() && text_[pos_] == L'{') {
+                // A reference, name={Feed.lists} or action={turn(1)}: kept as kReference and the text
+                // between the braces, for the attributes that take one (Reference) to read.
+                std::wstring inner;
+                if (!Braced(&inner)) return false;
+                if (out->Find(name)) return Fail(start, L"the attribute " + name + L" is written twice");
+                out->attributes.emplace_back(name, std::wstring(1, kReference) + inner);
+                continue;
+            }
             if (pos_ >= text_.size() || (text_[pos_] != L'"' && text_[pos_] != L'\'')) return Fail(pos_, L"an attribute value must be quoted");
             const wchar_t quote = text_[pos_++];
             const size_t end = text_.find(quote, pos_);
@@ -1417,10 +1465,52 @@ private:
         return v ? *v : std::wstring();
     }
 
-    bool OnlyAttributes(const xml::Element &e, std::initializer_list<const wchar_t *> names) {
-        for (const auto &a : e.attributes)
+    // The text of an attribute written as a reference, name={...}; false when it is not one (absent,
+    // or written in quotes).
+    static bool Reference(const xml::Element &e, const wchar_t *name, std::wstring *out) {
+        const std::wstring *v = e.Find(name);
+        if (!v || v->empty() || (*v)[0] != kReference) return false;
+        *out = v->substr(1);
+        return true;
+    }
+
+    // `e` has only the attributes `names`, and only those of `references` may be written as a
+    // reference: every other value of a section is written out, never computed.
+    bool OnlyAttributes(const xml::Element &e, std::initializer_list<const wchar_t *> names,
+                        std::initializer_list<const wchar_t *> references = {}) {
+        for (const auto &a : e.attributes) {
             if (std::none_of(names.begin(), names.end(), [&](const wchar_t *n) { return a.first == n; }))
                 return Fail(starts_[e.line - 1], L"<" + e.name + L"> has no attribute " + a.first);
+            if (!a.second.empty() && a.second[0] == kReference &&
+                std::none_of(references.begin(), references.end(), [&](const wchar_t *n) { return a.first == n; }))
+                return Fail(starts_[e.line - 1], L"<" + e.name + L" " + a.first + L"> is written out, not computed: give it in quotes");
+        }
+        return true;
+    }
+
+    // A reference's braces at pos_: the text between them, trimmed, with quoted strings in it passed
+    // over whole.
+    bool Braced(std::wstring *out) {
+        const size_t open = pos_;
+        int depth = 0;
+        wchar_t quote = 0;
+        for (; pos_ < text_.size(); ++pos_) {
+            const wchar_t c = text_[pos_];
+            if (quote) {
+                if (c == L'\\') ++pos_;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == L'"' || c == L'\'') quote = c;
+            else if (c == L'{') ++depth;
+            else if (c == L'}' && --depth == 0) break;
+        }
+        if (pos_ >= text_.size()) return Fail(open, L"a { is not closed");
+        std::wstring inner = text_.substr(open + 1, pos_ - open - 1);
+        ++pos_;
+        const size_t first = inner.find_first_not_of(L" \t\r\n"), last = inner.find_last_not_of(L" \t\r\n");
+        if (first == std::wstring::npos) return Fail(open, L"{} names nothing");
+        *out = inner.substr(first, last - first + 1);
         return true;
     }
 
@@ -1466,12 +1556,11 @@ private:
             else if (e.name == L"font") s.kind = SettingKind::Font;
             else if (e.name == L"place") s.kind = SettingKind::Place;
             else return Fail(eat, L"unknown setting <" + e.name + L">");
-            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from"})) return false;
+            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from"}, {L"from"})) return false;
             if (e.Find(L"from")) {
-                if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the store (from)");
-                s.from = Get(e, L"from");
-                if (!IsStorePath(s.from))
-                    return Fail(eat, L"from names the store: store.<key> for a list of words, or store.<key>.<field> for a list of tables");
+                if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the Feed (from)");
+                if (!Reference(e, L"from", &s.from) || !IsFeedPath(s.from))
+                    return Fail(eat, L"from names a Feed module: from={Feed.<id>} for a list of words, or from={Feed.<id>.<field>} for a list of tables");
             }
             s.id = Get(e, L"id");
             s.label = Get(e, L"label");
@@ -2006,7 +2095,7 @@ private:
                         if (!setting) return message_ = said + L"{" + name + L"} names no setting", false;
                         const bool place = setting->kind == SettingKind::Place;
                         if (place ? !(p.field == L"lat" || p.field == L"lon" || p.field == L"id") : !p.field.empty())
-                            return message_ = said + (place ? L"a place is put in as {settings." + p.text + L".lat}, .lon or .id"
+                            return message_ = said + (place ? L"a place is put in as {Settings." + p.text + L".lat}, .lon or .id"
                                                             : L"{" + name + L"}: only a place has fields"),
                                    false;
                         continue;
@@ -2019,7 +2108,7 @@ private:
                     if (!m) return message_ = said + L"{" + name + L"} names no module of the Feed", false;
                     if (m->kind == ModuleKind::Host) {
                         if (!address || i != 0 || !p.field.empty())
-                            return message_ = said + L"a <host> module's address starts the url: url=\"{feed." + p.text + L"}/path\"", false;
+                            return message_ = said + L"a <host> module's address starts the url: url=\"{Feed." + p.text + L"}/path\"", false;
                         p.origin = true;
                         continue;
                     }
@@ -2028,7 +2117,7 @@ private:
                                        m->kind == ModuleKind::Choice || m->kind == ModuleKind::Date || m->kind == ModuleKind::Time;
                     if (!place && !plain) return message_ = said + L"{" + name + L"}: a list, a status, a note or a secret is not put into an address", false;
                     if (place ? !(p.field == L"lat" || p.field == L"lon" || p.field == L"name") : !p.field.empty())
-                        return message_ = said + (place ? L"a place is put in as {feed." + p.text + L".lat}, .lon or .name"
+                        return message_ = said + (place ? L"a place is put in as {Feed." + p.text + L".lat}, .lon or .name"
                                                         : L"{" + name + L"}: only a place has fields"),
                                false;
                 }
@@ -2041,7 +2130,7 @@ private:
             if (s.address.size() == 1 && s.address[0].kind == SourcePart::Kind::Secret) continue;
             if (!s.address.empty() && s.address[0].origin) {
                 if (s.address.size() > 1 && (s.address[1].kind != SourcePart::Kind::Text || s.address[1].text[0] != L'/')) {
-                    message_ = said + L"after {feed." + s.address[0].text + L"} comes a path, starting with /";
+                    message_ = said + L"after {Feed." + s.address[0].text + L"} comes a path, starting with /";
                     return false;
                 }
                 if (std::none_of(out_->network.begin(), out_->network.end(), [&](const Allow &a) { return a.module == s.address[0].text; })) {
@@ -2056,8 +2145,8 @@ private:
             const size_t scheme = first.find(L"://");
             const bool web = first.rfind(L"https://", 0) == 0 || first.rfind(L"http://", 0) == 0;
             if (!web || (s.address.size() > 1 && first.find_first_of(L"/?#", scheme + 3) == std::wstring::npos)) {
-                message_ = said + L"its url starts with http:// or https:// and a host written out, a Feed <host> module ({feed.<id>}/path) or is "
-                                  L"a Feed secret alone ({secret.<id>})";
+                message_ = said + L"its url starts with http:// or https:// and a host written out, a Feed <host> module ({Feed.<id>}/path) or is "
+                                  L"a Feed secret alone ({Secret.<id>})";
                 return false;
             }
             std::wstring sample;
@@ -2674,7 +2763,7 @@ private:
             if (d.kind == Directive::Kind::Bind && d.value.name == L"value") bind = &d;
             else if (d.kind == Directive::Kind::Bind) return Fail(at, L"a <slider> binds its value: bind:value={...}");
         }
-        if (!bind) return Fail(at, L"a <slider> needs bind:value={system.volume} or another value it sets");
+        if (!bind) return Fail(at, L"a <slider> needs bind:value={System.volume} or another value it sets");
         const int index = bind->value.expression;
         if (index < 0 || (size_t)index >= out_->expressions.size()) return Fail(at, L"bind:value binds to {a value}");
         std::wstring path;
@@ -2682,28 +2771,22 @@ private:
             if (!IsSpace(c)) path += c;
         // A name alone may be a variable of the frontend script, which may be written after the
         // markup: whether there is one is seen once the whole file is read.
-        if (!IsBindable(path) && expr::IsName(path) &&
-            std::find(DataRoots().begin(), DataRoots().end(), path) == DataRoots().end()) {
+        if (!IsBindable(path) && expr::IsName(path) && !IsReserved(path)) {
             scriptBinds_.emplace_back(at, path);
             return true;
         }
         if (!IsBindable(path))
-            return Fail(at, L"a <slider> sets system.volume, system.brightness, media.progress or wallpaper.volume, not " + path +
+            return Fail(at, L"a <slider> sets System.volume, System.brightness, Media.progress or Wallpaper.volume, not " + path +
                             L" (with a frontend script, also one of its variables, written as its name alone)");
         return true;
     }
 
-    // The frontend script as the rest of the component reads it: the names it must not set and the
-    // keys its on_key() takes, each written out (luascan.h). What its act() may ask for is what
-    // <actions> allows, not what the script writes.
+    // The frontend script as the rest of the component reads it: the keys its on_key() takes, each
+    // written out (luascan.h). What its act() may ask for is what <actions> allows, not what the
+    // script writes; that it sets no reserved name is seen as it runs.
     bool ReadFrontend() {
         const Script &script = *out_->frontend;
         const size_t at = script.line > 0 && (size_t)script.line <= starts_.size() ? starts_[script.line - 1] : 0;
-        // The markup reads these names as AnimeLogon's data: a global of the same name would be
-        // hidden from it, or hide it.
-        for (const std::wstring &name : luascan::Globals(script.source))
-            if (std::find(DataRoots().begin(), DataRoots().end(), name) != DataRoots().end())
-                return Fail(at, L"the frontend script sets " + name + L", a name the markup reads as AnimeLogon's data: call it something else");
         for (const std::wstring &key : luascan::LiteralCalls(script.source, L"on_key")) {
             if (key == L"esc" || key == L"escape" || key == L"f11" || key == L"fn")
                 return Fail(at, L"on_key(\"" + key + L"\"): that key always wakes the screen, and no component takes it");
@@ -2777,11 +2860,13 @@ private:
         const size_t at = where_[index];
         if (e.mode() == expr::Mode::Action) {
             const std::wstring &callee = e.callee();
-            if (callee.compare(0, 8, L"service.") == 0) {
-                if (!expr::IsName(callee.substr(8))) return Fail(at, L"service." + callee.substr(8) + L" is not a function name");
+            if (callee.compare(0, 8, L"Service.") == 0) {
+                if (!expr::IsName(callee.substr(8))) return Fail(at, L"Service." + callee.substr(8) + L" is not a function name");
                 if (!out_->backend) return Fail(at, callee + L" needs a backend script (<script lang=\"lua\" context=\"service\">)");
             } else if (!expr::IsName(callee)) {
-                return Fail(at, L"an event handler calls a function of the frontend script or service.<name>");
+                return Fail(at, L"an event handler calls a function of the frontend script or Service.<name>");
+            } else if (IsReserved(callee)) {
+                return Fail(at, callee + L" is a reserved name, not a function of the frontend script");
             } else if (!out_->frontend) {
                 return Fail(at, callee + L" needs a frontend script (<script lang=\"lua\">)");
             }
@@ -2791,13 +2876,15 @@ private:
             if (std::find(locals.begin(), locals.end(), root) != locals.end()) continue;
             const auto &roots = DataRoots();
             if (std::find(roots.begin(), roots.end(), root) != roots.end()) {
-                if (root == L"settings" && path.size() > 9) {
+                if (root == L"Settings" && path.size() > 9) {
                     const std::wstring id = path.substr(9, path.find(L'.', 9) - 9);
                     if (!out_->FindSetting(id)) return Fail(at, L"there is no setting " + id);
                 }
-                if (root == L"service" && path != L"service.ready") return Fail(at, L"service." + path.substr(std::min<size_t>(8, path.size())) + L" is called in a handler, not read");
+                if (root == L"Service" && path != L"Service.ready") return Fail(at, L"Service." + path.substr(std::min<size_t>(8, path.size())) + L" is called in a handler, not read");
                 continue;
             }
+            // A reserved name the markup does not read (Signals, every, ...): a script's alone.
+            if (IsReserved(root)) return Fail(at, root + L" is not something the markup reads");
             if (out_->frontend) {
                 // A variable of the frontend script: the screen keeps what the script gives it.
                 if (std::find(out_->variables.begin(), out_->variables.end(), root) == out_->variables.end()) out_->variables.push_back(root);
@@ -2824,8 +2911,8 @@ private:
                         if (!CheckAttribute(a, *locals)) return false;
                     for (const Directive &d : node.directives)
                         if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
-                    // What a panel holds reads its box as panel.width and panel.height.
-                    if (node.name == L"panel") locals->push_back(L"panel");
+                    // What a panel holds reads its box as Panel.width and Panel.height.
+                    if (node.name == L"panel") locals->push_back(L"Panel");
                     if (!Check(node.children, locals)) return false;
                     if (node.name == L"panel") locals->pop_back();
                     break;
@@ -2840,6 +2927,9 @@ private:
                     break;
                 case Node::Kind::Each: {
                     if (!CheckExpression(node.expression, *locals)) return false;
+                    for (const std::wstring *name : {&node.item, &node.index})
+                        if (IsReserved(*name))
+                            return Fail(node.line > 0 ? starts_[node.line - 1] : 0, *name + L" is a reserved name: call the item something else");
                     const size_t before = locals->size();
                     locals->push_back(node.item);
                     if (!node.index.empty()) locals->push_back(node.index);
@@ -2849,6 +2939,8 @@ private:
                     break;
                 }
                 case Node::Kind::Const:
+                    if (IsReserved(node.item))
+                        return Fail(node.line > 0 ? starts_[node.line - 1] : 0, node.item + L" is a reserved name: call the constant something else");
                     if (!CheckExpression(node.expression, *locals)) return false;
                     locals->push_back(node.item);  // seen by what follows it in the same list
                     break;

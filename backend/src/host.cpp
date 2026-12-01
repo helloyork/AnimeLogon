@@ -49,7 +49,8 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
         s.source = ToUtf8(s.component.backend->source);
         s.line = s.component.backend->line;
     }
-    if (!s.component.sources.empty()) s.alc.assign(bytes.begin(), bytes.end());
+    // The backend reads it again in the sandbox: its sources, and which store keys are the Feed's.
+    s.alc.assign(bytes.begin(), bytes.end());
     s.hash = Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
     size_t total = s.source.size();
     WIN32_FIND_DATAW found{};

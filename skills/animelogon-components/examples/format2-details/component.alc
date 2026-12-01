@@ -12,16 +12,16 @@
 <panel anchor="bottom-left" size="7" margin="6">
   <shadow blur="0.1" opacity="0.35"/>
   <line>
-    <text weight="semibold" figures="tabular" color={settings.ink}>{time.text}</text>
+    <text weight="semibold" figures="tabular" color={Settings.ink}>{Time.text}</text>
   </line>
-  {#if component.page == 2}
+  {#if Component.page == 2}
     <line gap="0.15" transition:fade>
-      <text size="0.32" color={settings.ink}>{time.date}</text>
-      <text size="0.32" space="0.4" opacity="0.7" color={settings.ink}>{battery.percent and battery.percent .. "%" or ""}</text>
+      <text size="0.32" color={Settings.ink}>{Time.date}</text>
+      <text size="0.32" space="0.4" opacity="0.7" color={Settings.ink}>{Battery.percent and Battery.percent .. "%" or ""}</text>
     </line>
   {:else}
     <line gap="0.15">
-      <text size="0.26" opacity="0.5" color={settings.ink}>Space for more</text>
+      <text size="0.26" opacity="0.5" color={Settings.ink}>Space for more</text>
     </line>
   {/if}
 </panel>

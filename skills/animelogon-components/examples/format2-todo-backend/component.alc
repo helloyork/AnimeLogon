@@ -24,16 +24,16 @@
   -- How many tasks are left, kept in the store for the start-up screen to show.
   local function count()
     local left = 0
-    for _, t in ipairs(store.tasks or {}) do
+    for _, t in ipairs(Feed.tasks or {}) do
       if not t.done then left = left + 1 end
     end
-    store.left = left
+    Store.left = left
   end
 
-  -- The markup's on:press={service.finish(i)}: tick or untick task i. What changes in the store
+  -- The markup's on:press={Service.finish(i)}: tick or untick task i. What changes in the store
   -- reaches the lock screen before this answer does.
-  function service.finish(i)
-    local t = store.tasks and store.tasks[i]
+  function Service.finish(i)
+    local t = Feed.tasks and Feed.tasks[i]
     if not t then return nil, "gone" end
     t.done = not t.done
     count()
@@ -42,35 +42,35 @@
   end
 
   -- The Feed page changed the list while the backend runs.
-  on_change(count)
+  onChange(count)
   count()
 </script>
 
 <panel anchor="top-left" size="4" margin="6">
-  {#if session.state == "locked"}
+  {#if Session.state == "locked"}
     <line>
-      <text weight="semibold" size="0.55" opacity="0.7" color={settings.ink}>TODAY</text>
-      {#if store.left and store.left > 0}
-        <text size="0.45" opacity="0.5" space="0.4" color={settings.ink}>{store.left} left</text>
+      <text weight="semibold" size="0.55" opacity="0.7" color={Settings.ink}>TODAY</text>
+      {#if Store.left and Store.left > 0}
+        <text size="0.45" opacity="0.5" space="0.4" color={Settings.ink}>{Store.left} left</text>
       {/if}
     </line>
-    {#each store.tasks as t, i}
-      {#if i <= settings.rows}
+    {#each Feed.tasks as t, i}
+      {#if i <= Settings.rows}
         <line gap="0.25">
-          <button on:press={service.finish(i)} hover:opacity="1" pressed:scale="0.97" pending:opacity="0.45">
-            <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
-            <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={settings.ink}>{t.title}</text>
+          <button on:press={Service.finish(i)} hover:opacity="1" pressed:scale="0.97" pending:opacity="0.45">
+            <text font="Segoe Fluent Icons" size="0.5" opacity={t.done and 0.45 or 0.85} color={Settings.ink}>{t.done and "\u{E73A}" or "\u{E739}"}</text>
+            <text size="0.62" space="0.35" max="14" opacity={t.done and 0.45 or 1} strike={t.done} color={Settings.ink}>{t.title}</text>
           </button>
         </line>
       {/if}
     {:else}
       <line gap="0.25">
-        <text size="0.5" opacity="0.6" color={settings.ink}>Nothing on the list yet</text>
+        <text size="0.5" opacity="0.6" color={Settings.ink}>Nothing on the list yet</text>
       </line>
     {/each}
-  {:else if store.left and store.left > 0}
+  {:else if Store.left and Store.left > 0}
     <line>
-      <text size="0.6" opacity="0.8" color={settings.ink}>{store.left} {(store.left == 1) and "task" or "tasks"} left today</text>
+      <text size="0.6" opacity="0.8" color={Settings.ink}>{Store.left} {(Store.left == 1) and "task" or "tasks"} left today</text>
     </line>
   {/if}
 </panel>

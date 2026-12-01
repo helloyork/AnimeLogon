@@ -873,7 +873,7 @@ bool DevHost::Push(const std::wstring &channel, const std::optional<expr::Value>
         return false;
     }
     if (value && !componentdata::IsValue(*value, why)) return false;
-    // Into the store first, checked as any write is, so that on_change hears of it before on_push.
+    // Into the store first, checked as any write is, so that onChange hears of it before on_push.
     if (!c->into.empty()) {
         componentdata::Write w;
         w.source = componentdata::Source::Push;

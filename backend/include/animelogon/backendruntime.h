@@ -4,28 +4,30 @@
 // answers its parent.
 //
 // What the script gets (beside luaenv.h's libraries):
-//   store, private       the component's two blocks, plain tables. At the end of each run of the
-//                        script (a handler finishing, or waiting) what changed in them is sent to
-//                        the parent as a Write, key by key; the service checks and keeps it.
-//   instances            the component's placements on the screen: {id, theme, display, settings}
-//   on_instances(fn)     fn(instances) when they change
-//   service.<name>       functions the markup calls: function service.finish(i, caller) ... end;
+//   Feed, Store, Private the component's data, plain tables: Feed the store block's keys its Feed
+//                        modules fill, Store the block's other keys, Private its private block. At
+//                        the end of each run of the script (a handler finishing, or waiting) what
+//                        changed in them is sent to the parent as a Write, key by key; the service
+//                        checks and keeps it.
+//   Instances            the component's placements on the screen: {id, theme, display, settings}
+//   onInstances(fn)      fn(Instances) when they change
+//   Service.<name>       functions the markup calls: function Service.finish(i, caller) ... end;
 //                        what it returns is the answer, `return nil, "why"` a failure. `caller` is
 //                        the placement that called ({id, theme, display, settings}) or nil.
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
-//   on_change(fn)        fn(keys, from) when the Feed page or a push channel changed the store while
+//   onChange(fn)         fn(keys, from) when the Feed page or a push channel changed the store while
 //                        the backend runs; `from` is "feed" or "push"
-//   on_stop(fn)          fn() as the backend ends; it has 5 seconds
+//   onStop(fn)           fn() as the backend ends; it has 5 seconds
 //   on_push("name", fn)  fn(value, name) for each value pushed on the channel `name` while the
 //                        backend runs (a channel it declares with <channel listen>); a push that
-//                        goes into the store reaches on_change first, as "push"
+//                        goes into the store reaches onChange first, as "push"
 //   channels             the last value pushed on each channel it listens on, by name: those the
 //                        locked person pushed since the computer started (on the start-up screen,
 //                        the last anybody pushed), kept up as pushes arrive
 //   emit("name", value)  sends an event on `name` (a channel it declares with <channel emit>), which
 //                        waits in the service for a program listening to it (animelogon.exe
 //                        listen); goes out after what the same run wrote to the store
-//   session              {state = "locked" | "startup", user = the person's account name or nil}
+//   Session              {state = "locked" | "startup", user = the person's account name or nil}
 //   json.decode/encode, xml.decode, rss.decode, ics.decode   (luaenv.h)
 //   picture(bytes [, side])   decodes an image's bytes (a fetch with binary = true) here, in the
 //                        sandbox, as an imported image is decoded (image.h DecodeImage), at most `side`
@@ -42,7 +44,7 @@
 //   ws.connect(url, options)  a WebSocket, waiting until it is open: a connection with :send(text),
 //                        :close(), :on_message(fn(text)), :on_close(fn(why)); or nil, why, detail
 //   signal(name, value, placement)   a one-time word to the frontend scripts (frontruntime.h's
-//                        on_signal): to the placement given (one of instances, or its id), or to every
+//                        on_signal): to the placement given (one of Instances, or its id), or to every
 //                        placement of the component without one; at most kMaxSignalsPerSecond a second
 //
 // A component with declared sources (<sources>, alc.h) runs AnimeLogon's own program for them first
@@ -141,6 +143,10 @@ private:
     void Flush();
     void FlushBlock(Block block);
     void SetBlock(Block block, const expr::Value &whole);
+    // The globals a block is to the script: Feed and Store for the store block, Private for the other.
+    static std::vector<const char *> BlockGlobals(Block block);
+    // Whether `key` of the store block is a Feed module's (feed_).
+    bool IsFeedKey(const std::wstring &key) const;
     void SetInstances(const std::vector<Instance> &instances);
     void PushInstance(lua_State *L, const Instance &i);
     void Log(const std::string &line);
@@ -193,6 +199,7 @@ private:
     // Declared sources (alc.h), from the component.alc its Start carried; the pictures this run made,
     // sent before its writes.
     std::vector<alc::Source> sources_;
+    std::vector<alc::FeedModule> feed_;
     std::vector<Message> pictures_;
     int madePictures_ = 0;
     bool StartSources();

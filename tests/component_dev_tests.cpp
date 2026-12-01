@@ -65,19 +65,19 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
 <channel emit="dev.out" label="Out"/>
 <network><allow url="https://example.invalid/*" label="Test"/></network>
 <script lang="lua" context="service">
-  store.starts = (store.starts or 0) + 1
-  store.session = session.state
-  store.secret = secret.token and "filled" or "empty"
-  function service.ping(x) return "pong " .. tostring(x) end
-  function service.get()
+  Store.starts = (Store.starts or 0) + 1
+  Store.session = Session.state
+  Store.secret = secret.token and "filled" or "empty"
+  function Service.ping(x) return "pong " .. tostring(x) end
+  function Service.get()
     local r, why, detail = fetch("https://example.invalid/data")
     return r and "ok" or why
   end
-  on_change(function(keys, from) store.changed = from .. ":" .. table.concat(keys, ",") end)
-  on_push("dev.raw", function(v) store.raw = v; emit("dev.out", {got = v}) end)
-  print("started on the " .. session.state)
+  onChange(function(keys, from) Store.changed = from .. ":" .. table.concat(keys, ",") end)
+  on_push("dev.raw", function(v) Store.raw = v; emit("dev.out", {got = v}) end)
+  print("started on the " .. Session.state)
 </script>
-<panel><line><button on:press={service.ping(1)}><text>{store.starts}</text></button></line></panel>
+<panel><line><button on:press={Service.ping(1)}><text>{Store.starts}</text></button></line></panel>
 )";
 
 const char *kFrontComponent = R"(<meta format="2" name="Dev front" author="tests"/>
@@ -208,26 +208,26 @@ const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="t
 <settings><text id="city" label="City" default="a"/></settings>
 <network><allow url="https://example.invalid/*" label="Test"/></network>
 <sources>
-  <http id="wx" every="5m" url="https://example.invalid/wx?city={settings.city}"><number id="temp" json="current.t"/></http>
+  <http id="wx" every="5m" url="https://example.invalid/wx?city={Settings.city}"><number id="temp" json="current.t"/></http>
   <image-url id="pic" every="5m" size="64" url="https://example.invalid/pic.png"/>
 </sources>
 <panel>
-  <line><text>{store.wx and store.wx.temp or "none"}</text></line>
-  <line><image src={store.pic and store.pic.picture} size="2"/></line>
+  <line><text>{Store.wx and Store.wx.temp or "none"}</text></line>
+  <line><image src={Store.pic and Store.pic.picture} size="2"/></line>
 </panel>
 )";
 
 const char *kBinaryComponent = R"(<meta format="2" name="Dev binary" author="tests"/>
 <network><allow url="https://example.invalid/*" label="Test"/></network>
 <script lang="lua" context="service">
-  function service.get()
+  function Service.get()
     local r, why = fetch("https://example.invalid/pic.png", {binary = true})
     if not r then return nil, why end
-    store.cover = picture(r.body, 32)
+    Store.cover = picture(r.body, 32)
     return #r.body
   end
 </script>
-<panel><image src={store.cover} size="2"/></panel>
+<panel><image src={Store.cover} size="2"/></panel>
 )";
 
 #define SKIP_WITHOUT_SANDBOX(b)                                                   \

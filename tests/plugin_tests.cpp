@@ -164,7 +164,7 @@ std::string Alcomponent() {
         "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
         "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
         "<panel anchor=\"top\" size=\"12\" layout=\"free\" width=\"4\" height=\"2\">\n"
-        "  <text x=\"2\" y=\"1\" font={settings.font}>{time.text}</text>\n</panel>\n";
+        "  <text x=\"2\" y=\"1\" font={Settings.font}>{Time.text}</text>\n</panel>\n";
     std::vector<uint8_t> out;
     std::wstring why;
     package::WriteToMemory({{"component.alc", L"", std::vector<uint8_t>(alc.begin(), alc.end())}}, &out, &why);

@@ -70,7 +70,7 @@ Value Map(std::map<std::wstring, Value, std::less<>> fields) {
 const wchar_t *const kTodo = LR"(<meta format="2" name="Todo"/>
 <settings>
   <number id="rows" label="Rows" default="6" min="1" max="20"/>
-  <choice id="list" label="List" from="store.lists.name"/>
+  <choice id="list" label="List" from={Feed.lists.name}/>
 </settings>
 <feed>
   <note label="How" text="Write today's tasks. More at https://example.com/help."/>
@@ -94,7 +94,7 @@ const wchar_t *const kTodo = LR"(<meta format="2" name="Todo"/>
   <text id="mirror" label="Mirror" readonly="true"/>
 </feed>
 <panel>
-  {#each store.tasks as t, i}
+  {#each Feed.tasks as t, i}
     <line><text>{i}. {t.title}</text></line>
   {:else}
     <line><text>nothing</text></line>
@@ -182,7 +182,7 @@ TEST(FeedSectionReadsItsModules) {
     const alc::FeedModule *count = alc::FindModule(c.feed, L"count");
     CHECK(count && count->hasMin && count->min == 0 && count->max == 10 && count->step == 0.5);
     CHECK(alc::FindModule(c.feed, L"mirror")->readonly);
-    CHECK(c.settings[1].from == L"store.lists.name" && c.settings[1].fallback.empty());
+    CHECK(c.settings[1].from == L"Feed.lists.name" && c.settings[1].fallback.empty());
 }
 
 TEST(FeedSectionRefusesWhatItDoesNotTake) {
@@ -212,10 +212,10 @@ TEST(FeedSectionRefusesWhatItDoesNotTake) {
     CHECK(Refused(kMeta + L"<settings><text id=\"x\" label=\"x\"/></settings><feed><text id=\"x\" label=\"x\"/></feed>", L"both a setting and a Feed module"));
     CHECK(Refused(kMeta + L"<feed><text id=\"x\" label=\"x\"/></feed><settings><text id=\"x\" label=\"x\"/></settings>", L"both a setting and a Feed module"));
     // A choice from the store names it.
-    CHECK(Refused(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"lists\"/></settings>", L"from names the store"));
-    CHECK(Refused(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"store.a.b.c\"/></settings>", L"from names the store"));
-    CHECK(Refused(kMeta + L"<settings><number id=\"c\" label=\"c\" from=\"store.a\"/></settings>", L"only a choice"));
-    CHECK(ReadError(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"store.tags\"/></settings>").empty());
+    CHECK(Refused(kMeta + L"<settings><choice id=\"c\" label=\"c\" from=\"lists\"/></settings>", L"from names a Feed module"));
+    CHECK(Refused(kMeta + L"<settings><choice id=\"c\" label=\"c\" from={Feed.a.b.c}/></settings>", L"from names a Feed module"));
+    CHECK(Refused(kMeta + L"<settings><number id=\"c\" label=\"c\" from={Feed.a}/></settings>", L"only a choice"));
+    CHECK(ReadError(kMeta + L"<settings><choice id=\"c\" label=\"c\" from={Feed.tags}/></settings>").empty());
 }
 
 TEST(MetaSaysTheComponentsKindAndPreview) {
@@ -461,7 +461,7 @@ TEST(AChoiceTakesItsOptionsFromTheStore) {
     const std::vector<alc::Option> options = alc::OptionsFrom(list, store);
     CHECK(options.size() == 3 && options[0].value == L"Home" && options[1].value == L"Work" && options[2].value == L"7");
     alc::Setting words = list;
-    words.from = L"store.tags";
+    words.from = L"Feed.tags";
     CHECK(alc::OptionsFrom(words, Map({{L"tags", List({Str(L"a"), Str(L"b")})}})).size() == 2);
     CHECK(alc::OptionsFrom(words, componentdata::EmptyBlock()).empty());
     // The settings app's preview finds the store where it is given one.

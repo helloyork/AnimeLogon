@@ -407,7 +407,7 @@ TEST(NetworkFetchIsOfflineWithoutTheNetwork) {
     for (const bool locked : {true, false}) {
         Bench b;
         // On the start-up screen even a parent that says otherwise gives no network.
-        CHECK(b.Start("function service.go() local r, why = fetch('https://a.example/') store.why = why return true end", !locked ? true : false, locked));
+        CHECK(b.Start("function Service.go() local r, why = fetch('https://a.example/') Store.why = why return true end", !locked ? true : false, locked));
         b.Call(1, L"go");
         CHECK(b.Reply(1) && b.Reply(1)->ok && b.Stored(L"why") == L"offline" && b.Of(Kind::Fetch).empty());
     }
@@ -416,15 +416,15 @@ TEST(NetworkFetchIsOfflineWithoutTheNetwork) {
 TEST(NetworkFetchWaitsForTheNetworkProcess) {
     Bench b;
     CHECK(b.Start(R"(
-        function service.go()
+        function Service.go()
             local res, why = fetch("https://api.example.com/v1/x", { method = "POST", body = "{}", headers = { ["X-Key"] = "{secret.key}" } })
-            if not res then store.why = why return nil, why end
-            store.status = res.status
-            store.body = res.body
+            if not res then Store.why = why return nil, why end
+            Store.status = res.status
+            Store.body = res.body
             return res.ok
         end
-        function service.bad() local r, why = fetch(42) store.bad = why return true end
-        function service.has() return secret.key == true, secret.other == nil end
+        function Service.bad() local r, why = fetch(42) Store.bad = why return true end
+        function Service.has() return secret.key == true, secret.other == nil end
     )", true, true, {L"key"}));
     b.Call(1, L"go");
     const std::vector<Message> asked = b.Of(Kind::Fetch);
@@ -454,15 +454,15 @@ TEST(NetworkSocketsOpenTalkAndClose) {
     Bench b;
     CHECK(b.Start(R"(
         local c
-        function service.open()
+        function Service.open()
             local why
             c, why = ws.connect("wss://s.example.com/ws", { headers = { Authorization = "Bearer {secret.t}" } })
-            if not c then store.why = why return false end
-            c:on_message(function(text) store.got = (store.got or "") .. text c:send("ack " .. text) end)
-            c:on_close(function(why) store.closed = why end)
+            if not c then Store.why = why return false end
+            c:on_message(function(text) Store.got = (Store.got or "") .. text c:send("ack " .. text) end)
+            c:on_close(function(why) Store.closed = why end)
             return true
         end
-        function service.close() c:close() return true end
+        function Service.close() c:close() return true end
     )", true));
     b.Call(1, L"open");
     const std::vector<Message> opened = b.Of(Kind::WsOpen);

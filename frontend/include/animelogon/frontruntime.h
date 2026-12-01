@@ -3,26 +3,25 @@
 // sends (frontwire.h) and the clock. It has no window, no files and no network; it only answers the
 // overlay, which draws the markup with what it says.
 //
-// What the script gets (beside luaenv.h's libraries):
+// What the script gets (beside luaenv.h's libraries), AnimeLogon's names reserved (alc::IsReserved):
 //   its own globals      the markup reads the ones it names (PlacementScript::watch). At the end of every
 //                        run of the script -- its first, a handler finishing or waiting -- those
 //                        that changed go to the overlay (Vars), which draws them
 //   keep "name"          the global `name` is kept across lock screens: set now to what it was when
 //                        the screen last went, if anything was kept; returns its value
-//   store, settings, data, session
-//                        read-only: the component's store; this placement's settings; data.battery,
-//                        .power, .media, .system, .network, .keyboard, .wallpaper, .user (the tables
-//                        the markup reads under those names); session.state and .user
-//   service.name(...)    calls the backend and waits: what it returns, or nil, why (unavailable,
-//                        timeout, undefined, error or the backend's own reason). service.ready
+//   Feed, Store, Settings, Session, Battery, Power, Media, System, Network, Keyboard, Wallpaper, User
+//                        read-only: the component's store block (the Feed modules' keys, and the
+//                        rest); this placement's settings; the data parts it reads (alc::DataOf), the
+//                        tables the markup reads under those names; Session.state and .user
+//   Service.name(...)    calls the backend and waits: what it returns, or nil, why (unavailable,
+//                        timeout, undefined, error or the backend's own reason). Service.ready
 //   act("name"[, n])     an action AnimeLogon carries out, as a <button>'s action names it; with n
 //                        it is "name:n" ("system.volume.set", 40). The overlay carries out only those
 //                        the component's <actions allow> lists
 //   on_key("key", fn)    fn(key) when that key is pressed and the screen gives it to this component:
 //                        one key press in all each time the screen comes up
 //   on_signal("name", fn) fn(value) when the backend sends signal("name", value)
-//   on_data(fn)          fn(what) when the store ("store") or the data it reads ("data") changed
-//   on_session(fn)       fn(session) when who is at the screen changed
+//   onChange(fn)         fn(object) when "Feed", "Store", "Session" or a data part ("Battery") changed
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
 //   json.decode/encode; xml.decode, rss.decode, ics.decode (luaenv.h)
 // The markup's on:press={name(...)} runs the global function `name`; a <slider> bound to a variable
@@ -130,8 +129,7 @@ private:
     static int Act(lua_State *L);
     static int OnKey(lua_State *L);
     static int OnSignal(lua_State *L);
-    static int OnData(lua_State *L);
-    static int OnSession(lua_State *L);
+    static int OnChange(lua_State *L);
     static int Every(lua_State *L);
     static int After(lua_State *L);
     int AddTimer(lua_State *L, bool repeat);
@@ -158,7 +156,8 @@ private:
     std::map<std::wstring, int> keys_;                 // on_key: the handler of each key
     bool keysChanged_ = false;
     std::map<std::wstring, std::vector<int>> signals_;
-    std::vector<int> onData_, onSession_;
+    std::vector<int> onChange_;
+    expr::Value data_, store_;  // the data and the store block as last given, to see what changed
     bool ready_ = false;
     std::map<std::string, int> proxies_;               // global name -> the proxy, by reference
     std::vector<Timer> timers_;
