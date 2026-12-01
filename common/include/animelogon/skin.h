@@ -105,9 +105,6 @@ void UsePreviewStores(std::function<std::shared_ptr<const expr::Value>(const std
 // The skin as it is stored: parsed and written again, so nothing unchecked survives. The root
 // element is always written as <component>.
 std::string Normalize(const Skin &skin);
-// The skin that comes with AnimeLogon.
-const Skin &Default();
-std::string DefaultText();
 
 bool IsValue(const Setting &setting, const std::wstring &value);
 std::wstring ValueOf(const Setting &setting, const Values &values);

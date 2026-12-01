@@ -2,8 +2,56 @@
 // (common/components/*.alc), whose keys are those 1.0 kept a placement's values under. The spectrum is
 // a format 1 component whose settings each stand for one value of its <spectrum>, with a switch that
 // turns one value on and off, and a shadow: the tests of format 1's settings page use it as a component
-// of that shape.
+// of that shape. The clock is the format 1 component most tests take as theirs: placing settings, a
+// switch with a strength, three texts, one of them allowed to hang, a shadow and a backdrop.
 #pragma once
+
+#include "animelogon/skin.h"
+#include "animelogon/text.h"
+
+inline const wchar_t *const kFormat1Clock = LR"(<?xml version="1.0" encoding="utf-8"?>
+<!-- The clock that comes with AnimeLogon. Export it from the settings app to start a component of your own. -->
+<component format="1" name="时钟" author="AnimeLogon">
+  <settings>
+    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="top">
+      <option value="top-left" label="左上"/>
+      <option value="top" label="上方居中"/>
+      <option value="top-right" label="右上"/>
+      <option value="left" label="左侧居中"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右侧居中"/>
+      <option value="bottom-left" label="左下"/>
+      <option value="bottom" label="下方居中"/>
+      <option value="bottom-right" label="右下"/>
+    </choice>
+    <number id="size" label="大小" detail="时间文字的字号，以屏幕高度的百分比计。" default="10" min="5" max="20" step="0.5"/>
+    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+    <color id="color" label="颜色" default="#FFFFFF"/>
+    <toggle id="shade" label="背景遮罩" detail="在时钟下方加深背景，提高在浅色壁纸上的可读性。" default="on" on="0.22" off="0"/>
+  </settings>
+  <panel anchor="$position" size="$size" margin="7">
+    <line>
+      <text value="{time}" font="$font" weight="semibold" color="$color" tracking="-0.01"/>
+      <text value="{ampm}" font="$font" weight="semibold" color="$color" size="0.36" space="0.1" hang="true"/>
+    </line>
+    <line gap="0.2">
+      <text value="{date}" font="$font" weight="semibold" color="$color" size="0.2"/>
+    </line>
+    <shadow label="阴影" blur="0.08" opacity="0" y="0.02"/>
+    <backdrop opacity="$shade"/>
+  </panel>
+</component>
+)";
+
+// The clock as 1.0 had it, parsed.
+inline const animelogon::skin::Skin &Format1Clock() {
+    static const animelogon::skin::Skin clock = [] {
+        animelogon::skin::Skin s;
+        animelogon::skin::Parse(animelogon::ToUtf8(kFormat1Clock), &s, nullptr);
+        return s;
+    }();
+    return clock;
+}
 
 inline const wchar_t *const kFormat1Spectrum = LR"(<?xml version="1.0" encoding="utf-8"?>
 <component format="1" name="音频频谱" author="AnimeLogon">

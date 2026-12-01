@@ -104,7 +104,7 @@ TEST(AutocolorMeasuresWhatLiesUnderAPanel) {
 // goes and a shadow in a deep shade of the picture's colour lifts the white words; over a light, busy
 // one the shade stays; over a dark, busy one a tight dark shadow edges them.
 TEST(AutocolorChoosesTheClocksLook) {
-    const skin::Skin &clock = skin::Default();
+    const skin::Skin &clock = Format1Clock();
     CHECK(autocolor::Choose(clock, {}, {Region(0.05f, 1.0f)}).empty());
     const skin::Values light = autocolor::Choose(clock, {}, {Region(0.7f, 0.5f)});
     CHECK(light.count(L"shade") && light.at(L"shade") == L"off");
@@ -148,10 +148,10 @@ TEST(AutocolorRecoloursTheShadowsAComponentHas) {
     CHECK(light.count(L"p1.s1.color") && light.count(L"p1.s2.color") && !light.count(L"p1.s1.opacity") && !light.count(L"plate"));
     CHECK(autocolor::Choose(battery, {}, {Region(0.05f, 1.0f)}).empty());
     // What it may touch, and what it never does.
-    CHECK(autocolor::Chooses(skin::Default(), L"shade") && autocolor::Chooses(battery, L"plate"));
+    CHECK(autocolor::Chooses(Format1Clock(), L"shade") && autocolor::Chooses(battery, L"plate"));
     CHECK(autocolor::Chooses(battery, L"p1.s2.color") && autocolor::Chooses(battery, L"p1.b.opacity"));
     CHECK(!autocolor::Chooses(battery, L"color") && !autocolor::Chooses(battery, L"position") && !autocolor::Chooses(battery, L"p1.size"));
-    const skin::Values untouched = autocolor::Untouched(skin::Default(), {{L"shade", L"off"}, {L"position", L"bottom-left"}});
+    const skin::Values untouched = autocolor::Untouched(Format1Clock(), {{L"shade", L"off"}, {L"position", L"bottom-left"}});
     CHECK(untouched.size() == 1 && untouched.count(L"position"));
 }
 
@@ -178,11 +178,12 @@ TEST(AutocolorGivesANewThemesClockItsLook) {
     SkinPreview preview;
     auto load = [](const std::wstring &id, skin::Skin *s) { return BuiltInComponent(id, s); };
     theme::Theme light;
-    light.components.push_back({kClockComponent, kClockComponent, true, {{L"p1.s1.blur", L"0.2"}}});
+    light.components.push_back({kClockComponent, kClockComponent, true, {{L"shadow.blur", L"0.2"}}});
     autocolor::ForTheme(preview, &light, {Solid(160, 90, 230, 220, 245)}, Display(1920, 1080), load);
     const skin::Values &sets = light.components[0].sets;
-    CHECK(sets.count(L"shade") && sets.at(L"shade") == L"off" && sets.count(L"p1.s1.color"));
-    CHECK(sets.at(L"p1.s1.blur") == L"0.2");  // its own value stays
+    // Its shade's switch turned off, as a switch that only turns its backdrop on and off.
+    CHECK(sets.count(L"shade") && sets.at(L"shade") == L"off" && sets.count(L"shadow.color"));
+    CHECK(sets.at(L"shadow.blur") == L"0.2");  // its own value stays
     // The result is a theme the format takes.
     light.name = L"L";
     theme::Theme parsed;
@@ -195,11 +196,16 @@ TEST(AutocolorGivesANewThemesClockItsLook) {
     Picture split = Solid(160, 90, 0, 0, 0);
     for (size_t i = 0; i < (size_t)160 * 30 * 4; ++i) split.bgra[i] = 255;
     theme::Theme top, bottom;
-    top.components.push_back({kClockComponent, kClockComponent, true, {{L"position", L"top"}}});
-    bottom.components.push_back({kClockComponent, kClockComponent, true, {{L"position", L"bottom"}}});
+    top.components.push_back({kClockComponent, kClockComponent, true, {{L"p1.anchor", L"top"}}});
+    bottom.components.push_back({kClockComponent, kClockComponent, true, {{L"p1.anchor", L"bottom"}}});
     autocolor::ForTheme(preview, &top, {split}, Display(1920, 1080), load);
     autocolor::ForTheme(preview, &bottom, {split}, Display(1920, 1080), load);
     CHECK(top.components[0].sets.count(L"shade") && !bottom.components[0].sets.count(L"shade"));
+    // What it may touch of the clock: the switch of its shade and its shadow; not its other switches.
+    skin::Skin clock;
+    CHECK(BuiltInComponent(kClockComponent, &clock));
+    CHECK(autocolor::Chooses(clock, L"shade") && autocolor::Chooses(clock, L"shadow.color"));
+    CHECK(!autocolor::Chooses(clock, L"date.show") && !autocolor::Chooses(clock, L"shade_strength") && !autocolor::Chooses(clock, L"color"));
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
@@ -207,7 +213,8 @@ namespace {
 
 const std::wstring kPicked = L"abababababababab";
 
-// A theme whose clock has a value its author gave a shadow, and one chosen for its wallpaper.
+// A theme whose clock has a value its author gave a shadow, and one chosen for its wallpaper, under the
+// keys 1.0 kept them under.
 class PickedStore : public ThemeStore {
 public:
     bool LoadTheme(const std::wstring &id, theme::Theme *t, std::wstring *why) const override {
@@ -220,9 +227,7 @@ public:
     }
     bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *) const override {
-        if (id != kClockComponent) return false;
-        *s = skin::Default();
-        return true;
+        return id == kClockComponent && BuiltInComponent(id, s);
     }
 };
 
@@ -247,11 +252,11 @@ TEST(AppLibraryLetsChosenColoursFollowANewWallpaper) {
     app::Library library(stores);
     CHECK(library.Open(kPicked));
     // The person set the shadow's blur; nobody touched its colour or opacity.
-    CHECK(library.SetValue(L"clock", L"p1.s1.blur", L"0.3"));
+    CHECK(library.SetValue(L"clock", L"shadow.blur", L"0.3"));
     // The theme's shade and shadow colour are what is chosen for its own wallpaper; its shadow's
     // offset is its author's.
-    const skin::Values light = {{L"shade", L"off"}, {L"p1.s1.color", L"#112233"}, {L"p1.s1.blur", L"0.09"}, {L"p1.s1.y", L"0.02"}};
-    const skin::Values other = {{L"p1.s1.color", L"#445566"}, {L"p1.s1.blur", L"0.09"}, {L"p1.s1.opacity", L"0.5"}, {L"p1.s1.y", L"0.03"}};
+    const skin::Values light = {{L"shade", L"off"}, {L"shadow.color", L"#112233"}, {L"shadow.blur", L"0.09"}, {L"shadow.y", L"0.02"}};
+    const skin::Values other = {{L"shadow.color", L"#445566"}, {L"shadow.blur", L"0.09"}, {L"shadow.opacity", L"0.5"}, {L"shadow.y", L"0.03"}};
     app::Rechosen r;
     r.instances[L"clock"] = {light, light, other};
     CHECK(library.SetWallpaper(L"none", &r));
@@ -260,21 +265,21 @@ TEST(AppLibraryLetsChosenColoursFollowANewWallpaper) {
         return instances.count(L"clock") ? instances.at(L"clock").values : skin::Values{};
     };
     skin::Values shown = library.Edited(kPicked).Find(L"clock")->sets;
-    CHECK(Get(shown, L"p1.s1.color") == L"#445566" && Get(shown, L"p1.s1.opacity") == L"0.5");
-    CHECK(Get(shown, L"p1.s1.blur") == L"0.3");
+    CHECK(Get(shown, L"shadow.color") == L"#445566" && Get(shown, L"shadow.opacity") == L"0.5");
+    CHECK(Get(shown, L"shadow.blur") == L"0.3");
     // Wanted for nothing: the shade back as the clock has it, the author's offset as it was.
-    CHECK(Get(shown, L"shade") == L"on" && Get(shown, L"p1.s1.y") == L"0.05" && !overrides().count(L"p1.s1.y"));
+    CHECK(Get(shown, L"shade") == L"on" && Get(shown, L"shadow.y") == L"0.05" && !overrides().count(L"shadow.y"));
     // Back again: what was chosen for the second wallpaper, which nobody changed, follows back, and
     // the theme shows what it gives with no overrides but the person's.
     app::Rechosen back;
     back.instances[L"clock"] = {light, other, light};
     CHECK(library.SetWallpaper(L"default", &back));
     const skin::Values mine = overrides();
-    CHECK(mine.size() == 1 && Get(mine, L"p1.s1.blur") == L"0.3");
+    CHECK(mine.size() == 1 && Get(mine, L"shadow.blur") == L"0.3");
     // One step each to undo.
-    CHECK(library.Undo() && Get(library.Edited(kPicked).Find(L"clock")->sets, L"p1.s1.color") == L"#445566");
-    CHECK(library.Undo() && Get(library.Edited(kPicked).Find(L"clock")->sets, L"p1.s1.color") == L"#112233");
+    CHECK(library.Undo() && Get(library.Edited(kPicked).Find(L"clock")->sets, L"shadow.color") == L"#445566");
+    CHECK(library.Undo() && Get(library.Edited(kPicked).Find(L"clock")->sets, L"shadow.color") == L"#112233");
     // A value the person set since stays when the wallpaper changes again.
-    CHECK(library.SetWallpaper(L"none", &r) && library.SetValue(L"clock", L"p1.s1.color", L"#ABCDEF"));
-    CHECK(library.SetWallpaper(L"default", &back) && Get(overrides(), L"p1.s1.color") == L"#ABCDEF");
+    CHECK(library.SetWallpaper(L"none", &r) && library.SetValue(L"clock", L"shadow.color", L"#ABCDEF"));
+    CHECK(library.SetWallpaper(L"default", &back) && Get(overrides(), L"shadow.color") == L"#ABCDEF");
 }

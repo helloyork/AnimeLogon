@@ -36,9 +36,10 @@ SYSTEMTIME Day(WORD year, WORD month, WORD day) {
 
 // How many pixels differ by more than a little in any channel between the format 1 component `before`
 // drawn with `old`, and the built-in `id` drawn with the same values moved to its keys now. The new one
-// is evaluated at the same moment, in the same language, with the same data, as the lock screen does.
+// is evaluated at the same moment, in the same language, with the same data and clock settings, as the
+// lock screen does.
 size_t Apart(const std::wstring &id, const wchar_t *before, const skin::Values &old, const SYSTEMTIME &when,
-             const RegionalFormat &format, const data::Snapshot *data = nullptr) {
+             const RegionalFormat &format, const data::Snapshot *data = nullptr, const ClockStyle &style = {}) {
     skin::Skin now, then;
     if (!BuiltInComponent(id, &now) || !now.format2 || !skin::Parse(ToUtf8(before), &then, nullptr)) return SIZE_MAX;
     Picture background;
@@ -53,10 +54,11 @@ size_t Apart(const std::wstring &id, const wchar_t *before, const skin::Values &
     m.local = when;
     m.format = format;
     m.data = data;
+    m.style = style;
     m.locked = true;
     const skin::Resolved drawn = alc::Instance(now.format2, Migrated(id, old)).Render(m);
-    if (!preview.Render(background, skin::Resolve(then, old), ClockStyle{}, format, when, &a, nullptr, false, data) ||
-        !preview.Render(background, drawn, ClockStyle{}, format, when, &b, nullptr, false, data) || a.bgra.size() != b.bgra.size())
+    if (!preview.Render(background, skin::Resolve(then, old), style, format, when, &a, nullptr, false, data) ||
+        !preview.Render(background, drawn, style, format, when, &b, nullptr, false, data) || a.bgra.size() != b.bgra.size())
         return SIZE_MAX;
     static int dumped = 0;
     if (const char *dir = std::getenv("ANIMELOGON_DUMP")) {
@@ -207,5 +209,49 @@ TEST(MediaLooksAsIn10) {
             if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", locale, (size_t)(&c - cases.data()), off);
             CHECK(off <= 20);
         }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The clock: the time, the AM/PM marker beside it where the clock is 12-hour, and the date, as each
+// clock setting has them -- 12- and 24-hour, with and without the marker, each kind of date and none --
+// in each language, with its shade, its shadow and what 1.0 let be adjusted of each text.
+TEST(ClockLooksAsIn10) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    SYSTEMTIME morning = Day(2026, 11, 27);
+    morning.wHour = 9, morning.wMinute = 41;
+    SYSTEMTIME evening = Day(2026, 11, 27);
+    ClockStyle twelve, plain, words, bare;
+    twelve.hours = ClockHours::H12;
+    plain.hours = ClockHours::H24;
+    words.hours = ClockHours::H12, words.date = ClockDate::Long;
+    bare.hours = ClockHours::H12, bare.ampm = false, bare.date = ClockDate::None;
+    const std::vector<skin::Values> cases = {
+        {},
+        {{L"shade", L"off"}, {L"position", L"bottom-right"}, {L"size", L"6"}, {L"color", L"#FFD27F"}},
+        {{L"p1.b.opacity", L"0.6"}, {L"p1.b.shape", L"plate"}, {L"p1.b.color", L"#203040"}, {L"p1.b.radius", L"0.5"},
+         {L"p1.b.padding-x", L"1"}, {L"p1.b.padding-y", L"0.2"}},
+        {{L"p1.l1.t1.weight", L"300"}, {L"p1.l1.t2.hang", L"false"}, {L"p1.l2.gap", L"0.4"}, {L"p1.l2.t1.size", L"0.3"},
+         {L"p1.align", L"center"}, {L"position", L"left"}},
+        {{L"shade", L"off"}, {L"p1.s1.opacity", L"0.6"}, {L"p1.s1.color", L"#34285F"}, {L"p1.s1.blur", L"0.1"},
+         {L"p1.l1.t2.space", L"0.3"}, {L"p1.l1.t1.tracking", L"0.02"}, {L"p1.opacity", L"0.7"}},
+        {{L"p1.l2.t1.case", L"upper"}, {L"p1.l2.t1.style", L"italic"}, {L"p1.l1.t1.figures", L"tabular"}, {L"p1.l1.t2.color", L"#FF8080"},
+         {L"p1.l1.t2.opacity", L"0.5"}, {L"p1.l2.t1.rise", L"0.05"}, {L"p1.l2.t1.max", L"3"}},
+        {{L"p1.l1.t1.show", L"false"}, {L"p1.l2.t1.weight", L"700"}},
+        {{L"p1.l2.t1.show", L"false"}, {L"p1.l1.t2.show", L"false"}, {L"p1.l1.t1.size", L"0.8"}},
+    };
+    // Every case 12-hour, in the morning and the evening; each other clock setting as it comes and with
+    // the first values.
+    for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"})
+        for (const ClockStyle *style : {&twelve, &plain, &words, &bare})
+            for (const skin::Values &c : cases)
+                for (const SYSTEMTIME *when : {&morning, &evening}) {
+                    if (style != &twelve && (&c - cases.data() > 1 || when == &morning)) continue;
+                    const size_t off = Apart(L"clock", kFormat1Clock, c, *when, StandardFormat(locale), nullptr, *style);
+                    if (off > 20)
+                        std::printf("  %ls, style %zu, case %zu, %02u:%02u: %zu pixels differ\n", locale,
+                                    (size_t)(style == &twelve ? 0 : style == &plain ? 1 : style == &words ? 2 : 3),
+                                    (size_t)(&c - cases.data()), when->wHour, when->wMinute, off);
+                    CHECK(off <= 20);
+                }
     if (SUCCEEDED(co)) CoUninitialize();
 }

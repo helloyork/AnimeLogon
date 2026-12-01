@@ -9,8 +9,10 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/background.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/clock.h"
 #include "animelogon/components.h"
 #include "animelogon/resolve.h"
 #include "animelogon/secure.h"
@@ -71,6 +73,15 @@ public:
         return true;
     }
 };
+
+// What a planned component draws: a format 1 one's drawing, a format 2 one's placement as it is now.
+skin::Resolved Drawn(const plan::Component &c) {
+    if (!c.format2) return c.drawing;
+    alc::Moment m;
+    GetLocalTime(&m.local);
+    m.format = StandardFormat(L"en-US");
+    return c.format2->Render(m);
+}
 
 WallpaperInfo Video(const std::wstring &id, bool sound) {
     WallpaperInfo w;
@@ -219,8 +230,8 @@ TEST(PlanThemeWallpapers) {
         CHECK(d.wallpaper.path == store.wallpapers.at(kImage).imagePath && d.wallpaper.fit == Scaling::Fit);
         CHECK(d.components.size() == 1 && d.components[0].key == L"theme " + kThemeT + L"/clock");
         // The theme's own set moved it.
-        CHECK(d.components.size() == 1 && d.components[0].drawing.panels.size() == 1 &&
-              d.components[0].drawing.panels[0].anchor == 6);
+        CHECK(d.components.size() == 1 && Drawn(d.components[0]).panels.size() == 1 &&
+              Drawn(d.components[0]).panels[0].anchor == 6);
     }
     // "none": black, and nothing to draw over it.
     s.theme = kThemeU;
@@ -246,8 +257,10 @@ TEST(PlanThemeWallpapers) {
     if (p.displays[0].components.size() == 2) {
         const plan::Component &a = p.displays[0].components[0], &b = p.displays[0].components[1];
         CHECK(a.instance == L"clock" && b.instance == L"corner" && a.component == L"clock" && b.component == L"clock");
-        CHECK(a.key != b.key && a.drawing.panels[0].anchor == 1 && b.drawing.panels[0].anchor == 8);
-        CHECK(a.drawing.panels[0].size == 10.0f && b.drawing.panels[0].size == 5.0f);
+        const skin::Resolved x = Drawn(a), y = Drawn(b);
+        CHECK(a.key != b.key && x.panels.size() == 1 && y.panels.size() == 1);
+        CHECK(!x.panels.empty() && !y.panels.empty() && x.panels[0].anchor == 1 && y.panels[0].anchor == 8);
+        CHECK(!x.panels.empty() && !y.panels.empty() && x.panels[0].size == 10.0f && y.panels[0].size == 5.0f);
     }
     // A hidden instance is not drawn.
     s.themeOverrides[kThemeV].instances[L"corner"].visible = false;

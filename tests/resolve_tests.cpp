@@ -1,5 +1,6 @@
 // settings.ini's theme keys, and what ResolveTheme makes of them for one display.
 #include "check.h"
+#include "format1_builtins.h"
 
 #include <map>
 #include <string>
@@ -310,9 +311,10 @@ TEST(ResolveOverridePrecedence) {
     CHECK(r.wallpaper && r.wallpaper->id == kImage && r.wallpaper->kind == WallpaperKind::Image);
     CHECK(r.fit == Scaling::Fit && r.components.size() == 1);
     CHECK(problems.size() == 1);  // the theme's own `bogus` set
+    // The theme's size, as 1.0 kept the clock's, is its p1.size (components.h, Migrated).
     if (r.components.size() == 1) {
         const skin::Values &v = r.components[0].values;
-        CHECK(v.size() == 3 && v.at(L"color") == L"#111111" && v.at(L"size") == L"12" && !v.count(L"bogus"));
+        CHECK(v == (skin::Values{{L"color", L"#111111"}, {L"p1.size", L"12"}, {L"p1.anchor", L"bottom-left"}}));
     }
 
     // settings.ini wins over the theme; a bad override is dropped and the theme's value stays.
@@ -327,8 +329,7 @@ TEST(ResolveOverridePrecedence) {
     CHECK(r.components.size() == 1);
     if (r.components.size() == 1) {
         const skin::Values &v = r.components[0].values;
-        CHECK(v.size() == 4 && v.at(L"color") == L"#222222" && v.at(L"size") == L"12");
-        CHECK(v.at(L"p1.anchor") == L"bottom-left" && v.at(L"p1.l1.t1.weight") == L"600");
+        CHECK(v == (skin::Values{{L"color", L"#222222"}, {L"p1.size", L"12"}, {L"p1.anchor", L"bottom-left"}, {L"time.weight", L"600"}}));
         const skin::Resolved drawn = skin::Resolve(r.components[0].skin, v);
         CHECK(drawn.panels.size() == 1 && drawn.panels[0].size == 12.0f && drawn.panels[0].anchor == 6);
         CHECK(drawn.panels.size() == 1 && drawn.panels[0].lines[0].texts[0].weight == 600);
@@ -452,8 +453,14 @@ TEST(ResolveDefaultTheme) {
     // The default theme's own clock look (its shade off, an indigo shadow) reaches the drawing.
     CHECK(r.components.size() == 1 && r.components[0].values.count(L"shade") &&
           r.components[0].values.at(L"shade") == L"off");
+    skin::Skin clock;
+    CHECK(BuiltInComponent(kClockComponent, &clock));
     CHECK(r.components.size() == 1 && SameDrawing(skin::Resolve(r.components[0].skin, r.components[0].values),
-                                                  skin::Resolve(skin::Default(), theme::Default().components[0].sets)));
+                                                  skin::Resolve(clock, theme::Default().components[0].sets)));
+    // The drawing has the indigo shadow and no shade.
+    const skin::Resolved drawn = skin::Resolve(clock, theme::Default().components[0].sets);
+    CHECK(drawn.panels.size() == 1 && drawn.panels[0].backdrop == 0.0f && drawn.panels[0].shadows.size() == 1 &&
+          drawn.panels[0].shadows[0].color == 0xFF34285F && drawn.panels[0].shadows[0].opacity == 0.5f);
     s.themeOverrides[L"default"].instances[L"clock"].values[L"color"] = L"#12ABEF";
     r = ResolveTheme(s, kMonitorA, store);
     CHECK(r.components.size() == 1 && r.components[0].values.at(L"color") == L"#12ABEF");

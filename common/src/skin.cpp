@@ -2313,53 +2313,6 @@ bool Listens(const Resolved &skin) {
     return false;
 }
 
-// The clock's XML may also be used under the MIT License, as in skills/animelogon-components/LICENSE,
-// like the other built-in components (components.cpp), so what is made from it need not use the MPL.
-std::string DefaultText() {
-    return R"(<?xml version="1.0" encoding="utf-8"?>
-<!-- The clock that comes with AnimeLogon. Export it from the settings app to start a component of your own. -->
-<component format="1" name="时钟" author="AnimeLogon">
-  <settings>
-    <choice id="position" label="位置" detail="边距随分辨率自动调整。" default="top">
-      <option value="top-left" label="左上"/>
-      <option value="top" label="上方居中"/>
-      <option value="top-right" label="右上"/>
-      <option value="left" label="左侧居中"/>
-      <option value="center" label="居中"/>
-      <option value="right" label="右侧居中"/>
-      <option value="bottom-left" label="左下"/>
-      <option value="bottom" label="下方居中"/>
-      <option value="bottom-right" label="右下"/>
-    </choice>
-    <number id="size" label="大小" detail="时间文字的字号，以屏幕高度的百分比计。" default="10" min="5" max="20" step="0.5"/>
-    <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
-    <color id="color" label="颜色" default="#FFFFFF"/>
-    <toggle id="shade" label="背景遮罩" detail="在时钟下方加深背景，提高在浅色壁纸上的可读性。" default="on" on="0.22" off="0"/>
-  </settings>
-  <panel anchor="$position" size="$size" margin="7">
-    <line>
-      <text value="{time}" font="$font" weight="semibold" color="$color" tracking="-0.01"/>
-      <text value="{ampm}" font="$font" weight="semibold" color="$color" size="0.36" space="0.1" hang="true"/>
-    </line>
-    <line gap="0.2">
-      <text value="{date}" font="$font" weight="semibold" color="$color" size="0.2"/>
-    </line>
-    <shadow label="阴影" blur="0.08" opacity="0" y="0.02"/>
-    <backdrop opacity="$shade"/>
-  </panel>
-</component>
-)";
-}
-
-const Skin &Default() {
-    static const Skin skin = [] {
-        Skin s;
-        Parse(DefaultText(), &s, nullptr);
-        return s;
-    }();
-    return skin;
-}
-
 std::vector<AttributeInfo> Attributes() {
     auto typeName = [](Type t) -> const wchar_t * {
         switch (t) {

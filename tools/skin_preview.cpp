@@ -2,11 +2,12 @@
 // skin_preview <background> <out.png> [--skin skin.xml|component.alc] [--startup] [--locale ll-CC]
 //              [--time HH:MM[:SS]] [--date YYYY-MM-DD]
 //              [--hours auto|12|24] [--ampm on|off] [--date-style weekday|long|none] [--language ll-CC]
-//              [--component battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
+//              [--component clock|battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration"] [--audio <sound.wav>|silence [--at seconds]]
 //              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
-// Without --skin or --component it draws the default clock. A component.alc (format 2) is drawn as
+// Without --skin or --component it draws the built-in clock. A built-in component also takes the keys
+// AnimeLogon 1.0 kept its values under (components.h, Migrated). A component.alc (format 2) is drawn as
 // on a lock screen, or with --startup as on the start-up screen nobody is signed in to. --locale
 // stands in for the regional
 // format. Without --data there is no battery and nothing playing; with mains, a machine without a
@@ -119,7 +120,9 @@ int wmain(int argc, wchar_t **argv) {
     }
     SYSTEMTIME now{};
     GetLocalTime(&now);
-    skin::Skin s = skin::Default();
+    skin::Skin s;
+    std::wstring builtIn = kClockComponent;  // the built-in component drawn, if one is
+    BuiltInComponent(builtIn, &s);
     skin::Values values;
     bool locked = true;
     std::wstring folder;  // a component.alc's, where its assets\ are
@@ -193,11 +196,13 @@ int wmain(int argc, wchar_t **argv) {
                 std::fwprintf(stderr, L"%s: %s\n", argv[i], error.c_str());
                 return 1;
             }
+            builtIn.clear();
         } else if (arg == L"--component" && more) {
             if (!BuiltInComponent(argv[++i], &s)) {
                 std::fwprintf(stderr, L"no built-in component %s\n", argv[i]);
                 return 2;
             }
+            builtIn = argv[i];
         } else if (arg == L"--data" && more) {
             FILETIME ft;
             GetSystemTimeAsFileTime(&ft);
@@ -289,7 +294,8 @@ int wmain(int argc, wchar_t **argv) {
         into->segments = std::move(f.segments);
         return true;
     };
-    if (pick && !s.format2) {
+    if (!builtIn.empty()) values = Migrated(builtIn, values);
+    if (pick) {
         autocolor::Shape shape;
         shape.canvasW = (int)background.width, shape.canvasH = (int)background.height;
         shape.display = {0, 0, (LONG)background.width, (LONG)background.height};

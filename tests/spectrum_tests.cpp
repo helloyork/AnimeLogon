@@ -141,7 +141,7 @@ TEST(SpectrumComponentComesBuiltIn) {
     // A wide band of bars at the bottom of the screen, coloured left to right.
     skin::Resolved r = skin::Resolve(s, {});
     CHECK(r.panels.size() == 1 && r.panels[0].anchor == 7);
-    CHECK(skin::Listens(r) && !skin::Listens(skin::Resolve(skin::Default(), {})));
+    CHECK(skin::Listens(r) && !skin::Listens(skin::Resolve(Format1Clock(), {})));
     const skin::Text &t = r.panels[0].lines[0].texts[0];
     CHECK(t.spectrum && t.name == L"a1" && t.length == 13.0f && t.audio.bands == 64);
     CHECK(t.audio.mode == skin::Mode::Bars && t.audio.gradient == skin::Gradient::Horizontal && t.audio.idleOpacity == 1.0f);

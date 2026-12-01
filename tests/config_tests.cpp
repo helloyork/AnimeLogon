@@ -32,6 +32,7 @@
 
 #include "commit.h"
 #include "exporter.h"
+#include "format1_builtins.h"
 #include "h264_fixture.h"
 #include "sceneimport.h"
 #include "scratch.h"
@@ -191,7 +192,7 @@ std::vector<uint8_t> Wav(uint32_t dataBytes) {
 
 // The clock with another name: a second, different component.
 std::string ComponentText(const std::string &name) {
-    std::string text = skin::DefaultText();
+    std::string text = ToUtf8(kFormat1Clock);
     const std::string from = u8"name=\"时钟\"";
     text.replace(text.find(from), from.size(), "name=\"" + name + "\"");
     return text;
@@ -869,8 +870,8 @@ TEST(ExportBakesOverridesAndIsDeterministic) {
     CHECK(theme::Parse(Text(bytes), theme::Form::Package, &th, nullptr));
     CHECK(th.fit == Scaling::Stretch && th.wallpaper == L"wallpaper.png");
     const theme::Instance *clock = th.Find(L"clock");
-    CHECK(clock && clock->ref == L"clock" && clock->sets.at(L"color") == L"#FFD27F" &&
-          clock->sets.at(L"p1.l1.t1.weight") == L"600" && !clock->sets.count(L"no-such-setting"));
+    // 1.0's key for the time's weight goes out as the clock's own.
+    CHECK(clock && clock->ref == L"clock" && clock->sets == (skin::Values{{L"color", L"#FFD27F"}, {L"time.weight", L"600"}}));
     const theme::Instance *small = th.Find(L"small");
     CHECK(small && !small->visible && small->ref == L"components/" + r.components[L"components/small.xml"] + L".xml");
     // The picture comes back to exactly its pixels.

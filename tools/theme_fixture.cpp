@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -103,13 +104,15 @@ int wmain(int argc, wchar_t **argv) {
     theme::Instance corner;
     corner.id = L"corner";
     corner.ref = L"clock";
-    corner.sets = {{L"position", L"bottom-right"}, {L"size", L"6"}, {L"color", L"#FFD27F"}, {L"shade", L"off"}};
+    corner.sets = {{L"p1.anchor", L"bottom-right"}, {L"p1.size", L"6"}, {L"color", L"#FFD27F"}, {L"shade", L"off"}};
     t.components = {clock, corner};
     const std::string themeText = theme::Normalize(t);
     theme::Theme parsed;
     if (!theme::Parse(themeText, theme::Form::Installed, &parsed, &why)) return Fail(L"theme.xml does not parse", why);
+    skin::Skin builtIn;
+    if (!BuiltInComponent(kClockComponent, &builtIn)) return Fail(L"the built-in clock", L"does not parse");
     for (const auto &[key, value] : corner.sets)
-        if (!skin::Accepts(skin::Default(), key, value)) return Fail(L"the clock does not take", key + L" = " + value);
+        if (!skin::Accepts(builtIn, key, value)) return Fail(L"the clock does not take", key + L" = " + value);
     const std::wstring themeId = NewThemeId();
 
     const std::wstring wallpaperDir = out + L"\\wallpapers\\" + w.id, themeDir = out + L"\\themes\\" + themeId;

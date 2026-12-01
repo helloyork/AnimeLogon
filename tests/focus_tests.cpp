@@ -24,6 +24,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "format1_builtins.h"
 #include "layout.h"
 #include "library.h"
 #include "pictures.h"
@@ -200,9 +201,7 @@ public:
     }
     bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *) const override {
-        if (id != kClockComponent) return false;
-        *s = skin::Default();
-        return true;
+        return id == kClockComponent && BuiltInComponent(id, s);
     }
 };
 

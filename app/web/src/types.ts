@@ -235,7 +235,7 @@ export interface Setting {
   modified: boolean;
   folded?: boolean;   // shown with a part's adjustments rather than with the component's style
   content?: boolean;  // a switch that only shows or hides parts: listed under what the component shows
-  // A switch that turns one value on and off (the clock's backdrop): the slider for that value,
+  // A format 1 switch that turns one value on and off (a backdrop): the slider for that value,
   // shown under the switch while it is in the state `when`. The value is not among the parts.
   strength?: Adjustment & { when: 'on' | 'off' };
   // The one value this setting is all there is to (a spectrum's colours), which is offered here and

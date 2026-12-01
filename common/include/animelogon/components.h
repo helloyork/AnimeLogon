@@ -3,10 +3,10 @@
 // lives in %ProgramData%\AnimeLogon\components\<id>\, as component.xml or component.alc beside
 // its assets, normalised and written only by the settings app's elevated helper.
 //
-// Built-in components have lowercase word ids: "clock" is the clock that comes with AnimeLogon
-// (skin::Default()); "battery", "media" and "countdown" show the battery, what is playing and
-// the days to a date; "spectrum" the sound the output device plays, written in format 2
-// (common/components/spectrum.alc). Imported ones have 16 lowercase hex digits.
+// Built-in components have lowercase word ids: "clock" is the clock that comes with AnimeLogon;
+// "battery", "media" and "countdown" show the battery, what is playing and the days to a date;
+// "spectrum" the sound the output device plays. Each is a format 2 component written in
+// common/components/<id>.alc. Imported ones have 16 lowercase hex digits.
 #pragma once
 
 #include <cstdint>
@@ -25,9 +25,9 @@ bool IsBuiltInComponent(const std::wstring &id);
 const std::vector<std::wstring> &BuiltInComponents();
 // A built-in component, as it comes with AnimeLogon. False for any other id.
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component);
-// A built-in component's source: a format 2 one's component.alc as it is built in (common/components/),
-// a format 1 one's XML as Normalize writes it. `format2` says which. False for any other id.
-bool BuiltInSource(const std::wstring &id, std::string *utf8, bool *format2 = nullptr);
+// A built-in component's source: its component.alc as it is built in (common/components/). False for
+// any other id.
+bool BuiltInSource(const std::wstring &id, std::string *utf8);
 
 // The keys a built-in component's values were kept under before it was written in format 2, each
 // with the key that value is kept under now: (old, new), in the order they are moved. Empty for a

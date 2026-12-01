@@ -32,6 +32,7 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "format1_builtins.h"
 #include "library.h"
 #include "pictures.h"
 #include "wall.h"
@@ -56,9 +57,7 @@ public:
     }
     bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *) const override {
-        if (id != kClockComponent) return false;
-        *s = skin::Default();
-        return true;
+        return id == kClockComponent && BuiltInComponent(id, s);
     }
 };
 
@@ -280,7 +279,7 @@ TEST(SkinPanelsSayThePointTheyAreHeldBy) {
     for (const wchar_t *anchor : {L"top", L"bottom-right", L"left"}) {
         Picture out;
         std::vector<SkinView::Bound> bounds;
-        CHECK(preview.Render(background, skin::Resolve(skin::Default(), {{L"p1.anchor", anchor}}), ClockStyle{}, us, now,
+        CHECK(preview.Render(background, skin::Resolve(Format1Clock(), {{L"p1.anchor", anchor}}), ClockStyle{}, us, now,
                              &out, &bounds));
         const auto p1 = std::find_if(bounds.begin(), bounds.end(), [](const SkinView::Bound &b) { return b.key == L"p1"; });
         CHECK(p1 != bounds.end());
@@ -304,7 +303,7 @@ TEST(SkinPanelsSayThePointTheyAreHeldBy) {
     {
         Picture out;
         std::vector<SkinView::Bound> bounds;
-        CHECK(preview.Render(background, skin::Resolve(skin::Default(), {{L"p1.anchor", L"top"}, {L"p1.l1.t2.hang", L"false"}}),
+        CHECK(preview.Render(background, skin::Resolve(Format1Clock(), {{L"p1.anchor", L"top"}, {L"p1.l1.t2.hang", L"false"}}),
                              ClockStyle{}, us, now, &out, &bounds));
         const auto at = [&](const wchar_t *key) {
             return std::find_if(bounds.begin(), bounds.end(), [&](const SkinView::Bound &b) { return b.key == key; });
@@ -437,7 +436,7 @@ TEST(SkinPanelsMayHangPastTheirDisplay) {
         CHECK(p1 != bounds.end());
         return p1 == bounds.end() ? SkinView::Bound{} : *p1;
     };
-    const skin::Skin clock = skin::Default();
+    const skin::Skin clock = Format1Clock();
     auto wide = [](const SkinView::Bound &b) { return b.rect.right - b.rect.left; };
     auto tall = [](const SkinView::Bound &b) { return b.rect.bottom - b.rect.top; };
     // Offsets well past an edge leave a quarter of the clock on the display, the rest past it.

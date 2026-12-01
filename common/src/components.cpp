@@ -20,19 +20,10 @@ namespace {
 
 constexpr size_t kMaxComponentBytes = 64 * 1024;
 
-// The built-in components, like the clock in skin.cpp, are templates for components of one's own:
-// their sources (common/components/*.alc) may also be used under the MIT License, as in
+// The built-in components: common/components/<id>.alc, built in by common/CMakeLists.txt as the
+// files' bytes, and read and drawn as any imported component.alc is. They are templates for
+// components of one's own: their sources may also be used under the MIT License, as in
 // skills/animelogon-components/LICENSE, so what is made from them need not use the MPL.
-// A built-in component written in format 1. None now: the clock is skin::Default().
-struct BuiltIn {
-    const wchar_t *id;
-    std::string (*text)();
-};
-const BuiltIn kBuiltIns[] = {{L"", nullptr}};
-
-// The built-in components written as format 2: common/components/<id>.alc, built in by
-// common/CMakeLists.txt as the files' bytes. They are templates too, and are read and drawn as any
-// imported component.alc is.
 struct BuiltInFile {
     const wchar_t *id;
     const unsigned char *bytes;
@@ -40,18 +31,12 @@ struct BuiltInFile {
 };
 #include "animelogon/builtin_components.inc"
 
-// The order the component library lists the built-in ones in, after the clock.
-const wchar_t *const kBuiltInOrder[] = {L"battery", L"media", L"countdown", L"spectrum"};
+// The order the component library lists the built-in ones in.
+const wchar_t *const kBuiltInOrder[] = {kClockComponent, L"battery", L"media", L"countdown", L"spectrum"};
 
 const BuiltInFile *BuiltInAlc(const std::wstring &id) {
     for (const BuiltInFile &f : kBuiltInFiles)
         if (id == f.id) return &f;
-    return nullptr;
-}
-
-const BuiltIn *BuiltInXml(const std::wstring &id) {
-    for (const BuiltIn &b : kBuiltIns)
-        if (b.text && id == b.id) return &b;
     return nullptr;
 }
 
@@ -101,50 +86,33 @@ bool IsBuiltInComponent(const std::wstring &id) {
 
 const std::vector<std::wstring> &BuiltInComponents() {
     static const std::vector<std::wstring> ids = [] {
-        std::vector<std::wstring> out{kClockComponent};
+        std::vector<std::wstring> out;
         for (const wchar_t *id : kBuiltInOrder)
-            if (BuiltInXml(id) || BuiltInAlc(id)) out.push_back(id);
+            if (BuiltInAlc(id)) out.push_back(id);
         return out;
     }();
     return ids;
 }
 
-bool BuiltInSource(const std::wstring &id, std::string *utf8, bool *format2) {
-    if (const BuiltInFile *f = BuiltInAlc(id)) {
-        utf8->assign((const char *)f->bytes, f->size);
-        if (format2) *format2 = true;
-        return true;
-    }
-    skin::Skin s;
-    if (!BuiltInComponent(id, &s)) return false;
-    *utf8 = skin::Normalize(s);
-    if (format2) *format2 = false;
+bool BuiltInSource(const std::wstring &id, std::string *utf8) {
+    const BuiltInFile *f = BuiltInAlc(id);
+    if (!f) return false;
+    utf8->assign((const char *)f->bytes, f->size);
     return true;
 }
 
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
-    if (id == kClockComponent) {
-        *component = skin::Default();
-        return true;
-    }
-    const BuiltIn *xml = BuiltInXml(id);
     const BuiltInFile *alc = BuiltInAlc(id);
-    if (!xml && !alc) return false;
+    if (!alc) return false;
     static std::map<std::wstring, skin::Skin> parsed;
     static std::mutex lock;
     std::lock_guard<std::mutex> hold(lock);
     auto it = parsed.find(id);
     if (it == parsed.end()) {
-        skin::Skin s;
-        if (alc) {
-            // It has no folder: no assets, and nothing it imports.
-            auto c = std::make_shared<alc::Component>();
-            if (!alc::Parse(std::string_view((const char *)alc->bytes, alc->size), c.get(), nullptr)) return false;
-            s = skin::FromFormat2(std::move(c), L"");
-        } else if (!skin::Parse(xml->text(), &s, nullptr)) {
-            return false;
-        }
-        it = parsed.emplace(id, std::move(s)).first;
+        // It has no folder: no assets, and nothing it imports.
+        auto c = std::make_shared<alc::Component>();
+        if (!alc::Parse(std::string_view((const char *)alc->bytes, alc->size), c.get(), nullptr)) return false;
+        it = parsed.emplace(id, skin::FromFormat2(std::move(c), L"")).first;
     }
     *component = it->second;
     return true;
@@ -191,6 +159,21 @@ void ShadowMoves(Moves *out, const std::wstring &shadow, const std::wstring &gro
 
 const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id) {
     static const std::vector<std::pair<std::wstring, std::wstring>> none;
+    // The clock: its shade's strength the setting under the switch, the shade's look a group, its
+    // three texts groups of the Properties card, the AM/PM marker's hang and the date line's gap on
+    // their texts' pages, its shadow a ready-made one.
+    static const Moves clock = [] {
+        Moves out;
+        PanelMoves(&out);
+        out.insert(out.end(), {{L"p1.align", L"layout.align"}, {L"p1.b.opacity", L"shade_strength"}, {L"p1.b.shape", L"backdrop.shape"},
+                               {L"p1.b.color", L"backdrop.color"}, {L"p1.b.radius", L"backdrop.radius"},
+                               {L"p1.b.padding-x", L"backdrop.padding_x"}, {L"p1.b.padding-y", L"backdrop.padding_y"}});
+        TextMoves(&out, L"p1.l1.t1", L"time", true, false);
+        TextMoves(&out, L"p1.l1.t2", L"ampm", true, true, true);
+        TextMoves(&out, L"p1.l2.t1", L"date", true, false, false, true);
+        ShadowMoves(&out, L"p1.s1", L"shadow");
+        return out;
+    }();
     // The countdown: its texts are groups of the Properties card, its plate's switch a setting with
     // its strength under it, the look of the plate a group, its two shadows ready-made ones.
     static const Moves countdown = [] {
@@ -261,7 +244,12 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
             out.emplace_back(std::wstring(L"p1.s1.") + a, std::wstring(L"shadow.") + a);
         return out;
     }();
-    return id == L"spectrum" ? spectrum : id == L"countdown" ? countdown : id == L"battery" ? battery : id == L"media" ? media : none;
+    return id == kClockComponent ? clock
+           : id == L"spectrum"   ? spectrum
+           : id == L"countdown"  ? countdown
+           : id == L"battery"    ? battery
+           : id == L"media"      ? media
+                                 : none;
 }
 
 skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
@@ -310,11 +298,9 @@ bool IsComponentCategory(const std::wstring &word) {
 
 std::vector<ComponentEntry> ListComponents() {
     std::vector<ComponentEntry> out;
-    // The clock's kind, which its format 1 file cannot say; a format 2 one says it in its <meta category>.
-    auto kindOf = [](const std::wstring &id) -> std::wstring { return id == kClockComponent ? L"time" : L""; };
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
-        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, s.format2 ? s.format2->category : kindOf(id)});
+        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, s.format2->category});
     }
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);

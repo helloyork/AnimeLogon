@@ -482,10 +482,10 @@ std::string DefaultText() {
   <wallpaper ref="0000000000000001" fit="fill"/>
   <component id="clock" ref="clock">
     <set key="shade" value="off"/>
-    <set key="p1.s1.opacity" value="0.5"/>
-    <set key="p1.s1.color" value="#34285F"/>
-    <set key="p1.s1.blur" value="0.09"/>
-    <set key="p1.s1.y" value="0.02"/>
+    <set key="shadow.opacity" value="0.5"/>
+    <set key="shadow.color" value="#34285F"/>
+    <set key="shadow.blur" value="0.09"/>
+    <set key="shadow.y" value="0.02"/>
   </component>
 </theme>
 )";

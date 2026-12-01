@@ -112,8 +112,8 @@ bool Content(const skin::Skin &skin, const skin::Setting &setting) {
     return !keys.empty() && std::all_of(keys.begin(), keys.end(), [](const std::wstring &k) { return EndsWith(k, L".show"); });
 }
 
-// A switch that turns one value on and off: the clock's backdrop, a built-in component's plate, a
-// spectrum left out while nothing is heard. It feeds a single attribute that a slider sets, with 0
+// A format 1 switch that turns one value on and off: a backdrop, a plate, a spectrum left out while
+// nothing is heard. It feeds a single attribute that a slider sets, with 0
 // in one of its two states. The page shows the switch with that slider under it, which sets the
 // value while the switch is in its other state, so how strong the backdrop is can be chosen as
 // well as whether there is one. The value is offered there and nowhere else: not among the parts.

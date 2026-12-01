@@ -1,5 +1,6 @@
 // theme.xml, components and wallpaper.ini: parsing, normalising, refusing, and the built-ins.
 #include "check.h"
+#include "format1_builtins.h"
 
 #include <string>
 
@@ -294,22 +295,26 @@ TEST(ThemeEditedByOverrides) {
     o.instances[L"other"].visible = true;
     o.instances[L"other"].ref = L"1111222233334444";
     o.instances[L"added"].ref = L"clock";
-    o.instances[L"added"].values[L"size"] = L"8";
+    o.instances[L"added"].values[L"size"] = L"8";  // 1.0's key for p1.size
     o.instances[L"ghost"].values[L"size"] = L"8";
     std::vector<std::wstring> problems;
     const theme::Theme e = theme::Edited(t, o, &problems);
     CHECK(e.wallpaper == L"none" && e.fit == Scaling::Stretch);
     CHECK(e.components.size() == 3);
+    // The clock's values that 1.0 kept under keys of its format 1 file are its own now: size is p1.size,
+    // p1.l1.t1.weight the time's weight.
     const theme::Instance *clock = e.Find(L"clock");
-    CHECK(clock && clock->sets.size() == 3 && clock->sets.at(L"color") == L"#222222" && clock->sets.at(L"size") == L"12");
+    CHECK(clock && clock->sets == (skin::Values{{L"color", L"#222222"}, {L"p1.size", L"12"}, {L"time.weight", L"600"}}));
     const theme::Instance *other = e.Find(L"other");
     CHECK(other && other->visible && other->ref == L"1111222233334444" && other->sets.empty());
     const theme::Instance *added = e.Find(L"added");
-    CHECK(added && added->ref == L"clock" && added->visible && added->sets.at(L"size") == L"8");
+    CHECK(added && added->ref == L"clock" && added->visible && added->sets == (skin::Values{{L"p1.size", L"8"}}));
     CHECK(!e.Find(L"ghost"));
     CHECK(problems.size() == 1);
-    // No overrides: the theme itself.
-    CHECK(theme::Normalize(theme::Edited(t, ThemeOverrides{})) == theme::Normalize(t));
+    // No overrides: the theme itself, the clock's size that 1.0 kept under its own key.
+    theme::Theme renamed = t;
+    renamed.components[0].sets = {{L"color", L"#111111"}, {L"p1.size", L"12"}};
+    CHECK(theme::Normalize(theme::Edited(t, ThemeOverrides{})) == theme::Normalize(renamed));
     // Never more than 64 instances.
     ThemeOverrides many;
     for (int i = 0; i < 65; ++i) many.instances[L"n" + std::to_wstring(i)].ref = L"clock";
@@ -333,8 +338,11 @@ TEST(ThemeDefaultIsBuiltIn) {
     // On its light wallpaper the clock's shade is off and a soft indigo shadow lifts the strokes.
     CHECK(d.components[0].visible && d.components[0].sets.size() == 5);
     CHECK(d.components[0].sets.count(L"shade") && d.components[0].sets.at(L"shade") == L"off");
-    CHECK(d.components[0].sets.count(L"p1.s1.opacity") && d.components[0].sets.at(L"p1.s1.opacity") == L"0.5");
-    CHECK(d.components[0].sets.count(L"p1.s1.color") && d.components[0].sets.at(L"p1.s1.color") == L"#34285F");
+    CHECK(d.components[0].sets.count(L"shadow.opacity") && d.components[0].sets.at(L"shadow.opacity") == L"0.5");
+    CHECK(d.components[0].sets.count(L"shadow.color") && d.components[0].sets.at(L"shadow.color") == L"#34285F");
+    skin::Skin builtIn;
+    CHECK(BuiltInComponent(kClockComponent, &builtIn));
+    for (const auto &[key, value] : d.components[0].sets) CHECK(skin::Accepts(builtIn, key, value));
     std::wstring error;
     theme::Theme parsed;
     CHECK(theme::Parse(theme::DefaultText(), theme::Form::Installed, &parsed, &error) && error.empty());
@@ -362,19 +370,19 @@ TEST(ThemeDefaultIsBuiltIn) {
 
     // The built-in component is the clock; "default", its name from before themes, names nothing.
     skin::Skin clock;
-    CHECK(LoadComponent(L"clock", &clock) && clock.name == skin::Default().name);
+    CHECK(LoadComponent(L"clock", &clock) && clock.format2 && clock.name == L"\x65F6\x949F");  // 时钟
     std::wstring why;
     CHECK(!LoadComponent(L"default", &clock, &why) && !why.empty());
     CHECK(!LoadComponent(L"Clock", &clock) && !LoadComponent(L"..\\x", &clock));
     CHECK(IsComponentId(L"clock") && IsComponentId(L"0123456789abcdef") && IsComponentId(NewComponentId()));
     CHECK(!IsComponentId(L"default") && !IsComponentId(L"Clock") && !IsComponentId(L""));
     const std::vector<ComponentEntry> components = ListComponents();
-    CHECK(!components.empty() && components[0].id == L"clock" && components[0].builtIn);
+    CHECK(!components.empty() && components[0].id == L"clock" && components[0].builtIn && components[0].category == L"time");
 }
 
 TEST(ComponentRootIsRenamed) {
-    CHECK(skin::DefaultText().find("<component ") != std::string::npos);
-    CHECK(skin::DefaultText().find("<skin") == std::string::npos);
+    CHECK(ToUtf8(kFormat1Clock).find("<component ") != std::string::npos);
+    CHECK(ToUtf8(kFormat1Clock).find("<skin") == std::string::npos);
     CHECK(ParsesComponent("<component format=\"1\" name=\"t\">" + kPanel + "</component>"));
     // <skin>, the root's name from before themes, is refused like any other.
     CHECK(!ParsesComponent("<skin format=\"1\" name=\"t\">" + kPanel + "</skin>"));
@@ -395,7 +403,7 @@ TEST(ComponentRootIsRenamed) {
 }
 
 TEST(ComponentAcceptsWhatItHas) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     CHECK(skin::Accepts(s, L"color", L"#12ABEF"));
     CHECK(!skin::Accepts(s, L"color", L"blue"));
     CHECK(skin::Accepts(s, L"size", L"20") && !skin::Accepts(s, L"size", L"30"));

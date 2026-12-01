@@ -1,4 +1,5 @@
 #include "check.h"
+#include "format1_builtins.h"
 
 #include <cmath>
 #include <cstdio>
@@ -78,7 +79,7 @@ TEST(XmlWritesWhatItReads) {
 TEST(SkinDefaultParses) {
     skin::Skin s;
     std::wstring error;
-    CHECK(skin::Parse(skin::DefaultText(), &s, &error));
+    CHECK(skin::Parse(ToUtf8(kFormat1Clock), &s, &error));
     CHECK(error.empty());
     CHECK(s.name == L"\x65F6\x949F");  // 时钟
     CHECK(s.Find(L"size") && s.Find(L"size")->fallback == L"10");
@@ -89,7 +90,7 @@ TEST(SkinDefaultParses) {
 }
 
 TEST(SkinResolvesSettings) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     skin::Resolved r = skin::Resolve(s, {});
     CHECK(r.panels.size() == 1);
     const skin::Panel &p = r.panels[0];
@@ -114,7 +115,7 @@ TEST(SkinResolvesSettings) {
 }
 
 TEST(SkinTakesAdjustments) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     // By hand, element by element; over the skin's own values and its settings'.
     skin::Resolved r = skin::Resolve(s, {{L"size", L"15"},
                                          {L"p1.size", L"12"},
@@ -148,7 +149,7 @@ TEST(SkinTakesAdjustments) {
 }
 
 TEST(SkinOffersItsParts) {
-    const skin::Skin &s = skin::Default();
+    const skin::Skin &s = Format1Clock();
     const std::vector<skin::Part> parts = skin::Parts(s);
     // The panel, time, AM/PM, date, shadow and backdrop.
     CHECK(parts.size() == 6);
@@ -211,7 +212,7 @@ TEST(SkinShowsHidesShiftsTrimsAndPlates) {
     CHECK(q.lines[0].texts[1].shown && q.lines[1].shown && q.lines[0].texts[2].shown && !q.lines[0].texts[0].tabular);
     CHECK(q.opacity == 0.5f && q.backdropShape == skin::Shape::Glow && q.lines[0].texts[0].max == 0.0f);
     // A first version's component is drawn as it was: everything shown, a glow, fully opaque.
-    const skin::Resolved first = skin::Resolve(skin::Default(), {});
+    const skin::Resolved first = skin::Resolve(Format1Clock(), {});
     const skin::Panel &d = first.panels[0];
     CHECK(d.opacity == 1.0f && d.backdropShape == skin::Shape::Glow && d.lines[0].texts[0].shown && d.lines[1].shown);
     CHECK(!d.lines[0].texts[0].tabular && d.lines[0].texts[0].max == 0.0f && d.lines[0].texts[0].rise == 0.0f);

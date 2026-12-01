@@ -22,6 +22,7 @@
 #include "animelogon/theme.h"
 #include "commit.h"
 #include "exporter.h"
+#include "format1_builtins.h"
 #include "scratch.h"
 #include "staging.h"
 #include "store.h"
@@ -203,7 +204,7 @@ TEST(AThemeIsExportedWithItsFontFilesOnlyWhenAsked) {
         bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
         bool LoadComponent(const std::wstring &id, skin::Skin *c, std::wstring *) const override {
             if (id != L"clock") return false;
-            *c = skin::Default();
+            *c = Format1Clock();
             return true;
         }
         bool LoadFont(const std::wstring &id, files::File *f, std::wstring *) const override {

@@ -13,6 +13,7 @@
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
 #include "check.h"
+#include "format1_builtins.h"
 
 using namespace animelogon;
 
@@ -107,7 +108,7 @@ TEST(TheRendererDrawsWithAFontFileTheLibraryKeeps) {
         background.bgra.assign((size_t)640 * 360 * 4, 0);
         Picture out;
         SkinPreview preview;
-        if (!preview.Render(background, skin::Resolve(skin::Default(), {{L"font", family}}), ClockStyle{}, us, now, &out))
+        if (!preview.Render(background, skin::Resolve(Format1Clock(), {{L"font", family}}), ClockStyle{}, us, now, &out))
             return std::vector<uint8_t>();
         return out.bgra;
     };
@@ -125,7 +126,7 @@ TEST(TheRendererDrawsWithAFontFileTheLibraryKeeps) {
         background.height = 180;
         background.bgra.assign((size_t)320 * 180 * 4, 0);
         SkinPreview held;
-        CHECK(held.Render(background, skin::Resolve(skin::Default(), {{L"font", id}}), ClockStyle{}, us, now, &out));
+        CHECK(held.Render(background, skin::Resolve(Format1Clock(), {{L"font", id}}), ClockStyle{}, us, now, &out));
         CHECK(DeleteFileW(files::FontPath(id, L"ttf").c_str()));
         CHECK(DeleteFileW(files::InfoPath(id).c_str()));
         CHECK(!files::LoadFont(id, &loaded) && files::Fonts().empty());

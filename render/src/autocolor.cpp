@@ -88,9 +88,42 @@ ReadyMade ReadyMadeOf(const alc::Component &c, int part) {
     return out;
 }
 
-// The toggle that feeds panel `p`'s backdrop opacity alone (the clock's shade, a plate), and the
-// value of it that leaves the backdrop off.
+// In format 2: whether the switch `s` turns the backdrop of panel `part` (its place among the markup's
+// panels) on and off and leaves its words where they are -- the clock's shade, a plate -- and which of
+// its values leaves the backdrop off. Read from what the component draws in each of the switch's
+// states, so any component's switch of that kind is one.
+bool BackdropSwitch(const skin::Skin &skin, const skin::Values &values, const skin::Setting &s, int part, std::wstring *off) {
+    if (!skin.format2 || s.kind != skin::SettingKind::Toggle) return false;
+    const wchar_t *const states[2] = {L"on", L"off"};
+    skin::Resolved drawn[2];
+    const skin::Panel *panel[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        skin::Values with = values;
+        with[s.id] = states[i];
+        drawn[i] = skin::Resolve(skin, with);
+        for (const skin::Panel &p : drawn[i].panels)
+            if (p.part == part) panel[i] = &p;
+        if (!panel[i]) return false;
+    }
+    if (panel[0]->lines.size() != panel[1]->lines.size()) return false;
+    for (size_t l = 0; l < panel[0]->lines.size(); ++l)
+        if (panel[0]->lines[l].texts.size() != panel[1]->lines[l].texts.size()) return false;
+    const bool shown[2] = {panel[0]->backdrop > 0.0f, panel[1]->backdrop > 0.0f};
+    if (shown[0] == shown[1]) return false;
+    *off = shown[0] ? states[1] : states[0];
+    return true;
+}
+
+// The toggle that turns panel `p`'s backdrop off, and the value of it that does: in format 1 one that
+// feeds the backdrop's opacity alone, in format 2 a BackdropSwitch.
 bool ShadeToggle(const skin::Skin &skin, const skin::Values &values, size_t p, std::wstring *id, std::wstring *off) {
+    if (skin.format2) {
+        const skin::Resolved r = skin::Resolve(skin, values);
+        if (p >= r.panels.size()) return false;
+        for (const skin::Setting &s : skin.settings)
+            if (BackdropSwitch(skin, values, s, r.panels[p].part, off)) return *id = s.id, true;
+        return false;
+    }
     const std::wstring key = L"p" + std::to_wstring(p + 1) + L".b.opacity";
     for (const skin::Setting &s : skin.settings) {
         if (s.kind != skin::SettingKind::Toggle) continue;
@@ -260,7 +293,8 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
         const std::wstring prefix = L"p" + std::to_wstring(p + 1);
         // Where each of its shadows' values and its backdrop's opacity are kept: pN.sM.* and pN.b.* in
         // format 1; in format 2 the ready-made groups it extends, the shadows its markup writes being
-        // the component's own (empty: not to be set).
+        // the component's own (empty: not to be set), or a switch of its own that turns its backdrop
+        // off.
         const ReadyMade ready = skin.format2 ? ReadyMadeOf(*skin.format2, panel.part) : ReadyMade{};
         const size_t own = skin.format2 ? panel.shadows.size() - std::min(panel.shadows.size(), ready.shadows.size()) : 0;
         auto shadow = [&](size_t s, const wchar_t *attribute) -> std::wstring {
@@ -269,9 +303,9 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
         };
         auto shadeOff = [&] {
             std::wstring id, off;
-            if (skin.format2) put(ready.backdrop.empty() ? L"" : ready.backdrop + L".opacity", L"0");
+            if (skin.format2 && !ready.backdrop.empty()) put(ready.backdrop + L".opacity", L"0");
             else if (ShadeToggle(skin, values, p, &id, &off)) put(id, off);
-            else put(prefix + L".b.opacity", L"0");
+            else if (!skin.format2) put(prefix + L".b.opacity", L"0");
         };
         // The first shadow there is to turn on: the first of all in format 1, the first ready-made
         // one in format 2.
@@ -331,8 +365,15 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
 
 bool Chooses(const skin::Skin &skin, const std::wstring &key, const Rules &rules) {
     // In format 2, the settings of the ready-made shadows and backdrops it may set: <group>.color,
-    // .opacity, .blur and .y of a shadow, <group>.opacity of a backdrop.
+    // .opacity, .blur and .y of a shadow, <group>.opacity of a backdrop; and a switch that turns a
+    // panel's backdrop off, as the component comes.
     if (skin.format2) {
+        if (const skin::Setting *s = skin.Find(key); s && s->kind == skin::SettingKind::Toggle) {
+            std::wstring off;
+            for (int part = 1; part <= (int)skin.format2->panels.size(); ++part)
+                if (BackdropSwitch(skin, {}, *s, part, &off)) return true;
+            return false;
+        }
         const size_t dot = key.find(L'.');
         const alc::Group *g = dot == std::wstring::npos ? nullptr : skin.format2->FindGroup(key.substr(0, dot));
         const std::wstring field = dot == std::wstring::npos ? L"" : key.substr(dot + 1);

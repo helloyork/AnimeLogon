@@ -586,7 +586,7 @@ export function AdjustmentField({ instId, a, onReset, sub }: { instId: string; a
 }
 
 // A switch that turns one value on and off, with the slider for that value under it while the
-// switch is in the state that shows it (the clock's backdrop and how strong it is). The slider
+// switch is in the state that shows it (a format 1 backdrop and how strong it is). The slider
 // starts at the switch's own value; turning the switch puts the slider back, so off is off and on
 // starts again from there. The switch's reset puts back both. The slider also shows where its value
 // was set by hand in the other state, so that what is drawn can be seen and put back.

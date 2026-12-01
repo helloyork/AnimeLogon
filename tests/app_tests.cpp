@@ -33,6 +33,8 @@ const std::wstring kThemeU = L"bbbbbbbbbbbbbbbb";
 const std::wstring kWallpaperX = L"1111111111111111";
 const std::wstring kWallpaperY = L"2222222222222222";
 const std::wstring kBattery = L"0a7b0a7b0a7b0a7b";
+// The clock as 1.0 had it, in format 1: the component of most of these tests, as installed.
+const std::wstring kClock1 = L"c1c1c1c1c1c1c1c1";
 
 class FakeStore : public ThemeStore {
 public:
@@ -53,8 +55,7 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *why) const override {
-        if (id == kClockComponent) return *s = skin::Default(), true;
-        if (id == L"spectrum") return BuiltInComponent(id, s);
+        if (id == kClockComponent || id == L"spectrum") return BuiltInComponent(id, s);
         const auto it = components.find(id);
         if (it == components.end()) return false;
         // A format 2 component's component.alc, or a format 1 component's XML.
@@ -112,7 +113,8 @@ public:
     }
     std::vector<ComponentEntry> Components() const override {
         std::vector<ComponentEntry> list{{kClockComponent, L"时钟", L"AnimeLogon", true}};
-        for (const auto &[id, text] : store.components) list.push_back({id, L"Battery", L"", false});
+        for (const auto &[id, text] : store.components)
+            if (id != kClock1) list.push_back({id, L"Battery", L"", false});
         return list;
     }
     Settings ReadSettings() const override { return ParseSettings(settings); }
@@ -132,16 +134,17 @@ WallpaperInfo Image(const std::wstring &id) {
     return w;
 }
 
-// Theme T: wallpaper X, the clock at the bottom left. Theme U: wallpaper Y, the clock as it comes.
+// Theme T: wallpaper X, 1.0's clock at the bottom left. Theme U: wallpaper Y, 1.0's clock as it comes.
 FakeStores Stores() {
     FakeStores s;
     s.store.wallpapers[kWallpaperX] = Image(kWallpaperX);
     s.store.wallpapers[kWallpaperY] = Image(kWallpaperY);
     s.store.themes[kThemeT] = "<theme format=\"1\" name=\"T\"><wallpaper ref=\"1111111111111111\" fit=\"fill\"/>"
-                              "<component id=\"clock\" ref=\"clock\"><set key=\"p1.anchor\" value=\"bottom-left\"/>"
+                              "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"><set key=\"p1.anchor\" value=\"bottom-left\"/>"
                               "</component></theme>";
     s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
-                              "<component id=\"clock\" ref=\"clock\"/></theme>";
+                              "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"/></theme>";
+    s.store.components[kClock1] = ToUtf8(kFormat1Clock);
     s.store.components[kBattery] =
         "<component format=\"1\" name=\"Battery\"><settings><color id=\"accent\" label=\"A\" default=\"#FFFFFF\"/>"
         "</settings><panel anchor=\"top-right\" size=\"4\"><line><text value=\"{time}\" color=\"$accent\"/></line>"
@@ -616,7 +619,7 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     // Theme V has components of its own: a clock in green, and two batteries.
     const std::wstring kThemeV = L"cccccccccccccccc";
     s.store.themes[kThemeV] = "<theme format=\"1\" name=\"V\"><wallpaper ref=\"default\" fit=\"fill\"/>"
-                              "<component id=\"clock\" ref=\"clock\"><set key=\"color\" value=\"#00FF00\"/></component>"
+                              "<component id=\"clock\" ref=\"c1c1c1c1c1c1c1c1\"><set key=\"color\" value=\"#00FF00\"/></component>"
                               "<component id=\"b1\" ref=\"0a7b0a7b0a7b0a7b\"/><component id=\"b2\" ref=\"0a7b0a7b0a7b0a7b\"/>"
                               "</theme>";
     // U has its own wallpaper and clock edits already.
@@ -646,7 +649,7 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     const theme::Theme v = l.Edited(kThemeV);
     CHECK(v.components.size() == 3);
     const theme::Instance *vc = v.Find(L"clock");
-    const skin::Skin clock = skin::Default();
+    const skin::Skin clock = Format1Clock();
     CHECK(vc && vc->sets.at(L"color") == skin::ValueOf(*clock.Find(L"color"), {}));
     CHECK(vc && vc->sets.at(L"p1.anchor") == L"bottom-left" && vc->sets.at(L"p1.offset-x") == L"3");
     const theme::Instance *b1 = v.Find(L"b1"), *b2 = v.Find(L"b2");
@@ -840,7 +843,8 @@ TEST(AppLibraryKeepsComponentsInstalledOnTheirOwn) {
             seen = true;
             CHECK(c[L"source"].Str() == L"standalone" && c[L"users"].size() == 1 && c[L"capabilities"].size() == 0);
         } else {
-            CHECK(c[L"source"].Str() == L"builtin" && c[L"users"].size() >= 2);
+            // The built-in clock, which the built-in theme shows.
+            CHECK(c[L"source"].Str() == L"builtin" && c[L"users"].size() >= 1);
         }
     CHECK(seen);
     CHECK(l.ForgetComponent(kBattery) && !l.ForgetComponent(kBattery) && l.settings().standaloneComponents.empty());
@@ -1197,6 +1201,44 @@ TEST(AppLibraryMovesTheSpectrumsOldKeys) {
     // Put back, the person's values are gone, old keys too.
     CHECK(l.ClearValues(L"bars", {L"shadow.opacity"}, 0));
     CHECK(Own(l, kThemeU, L"bars").empty() && setting(L"shadow.opacity") == L"0.25");
+}
+
+// The clock's values as 1.0 kept them, for the built-in theme's clock in settings.ini: shown under the
+// keys they are now, gone with them when set or put back, so that put back the clock is as it comes.
+TEST(AppLibraryMovesTheClocksOldKeys) {
+    FakeStores s = Stores();
+    for (const wchar_t *line : {L"position = top-left", L"size = 12", L"shade = on", L"p1.b.opacity = 0.5", L"p1.s1.color = #102030",
+                                L"p1.l1.t2.hang = false", L"p1.l2.gap = 0.35", L"p1.l2.t1.color = #FFD27F", L"p1.enter = rise"})
+        s.settings += std::wstring(L"theme.default.clock.") + line + L"\r\n";
+    app::Library l(s);
+    l.Open(kDefaultTheme);
+    const json::Value v = Opened(l);
+    auto setting = [&](const std::wstring &id) {
+        const json::Value page = Opened(l);
+        const json::Value *clock = ById(page[L"instances"], L"id", L"clock");
+        const json::Value *st = clock ? ById((*clock)[L"settings"], L"id", id) : nullptr;
+        return st ? (*st)[L"value"].Str() + ((*st)[L"modified"].Bool() ? L" modified" : L"") : std::wstring(L"?");
+    };
+    CHECK(setting(L"shade_strength") == L"0.5 modified" && setting(L"shadow.color") == L"#102030 modified");
+    CHECK(setting(L"ampm.hang") == L"false modified" && setting(L"date.gap") == L"0.35 modified");
+    CHECK(setting(L"date.color") == L"#FFD27F modified" && setting(L"animation.effect") == L"rise modified");
+    // The built-in theme's own shade is off and its shadow indigo; the person's are shown over them.
+    CHECK(setting(L"shade") == L"on modified");
+    const theme::Theme e = l.Edited(kDefaultTheme);
+    const theme::Instance *clock = e.Find(L"clock");
+    CHECK(clock && clock->sets.count(L"p1.anchor") && clock->sets.at(L"p1.anchor") == L"top-left" && clock->sets.count(L"p1.size"));
+    CHECK(clock && !clock->sets.count(L"position") && !clock->sets.count(L"p1.b.opacity") && !clock->sets.count(L"p1.l2.gap"));
+    // Set under its key now, the old one goes.
+    CHECK(l.SetValue(L"clock", L"date.gap", L"0.3", 0));
+    CHECK(Set(l, kDefaultTheme, L"clock", L"date.gap") == L"0.3" && Set(l, kDefaultTheme, L"clock", L"p1.l2.gap").empty());
+    // Put back, all of it goes, old keys too: the clock is as the built-in theme has it.
+    std::vector<std::wstring> keys;
+    for (const json::Value &st : (*ById(v[L"instances"], L"id", L"clock"))[L"settings"].Items()) keys.push_back(st[L"id"].Str());
+    keys.push_back(L"p1.anchor");
+    keys.push_back(L"p1.size");
+    CHECK(l.ClearValues(L"clock", keys, 0));
+    CHECK(Own(l, kDefaultTheme, L"clock").empty());
+    CHECK(setting(L"shade") == L"off" && setting(L"shadow.color") == L"#34285F");
 }
 
 TEST(AppLibraryRemembersTheRecentThemes) {

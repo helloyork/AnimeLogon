@@ -585,7 +585,9 @@ void CheckContents(const Contents &c, std::vector<std::wstring> *problems, std::
             if (found == components.end()) continue;  // already reported
             s = &found->second;
         }
-        for (const auto &[key, value] : i.sets)
+        // A built-in component's values under the keys AnimeLogon 1.0 kept them under are read under
+        // its own, as the lock screen reads them.
+        for (const auto &[key, value] : Migrated(i.ref, i.sets))
             if (!skin::Accepts(*s, key, value))
                 problems->push_back(L"theme.xml: component \"" + i.id + L"\" sets " + key + L"=\"" + value + L"\", which " +
                                     i.ref + L" does not take (it would be ignored)");
@@ -1010,15 +1012,14 @@ bool CheckPath(const fs::path &path) {
     return problems.empty();
 }
 
-// The built-in components written in format 2, each checked as a component.alc alone in a folder, and
+// The built-in components, each checked as a component.alc alone in a folder, and
 // held to having nothing to note but what reading the person's data means: they are the starting points
 // others copy (BuiltInSource).
 int CheckBuiltIns() {
     bool ok = true;
     for (const std::wstring &id : BuiltInComponents()) {
         std::string source;
-        bool format2 = false;
-        if (!BuiltInSource(id, &source, &format2) || !format2) continue;
+        if (!BuiltInSource(id, &source)) continue;
         std::error_code ec;
         const fs::path dir = fs::temp_directory_path(ec) / (L"animelogon-builtin-" + id + L"-" + std::to_wstring(GetCurrentProcessId()));
         fs::create_directories(dir, ec);

@@ -14,6 +14,7 @@
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "agentlogon.h"
+#include "format1_builtins.h"
 
 using namespace animelogon;
 
@@ -284,7 +285,7 @@ TEST(ComponentsDrawBarsAndTestConditions) {
 
     const auto sources = skin::SourcesOf(s);
     CHECK(sources.size() == 2 && sources[0] == data::Source::Media && sources[1] == data::Source::Until);
-    CHECK(skin::SourcesOf(skin::Default()).empty());
+    CHECK(skin::SourcesOf(Format1Clock()).empty());
 
     const std::string line = "<panel><line>";
     for (const std::string &bad : {
