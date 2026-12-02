@@ -1,0 +1,202 @@
+<meta format="2" name="电量圆环" author="AnimeLogon" category="system"/>
+<!-- The battery's charge as a ring that fills clockwise from the top, the percentage in its middle.
+     The ring is the accent colour; below the low-battery level it turns the low-battery colour, and
+     while charging the charging colour, with a lightning bolt above the percentage. On battery, how
+     long it will last may follow under the ring. On a machine with no battery, nothing -- or an empty
+     ring round a plug, when that is switched on.
+
+     The ring is an SVG circle's outline: with pathLength="100", the first value of its
+     stroke-dasharray is the share of the outline drawn, so the charge in percent draws as much of it.
+
+     AnimeLogon's own battery ring, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="圆环已充电部分的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="charging" label="充电图标" detail="充电时在百分比上方显示闪电图标。" default="true"/>
+    <toggle id="remaining" label="剩余时间" detail="使用电池供电时，在圆环下方显示预计剩余使用时间。" default="false"/>
+    <toggle id="mains" label="无电池时显示电源图标" detail="在没有电池的设备上显示空圆环和电源图标。" default="false"/>
+  </group>
+
+  <group id="levels" label="电量状态">
+    <number id="low" label="低电量阈值" detail="电量低于此值时，圆环使用低电量颜色。" default="0.2" min="0.05" max="0.5" step="0.01" unit="percent"/>
+    <color id="low_color" label="低电量颜色" default="#FF6B6B"/>
+    <color id="charging_color" label="充电颜色" detail="充电时圆环的颜色。" default="#63D98A"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="ring" label="圆环">
+      <number id="diameter" label="直径" detail="相对于组件大小。" default="3.2" min="1" max="10" step="0.05" unit="em"/>
+      <number id="thickness" label="粗细" detail="相对于组件大小。" default="0.22" min="0.02" max="1" step="0.01" unit="em"/>
+      <choice id="cap" label="端点" default="round">
+        <option value="round" label="圆头"/>
+        <option value="butt" label="平头"/>
+      </choice>
+      <number id="opacity" label="不透明度" detail="已充电部分的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <color id="track" label="轨道颜色" detail="未充电部分。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" detail="为 0 时不显示轨道。" default="0.2" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="percent" label="百分比">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="-0.01" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="unit" label="百分号大小" detail="相对于数字的大小；为 0 时不显示百分号。" default="0.5" min="0" max="1" step="0.01" unit="times" zero="none"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="glyph" label="充电图标" toggle={Settings.content.charging}>
+      <number id="size" label="大小" detail="图标的高度，相对于组件大小。" default="0.6" min="0.05" max="2" step="0.01" unit="em"/>
+      <color id="color" label="颜色" default={Settings.levels.charging_color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="gap" label="间距" detail="到百分比的距离，相对于组件大小。" default="0.12" min="-1" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="remaining" label="剩余时间" toggle={Settings.content.remaining}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="到圆环的距离，相对于组件大小。" default="0.35" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- What the ring shows: the charge, or with no battery an empty ring round a plug. -->
+{@const battery = Battery.percent ~= nil and Battery.state ~= "none"}
+{@const charging = Battery.state == "charging"}
+<!-- The arc's colour: charging wins over low. -->
+{@const arc = charging and Settings.levels.charging_color or battery and Battery.percent < Settings.levels.low * 100 and Settings.levels.low_color or Settings.accent}
+<!-- The ring's outline width in the SVG's own units, 100 across. -->
+{@const stroke = Settings.ring.thickness / Settings.ring.diameter * 100}
+
+{#if battery or (Settings.content.mains and Power.source == "mains")}
+  <div anchor="top-right"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <div class="dial" style="width: {Settings.ring.diameter}rem; height: {Settings.ring.diameter}rem">
+      <svg viewBox="0 0 100 100" class="ring">
+        <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke={Settings.ring.track} stroke-opacity={Settings.ring.track_opacity} stroke-width={stroke}/>
+        {#if battery}
+          <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke={arc} stroke-opacity={Settings.ring.opacity} stroke-width={stroke}
+                  stroke-linecap={Settings.ring.cap} pathLength="100" stroke-dasharray="{Battery.percent} 100" transform="rotate(-90 50 50)"/>
+        {/if}
+      </svg>
+      <div class="middle">
+        {#if battery}
+          {#if charging and Settings.content.charging}
+            <!-- A filled lightning bolt, drawn rather than taken from an icon font so that it is the
+                 same on every version of Windows. -->
+            <svg viewBox="0 0 16 24" class="bolt" style="height: {Settings.glyph.size}rem; width: {Settings.glyph.size * 2 / 3}rem; opacity: {Settings.glyph.opacity}; margin-bottom: {Settings.glyph.gap}rem">
+              <path d="M10 0 L1 13.5 H7 L5.5 24 L15 9.5 H9 Z" fill={Settings.glyph.color}/>
+            </svg>
+          {/if}
+          <span class="text" style:font-family={Settings.percent.font ~= '' and ('"' .. Settings.percent.font .. '"') or nil}
+            style="font-weight: {Settings.percent.weight}; font-size: {Settings.percent.size}rem; color: {Settings.percent.color}; opacity: {Settings.percent.opacity}; letter-spacing: {Settings.percent.tracking}em; vertical-align: {Settings.percent.rise}rem; font-variant-numeric: {Settings.percent.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.percent.style}"
+            >{Battery.percent}{#if Settings.percent.unit > 0}<span class="unit" style="font-size: {Settings.percent.unit}em">%</span>{/if}</span>
+        {:else}
+          <!-- No battery: the plug, as the battery component shows it. -->
+          <span class="text glyph" style="font-size: {Settings.glyph.size * 1.7}rem; color: {Settings.color}; opacity: {Settings.glyph.opacity}">&#xE95F;</span>
+        {/if}
+      </div>
+    </div>
+    {#if battery and Battery.state == "discharging" and Settings.content.remaining and (Battery.remainingLong or '') ~= ''}
+      <div class="row" style="--gap: {Settings.remaining.gap}rem">
+        <span class="text" class:capped={Settings.remaining.max > 0} style:max-width={Settings.remaining.max > 0 and (Settings.remaining.max .. 'rem') or nil} style:font-family={Settings.remaining.font ~= '' and ('"' .. Settings.remaining.font .. '"') or nil}
+        style="font-weight: {Settings.remaining.weight}; font-size: {Settings.remaining.size}rem; color: {Settings.remaining.color}; opacity: {Settings.remaining.opacity}; letter-spacing: {Settings.remaining.tracking}em; vertical-align: {Settings.remaining.rise}rem; font-variant-numeric: {Settings.remaining.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.remaining.style}; text-transform: {Settings.remaining.case == 'upper' and 'uppercase' or Settings.remaining.case == 'lower' and 'lowercase' or 'none'}">{Battery.remainingLong}</span>
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* The ring above, anything under it centred beneath. */
+  .panel { display: flex; flex-direction: column; align-items: center; }
+  /* The ring fills its square; what it says stands in the middle of it, one line under another. */
+  .dial { position: relative; }
+  .ring { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .middle { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; white-space: nowrap; }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  .bolt { display: block; }
+  .glyph { font-family: "Segoe Fluent Icons"; }
+  .unit { margin-left: 0.04em; }
+  /* Cut short with an ellipsis where it is wider than its most. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the ring, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

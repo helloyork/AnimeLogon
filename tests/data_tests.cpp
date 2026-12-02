@@ -307,7 +307,7 @@ TEST(ComponentsDrawBarsAndTestConditions) {
 }
 
 TEST(BuiltInComponentsComeWithTheProgram) {
-    CHECK(BuiltInComponents().size() == 5 && BuiltInComponents()[0] == kClockComponent);
+    CHECK(BuiltInComponents().size() == 10 && BuiltInComponents()[0] == kClockComponent);
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
         std::wstring why;

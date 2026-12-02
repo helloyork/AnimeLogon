@@ -1,0 +1,265 @@
+<meta format="2" name="封面卡" author="AnimeLogon" category="media"/>
+<!-- What is playing in the signed-in person's session, as a card: the cover, and beside it (or under
+     it) the title, the artist and, if switched on, the album, over a thin line of how far it has
+     played. The card's own backdrop is, by default, the cover itself, enlarged and blurred and
+     darkened, cut to the card's round corners; without a cover, or set so, a plain plate. Without a
+     cover the cover's place holds a note on a faint square of the accent colour. When nothing plays,
+     nothing -- unless the hint is switched on. All of it is the signed-in person's: on the sign-in
+     screen at startup nothing plays.
+
+     The blurred cover is an <img> placed behind everything else in the panel (a negative z-index),
+     so that, like any backdrop, its switch is the one a wallpaper's automatic colours turn off.
+
+     AnimeLogon's own cover card, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="进度条已播放部分和无封面时占位图的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示卡片底板；填充方式在「属性 › 背景底板」中设置。" default="true">
+    <number id="plate_strength" label="浓度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="artist" label="艺术家" default="true"/>
+    <toggle id="album" label="专辑" detail="显示在艺术家下方。" default="false"/>
+    <toggle id="progress" label="进度条" default="true"/>
+    <toggle id="icon" label="播放状态图标" detail="在进度条前显示播放或暂停图标。" default="true"/>
+    <toggle id="idle" label="无播放内容时显示提示" detail="没有正在播放的媒体时显示「未在播放」。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="direction" label="布局" default="row">
+      <option value="row" label="横向"/>
+      <option value="column" label="纵向"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="纵向布局时各行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="cover" label="封面">
+      <number id="size" label="大小" detail="相对于组件大小。" default="3.2" min="1" max="12" step="0.05" unit="em"/>
+      <choice id="shape" label="形状" default="rounded">
+        <option value="rounded" label="圆角"/>
+        <option value="circle" label="圆形"/>
+      </choice>
+      <number id="radius" label="圆角" detail="形状为圆角时；相对于组件大小。" default="0.28" min="0" max="2" step="0.01" unit="em"/>
+      <number id="space" label="间距" detail="封面与文字之间的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="title" label="标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="8" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="artist" label="艺术家" toggle={Settings.content.artist}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="10" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="album" label="专辑" toggle={Settings.content.album}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="10" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="bar" label="进度条" toggle={Settings.content.progress}>
+      <number id="thickness" label="粗细" detail="相对于组件大小。" default="0.08" min="0.02" max="0.5" step="0.005" unit="em"/>
+      <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.5" min="0" max="2" step="0.01" unit="em"/>
+      <color id="color" label="颜色" detail="已播放部分。" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <color id="track" label="轨道颜色" detail="未播放部分。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" detail="为 0 时不显示轨道。" default="0.2" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="state_icon" label="播放状态图标" toggle={Settings.content.icon}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Segoe Fluent Icons"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.5" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="与进度条的距离，相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.4" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.5" opacity="0.25" y="0.12"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="fill" label="填充" detail="封面模糊：以放大、模糊并压暗的封面作为卡片底色；没有封面时使用颜色。" default="cover">
+        <option value="cover" label="封面模糊"/>
+        <option value="color" label="颜色"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="dim" label="封面亮度" detail="封面模糊时卡片底色的亮度。" default="0.55" min="0.1" max="1" step="0.01" unit="percent"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="颜色填充时模糊底板下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <media allow="read cover" description="显示正在播放的封面、标题、艺术家和进度"/>
+</permissions>
+
+{@const playing = (Media.title or '') ~= ''}
+{@const column = Settings.layout.direction == "column"}
+{@const coverFill = Settings.backdrop.fill == "cover" and Media.cover ~= nil}
+{@const align = column and (Settings.layout.align ~= "auto" and Settings.layout.align or "left") or "left"}
+
+{#if playing or Settings.content.idle}
+  <div anchor="bottom-left"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:column={column}
+     class:plate={not coverFill}
+     class:glass={not coverFill and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --space: {Settings.cover.space}rem">
+    <!-- The card's backdrop: the cover itself, larger than the card so that its blurred edges fall
+         outside the round corners that cut it. -->
+    {#if coverFill}
+      <div class="art"><img src={Media.cover} style="filter: blur(0.9rem) brightness({Settings.backdrop.dim}) saturate(1.3)"/></div>
+    {/if}
+    <!-- The cover, filling its square; without one, a note on a faint square of the accent colour. -->
+    {@const corner = Settings.cover.shape == 'circle' and '50%' or (Settings.cover.radius .. 'rem')}
+    {#if Media.cover}
+      <img src={Media.cover} class="cover" style="width: {Settings.cover.size}rem; height: {Settings.cover.size}rem; border-radius: {corner}"/>
+    {:else}
+      <div class="cover blank" style="width: {Settings.cover.size}rem; height: {Settings.cover.size}rem; border-radius: {corner}; background: color-mix(in srgb, {Settings.accent} 15%, transparent)">
+        <span class="note" style="color: {Settings.accent}; font-size: {Settings.cover.size * 0.36}rem">&#xEC4F;</span>
+      </div>
+    {/if}
+    <div class="words" style:align-items={column and (align == 'center' and 'center' or align == 'right' and 'flex-end' or 'flex-start') or nil}>
+      <div class="row">
+        <span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+        style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {Settings.title.color}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{playing and Media.title or Media.status}</span>
+      </div>
+      {#if playing and Settings.content.artist and (Media.artist or '') ~= ''}
+        <div class="row" style="--gap: {Settings.artist.gap}rem">
+          <span class="text" class:capped={Settings.artist.max > 0} style:max-width={Settings.artist.max > 0 and (Settings.artist.max .. 'rem') or nil} style:font-family={Settings.artist.font ~= '' and ('"' .. Settings.artist.font .. '"') or nil}
+        style="font-weight: {Settings.artist.weight}; font-size: {Settings.artist.size}rem; color: {Settings.artist.color}; opacity: {Settings.artist.opacity}; letter-spacing: {Settings.artist.tracking}em; vertical-align: {Settings.artist.rise}rem; font-variant-numeric: {Settings.artist.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.artist.style}; text-transform: {Settings.artist.case == 'upper' and 'uppercase' or Settings.artist.case == 'lower' and 'lowercase' or 'none'}">{Media.artist}</span>
+        </div>
+      {/if}
+      {#if playing and Settings.content.album and (Media.album or '') ~= ''}
+        <div class="row" style="--gap: {Settings.album.gap}rem">
+          <span class="text" class:capped={Settings.album.max > 0} style:max-width={Settings.album.max > 0 and (Settings.album.max .. 'rem') or nil} style:font-family={Settings.album.font ~= '' and ('"' .. Settings.album.font .. '"') or nil}
+        style="font-weight: {Settings.album.weight}; font-size: {Settings.album.size}rem; color: {Settings.album.color}; opacity: {Settings.album.opacity}; letter-spacing: {Settings.album.tracking}em; vertical-align: {Settings.album.rise}rem; font-variant-numeric: {Settings.album.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.album.style}; text-transform: {Settings.album.case == 'upper' and 'uppercase' or Settings.album.case == 'lower' and 'lowercase' or 'none'}">{Media.album}</span>
+        </div>
+      {/if}
+      {#if playing and Settings.content.progress and Media.progress}
+        <!-- How far it has played: the state's icon, then a track as wide as the words above it with
+             the part played over it. -->
+        <div class="progress" style="--gap: {Settings.bar.gap}rem">
+          {#if Settings.content.icon and (Media.glyph or '') ~= ''}
+            <span class="text glyph" style:font-family={Settings.state_icon.font ~= '' and ('"' .. Settings.state_icon.font .. '"') or nil}
+              style="font-size: {Settings.state_icon.size}rem; color: {Settings.state_icon.color}; opacity: {Settings.state_icon.opacity}; margin-right: {Settings.state_icon.space}rem">{Media.glyph}</span>
+          {/if}
+          <span class="bar" style="height: max(1px, {Settings.bar.thickness}rem); border-radius: {Settings.bar.radius * Settings.bar.thickness}rem"
+          ><span class="track" style="background: {Settings.bar.track}; opacity: {Settings.bar.track_opacity}"></span
+          ><span class="fill" style="width: {Media.progress * 100}%; background: {Settings.bar.color}; opacity: {Settings.bar.opacity}"></span></span>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* The cover and, beside it, the words, in the middle of it top to bottom; or the words under it. */
+  .panel { display: flex; align-items: center; }
+  .panel.column { flex-direction: column; align-items: stretch; }
+  .cover { flex: none; object-fit: cover; }
+  .blank { display: flex; align-items: center; justify-content: center; }
+  .note { font-family: "Segoe Fluent Icons"; }
+  .words { display: flex; flex-direction: column; align-items: flex-start; min-width: 6rem; margin-left: var(--space); }
+  .column > .words { margin-left: 0; margin-top: var(--space); }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* The progress line spans the words above it. */
+  .progress { display: flex; align-items: center; align-self: stretch; margin-top: var(--gap, 0); }
+  .bar { flex: 1; position: relative; overflow: hidden; }
+  .bar > .track, .bar > .fill { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; }
+  .bar > .track { right: 0; }
+
+  /* The card's backdrop. The blurred cover, behind everything, as far out as the plate would be,
+     with the plate's round corners. */
+  .art { position: absolute; z-index: -1; inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+         border-radius: var(--radius); overflow: hidden; opacity: var(--shade); background: var(--shade-color); }
+  .art > img { position: absolute; left: -25%; top: -25%; width: 150%; height: 150%; object-fit: cover; }
+  /* Or a plate of the backdrop's colour round it all. */
+  .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+                   inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x)); border-radius: var(--radius); background: var(--shade-color); }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

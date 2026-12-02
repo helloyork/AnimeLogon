@@ -1,0 +1,225 @@
+<meta format="2" name="日期卡" author="AnimeLogon" category="time"/>
+<!-- Today as a page of a tear-off calendar: the month on a band of the accent colour across the top,
+     the day of the month large under it, and the day of the week at the foot; the year may follow
+     the month. As a card it brings its own page, which the backdrop does not replace; as words alone
+     the month is in the accent colour instead of on a band, and the usual backdrop keeps them
+     readable on a light wallpaper. The month and the day of the week are the clock's (Time.monthname,
+     Time.dayname), in its language.
+
+     AnimeLogon's own date card, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="月份色带的颜色；纯文字样式中为月份的颜色。" default="#E5484D"/>
+  <choice id="look" label="样式" detail="卡片样式带有自己的卡片底色，不使用背景底板。" default="card">
+    <option value="card" label="卡片"/>
+    <option value="plain" label="纯文字"/>
+  </choice>
+  <toggle id="plate" label="背景底板" detail="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="band" label="月份" detail="卡片样式中显示为顶部色带。" default="true"/>
+    <toggle id="weekday" label="星期" default="true"/>
+    <toggle id="year" label="年份" detail="显示在月份之后。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="各行文字的对齐方式；自动时居中。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="card" label="卡片">
+      <color id="color" label="颜色" default="#1C1F26"/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.22" min="0" max="1" step="0.01" unit="em"/>
+      <number id="width" label="最小宽度" detail="卡片至少这么宽；文字更宽时卡片随之变宽。相对于组件大小。" default="2.1" min="0.5" max="10" step="0.05" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊卡片下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0" min="0" max="1" step="0.01" unit="em" zero="none"/>
+      <number id="band_height" label="色带高度" detail="相对于组件大小。" default="0.5" min="0.1" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="month" label="月份" toggle={Settings.content.band}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.26" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="卡片样式中色带上的文字颜色。" default="#FFFFFF"/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.08" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="upper">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="year" label="年份" toggle={Settings.content.year}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.month.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.26" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.month.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.04" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与月份的间距，相对于组件大小。" default="0.12" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="day" label="日">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="-0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.24" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="weekday" label="星期" toggle={Settings.content.weekday}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.26" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.26" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.4" y="0.015"/>
+    <shadow id="halo" label="外围阴影" blur="0.25" opacity="0.22" y="0.05"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.22" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.22" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+{@const card = Settings.look == "card"}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "center"}
+
+<div anchor="top-left"
+     size="5"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={not card and Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={not card and (Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0)}
+     class:glass={not card and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  <!-- The page: as a card, its own colour with the month on a band; as words alone, no page at all. -->
+  <div class="page" class:card={card}
+       style="min-width: {card and Settings.card.width or 0}rem; border-radius: {card and Settings.card.radius or 0}rem"
+       style:background={card and ('color-mix(in srgb, ' .. Settings.card.color .. ' ' .. round(Settings.card.opacity * 100) .. '%, transparent)') or nil}
+       style:backdrop-filter={card and Settings.card.blur > 0 and ('blur(' .. Settings.card.blur / 2 .. 'rem)') or nil}>
+    {#if Settings.content.band}
+      <div class="band" class:filled={card} style="min-height: {card and Settings.card.band_height or 0}rem; background: {card and Settings.accent or 'transparent'}; justify-content: {align == 'left' and 'flex-start' or align == 'right' and 'flex-end' or 'center'}">
+        <span class="text" class:capped={Settings.month.max > 0} style:max-width={Settings.month.max > 0 and (Settings.month.max .. 'rem') or nil} style:font-family={Settings.month.font ~= '' and ('"' .. Settings.month.font .. '"') or nil}
+          style="font-weight: {Settings.month.weight}; font-size: {Settings.month.size}rem; color: {card and Settings.month.color or Settings.accent}; opacity: {Settings.month.opacity}; letter-spacing: {Settings.month.tracking}em; vertical-align: {Settings.month.rise}rem; font-variant-numeric: {Settings.month.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.month.style}; text-transform: {Settings.month.case == 'upper' and 'uppercase' or Settings.month.case == 'lower' and 'lowercase' or 'none'}">{Time.monthname}</span>
+        {#if Settings.content.year}
+          <span class="text" style:font-family={Settings.year.font ~= '' and ('"' .. Settings.year.font .. '"') or nil}
+            style="font-weight: {Settings.year.weight}; font-size: {Settings.year.size}rem; color: {card and Settings.year.color or Settings.accent}; opacity: {Settings.year.opacity}; letter-spacing: {Settings.year.tracking}em; vertical-align: {Settings.year.rise}rem; font-variant-numeric: {Settings.year.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.year.style}; --space: {Settings.year.space}rem">{Time.year}</span>
+        {/if}
+      </div>
+    {/if}
+    <div class="body" class:card={card}>
+      <div class="row" style="--gap: {Settings.content.band and Settings.day.gap or 0}rem">
+        <span class="text" style:font-family={Settings.day.font ~= '' and ('"' .. Settings.day.font .. '"') or nil}
+          style="font-weight: {Settings.day.weight}; font-size: {Settings.day.size}rem; color: {Settings.day.color}; opacity: {Settings.day.opacity}; letter-spacing: {Settings.day.tracking}em; vertical-align: {Settings.day.rise}rem; font-variant-numeric: {Settings.day.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.day.style}">{Time.day}</span>
+      </div>
+      {#if Settings.content.weekday and (Time.dayname or '') ~= ''}
+        <div class="row" style="--gap: {Settings.weekday.gap}rem">
+          <span class="text" class:capped={Settings.weekday.max > 0} style:max-width={Settings.weekday.max > 0 and (Settings.weekday.max .. 'rem') or nil} style:font-family={Settings.weekday.font ~= '' and ('"' .. Settings.weekday.font .. '"') or nil}
+            style="font-weight: {Settings.weekday.weight}; font-size: {Settings.weekday.size}rem; color: {Settings.weekday.color}; opacity: {Settings.weekday.opacity}; letter-spacing: {Settings.weekday.tracking}em; vertical-align: {Settings.weekday.rise}rem; font-style: {Settings.weekday.style}; text-transform: {Settings.weekday.case == 'upper' and 'uppercase' or Settings.weekday.case == 'lower' and 'lowercase' or 'none'}">{Time.dayname}</span>
+        </div>
+      {/if}
+    </div>
+  </div>
+</div>
+
+<style>
+  .panel { display: flex; }
+  /* The page: as a card, a coloured box whose corners also round the band across its top. Words
+     alone are not cut by it, so that letters reaching below their baseline show. */
+  .page { display: flex; flex-direction: column; }
+  .page.card { overflow: hidden; }
+  /* The band: the month and the year on one line, in the middle of it top to bottom. */
+  .band { display: flex; align-items: center; white-space: nowrap; font-size: 0; }
+  .band.filled { padding: 0 0.22rem; }
+  .body { padding: 0; }
+  .body.card { padding: 0 0.22rem 0.24rem; }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .band > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade under words alone: a soft glow fading out well past them, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
