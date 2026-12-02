@@ -116,7 +116,7 @@
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
 
 <!-- The lines, in each language: {line, source}. -->
-<!-- Simplified Chinese: 143 lines, 40 to a table; each day steps 56 lines on. -->
+<!-- Simplified Chinese: 141 lines, 40 to a table; each day steps 55 lines on. -->
 {@const zh1 = zh and not hant and {{"空山新雨后，天气晚来秋。", "王维《山居秋暝》"},
     {"海内存知己，天涯若比邻。", "王勃《送杜少府之任蜀州》"},
     {"春眠不觉晓，处处闻啼鸟。", "孟浩然《春晓》"},
@@ -230,15 +230,14 @@
     {"居高声自远，非是藉秋风。", "虞世南《蝉》"},
     {"一川烟草，满城风絮，梅子黄时雨。", "贺铸《青玉案·凌波不过横塘路》"},
     {"今宵酒醒何处？杨柳岸，晓风残月。", "柳永《雨霖铃·寒蝉凄切》"},
-    {"山不在高，有仙则名。", "刘禹锡《陋室铭》"},
     {"日长睡起无情思，闲看儿童捉柳花。", "杨万里《闲居初夏午睡起》"},
     {"自古逢秋悲寂寥，我言秋日胜春朝。", "刘禹锡《秋词》"},
     {"天意怜幽草，人间重晚晴。", "李商隐《晚晴》"},
     {"青青子衿，悠悠我心。", "《诗经·郑风·子衿》"},
     {"不是花中偏爱菊，此花开尽更无花。", "元稹《菊花》"},
-    {"春宵一刻值千金，花有清香月有阴。", "苏轼《春宵》"}}}
-{@const zh4 = zh and not hant and {{"爆竹声中一岁除，春风送暖入屠苏。", "王安石《元日》"},
-    {"墙角数枝梅，凌寒独自开。", "王安石《梅花》"},
+    {"春宵一刻值千金，花有清香月有阴。", "苏轼《春宵》"},
+    {"爆竹声中一岁除，春风送暖入屠苏。", "王安石《元日》"}}}
+{@const zh4 = zh and not hant and {{"墙角数枝梅，凌寒独自开。", "王安石《梅花》"},
     {"当时明月在，曾照彩云归。", "晏几道《临江仙·梦后楼台高锁》"},
     {"江南可采莲，莲叶何田田。", "《汉乐府·江南》"},
     {"悟已往之不谏，知来者之可追。", "陶渊明《归去来兮辞》"},
@@ -255,16 +254,15 @@
     {"问君能有几多愁？恰似一江春水向东流。", "李煜《虞美人·春花秋月何时了》"},
     {"过尽千帆皆不是，斜晖脉脉水悠悠。", "温庭筠《望江南·梳洗罢》"},
     {"昨夜西风凋碧树，独上高楼，望尽天涯路。", "晏殊《蝶恋花·槛菊愁烟兰泣露》"},
-    {"衣带渐宽终不悔，为伊消得人憔悴。", "柳永《蝶恋花·伫倚危楼风细细》"},
     {"迢迢牵牛星，皎皎河汉女。", "《古诗十九首·迢迢牵牛星》"},
     {"此曲只应天上有，人间能得几回闻。", "杜甫《赠花卿》"},
     {"零落成泥碾作尘，只有香如故。", "陆游《卜算子·咏梅》"},
     {"万里悲秋常作客，百年多病独登台。", "杜甫《登高》"}}}
 {@const zhs = {zh1, zh2, zh3, zh4}}
-{@const zhN = 143}
+{@const zhN = 141}
 {@const zhP = 40}
-{@const zhS = 56}
-<!-- Traditional Chinese: 143 lines, 40 to a table; each day steps 56 lines on. -->
+{@const zhS = 55}
+<!-- Traditional Chinese: 141 lines, 40 to a table; each day steps 55 lines on. -->
 {@const tw1 = hant and {{"空山新雨後，天氣晚來秋。", "王維《山居秋暝》"},
     {"海內存知己，天涯若比鄰。", "王勃《送杜少府之任蜀州》"},
     {"春眠不覺曉，處處聞啼鳥。", "孟浩然《春曉》"},
@@ -378,15 +376,14 @@
     {"居高聲自遠，非是藉秋風。", "虞世南《蟬》"},
     {"一川煙草，滿城風絮，梅子黃時雨。", "賀鑄《青玉案·凌波不過橫塘路》"},
     {"今宵酒醒何處？楊柳岸，曉風殘月。", "柳永《雨霖鈴·寒蟬淒切》"},
-    {"山不在高，有仙則名。", "劉禹錫《陋室銘》"},
     {"日長睡起無情思，閒看兒童捉柳花。", "楊萬里《閒居初夏午睡起》"},
     {"自古逢秋悲寂寥，我言秋日勝春朝。", "劉禹錫《秋詞》"},
     {"天意憐幽草，人間重晚晴。", "李商隱《晚晴》"},
     {"青青子衿，悠悠我心。", "《詩經·鄭風·子衿》"},
     {"不是花中偏愛菊，此花開盡更無花。", "元稹《菊花》"},
-    {"春宵一刻值千金，花有清香月有陰。", "蘇軾《春宵》"}}}
-{@const tw4 = hant and {{"爆竹聲中一歲除，春風送暖入屠蘇。", "王安石《元日》"},
-    {"牆角數枝梅，凌寒獨自開。", "王安石《梅花》"},
+    {"春宵一刻值千金，花有清香月有陰。", "蘇軾《春宵》"},
+    {"爆竹聲中一歲除，春風送暖入屠蘇。", "王安石《元日》"}}}
+{@const tw4 = hant and {{"牆角數枝梅，凌寒獨自開。", "王安石《梅花》"},
     {"當時明月在，曾照彩雲歸。", "晏幾道《臨江仙·夢後樓臺高鎖》"},
     {"江南可採蓮，蓮葉何田田。", "《漢樂府·江南》"},
     {"悟已往之不諫，知來者之可追。", "陶淵明《歸去來兮辭》"},
@@ -403,15 +400,14 @@
     {"問君能有幾多愁？恰似一江春水向東流。", "李煜《虞美人·春花秋月何時了》"},
     {"過盡千帆皆不是，斜暉脈脈水悠悠。", "溫庭筠《望江南·梳洗罷》"},
     {"昨夜西風凋碧樹，獨上高樓，望盡天涯路。", "晏殊《蝶戀花·檻菊愁煙蘭泣露》"},
-    {"衣帶漸寬終不悔，為伊消得人憔悴。", "柳永《蝶戀花·佇倚危樓風細細》"},
     {"迢迢牽牛星，皎皎河漢女。", "《古詩十九首·迢迢牽牛星》"},
     {"此曲只應天上有，人間能得幾回聞。", "杜甫《贈花卿》"},
     {"零落成泥碾作塵，只有香如故。", "陸游《卜算子·詠梅》"},
     {"萬里悲秋常作客，百年多病獨登臺。", "杜甫《登高》"}}}
 {@const tws = {tw1, tw2, tw3, tw4}}
-{@const twN = 143}
+{@const twN = 141}
 {@const twP = 40}
-{@const twS = 56}
+{@const twS = 55}
 <!-- Japanese: 118 lines, 30 to a table; each day steps 45 lines on. -->
 {@const ja1 = ja and {{"秋の田の かりほの庵の 苫をあらみ\nわが衣手は 露にぬれつつ", "天智天皇『百人一首』"},
     {"春過ぎて 夏来にけらし 白妙の\n衣ほすてふ 天の香具山", "持統天皇『百人一首』"},
@@ -535,7 +531,7 @@
 {@const jaN = 118}
 {@const jaP = 30}
 {@const jaS = 45}
-<!-- English, for any other language: 119 lines, 25 to a table; each day steps 45 lines on. -->
+<!-- English, for any other language: 118 lines, 25 to a table; each day steps 45 lines on. -->
 {@const en1 = not (zh or ja) and {{"Shall I compare thee to a summer’s day?\nThou art more lovely and more temperate", "William Shakespeare, Sonnet 18"},
     {"A thing of beauty is a joy for ever", "John Keats, Endymion"},
     {"I wandered lonely as a cloud\nThat floats on high o’er vales and hills", "William Wordsworth, I Wandered Lonely as a Cloud"},
@@ -634,10 +630,9 @@
     {"Variety’s the very spice of life,\nThat gives it all its flavour.", "William Cowper, The Task"},
     {"O brave new world,\nThat has such people in’t!", "William Shakespeare, The Tempest"},
     {"Full many a flower is born to blush unseen", "Thomas Gray, Elegy Written in a Country Churchyard"},
-    {"To make a prairie it takes a clover and one bee,\nOne clover, and a bee,\nAnd revery.", "Emily Dickinson, To make a prairie"},
-    {"Things won are done; joy’s soul lies in the doing.", "William Shakespeare, Troilus and Cressida"}}}
-{@const en5 = not (zh or ja) and {{"With malice toward none, with charity for all", "Abraham Lincoln, Second Inaugural Address"},
-    {"Stone walls do not a prison make,\nNor iron bars a cage", "Richard Lovelace, To Althea, from Prison"},
+    {"Things won are done; joy’s soul lies in the doing.", "William Shakespeare, Troilus and Cressida"},
+    {"With malice toward none, with charity for all", "Abraham Lincoln, Second Inaugural Address"}}}
+{@const en5 = not (zh or ja) and {{"Stone walls do not a prison make,\nNor iron bars a cage", "Richard Lovelace, To Althea, from Prison"},
     {"The fool doth think he is wise, but the wise man knows himself to be a fool.", "William Shakespeare, As You Like It"},
     {"Laugh, and the world laughs with you;\nWeep, and you weep alone", "Ella Wheeler Wilcox, Solitude"},
     {"Write me as one that loves his fellow men.", "Leigh Hunt, Abou Ben Adhem"},
@@ -656,7 +651,7 @@
     {"The old order changeth, yielding place to new", "Alfred, Lord Tennyson, Morte d’Arthur"},
     {"I shot an arrow into the air,\nIt fell to earth, I knew not where", "Henry Wadsworth Longfellow, The Arrow and the Song"}}}
 {@const ens = {en1, en2, en3, en4, en5}}
-{@const enN = 119}
+{@const enN = 118}
 {@const enP = 25}
 {@const enS = 45}
 <!-- The end of the lines. -->
