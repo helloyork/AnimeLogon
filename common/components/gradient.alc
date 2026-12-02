@@ -1,0 +1,79 @@
+<meta format="2" name="渐变遮罩" author="AnimeLogon" category="picture"/>
+<!-- A band of colour along one edge of the screen -- the bottom, the top, the left or the right --
+     fading from the colour at that edge to nothing, to darken (or, in a light colour, lighten) the
+     part of the wallpaper other components stand on. How far it reaches is a share of the screen's
+     height (top and bottom) or width (left and right), written in vh and vw, so the band keeps to the
+     screen whatever size the panel would have: the panel can be moved but not resized, and its reach
+     is a setting. The fade is linear, or smooth: an eased fade written as many colour stops, which
+     leaves no visible line where the band ends. It needs no data, so the start-up screen shows the
+     same, and it has no words, so it has no properties.
+
+     AnimeLogon's own gradient band, written only with what any component may write, so that it can be
+     the start of one of your own. -->
+
+<settings>
+  <choice id="edge" label="方向" detail="渐变带所在的屏幕边缘。" default="bottom">
+    <option value="bottom" label="底部"/>
+    <option value="top" label="顶部"/>
+    <option value="left" label="左侧"/>
+    <option value="right" label="右侧"/>
+  </choice>
+  <color id="color" label="颜色" default="#000000"/>
+  <number id="strength" label="不透明度" detail="屏幕边缘处的不透明度，向内逐渐变为完全透明。" default="0.45" min="0" max="1" step="0.01" unit="percent"/>
+  <number id="reach" label="范围" detail="渐变带的宽度，以屏幕高度（顶部、底部）或屏幕宽度（左侧、右侧）的百分比计。" default="0.35" min="0.1" max="1" step="0.01" unit="percent"/>
+  <choice id="curve" label="曲线" detail="平滑曲线在渐变带的末端不留明显的边界。" default="smooth">
+    <option value="smooth" label="平滑"/>
+    <option value="linear" label="线性"/>
+  </choice>
+
+  <animation/>
+</settings>
+
+<!-- Across the screen along the top or bottom, or down it along a side. -->
+{@const edge = Settings.edge}
+{@const across = edge == "top" or edge == "bottom"}
+
+<div anchor={edge}
+     size="10"
+     margin="0"
+     resize="none"
+     extend="animation"
+     class="band {edge}"
+     class:smooth={Settings.curve == 'smooth'}
+     style="opacity: {Settings.strength}; --c: {sub(Settings.color, 1, 7)}; width: {across and 100 or Settings.reach * 100}vw; height: {across and Settings.reach * 100 or 100}vh">
+</div>
+
+<style>
+  /* The colour at the screen's edge, fading to nothing towards the middle; the whole band is as
+     opaque as the setting says. */
+  .band.bottom { background: linear-gradient(to top, var(--c), transparent); }
+  .band.top { background: linear-gradient(to bottom, var(--c), transparent); }
+  .band.left { background: linear-gradient(to right, var(--c), transparent); }
+  .band.right { background: linear-gradient(to left, var(--c), transparent); }
+  /* Smooth: the colour's share eased out along the band, steep at the edge and flattening to nothing
+     at the end, so that the end shows no line. */
+  .band.smooth.bottom { background: linear-gradient(to top, var(--c) 0%, color-mix(in srgb, var(--c) 73.8%, transparent) 19%,
+      color-mix(in srgb, var(--c) 54.1%, transparent) 34%, color-mix(in srgb, var(--c) 38.2%, transparent) 47%,
+      color-mix(in srgb, var(--c) 27.8%, transparent) 56.5%, color-mix(in srgb, var(--c) 19.4%, transparent) 65%,
+      color-mix(in srgb, var(--c) 12.6%, transparent) 73%, color-mix(in srgb, var(--c) 7.5%, transparent) 80.2%,
+      color-mix(in srgb, var(--c) 4.2%, transparent) 86.1%, color-mix(in srgb, var(--c) 2.1%, transparent) 91%,
+      color-mix(in srgb, var(--c) 0.8%, transparent) 95.2%, color-mix(in srgb, var(--c) 0.2%, transparent) 98.2%, transparent 100%); }
+  .band.smooth.top { background: linear-gradient(to bottom, var(--c) 0%, color-mix(in srgb, var(--c) 73.8%, transparent) 19%,
+      color-mix(in srgb, var(--c) 54.1%, transparent) 34%, color-mix(in srgb, var(--c) 38.2%, transparent) 47%,
+      color-mix(in srgb, var(--c) 27.8%, transparent) 56.5%, color-mix(in srgb, var(--c) 19.4%, transparent) 65%,
+      color-mix(in srgb, var(--c) 12.6%, transparent) 73%, color-mix(in srgb, var(--c) 7.5%, transparent) 80.2%,
+      color-mix(in srgb, var(--c) 4.2%, transparent) 86.1%, color-mix(in srgb, var(--c) 2.1%, transparent) 91%,
+      color-mix(in srgb, var(--c) 0.8%, transparent) 95.2%, color-mix(in srgb, var(--c) 0.2%, transparent) 98.2%, transparent 100%); }
+  .band.smooth.left { background: linear-gradient(to right, var(--c) 0%, color-mix(in srgb, var(--c) 73.8%, transparent) 19%,
+      color-mix(in srgb, var(--c) 54.1%, transparent) 34%, color-mix(in srgb, var(--c) 38.2%, transparent) 47%,
+      color-mix(in srgb, var(--c) 27.8%, transparent) 56.5%, color-mix(in srgb, var(--c) 19.4%, transparent) 65%,
+      color-mix(in srgb, var(--c) 12.6%, transparent) 73%, color-mix(in srgb, var(--c) 7.5%, transparent) 80.2%,
+      color-mix(in srgb, var(--c) 4.2%, transparent) 86.1%, color-mix(in srgb, var(--c) 2.1%, transparent) 91%,
+      color-mix(in srgb, var(--c) 0.8%, transparent) 95.2%, color-mix(in srgb, var(--c) 0.2%, transparent) 98.2%, transparent 100%); }
+  .band.smooth.right { background: linear-gradient(to left, var(--c) 0%, color-mix(in srgb, var(--c) 73.8%, transparent) 19%,
+      color-mix(in srgb, var(--c) 54.1%, transparent) 34%, color-mix(in srgb, var(--c) 38.2%, transparent) 47%,
+      color-mix(in srgb, var(--c) 27.8%, transparent) 56.5%, color-mix(in srgb, var(--c) 19.4%, transparent) 65%,
+      color-mix(in srgb, var(--c) 12.6%, transparent) 73%, color-mix(in srgb, var(--c) 7.5%, transparent) 80.2%,
+      color-mix(in srgb, var(--c) 4.2%, transparent) 86.1%, color-mix(in srgb, var(--c) 2.1%, transparent) 91%,
+      color-mix(in srgb, var(--c) 0.8%, transparent) 95.2%, color-mix(in srgb, var(--c) 0.2%, transparent) 98.2%, transparent 100%); }
+</style>

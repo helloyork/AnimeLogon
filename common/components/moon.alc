@@ -1,0 +1,298 @@
+<meta format="2" name="月相" author="AnimeLogon" category="weather"/>
+<!-- Tonight's moon: its lit part drawn over a faint whole disc, then the phase's name, how much of it
+     is lit, and, if switched on, the date of the next full moon, in the clock's language (Simplified
+     and Traditional Chinese, Japanese, and English for any other). Seen from the southern hemisphere
+     the moon is lit from the other side, so there the drawing is mirrored. It needs no data but the
+     date and the time, so the start-up screen shows the same.
+
+     The phase is worked out from the date and the time: the Julian day, from the date by the usual
+     civil-calendar sum, less that of a new moon (2451550.1, January 2000), over the mean length of a
+     lunar month (29.530588853 days), its fraction being the moon's age in months: 0 new, 0.25 first
+     quarter, 0.5 full, 0.75 last quarter. The time is the computer's own rather than universal time,
+     so the age may be out by up to half a day, and the mean month by up to about half a day more:
+     close enough for a name and a percentage. The lit share of the disc is (1 - cos 2 pi age) / 2.
+     The new moon, the quarters and the full moon are moments, so each names the moon only within a
+     day of it; between them the moon is a crescent or gibbous, waxing or waning: eight names.
+
+     The lit part is one SVG path: half the disc's outline on the lit side, then back along the
+     terminator, half an ellipse as wide as the disc times |cos 2 pi age|, bulging towards the lit
+     side for a crescent and away from it for a gibbous moon.
+
+     AnimeLogon's own moon phase, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="name" label="月相名称" default="true"/>
+    <toggle id="lit" label="照亮比例" detail="月面被照亮部分所占的百分比。" default="true"/>
+    <toggle id="full" label="下次满月" detail="显示下一次满月的日期。" default="false"/>
+    <choice id="hemisphere" label="半球" detail="南半球所见月相的明暗方向与北半球左右相反。" default="north">
+      <option value="north" label="北半球"/>
+      <option value="south" label="南半球"/>
+    </choice>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="direction" label="布局" default="column">
+      <option value="column" label="纵向"/>
+      <option value="row" label="横向"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="纵向布局时文字自动居中；横向布局时文字自动左对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="moon" label="月面">
+      <number id="size" label="直径" detail="相对于组件大小。" default="4.4" min="1" max="20" step="0.05" unit="em"/>
+      <choice id="shade" label="明暗" detail="立体时亮面边缘略暗，如球面受光。" default="flat">
+        <option value="flat" label="平面"/>
+        <option value="sphere" label="立体"/>
+      </choice>
+      <color id="color" label="亮面颜色" default={Settings.color}/>
+      <number id="opacity" label="亮面不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <color id="dark" label="暗面颜色" default={Settings.color}/>
+      <number id="dark_opacity" label="暗面不透明度" detail="为 0 时不显示暗面。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="border" label="外框宽度" detail="月面外圈细线的宽度，相对于组件大小；为 0 时不显示外框。" default="0" min="0" max="0.5" step="0.005" unit="em" zero="none"/>
+      <number id="border_opacity" label="外框不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="glow" label="光晕" detail="亮面周围的柔光范围，相对于组件大小；为 0 时不显示光晕。" default="0" min="0" max="3" step="0.01" unit="em" zero="none"/>
+      <number id="gap" label="间距" detail="月面与文字之间的距离，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="name" label="月相名称" toggle={Settings.content.name}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="lit" label="照亮比例" toggle={Settings.content.lit}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="full" label="下次满月" toggle={Settings.content.full}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the phases' names and the other words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- The eight phases from the new moon, then the words before the lit share and the next full moon. -->
+{@const say = hant and {names = {"新月", "眉月", "上弦月", "盈凸月", "滿月", "虧凸月", "下弦月", "殘月"}, lit = "照亮 ", litAfter = "%", full = "下次滿月 ", today = "今天"}
+           or zh and {names = {"新月", "蛾眉月", "上弦月", "盈凸月", "满月", "亏凸月", "下弦月", "残月"}, lit = "照亮 ", litAfter = "%", full = "下次满月 ", today = "今天"}
+           or ja and {names = {"新月", "三日月", "上弦の月", "十三夜月", "満月", "寝待月", "下弦の月", "有明月"}, lit = "輝面比 ", litAfter = "%", full = "次の満月 ", today = "今日"}
+           or {names = {"New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent"}, lit = "", litAfter = "% lit", full = "Next full moon ", today = "today"}}
+{@const months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}}
+
+<!-- Today's Julian day number, from the civil date; then the Julian date now, from midnight. -->
+{@const y = Time.year or 2000}
+{@const mo = Time.month or 1}
+{@const a = (14 - mo) // 12}
+{@const yy = y + 4800 - a}
+{@const mm = mo + 12 * a - 3}
+{@const jdn = (Time.day or 1) + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045}
+{@const jd = jdn - 0.5 + ((Time.hour or 0) * 60 + (Time.minute or 0)) / 1440}
+<!-- The moon's age as a share of a month, and the lit share of its disc. -->
+{@const month = 29.530588853}
+{@const age = ((jd - 2451550.1) / month) % 1}
+{@const lit = (1 - math.cos(2 * math.pi * age)) / 2}
+<!-- Its name: within a day of the nearest new moon, quarter or full moon (in quarters of a month:
+     0, 1, 2, 3), that one's (1, 3, 5, 7 of the eight names); otherwise the crescent or gibbous moon
+     of the quarter it is in (2, 4, 6, 8). -->
+{@const nearest = math.floor(age * 4 + 0.5) % 4}
+{@const apart = math.abs((age * 4 + 0.5) % 1 - 0.5) / 4 * month}
+{@const phase = apart < 1 and nearest * 2 + 1 or math.floor(age * 4) * 2 + 2}
+<!-- The next full moon: the day it falls on, its Julian day number turned back into a month and a
+     day (Richards' algorithm for the Gregorian calendar). -->
+{@const fullJdn = math.floor(jd + ((0.5 - age) % 1) * month + 0.5)}
+{@const f = fullJdn + 1401 + (((4 * fullJdn + 274277) // 146097) * 3) // 4 - 38}
+{@const e = 4 * f + 3}
+{@const h = 5 * ((e % 1461) // 4) + 2}
+{@const fullDay = (h % 153) // 5 + 1}
+{@const fullMonth = (h // 153 + 2) % 12 + 1}
+{@const fullDate = fullJdn == jdn and say.today or (zh or ja) and (fullMonth .. "月" .. fullDay .. "日") or (months[fullMonth] .. " " .. fullDay)}
+
+<!-- The lit part: from the top along the lit side's edge to the bottom, then back along the
+     terminator. Waxing, the right side is lit (seen from the north); the terminator lies on the lit
+     side of the middle for a crescent and on the other for a gibbous moon. -->
+{@const r = 48}
+{@const waxing = age < 0.5}
+{@const rx = r * math.abs(math.cos(2 * math.pi * age))}
+{@const crescent = age < 0.25 or age >= 0.75}
+{@const limb = waxing and 1 or 0}
+{@const back = (waxing == crescent) and 0 or 1}
+{@const shape = "M 0 " .. -r .. " A " .. r .. " " .. r .. " 0 0 " .. limb .. " 0 " .. r .. " A " .. rx .. " " .. r .. " 0 0 " .. back .. " 0 " .. -r .. " Z"}
+{@const row = Settings.layout.direction == "row"}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or (row and "left" or "center")}
+
+<div anchor="right"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:row={row}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --gap: {Settings.moon.gap}rem">
+  <svg viewBox="-50 -50 100 100" class="moon"
+       style="width: {Settings.moon.size}rem; height: {Settings.moon.size}rem"
+       style:filter={Settings.moon.glow > 0 and ('drop-shadow(0 0 ' .. Settings.moon.glow .. 'rem ' .. Settings.moon.color .. ')') or nil}>
+    <defs>
+      <!-- Lit as a sphere: full colour over most of the disc, a little darker towards its edge. -->
+      <radialGradient id="sphere" cx="0.5" cy="0.5" r="0.5">
+        <stop offset="0" stop-color={Settings.moon.color}/>
+        <stop offset="0.7" stop-color={Settings.moon.color}/>
+        <stop offset="1" stop-color="color-mix(in srgb, {Settings.moon.color} 72%, #000000)"/>
+      </radialGradient>
+    </defs>
+    <!-- Mirrored for the southern hemisphere. -->
+    <g transform={Settings.content.hemisphere == "south" and "scale(-1 1)" or nil}>
+      <circle cx="0" cy="0" r={r} fill={Settings.moon.dark} fill-opacity={Settings.moon.dark_opacity}/>
+      <path d={shape} fill={Settings.moon.shade == "sphere" and "url(#sphere)" or Settings.moon.color} fill-opacity={Settings.moon.opacity}/>
+      {#if Settings.moon.border > 0}
+        <circle cx="0" cy="0" r={r + 1} fill="none" stroke={Settings.moon.color} stroke-opacity={Settings.moon.border_opacity}
+                stroke-width={Settings.moon.border / Settings.moon.size * 100}/>
+      {/if}
+    </g>
+  </svg>
+  {#if Settings.content.name or Settings.content.lit or Settings.content.full}
+    <div class="words" style="text-align: {align}">
+      {#if Settings.content.name}
+        <div class="row">
+          <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
+            style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; vertical-align: {Settings.name.rise}rem; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{say.names[phase]}</span>
+        </div>
+      {/if}
+      {#if Settings.content.lit}
+        <div class="row" style="--line: {Settings.lit.gap}rem">
+          <span class="text" style:font-family={Settings.lit.font ~= '' and ('"' .. Settings.lit.font .. '"') or nil}
+            style="font-weight: {Settings.lit.weight}; font-size: {Settings.lit.size}rem; color: {Settings.lit.color}; opacity: {Settings.lit.opacity}; letter-spacing: {Settings.lit.tracking}em; vertical-align: {Settings.lit.rise}rem; font-variant-numeric: {Settings.lit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.lit.style}; text-transform: {Settings.lit.case == 'upper' and 'uppercase' or Settings.lit.case == 'lower' and 'lowercase' or 'none'}">{say.lit .. round(lit * 100) .. say.litAfter}</span>
+        </div>
+      {/if}
+      {#if Settings.content.full}
+        <div class="row" style="--line: {Settings.full.gap}rem">
+          <span class="text" style:font-family={Settings.full.font ~= '' and ('"' .. Settings.full.font .. '"') or nil}
+            style="font-weight: {Settings.full.weight}; font-size: {Settings.full.size}rem; color: {Settings.full.color}; opacity: {Settings.full.opacity}; letter-spacing: {Settings.full.tracking}em; vertical-align: {Settings.full.rise}rem; font-variant-numeric: {Settings.full.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.full.style}; text-transform: {Settings.full.case == 'upper' and 'uppercase' or Settings.full.case == 'lower' and 'lowercase' or 'none'}">{say.full .. fullDate}</span>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* The moon above its words, centred, or beside them, each in the middle of the other. */
+  .panel { display: flex; flex-direction: column; align-items: center; gap: var(--gap, 0); }
+  .panel.row { flex-direction: row; }
+  .moon { display: block; flex: none; }
+  .words { display: flex; flex-direction: column; }
+  /* A row is its text on one line: it has no words of its own, so nothing of its own sets how tall
+     it is or puts space between rows. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--line, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the moon and its words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

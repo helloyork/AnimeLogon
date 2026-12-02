@@ -1,0 +1,737 @@
+<meta format="2" name="每日一句" author="AnimeLogon" category="text"/>
+<!-- A line of verse or prose for the day, with where it comes from under it, in the clock's language:
+     classical Chinese poetry for Simplified and Traditional Chinese (Tang and Song and older, in
+     traditional characters for Traditional Chinese), classical waka for Japanese (the Hyakunin Isshu,
+     the Man'yoshu, the Kokinshu and the Shin Kokinshu), and English written by authors who died before
+     1929 for English and any other language. Every line is the original text, in the public domain;
+     nothing is translated. A large opening quotation mark may stand above it. The words wrap within a
+     width that is a setting, and a poem's own line breaks are kept.
+
+     Which line shows is worked out from the date alone: today's day number (the Julian day number,
+     from the civil date) times a step, modulo how many lines the language has. The step shares no
+     factor with that number, so each line comes once in that many days, and two days in a row never
+     show the same line, across the end of a year too. It needs no data but the date, so the start-up
+     screen shows the same line as the lock screen.
+
+     An expression holds at most 4096 characters, so each language's lines are written as several
+     tables of the same length (the last may be shorter); only the clock's language's tables are made.
+
+     AnimeLogon's own quote of the day, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="source" label="出处" detail="在引文下方显示作者和作品名。" default="true"/>
+    <toggle id="mark" label="引号装饰" detail="在引文上方显示大号的前引号。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <number id="width" label="最大宽度" detail="引文超出此宽度时自动换行。相对于组件大小。" default="20" min="4" max="60" step="0.5" unit="em"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="quote" label="引文">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="leading" label="行高" detail="引文各行之间的距离，相对于本段文字的字号。" default="1.6" min="0.8" max="3" step="0.05" unit="times"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="source" label="出处" toggle={Settings.content.source}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.62" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与引文的距离，相对于组件大小。" default="0.6" min="-1" max="3" step="0.01" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="mark" label="引号装饰" toggle={Settings.content.mark}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Georgia"/>
+      <number id="size" label="大小" detail="相对于组件大小。" default="3.2" min="0.5" max="8" step="0.05" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="gap" label="间距" detail="与引文的距离，相对于组件大小。" default="0.25" min="-2" max="3" step="0.01" unit="em"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.8" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.7" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the lines need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+
+<!-- The lines, in each language: {line, source}. -->
+<!-- Simplified Chinese: 141 lines, 40 to a table; each day steps 55 lines on. -->
+{@const zh1 = zh and not hant and {{"空山新雨后，天气晚来秋。", "王维《山居秋暝》"},
+    {"海内存知己，天涯若比邻。", "王勃《送杜少府之任蜀州》"},
+    {"春眠不觉晓，处处闻啼鸟。", "孟浩然《春晓》"},
+    {"白日依山尽，黄河入海流。", "王之涣《登鹳雀楼》"},
+    {"会当凌绝顶，一览众山小。", "杜甫《望岳》"},
+    {"横看成岭侧成峰，远近高低各不同。", "苏轼《题西林壁》"},
+    {"山重水复疑无路，柳暗花明又一村。", "陆游《游山西村》"},
+    {"采菊东篱下，悠然见南山。", "陶渊明《饮酒·其五》"},
+    {"蒹葭苍苍，白露为霜。", "《诗经·秦风·蒹葭》"},
+    {"春风又绿江南岸，明月何时照我还。", "王安石《泊船瓜洲》"},
+    {"但愿人长久，千里共婵娟。", "苏轼《水调歌头·明月几时有》"},
+    {"众里寻他千百度，\n蓦然回首，那人却在，灯火阑珊处。", "辛弃疾《青玉案·元夕》"},
+    {"大漠孤烟直，长河落日圆。", "王维《使至塞上》"},
+    {"长风破浪会有时，直挂云帆济沧海。", "李白《行路难·其一》"},
+    {"野火烧不尽，春风吹又生。", "白居易《赋得古原草送别》"},
+    {"停车坐爱枫林晚，霜叶红于二月花。", "杜牧《山行》"},
+    {"随风潜入夜，润物细无声。", "杜甫《春夜喜雨》"},
+    {"春江潮水连海平，海上明月共潮生。", "张若虚《春江花月夜》"},
+    {"落霞与孤鹜齐飞，秋水共长天一色。", "王勃《滕王阁序》"},
+    {"问渠那得清如许？为有源头活水来。", "朱熹《观书有感》"},
+    {"行到水穷处，坐看云起时。", "王维《终南别业》"},
+    {"沉舟侧畔千帆过，病树前头万木春。", "刘禹锡《酬乐天扬州初逢席上见赠》"},
+    {"千山鸟飞绝，万径人踪灭。", "柳宗元《江雪》"},
+    {"两个黄鹂鸣翠柳，一行白鹭上青天。", "杜甫《绝句》"},
+    {"桃之夭夭，灼灼其华。", "《诗经·周南·桃夭》"},
+    {"人生得意须尽欢，莫使金樽空对月。", "李白《将进酒》"},
+    {"等闲识得东风面，万紫千红总是春。", "朱熹《春日》"},
+    {"不畏浮云遮望眼，自缘身在最高层。", "王安石《登飞来峰》"},
+    {"明月松间照，清泉石上流。", "王维《山居秋暝》"},
+    {"纸上得来终觉浅，绝知此事要躬行。", "陆游《冬夜读书示子聿》"},
+    {"路漫漫其修远兮，吾将上下而求索。", "屈原《离骚》"},
+    {"露从今夜白，月是故乡明。", "杜甫《月夜忆舍弟》"},
+    {"三山半落青天外，二水中分白鹭洲。", "李白《登金陵凤凰台》"},
+    {"竹外桃花三两枝，春江水暖鸭先知。", "苏轼《惠崇春江晚景》"},
+    {"人间四月芳菲尽，山寺桃花始盛开。", "白居易《大林寺桃花》"},
+    {"野旷天低树，江清月近人。", "孟浩然《宿建德江》"},
+    {"小荷才露尖尖角，早有蜻蜓立上头。", "杨万里《小池》"},
+    {"春色满园关不住，一枝红杏出墙来。", "叶绍翁《游园不值》"},
+    {"今人不见古时月，今月曾经照古人。", "李白《把酒问月》"},
+    {"无可奈何花落去，似曾相识燕归来。", "晏殊《浣溪沙·一曲新词酒一杯》"}}}
+{@const zh2 = zh and not hant and {{"欲把西湖比西子，淡妆浓抹总相宜。", "苏轼《饮湖上初晴后雨》"},
+    {"洛阳亲友如相问，一片冰心在玉壶。", "王昌龄《芙蓉楼送辛渐》"},
+    {"星垂平野阔，月涌大江流。", "杜甫《旅夜书怀》"},
+    {"莫愁前路无知己，天下谁人不识君。", "高适《别董大》"},
+    {"盛年不重来，一日难再晨。", "陶渊明《杂诗·其一》"},
+    {"及时当勉励，岁月不待人。", "陶渊明《杂诗·其一》"},
+    {"接天莲叶无穷碧，映日荷花别样红。", "杨万里《晓出净慈寺送林子方》"},
+    {"海上生明月，天涯共此时。", "张九龄《望月怀远》"},
+    {"天生我材必有用，千金散尽还复来。", "李白《将进酒》"},
+    {"两情若是久长时，又岂在朝朝暮暮。", "秦观《鹊桥仙·纤云弄巧》"},
+    {"天街小雨润如酥，草色遥看近却无。", "韩愈《早春呈水部张十八员外》"},
+    {"忽如一夜春风来，千树万树梨花开。", "岑参《白雪歌送武判官归京》"},
+    {"人闲桂花落，夜静春山空。", "王维《鸟鸣涧》"},
+    {"先天下之忧而忧，后天下之乐而乐。", "范仲淹《岳阳楼记》"},
+    {"无边落木萧萧下，不尽长江滚滚来。", "杜甫《登高》"},
+    {"桃花潭水深千尺，不及汪伦送我情。", "李白《赠汪伦》"},
+    {"晴空一鹤排云上，便引诗情到碧霄。", "刘禹锡《秋词》"},
+    {"竹杖芒鞋轻胜马，谁怕？一蓑烟雨任平生。", "苏轼《定风波·莫听穿林打叶声》"},
+    {"西塞山前白鹭飞，桃花流水鳜鱼肥。", "张志和《渔歌子·西塞山前白鹭飞》"},
+    {"慈母手中线，游子身上衣。", "孟郊《游子吟》"},
+    {"碧玉妆成一树高，万条垂下绿丝绦。", "贺知章《咏柳》"},
+    {"关关雎鸠，在河之洲。", "《诗经·周南·关雎》"},
+    {"飞流直下三千尺，疑是银河落九天。", "李白《望庐山瀑布》"},
+    {"稻花香里说丰年，听取蛙声一片。", "辛弃疾《西江月·夜行黄沙道中》"},
+    {"一道残阳铺水中，半江瑟瑟半江红。", "白居易《暮江吟》"},
+    {"月落乌啼霜满天，江枫渔火对愁眠。", "张继《枫桥夜泊》"},
+    {"何当共剪西窗烛，却话巴山夜雨时。", "李商隐《夜雨寄北》"},
+    {"知否，知否？应是绿肥红瘦。", "李清照《如梦令·昨夜雨疏风骤》"},
+    {"浮云游子意，落日故人情。", "李白《送友人》"},
+    {"云无心以出岫，鸟倦飞而知还。", "陶渊明《归去来兮辞》"},
+    {"醉翁之意不在酒，在乎山水之间也。", "欧阳修《醉翁亭记》"},
+    {"春风得意马蹄疾，一日看尽长安花。", "孟郊《登科后》"},
+    {"迟日江山丽，春风花草香。", "杜甫《绝句》"},
+    {"青山遮不住，毕竟东流去。", "辛弃疾《菩萨蛮·书江西造口壁》"},
+    {"日出江花红胜火，春来江水绿如蓝。", "白居易《忆江南·江南好》"},
+    {"相看两不厌，只有敬亭山。", "李白《独坐敬亭山》"},
+    {"鸡声茅店月，人迹板桥霜。", "温庭筠《商山早行》"},
+    {"黄梅时节家家雨，青草池塘处处蛙。", "赵师秀《约客》"},
+    {"老骥伏枥，志在千里。", "曹操《龟虽寿》"},
+    {"春潮带雨晚来急，野渡无人舟自横。", "韦应物《滁州西涧》"}}}
+{@const zh3 = zh and not hant and {{"人生到处知何似，应似飞鸿踏雪泥。", "苏轼《和子由渑池怀旧》"},
+    {"晓看红湿处，花重锦官城。", "杜甫《春夜喜雨》"},
+    {"落花人独立，微雨燕双飞。", "晏几道《临江仙·梦后楼台高锁》"},
+    {"羌笛何须怨杨柳，春风不度玉门关。", "王之涣《凉州词》"},
+    {"小楼一夜听春雨，深巷明朝卖杏花。", "陆游《临安春雨初霁》"},
+    {"谁言寸草心，报得三春晖。", "孟郊《游子吟》"},
+    {"两岸青山相对出，孤帆一片日边来。", "李白《望天门山》"},
+    {"沾衣欲湿杏花雨，吹面不寒杨柳风。", "志南《绝句》"},
+    {"昔我往矣，杨柳依依。\n今我来思，雨雪霏霏。", "《诗经·小雅·采薇》"},
+    {"独在异乡为异客，每逢佳节倍思亲。", "王维《九月九日忆山东兄弟》"},
+    {"明月几时有？把酒问青天。", "苏轼《水调歌头·明月几时有》"},
+    {"二十四桥明月夜，玉人何处教吹箫。", "杜牧《寄扬州韩绰判官》"},
+    {"千里莺啼绿映红，水村山郭酒旗风。", "杜牧《江南春》"},
+    {"金风玉露一相逢，便胜却人间无数。", "秦观《鹊桥仙·纤云弄巧》"},
+    {"少壮不努力，老大徒伤悲。", "《汉乐府·长歌行》"},
+    {"举杯邀明月，对影成三人。", "李白《月下独酌》"},
+    {"返景入深林，复照青苔上。", "王维《鹿柴》"},
+    {"一年好景君须记，最是橙黄橘绿时。", "苏轼《赠刘景文》"},
+    {"碧云天，黄叶地，秋色连波，波上寒烟翠。", "范仲淹《苏幕遮·怀旧》"},
+    {"去年今日此门中，人面桃花相映红。", "崔护《题都城南庄》"},
+    {"故人西辞黄鹤楼，烟花三月下扬州。", "李白《黄鹤楼送孟浩然之广陵》"},
+    {"绿蚁新醅酒，红泥小火炉。", "白居易《问刘十九》"},
+    {"晴川历历汉阳树，芳草萋萋鹦鹉洲。", "崔颢《黄鹤楼》"},
+    {"春城无处不飞花，寒食东风御柳斜。", "韩翃《寒食》"},
+    {"回首向来萧瑟处，归去，也无风雨也无晴。", "苏轼《定风波·莫听穿林打叶声》"},
+    {"江碧鸟逾白，山青花欲燃。", "杜甫《绝句》"},
+    {"泉眼无声惜细流，树阴照水爱晴柔。", "杨万里《小池》"},
+    {"朝辞白帝彩云间，千里江陵一日还。", "李白《早发白帝城》"},
+    {"海日生残夜，江春入旧年。", "王湾《次北固山下》"},
+    {"生当作人杰，死亦为鬼雄。", "李清照《夏日绝句》"},
+    {"居高声自远，非是藉秋风。", "虞世南《蝉》"},
+    {"一川烟草，满城风絮，梅子黄时雨。", "贺铸《青玉案·凌波不过横塘路》"},
+    {"今宵酒醒何处？杨柳岸，晓风残月。", "柳永《雨霖铃·寒蝉凄切》"},
+    {"日长睡起无情思，闲看儿童捉柳花。", "杨万里《闲居初夏午睡起》"},
+    {"自古逢秋悲寂寥，我言秋日胜春朝。", "刘禹锡《秋词》"},
+    {"天意怜幽草，人间重晚晴。", "李商隐《晚晴》"},
+    {"青青子衿，悠悠我心。", "《诗经·郑风·子衿》"},
+    {"不是花中偏爱菊，此花开尽更无花。", "元稹《菊花》"},
+    {"春宵一刻值千金，花有清香月有阴。", "苏轼《春宵》"},
+    {"爆竹声中一岁除，春风送暖入屠苏。", "王安石《元日》"}}}
+{@const zh4 = zh and not hant and {{"墙角数枝梅，凌寒独自开。", "王安石《梅花》"},
+    {"当时明月在，曾照彩云归。", "晏几道《临江仙·梦后楼台高锁》"},
+    {"江南可采莲，莲叶何田田。", "《汉乐府·江南》"},
+    {"悟已往之不谏，知来者之可追。", "陶渊明《归去来兮辞》"},
+    {"人有悲欢离合，月有阴晴圆缺，\n此事古难全。", "苏轼《水调歌头·明月几时有》"},
+    {"窗含西岭千秋雪，门泊东吴万里船。", "杜甫《绝句》"},
+    {"莫听穿林打叶声，何妨吟啸且徐行。", "苏轼《定风波·莫听穿林打叶声》"},
+    {"山气日夕佳，飞鸟相与还。", "陶渊明《饮酒·其五》"},
+    {"正是江南好风景，落花时节又逢君。", "杜甫《江南逢李龟年》"},
+    {"人人尽说江南好，游人只合江南老。", "韦庄《菩萨蛮·人人尽说江南好》"},
+    {"柴门闻犬吠，风雪夜归人。", "刘长卿《逢雪宿芙蓉山主人》"},
+    {"绿杨烟外晓寒轻，红杏枝头春意闹。", "宋祁《玉楼春·春景》"},
+    {"沙上并禽池上暝，云破月来花弄影。", "张先《天仙子·水调数声持酒听》"},
+    {"无言独上西楼，月如钩。", "李煜《相见欢·无言独上西楼》"},
+    {"问君能有几多愁？恰似一江春水向东流。", "李煜《虞美人·春花秋月何时了》"},
+    {"过尽千帆皆不是，斜晖脉脉水悠悠。", "温庭筠《望江南·梳洗罢》"},
+    {"昨夜西风凋碧树，独上高楼，望尽天涯路。", "晏殊《蝶恋花·槛菊愁烟兰泣露》"},
+    {"迢迢牵牛星，皎皎河汉女。", "《古诗十九首·迢迢牵牛星》"},
+    {"此曲只应天上有，人间能得几回闻。", "杜甫《赠花卿》"},
+    {"零落成泥碾作尘，只有香如故。", "陆游《卜算子·咏梅》"},
+    {"万里悲秋常作客，百年多病独登台。", "杜甫《登高》"}}}
+{@const zhs = {zh1, zh2, zh3, zh4}}
+{@const zhN = 141}
+{@const zhP = 40}
+{@const zhS = 55}
+<!-- Traditional Chinese: 141 lines, 40 to a table; each day steps 55 lines on. -->
+{@const tw1 = hant and {{"空山新雨後，天氣晚來秋。", "王維《山居秋暝》"},
+    {"海內存知己，天涯若比鄰。", "王勃《送杜少府之任蜀州》"},
+    {"春眠不覺曉，處處聞啼鳥。", "孟浩然《春曉》"},
+    {"白日依山盡，黃河入海流。", "王之渙《登鸛雀樓》"},
+    {"會當凌絕頂，一覽眾山小。", "杜甫《望嶽》"},
+    {"橫看成嶺側成峰，遠近高低各不同。", "蘇軾《題西林壁》"},
+    {"山重水復疑無路，柳暗花明又一村。", "陸游《遊山西村》"},
+    {"採菊東籬下，悠然見南山。", "陶淵明《飲酒·其五》"},
+    {"蒹葭蒼蒼，白露為霜。", "《詩經·秦風·蒹葭》"},
+    {"春風又綠江南岸，明月何時照我還。", "王安石《泊船瓜洲》"},
+    {"但願人長久，千里共嬋娟。", "蘇軾《水調歌頭·明月幾時有》"},
+    {"眾裡尋他千百度，\n驀然回首，那人卻在，燈火闌珊處。", "辛棄疾《青玉案·元夕》"},
+    {"大漠孤煙直，長河落日圓。", "王維《使至塞上》"},
+    {"長風破浪會有時，直掛雲帆濟滄海。", "李白《行路難·其一》"},
+    {"野火燒不盡，春風吹又生。", "白居易《賦得古原草送別》"},
+    {"停車坐愛楓林晚，霜葉紅於二月花。", "杜牧《山行》"},
+    {"隨風潛入夜，潤物細無聲。", "杜甫《春夜喜雨》"},
+    {"春江潮水連海平，海上明月共潮生。", "張若虛《春江花月夜》"},
+    {"落霞與孤鶩齊飛，秋水共長天一色。", "王勃《滕王閣序》"},
+    {"問渠那得清如許？為有源頭活水來。", "朱熹《觀書有感》"},
+    {"行到水窮處，坐看雲起時。", "王維《終南別業》"},
+    {"沉舟側畔千帆過，病樹前頭萬木春。", "劉禹錫《酬樂天揚州初逢席上見贈》"},
+    {"千山鳥飛絕，萬徑人蹤滅。", "柳宗元《江雪》"},
+    {"兩個黃鸝鳴翠柳，一行白鷺上青天。", "杜甫《絕句》"},
+    {"桃之夭夭，灼灼其華。", "《詩經·周南·桃夭》"},
+    {"人生得意須盡歡，莫使金樽空對月。", "李白《將進酒》"},
+    {"等閒識得東風面，萬紫千紅總是春。", "朱熹《春日》"},
+    {"不畏浮雲遮望眼，自緣身在最高層。", "王安石《登飛來峰》"},
+    {"明月松間照，清泉石上流。", "王維《山居秋暝》"},
+    {"紙上得來終覺淺，絕知此事要躬行。", "陸游《冬夜讀書示子聿》"},
+    {"路漫漫其修遠兮，吾將上下而求索。", "屈原《離騷》"},
+    {"露從今夜白，月是故鄉明。", "杜甫《月夜憶舍弟》"},
+    {"三山半落青天外，二水中分白鷺洲。", "李白《登金陵鳳凰臺》"},
+    {"竹外桃花三兩枝，春江水暖鴨先知。", "蘇軾《惠崇春江晚景》"},
+    {"人間四月芳菲盡，山寺桃花始盛開。", "白居易《大林寺桃花》"},
+    {"野曠天低樹，江清月近人。", "孟浩然《宿建德江》"},
+    {"小荷才露尖尖角，早有蜻蜓立上頭。", "楊萬里《小池》"},
+    {"春色滿園關不住，一枝紅杏出牆來。", "葉紹翁《遊園不值》"},
+    {"今人不見古時月，今月曾經照古人。", "李白《把酒問月》"},
+    {"無可奈何花落去，似曾相識燕歸來。", "晏殊《浣溪沙·一曲新詞酒一杯》"}}}
+{@const tw2 = hant and {{"欲把西湖比西子，淡妝濃抹總相宜。", "蘇軾《飲湖上初晴後雨》"},
+    {"洛陽親友如相問，一片冰心在玉壺。", "王昌齡《芙蓉樓送辛漸》"},
+    {"星垂平野闊，月湧大江流。", "杜甫《旅夜書懷》"},
+    {"莫愁前路無知己，天下誰人不識君。", "高適《別董大》"},
+    {"盛年不重來，一日難再晨。", "陶淵明《雜詩·其一》"},
+    {"及時當勉勵，歲月不待人。", "陶淵明《雜詩·其一》"},
+    {"接天蓮葉無窮碧，映日荷花別樣紅。", "楊萬里《曉出淨慈寺送林子方》"},
+    {"海上生明月，天涯共此時。", "張九齡《望月懷遠》"},
+    {"天生我材必有用，千金散盡還復來。", "李白《將進酒》"},
+    {"兩情若是久長時，又豈在朝朝暮暮。", "秦觀《鵲橋仙·纖雲弄巧》"},
+    {"天街小雨潤如酥，草色遙看近卻無。", "韓愈《早春呈水部張十八員外》"},
+    {"忽如一夜春風來，千樹萬樹梨花開。", "岑參《白雪歌送武判官歸京》"},
+    {"人閒桂花落，夜靜春山空。", "王維《鳥鳴澗》"},
+    {"先天下之憂而憂，後天下之樂而樂。", "范仲淹《岳陽樓記》"},
+    {"無邊落木蕭蕭下，不盡長江滾滾來。", "杜甫《登高》"},
+    {"桃花潭水深千尺，不及汪倫送我情。", "李白《贈汪倫》"},
+    {"晴空一鶴排雲上，便引詩情到碧霄。", "劉禹錫《秋詞》"},
+    {"竹杖芒鞋輕勝馬，誰怕？一蓑煙雨任平生。", "蘇軾《定風波·莫聽穿林打葉聲》"},
+    {"西塞山前白鷺飛，桃花流水鱖魚肥。", "張志和《漁歌子·西塞山前白鷺飛》"},
+    {"慈母手中線，遊子身上衣。", "孟郊《遊子吟》"},
+    {"碧玉妝成一樹高，萬條垂下綠絲絛。", "賀知章《詠柳》"},
+    {"關關雎鳩，在河之洲。", "《詩經·周南·關雎》"},
+    {"飛流直下三千尺，疑是銀河落九天。", "李白《望廬山瀑布》"},
+    {"稻花香裡說豐年，聽取蛙聲一片。", "辛棄疾《西江月·夜行黃沙道中》"},
+    {"一道殘陽鋪水中，半江瑟瑟半江紅。", "白居易《暮江吟》"},
+    {"月落烏啼霜滿天，江楓漁火對愁眠。", "張繼《楓橋夜泊》"},
+    {"何當共剪西窗燭，卻話巴山夜雨時。", "李商隱《夜雨寄北》"},
+    {"知否，知否？應是綠肥紅瘦。", "李清照《如夢令·昨夜雨疏風驟》"},
+    {"浮雲遊子意，落日故人情。", "李白《送友人》"},
+    {"雲無心以出岫，鳥倦飛而知還。", "陶淵明《歸去來兮辭》"},
+    {"醉翁之意不在酒，在乎山水之間也。", "歐陽修《醉翁亭記》"},
+    {"春風得意馬蹄疾，一日看盡長安花。", "孟郊《登科後》"},
+    {"遲日江山麗，春風花草香。", "杜甫《絕句》"},
+    {"青山遮不住，畢竟東流去。", "辛棄疾《菩薩蠻·書江西造口壁》"},
+    {"日出江花紅勝火，春來江水綠如藍。", "白居易《憶江南·江南好》"},
+    {"相看兩不厭，只有敬亭山。", "李白《獨坐敬亭山》"},
+    {"雞聲茅店月，人跡板橋霜。", "溫庭筠《商山早行》"},
+    {"黃梅時節家家雨，青草池塘處處蛙。", "趙師秀《約客》"},
+    {"老驥伏櫪，志在千里。", "曹操《龜雖壽》"},
+    {"春潮帶雨晚來急，野渡無人舟自橫。", "韋應物《滁州西澗》"}}}
+{@const tw3 = hant and {{"人生到處知何似，應似飛鴻踏雪泥。", "蘇軾《和子由澠池懷舊》"},
+    {"曉看紅濕處，花重錦官城。", "杜甫《春夜喜雨》"},
+    {"落花人獨立，微雨燕雙飛。", "晏幾道《臨江仙·夢後樓臺高鎖》"},
+    {"羌笛何須怨楊柳，春風不度玉門關。", "王之渙《涼州詞》"},
+    {"小樓一夜聽春雨，深巷明朝賣杏花。", "陸游《臨安春雨初霽》"},
+    {"誰言寸草心，報得三春暉。", "孟郊《遊子吟》"},
+    {"兩岸青山相對出，孤帆一片日邊來。", "李白《望天門山》"},
+    {"沾衣欲濕杏花雨，吹面不寒楊柳風。", "志南《絕句》"},
+    {"昔我往矣，楊柳依依。\n今我來思，雨雪霏霏。", "《詩經·小雅·采薇》"},
+    {"獨在異鄉為異客，每逢佳節倍思親。", "王維《九月九日憶山東兄弟》"},
+    {"明月幾時有？把酒問青天。", "蘇軾《水調歌頭·明月幾時有》"},
+    {"二十四橋明月夜，玉人何處教吹簫。", "杜牧《寄揚州韓綽判官》"},
+    {"千里鶯啼綠映紅，水村山郭酒旗風。", "杜牧《江南春》"},
+    {"金風玉露一相逢，便勝卻人間無數。", "秦觀《鵲橋仙·纖雲弄巧》"},
+    {"少壯不努力，老大徒傷悲。", "《漢樂府·長歌行》"},
+    {"舉杯邀明月，對影成三人。", "李白《月下獨酌》"},
+    {"返景入深林，復照青苔上。", "王維《鹿柴》"},
+    {"一年好景君須記，最是橙黃橘綠時。", "蘇軾《贈劉景文》"},
+    {"碧雲天，黃葉地，秋色連波，波上寒煙翠。", "范仲淹《蘇幕遮·懷舊》"},
+    {"去年今日此門中，人面桃花相映紅。", "崔護《題都城南莊》"},
+    {"故人西辭黃鶴樓，煙花三月下揚州。", "李白《黃鶴樓送孟浩然之廣陵》"},
+    {"綠蟻新醅酒，紅泥小火爐。", "白居易《問劉十九》"},
+    {"晴川歷歷漢陽樹，芳草萋萋鸚鵡洲。", "崔顥《黃鶴樓》"},
+    {"春城無處不飛花，寒食東風御柳斜。", "韓翃《寒食》"},
+    {"回首向來蕭瑟處，歸去，也無風雨也無晴。", "蘇軾《定風波·莫聽穿林打葉聲》"},
+    {"江碧鳥逾白，山青花欲燃。", "杜甫《絕句》"},
+    {"泉眼無聲惜細流，樹陰照水愛晴柔。", "楊萬里《小池》"},
+    {"朝辭白帝彩雲間，千里江陵一日還。", "李白《早發白帝城》"},
+    {"海日生殘夜，江春入舊年。", "王灣《次北固山下》"},
+    {"生當作人傑，死亦為鬼雄。", "李清照《夏日絕句》"},
+    {"居高聲自遠，非是藉秋風。", "虞世南《蟬》"},
+    {"一川煙草，滿城風絮，梅子黃時雨。", "賀鑄《青玉案·凌波不過橫塘路》"},
+    {"今宵酒醒何處？楊柳岸，曉風殘月。", "柳永《雨霖鈴·寒蟬淒切》"},
+    {"日長睡起無情思，閒看兒童捉柳花。", "楊萬里《閒居初夏午睡起》"},
+    {"自古逢秋悲寂寥，我言秋日勝春朝。", "劉禹錫《秋詞》"},
+    {"天意憐幽草，人間重晚晴。", "李商隱《晚晴》"},
+    {"青青子衿，悠悠我心。", "《詩經·鄭風·子衿》"},
+    {"不是花中偏愛菊，此花開盡更無花。", "元稹《菊花》"},
+    {"春宵一刻值千金，花有清香月有陰。", "蘇軾《春宵》"},
+    {"爆竹聲中一歲除，春風送暖入屠蘇。", "王安石《元日》"}}}
+{@const tw4 = hant and {{"牆角數枝梅，凌寒獨自開。", "王安石《梅花》"},
+    {"當時明月在，曾照彩雲歸。", "晏幾道《臨江仙·夢後樓臺高鎖》"},
+    {"江南可採蓮，蓮葉何田田。", "《漢樂府·江南》"},
+    {"悟已往之不諫，知來者之可追。", "陶淵明《歸去來兮辭》"},
+    {"人有悲歡離合，月有陰晴圓缺，\n此事古難全。", "蘇軾《水調歌頭·明月幾時有》"},
+    {"窗含西嶺千秋雪，門泊東吳萬里船。", "杜甫《絕句》"},
+    {"莫聽穿林打葉聲，何妨吟嘯且徐行。", "蘇軾《定風波·莫聽穿林打葉聲》"},
+    {"山氣日夕佳，飛鳥相與還。", "陶淵明《飲酒·其五》"},
+    {"正是江南好風景，落花時節又逢君。", "杜甫《江南逢李龜年》"},
+    {"人人盡說江南好，遊人只合江南老。", "韋莊《菩薩蠻·人人盡說江南好》"},
+    {"柴門聞犬吠，風雪夜歸人。", "劉長卿《逢雪宿芙蓉山主人》"},
+    {"綠楊煙外曉寒輕，紅杏枝頭春意鬧。", "宋祁《玉樓春·春景》"},
+    {"沙上並禽池上暝，雲破月來花弄影。", "張先《天仙子·水調數聲持酒聽》"},
+    {"無言獨上西樓，月如鉤。", "李煜《相見歡·無言獨上西樓》"},
+    {"問君能有幾多愁？恰似一江春水向東流。", "李煜《虞美人·春花秋月何時了》"},
+    {"過盡千帆皆不是，斜暉脈脈水悠悠。", "溫庭筠《望江南·梳洗罷》"},
+    {"昨夜西風凋碧樹，獨上高樓，望盡天涯路。", "晏殊《蝶戀花·檻菊愁煙蘭泣露》"},
+    {"迢迢牽牛星，皎皎河漢女。", "《古詩十九首·迢迢牽牛星》"},
+    {"此曲只應天上有，人間能得幾回聞。", "杜甫《贈花卿》"},
+    {"零落成泥碾作塵，只有香如故。", "陸游《卜算子·詠梅》"},
+    {"萬里悲秋常作客，百年多病獨登臺。", "杜甫《登高》"}}}
+{@const tws = {tw1, tw2, tw3, tw4}}
+{@const twN = 141}
+{@const twP = 40}
+{@const twS = 55}
+<!-- Japanese: 118 lines, 30 to a table; each day steps 45 lines on. -->
+{@const ja1 = ja and {{"秋の田の かりほの庵の 苫をあらみ\nわが衣手は 露にぬれつつ", "天智天皇『百人一首』"},
+    {"春過ぎて 夏来にけらし 白妙の\n衣ほすてふ 天の香具山", "持統天皇『百人一首』"},
+    {"あしびきの 山鳥の尾の しだり尾の\nながながし夜を ひとりかも寝む", "柿本人麻呂『百人一首』"},
+    {"田子の浦に うち出でてみれば 白妙の\n富士の高嶺に 雪は降りつつ", "山部赤人『百人一首』"},
+    {"奥山に 紅葉踏み分け 鳴く鹿の\n声聞く時ぞ 秋は悲しき", "猿丸大夫『百人一首』"},
+    {"かささぎの 渡せる橋に 置く霜の\n白きを見れば 夜ぞ更けにける", "中納言家持『百人一首』"},
+    {"天の原 ふりさけ見れば 春日なる\n三笠の山に 出でし月かも", "安倍仲麿『百人一首』"},
+    {"わが庵は 都のたつみ しかぞすむ\n世をうぢ山と 人はいふなり", "喜撰法師『百人一首』"},
+    {"花の色は 移りにけりな いたづらに\nわが身世にふる ながめせしまに", "小野小町『百人一首』"},
+    {"これやこの 行くも帰るも 別れては\n知るも知らぬも 逢坂の関", "蝉丸『百人一首』"},
+    {"わたの原 八十島かけて 漕ぎ出でぬと\n人には告げよ 海人の釣舟", "参議篁『百人一首』"},
+    {"天つ風 雲の通ひ路 吹き閉ぢよ\nをとめの姿 しばしとどめむ", "僧正遍昭『百人一首』"},
+    {"筑波嶺の 峰より落つる みなの川\n恋ぞつもりて 淵となりぬる", "陽成院『百人一首』"},
+    {"陸奥の しのぶもぢずり 誰ゆゑに\n乱れそめにし われならなくに", "河原左大臣『百人一首』"},
+    {"君がため 春の野に出でて 若菜つむ\nわが衣手に 雪は降りつつ", "光孝天皇『百人一首』"},
+    {"立ち別れ いなばの山の 峰に生ふる\nまつとし聞かば 今帰り来む", "中納言行平『百人一首』"},
+    {"ちはやぶる 神代も聞かず 竜田川\nからくれなゐに 水くくるとは", "在原業平朝臣『百人一首』"},
+    {"住の江の 岸に寄る波 よるさへや\n夢の通ひ路 人目よくらむ", "藤原敏行朝臣『百人一首』"},
+    {"難波潟 短き蘆の ふしの間も\n逢はでこの世を 過ぐしてよとや", "伊勢『百人一首』"},
+    {"わびぬれば 今はた同じ 難波なる\nみをつくしても 逢はむとぞ思ふ", "元良親王『百人一首』"},
+    {"今来むと 言ひしばかりに 長月の\n有明の月を 待ち出でつるかな", "素性法師『百人一首』"},
+    {"吹くからに 秋の草木の しをるれば\nむべ山風を 嵐といふらむ", "文屋康秀『百人一首』"},
+    {"月見れば ちぢにものこそ 悲しけれ\nわが身ひとつの 秋にはあらねど", "大江千里『百人一首』"},
+    {"このたびは 幣も取りあへず 手向山\n紅葉の錦 神のまにまに", "菅家『百人一首』"},
+    {"名にし負はば 逢坂山の さねかづら\n人に知られで くるよしもがな", "三条右大臣『百人一首』"},
+    {"小倉山 峰のもみぢ葉 心あらば\n今ひとたびの みゆき待たなむ", "貞信公『百人一首』"},
+    {"みかの原 わきて流るる 泉川\nいつ見きとてか 恋しかるらむ", "中納言兼輔『百人一首』"},
+    {"山里は 冬ぞ寂しさ まさりける\n人目も草も かれぬと思へば", "源宗于朝臣『百人一首』"},
+    {"心あてに 折らばや折らむ 初霜の\n置きまどはせる 白菊の花", "凡河内躬恒『百人一首』"},
+    {"有明の つれなく見えし 別れより\n暁ばかり 憂きものはなし", "壬生忠岑『百人一首』"}}}
+{@const ja2 = ja and {{"朝ぼらけ 有明の月と 見るまでに\n吉野の里に 降れる白雪", "坂上是則『百人一首』"},
+    {"山川に 風のかけたる しがらみは\n流れもあへぬ 紅葉なりけり", "春道列樹『百人一首』"},
+    {"ひさかたの 光のどけき 春の日に\nしづ心なく 花の散るらむ", "紀友則『百人一首』"},
+    {"誰をかも 知る人にせむ 高砂の\n松も昔の 友ならなくに", "藤原興風『百人一首』"},
+    {"人はいさ 心も知らず ふるさとは\n花ぞ昔の 香ににほひける", "紀貫之『百人一首』"},
+    {"夏の夜は まだ宵ながら 明けぬるを\n雲のいづこに 月宿るらむ", "清原深養父『百人一首』"},
+    {"白露に 風の吹きしく 秋の野は\nつらぬきとめぬ 玉ぞ散りける", "文屋朝康『百人一首』"},
+    {"忘らるる 身をば思はず 誓ひてし\n人の命の 惜しくもあるかな", "右近『百人一首』"},
+    {"浅茅生の 小野の篠原 しのぶれど\nあまりてなどか 人の恋しき", "参議等『百人一首』"},
+    {"しのぶれど 色に出でにけり わが恋は\nものや思ふと 人の問ふまで", "平兼盛『百人一首』"},
+    {"恋すてふ わが名はまだき 立ちにけり\n人知れずこそ 思ひそめしか", "壬生忠見『百人一首』"},
+    {"契りきな かたみに袖を しぼりつつ\n末の松山 波越さじとは", "清原元輔『百人一首』"},
+    {"逢ひ見ての 後の心に くらぶれば\n昔はものを 思はざりけり", "権中納言敦忠『百人一首』"},
+    {"逢ふことの 絶えてしなくは なかなかに\n人をも身をも 恨みざらまし", "中納言朝忠『百人一首』"},
+    {"あはれとも いふべき人は 思ほえで\n身のいたづらに なりぬべきかな", "謙徳公『百人一首』"},
+    {"由良の門を 渡る舟人 かぢを絶え\nゆくへも知らぬ 恋の道かな", "曾禰好忠『百人一首』"},
+    {"八重葎 しげれる宿の さびしきに\n人こそ見えね 秋は来にけり", "恵慶法師『百人一首』"},
+    {"風をいたみ 岩うつ波の おのれのみ\nくだけてものを 思ふころかな", "源重之『百人一首』"},
+    {"みかきもり 衛士のたく火の 夜は燃え\n昼は消えつつ ものをこそ思へ", "大中臣能宣朝臣『百人一首』"},
+    {"君がため 惜しからざりし 命さへ\n長くもがなと 思ひけるかな", "藤原義孝『百人一首』"},
+    {"かくとだに えやはいぶきの さしも草\nさしも知らじな 燃ゆる思ひを", "藤原実方朝臣『百人一首』"},
+    {"明けぬれば 暮るるものとは 知りながら\nなほ恨めしき 朝ぼらけかな", "藤原道信朝臣『百人一首』"},
+    {"嘆きつつ ひとり寝る夜の 明くる間は\nいかに久しき ものとかは知る", "右大将道綱母『百人一首』"},
+    {"忘れじの 行く末までは かたければ\n今日を限りの 命ともがな", "儀同三司母『百人一首』"},
+    {"滝の音は 絶えて久しく なりぬれど\n名こそ流れて なほ聞こえけれ", "大納言公任『百人一首』"},
+    {"あらざらむ この世のほかの 思ひ出に\n今ひとたびの 逢ふこともがな", "和泉式部『百人一首』"},
+    {"めぐり逢ひて 見しやそれとも 分かぬ間に\n雲隠れにし 夜半の月かな", "紫式部『百人一首』"},
+    {"有馬山 猪名の笹原 風吹けば\nいでそよ人を 忘れやはする", "大弐三位『百人一首』"},
+    {"やすらはで 寝なましものを 小夜更けて\nかたぶくまでの 月を見しかな", "赤染衛門『百人一首』"},
+    {"大江山 いく野の道の 遠ければ\nまだふみも見ず 天の橋立", "小式部内侍『百人一首』"}}}
+{@const ja3 = ja and {{"いにしへの 奈良の都の 八重桜\nけふ九重に にほひぬるかな", "伊勢大輔『百人一首』"},
+    {"夜をこめて 鳥のそら音は はかるとも\nよに逢坂の 関は許さじ", "清少納言『百人一首』"},
+    {"今はただ 思ひ絶えなむ とばかりを\n人づてならで 言ふよしもがな", "左京大夫道雅『百人一首』"},
+    {"朝ぼらけ 宇治の川霧 たえだえに\nあらはれわたる 瀬々の網代木", "権中納言定頼『百人一首』"},
+    {"恨みわび ほさぬ袖だに あるものを\n恋に朽ちなむ 名こそ惜しけれ", "相模『百人一首』"},
+    {"もろともに あはれと思へ 山桜\n花よりほかに 知る人もなし", "前大僧正行尊『百人一首』"},
+    {"春の夜の 夢ばかりなる 手枕に\nかひなく立たむ 名こそ惜しけれ", "周防内侍『百人一首』"},
+    {"心にも あらでうき世に ながらへば\n恋しかるべき 夜半の月かな", "三条院『百人一首』"},
+    {"嵐吹く 三室の山の もみぢ葉は\n竜田の川の 錦なりけり", "能因法師『百人一首』"},
+    {"夕されば 門田の稲葉 おとづれて\n蘆のまろやに 秋風ぞ吹く", "大納言経信『百人一首』"},
+    {"音に聞く 高師の浜の あだ波は\nかけじや袖の ぬれもこそすれ", "祐子内親王家紀伊『百人一首』"},
+    {"高砂の 尾の上の桜 咲きにけり\n外山の霞 立たずもあらなむ", "前中納言匡房『百人一首』"},
+    {"契りおきし させもが露を 命にて\nあはれ今年の 秋もいぬめり", "藤原基俊『百人一首』"},
+    {"わたの原 漕ぎ出でて見れば ひさかたの\n雲居にまがふ 沖つ白波", "法性寺入道前関白太政大臣『百人一首』"},
+    {"瀬をはやみ 岩にせかるる 滝川の\nわれても末に 逢はむとぞ思ふ", "崇徳院『百人一首』"},
+    {"淡路島 かよふ千鳥の 鳴く声に\n幾夜寝覚めぬ 須磨の関守", "源兼昌『百人一首』"},
+    {"秋風に たなびく雲の 絶え間より\nもれ出づる月の 影のさやけさ", "左京大夫顕輔『百人一首』"},
+    {"長からむ 心も知らず 黒髪の\n乱れて今朝は ものをこそ思へ", "待賢門院堀河『百人一首』"},
+    {"ほととぎす 鳴きつる方を ながむれば\nただ有明の 月ぞ残れる", "後徳大寺左大臣『百人一首』"},
+    {"思ひわび さても命は あるものを\n憂きに堪へぬは 涙なりけり", "道因法師『百人一首』"},
+    {"世の中よ 道こそなけれ 思ひ入る\n山の奥にも 鹿ぞ鳴くなる", "皇太后宮大夫俊成『百人一首』"},
+    {"ながらへば またこのごろや しのばれむ\n憂しと見し世ぞ 今は恋しき", "藤原清輔朝臣『百人一首』"},
+    {"夜もすがら もの思ふころは 明けやらで\n閨のひまさへ つれなかりけり", "俊恵法師『百人一首』"},
+    {"嘆けとて 月やはものを 思はする\nかこち顔なる わが涙かな", "西行法師『百人一首』"},
+    {"村雨の 露もまだひぬ 真木の葉に\n霧立ちのぼる 秋の夕暮れ", "寂蓮法師『百人一首』"},
+    {"難波江の 蘆のかりねの ひとよゆゑ\nみをつくしてや 恋ひわたるべき", "皇嘉門院別当『百人一首』"},
+    {"玉の緒よ 絶えなば絶えね ながらへば\n忍ぶることの 弱りもぞする", "式子内親王『百人一首』"},
+    {"見せばやな 雄島のあまの 袖だにも\n濡れにぞ濡れし 色は変はらず", "殷富門院大輔『百人一首』"},
+    {"きりぎりす 鳴くや霜夜の さむしろに\n衣かたしき ひとりかも寝む", "後京極摂政前太政大臣『百人一首』"},
+    {"わが袖は 潮干に見えぬ 沖の石の\n人こそ知らね 乾く間もなし", "二条院讃岐『百人一首』"}}}
+{@const ja4 = ja and {{"世の中は 常にもがもな 渚漕ぐ\nあまの小舟の 綱手かなしも", "鎌倉右大臣『百人一首』"},
+    {"み吉野の 山の秋風 小夜更けて\nふるさと寒く 衣打つなり", "参議雅経『百人一首』"},
+    {"おほけなく うき世の民に おほふかな\nわが立つ杣に 墨染の袖", "前大僧正慈円『百人一首』"},
+    {"花さそふ 嵐の庭の 雪ならで\nふりゆくものは わが身なりけり", "入道前太政大臣『百人一首』"},
+    {"来ぬ人を まつほの浦の 夕なぎに\n焼くや藻塩の 身もこがれつつ", "権中納言定家『百人一首』"},
+    {"風そよぐ ならの小川の 夕暮れは\nみそぎぞ夏の しるしなりける", "従二位家隆『百人一首』"},
+    {"人もをし 人も恨めし あぢきなく\n世を思ふゆゑに もの思ふ身は", "後鳥羽院『百人一首』"},
+    {"ももしきや 古き軒端の しのぶにも\nなほあまりある 昔なりけり", "順徳院『百人一首』"},
+    {"あかねさす 紫野行き 標野行き\n野守は見ずや 君が袖振る", "額田王『万葉集』"},
+    {"熟田津に 船乗りせむと 月待てば\n潮もかなひぬ 今は漕ぎ出でな", "額田王『万葉集』"},
+    {"東の 野にかぎろひの 立つ見えて\nかへり見すれば 月かたぶきぬ", "柿本人麻呂『万葉集』"},
+    {"石走る 垂水の上の さわらびの\n萌え出づる春に なりにけるかも", "志貴皇子『万葉集』"},
+    {"銀も 金も玉も 何せむに\nまされる宝 子にしかめやも", "山上憶良『万葉集』"},
+    {"春の野に すみれ摘みにと 来しわれそ\n野をなつかしみ 一夜寝にける", "山部赤人『万葉集』"},
+    {"春の苑 紅にほふ 桃の花\n下照る道に 出で立つ娘子", "大伴家持『万葉集』"},
+    {"うらうらに 照れる春日に ひばり上がり\n心悲しも ひとりし思へば", "大伴家持『万葉集』"},
+    {"新しき 年の初めの 初春の\n今日降る雪の いや重け吉事", "大伴家持『万葉集』"},
+    {"世の中に たえて桜の なかりせば\n春の心は のどけからまし", "在原業平『古今和歌集』"},
+    {"月やあらぬ 春や昔の 春ならぬ\nわが身ひとつは もとの身にして", "在原業平『古今和歌集』"},
+    {"秋来ぬと 目にはさやかに 見えねども\n風の音にぞ おどろかれぬる", "藤原敏行『古今和歌集』"},
+    {"袖ひちて むすびし水の こほれるを\n春立つけふの 風やとくらむ", "紀貫之『古今和歌集』"},
+    {"桜花 散りぬる風の なごりには\n水なき空に 波ぞ立ちける", "紀貫之『古今和歌集』"},
+    {"思ひつつ 寝ればや人の 見えつらむ\n夢と知りせば 覚めざらましを", "小野小町『古今和歌集』"},
+    {"五月待つ 花橘の 香をかげば\n昔の人の 袖の香ぞする", "よみ人しらず『古今和歌集』"},
+    {"見わたせば 花も紅葉も なかりけり\n浦の苫屋の 秋の夕暮れ", "藤原定家『新古今和歌集』"},
+    {"心なき 身にもあはれは 知られけり\n鴫立つ沢の 秋の夕暮れ", "西行『新古今和歌集』"},
+    {"春の夜の 夢の浮橋 とだえして\n峰に別るる 横雲の空", "藤原定家『新古今和歌集』"},
+    {"見わたせば 山もと霞む 水無瀬川\n夕べは秋と 何思ひけむ", "後鳥羽院『新古今和歌集』"}}}
+{@const jas = {ja1, ja2, ja3, ja4}}
+{@const jaN = 118}
+{@const jaP = 30}
+{@const jaS = 45}
+<!-- English, for any other language: 118 lines, 25 to a table; each day steps 45 lines on. -->
+{@const en1 = not (zh or ja) and {{"Shall I compare thee to a summer’s day?\nThou art more lovely and more temperate", "William Shakespeare, Sonnet 18"},
+    {"A thing of beauty is a joy for ever", "John Keats, Endymion"},
+    {"I wandered lonely as a cloud\nThat floats on high o’er vales and hills", "William Wordsworth, I Wandered Lonely as a Cloud"},
+    {"If Winter comes, can Spring be far behind?", "Percy Bysshe Shelley, Ode to the West Wind"},
+    {"I went to the woods because I wished to live deliberately", "Henry David Thoreau, Walden"},
+    {"Hope is the thing with feathers\nThat perches in the soul", "Emily Dickinson, Hope is the thing with feathers"},
+    {"To see a World in a Grain of Sand\nAnd a Heaven in a Wild Flower", "William Blake, Auguries of Innocence"},
+    {"All the world’s a stage,\nAnd all the men and women merely players", "William Shakespeare, As You Like It"},
+    {"Nothing great was ever achieved without enthusiasm.", "Ralph Waldo Emerson, Circles"},
+    {"’Tis better to have loved and lost\nThan never to have loved at all.", "Alfred, Lord Tennyson, In Memoriam A.H.H."},
+    {"Lives of great men all remind us\nWe can make our lives sublime", "Henry Wadsworth Longfellow, A Psalm of Life"},
+    {"She walks in beauty, like the night\nOf cloudless climes and starry skies", "Lord Byron, She Walks in Beauty"},
+    {"We are such stuff\nAs dreams are made on, and our little life\nIs rounded with a sleep.", "William Shakespeare, The Tempest"},
+    {"Season of mists and mellow fruitfulness", "John Keats, To Autumn"},
+    {"Ah, but a man’s reach should exceed his grasp,\nOr what’s a heaven for?", "Robert Browning, Andrea del Sarto"},
+    {"Heaven is under our feet as well as over our heads.", "Henry David Thoreau, Walden"},
+    {"My heart leaps up when I behold\nA rainbow in the sky", "William Wordsworth, My Heart Leaps Up"},
+    {"The course of true love never did run smooth", "William Shakespeare, A Midsummer Night’s Dream"},
+    {"To strive, to seek, to find, and not to yield.", "Alfred, Lord Tennyson, Ulysses"},
+    {"I celebrate myself, and sing myself", "Walt Whitman, Song of Myself"},
+    {"Who has seen the wind?\nNeither I nor you", "Christina Rossetti, Who Has Seen the Wind?"},
+    {"How do I love thee? Let me count the ways.", "Elizabeth Barrett Browning, Sonnets from the Portuguese"},
+    {"This above all: to thine own self be true", "William Shakespeare, Hamlet"},
+    {"Hail to thee, blithe Spirit!\nBird thou never wert", "Percy Bysshe Shelley, To a Skylark"},
+    {"To be great is to be misunderstood.", "Ralph Waldo Emerson, Self-Reliance"}}}
+{@const en2 = not (zh or ja) and {{"Glory be to God for dappled things", "Gerard Manley Hopkins, Pied Beauty"},
+    {"All that we see or seem\nIs but a dream within a dream.", "Edgar Allan Poe, A Dream Within a Dream"},
+    {"Into each life some rain must fall", "Henry Wadsworth Longfellow, The Rainy Day"},
+    {"There is nothing either good or bad, but thinking makes it so.", "William Shakespeare, Hamlet"},
+    {"The world is so full of a number of things,\nI’m sure we should all be as happy as kings.", "Robert Louis Stevenson, Happy Thought"},
+    {"Heard melodies are sweet, but those unheard\nAre sweeter", "John Keats, Ode on a Grecian Urn"},
+    {"Gather ye rosebuds while ye may,\nOld Time is still a-flying", "Robert Herrick, To the Virgins, to Make Much of Time"},
+    {"Simplify, simplify.", "Henry David Thoreau, Walden"},
+    {"Tyger Tyger, burning bright,\nIn the forests of the night", "William Blake, The Tyger"},
+    {"Love all, trust a few,\nDo wrong to none", "William Shakespeare, All’s Well That Ends Well"},
+    {"I’m nobody! Who are you?", "Emily Dickinson, I’m Nobody! Who are you?"},
+    {"Grow old along with me!\nThe best is yet to be", "Robert Browning, Rabbi Ben Ezra"},
+    {"Hitch your wagon to a star.", "Ralph Waldo Emerson, Civilization"},
+    {"Earth has not anything to show more fair", "William Wordsworth, Composed upon Westminster Bridge"},
+    {"Why, sometimes I’ve believed as many as six impossible things before breakfast.", "Lewis Carroll, Through the Looking-Glass"},
+    {"So long as men can breathe or eyes can see,\nSo long lives this, and this gives life to thee.", "William Shakespeare, Sonnet 18"},
+    {"There is a pleasure in the pathless woods", "Lord Byron, Childe Harold’s Pilgrimage"},
+    {"Afoot and light-hearted I take to the open road", "Walt Whitman, Song of the Open Road"},
+    {"Ring out, wild bells, to the wild sky", "Alfred, Lord Tennyson, In Memoriam A.H.H."},
+    {"We are all in the gutter, but some of us are looking at the stars.", "Oscar Wilde, Lady Windermere’s Fan"},
+    {"And though she be but little, she is fierce.", "William Shakespeare, A Midsummer Night’s Dream"},
+    {"The poetry of earth is never dead", "John Keats, On the Grasshopper and Cricket"},
+    {"Our sweetest songs are those that tell of saddest thought.", "Percy Bysshe Shelley, To a Skylark"},
+    {"Let us, then, be up and doing,\nWith a heart for any fate", "Henry Wadsworth Longfellow, A Psalm of Life"},
+    {"There is no charm equal to tenderness of heart.", "Jane Austen, Emma"}}}
+{@const en3 = not (zh or ja) and {{"Trust thyself: every heart vibrates to that iron string.", "Ralph Waldo Emerson, Self-Reliance"},
+    {"How far that little candle throws his beams!\nSo shines a good deed in a naughty world.", "William Shakespeare, The Merchant of Venice"},
+    {"The world is charged with the grandeur of God.", "Gerard Manley Hopkins, God’s Grandeur"},
+    {"If a man does not keep pace with his companions, perhaps it is because he hears a different drummer.", "Henry David Thoreau, Walden"},
+    {"The Child is father of the Man", "William Wordsworth, My Heart Leaps Up"},
+    {"Though much is taken, much abides", "Alfred, Lord Tennyson, Ulysses"},
+    {"O my Luve’s like a red, red rose,\nThat’s newly sprung in June", "Robert Burns, A Red, Red Rose"},
+    {"To me every hour of the light and dark is a miracle", "Walt Whitman, Miracles"},
+    {"Our doubts are traitors,\nAnd make us lose the good we oft might win\nBy fearing to attempt.", "William Shakespeare, Measure for Measure"},
+    {"Better by far you should forget and smile\nThan that you should remember and be sad.", "Christina Rossetti, Remember"},
+    {"Hope springs eternal in the human breast", "Alexander Pope, An Essay on Man"},
+    {"Curiouser and curiouser!", "Lewis Carroll, Alice’s Adventures in Wonderland"},
+    {"Write it on your heart that every day is the best day in the year.", "Ralph Waldo Emerson, Works and Days"},
+    {"They also serve who only stand and wait.", "John Milton, On His Blindness"},
+    {"If music be the food of love, play on", "William Shakespeare, Twelfth Night"},
+    {"Nothing is so beautiful as Spring", "Gerard Manley Hopkins, Spring"},
+    {"It was the best of times, it was the worst of times", "Charles Dickens, A Tale of Two Cities"},
+    {"Ah, love, let us be true\nTo one another!", "Matthew Arnold, Dover Beach"},
+    {"We need the tonic of wildness.", "Henry David Thoreau, Walden"},
+    {"The heights by great men reached and kept\nWere not attained by sudden flight", "Henry Wadsworth Longfellow, The Ladder of Saint Augustine"},
+    {"He prayeth best, who loveth best\nAll things both great and small", "Samuel Taylor Coleridge, The Rime of the Ancient Mariner"},
+    {"Sweet are the uses of adversity", "William Shakespeare, As You Like It"},
+    {"I declare after all there is no enjoyment like reading!", "Jane Austen, Pride and Prejudice"},
+    {"Knowledge comes, but wisdom lingers", "Alfred, Lord Tennyson, Locksley Hall"},
+    {"Do I contradict myself?\nVery well then I contradict myself,\n(I am large, I contain multitudes.)", "Walt Whitman, Song of Myself"}}}
+{@const en4 = not (zh or ja) and {{"To travel hopefully is a better thing than to arrive", "Robert Louis Stevenson, El Dorado"},
+    {"Come forth into the light of things,\nLet Nature be your teacher.", "William Wordsworth, The Tables Turned"},
+    {"One touch of nature makes the whole world kin.", "William Shakespeare, Troilus and Cressida"},
+    {"Rather than love, than money, than fame, give me truth.", "Henry David Thoreau, Walden"},
+    {"Energy is Eternal Delight.", "William Blake, The Marriage of Heaven and Hell"},
+    {"Oh, to be in England\nNow that April’s there", "Robert Browning, Home-Thoughts, from Abroad"},
+    {"Well done is better than well said.", "Benjamin Franklin, Poor Richard’s Almanack"},
+    {"Better three hours too soon than a minute too late.", "William Shakespeare, The Merry Wives of Windsor"},
+    {"The years teach much which the days never know.", "Ralph Waldo Emerson, Experience"},
+    {"Stands the Church clock at ten to three?\nAnd is there honey still for tea?", "Rupert Brooke, The Old Vicarage, Grantchester"},
+    {"Had we but world enough, and time", "Andrew Marvell, To His Coy Mistress"},
+    {"I think that I shall never see\nA poem lovely as a tree.", "Joyce Kilmer, Trees"},
+    {"Men at some time are masters of their fates", "William Shakespeare, Julius Caesar"},
+    {"Earth laughs in flowers", "Ralph Waldo Emerson, Hamatreya"},
+    {"I am no bird; and no net ensnares me", "Charlotte Brontë, Jane Eyre"},
+    {"Much have I travell’d in the realms of gold", "John Keats, On First Looking into Chapman’s Homer"},
+    {"Whatever our souls are made of, his and mine are the same", "Emily Brontë, Wuthering Heights"},
+    {"Music, when soft voices die,\nVibrates in the memory", "Percy Bysshe Shelley, Music, When Soft Voices Die"},
+    {"Kind hearts are more than coronets,\nAnd simple faith than Norman blood.", "Alfred, Lord Tennyson, Lady Clara Vere de Vere"},
+    {"Lost time is never found again.", "Benjamin Franklin, Poor Richard’s Almanack"},
+    {"Variety’s the very spice of life,\nThat gives it all its flavour.", "William Cowper, The Task"},
+    {"O brave new world,\nThat has such people in’t!", "William Shakespeare, The Tempest"},
+    {"Full many a flower is born to blush unseen", "Thomas Gray, Elegy Written in a Country Churchyard"},
+    {"Things won are done; joy’s soul lies in the doing.", "William Shakespeare, Troilus and Cressida"},
+    {"With malice toward none, with charity for all", "Abraham Lincoln, Second Inaugural Address"}}}
+{@const en5 = not (zh or ja) and {{"Stone walls do not a prison make,\nNor iron bars a cage", "Richard Lovelace, To Althea, from Prison"},
+    {"The fool doth think he is wise, but the wise man knows himself to be a fool.", "William Shakespeare, As You Like It"},
+    {"Laugh, and the world laughs with you;\nWeep, and you weep alone", "Ella Wheeler Wilcox, Solitude"},
+    {"Write me as one that loves his fellow men.", "Leigh Hunt, Abou Ben Adhem"},
+    {"Drink to me only with thine eyes", "Ben Jonson, Song: To Celia"},
+    {"Reading maketh a full man; conference a ready man; and writing an exact man.", "Francis Bacon, Of Studies"},
+    {"Wisely and slow; they stumble that run fast.", "William Shakespeare, Romeo and Juliet"},
+    {"If I can stop one heart from breaking,\nI shall not live in vain", "Emily Dickinson, If I can stop one heart from breaking"},
+    {"Courage is resistance to fear, mastery of fear—not absence of fear.", "Mark Twain, Pudd’nhead Wilson"},
+    {"Twinkle, twinkle, little star,\nHow I wonder what you are!", "Jane Taylor, The Star"},
+    {"The road of excess leads to the palace of wisdom.", "William Blake, The Marriage of Heaven and Hell"},
+    {"Come live with me and be my love", "Christopher Marlowe, The Passionate Shepherd to His Love"},
+    {"What a piece of work is a man!", "William Shakespeare, Hamlet"},
+    {"Be not afraid of greatness", "William Shakespeare, Twelfth Night"},
+    {"No coward soul is mine", "Emily Brontë, No Coward Soul Is Mine"},
+    {"Kindness in women, not their beauteous looks,\nShall win my love.", "William Shakespeare, The Taming of the Shrew"},
+    {"The old order changeth, yielding place to new", "Alfred, Lord Tennyson, Morte d’Arthur"},
+    {"I shot an arrow into the air,\nIt fell to earth, I knew not where", "Henry Wadsworth Longfellow, The Arrow and the Song"}}}
+{@const ens = {en1, en2, en3, en4, en5}}
+{@const enN = 118}
+{@const enP = 25}
+{@const enS = 45}
+<!-- The end of the lines. -->
+
+<!-- Today's day number: the Julian day number of the civil date. -->
+{@const y = Time.year or 2000}
+{@const mo = Time.month or 1}
+{@const a = (14 - mo) // 12}
+{@const yy = y + 4800 - a}
+{@const mm = mo + 12 * a - 3}
+{@const day = (Time.day or 1) + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045}
+<!-- The language's lines: how many, how many to a table, and the step from one day's to the next. -->
+{@const parts = hant and tws or zh and zhs or ja and jas or ens}
+{@const n = hant and twN or zh and zhN or ja and jaN or enN}
+{@const per = hant and twP or zh and zhP or ja and jaP or enP}
+{@const step = hant and twS or zh and zhS or ja and jaS or enS}
+{@const k = day * step % n}
+{@const q = parts[k // per + 1][k % per + 1]}
+<!-- Who and where from: after a long dash, Chinese and Japanese two, English one. -->
+{@const source = q[2] and ((zh or ja) and "—— " or "— ") .. q[2]}
+
+<div anchor="bottom"
+     size="2.4"
+     margin="16"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  {#if Settings.content.mark}
+    <!-- The opening quotation mark: its box is the mark's own height, so that what it stands
+         above is as far from it as the setting says. -->
+    <div class="mark" style:font-family={Settings.mark.font ~= '' and ('"' .. Settings.mark.font .. '"') or nil}
+      style="font-size: {Settings.mark.size}rem; color: {Settings.mark.color}; opacity: {Settings.mark.opacity}; margin-bottom: {Settings.mark.gap}rem">“</div>
+  {/if}
+  <div class="quote" style:font-family={Settings.quote.font ~= '' and ('"' .. Settings.quote.font .. '"') or nil}
+    style="max-width: {Settings.layout.width}rem; font-weight: {Settings.quote.weight}; font-size: {Settings.quote.size}rem; line-height: {Settings.quote.leading}; color: {Settings.quote.color}; opacity: {Settings.quote.opacity}; letter-spacing: {Settings.quote.tracking}em; font-style: {Settings.quote.style}; text-transform: {Settings.quote.case == 'upper' and 'uppercase' or Settings.quote.case == 'lower' and 'lowercase' or 'none'}">{q[1]}</div>
+  {#if Settings.content.source and source}
+    <div class="row" style="--gap: {Settings.source.gap}rem">
+      <span class="text" class:capped={Settings.source.max > 0} style:max-width={Settings.source.max > 0 and (Settings.source.max .. 'rem') or nil} style:font-family={Settings.source.font ~= '' and ('"' .. Settings.source.font .. '"') or nil}
+        style="font-weight: {Settings.source.weight}; font-size: {Settings.source.size}rem; color: {Settings.source.color}; opacity: {Settings.source.opacity}; letter-spacing: {Settings.source.tracking}em; font-style: {Settings.source.style}; text-transform: {Settings.source.case == 'upper' and 'uppercase' or Settings.source.case == 'lower' and 'lowercase' or 'none'}">{source}</span>
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* The mark, the quote and its source one under another, each as wide as the panel, so that the
+     panel's alignment lines them up. */
+  .panel { display: flex; flex-direction: column; }
+  /* The mark is drawn from the top of its capitals to its baseline; a quotation mark's ink sits at
+     the top of that box, so the box is cut to the mark's own height. */
+  .mark { line-height: 1; height: 0.42em; text-box: trim-both cap alphabetic; overflow: visible; }
+  /* The quote wraps within its width and keeps a poem's own line breaks; its box runs from the top
+     of its first line's capitals to its last line's baseline. */
+  .quote { white-space: pre-line; overflow-wrap: break-word; text-box: trim-both cap alphabetic; }
+  /* A row is its text on one line: it has no words of its own, so nothing of its own sets how tall
+     it is. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

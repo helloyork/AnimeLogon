@@ -4,7 +4,8 @@
      clock's language (Simplified and Traditional Chinese, Japanese, and English for any other): in
      so many minutes or hours today; "starting soon", in the accent colour, within a set number of
      minutes of its start; "now" once it has started; tomorrow or the day of the week with the time
-     after today; and "all day" for an all-day event.
+     after today, in the clock's style, AM or PM included where the clock shows it; and "all day"
+     for an all-day event.
 
      The calendar is the signed-in person's, read only on their own lock screen and only where
      Windows' privacy settings let apps read calendars. With no event coming, nothing -- or, if
@@ -126,10 +127,10 @@
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
 <!-- Its words: before and after a number of minutes or hours, and the rest. English counts hours as
      one hour or so many hours. -->
-{@const say = hant and {minPre = "", min = " 分鐘後", hourPre = "", hour = " 小時後", hours = " 小時後", tomorrow = "明天", allDay = "全天", now = "進行中", soon = "即將開始", none = "近期沒有行程"}
-         or zh and {minPre = "", min = " 分钟后", hourPre = "", hour = " 小时后", hours = " 小时后", tomorrow = "明天", allDay = "全天", now = "进行中", soon = "即将开始", none = "近期没有日程"}
-         or ja and {minPre = "", min = "分後", hourPre = "", hour = "時間後", hours = "時間後", tomorrow = "明日", allDay = "終日", now = "進行中", soon = "まもなく開始", none = "近日の予定はありません"}
-         or {minPre = "In ", min = " min", hourPre = "In ", hour = " hour", hours = " hours", tomorrow = "Tomorrow", allDay = "All day", now = "Now", soon = "Starting soon", none = "No upcoming events"}}
+{@const say = hant and {minPre = "", min = " 分鐘後", hourPre = "", hour = " 小時後", hours = " 小時後", tomorrow = "明天", allDay = "全天", now = "進行中", soon = "即將開始", none = "近期沒有行程", am = "上午", pm = "下午"}
+         or zh and {minPre = "", min = " 分钟后", hourPre = "", hour = " 小时后", hours = " 小时后", tomorrow = "明天", allDay = "全天", now = "进行中", soon = "即将开始", none = "近期没有日程", am = "上午", pm = "下午"}
+         or ja and {minPre = "", min = "分後", hourPre = "", hour = "時間後", hours = "時間後", tomorrow = "明日", allDay = "終日", now = "進行中", soon = "まもなく開始", none = "近日の予定はありません", am = "午前", pm = "午後"}
+         or {minPre = "In ", min = " min", hourPre = "In ", hour = " hour", hours = " hours", tomorrow = "Tomorrow", allDay = "All day", now = "Now", soon = "Starting soon", none = "No upcoming events", am = "AM", pm = "PM"}}
 
 <!-- The event, only on the signed-in person's own lock screen. -->
 {@const here = Session.state == "locked"}
@@ -147,11 +148,17 @@
 <!-- Starting soon, or started: said in the accent colour. -->
 {@const soon = has and not Calendar.allDay and not Calendar.ongoing and today and Settings.content.soon > 0 and m <= Settings.content.soon}
 {@const urgent = has and not Calendar.allDay and (Calendar.ongoing or soon)}
+<!-- The time of a later day's start. Calendar.time is in the clock's style but has no AM/PM marker:
+     while the clock is 12-hour and shows its marker (Time.ampm), the start's half of the day is
+     worked out from now and the minutes until it starts, and its word goes where the clock's style
+     puts it -- before the time in Chinese and Japanese, after it in English. -->
+{@const marker = (Time.ampm or "") ~= "" and (fromMidnight % 1440 < 720 and say.am or say.pm) or nil}
+{@const at = marker and Calendar.time and ((zh or ja) and (marker .. " " .. Calendar.time) or (Calendar.time .. " " .. marker)) or (Calendar.time or "")}
 {@const when = Calendar.allDay and (day ~= "" and (day .. " · " .. say.allDay) or say.allDay)
             or Calendar.ongoing and say.now
             or soon and (say.soon .. " · " .. rel)
             or today and rel
-            or (day .. " " .. (Calendar.time or ""))}
+            or (day .. " " .. at)}
 {@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "left"}
 
 {#if has or (here and Settings.content.empty)}
