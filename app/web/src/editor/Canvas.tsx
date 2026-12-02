@@ -33,6 +33,7 @@ import {
   newGesture,
   prefetchLift,
   pv,
+  sceneBounds,
   setValues,
   subscribePreview,
   askPreview,
@@ -535,7 +536,7 @@ export function Canvas() {
                     refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} still={!signIn}
                     query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : undefined}
                     onFrame={asked => setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock')}
-                    onBounds={rects => { pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper').concat(rects as Bound[]); redraw(); }} />
+                    onBounds={rects => sceneBounds(rects as Bound[])} />
                 </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}

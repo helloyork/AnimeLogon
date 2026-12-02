@@ -235,7 +235,11 @@ export const multiPanel = (id: string | null) => {
 // The panel the chosen part is on (p2 for p2.l1.t1), or null when no part is chosen or the part is
 // the whole component's (a format 2 component's reflection): the stage then treats the component
 // as chosen as a whole.
-export const panelOf = (sel: Selection) => (sel.part && /^p\d+(\.|$)/.test(sel.part) ? sel.part.split('.')[0] : null);
+// The panel selected: p1 of p1.l1.t1; or, on the wallpaper, one of a plugin's parts, whose key is its
+// own panel (types.ts Part.page).
+export const panelOf = (sel: Selection) =>
+  sel.part && /^p\d+(\.|$)/.test(sel.part) ? sel.part.split('.')[0]
+    : sel.inst === 'wallpaper' && sel.part && state.open?.wallpaper.scene?.parts.some(p => p.key === sel.part && p.page) ? sel.part : null;
 export const panelKey = (sel: Selection) => panelOf(sel) ?? 'p1';
 
 /* --- navigation --- */

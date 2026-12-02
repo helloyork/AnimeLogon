@@ -559,12 +559,10 @@ bool PlaceOf(const Manifest &m, const std::map<std::wstring, std::wstring> &them
 }
 
 // Moves a box's near edge, at `lo`, `size` long, so that at least a quarter of it stays on a display
-// `limit` long; one at least as long as the display is centred on it. The rule a component's panel
-// keeps (render/src/skinview.cpp PanelShift), so that the theme page shows parts as it shows panels.
-double Kept(double lo, double size, double limit) {
-    if (size >= limit) return (limit - size) / 2;
-    return std::clamp(lo, -0.75 * size, limit - 0.25 * size);
-}
+// `limit` long: the rule a component's panel keeps (render/src/skinview.cpp PanelShift), but for one
+// thing -- a box at least as long as the display is not centred on it. The theme page keeps the same
+// (app/web/src/editor/geometry.ts edgeRange, Geometry.part).
+double Kept(double lo, double size, double limit) { return std::clamp(lo, -0.75 * size, limit - 0.25 * size); }
 
 }  // namespace
 

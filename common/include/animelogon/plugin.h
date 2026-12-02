@@ -132,12 +132,14 @@ bool AllowsParts(Page page);
 
 // Where the theme says a part goes, among the plugin's values: `<part id>.anchor` (one of nine points
 // of the display, kAnchors), `.offset-x` and `.offset-y` (percent of the display's width and height,
-// -50 to 50, from that point to the same point of the part's box) and `.size` (its box's height, in
+// -100 to 100, from that point to the same point of the part's box) and `.size` (its box's height, in
 // percent of the display's height). Placed when all four are there; otherwise the engine places it,
 // as it does until the person first moves it. Like a component's panel, a placed box keeps at least
-// a quarter of itself on the display each way.
+// a quarter of itself on the display each way; unlike one, a box larger than the display is not
+// centred on it -- a character taller than the screen, running off its bottom edge, is what a part is
+// made for -- and its offsets reach twice as far.
 extern const wchar_t *const kAnchors[9];
-constexpr double kPartOffsetLimit = 50, kPartSizeMin = 2, kPartSizeMax = 200;
+constexpr double kPartOffsetLimit = 100, kPartSizeMin = 2, kPartSizeMax = 200;
 constexpr const wchar_t *kPlacementKeys[] = {L"anchor", L"offset-x", L"offset-y", L"size"};
 // Whether `key` has the shape of a part's placement key, by shape alone (settings.h reads them so).
 bool IsPartKey(std::wstring_view key, std::wstring *part = nullptr, std::wstring *what = nullptr);

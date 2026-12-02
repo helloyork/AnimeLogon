@@ -41,6 +41,15 @@ export function subscribePreview(f: () => void) {
 }
 const notify = () => listeners.forEach(f => f());
 
+// Where a scene's or a plugin's frame says its parts are (media.tsx SceneFrames onBounds), in place of
+// the wallpaper's marks there were: the stage and the panel beside it hear of it as of any preview.
+export function sceneBounds(rects: Bound[]) {
+  const before = pv.bounds.filter(b => b.instance === 'wallpaper');
+  if (JSON.stringify(before) === JSON.stringify(rects)) return;
+  pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper').concat(rects);
+  notify();
+}
+
 // Not when the person asked for less motion, nor once a video would not play here.
 export const motion = () => !getState().noVideo && !calm();
 
@@ -68,7 +77,11 @@ export function resetPreview() {
 }
 
 export function onPreview(m: { rev: number; seq: number; width: number; height: number; layer: boolean; bounds: Bound[]; screens: ScreenRect[]; spectra?: string[] }) {
-  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: m.bounds || [], screens: m.screens || [], layer: !!m.layer, spectra: m.spectra || [], waiting: false });
+  // The wallpaper's own marks, which a scene's or a plugin's frames bring (sceneBounds), stay until
+  // its next frame replaces them, unless the picture brings some of its own.
+  const own = m.bounds || [];
+  const kept = own.some(b => b.instance === 'wallpaper') ? [] : pv.bounds.filter(b => b.instance === 'wallpaper');
+  Object.assign(pv, { rev: m.rev, width: m.width, height: m.height, bounds: own.concat(kept), screens: m.screens || [], layer: !!m.layer, spectra: m.spectra || [], waiting: false });
   notify();
   show(m.rev, m.seq, !!m.layer);
   if (pv.pending) pump();

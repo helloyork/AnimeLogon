@@ -365,9 +365,18 @@ TEST(PluginPartsArePlaced) {
     // Past the right edge, a quarter of it stays on.
     v = {{L"character.anchor", L"right"}, {L"character.offset-x", L"50"}, {L"character.offset-y", L"0"}, {L"character.size", L"100"}};
     CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.x == 1785 && box.y == 0 && box.w == 540);
+    // Taller than the display, it stays where it is put, running off the bottom, rather than being
+    // centred on the display as a panel would be: 1.4 times as tall as the screen, its top 3 % down.
+    v = {{L"character.anchor", L"bottom"}, {L"character.offset-x", L"0"}, {L"character.offset-y", L"43"}, {L"character.size", L"140"}};
+    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.h == 1512 && box.y == 32 && box.x == 582);
+    // Its offsets reach 100, and a quarter of it still stays on.
+    v[L"character.offset-y"] = L"100";
+    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.y == 648);
+    v[L"character.size"] = L"50";
+    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.y == 1080 - 135);
     // A value it does not take leaves it to the engine.
     for (const auto &[key, bad] : std::vector<std::pair<std::wstring, std::wstring>>{
-             {L"character.size", L"300"}, {L"character.size", L"1"}, {L"character.anchor", L"middle"}, {L"character.offset-x", L"60"},
+             {L"character.size", L"300"}, {L"character.size", L"1"}, {L"character.anchor", L"middle"}, {L"character.offset-x", L"101"},
              {L"character.offset-y", L"x"}}) {
         std::map<std::wstring, std::wstring> w = v;
         w[key] = bad;
