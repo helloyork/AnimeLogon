@@ -555,6 +555,152 @@ TEST(alcmotion_a_background_cut_to_letters_fills_them) {
     CHECK(dim.count > 100 && Where(faded.bgra, reddish).count == 0);
 }
 
+TEST(alcmotion_an_evaluation_says_what_it_read) {
+    auto read = [](const std::wstring &markup, const std::map<std::wstring, std::wstring> &values = {}, const data::Snapshot *data = nullptr) {
+        alc::Reads r;
+        const auto c = Compile(markup);
+        CHECK(c != nullptr);
+        if (c) alc::Instance(c, values).Render(At(data), &r);
+        return r;
+    };
+    const std::wstring toggle = L"<settings><toggle id=\"sec\" label=\"S\" default=\"false\"/></settings>";
+    // A branch not taken reads nothing, nor the right side of an `and` that is false.
+    CHECK(!read(toggle + L"<div><p>{Time.hour}{#if Settings.sec}{Time.second}{/if}</p></div>").seconds);
+    CHECK(read(toggle + L"<div><p>{Time.hour}{#if Settings.sec}{Time.second}{/if}</p></div>", {{L"sec", L"true"}}).seconds);
+    CHECK(!read(toggle + L"<div><p>{Settings.sec and Time.second or 0}</p></div>").seconds);
+    CHECK(read(toggle + L"<div><p>{Settings.sec and Time.second or 0}</p></div>", {{L"sec", L"true"}}).seconds);
+    // A field by its written name is that field; Time any other way is all of it.
+    CHECK(!read(L"<div><p>{Time[\"hour\"]} {days(\"2030-01-01\")}</p></div>").seconds);
+    CHECK(read(L"<div><p>{#each Time as x}{x}{/each}</p></div>").seconds);
+    CHECK(read(L"<div><p>{@const t = Time}{t.hour}</p></div>").seconds);
+    CHECK(read(L"<div><p>{@const k = 'hour'}{Time[k]}</p></div>").seconds);
+    CHECK(read(L"<div><p>{len(Time)}</p></div>").seconds);
+    // System's parts apart: the restart and uptime are not the counters.
+    alc::Reads r = read(L"<div><p>{System.restart}</p></div>");
+    CHECK(r.restart && !r.uptime && !r.machine && !r.system);
+    r = read(L"<div><p>{System.uptime}</p></div>");
+    CHECK(r.uptime && !r.restart && !r.machine);
+    r = read(L"<div><p>{System.cpu} {System.volume}</p></div>");
+    CHECK(r.machine && r.system && !r.restart && !r.uptime);
+    r = read(L"<div><p>{@const s = System}{s.cpu}</p></div>");
+    CHECK(r.machine && r.system && r.restart && r.uptime);
+    // The data a branch reads, only where it is taken.
+    data::Snapshot full = Battery(50);
+    r = read(L"<div><p>{Battery.percent}{#if Battery.percent < 20} {Network.name}{/if}</p></div>", {}, &full);
+    CHECK(r.battery && !r.network);
+    data::Snapshot low = Battery(10);
+    CHECK(read(L"<div><p>{Battery.percent}{#if Battery.percent < 20} {Network.name}{/if}</p></div>", {}, &low).network);
+    // What plays: where playback is, and a picture from it, whatever the src is made of.
+    const std::wstring media = L"<permissions><media allow=\"read cover\" description=\"What plays\"/></permissions>";
+    r = read(media + L"<div><p>{Media.title}</p></div>");
+    CHECK(r.media && !r.playback && !r.cover);
+    CHECK(read(media + L"<div><p>{Media.positionText}</p></div>").playback);
+    CHECK(read(media + L"<div><p><img src={Media.cover}/></p></div>").cover);
+    // What the source says of the rest: the store, the pointer.
+    CHECK(read(L"<div><p>{Store.x}</p></div>").store);
+    // The restart and when Windows started are a part of the data apart from the counters.
+    data::Snapshot a, b;
+    b.machine.restart = true;
+    b.machine.bootAt = 5;
+    CHECK(data::Differences(a, b) == data::kBootPart);
+    b = a;
+    b.machine.cpu = 0.5f;
+    CHECK(data::Differences(a, b) == data::kMachinePart);
+}
+
+TEST(alcmotion_evaluates_again_for_what_it_last_read) {
+    Canvas canvas;
+    CHECK(canvas.Ready());
+    if (!canvas.Ready()) return;
+    SkinView &view = canvas.view;
+    auto at = [](WORD minute, WORD second) {
+        SYSTEMTIME t = Friday();
+        t.wMinute = minute, t.wSecond = second;
+        return t;
+    };
+    auto set = [&](const std::shared_ptr<const alc::Component> &c, const std::map<std::wstring, std::wstring> &values, const data::Snapshot &data) {
+        view.SetData(data);
+        view.Set(std::make_shared<alc::Instance>(c, values), ClockStyle{}, kUs);
+        view.Tick(at(5, 30), 1);
+    };
+    // How many times a tick at that time evaluates it.
+    auto tick = [&](WORD minute, WORD second) {
+        const unsigned before = view.Evaluations();
+        view.Tick(at(minute, second), 1);
+        return view.Evaluations() - before;
+    };
+    // The seconds read only under a setting: each minute while it is off, each second while it is on,
+    // and the other way each time the placement's setting changes.
+    const auto clock = Compile(L"<settings><toggle id=\"sec\" label=\"S\" default=\"false\"/></settings>"
+                               L"<div><p>{Time.hour}:{Time.minute}{#if Settings.sec}:{Time.second}{/if}</p></div>");
+    CHECK(clock != nullptr);
+    if (!clock) return;
+    set(clock, {}, {});
+    CHECK(tick(5, 31) == 0 && tick(5, 32) == 0 && tick(6, 0) == 1 && tick(6, 1) == 0);
+    set(clock, {{L"sec", L"true"}}, {});
+    CHECK(tick(5, 31) == 1 && tick(5, 32) == 1 && tick(5, 32) == 0);
+    set(clock, {{L"sec", L"false"}}, {});
+    CHECK(tick(5, 31) == 0);
+    // Read under a branch the data takes: as the battery runs low it starts, as it fills it stops.
+    const auto low = Compile(L"<div><p>{Battery.percent}{#if Battery.percent < 20} {Time.second}{/if}</p></div>");
+    CHECK(low != nullptr);
+    if (!low) return;
+    set(low, {}, Battery(50));
+    CHECK(tick(5, 31) == 0);
+    view.SetData(Battery(10));
+    CHECK(tick(5, 31) == 1 && tick(5, 32) == 1);
+    view.SetData(Battery(50));
+    CHECK(tick(5, 32) == 1 && tick(5, 33) == 0);
+    // Whether a restart waits is not followed by the counters' changes, nor does it run them.
+    const auto restart = Compile(L"<div><p>{System.restart and 'restart' or 'fine'}</p></div>");
+    CHECK(restart != nullptr);
+    if (!restart) return;
+    CHECK(alc::ReadsOf(*restart).restart && !alc::ReadsOf(*restart).machine);
+    data::Snapshot m;
+    m.machine.bootAt = 1;
+    m.machine.cpu = 0.2f;
+    set(restart, {}, m);
+    CHECK((view.PartsRead() & data::kMachinePart) == 0 && (view.PartsRead() & data::kBootPart) != 0);
+    m.machine.cpu = 0.6f;
+    m.machine.cpuHistory = {0.2f, 0.6f};
+    view.SetData(m);
+    CHECK(tick(5, 31) == 0);
+    m.machine.restart = true;
+    view.SetData(m);
+    CHECK(tick(5, 31) == 1);
+    // Uptime counts on each second; the counters' changes do not evaluate it either.
+    const auto uptime = Compile(L"<div><p>{System.uptime}</p></div>");
+    CHECK(uptime != nullptr);
+    if (!uptime) return;
+    set(uptime, {}, m);
+    CHECK(tick(5, 31) == 1);
+    m.machine.cpu = 0.9f;
+    view.SetData(m);
+    CHECK(tick(5, 31) == 0);
+    // Time iterated, or kept whole under a name: all of it, the seconds too.
+    for (const wchar_t *whole : {L"<div><p>{#each Time as x}{x}{/each}.</p></div>", L"<div><p>{@const t = Time}{t.minute}</p></div>"}) {
+        const auto c = Compile(whole);
+        CHECK(c != nullptr);
+        if (!c) continue;
+        set(c, {}, {});
+        CHECK(tick(5, 31) == 1 && tick(5, 32) == 1);
+    }
+    // Where playback is, while something plays: each second, the title alone each minute.
+    const std::wstring media = L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>";
+    data::Snapshot playing;
+    playing.media.state = data::MediaState::Playing;
+    playing.media.title = L"Song";
+    playing.media.duration = 200.0;
+    for (const auto &[markup, each] : {std::pair<std::wstring, unsigned>{media + L"<div><p>{Media.title}</p></div>", 0u},
+                                       std::pair<std::wstring, unsigned>{media + L"<div><p>{Media.title} {Media.positionText}</p></div>", 1u}}) {
+        const auto c = Compile(markup);
+        CHECK(c != nullptr);
+        if (!c) continue;
+        set(c, {}, playing);
+        CHECK(tick(5, 31) == each);
+    }
+}
+
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {
     // Stripes one pixel wide: blurred, they average to grey.
     Picture background;

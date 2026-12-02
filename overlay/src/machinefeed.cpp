@@ -27,7 +27,7 @@ namespace data = animelogon::data;
 namespace {
 
 constexpr DWORD kTickMs = 1000;
-constexpr ULONGLONG kDriveMs = 30000, kNetworkMs = 2000;
+constexpr ULONGLONG kDriveMs = 30000, kRestartMs = 30000, kNetworkMs = 2000;
 
 uint64_t Ticks(const FILETIME &f) { return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; }
 
@@ -302,9 +302,10 @@ bool SameNetwork(const data::Network &a, const data::Network &b) {
 
 }  // namespace
 
-void MachineFeed::Want(bool machine, bool network) {
+void MachineFeed::Want(bool machine, bool network, bool boot) {
     if (machine) wantMachine_ = true;
     if (network) wantNetwork_ = true;
+    if (boot) wantBoot_ = true;
     if (!thread_.joinable()) {
         wake_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         stop_ = false;
@@ -340,8 +341,8 @@ void MachineFeed::Run() {
     Wlan wlan;
     data::Machine m;
     m.bootAt = BootAt();
-    ULONGLONG driveAt = 0, networkAt = 0;
-    bool machineStarted = false, networkStarted = false;
+    ULONGLONG driveAt = 0, networkAt = 0, restartAt = 0;
+    bool machineStarted = false, networkStarted = false, bootStarted = false;
     DWORD wait = 0;
     while (!stop_) {
         WaitForSingleObject(wake_, wait);
@@ -350,6 +351,18 @@ void MachineFeed::Run() {
         data::Machine nextMachine;
         data::Network nextNetwork;
         bool readMachine = false, readNetwork = false;
+        // When Windows started (read once, above) and whether a restart waits: without the counters,
+        // for a component that reads System.restart or System.uptime alone.
+        if (wantMachine_ || wantBoot_) {
+            if (!bootStarted && !wantMachine_) ALOG(L"machine: reading when Windows started and whether a restart waits, for components");
+            bootStarted = true;
+            if (!restartAt || now - restartAt >= kRestartMs) {
+                restartAt = now;
+                m.restart = RestartPending();
+            }
+            nextMachine = m;
+            readMachine = true;
+        }
         if (wantMachine_) {
             if (!machineStarted) {
                 machineStarted = true;
@@ -371,7 +384,6 @@ void MachineFeed::Run() {
             if (!driveAt || now - driveAt >= kDriveMs) {
                 driveAt = now;
                 ReadDrive(&m);
-                m.restart = RestartPending();
             }
             nextMachine = m;
             readMachine = true;
@@ -393,8 +405,9 @@ void MachineFeed::Run() {
             if (readMachine && !SameMachine(nextMachine, machine_)) machine_ = nextMachine, changed_ = true;
             if (readNetwork && !SameNetwork(nextNetwork, network_)) network_ = nextNetwork, changed_ = true;
         }
-        // The first processor reading needs a second one to compare with: soon after starting.
-        wait = machineStarted && m.cpu < 0.0f ? 250 : kTickMs;
+        // The first processor reading needs a second one to compare with: soon after starting. With
+        // neither the counters nor the network wanted, the restart's half minute is all there is to wait for.
+        wait = machineStarted && m.cpu < 0.0f ? 250 : ((wantMachine_ || wantNetwork_) ? kTickMs : (DWORD)kRestartMs);
     }
     list.Reset();
     if (SUCCEEDED(com)) CoUninitialize();

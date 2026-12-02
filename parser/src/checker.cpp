@@ -587,6 +587,8 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
     add(reads.audio, L"the sound playing");
     add(reads.system, L"the volume and brightness");
     add(reads.machine, L"how busy the machine is");
+    add(reads.uptime, L"how long Windows has been running");
+    add(reads.restart, L"whether a restart waits to finish updates");
     add(reads.network, L"the network");
     add(reads.keyboard, L"the keyboard");
     add(reads.store, L"its store");

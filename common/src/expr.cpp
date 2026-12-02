@@ -924,9 +924,19 @@ Value Format(const std::vector<Value> &args) {
 
 class Evaluator {
 public:
-    Evaluator(const std::vector<Node> &nodes, const Scope &scope, Budget *budget) : nodes_(nodes), scope_(scope), budget_(budget) {}
+    Evaluator(const std::vector<Node> &nodes, const Scope &scope, Budget *budget, Watch *watch)
+        : nodes_(nodes), scope_(scope), budget_(budget), watch_(watch) {}
 
+    // A node's value, used as a value: a table it is may be read whole (Watch).
     Value Eval(int index) {
+        Value v = Step(index);
+        if (watch_ && v.type() == Value::Type::Table) watch_->Whole(v.table());
+        return v;
+    }
+
+private:
+    // A node's value, before whoever takes it says how.
+    Value Step(int index) {
         if (budget_->exhausted || --budget_->steps < 0) {
             budget_->exhausted = true;
             return {};
@@ -939,8 +949,14 @@ public:
                 return scope_.Lookup(node.name, &v) ? v : Value();
             }
             case Op::Index: {
-                const Value object = Eval(node.a);
+                // Reading one field by its written name is not reading the table whole.
+                const Value object = Step(node.a);
                 if (object.type() != Value::Type::Table) return {};
+                const Node &key = nodes_[node.b];
+                if (watch_) {
+                    if (key.op == Op::Const && key.constant.type() == Value::Type::String) watch_->Field(object.table(), key.constant.string());
+                    else watch_->Whole(object.table());
+                }
                 return object.table()->Get(Eval(node.b));
             }
             case Op::Table: {
@@ -1067,6 +1083,8 @@ private:
                 long long to = 0;
                 if (args[0].type() != Value::Type::String || !ParseDay(args[0].string(), &to) || !scope_.Lookup(L"Time", &time) || !time.table())
                     return {};
+                if (watch_)
+                    for (const wchar_t *field : {L"year", L"month", L"day"}) watch_->Field(time.table(), field);
                 const Value year = time.table()->Field(L"year"), month = time.table()->Field(L"month"), day = time.table()->Field(L"day");
                 if (year.type() != Value::Type::Number || month.type() != Value::Type::Number || day.type() != Value::Type::Number) return {};
                 const long long today = DaysFromCivil((long long)year.number(), (unsigned)month.number(), (unsigned)day.number());
@@ -1125,24 +1143,25 @@ private:
     const std::vector<Node> &nodes_;
     const Scope &scope_;
     Budget *budget_;
+    Watch *watch_;
 };
 
 }  // namespace
 
-Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget) {
+Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget, Watch *watch) {
     if (expression.root_ < 0 || expression.mode_ != Mode::Value) return {};
     Budget local;
     Budget *b = budget ? budget : &local;
-    Value v = Evaluator(expression.nodes_, scope, b).Eval(expression.root_);
+    Value v = Evaluator(expression.nodes_, scope, b, watch).Eval(expression.root_);
     return b->exhausted ? Value() : v;
 }
 
-bool Arguments(const Expression &expression, const Scope &scope, std::vector<Value> *out, Budget *budget) {
+bool Arguments(const Expression &expression, const Scope &scope, std::vector<Value> *out, Budget *budget, Watch *watch) {
     out->clear();
     if (expression.root_ < 0 || expression.mode_ != Mode::Action) return false;
     Budget local;
     Budget *b = budget ? budget : &local;
-    Evaluator evaluator(expression.nodes_, scope, b);
+    Evaluator evaluator(expression.nodes_, scope, b, watch);
     for (int arg : expression.args_) out->push_back(evaluator.Eval(arg));
     return !b->exhausted;
 }

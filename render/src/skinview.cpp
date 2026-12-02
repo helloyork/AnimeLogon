@@ -1369,11 +1369,15 @@ void SkinView::Carry(skin::Resolved *next, double now) {
 }
 
 bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
-    const alc::Reads &reads = instance_->reads();
+    // Each second while the last evaluation read what changes each second: the seconds, uptime, or
+    // where playback is while something plays. Anything that could make it read them -- a setting,
+    // the data it read, the session, the store, the minute -- evaluates it again first.
+    const alc::Reads &reads = evaluated_ ? read_ : instance_->reads();
     const bool sameMinute = now.wMinute == evaluatedAt_.wMinute && now.wHour == evaluatedAt_.wHour &&
                             now.wDay == evaluatedAt_.wDay && now.wMonth == evaluatedAt_.wMonth &&
                             now.wYear == evaluatedAt_.wYear;
-    const bool everySecond = reads.seconds || (reads.playback && data_.media.state == data::MediaState::Playing);
+    const bool everySecond =
+        reads.seconds || reads.uptime || (reads.playback && data_.media.state == data::MediaState::Playing);
     if (evaluated_ && (everySecond ? sameMinute && now.wSecond == evaluatedAt_.wSecond : sameMinute) &&
         dataEvaluated_ == dataVersion_ && sessionEvaluated_ == sessionVersion_ && storeEvaluated_ == storeVersion_)
         return false;
@@ -1402,7 +1406,8 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.ready = ready_;
     moment.pending = pending_;
     moment.script = &script_;
-    skin::Resolved drawn = instance_->Render(moment);
+    skin::Resolved drawn = instance_->Render(moment, &read_);
+    ++evaluations_;
     // A sound plays as it comes in: one there the first time is part of how the component starts.
     std::set<std::wstring> sounds;
     for (const skin::Sound &sound : drawn.sounds) {
@@ -1642,18 +1647,17 @@ void SkinView::SetScript(const expr::Value &variables) {
     if (instance_ && instance_->reads().script) ++storeVersion_;
 }
 
-unsigned SkinView::PartsRead() const {
-    // A format 1 component never reads the machine, the network, the keyboard or a picture.
-    if (!instance_)
-        return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart | data::kPicturePart |
-                           data::kNotificationsPart | data::kCalendarPart | data::kFocusPart);
-    const alc::Reads &r = instance_->reads();
+namespace {
+
+// The parts of a snapshot (data::Part bits) that `r` reads.
+unsigned PartsOf(const alc::Reads &r) {
     // wallpaper.* is not told apart from the rest: it changes only when a component acts on it.
     unsigned parts = data::kWallpaperPart;
     if (r.battery) parts |= data::kBatteryPart;
     if (r.media) parts |= data::kMediaPart;
     if (r.system) parts |= data::kSystemPart;
     if (r.machine) parts |= data::kMachinePart;
+    if (r.restart || r.uptime) parts |= data::kBootPart;
     if (r.network) parts |= data::kNetworkPart;
     if (r.keyboard) parts |= data::kKeyboardPart;
     if (r.cover) parts |= data::kCoverPart;
@@ -1662,6 +1666,19 @@ unsigned SkinView::PartsRead() const {
     if (r.calendar) parts |= data::kCalendarPart;
     if (r.focus) parts |= data::kFocusPart;
     return parts;
+}
+
+}  // namespace
+
+unsigned SkinView::PartsRead() const {
+    // A format 1 component never reads the machine, the network, the keyboard or a picture.
+    if (!instance_)
+        return ~(unsigned)(data::kMachinePart | data::kBootPart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart |
+                           data::kPicturePart | data::kNotificationsPart | data::kCalendarPart | data::kFocusPart);
+    // Only what it can read, which is where its <permissions> say it may (ReadsOf), and of that what
+    // the last evaluation did read.
+    const unsigned can = PartsOf(instance_->reads());
+    return evaluated_ ? can & PartsOf(read_) : can;
 }
 
 spectrum::Shape SkinView::ShapeOf(const skin::Text &text) {

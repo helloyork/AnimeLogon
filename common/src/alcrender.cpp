@@ -212,6 +212,13 @@ const data::Picture *PictureFor(const std::wstring &value, const Moment &m) {
     return p.has() && DataPictureValue(name, p.id) == value ? &p : nullptr;
 }
 
+// System's fields by where they come from: the sound and the screen (Reads::system), and the
+// machine's counters (Reads::machine). restart and uptime come from when Windows started and the
+// update keys, read without the counters (Reads::restart, Reads::uptime).
+const wchar_t *const kSystemFields[] = {L"volume", L"mute", L"device", L"brightness"};
+const wchar_t *const kMachineFields[] = {L"cpu",      L"memory", L"memoryUsed", L"memoryTotal",   L"disk",      L"diskFree",
+                                         L"diskTotal", L"gpu",    L"cpuHistory", L"memoryHistory", L"gpuHistory"};
+
 Value SystemTable(const Moment &m) {
     expr::Table system;
     if (m.data) {
@@ -361,9 +368,85 @@ public:
         return true;
     }
 
+    // A root's table as this moment gives it; null for a name that is not one.
+    const expr::Table *Table(std::wstring_view name) const {
+        const auto it = roots_.find(name);
+        return it == roots_.end() ? nullptr : it->second.table();
+    }
+
 private:
     std::map<std::wstring, Value, std::less<>> roots_;
     const expr::Table *script_ = nullptr;
+};
+
+// What one evaluation reads of the clock and the data (Instance::Render's `read`): the fields its
+// expressions read of the roots that hold them (expr::Watch), and the pictures from data it shows.
+// The roots' tables are new for each evaluation, so a table is known as a root by its address.
+class Tracker : public expr::Watch {
+public:
+    explicit Tracker(const Roots &roots) {
+        for (const wchar_t *name : {L"Time", L"Battery", L"Power", L"Media", L"System", L"Network", L"Keyboard", L"User",
+                                    L"Notifications", L"Calendar", L"Focus"})
+            if (const expr::Table *t = roots.Table(name)) roots_.emplace_back(t, name);
+    }
+
+    void Field(const expr::Table *table, std::wstring_view name) override {
+        if (const wchar_t *root = RootOf(table)) Note(root, name, false);
+    }
+    void Whole(const expr::Table *table) override {
+        if (const wchar_t *root = RootOf(table)) Note(root, {}, true);
+    }
+    // An element shows the picture from data named `name` (IsDataPicture): what plays, or the
+    // signed-in person's own.
+    void Picture(const std::wstring &name) {
+        if (name == L"media.cover") read_.media = read_.cover = true;
+        else if (name == L"user.picture") read_.picture = true;
+    }
+    const Reads &read() const { return read_; }
+
+private:
+    const wchar_t *RootOf(const expr::Table *table) const {
+        for (const auto &[t, name] : roots_)
+            if (t == table) return name;
+        return nullptr;
+    }
+
+    void Note(std::wstring_view root, std::wstring_view field, bool whole) {
+        auto among = [&](const auto &names) {
+            return whole || std::any_of(std::begin(names), std::end(names), [&](const wchar_t *n) { return field == n; });
+        };
+        Reads &r = read_;
+        if (root == L"Time") {
+            // The rest of Time changes with the minute, which always evaluates it again.
+            if (whole || field == L"second") r.seconds = true;
+        } else if (root == L"Battery" || root == L"Power") {
+            r.battery = true;
+        } else if (root == L"Media") {
+            r.media = true;
+            if (whole || field == L"position" || field == L"progress" || field == L"positionText") r.playback = true;
+            if (whole || field == L"cover") r.cover = true;
+        } else if (root == L"System") {
+            if (among(kSystemFields)) r.system = true;
+            if (among(kMachineFields)) r.machine = true;
+            if (whole || field == L"restart") r.restart = true;
+            if (whole || field == L"uptime") r.uptime = true;
+        } else if (root == L"Network") {
+            r.network = true;
+        } else if (root == L"Keyboard") {
+            r.keyboard = true;
+        } else if (root == L"User") {
+            r.picture = true;
+        } else if (root == L"Notifications") {
+            r.notifications = true;
+        } else if (root == L"Calendar") {
+            r.calendar = true;
+        } else if (root == L"Focus") {
+            r.focus = true;
+        }
+    }
+
+    std::vector<std::pair<const expr::Table *, const wchar_t *>> roots_;
+    Reads read_;
 };
 
 // Names a block gives: an {#each}'s item and position, and the {@const}s of one list of nodes.
@@ -412,9 +495,10 @@ std::map<const Node *, int> NumberElements(const std::vector<Node> &markup) {
 
 class Renderer {
 public:
+    // `tracker`, if given, is told what the evaluation reads (Instance::Render's `read`).
     Renderer(const Component &c, const std::map<const Node *, int> &ids, const Instance::Placements &placements,
-             const Moment &moment, std::map<std::wstring, std::wstring> *authored = nullptr)
-        : c_(c), ids_(ids), placements_(placements), moment_(moment), authored_(authored) {
+             const Moment &moment, std::map<std::wstring, std::wstring> *authored = nullptr, Tracker *tracker = nullptr)
+        : c_(c), ids_(ids), placements_(placements), moment_(moment), authored_(authored), tracker_(tracker) {
         budget_.steps = kRenderSteps;
     }
 
@@ -503,7 +587,7 @@ private:
 
     Value Eval(int index, const expr::Scope &scope) {
         if (index < 0 || (size_t)index >= c_.expressions.size() || Spent()) return {};
-        return expr::Evaluate(c_.expressions[index], scope, &budget_);
+        return expr::Evaluate(c_.expressions[index], scope, &budget_, tracker_);
     }
 
     // The elements and words of `nodes`, blocks opened: the branch of an {#if} that holds, an
@@ -624,7 +708,8 @@ private:
                                        : d.value.name == L"pointerleave" ? &button->pointerLeave
                                                                          : nullptr;
                 std::vector<Value> args;
-                if (action && expr::Arguments(e, scope, &args, &budget_) && !MethodAction(e.callee(), args, c_.pages, action)) action->clear();
+                if (action && expr::Arguments(e, scope, &args, &budget_, tracker_) && !MethodAction(e.callee(), args, c_.pages, action))
+                    action->clear();
                 continue;
             }
             const bool service = e.callee().compare(0, 8, L"Service.") == 0;
@@ -641,7 +726,7 @@ private:
             if (!call) continue;
             call->function = service ? e.callee().substr(8) : e.callee();
             call->script = !service;
-            if (!expr::Arguments(e, scope, &call->args, &budget_)) call->function.clear();
+            if (!expr::Arguments(e, scope, &call->args, &budget_, tracker_)) call->function.clear();
         }
     }
 
@@ -843,7 +928,9 @@ private:
             t.literal = true;
             if (out->tag == L"img")
                 for (const auto &[name, value] : attributes)
-                    if (name == L"src" && IsDataPicture(value)) {
+                    if (std::wstring which; name == L"src" && IsDataPicture(value, &which)) {
+                        // Which picture it shows is read from the data, whatever its src was made of.
+                        if (tracker_) tracker_->Picture(which);
                         const data::Picture *p = PictureFor(value, moment_);
                         t.value = p ? value : L"";
                         if (p) out_.pictures[value] = *p;
@@ -1283,6 +1370,7 @@ private:
     const Instance::Placements &placements_;
     const Moment &moment_;
     std::map<std::wstring, std::wstring> *authored_;
+    Tracker *tracker_;
     std::vector<ButtonScope> buttons_;
     // The text effects of the panel being read (<texteffects/>), for each of its texts; null for none.
     const skin::Evaluated *lettering_ = nullptr;
@@ -1315,14 +1403,13 @@ Reads ReadsOf(const Component &c) {
             }
             if (starts(path, L"User")) r.picture = true;
             if (starts(path, L"Session")) r.session = true;
-            if (path == L"System") r.system = r.machine = true;
-            for (const wchar_t *name : {L"System.volume", L"System.mute", L"System.device", L"System.brightness"})
-                if (starts(path, name)) r.system = true;
-            for (const wchar_t *name : {L"System.cpu", L"System.memory", L"System.memoryUsed", L"System.memoryTotal",
-                                        L"System.disk", L"System.diskFree", L"System.diskTotal", L"System.gpu",
-                                        L"System.uptime", L"System.restart", L"System.cpuHistory",
-                                        L"System.memoryHistory", L"System.gpuHistory"})
-                if (starts(path, name)) r.machine = true;
+            if (path == L"System") r.system = r.machine = r.restart = r.uptime = true;
+            for (const wchar_t *name : kSystemFields)
+                if (starts(path, (L"System." + std::wstring(name)).c_str())) r.system = true;
+            for (const wchar_t *name : kMachineFields)
+                if (starts(path, (L"System." + std::wstring(name)).c_str())) r.machine = true;
+            if (starts(path, L"System.restart")) r.restart = true;
+            if (starts(path, L"System.uptime")) r.uptime = true;
             if (starts(path, L"Network")) r.network = true;
             if (starts(path, L"Keyboard")) r.keyboard = true;
             if (starts(path, L"Store") || starts(path, L"Feed") || starts(path, L"Fetch") || starts(path, L"Secret") ||
@@ -1497,9 +1584,31 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
     }
 }
 
-skin::Resolved Instance::Render(const Moment &moment) const {
+skin::Resolved Instance::Render(const Moment &moment, Reads *read) const {
     const Roots roots(moment, *component_, settings_, views_);
-    return Renderer(*component_, ids_, placements_, moment).Run(roots);
+    if (!read) return Renderer(*component_, ids_, placements_, moment).Run(roots);
+    Tracker tracker(roots);
+    skin::Resolved out = Renderer(*component_, ids_, placements_, moment, nullptr, &tracker).Run(roots);
+    // What it read of the clock and the data; the rest as its source says.
+    const Reads &seen = tracker.read();
+    Reads r = reads_;
+    r.seconds = seen.seconds;
+    r.playback = seen.playback;
+    r.battery = seen.battery;
+    r.media = seen.media;
+    r.cover = seen.cover;
+    r.picture = seen.picture;
+    r.system = seen.system;
+    r.machine = seen.machine;
+    r.restart = seen.restart;
+    r.uptime = seen.uptime;
+    r.network = seen.network;
+    r.keyboard = seen.keyboard;
+    r.notifications = seen.notifications;
+    r.calendar = seen.calendar;
+    r.focus = seen.focus;
+    *read = r;
+    return out;
 }
 
 std::map<std::wstring, std::wstring> Instance::Authored(const Moment &moment) const {

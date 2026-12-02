@@ -73,8 +73,14 @@ public:
     // The variables of the placement's frontend script its markup reads (alc::Component::variables),
     // a table, for the next Tick: evaluated again when it is another table than the last given.
     void SetScript(const expr::Value &variables);
-    // The parts of a snapshot (data::Part bits) this view's component reads.
+    // The parts of a snapshot (data::Part bits) this view's component reads: for a format 2 component
+    // evaluated already, those its last evaluation read (alc::Instance::Render's `read`), which are the
+    // only ones that could change what it draws until something else evaluates it again; before
+    // that, all it can read.
     unsigned PartsRead() const;
+    // How many times the format 2 component has been evaluated, since this view was made (tests,
+    // measurements).
+    unsigned Evaluations() const { return evaluations_; }
 
     // What the output device is playing, for the spectra: once a frame on the logon screen. Each
     // spectrum's bands follow it as quickly as its smoothing allows. Until the first frame they
@@ -464,6 +470,10 @@ private:
     // it has been.
     bool evaluated_ = false;
     SYSTEMTIME evaluatedAt_{};
+    // What that evaluation read of the clock and the data, which says what evaluates it again:
+    // the second while it read the seconds, a part of the data while it read that part.
+    alc::Reads read_;
+    unsigned evaluations_ = 0;
     // The <sound>s in the last evaluation, by key, and those that came in since TakeSounds.
     std::set<std::wstring> soundKeys_;
     std::vector<skin::Sound> cameIn_;

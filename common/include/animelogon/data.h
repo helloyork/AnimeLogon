@@ -165,7 +165,7 @@ enum Part : unsigned {
     kMediaPart = 1u << 1,
     kSystemPart = 1u << 2,  // volume, mute, device, brightness
     kWallpaperPart = 1u << 3,
-    kMachinePart = 1u << 4,
+    kMachinePart = 1u << 4,  // the machine's counters: processor, memory, drive, graphics, their histories
     kNetworkPart = 1u << 5,
     kKeyboardPart = 1u << 6,
     kCoverPart = 1u << 7,
@@ -173,6 +173,9 @@ enum Part : unsigned {
     kNotificationsPart = 1u << 9,
     kCalendarPart = 1u << 10,
     kFocusPart = 1u << 11,
+    // When Windows started and whether a restart waits (Machine::bootAt, restart), which are read
+    // without the counters and change seldom.
+    kBootPart = 1u << 12,
 };
 // Which parts of `a` and `b` differ, as Part bits.
 unsigned Differences(const Snapshot &a, const Snapshot &b);

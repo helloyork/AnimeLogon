@@ -865,15 +865,17 @@ Blocks decide what is shown. A block may hold panels, elements or words.
 
 ### When it is worked out again
 
-AnimeLogon works a component out again, and draws it, when what it reads changes:
+AnimeLogon works a component out again, and draws it, when what it read the last time it was worked out changes:
 
-- Each minute; each second if it reads `Time.second`.
-- While music plays, if it reads where playback is.
-- When the battery, what plays, the volume, the brightness, the wallpaper's sound, the network, the keyboard, its Feed or its store changes.
-- When a reading of how busy the machine is (`System.cpu` and the rest) moves, at most each second. `System.uptime` is as of each evaluation.
-- When the cover, the account picture, notifications (looked at every few seconds), the calendar (each minute) or focus (every two seconds) change.
+- Each minute; each second if the last time read `Time.second`.
+- Each second while music plays, if the last time read where playback is.
+- When the battery, what plays, the volume, the brightness, the wallpaper's sound, the network or the keyboard the last time read changes; when its Feed or its store changes.
+- When a reading of how busy the machine is (`System.cpu` and the rest) the last time read moves, at most each second. Each second if it read `System.uptime`, which is as of each evaluation; `System.restart` only when it changes itself.
+- When the cover, the account picture, notifications (looked at every few seconds), the calendar (each minute) or focus (every two seconds) the last time read change.
 
-How busy the machine is, the network and the keyboard are read only while a component on the screen reads them; the cover, the account picture, notifications, the calendar and focus only while a component of a theme in use reads them.
+Only what was read counts: `Time.second` read only while a setting is on does not work the component out each second while the setting is off, and neither does an `{#if}` branch not taken nor the right side of an `and` not evaluated. `Time`, `System` and the rest used whole as a value (`{@const t = Time}`, `{#each Time as x}`, `Time[k]` with a key worked out) count as reading all their fields.
+
+How busy the machine is, the network and the keyboard are read only while a component on the screen may read them, and not the first for a component that reads only `System.restart` or `System.uptime`; the cover, the account picture, notifications, the calendar and focus only while a component of a theme in use may read them.
 
 <a id="motion"></a>
 

@@ -95,7 +95,8 @@ struct Moment {
 };
 
 // Which parts of a moment a component's markup reads, so it is evaluated again only when they
-// change.
+// change. ReadsOf says what it can read, from its source; Instance::Render what one evaluation did
+// read of the clock and the data, which the screen follows between evaluations.
 struct Reads {
     bool seconds = false;   // time.second, or the whole time table
     bool playback = false;  // where playback is (Media.position, progress, positionText)
@@ -106,10 +107,15 @@ struct Reads {
     // System.volume, .mute, .device or .brightness, a slider that sets one, a button or key that
     // calls a System method, or a <permissions><system> its frontend script may use.
     bool system = false;
-    // How busy the machine is: System.cpu, .memory, .memoryUsed, .memoryTotal, .disk, .diskFree,
-    // .diskTotal, .gpu, .uptime, .restart, or the histories .cpuHistory, .memoryHistory and
-    // .gpuHistory.
+    // How busy the machine is, which its counters say: System.cpu, .memory, .memoryUsed,
+    // .memoryTotal, .disk, .diskFree, .diskTotal, .gpu, or the histories .cpuHistory, .memoryHistory
+    // and .gpuHistory.
     bool machine = false;
+    // System.restart, whether a restart waits to finish updates, and System.uptime, the seconds since
+    // Windows started (data::kBootPart): read without the counters. Uptime counts on each second, so
+    // a component that reads it is evaluated each second, as one that reads Time.second.
+    bool restart = false;
+    bool uptime = false;
     bool network = false;   // network.*
     bool keyboard = false;  // keyboard.*
     bool store = false;     // store.*
@@ -182,7 +188,13 @@ public:
     Instance(std::shared_ptr<const Component> component, const std::map<std::wstring, std::wstring> &values,
              std::shared_ptr<const Images> images = nullptr);
 
-    skin::Resolved Render(const Moment &moment) const;
+    // `read`, if given, gets what this evaluation read of the clock and the data: Time.second,
+    // where playback is, uptime, and each part of the data, from the fields its expressions read
+    // (expr::Watch). A part it did not read cannot have changed what it drew. Anything other than a
+    // field read by its written name -- a root used as a value, through a computed key, iterated --
+    // counts as reading all of that root. What it says of the store, the session, the pointer,
+    // sounds, spectra and scripts is reads()'s.
+    skin::Resolved Render(const Moment &moment, Reads *read = nullptr) const;
     // Where the markup itself puts its panels and how large, at `moment`, before what the user
     // set (IsPlacement): by placement key, for each attribute a panel drawn then writes.
     std::map<std::wstring, std::wstring> Authored(const Moment &moment) const;
