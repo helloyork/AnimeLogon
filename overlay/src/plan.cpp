@@ -43,9 +43,19 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
         w.source = Source::Image;
         w.path = info.imagePath;
     } else if (info.kind == animelogon::WallpaperKind::Web) {
-        // A web wallpaper is shown as its still picture: the logon screen does not run pages yet.
-        w.source = Source::Image;
+        w.source = Source::Web;
         w.path = info.imagePath;
+        w.values = theme.wallpaperValues;
+        w.webPak = info.webPakPath;
+        w.webEntry = info.webEntry;
+        w.webSettings = info.webSettingsPath;
+        w.interactive = theme.wallpaperInteractive;
+        w.sceneWidth = info.width;
+        w.sceneHeight = info.height;
+        // still.bmp shows the page with its properties as they come; with the theme's values it is
+        // another picture, drawn at the desktop (webstills.h).
+        w.ownStill = animelogon::WebStillPath(theme.themeId, info.id, w.values);
+        if (!w.ownStill.empty() && store.HasPicture(w.ownStill)) w.path = w.ownStill;
     } else if (info.kind == animelogon::WallpaperKind::Plugin) {
         // The still is what shows until the engine draws, and wherever it does not: the sign-in
         // background, the other displays after a wake, a lock whose engine failed.
@@ -166,6 +176,9 @@ std::wstring Describe(const Display &d) {
     case Source::Image: wallpaper = L"image " + d.wallpaper.id; break;
     case Source::Scene: wallpaper = L"scene " + d.wallpaper.id; break;
     case Source::Plugin: wallpaper = L"plugin " + d.wallpaper.id; break;
+    case Source::Web:
+        wallpaper = L"web wallpaper " + d.wallpaper.id + (d.wallpaper.interactive ? L" taking clicks" : L"");
+        break;
     case Source::Gradient: wallpaper = L"the built-in wallpaper"; break;
     }
     std::wstring brightness = d.wallpaper.brightness < animelogon::kBrightness

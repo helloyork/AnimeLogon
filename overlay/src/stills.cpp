@@ -85,8 +85,9 @@ bool Compose(const Still &still, std::vector<uint8_t> *bgr, std::wstring *why) {
     switch (still.wallpaper.source) {
     case plan::Source::Image:
     case plan::Source::Scene:
-    case plan::Source::Plugin: {
-        // A scene's or a plugin's still.bmp is read as an image wallpaper's image.bmp is.
+    case plan::Source::Plugin:
+    case plan::Source::Web: {
+        // A scene's, a plugin's or a web wallpaper's still.bmp is read as an image wallpaper's image.bmp is.
         picture::Image image;
         if (!picture::ReadImage(still.wallpaper.path, &image, why)) return false;
         const layout::Mapping m = layout::Map(image.width, image.height, still.canvas, still.rect, still.wallpaper.fit, still.wallpaper.focus);

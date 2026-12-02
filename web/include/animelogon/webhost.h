@@ -17,6 +17,11 @@
 
 namespace animelogon::web {
 
+// What Host::Pointer takes as its kind.
+enum : uint32_t { kPointerMove = 0, kPointerDown = 1, kPointerUp = 2, kPointerLeave = 3, kPointerWheel = 4 };
+constexpr int kMaxFps = 60;               // Chromium's own limit for windowless frames
+constexpr size_t kSpectrumBands = 128;    // Host::Spectrum's levels: 64 for the left channel, then 64 for the right
+
 // Locale codes web.exe knows; anything else is taken as English.
 constexpr const char *kEnglish = "en-US";
 constexpr const char *kChinese = "zh-CN";
@@ -70,10 +75,13 @@ public:
 
     void SetPaused(bool paused);
     void SetFps(int fps);
-    // Pointer input in CSS pixels; ipc kinds (protocol.h).
+    // Pointer input in CSS pixels, a kPointer* kind; `delta` for a wheel, in notches (positive: away
+    // from the person).
     void Pointer(uint32_t kind, float x, float y, float delta = 0);
-    // 128 levels between 0 and 1, the first 64 the left channel.
+    // kSpectrumBands levels between 0 and 1, the first half the left channel.
     void Spectrum(const float *levels);
+    // Whether the page has asked for those levels (Wallpaper Engine's audio listener).
+    bool Listens() const;
     // Properties that changed: a JSON object.
     void SetProperties(const std::string &json);
     // Sound written since the last call, interleaved stereo float at Rate(); at most `frames`.
@@ -90,5 +98,34 @@ private:
 
 // Where web.exe is installed beside a program: <its folder>\web\web.exe.
 std::wstring Program();
+
+// Whether a canonical bitmap (bitmap.h) of a page, `width` x `height`, shows something: 64 x 36
+// points across it are not all one colour.
+bool HasContent(const std::vector<uint8_t> &bmp, int width, int height);
+
+// When a run's page shows what it is going to show, from its frames: the first one with something on
+// it (HasContent), or -- a page that is one colour all over, still loading or what it shows -- once
+// it has kept that colour for kSteadyMs. A page shows nothing until it has drawn a frame.
+class Sight {
+public:
+    static constexpr unsigned long long kLookMs = 250;
+    static constexpr unsigned long long kSteadyMs = 8000;
+    enum class Saw { Nothing, Content, OneColour };
+
+    // Looks at the host's last frame, at most once every kLookMs: what it showed, and in `bitmap` that
+    // frame (left alone when it did not look). Each look copies the frame off the graphics card, so a
+    // caller stops looking once it has what it waits for.
+    Saw Look(const Host &host, unsigned long long now, std::vector<uint8_t> *bitmap = nullptr);
+    // When a frame first showed something; 0 while none has.
+    unsigned long long content() const { return content_; }
+    // Before any frame showed something: the page has been one colour all over for kSteadyMs.
+    bool Steady(unsigned long long now) const;
+    bool Shows(unsigned long long now) const { return content_ || Steady(now); }
+
+private:
+    unsigned long long looked_ = 0, content_ = 0, steady_ = 0;
+    uint32_t colour_ = 0;
+    bool seen_ = false;
+};
 
 }  // namespace animelogon::web

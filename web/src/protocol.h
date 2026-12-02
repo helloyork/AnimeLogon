@@ -23,7 +23,7 @@
 namespace animelogon::web::ipc {
 
 // web.exe and its parents are installed together; web.exe refuses a block of another version.
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 constexpr uint32_t kTextures = 2;
 constexpr uint32_t kRingFrames = 48000 * 2;  // two seconds of sound at 48 kHz
 constexpr uint32_t kRingChannels = 2;
@@ -84,6 +84,7 @@ struct Block {
     volatile LONG softwareFrames = 0;  // frames Chromium drew without the graphics card
     volatile LONG unresponsive = 0;    // times the page's process stopped answering
     volatile LONG gone = 0;            // times the page's process ended
+    volatile LONG listens = 0;         // 1 once the page has registered an audio listener
     volatile LONG audioChannels = 0, audioRate = 0;
     volatile LONG64 audioWritten = 0;  // sound frames ever written; ring[n % kRingFrames]
     float audio[kRingFrames * kRingChannels]{};

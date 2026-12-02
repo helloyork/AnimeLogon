@@ -50,6 +50,9 @@ struct ResolvedTheme {
     float blur = 0.0f;               // how much it is blurred, a percentage of the display's height
     float crossfade = 0.0f;          // seconds a video wallpaper's loop crossfades over, 0 for a cut
     skin::Values wallpaperValues;
+    // A web wallpaper takes clicks (ThemeOverrides::wallpaperInteractive); the overlay still asks
+    // `component_input`.
+    bool wallpaperInteractive = false;
     // Its background music (music.h): the user's, the theme's own, or the wallpaper's sound track.
     music::Music music;
     std::vector<ResolvedComponent> components;  // the visible instances, in the theme's order

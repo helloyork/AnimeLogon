@@ -8,6 +8,7 @@
 #include <xaudio2.h>
 
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -53,6 +54,13 @@ public:
     // video's sound track plays but in its own time: nothing follows its clock. Before the output is
     // open it is only remembered, and starts from its start once it is.
     bool PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume);
+    // A web wallpaper's sound as its page makes it (overlay/src/webwalls.h), played as the wallpaper's
+    // sound track is -- the theme's volume, the music's in the settings, muted while other programs
+    // make sound, faded in and out -- but in its own time: `pull` hands over what the page has played
+    // since it was last asked, interleaved stereo float at 48 kHz, at most `frames`. Nothing follows
+    // its clock. Before the output is open it is only remembered.
+    using Pull = std::function<size_t(float *out, size_t frames)>;
+    bool PlayStream(Pull pull, float fadeInSeconds, float volume);
     void FadeOut(float seconds);
     void Pause();
     void Resume();
@@ -110,6 +118,7 @@ private:
     float wantFade_ = 0.0f, wantVolume_ = 1.0f;
     bool wantPlay_ = false;
     bool wantFollows_ = true;  // the remembered track is the video's sound track
+    Pull wantStream_;          // the remembered track is a web wallpaper's sound
     bool paused_ = false;  // a track that starts now starts paused
     float level_ = 1.0f;   // SetLevel
     // The components' sounds playing, the samples of those played lately by file, and when each file

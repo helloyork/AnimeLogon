@@ -72,6 +72,7 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
     r.brightness = edited.brightness;
     r.blur = edited.blur;
     r.crossfade = edited.crossfade;
+    r.wallpaperInteractive = overrides.wallpaperInteractive.value_or(false);
     r.componentDisplays = s.componentDisplays;
 
     if (edited.wallpaper != kNoWallpaper) {

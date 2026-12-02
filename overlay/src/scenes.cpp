@@ -14,37 +14,9 @@ std::wstring Key(const plan::Wallpaper &w) {
     for (const auto &[name,value] : w.values) key += L"\n"+name+L"="+value;
     return key;
 }
-std::wstring Health() { return paths::DataDir() + L"\\scene-health.ini"; }
-}
-void Scenes::Save() {
-    std::string text;
-    std::wstring why;
-    for (const auto &[id,n] : saved_) text += ToUtf8(id)+"="+std::to_string(n)+(savedBlocked_.count(id) ? ",1\n" : ",0\n");
-    // A development overlay is not elevated and cannot change the real store.
-    if (text != savedText_ && secure::IsTrustedDirectory(paths::DataDir(), &why) &&
-        secure::WriteBytes(Health(), text.data(), text.size()) == ERROR_SUCCESS) savedText_ = std::move(text);
 }
 void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
-    if (!healthRead_) {
-        healthRead_ = true; std::vector<uint8_t> bytes; std::wstring why;
-        if (secure::IsTrusted(Health(), &why) && secure::ReadFileBytes(Health(), &bytes, 4096)) {
-            savedText_.assign((const char *)bytes.data(),bytes.size());
-            const std::wstring text = FromUtf8(std::string_view((const char *)bytes.data(),bytes.size()));
-            size_t start = 0;
-            while (start < text.size()) {
-                const size_t end = text.find(L'\n',start), eq = text.find(L'=',start);
-                if (end == std::wstring::npos) break;
-                long long n = 0;
-                const size_t comma = text.find(L',',eq < end ? eq : end);
-                const size_t valueEnd = std::min(end,comma);
-                if (eq < end && IsWallpaperId(text.substr(start,eq-start)) && ParseInt(std::wstring_view(text).substr(eq+1,valueEnd-eq-1),&n) && n >= 0 && n <= 3) {
-                    const auto id = text.substr(start,eq-start); saved_[id] = (int)n;
-                    if (comma < end && text.substr(comma+1,end-comma-1) == L"1") savedBlocked_.insert(id);
-                }
-                start = end+1;
-            }
-        }
-    }
+    health_.Keep(plan);
     render_ = plan.render;
     std::map<std::wstring, std::pair<int,int>> wanted;
     std::map<std::wstring, const plan::Wallpaper *> wallpapers;
@@ -55,15 +27,12 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
         wallpapers[Key(d.wallpaper)] = &d.wallpaper;
         presenter.RequestImage(d.wallpaper.path,d.wallpaper.path);
     }
-    for (auto it = saved_.begin(); it != saved_.end();) {
-        if (std::none_of(wallpapers.begin(),wallpapers.end(),[&](const auto &w) { return w.second->id == it->first; })) { savedBlocked_.erase(it->first); it = saved_.erase(it); } else ++it;
-    }
     for (auto it = entries_.begin(); it != entries_.end();) {
         if (!wanted.count(it->first)) { it = entries_.erase(it); } else ++it;
     }
     for (const auto &[id, size] : wanted) {
         auto [it, added] = entries_.try_emplace(id); auto &e = it->second;
-        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.failures = saved_[e.id]; e.blocked = savedBlocked_.count(e.id) != 0; }
+        if (added) { e.id = wallpapers[id]->id; e.values = wallpapers[id]->values; e.failures = health_.Failures(e.id); e.blocked = health_.Blocked(e.id); }
         const bool sameSettings = e.quality == (int)render_.quality && e.videoMemory == render_.videoMemory && e.particles == render_.particles;
         if (e.host && e.width == size.first && e.height == size.second && sameSettings && !e.blocked) continue;
         e.host.reset(); e.width = size.first; e.height = size.second;
@@ -101,7 +70,6 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
             e.failed = true;
         }
     }
-    Save();
 }
 void Scenes::Power(bool onBattery, bool saver) {
     stillThisLock_ = FrameRateNow(render_, onBattery, saver) == kFpsStill;
@@ -115,15 +83,14 @@ void Scenes::Begin() {
     }
 }
 void Scenes::Fail(const std::wstring &id, const std::wstring &why) {
-    if (savedBlocked_.count(id)) return;
+    if (health_.Blocked(id)) return;
     bool active = false;
     for (const auto &[key,e] : entries_) if (e.id == id && e.active && !e.failed) active = true;
     if (!active) return;
-    const int failures = saved_[id] = std::min(3,saved_[id]+1); savedBlocked_.insert(id);
+    const int failures = health_.Fail(id);
     for (auto &[key,e] : entries_) if (e.id == id) {
         e.failed = true; e.active = false; e.blocked = true; e.host.reset(); e.failures = failures;
     }
-    Save();
     ALOG(L"scene: %s stopped (%s); static image for this lock, consecutive failures %d",id.c_str(),why.c_str(),failures);
     if (failures == 3) ALOG(L"scene: %s disabled after three consecutive failed locks; waiting for a wallpaper change",id.c_str());
 }
@@ -172,15 +139,13 @@ void Scenes::Pause() {
 void Scenes::End() {
     for (const auto &[key,e] : entries_) if (e.active && e.everReady) ALOG(L"scene: %s drew %u frames this lock",e.id.c_str(),e.frames);
     Pause();
-    for (auto &[key,e] : entries_) if (e.active && e.everReady && !e.failed && !savedBlocked_.count(e.id)) {
-        saved_[e.id] = 0; e.failures = 0;
+    for (auto &[key,e] : entries_) if (e.active && e.everReady && !e.failed && !health_.Blocked(e.id)) {
+        health_.Played(e.id); e.failures = 0;
     }
-    Save();
 }
 void Scenes::Unlocked() {
-    bool changed = !savedBlocked_.empty(); savedBlocked_.clear();
-    for (auto &[id,e] : entries_) if (e.blocked) { e.blocked = false; e.failed = false; changed = true; }
-    if (changed) Save();
+    health_.Unlocked();
+    for (auto &[id,e] : entries_) if (e.blocked) { e.blocked = false; e.failed = false; }
 }
 Presenter::Picture Scenes::Picture(const plan::Wallpaper &w) const {
     Presenter::Picture p; p.kind = Presenter::Picture::Kind::Scene;

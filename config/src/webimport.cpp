@@ -39,8 +39,6 @@ constexpr size_t kMaxNameChars = 40;  // a theme's name (theme.h)
 // How long the trial waits for the page to draw, and how long it lets it settle once it has.
 constexpr ULONGLONG kTrialMs = 15000;
 constexpr ULONGLONG kSettleMs = 3000;
-// How long a page that shows one colour all over must keep showing it to be taken as it is.
-constexpr ULONGLONG kSteadyMs = 8000;
 // The largest still drawn: a 4K screen. A larger display (a wall of them) gets it scaled up.
 constexpr int kMaxTrialWidth = 3840, kMaxTrialHeight = 2160;
 
@@ -331,24 +329,10 @@ void TrialSize(int *width, int *height, float *scale) {
     *scale = (float)(std::max(1u, GetDpiForSystem()) / 96.0 * fit);
 }
 
-// Whether a canonical bitmap shows something: 64 x 36 points across it are not all one colour.
-bool HasContent(const std::vector<uint8_t> &bmp, int width, int height) {
-    if (bmp.size() < bitmap::kHeaderBytes + (size_t)width * height * 4) return false;
-    const uint8_t *px = bmp.data() + bitmap::kHeaderBytes;
-    const uint8_t *first = px;
-    for (int y = 0; y < 36; ++y)
-        for (int x = 0; x < 64; ++x) {
-            const uint8_t *p = px + ((size_t)((y * 2 + 1) * height / 72) * width + (size_t)((x * 2 + 1) * width / 128)) * 4;
-            for (int c = 0; c < 3; ++c)
-                if (std::abs(p[c] - first[c]) > 8) return true;
-        }
-    return false;
-}
-
 // The page drawn by web.exe in the sandbox, as the logon screen would show it: the first frame with
 // something on it, given kSettleMs to settle; a page that shows one colour all over, once it has kept
-// it for kSteadyMs; or, when neither comes before kTrialMs, the last frame it drew. `drawn` (and the
-// result) say whether it drew a frame at all.
+// it for web::Sight::kSteadyMs; or, when neither comes before kTrialMs, the last frame it drew.
+// `drawn` (and the result) say whether it drew a frame at all.
 bool Trial(const std::wstring &pak, const std::wstring &page, const std::string &properties, int width, int height,
            float scale, const std::atomic<bool> &cancel, std::vector<uint8_t> *still, bool *drawn, std::wstring *why) {
     ComPtr<ID3D11Device> device;
@@ -380,38 +364,29 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     bool settled = false;
     if (host.Start(device.Get(), options, why)) {
         const ULONGLONG start = GetTickCount64();
-        // When the first frame with something on it came; and, before one has, since when the page has
-        // been one and the same colour all over (still loading, or what it shows).
-        ULONGLONG content = 0, steady = 0, looked = 0;
-        uint32_t colour = 0;
+        web::Sight sight;
         for (;;) {
             const ULONGLONG now = GetTickCount64();
             if (cancel || now - start > kTrialMs) break;
             // Chromium's first start on a machine takes a while to answer.
             if (host.Failed(why, 5000) != web::Failure::None) break;
             host.Poll();
-            if (host.Frames() > 0 && now - looked >= 250) {
-                looked = now;
-                std::wstring ignored;
-                std::vector<uint8_t> bmp = host.Bitmap(&ignored);
-                if (bmp.empty()) {
-                } else if (HasContent(bmp, width, height)) {
-                    if (!content) content = now;
-                    latest = std::move(bmp);
-                    if (now - content >= kSettleMs) settled = true;
-                } else if (!content) {
-                    uint32_t c = 0;
-                    memcpy(&c, bmp.data() + bitmap::kHeaderBytes, 3);
-                    if (latest.empty() || c != colour) colour = c, steady = now;
-                    latest = std::move(bmp);
-                    if (now - steady >= kSteadyMs) settled = true;
-                }
-                if (settled) break;
+            // A frame with something on it is kept; one of a single colour only until one has come.
+            std::vector<uint8_t> bmp;
+            const web::Sight::Saw saw = sight.Look(host, now, &bmp);
+            if (saw == web::Sight::Saw::Content || (saw == web::Sight::Saw::OneColour && !sight.content()))
+                latest = std::move(bmp);
+            if ((sight.content() && now - sight.content() >= kSettleMs) || sight.Steady(now)) {
+                settled = true;
+                break;
             }
             Sleep(10);
         }
         ALOG(L"import: web trial %s after %llu ms, %ld frame(s)%s",
-             latest.empty() ? L"drew nothing" : settled ? content ? L"settled" : L"settled on one colour" : L"ran out of time",
+             latest.empty()   ? L"drew nothing"
+             : !settled       ? L"ran out of time"
+             : sight.content() ? L"settled"
+                              : L"settled on one colour",
              GetTickCount64() - start, host.Frames(), host.SoftwareFrames() ? L", drawn without the graphics card" : L"");
     }
     host.Stop();

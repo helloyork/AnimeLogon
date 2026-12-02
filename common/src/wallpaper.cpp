@@ -200,6 +200,17 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
 }
 
+std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
+                          const std::map<std::wstring, std::wstring> &values) {
+    if (values.empty() || !IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
+    // The first line is bumped when the same values would draw a different picture.
+    std::string key = "web 1\n" + ToUtf8(wallpaperId);
+    for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    const std::wstring hash = Sha256Of(key.data(), key.size());
+    if (hash.size() < 16) return {};
+    return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";
+}
+
 std::wstring SerializeWallpaperInfo(const WallpaperInfo &w) {
     const bool video = w.kind == WallpaperKind::Video || (w.kind == WallpaperKind::Scene && w.sceneVideo);
     std::wstring out = Format(L"type = %s\r\nname = %s\r\nsource = %s\r\nimported = %s\r\nwidth = %d\r\nheight = %d\r\n",

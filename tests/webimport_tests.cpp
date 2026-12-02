@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -386,7 +387,9 @@ window.wallpaperPropertyListener = { applyUserProperties: function (p) {
 // every file of the folder byte for byte, the installed files are those staged, and settings.xml
 // reads as it was written. Only where the run names a folder of them (a Steam library's
 // ...\workshop\content\431960), as ANIMELOGON_WEB_IMPORT_FROM; ANIMELOGON_WEB_IMPORT_SCRATCH says
-// where the copies go (they can be as large as the wallpapers).
+// where the copies go (they can be as large as the wallpapers). ANIMELOGON_WEB_IMPORT_STAGES keeps
+// each stage there as it was before the commit, for an installed AnimeLogon's elevated helper to
+// commit (animelogon.exe --commit-package, from a folder of the same shape).
 TEST(WallpaperEnginesWebWallpapersImportAndReadBack) {
     wchar_t from[MAX_PATH]{}, base[MAX_PATH]{};
     if (!GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_FROM", from, MAX_PATH)) {
@@ -419,6 +422,13 @@ TEST(WallpaperEnginesWebWallpapersImportAndReadBack) {
         if (!r.ok) {
             std::printf("  %ls: %ls\n", fd.cFileName, r.error.c_str());
             continue;
+        }
+        wchar_t stages[MAX_PATH]{};
+        if (GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_STAGES", stages, MAX_PATH)) {
+            std::error_code e;
+            std::filesystem::copy(dir, std::wstring(stages) + dir.substr(dir.find_last_of(L'\\')),
+                                  std::filesystem::copy_options::recursive, e);
+            CHECK(!e);
         }
         store::PackageResult installed;
         CHECK(store::CommitPackage(t, dir, &installed) == commit::kOk);

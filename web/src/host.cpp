@@ -21,6 +21,9 @@
 using Microsoft::WRL::ComPtr;
 
 namespace animelogon::web {
+static_assert(kPointerMove == ipc::kMove && kPointerDown == ipc::kDown && kPointerUp == ipc::kUp &&
+              kPointerLeave == ipc::kLeave && kPointerWheel == ipc::kWheel && kMaxFps == ipc::kMaxFps &&
+              kSpectrumBands == ipc::kSpectrumBands);
 namespace {
 
 bool Fail(std::wstring *why, const std::wstring &what) {
@@ -328,6 +331,42 @@ size_t Host::Audio(float *out, size_t frames) {
 }
 
 int Host::Rate() const { return s_ ? s_->block->audioRate : 0; }
+bool Host::Listens() const { return s_ && s_->block->listens; }
+
+bool HasContent(const std::vector<uint8_t> &bmp, int width, int height) {
+    if (width <= 0 || height <= 0 || bmp.size() < bitmap::kHeaderBytes + (size_t)width * height * 4) return false;
+    const uint8_t *px = bmp.data() + bitmap::kHeaderBytes;
+    const uint8_t *first = px;
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const uint8_t *p = px + ((size_t)((y * 2 + 1) * height / 72) * width + (size_t)((x * 2 + 1) * width / 128)) * 4;
+            for (int c = 0; c < 3; ++c)
+                if (std::abs(p[c] - first[c]) > 8) return true;
+        }
+    return false;
+}
+
+Sight::Saw Sight::Look(const Host &host, unsigned long long now, std::vector<uint8_t> *bitmap) {
+    if (host.Frames() <= 0 || now - looked_ < kLookMs) return Saw::Nothing;
+    looked_ = now;
+    std::wstring ignored;
+    std::vector<uint8_t> bmp = host.Bitmap(&ignored);
+    if (bmp.empty()) return Saw::Nothing;
+    Saw saw = Saw::Content;
+    if (HasContent(bmp, host.width(), host.height())) {
+        if (!content_) content_ = now;
+    } else {
+        saw = Saw::OneColour;
+        uint32_t c = 0;
+        memcpy(&c, bmp.data() + bitmap::kHeaderBytes, 3);
+        if (!seen_ || c != colour_) colour_ = c, steady_ = now;
+        seen_ = true;
+    }
+    if (bitmap) *bitmap = std::move(bmp);
+    return saw;
+}
+
+bool Sight::Steady(unsigned long long now) const { return !content_ && seen_ && now - steady_ >= kSteadyMs; }
 
 std::vector<Region> Host::Regions() const {
     std::vector<Region> out;
