@@ -1,0 +1,26 @@
+{
+  "name": "@animelogon/alc",
+  "version": "0.0.0",
+  "description": "Develop AnimeLogon lock screen components and theme packages: check, pack, preview and test them with the AnimeLogon installed on this computer.",
+  "keywords": ["animelogon", "lock screen", "component", "windows"],
+  "homepage": "https://github.com/helloyork/AnimeLogon",
+  "bugs": "https://github.com/helloyork/AnimeLogon/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/helloyork/AnimeLogon.git",
+    "directory": "alc"
+  },
+  "license": "MPL-2.0",
+  "bin": {
+    "alc": "bin/alc.js"
+  },
+  "files": ["bin/alc.js", "README.md"],
+  "os": ["win32"],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@animelogon/alc-win32-x64": "0.0.0",
+    "@animelogon/alc-win32-arm64": "0.0.0"
+  }
+}

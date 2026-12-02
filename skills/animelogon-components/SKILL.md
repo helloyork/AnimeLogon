@@ -56,7 +56,7 @@ Read these as you need them:
    be able to change (position, size, font, colour, parts on or off). Ask only what you cannot
    decide from the request; a clock in the top-left corner needs no questions.
 2. **Start from something close.** Copy the nearest example below, or a built-in component
-   (`parser builtin battery`), rather than starting from nothing.
+   (`alc builtin battery`), rather than starting from nothing.
 3. **Write the XML** by the rules below. Check each attribute's values in `attributes.md`.
 4. **Check it** (next section) and fix every error. Errors name the line.
 5. **Look at it**, when you can build AnimeLogon: draw it over a picture with `skin_preview`.
@@ -151,15 +151,24 @@ Most refusals come from these. The full rules are in `component-format.md`.
 
 ## Checking and previewing
 
-With a build of AnimeLogon (`cmake --preset x64`, then
-`cmake --build --preset x64-release --target parser skin_preview`; the programs are in
-`build\x64\bin\Release\`):
+With alc (`npm i -g @animelogon/alc`, or the install script in the README) and AnimeLogon 1.1 or
+later on the computer, run in the component's folder:
 
 ```powershell
-parser check my-clock.xml                    # the reader's verdict, with the line of each error
-parser check theme-folder                    # a package folder: theme.xml, components\*.xml
-parser pack theme-folder out.altheme
-parser builtin media                         # a built-in component's component.alc, to start from
+alc check --json             # the installed AnimeLogon's verdict: each diagnostic's severity, file and line
+alc shot -o out.png          # runs the component, scripts and all, for 3 seconds and saves what it shows
+alc pack                     # .alc\build\<folder>.alcomp or .altheme, checked first
+alc builtin media            # a built-in component's component.alc, to start from
+alc new my-clock --template clock   # a new component from a template (alc templates lists them)
+```
+
+Without alc, a build of AnimeLogon (`cmake --preset x64`, then
+`cmake --build --preset x64-release --target parser alc skin_preview`; the programs are in
+`build\x64\bin\Release\`) has the same: set `ALC_PARSER` to that folder's `parser.exe` and use alc,
+or run the parser itself (`parser check my-clock.xml`, `parser check theme-folder`,
+`parser pack theme-folder out.altheme`, `parser builtin media`). The build also has `skin_preview`:
+
+```powershell
 skin_preview wallpaper.jpg out.png --skin my-clock.xml --data sample size=12
 ```
 
@@ -169,16 +178,15 @@ sample values (`paused`, `charging`, `mains`, `idle` show other states); `--time
 `p1.l1.t1.weight=300` set settings and adjustments. Look at the picture before you deliver.
 
 A format 2 component with a background script, `<fetch>` sources, an interface script, Feed modules,
-a namespace or network addresses is developed with `parser dev <folder>` (build the `parser` target):
-it runs the scripts and the sources in AnimeLogon's own sandboxes on the desktop, draws the
-component as the lock screen does, pictures from the network included, loads it again on every save,
-and has a panel for the store, the Feed modules, the namespace, every call, request and source, and
-the start-up screen, a background script that is down or no network. Without a window,
-`parser shot <folder> out.png --seconds 5` prints the scripts' log and writes what the component
-shows once they have run. See parser dev under Developing and debugging in
-[reference/format-2.md](reference/format-2.md).
+a namespace or network addresses is developed with `alc dev`: it runs the scripts and the sources in
+AnimeLogon's own sandboxes on the desktop, draws the component as the lock screen does, pictures
+from the network included, loads it again on every save, and has a panel for the store, the Feed
+modules, the namespace, every call, request and source, and the start-up screen, a background script
+that is down or no network. While it runs, `alc feed`, `alc call` and `alc listen` reach it from
+another terminal. Without a window, `alc shot` prints the scripts' log and saves what the component
+shows once they have run. See Developing and debugging in [reference/format-2.md](reference/format-2.md).
 
-Without a build, AnimeLogon itself checks the file when it is added (below) and shows the reader's
+Without alc or a build, AnimeLogon itself checks the file when it is added (below) and shows the reader's
 message, with its line, when it refuses it. To try components without touching the user's themes,
 open a sandbox: `"C:\Program Files\AnimeLogon\animelogon.exe" --sandbox D:\component-test`. That
 window works on separate data in the folder, adds components without administrator approval, and

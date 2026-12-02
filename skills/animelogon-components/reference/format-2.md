@@ -173,24 +173,31 @@ AnimeLogon checks the whole file when it is imported. When the file has an error
 
 ### Check and preview
 
-With a build of AnimeLogon from source, you can check and preview the component without the app:
+With [alc](#tools-alc), you can check and preview the component without the app:
 
 ```powershell
-parser check corner-clock\component.alc
+cd corner-clock
+alc check
+alc shot -o out.png
+```
+
+`alc check` checks the file as an import does; `alc shot` runs the component as the lock screen does for a few seconds and saves what it shows as `out.png`; `alc dev` opens a window that keeps showing it, loading it again on every save. With a build of AnimeLogon from source, `skin_preview` also draws the component over a picture:
+
+```powershell
 skin_preview wallpaper.jpg out.png --skin corner-clock\component.alc --time 21:05:30 seconds=true
 ```
 
-`parser` checks the file as an import does; `skin_preview` draws the component over a picture and saves it as `out.png`. See [Developing and debugging](#tools).
+See [Developing and debugging](#tools).
 
 <a id="quick-start-pack"></a>
 
 ### Pack it to share
 
 ```powershell
-parser pack corner-clock corner-clock.alcomp
+alc pack
 ```
 
-The `.alcomp` file is ready to share. Others install it by double-clicking it, or with Import… in Components. When a component is installed for real, Windows asks for administrator approval once: components are kept where only administrators can write, because the lock screen shows them before anyone signs in.
+The `.alc\build\corner-clock.alcomp` file is ready to share. Others install it by double-clicking it, or with Import… in Components. When a component is installed for real, Windows asks for administrator approval once: components are kept where only administrators can write, because the lock screen shows them before anyone signs in.
 
 <a id="quick-start-next"></a>
 
@@ -2630,7 +2637,32 @@ Import a component in the sandbox and place it in a theme to see it in the previ
 & "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test D:\my-component.alcomp
 ```
 
-The app's previews run no scripts and fetch nothing. To run a background script, an interface script or a `<fetch>`, use [parser dev](#tools-dev).
+The app's previews run no scripts and fetch nothing. To run a background script, an interface script or a `<fetch>`, use [alc dev](#tools-alc).
+
+<a id="tools-alc"></a>
+
+### alc
+
+alc is the command line for developing components and theme packages. It knows nothing of the formats itself: every check, package, picture and preview is the work of the parser of the AnimeLogon installed on the computer (`parser.exe`, installed from AnimeLogon 1.1 on), so what alc accepts is what that AnimeLogon accepts.
+
+```powershell
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # install it, or:
+npm i -g @animelogon/alc
+alc doctor                                                   # the AnimeLogon, parser and WebView2 it found
+alc new my-clock --template clock                            # a folder from a template (alc templates lists them)
+cd my-clock
+alc dev                                                      # see parser dev below
+alc check                                                    # as an import checks it
+alc shot -o out.png                                          # no window: saves what it shows
+alc pack                                                     # into .alc\build\my-clock.alcomp
+alc app                                                      # packs it and opens it in the app's sandbox, as a person would import it
+```
+
+- alc works on the project the folder is in: the nearest folder upwards with `component.alc` or `theme.xml`, stopping at one with `.git`. Run in `assets\` it works on the same project.
+- While `alc dev` runs, another terminal reaches it with `alc feed get|set|remove|samples`, `alc secret <module> <value>`, `alc call <namespace> <action> [text|-]` and `alc listen <namespace> <event> [--once]`.
+- alc keeps its work in the project's `.alc\`, which can be deleted whole and is not to be committed; `alc new` puts it in `.gitignore`.
+- Every command takes `--json`. `alc help <command>` says how each is used.
+- With a build of AnimeLogon from source, set `ALC_PARSER` to `build\x64\bin\Release\parser.exe` and alc uses that parser.
 
 <a id="tools-build"></a>
 

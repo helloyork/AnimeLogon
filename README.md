@@ -116,13 +116,25 @@ assistants such as Claude Code. Copy the folder into the assistant's skills fold
 Code, `%USERPROFILE%\.claude\skills\`) and the assistant can write, check and package components
 in the format. The folder is also a reference for writing components by hand.
 
-A build from source includes two developer tools: `parser` checks components and theme packages
-with AnimeLogon's own readers and packs `.alcomp` and `.altheme` files, and `skin_preview` draws a
-component over a picture. `parser dev` develops a format 2 component without a lock screen. It draws
-the component on the desktop as the lock screen draws it, runs its background script, interface
-script and network requests in the same isolated processes as the lock screen, loads it again when
-a file is saved, and has a panel for the store, the Component data page's modules, its namespace's actions and events, calls and
-requests, and what the scripts print. The developer tools are not installed by the setup program.
+[`alc`](alc) is the command line for developing components and theme packages. It knows nothing of
+the formats itself and hands its work to the parser of the AnimeLogon installed on the computer
+(`parser.exe`, installed from AnimeLogon 1.1 on), so what it accepts is what that AnimeLogon accepts:
+
+```powershell
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # or: npm i -g @animelogon/alc
+alc new my-clock --template clock
+cd my-clock
+alc dev      # the component on the desktop as the lock screen draws it, its scripts in the lock screen's sandboxes
+alc check    # what AnimeLogon's import says of it
+alc pack     # .alc\build\my-clock.alcomp
+```
+
+`alc dev` loads the component again when a file is saved, and has a panel for the store, the
+Component data page's modules, its namespace's actions and events, calls and requests, and what the
+scripts print; `alc feed`, `alc call` and `alc listen` reach it from another terminal. `alc shot`
+saves what the component shows without a window, and `alc app` opens the package in the app's
+sandbox. A build from source can use its own parser: set `ALC_PARSER` to `build\x64\bin\Release\parser.exe`.
+A build also includes `skin_preview`, which draws a component over a picture.
 
 To try components without changing what is installed, use `animelogon.exe --sandbox <folder>`
 (below). Imports there need no administrator approval.
@@ -172,6 +184,26 @@ Exit codes: `0` removed, `1` a change could not be undone, `1223` cancelled.
 | `call <namespace> <action> <text>`, `call <namespace> <action> -` | Gives the text (from standard input for `-`) to the handler of an action a component declares in its `<namespace>`, and prints its answer. Any program in a signed-in user's session can run it; it works only while the component's background script runs, that is while the component is on a lock screen. Exit codes: `0` answered, `1` AnimeLogon's service could not be reached, `2` arguments not recognized, `3` the text could not be read or is longer than 64 KB, `4` no installed component has the namespace or the action, `5` the handler failed, `6` the component's background script is not running now, `7` too many calls, try again shortly, `8` no answer in time. See [The command line](skills/animelogon-components/reference/format-2.md#namespace-cli). |
 | `listen <namespace> <event> [--once]` | Prints the events a component sends on an event of its `<namespace>`, one line of JSON each, including those sent while nothing was listening. With `--once`, exits after the first. Exit codes: `0` an event printed (`--once`), `1` the service could not be reached, `2` arguments not recognized. |
 
+**Parser** (`parser.exe` in the installation folder, from 1.1 on), which alc runs. It runs as whoever
+starts it and never writes AnimeLogon's data. Every command takes `--json`, and `--protocol <n>`, the
+version of the protocol alc agreed with `parser hello` ([alcprotocol.h](common/include/animelogon/alcprotocol.h)):
+
+| Command | Description |
+|---|---|
+| `hello` | The protocol versions it speaks, the AnimeLogon it belongs to, the formats it reads. |
+| `check <path>...` | Checks a component (`.xml`; a folder, `component.alc` or `.alcomp`) or a theme package (a folder, `theme.xml` or `.altheme`) as the import does. In a folder, what begins with a dot is passed over. Each diagnostic has a severity, a file and a line. |
+| `pack <folder> <out>` | Checks a component's or a theme package's folder and packs it into an `.alcomp` or `.altheme`; the same folder always gives the same bytes. |
+| `dev <folder> [--scratch <dir>] ...` | A development session: a window with the component as the lock screen draws it and a panel, its scripts in the lock screen's sandboxes, its work kept in `<folder>\.alc\dev`. One session a folder; others reach it through the pipe `\\.\pipe\AnimeLogon.Dev.<first 16 hex digits of the SHA-256 of the folder's full path, lowercase>`, which only its user can open, with JSON-RPC 2.0 messages framed as the Language Server Protocol frames them. |
+| `shot <folder> <out.png> [--seconds <n>] ...` | The same session unseen for a few seconds, then a picture of it. |
+| `builtin [<id> \| --check]`, `templates`, `template <name> <folder>`, `schema`, `reference [--css] [--check] <file>` | The built-in components' sources, the templates a new project starts from, what the formats take as JSON, and the component skill's generated references. |
+
+Exit codes: `0` done, `1` refused (and what is said), `2` arguments not recognized, `4` the protocol version is not one it speaks.
+
+**alc**: `alc help` lists its commands. Exit codes: `0` done, `1` refused, `2` arguments not
+recognized, `3` no parser alc can work with (AnimeLogon not installed, older than 1.1, or a
+protocol alc does not speak). It looks for the parser given with `--parser`, then in `ALC_PARSER`,
+then in the installed AnimeLogon; and for the app (`alc app`) given with `--app`, then in `ALC_APP`.
+
 With arguments it does not recognize, `animelogon.exe` says so and exits with code `2`. It is a
 Windows program: in PowerShell, pipe its output (`& animelogon.exe listen you.today ticked --once | Out-Host`)
 for PowerShell to wait for it and set `$LASTEXITCODE`. The
@@ -196,6 +228,8 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\logs\` | Logs; `plugin-<plug-in id>.log` is what a plug-in's program writes, `backends\<component id>.log` what a component's backend printed on the start-up screen, `frontends\<component id>.log` what its frontend scripts printed. Each crash or timeout of a component's script is a line of its own (`backend failure …`, `frontend failure …`). |
 | `%LOCALAPPDATA%\AnimeLogon\backends\` | What a component's backend printed on your lock screen, `<component id>.log`, and a line for each of its network requests. The component library shows these logs and the last crash under **Troubleshooting** in a component's details. |
 | `components\<component id>\secret.data` (in the components folder above) | The tokens entered for a component on the Component data page, encrypted. Only SYSTEM can read it; never exported, and removed with the component. |
+| `.alc\` in a component's or theme package's folder | alc's work folder: `dev\` and `shot\` (the session's store, crash counts, the tokens entered for development, encrypted for your account), `app\` (the app's sandbox for `alc app`) and `build\` (packages). It can be deleted whole; `alc new` puts it in `.gitignore`. |
+| `%LOCALAPPDATA%\AnimeLogon\dev\WebView2\` | The browser data of the panel beside `alc dev`. |
 | `components\<component id>\pictures\` (in the components folder above) | Pictures a component fetched from the network, as plain bitmaps, `<16 hex digits>.bmp`. Only SYSTEM can read them; written by the service, deleted when the component's data no longer names them, never exported, and removed with the component. |
 
 ## Building from source

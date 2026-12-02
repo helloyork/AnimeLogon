@@ -82,7 +82,18 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 
 [`skills/animelogon-components`](skills/animelogon-components) 是供 Claude Code 等 AI 编程助手使用的技能（Agent Skill）。将该文件夹复制到助手的技能目录（Claude Code 为 `%USERPROFILE%\.claude\skills\`）后，助手即可按格式编写、检查和打包组件。该文件夹同时也是手工编写组件的参考。
 
-从源码构建时会生成两个开发工具：`parser` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.alcomp` 和 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果。`parser dev` 无需锁屏即可开发格式 2 组件：在桌面上按锁屏的方式绘制组件，在与锁屏相同的隔离进程中运行其后台脚本、界面脚本和网络请求，保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板。开发工具不随安装程序安装。
+[`alc`](alc) 是开发组件和主题包的命令行。它本身不懂任何格式，所有工作都交给本机已安装的 AnimeLogon 里的解析器（`parser.exe`，AnimeLogon 1.1 起随安装程序安装），因此它接受的就是该 AnimeLogon 接受的：
+
+```powershell
+irm https://github.com/helloyork/AnimeLogon/releases/download/alc-latest/install.ps1 | iex   # 或者：npm i -g @animelogon/alc
+alc new my-clock --template clock
+cd my-clock
+alc dev      # 在桌面上按锁屏的方式绘制组件，脚本在锁屏使用的沙盒中运行
+alc check    # 按导入的规则检查
+alc pack     # 生成 .alc\build\my-clock.alcomp
+```
+
+`alc dev` 在保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板；`alc feed`、`alc call`、`alc listen` 可在另一个终端中操作它。`alc shot` 不显示窗口，保存组件显示的画面；`alc app` 在设置程序的沙盒中打开打好的包。从源码构建时可以使用自己构建的解析器：把 `ALC_PARSER` 设为 `build\x64\bin\Release\parser.exe`。构建结果中还有 `skin_preview`，它将组件绘制在一张图片上以便查看效果。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 
@@ -128,6 +139,21 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `call <命名空间> <操作> <文字>`、`call <命名空间> <操作> -` | 把文字（`-` 表示从标准输入读取）交给组件在 `<namespace>` 中声明的操作的处理函数，并打印它的回答。已登录用户会话中的任何程序都可以运行此命令；只有该组件的后台脚本正在运行时才有效，即组件显示在锁屏上的时候。退出代码：`0` 已回答，`1` 无法连接 AnimeLogon 服务，`2` 参数无法识别，`3` 无法读取文字或文字超过 64 KB，`4` 没有已安装的组件使用该命名空间或该操作，`5` 处理函数失败，`6` 该组件的后台脚本目前没有运行，`7` 调用过于频繁，请稍后重试，`8` 没有及时回答。参见[命令行](skills/animelogon-components/reference/format-2.md#namespace-cli)。 |
 | `listen <命名空间> <事件> [--once]` | 逐行输出组件在其 `<namespace>` 的事件上发出的内容（每行一个 JSON），包括无人监听期间发出的。指定 `--once` 时输出第一个事件后退出。退出代码：`0` 已输出事件（`--once`），`1` 无法连接服务，`2` 参数无法识别。 |
 
+**解析器**（安装目录中的 `parser.exe`，1.1 起），由 alc 调用。它以启动者的身份运行，从不写入 AnimeLogon 的数据。每条命令都接受 `--json`，以及 `--protocol <n>`：alc 通过 `parser hello` 与它协商的协议版本（[alcprotocol.h](common/include/animelogon/alcprotocol.h)）。
+
+| 命令 | 说明 |
+|---|---|
+| `hello` | 它支持的协议版本、所属的 AnimeLogon 版本、能读取的格式。 |
+| `check <路径>...` | 按导入的规则检查组件（`.xml`；文件夹、`component.alc` 或 `.alcomp`）或主题包（文件夹、`theme.xml` 或 `.altheme`）。文件夹中以点开头的内容不参与检查。每条诊断带有级别、文件和行号。 |
+| `pack <文件夹> <输出>` | 检查组件或主题包的文件夹并打包为 `.alcomp` 或 `.altheme`；同一个文件夹每次打出的包逐字节相同。 |
+| `dev <文件夹> [--scratch <目录>] ...` | 开发会话：按锁屏的方式绘制组件的窗口和面板，脚本在锁屏使用的沙盒中运行，工作文件保存在 `<文件夹>\.alc\dev`。每个文件夹同时只有一个会话；其他程序通过管道 `\\.\pipe\AnimeLogon.Dev.<文件夹完整路径小写后 SHA-256 的前 16 位十六进制>` 操作它，只有启动会话的用户能打开；消息为 JSON-RPC 2.0，按语言服务器协议（LSP）的方式分帧。 |
+| `shot <文件夹> <out.png> [--seconds <n>] ...` | 同样的会话，不显示窗口，运行几秒后保存画面。 |
+| `builtin [<id> \| --check]`、`templates`、`template <名称> <文件夹>`、`schema`、`reference [--css] [--check] <文件>` | 内置组件的源码、新项目可用的模板、以 JSON 表示的各格式所接受的内容，以及组件技能中生成的参考表。 |
+
+退出代码：`0` 完成，`1` 被拒绝（原因已输出），`2` 参数无法识别，`4` 不支持所请求的协议版本。
+
+**alc**：`alc help` 列出全部命令。退出代码：`0` 完成，`1` 被拒绝，`2` 参数无法识别，`3` 没有可用的解析器（未安装 AnimeLogon、版本低于 1.1，或协议版本不兼容）。它依次在 `--parser`、`ALC_PARSER` 和已安装的 AnimeLogon 中查找解析器；`alc app` 依次在 `--app` 和 `ALC_APP` 中查找设置程序。
+
 参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。它是 Windows 程序：在 PowerShell 中需将其输出通过管道传出（`& animelogon.exe listen you.today ticked --once | Out-Host`），PowerShell 才会等待它结束并设置 `$LASTEXITCODE`。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
 
 ### 文件位置
@@ -145,6 +171,8 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `%ProgramData%\AnimeLogon\logs\` | 日志；`plugin-<插件 id>.log` 是插件程序写入的日志，`backends\<组件 id>.log` 是组件后台在开机登录界面上输出的内容，`frontends\<组件 id>.log` 是组件前端脚本输出的内容。组件的崩溃和超时各占一行（`backend failure …`、`frontend failure …`）。 |
 | `%LOCALAPPDATA%\AnimeLogon\backends\` | 组件后台在你的锁屏上输出的内容，`<组件 id>.log`，以及其每次网络请求的记录。设置程序的组件库在组件详细信息的“疑难解答”中显示这些日志和最近一次崩溃。 |
 | `components\<组件 id>\secret.data`（在上面的组件文件夹里） | 在“数据”页中为组件填写的令牌，已加密。只有 SYSTEM 能读；不会导出，随组件一起删除。 |
+| 组件或主题包文件夹中的 `.alc\` | alc 的工作文件夹：`dev\` 与 `shot\`（会话的 store、崩溃计数、为开发填写的令牌，按你的帐户加密）、`app\`（`alc app` 使用的设置程序沙盒）和 `build\`（打好的包）。可以整个删除；`alc new` 会把它写进 `.gitignore`。 |
+| `%LOCALAPPDATA%\AnimeLogon\dev\WebView2\` | `alc dev` 旁边面板的浏览器数据。 |
 | `components\<组件 id>\pictures\`（在上面的组件文件夹里） | 组件从网络获取的图片，已转为普通位图，`<16 位十六进制>.bmp`。只有 SYSTEM 能读；由服务写入，组件数据不再引用时删除，不会导出，随组件一起删除。 |
 
 ## 从源码构建
