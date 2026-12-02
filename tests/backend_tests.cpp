@@ -634,6 +634,39 @@ TEST(BackendScriptsHearOfChangesAndPlacements) {
     CHECK(b.Logged(L"did not keep a write"));
 }
 
+// Each placement's settings reach the script as its markup reads them (backend::SettingsOf): a group
+// as a table of its settings, and a default that follows another setting with that setting's value.
+TEST(BackendScriptsReadSettingsAsTheMarkupDoes) {
+    const auto c = Parse(LR"(<settings>
+  <color id="color" label="Colour" default="#FFFFFF"/>
+  <color id="accent" label="Accent" default={Settings.color}/>
+  <group id="layout" label="Layout">
+    <number id="rows" label="Rows" default="3" min="1" max="9"/>
+    <color id="ink" label="Ink" default={Settings.accent}/>
+  </group>
+</settings>
+<div><p><span>{Settings.layout.rows} {Settings.layout.ink} {Settings.accent}</span></p></div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::map<std::wstring, std::wstring> values = {{L"color", L"#102030"}, {L"layout.rows", L"7"}};
+    const backend::Instance placed{L"c1", L"i1", L"t1", L"d1", values, backend::SettingsOf(*c, values)};
+    Bench b;
+    CHECK(b.Start(R"(
+        local s = Instances[1].settings
+        Store.read = s.layout.rows .. " " .. s.layout.ink .. " " .. s.accent .. " " .. tostring(s["layout.rows"])
+        function Service.mine(caller) return caller.settings.layout.rows, caller.settings.layout.ink end
+    )",
+                  {}, {placed}));
+    CHECK(b.runtime.Snapshot(backend::Block::Store).table()->Field(L"read").string() == L"7 #102030 #102030 nil");
+    b.Call(1, L"mine", {}, L"i1");
+    const std::vector<Message> replies = b.Of(Kind::Reply);
+    CHECK(replies.size() == 1 && replies[0].ok && replies[0].values.size() == 2 && replies[0].values[0].number() == 7 &&
+          replies[0].values[1].string() == L"#102030");
+    // The markup reads the same.
+    const alc::Instance instance(c, values);
+    CHECK(boxes::Words(instance.Render(alc::Moment{})) == L"7 #102030 #102030");
+}
+
 TEST(BackendPrintingIsCutShortEachRun) {
     Bench b;
     CHECK(b.Start("function Service.chatty() for i = 1, 500 do print('line', i) end end"));
@@ -831,14 +864,17 @@ TEST(BackendRunsSandboxedAndAnswersInOrder) {
     CreateDirectoryW((dir + L"\\lib").c_str(), nullptr);
     WriteText(dir + L"\\lib\\util.lua", "return { add = function(a, b) return a + b end }");
     WriteText(dir + L"\\component.alc", R"(<meta format="2" name="Host test" author="t"/>
-<settings><number id="rows" label="Rows" default="6" min="1" max="20"/></settings>
+<settings><number id="rows" label="Rows" default="6" min="1" max="20"/><color id="color" label="Colour" default="#FFFFFF"/>
+<group id="layout" label="Layout"><number id="gap" label="Gap" default="1" min="0" max="9"/><color id="ink" label="Ink" default={Settings.color}/></group></settings>
 <store><number id="count"/></store>
 <script lang="lua" context="service">
 local util = require "util"
 function Service.add(n) Store.count = util.add(Store.count or 0, n) return Store.count end
 function Service.spin() while true do end end
 function Service.slow() local x = 0 for i = 1, 3000000 do x = x + i end return x end
-function Service.where(caller) return caller and caller.settings.rows, Session.state, io == nil, os.execute == nil end
+function Service.where(caller)
+  return caller and caller.settings.rows, Session.state, io == nil, os.execute == nil, caller.settings.layout.gap, caller.settings.layout.ink
+end
 onStop(function() print("stopping now") end)
 print("hello from the " .. Session.state .. " screen")
 </script>
@@ -853,7 +889,7 @@ print("hello from the " .. Session.state .. " screen")
     backend::Run run;
     run.component = L"c1";
     run.directory = dir;
-    run.instances = {{L"c1", L"i1", L"t1", L"d1", {{L"rows", L"4"}}, {}}};
+    run.instances = {{L"c1", L"i1", L"t1", L"d1", {{L"rows", L"4"}, {L"color", L"#102030"}, {L"layout.gap", L"3"}}, {}}};
     m.Cover({run});
     for (const Message &x : got)
         if (x.kind == Kind::Log && SandboxMissing(x.text)) {
@@ -890,8 +926,11 @@ print("hello from the " .. Session.state .. " screen")
     CHECK(pump(3, 10));
     if (where(Kind::Reply, 3) >= 0) {
         const Message &r = got[where(Kind::Reply, 3)];
-        CHECK(r.ok && r.values.size() == 4 && r.values[0].number() == 4 && r.values[1].string() == L"startup" && r.values[2].boolean() &&
+        CHECK(r.ok && r.values.size() == 6 && r.values[0].number() == 4 && r.values[1].string() == L"startup" && r.values[2].boolean() &&
               r.values[3].boolean());
+        // Its settings as the markup reads them: a group's in its table, a default that follows another
+        // setting with that setting's value.
+        if (r.values.size() == 6) CHECK(r.values[4].number() == 3 && r.values[5].string() == L"#102030");
     }
     m.Call(4, L"c1", L"nope", {}, L"i1");
     CHECK(pump(4, 10) && got[where(Kind::Reply, 4)].text == L"undefined");

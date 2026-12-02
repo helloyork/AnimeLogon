@@ -580,6 +580,33 @@ TEST(FetchesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
     CHECK(own.table()->fields.empty());
 }
 
+// A fetch that names a setting whose default follows another setting is made for the value the
+// markup reads, and the markup finds what it fetched.
+TEST(FetchesTakeTheSettingInEffectAsTheMarkupReadsIt) {
+    const std::wstring text = LR"(<settings><text id="city" label="City" default="a"/><text id="town" label="Town" default={Settings.city}/></settings>
+<permissions><http url="https://api.example.com/v1/*" description="Weather"/></permissions>
+<fetch id="wx" type="text" url="https://api.example.com/v1/{Settings.town}"/>
+<div><p><span>{wx}</span></p></div>
+)";
+    Bench b;
+    const std::vector<backend::Instance> placements = {{L"c1", L"i1", L"t1", L"d1", {{L"city", L"b"}}, {}}};
+    CHECK(b.Start(text, placements));
+    b.now += 1.5;
+    b.runtime.Advance();
+    size_t from = 0;
+    const Message *asked = b.Asked(&from);
+    CHECK(asked && asked->text == L"https://api.example.com/v1/b");
+    if (!asked) return;
+    b.Answer(asked->id, {Ok(L"sunny in b")});
+    const auto c = Parse(text);
+    CHECK(c != nullptr);
+    if (!c) return;
+    alc::Instance placed(c, placements[0].values);
+    alc::Moment m;
+    m.store = &b.Store();
+    CHECK(boxes::Words(placed.Render(m)) == L"sunny in b");
+}
+
 TEST(TheFetchProgramFetchesForEachSettingAndKeepsWhatItRead) {
     Bench b;
     std::vector<backend::Instance> placements = {{L"c1", L"i1", L"t1", L"d1", {{L"where", L"31.23,121.47"}}, {}},

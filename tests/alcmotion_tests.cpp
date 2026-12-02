@@ -615,6 +615,62 @@ TEST(alcmotion_words_wrap_outline_and_glow) {
     CHECK(blue > 1000);
 }
 
+// line-clamp cuts words as browsers cut them: the lines past the last are left out, and the last ends
+// in an ellipsis -- after all its words where they leave room for it, else after as many of its
+// characters as do. So the words drawn are exactly some of the first characters and an ellipsis,
+// laid out as any words are.
+TEST(alcmotion_line_clamp_ends_the_last_line_in_an_ellipsis) {
+    SkinPreview preview;
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    auto draw = [&](const std::wstring &p) {
+        Picture out;
+        const auto c = Compile(L"<div anchor=\"center\" size=\"8\">" + p + L"</div>");
+        CHECK(c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true,
+                                  ClockStyle{}, kUs, Friday(), &out, nullptr));
+        return out.bgra;
+    };
+    // How many of the first characters of `words`, the ellipsis after them, drawn in a paragraph of
+    // `style` draw as `want` does; -1 for no number.
+    auto cut = [&](const std::vector<uint8_t> &want, const std::wstring &style, const std::wstring &words) {
+        for (size_t n = 1; n < words.size(); ++n)
+            if (words[n - 1] != L' ' && draw(L"<p style=\"" + style + L"\">" + words.substr(0, n) + L"…</p>") == want) return (int)n;
+        return -1;
+    };
+    // A short last line: all of it, then the ellipsis.
+    const std::vector<uint8_t> broken = draw(L"<p style=\"line-clamp: 2\">First line<br/>second<br/>third<br/>fourth</p>");
+    CHECK(broken == draw(L"<p>First line<br/>second…</p>"));
+    CHECK(broken != draw(L"<p>First line<br/>second</p>"));
+    // A full one: the characters that leave room for the ellipsis.
+    const std::wstring letters(60, L'a');
+    const int one = cut(draw(L"<p style=\"width: 5em; word-break: break-all; line-clamp: 1\">" + letters + L"</p>"),
+                        L"width: 5em; word-break: break-all", letters);
+    const int two = cut(draw(L"<p style=\"width: 5em; word-break: break-all; line-clamp: 2\">" + letters + L"</p>"),
+                        L"width: 5em; word-break: break-all", letters);
+    // The second line holds a full line's letters less those the ellipsis takes the room of, as the
+    // first does with one line.
+    CHECK(one > 3 && two - one > one && two - one < one + 5);
+    // Words wrapped as they are, the last line cut where the ellipsis fits after it.
+    const std::wstring words = L"These words are far too many for two lines of this width";
+    const int wrapped = cut(draw(L"<p style=\"max-width: 6em; line-clamp: 2\">" + words + L"</p>"), L"max-width: 6em", words);
+    CHECK(wrapped > 10 && wrapped < (int)words.size() - 10);
+    // A line more keeps more of them.
+    const int three = cut(draw(L"<p style=\"max-width: 6em; line-clamp: 3\">" + words + L"</p>"), L"max-width: 6em", words);
+    CHECK(three > wrapped);
+    // An inline box past the cut is not drawn; one before it is.
+    auto red = [&](int lines) {
+        const std::vector<uint8_t> px = draw(L"<p style=\"max-width: 6em; line-clamp: " + std::to_wstring(lines) + L"\">" + words +
+                                             L" <span style=\"display: inline-block; width: 1em; height: 1em; background: #FF0000\"></span></p>");
+        size_t count = 0;
+        for (size_t i = 0; i + 3 < px.size(); i += 4) count += px[i + 2] > 200 && px[i + 1] < 60 && px[i] < 60;
+        return count;
+    };
+    CHECK(red(1) == 0 && red(9) > 200);
+}
+
 // visibility: hidden hides an element's words -- in a block, in an inline element, in an inline-block
 // -- with their outline, shadows, decorations and an inline element's background, and keeps their
 // room in the line; a visible element in a hidden one shows.
