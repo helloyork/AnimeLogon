@@ -245,7 +245,11 @@ TEST(ServiceReadsAPictureWholeFromAPipeOfTextSizedBuffers) {
     CHECK(pipemessage::Read(server, ov, wait, &got) == pipemessage::Result::TooLong);
     DisconnectNamedPipe(server);
     agent.join();
-    // So is a text longer than a text may be.
+    // So is a text longer than a text may be. The pipe listens again before the agent's side starts:
+    // once disconnected, it turns away whoever opens it (ERROR_PIPE_BUSY) until it does.
+    ResetEvent(ov.hEvent);
+    connected = ConnectNamedPipe(server, &ov);
+    e = connected ? ERROR_SUCCESS : GetLastError();
     std::thread again([&] {
         HANDLE h = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
         DWORD mode = PIPE_READMODE_MESSAGE, wrote = 0;
@@ -253,10 +257,8 @@ TEST(ServiceReadsAPictureWholeFromAPipeOfTextSizedBuffers) {
         WriteFile(h, longText.data(), (DWORD)longText.size(), &wrote, nullptr);
         CloseHandle(h);
     });
-    ResetEvent(ov.hEvent);
-    connected = ConnectNamedPipe(server, &ov);
-    e = connected ? ERROR_SUCCESS : GetLastError();
     if (e == ERROR_IO_PENDING && wait() && GetOverlappedResult(server, &ov, &ignored, FALSE)) e = ERROR_SUCCESS;
+    CHECK(e == ERROR_SUCCESS || e == ERROR_PIPE_CONNECTED);
     CHECK(pipemessage::Read(server, ov, wait, &got) == pipemessage::Result::TooLong);
     DisconnectNamedPipe(server);
     again.join();
