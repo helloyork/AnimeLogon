@@ -5,7 +5,7 @@
 //              [--component clock|battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration|album"] [--audio <sound.wav>|silence [--at seconds]]
 //              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
-//              [--user name] [--cover none] [--battery percent]
+//              [--user name] [--cover none] [--battery percent] [--with key=value ...]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the built-in clock. A built-in component also takes the keys
 // AnimeLogon 1.0 kept its values under (components.h, Migrated). A component.alc (format 2) is drawn as
@@ -30,7 +30,14 @@
 // backend would have filled it. --user names the account a component.alc reads as Session.user on a
 // lock screen (none otherwise, as in the app's previews); --cover none takes the sample's cover
 // away, as from an app that gives none; --battery sets the battery's charge, in percent, as of
-// --data (the sample's, discharging, without it).
+// --data (the sample's, discharging, without it). --with changes one part of the data, the sample's
+// without --data, to draw a state it does not show: battery.state, .percent, .mains, .saver;
+// system.volume, .mute, .device, .brightness; machine.cpu, .memory, .gpu, .disk, .memoryUsed,
+// .memoryTotal, .restart; network.state (none, local, internet), .kind (none, wifi, ethernet,
+// cellular, other), .name, .signal; keyboard.caps (1, 0, -1), .language; notifications.count,
+// .latest (how many of the newest to keep), and the newest one's .app, .title, .text and .at (minutes
+// ago); calendar.has, .title, .location, .start and .end (minutes from now), .allDay; focus.active,
+// .dnd; user.picture=none.
 #include <windows.h>
 
 #include <fcntl.h>
@@ -112,6 +119,76 @@ bool ReadSound(const wchar_t *path, double seconds, spectrum::Frame *out) {
     return true;
 }
 
+// One part of the data changed from what --data gave (--with key=value), for drawing a state the
+// sample does not show. Times are in minutes from `now` (UTC FILETIME ticks), the moment a preview's
+// markup counts from: calendar.start=-5 began five minutes ago, notifications.at=90 arrived an hour
+// and a half ago. False for a key it does not know or a value it cannot read.
+bool Override(data::Snapshot *s, const std::wstring &key, const std::wstring &value, uint64_t now) {
+    const double number = std::wcstod(value.c_str(), nullptr);
+    const bool yes = value == L"1" || value == L"true" || value == L"on";
+    const uint64_t minute = 600000000ull;
+    auto minutesFrom = [&](double minutes) { return (uint64_t)((double)now + minutes * (double)minute); };
+    auto first = [&]() -> data::Notification & {
+        if (s->notifications.latest.empty()) s->notifications.latest.emplace_back();
+        return s->notifications.latest.front();
+    };
+    if (key == L"battery.state") {
+        if (value == L"none") s->battery.state = data::BatteryState::None;
+        else if (value == L"charging") s->battery.state = data::BatteryState::Charging;
+        else if (value == L"discharging") s->battery.state = data::BatteryState::Discharging;
+        else if (value == L"plugged") s->battery.state = data::BatteryState::Plugged;
+        else return false;
+    } else if (key == L"battery.percent") s->battery.percent = (int)number;
+    else if (key == L"battery.mains") s->battery.mains = yes;
+    else if (key == L"battery.saver") s->battery.saver = yes;
+    else if (key == L"system.volume") s->system.volume = (float)number;
+    else if (key == L"system.mute") s->system.mute = yes;
+    else if (key == L"system.device") s->system.device = value;
+    else if (key == L"system.brightness") s->system.brightness = (float)number;
+    else if (key == L"machine.cpu") s->machine.cpu = (float)number;
+    else if (key == L"machine.memory") s->machine.memory = (float)number;
+    else if (key == L"machine.gpu") s->machine.gpu = (float)number;
+    else if (key == L"machine.disk") s->machine.disk = (float)number;
+    else if (key == L"machine.memoryUsed") s->machine.memoryUsed = number;
+    else if (key == L"machine.memoryTotal") s->machine.memoryTotal = number;
+    else if (key == L"machine.restart") s->machine.restart = yes;
+    else if (key == L"network.state") {
+        if (value == L"none") s->network.state = data::NetworkState::None;
+        else if (value == L"local") s->network.state = data::NetworkState::Local;
+        else if (value == L"internet") s->network.state = data::NetworkState::Internet;
+        else return false;
+    } else if (key == L"network.kind") {
+        if (value == L"none") s->network.kind = data::NetworkKind::None;
+        else if (value == L"wifi") s->network.kind = data::NetworkKind::Wifi;
+        else if (value == L"ethernet") s->network.kind = data::NetworkKind::Ethernet;
+        else if (value == L"cellular") s->network.kind = data::NetworkKind::Cellular;
+        else if (value == L"other") s->network.kind = data::NetworkKind::Other;
+        else return false;
+    } else if (key == L"network.name") s->network.name = value;
+    else if (key == L"network.signal") s->network.signal = (float)number;
+    else if (key == L"keyboard.caps") s->keyboard.caps = (int)number;
+    else if (key == L"keyboard.language") s->keyboard.language = value;
+    else if (key == L"notifications.count") s->notifications.count = (int)number;
+    // How many of the newest it keeps (no more than the sample has).
+    else if (key == L"notifications.latest")
+        s->notifications.latest.resize(std::min(s->notifications.latest.size(), (size_t)std::max(0.0, number)));
+    else if (key == L"notifications.app") first().app = value;
+    else if (key == L"notifications.title") first().title = value;
+    else if (key == L"notifications.text") first().text = value;
+    else if (key == L"notifications.at") first().at = minutesFrom(-number);
+    else if (key == L"calendar.has") s->calendar.has = yes;
+    else if (key == L"calendar.title") s->calendar.title = value;
+    else if (key == L"calendar.location") s->calendar.location = value;
+    else if (key == L"calendar.start") s->calendar.start = minutesFrom(number);
+    else if (key == L"calendar.end") s->calendar.end = minutesFrom(number);
+    else if (key == L"calendar.allDay") s->calendar.allDay = yes;
+    else if (key == L"focus.active") s->focus.active = (int)number;
+    else if (key == L"focus.dnd") s->focus.dnd = (int)number;
+    else if (key == L"user.picture" && value == L"none") s->picture = {};
+    else return false;
+    return true;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -150,6 +227,7 @@ int wmain(int argc, wchar_t **argv) {
     std::wstring account;  // Session.user, with --user
     bool noCover = false;
     int charge = -1;  // --battery
+    std::vector<std::pair<std::wstring, std::wstring>> changes;  // --with
     for (int i = 3; i < argc; ++i) {
         const std::wstring arg = argv[i];
         const bool more = i + 1 < argc;
@@ -232,6 +310,14 @@ int wmain(int argc, wchar_t **argv) {
         } else if (arg == L"--media" && more) {
             media = argv[++i];
             withMedia = true;
+        } else if (arg == L"--with" && more) {
+            const std::wstring change = argv[++i];
+            const size_t eq = change.find(L'=');
+            if (eq == std::wstring::npos) {
+                std::fwprintf(stderr, L"--with %s: not key=value\n", change.c_str());
+                return 2;
+            }
+            changes.emplace_back(change.substr(0, eq), change.substr(eq + 1));
         } else if (arg == L"--audio" && more) {
             sound = argv[++i];
         } else if (arg == L"--at" && more) {
@@ -291,6 +377,20 @@ int wmain(int argc, wchar_t **argv) {
         snapshot.battery.percent = charge;
     }
     if (noCover) snapshot.cover = {};
+    if (!changes.empty()) {
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        const uint64_t at = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        if (!withData) {
+            snapshot = data::Sample(at);
+            withData = true;
+        }
+        for (const auto &[key, value] : changes)
+            if (!Override(&snapshot, key, value, at)) {
+                std::fwprintf(stderr, L"--with %s=%s: not a part of the data it can set\n", key.c_str(), value.c_str());
+                return 2;
+            }
+    }
     for (const auto &[id, value] : values) {
         const skin::Setting *setting = s.Find(id);
         if (s.format2 ? !skin::Accepts(s, id, value)
