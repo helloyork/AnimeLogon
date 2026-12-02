@@ -20,6 +20,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "boxes.h"
 #include "check.h"
 #include "componentlogs.h"
 #include "devhost.h"
@@ -86,7 +87,7 @@ const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="test
   function Service.raw(text) Store.raw = text; Events.out("got " .. text) return "took " .. text end
   print("started on the " .. Session.state)
 </script>
-<panel><line><button on:press={Service.ping(1)}><text>{Store.starts}</text></button></line></panel>
+<div><p><button on:click={Service.ping(1)}><span>{Store.starts}</span></button></p></div>
 )";
 
 const char *kFrontComponent = R"(<meta format="2" name="Dev front" author="tests"/>
@@ -99,14 +100,14 @@ const char *kFrontComponent = R"(<meta format="2" name="Dev front" author="tests
   function bump(n) count = count + (n or 1) end
   function loud() System.setVolume(0.3) end
 </script>
-<panel><line><button on:press={bump()}><text>{count}</text></button></line></panel>
+<div><p><button on:click={bump()}><span>{count}</span></button></p></div>
 )";
 
 const char *kFailingComponent = R"(<meta format="2" name="Dev crash" author="tests"/>
 <script lang="lua" context="service">
   error("boom")
 </script>
-<panel><line><text>x</text></line></panel>
+<div><p><span>x</span></p></div>
 )";
 
 using Network = std::function<bool(const backend::Message &request, backend::Message *answer)>;
@@ -219,10 +220,10 @@ const char *kSourcesComponent = R"(<meta format="2" name="Dev sources" author="t
 <permissions><http url="https://example.invalid/*" description="Test"/></permissions>
 <fetch id="wx" type="json" every="5m" url="https://example.invalid/wx?city={Settings.city}"/>
 <fetch id="pic" type="image" every="5m" size="64" url="https://example.invalid/pic.png"/>
-<panel>
-  <line><text>{wx and wx.current.t or "none"}</text></line>
-  <line><image src={pic and pic.picture} size="2"/></line>
-</panel>
+<div>
+  <p><span>{wx and wx.current.t or "none"}</span></p>
+  <p><img src={pic and pic.picture} style="height: 2em"/></p>
+</div>
 )";
 
 const char *kBinaryComponent = R"(<meta format="2" name="Dev binary" author="tests"/>
@@ -236,7 +237,7 @@ const char *kBinaryComponent = R"(<meta format="2" name="Dev binary" author="tes
     return #r.body
   end
 </script>
-<panel><image src={Store.cover} size="2"/></panel>
+<div><img src={Store.cover} style="height: 2em"/></div>
 )";
 
 #define SKIP_WITHOUT_SANDBOX(b)                                                   \
@@ -312,7 +313,7 @@ TEST(ComponentLogsFindTheLastCrashAndWhatTheHealthFilesCount) {
     const std::string alc = R"(<meta format="2" name="Logged"/>
 <script lang="lua" context="service">print("hi")</script>
 <script lang="lua">x = 1</script>
-<panel><line><text>{x}</text></line></panel>
+<div><p><span>{x}</span></p></div>
 )";
     Put(ComponentAlcPath(id), alc);
     Put(paths::UserDataDir() + L"\\backends\\" + id + L".log",
@@ -572,7 +573,7 @@ TEST(ComponentDevRunsItsFetchesAndDrawsTheirPictures) {
         };
         skin::Resolved drawn = drawnWith(shown);
         CHECK(drawn.pictures.count(name) == 1);
-        CHECK(!drawn.panels.empty() && !drawn.panels[0].lines.empty() && drawn.panels[0].lines[0].texts[0].value == L"11");
+        CHECK(!boxes::All(drawn, L"span").empty() && boxes::TextOf(*boxes::All(drawn, L"span")[0]) == L"11");
         // Another value of the setting: its own entry, which this placement now shows.
         std::wstring why;
         CHECK(b.host->SetValue(L"city", L"b", &why));
@@ -580,7 +581,7 @@ TEST(ComponentDevRunsItsFetchesAndDrawsTheirPictures) {
         const expr::Value both = b.Store(L"wx");
         CHECK(both.table() && both.table()->fields.size() == 2);
         drawn = drawnWith(shown);
-        CHECK(!drawn.panels.empty() && drawn.panels[0].lines[0].texts[0].value == L"22");
+        CHECK(!boxes::All(drawn, L"span").empty() && boxes::TextOf(*boxes::All(drawn, L"span")[0]) == L"22");
         // The start-up screen starts nothing for fetches alone, and asks nothing.
         const size_t before = asked.size();
         devtool::Situation startup = b.host->situation();

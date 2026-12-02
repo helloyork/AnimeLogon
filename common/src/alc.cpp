@@ -3646,9 +3646,6 @@ private:
         node.kind = Node::Kind::Element;
         node.line = LineAt(at);
         if (!ReadName(&node.name, false)) return false;
-        // The first element at the top of the markup says how it is written: with HTML elements
-        // (a <div>, or another element only HTML markup has), or with <panel>s.
-        if (mode_ == 0 && parent.empty()) mode_ = node.name == L"div" || (OneOf(node.name, kHtml) && !OneOf(node.name, kElements)) ? 2 : 1;
         const bool html = mode_ == 2;
         if (html) {
             if (!OneOf(node.name, kHtml)) {
@@ -3895,6 +3892,10 @@ private:
             if (out) *out = d;
             return true;
         };
+        // A panel the person may resize freely has the box they resize, in em: its width and height
+        // are placing attributes, as its anchor and size are.
+        const Attribute *resize = panel ? node.Find(L"resize") : nullptr;
+        const bool free = resize && resize->kind == Attribute::Kind::Literal && resize->literal == L"free";
         for (const Attribute &a : node.attributes) {
             const std::wstring &n = a.name;
             const bool literal = a.kind == Attribute::Kind::Literal;
@@ -3902,6 +3903,11 @@ private:
             if (n == L"class") continue;
             if (n == L"id") {
                 if (!literal || !IsClassName(v)) return Fail(at, L"an id is a name written out: id=\"title\"");
+                continue;
+            }
+            if (free && (n == L"width" || n == L"height")) {
+                if (literal && !skin::IsAttributeValue(L"panel", n, v))
+                    return Fail(at, L"\"" + v + L"\" is not a value for " + n + L" on a panel: em, from 0 up");
                 continue;
             }
             if (n == L"style") {
@@ -3976,7 +3982,8 @@ private:
             else if (n == L"stop-color") ok = css::IsValue(L"color", v, &why);
             else if (n == L"stop-opacity") ok = css::IsValue(L"opacity", v, &why);
             else if (tag == L"spectrum" || tag == L"chart") ok = skin::IsAttributeValue(tag, n, v);
-            else if (tag == L"sound" || n == L"alt" || n == L"segment" || n == L"sound") ok = true;
+            else if (n == L"segment") ok = skin::ParseSegment(v, nullptr);
+            else if (tag == L"sound" || n == L"alt" || n == L"sound") ok = true;
             else if (shape || tag == L"linearGradient" || tag == L"radialGradient")
                 ok = number(v.size() > 1 && v.back() == L'%' ? v.substr(0, v.size() - 1) : v, nullptr);
             if (!ok) return Fail(at, why.empty() ? L"\"" + v + L"\" is not a value for " + n + L" on <" + tag + L">" : why);
@@ -4090,15 +4097,15 @@ private:
         return true;
     }
 
-    // A <slider> sets the value its bind:value names, one AnimeLogon can set (IsBindable), so the
+    // A slider (<input type="range">) sets the value its bind:value names, one AnimeLogon can set (IsBindable), so the
     // value is written as that name alone. Without a frontend script nothing else can be bound.
     bool CheckSlider(const Node &node, size_t at) {
         const Directive *bind = nullptr;
         for (const Directive &d : node.directives) {
             if (d.kind == Directive::Kind::Bind && d.value.name == L"value") bind = &d;
-            else if (d.kind == Directive::Kind::Bind) return Fail(at, L"a <slider> binds its value: bind:value={...}");
+            else if (d.kind == Directive::Kind::Bind) return Fail(at, L"a slider binds its value: <input type=\"range\" bind:value={...}>");
         }
-        if (!bind) return Fail(at, L"a <slider> needs bind:value={System.volume} or another value it sets");
+        if (!bind) return Fail(at, L"a slider needs bind:value={System.volume} or another value it sets: <input type=\"range\" bind:value={...}>");
         const int index = bind->value.expression;
         if (index < 0 || (size_t)index >= out_->expressions.size()) return Fail(at, L"bind:value binds to {a value}");
         std::wstring path;
@@ -4111,7 +4118,7 @@ private:
             return true;
         }
         if (!IsBindable(path))
-            return Fail(at, L"a <slider> sets System.volume, System.brightness, Media.progress or Wallpaper.volume, not " + path +
+            return Fail(at, L"a slider sets System.volume, System.brightness, Media.progress or Wallpaper.volume, not " + path +
                             L" (with a frontend script, also one of its variables, written as its name alone)");
         return true;
     }
@@ -4394,7 +4401,7 @@ private:
     // How the markup is written, as its first top-level element says: 0 not yet known, 1 with
     // <panel>s, 2 with HTML elements (Component::html). How many <button>s the reading is in, how
     // deep in elements the names are being checked (Check), and where the first <style> is.
-    int mode_ = 0;
+    int mode_ = 2;
     int buttonDepth_ = 0;
     int elementDepth_ = 0;
     size_t styleAt_ = std::wstring::npos;

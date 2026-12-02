@@ -1222,7 +1222,7 @@ TEST(ImportFormat2Component) {
     PlainTarget t(scratch + L"\\data");
     const std::string alcText =
         "<meta format=\"2\" name=\"Sky\" author=\"someone\"/>\n"
-        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{Time.text}</text></line></panel>\n";
+        "<div><p><img src=\"assets/sun.svg\"/><img src=\"assets/sub/dot.png\"/><span>{Time.text}</span></p></div>\n";
     const std::string svg =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#FFD54A\"/></svg>";
     std::vector<uint8_t> dot((size_t)8 * 8 * 4, 255);
@@ -1269,7 +1269,7 @@ TEST(ImportFormat2Component) {
     WriteAll(fake + L"\\images\\sun.svg.bmp", png.data(), png.size());
     CHECK(store::CommitComponent(t, kIdB, fake) == commit::kFailed);
     const std::wstring broken = ImportDir(scratch);
-    WriteAll(broken + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/><panel><text>{nosuch}</text></panel>"));
+    WriteAll(broken + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/><div><span>{nosuch}</span></div>"));
     CHECK(store::CommitComponent(t, kIdB, broken) == commit::kFailed);
 
     // An .alcomp: the same files, packed.
@@ -1294,7 +1294,7 @@ TEST(ImportFormat2ComponentCarriesTheFilesItImports) {
     const std::wstring scratch = ScratchDir();
     PlainTarget t(scratch + L"\\data");
     const std::string alcText = "<meta format=\"2\" name=\"Split\" author=\"someone\"/>\n<import file=\"feed.alc\"/>\n"
-                                "<panel><line><text>{Feed.city}</text></line></panel>\n";
+                                "<div><p><span>{Feed.city}</span></p></div>\n";
     const std::string feedText = "<feed><text id=\"city\" label=\"City\"/></feed>\n";
     const std::string stray = "<store><number id=\"n\"/></store>";
     const std::wstring src = scratch + L"\\src";
@@ -1361,8 +1361,8 @@ TEST(ImportFormat2Sound) {
     const std::wstring src = scratch + L"\\src";
     paths::CreateDirectories(src + L"\\assets\\bells");
     WriteAll(src + L"\\component.alc",
-             std::string("<meta format=\"2\" name=\"Chime\"/>\n<panel><line><button on:press={Screen.wake()} sound=\"assets/click.wav\">"
-                         "<text>a</text></button></line>{#if Time.minute == 0}<sound src=\"assets/bells/hour.wav\"/>{/if}</panel>\n"));
+             std::string("<meta format=\"2\" name=\"Chime\"/>\n<div><p><button on:click={Screen.wake()} sound=\"assets/click.wav\">"
+                         "<span>a</span></button></p>{#if Time.minute == 0}<sound src=\"assets/bells/hour.wav\"/>{/if}</div>\n"));
     const std::vector<uint8_t> click = Tone(44100, 1, 0.1), hour = Tone(48000, 2, 1.0);
     WriteAll(src + L"\\assets\\click.wav", click.data(), click.size());
     WriteAll(src + L"\\assets\\bells\\hour.wav", hour.data(), hour.size());
@@ -1412,7 +1412,7 @@ TEST(ImportFormat2AnimatedImage) {
         0x84, 0x09, 0x13, 0x26, 0x05, 0x00, 0x3B};
     const std::wstring src = scratch + L"\\src";
     paths::CreateDirectories(src + L"\\assets");
-    WriteAll(src + L"\\component.alc", std::string("<meta format=\"2\" name=\"Blink\"/>\n<panel><image src=\"assets/blink.gif\"/></panel>\n"));
+    WriteAll(src + L"\\component.alc", std::string("<meta format=\"2\" name=\"Blink\"/>\n<div><img src=\"assets/blink.gif\"/></div>\n"));
     WriteAll(src + L"\\assets\\blink.gif", gif.data(), gif.size());
     // The import writes its first frame where a still image's goes, the second beside it, and how
     // long each shows.
@@ -1442,7 +1442,7 @@ TEST(ThemePackageCarriesFormat2Component) {
     const std::string alcText =
         "<meta format=\"2\" name=\"Sky\" author=\"someone\"/>\n"
         "<settings><text id=\"words\" label=\"Words\" default=\"hi\" max=\"20\"/></settings>\n"
-        "<panel><line><image src=\"assets/sun.svg\"/><image src=\"assets/sub/dot.png\"/><text>{Settings.words}</text></line></panel>\n";
+        "<div><p><img src=\"assets/sun.svg\"/><img src=\"assets/sub/dot.png\"/><span>{Settings.words}</span></p></div>\n";
     const std::string svg =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"#FFD54A\"/></svg>";
     std::vector<uint8_t> dot((size_t)8 * 8 * 4, 200);

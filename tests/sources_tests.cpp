@@ -3,6 +3,7 @@
 // AnimeLogon's program for them in a backend, fetching on a schedule and keeping the last values on
 // failure; and pictures, from a binary fetch's bytes through the backend's decoder to the service's
 // files and the markup, also in the real sandbox.
+#include "boxes.h"
 #include "check.h"
 
 #include <windows.h>
@@ -455,7 +456,7 @@ const wchar_t *const kWeather = LR"(<settings><place id="where" label="Place" de
   <header name="Authorization" value="Bearer {Secret.key}"/>
 </fetch>
 <fetch id="news" type="rss" url="https://api.example.com/v1/feed.xml" every="1h" max="1"/>
-<panel><line><text>{wx and wx.current.temp}</text><text>{Fetch.wx.error}</text></line></panel>
+<div><p><span>{wx and wx.current.temp}</span> <span>{Fetch.wx.error}</span></p></div>
 )";
 
 }  // namespace
@@ -483,7 +484,7 @@ TEST(FetchesAreReadAndCheckedAgainstTheRestOfTheFile) {
         return why.find(words) != std::wstring::npos;
     };
     const std::wstring list = L"<permissions><http url=\"https://api.example.com/v1/*\" description=\"x\"/></permissions>\n";
-    const std::wstring panel = L"<panel><text>a</text></panel>\n";
+    const std::wstring panel = L"<div><span>a</span></div>\n";
     auto one = [&](const std::wstring &attributes, const std::wstring &inside = L"") {
         return list + L"<fetch " + attributes + (inside.empty() ? L"/>" : L">" + inside + L"</fetch>") + panel;
     };
@@ -514,7 +515,7 @@ TEST(FetchesAreReadAndCheckedAgainstTheRestOfTheFile) {
     CHECK(refused(L"<feed><host id=\"ha\" label=\"HA\"/></feed>" + one(L"id=\"n\" type=\"rss\" url=\"{Feed.ha}/x\""),
                   L"which <permissions> does not declare: <http host={Feed.ha}"));
     CHECK(refused(list + L"<sources><rss id=\"n\" url=\"https://api.example.com/v1/x\"/></sources>" + panel, L"what a component fetches is written <fetch"));
-    CHECK(refused(list + L"<panel><text>{Fetch.nothing.error}</text></panel>", L"there is no <fetch id=\"nothing\">"));
+    CHECK(refused(list + L"<div><span>{Fetch.nothing.error}</span></div>", L"there is no <fetch id=\"nothing\">"));
     // A Feed address with its entry, and a private link that is a secret alone, are taken.
     CHECK(Parse(L"<feed><host id=\"ha\" label=\"HA\"/></feed><permissions><http host={Feed.ha} description=\"HA\"/></permissions>"
                 L"<fetch id=\"n\" type=\"json\" url=\"{Feed.ha}/api/states\"/>" + panel));
@@ -571,8 +572,8 @@ TEST(FetchesPutValuesIntoTheirAddressesAndKeepAKeyPerSetting) {
     alc::Moment m;
     m.store = &kept;
     const skin::Resolved drawn = placed.Render(m);
-    CHECK(!drawn.panels.empty() && !drawn.panels[0].lines.empty() && drawn.panels[0].lines[0].texts[0].value == L"9" &&
-          drawn.panels[0].lines[0].texts[1].value == L"status 500");
+    const std::vector<const skin::Box *> spans = boxes::All(drawn, L"span");
+    CHECK(spans.size() == 2 && boxes::TextOf(*spans[0]) == L"9" && boxes::TextOf(*spans[1]) == L"status 500");
     // The fetches are not in the Store.
     expr::Value feed, own;
     alc::SplitStore(*c, kept, &feed, &own);
@@ -628,7 +629,7 @@ TEST(TheFetchProgramFetchesForEachSettingAndKeepsWhatItRead) {
 TEST(TheFetchProgramKeepsTheLastValuesWhenAFetchFails) {
     const wchar_t *alcText = LR"(<permissions><http url="https://api.example.com/*" description="x"/></permissions>
 <fetch id="wx" type="json" url="https://api.example.com/now"/>
-<panel><text>{wx.t}</text></panel>)";
+<div><span>{wx.t}</span></div>)";
     // Tried long ago: due at once.
     const expr::Value before = Record({{L"wx", Record({{L"value", Record({{L"t", Num(7)}})}, {L"updated", Num(1)}, {L"checked", Num(1)}})}});
     Bench b;
@@ -699,7 +700,7 @@ function Service.get()
   return true
 end
 </script>
-<panel><image src={Store.pic}/></panel>)",
+<div><img src={Store.pic}/></div>)",
                   {{L"c1", L"i1", L"t1", L"d1", {}, {}}}));
     Message call;
     call.kind = Kind::Call;
@@ -766,7 +767,7 @@ TEST(TheServiceKeepsPicturesTheStoreNamesAndTheMarkupShowsThem) {
     componentdata::CollectPictures(id, Record({}), Record({}));
     CHECK(GetFileAttributesW(componentdata::PicturePath(id, pid).c_str()) != INVALID_FILE_ATTRIBUTES);
     // The markup shows the picture the store names, from what the screen read.
-    const auto c = Parse(L"<store><text id=\"pic\"/></store><panel><image src={Store.pic} size=\"2\"/></panel>");
+    const auto c = Parse(L"<store><text id=\"pic\"/></store><div><img src={Store.pic} style=\"height: 2em\"/></div>");
     CHECK(c != nullptr);
     if (c) {
         alc::Instance placed(c, {});
@@ -776,7 +777,8 @@ TEST(TheServiceKeepsPicturesTheStoreNamesAndTheMarkupShowsThem) {
         m.pictures = &pictures;
         const skin::Resolved drawn = placed.Render(m);
         CHECK(drawn.pictures.count(value) == 1);
-        CHECK(!drawn.panels.empty() && !drawn.panels[0].lines.empty() && drawn.panels[0].lines[0].texts[0].value == value);
+        const skin::Box *img = boxes::First(drawn, L"img");
+        CHECK(img && img->item && img->item->value == value);
         m.pictures = nullptr;
         const skin::Resolved none = placed.Render(m);
         CHECK(none.pictures.empty());
@@ -801,7 +803,7 @@ TEST(ASandboxedBackendDecodesPicturesAndRunsItsFetches) {
                                 "local p, w, h = picture(" + Quoted(png) + ", 32)\n"
                                 "Store.pic, Store.w = p, w\n"
                                 "Store.parsed = xml.decode('<a b=\"c\"/>').attr.b\n"
-                                "</script>\n<panel><image src={Store.pic}/></panel>\n";
+                                "</script>\n<div><img src={Store.pic}/></div>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     WriteFile(h, alcText.data(), (DWORD)alcText.size(), &wrote, nullptr);
@@ -870,7 +872,7 @@ TEST(FetchesAloneStartNoBackendOnTheStartUpScreen) {
     const std::string alcText = "<meta format=\"2\" name=\"Alone\" author=\"t\"/>\n"
                                 "<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>\n"
                                 "<fetch id=\"news\" type=\"rss\" url=\"https://api.example.com/feed\"/>\n"
-                                "<panel><text>{news and news.title}</text></panel>\n";
+                                "<div><span>{news and news.title}</span></div>\n";
     HANDLE h = CreateFileW((dir + L"\\component.alc").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     DWORD wrote = 0;
     WriteFile(h, alcText.data(), (DWORD)alcText.size(), &wrote, nullptr);

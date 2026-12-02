@@ -1438,6 +1438,14 @@ private:
         // Where the person put it and how large they made it win over what the markup says; a
         // panel they may resize freely takes the width and height they gave it.
         float width = 0.0f, height = 0.0f;
+        if (const Attribute *r = n.Find(L"resize"); r && r->kind == Attribute::Kind::Literal && r->literal == L"free")
+            for (const Attribute &a : n.attributes) {
+                std::wstring v;
+                if ((a.name == L"width" || a.name == L"height") && Text(a, scope, &v)) {
+                    attributes.emplace_back(a.name, v);
+                    (a.name == L"width" ? width : height) = std::max(0.0f, (float)std::wcstod(v.c_str(), nullptr));
+                }
+            }
         if (const auto at = placements_.index.find(&n); at != placements_.index.end()) {
             const size_t place = at->second;
             panel.part = (int)place + 1;

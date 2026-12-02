@@ -1,6 +1,7 @@
 // Format 2 components' backends: the trimmed Lua they run in, the script's API (store diffs, calls,
 // timers, waits, budgets), the messages around them, the import's compile check, the markup's calls
 // and pending:, and backend.exe in its sandbox on this machine.
+#include "boxes.h"
 #include "check.h"
 
 #include <windows.h>
@@ -242,16 +243,16 @@ TEST(BackendScriptCompileErrorsSayTheLine) {
     CHECK(!luaenv::Check("\x1bLua", 1, &why));
     // The import's check names which script.
     std::wstring error;
-    auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.go(\nend\n</script>\n<panel><text>a</text></panel>", &error);
+    auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.go(\nend\n</script>\n<div><span>a</span></div>", &error);
     CHECK(c != nullptr);
     if (c) {
         CHECK(!scriptcheck::Compiles(*c, {}, &why));
         CHECK(why.find(L"backend script does not compile: line 4:") != std::wstring::npos);
     }
-    auto ok = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.go() return 1 end\n</script>\n<panel><text>a</text></panel>");
+    auto ok = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.go() return 1 end\n</script>\n<div><span>a</span></div>");
     CHECK(ok && scriptcheck::Compiles(*ok, {{L"lib/util.lua", "return {}"}}, &why));
     CHECK(ok && !scriptcheck::Compiles(*ok, {{L"lib/util.lua", "return {"}}, &why) && why.find(L"lib/util.lua does not compile: line 1:") == 0);
-    auto front = Parse(L"<script lang=\"lua\">\nlocal = 1\n</script>\n<panel><text>a</text></panel>", &error);
+    auto front = Parse(L"<script lang=\"lua\">\nlocal = 1\n</script>\n<div><span>a</span></div>", &error);
     if (!front) std::printf("  %ls\n", error.c_str());
     CHECK(front && !scriptcheck::Compiles(*front, {}, &why));
     CHECK(why.find(L"frontend script does not compile: line 3:") != std::wstring::npos);
@@ -263,7 +264,7 @@ TEST(BackendScriptsServiceFunctionsAreFoundForAWarning) {
     CHECK(defined.count(L"finish") && defined.count(L"add") && defined.count(L"spaced"));
     CHECK(!defined.count(L"read") && !defined.count(L"a") && !defined.count(L"no"));
     auto c = Parse(L"<script lang=\"lua\" context=\"service\">\nfunction Service.finish() end\n</script>\n"
-                   L"<panel><line><button on:press={Service.finish(1)} on:longpress={Service.other()}><text>a</text></button></line></panel>");
+                   L"<div><p><button on:click={Service.finish(1)} on:longpress={Service.other()}><span>a</span></button></p></div>");
     CHECK(c != nullptr);
     if (c) {
         const auto called = scriptcheck::Called(*c);
@@ -692,12 +693,16 @@ TEST(BackendButtonsCallWithTheirItemsAndShowPending) {
 <script lang="lua" context="service">
 function Service.finish(i) end
 </script>
-<panel>
+<div>
   {#each Store.tasks as t, i}
-    <line><button on:press={Service.finish(i)} on:longpress={Service.finish(t.title, i)} pending:opacity="0.4"><text pending:scale="0.9">{t.title}</text></button></line>
+    <p><button on:click={Service.finish(i)} on:longpress={Service.finish(t.title, i)}><span>{t.title}</span></button></p>
   {/each}
-  <line><text>{Service.ready and "up" or "down"}</text></line>
-</panel>)",
+  <p><span>{Service.ready and "up" or "down"}</span></p>
+</div>
+<style>
+  button:state(pending) { opacity: 0.4 }
+  button:state(pending) span { scale: 0.9 }
+</style>)",
                    &error);
     CHECK(c != nullptr);
     if (!c) {
@@ -716,44 +721,39 @@ function Service.finish(i) end
     CHECK(r.buttons[1].callPress.function == L"finish" && r.buttons[1].callPress.args.size() == 1 && r.buttons[1].callPress.args[0].number() == 2);
     CHECK(r.buttons[0].callLongpress.args.size() == 2 && r.buttons[0].callLongpress.args[0].string() == L"a");
     CHECK(r.buttons[0].action.empty());
-    auto words = [](const skin::Resolved &res) {
-        std::wstring all;
-        for (const auto &p : res.panels)
-            for (const auto &l : p.lines)
-                for (const auto &t : l.texts) all += t.value + L"|";
-        return all;
-    };
-    CHECK(words(r).find(L"down") != std::wstring::npos);
+    CHECK(boxes::Words(r).find(L"down") != std::wstring::npos);
     m.ready = true;
     m.pending = {r.buttons[1].key};
     const skin::Resolved waiting = instance.Render(m);
-    CHECK(words(waiting).find(L"up") != std::wstring::npos);
-    // The second item's text takes pending:, the first's does not.
+    CHECK(boxes::Words(waiting).find(L"up") != std::wstring::npos);
+    // The second item's button matches :state(pending), the first's does not.
     float first = -1, second = -1;
-    for (const auto &p : waiting.panels)
-        for (const auto &l : p.lines)
-            for (const auto &t : l.texts) {
-                if (t.value == L"a") first = t.live.scale;
-                if (t.value == L"b") second = t.live.scale;
-            }
+    for (const skin::Box *s : boxes::All(waiting, L"span")) {
+        const float scale = s->style.scale ? s->style.scale->first : 1.0f;
+        if (boxes::TextOf(*s) == L"a") first = scale;
+        if (boxes::TextOf(*s) == L"b") second = scale;
+    }
     CHECK(first == 1.0f && second == 0.9f);
+    const std::vector<const skin::Box *> buttons = boxes::All(waiting, L"button");
+    CHECK(buttons.size() == 2 && buttons[0]->style.opacity == 1.0f && buttons[1]->style.opacity == 0.4f);
     CHECK(!(waiting == r));
 }
 
 TEST(BackendHandlersAreCheckedWhereTheyAreWritten) {
     const std::wstring script = L"<script lang=\"lua\" context=\"service\">\nfunction Service.go() end\n</script>\n";
     std::wstring error;
-    CHECK(!Parse(script + L"<panel><line><text on:press={Service.go()}>a</text></line></panel>", &error) &&
+    CHECK(!Parse(script + L"<div><p><span on:click={Service.go()}>a</span></p></div>", &error) &&
           error.find(L"works on a <button>") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button on:hover={Service.go()}><text>a</text></button></line></panel>", &error) &&
-          error.find(L"on:press, on:longpress, on:wheel-up and on:wheel-down") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button on:press={Screen.wake()} on:press={Service.go()}><text>a</text></button></line></panel>", &error) &&
-          error.find(L"the attribute on:press is written twice") != std::wstring::npos);
-    CHECK(Parse(script + L"<panel><line><button on:press={Screen.wake()} on:longpress={Service.go()}><text>a</text></button></line></panel>"));
-    CHECK(!Parse(script + L"<panel><line><text pending:opacity=\"0.5\">a</text></line></panel>", &error) &&
-          error.find(L"pending: works on a <button>") != std::wstring::npos);
-    CHECK(!Parse(script + L"<panel><line><button on:press={Service.go()} pending:size=\"2\"><text>a</text></button></line></panel>", &error));
-    CHECK(Parse(script + L"<panel><line><button on:wheel-up={Service.go()} on:wheel-down={Service.go()} pending:opacity=\"0.5\"><text>a</text></button></line></panel>"));
+    CHECK(!Parse(script + L"<div><p><button on:hover={Service.go()}><span>a</span></button></p></div>", &error) &&
+          error.find(L"on:click, on:longpress, on:wheel-up and on:wheel-down") != std::wstring::npos);
+    CHECK(!Parse(script + L"<div><p><button on:click={Screen.wake()} on:click={Service.go()}><span>a</span></button></p></div>", &error) &&
+          error.find(L"the attribute on:click is written twice") != std::wstring::npos);
+    CHECK(Parse(script + L"<div><p><button on:click={Screen.wake()} on:longpress={Service.go()}><span>a</span></button></p></div>"));
+    // The look while it waits is the sheet's: button:state(pending).
+    CHECK(!Parse(script + L"<div><p><button on:click={Service.go()} pending:opacity=\"0.5\"><span>a</span></button></p></div>", &error) &&
+          error.find(L"button:state(pending)") != std::wstring::npos);
+    CHECK(Parse(script + L"<div><p><button on:wheel-up={Service.go()} on:wheel-down={Service.go()}><span>a</span></button></p></div>"
+                         L"<style>button:state(pending) { opacity: 0.5 }</style>"));
 }
 
 TEST(BackendPressesCallTheBackend) {
@@ -796,7 +796,7 @@ TEST(BackendRefusesToRunOutsideItsSandbox) {
 TEST(BackendScriptsInImportedFilesKeepTheirOwnLines) {
     const std::wstring dir = Scratch(L"imports");
     WriteText(dir + L"\\component.alc", "<meta format=\"2\" name=\"Imports\" author=\"t\"/>\n<import file=\"service.alc\"/>\n"
-                                        "<panel><line><text>x</text></line></panel>\n");
+                                        "<div><p><span>x</span></p></div>\n");
     WriteText(dir + L"\\service.alc", "<store><number id=\"n\"/></store>\n<script lang=\"lua\" context=\"service\">\nStore.n = 1\n</script>\n");
     backend::Script s;
     std::wstring why;
@@ -842,7 +842,7 @@ function Service.where(caller) return caller and caller.settings.rows, Session.s
 onStop(function() print("stopping now") end)
 print("hello from the " .. Session.state .. " screen")
 </script>
-<panel><line><text>{Store.count}</text></line></panel>
+<div><p><span>{Store.count}</span></p></div>
 )");
     std::vector<Message> got;
     backend::Manager::Options o;
@@ -913,7 +913,7 @@ print("hello from the " .. Session.state .. " screen")
 
     // One that fails its first run is a strike, and never up.
     WriteText(dir + L"\\component.alc", "<meta format=\"2\" name=\"x\" author=\"t\"/>\n<script lang=\"lua\" context=\"service\">\nerror('boom')\n"
-                                        "</script>\n<panel><text>a</text></panel>\n");
+                                        "</script>\n<div><span>a</span></div>\n");
     got.clear();
     backend::Manager crashing(o, [&](const Message &x) { got.push_back(x); });
     crashing.Cover({run});
@@ -930,7 +930,7 @@ print("hello from the " .. Session.state .. " screen")
     // A call not answered in time is answered "timeout" here, and the late answer is let go.
     WriteText(dir + L"\\component.alc", "<meta format=\"2\" name=\"x\" author=\"t\"/>\n<script lang=\"lua\" context=\"service\">\n"
                                         "function Service.slow() local x = 0 for i = 1, 20000000 do x = x + i end return x end\n"
-                                        "</script>\n<panel><text>a</text></panel>\n");
+                                        "</script>\n<div><span>a</span></div>\n");
     got.clear();
     o.timeout = 0.02;
     o.limits.instructions = 400'000'000;

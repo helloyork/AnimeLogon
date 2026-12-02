@@ -1,6 +1,6 @@
 // A format 2 component's animated images: APNG and animated WebP taken apart into frames as GIFs
 // are, Lottie animations drawn into frames (here, and in the sandboxed renderer the import uses),
-// the parts an <image> plays (segment, loop), what the import keeps and what the elevated helper
+// the parts an <img> plays (segment, loop), what the import keeps and what the elevated helper
 // lets in.
 #include <d2d1_1.h>
 #include <d2d1_1helper.h>
@@ -355,13 +355,13 @@ TEST(alcanimated_segment_values_read) {
         CHECK(!skin::ParseSegment(wrong, nullptr));
     CHECK(!skin::ParseSegment(std::wstring(65, L'a'), nullptr) && skin::ParseSegment(std::wstring(64, L'a'), nullptr));
 
-    // The reader takes them on an <image>, written or computed; nothing else takes them.
-    CHECK(Compile(L"<panel><image src=\"assets/a.json\" segment=\"play\" loop=\"false\"/></panel>"));
-    CHECK(Compile(L"<panel><image src=\"assets/a.gif\" segment={Time.second % 10 < 5 and \"a\" or \"b\"} loop={true}/></panel>"));
-    CHECK(Fails(L"<panel><image src=\"assets/a.gif\" segment=\"30-12\"/></panel>", L"is not a value for segment"));
-    CHECK(Fails(L"<panel><image src=\"assets/a.gif\" loop=\"once\"/></panel>", L"is not a value for loop"));
-    CHECK(Fails(L"<panel><text segment=\"a\">x</text></panel>", L"has no attribute segment"));
-    CHECK(Fails(L"<panel><image src=\"assets/a.lottie\"/></panel>", L"is not a value for src"));
+    // The reader takes them on an <img>, written or computed; nothing else takes them.
+    CHECK(Compile(L"<div><img src=\"assets/a.json\" segment=\"play\" loop=\"false\"/></div>"));
+    CHECK(Compile(L"<div><img src=\"assets/a.gif\" segment={Time.second % 10 < 5 and \"a\" or \"b\"} loop={true}/></div>"));
+    CHECK(Fails(L"<div><img src=\"assets/a.gif\" segment=\"30-12\"/></div>", L"is not a value for segment"));
+    CHECK(Fails(L"<div><img src=\"assets/a.gif\" loop=\"once\"/></div>", L"is not a value for loop"));
+    CHECK(Fails(L"<div><span segment=\"a\">x</span></div>", L"has no attribute segment"));
+    CHECK(Fails(L"<div><img src=\"assets/a.lottie\"/></div>", L"an <img>'s src is a picture in assets/"));
 
     // What the element holds; a computed value it cannot be keeps the default.
     skin::Text t;
@@ -397,14 +397,16 @@ TEST(alcanimated_parts_are_kept_beside_the_frames) {
 }
 
 TEST(alcanimated_lottie_is_drawn_as_large_as_it_is_shown) {
-    const auto c = Compile(L"<panel size=\"4\"><image src=\"assets/a.json\" size=\"1.5\"/></panel>"
-                           L"<panel><line><image src=\"assets/b.json\" width=\"3\"/></line></panel>");
-    CHECK(c && alc::ImageShare(*c, L"assets/a.json") == 6.0f && alc::ImageShare(*c, L"assets/b.json") == 30.0f &&
+    const auto c = Compile(L"<div size=\"4\"><img src=\"assets/a.json\" style:height=\"1.5em\"/></div>"
+                           L"<div><p><img src=\"assets/b.json\" style:width=\"3em\"/></p></div>");
+    // CSS sizes an image, so each is taken as up to four of its panel's em: 4 em of a panel of size 4
+    // is 16 % of the display's height.
+    CHECK(c && alc::ImageShare(*c, L"assets/a.json") == 16.0f && alc::ImageShare(*c, L"assets/b.json") == 40.0f &&
           alc::ImageShare(*c, L"assets/c.json") == 0.0f);
-    // An image whose src is computed may show any of them, at a computed size of 1 em.
-    const auto d = Compile(L"<panel size={4 + 2}><image src=\"assets/{Time.second}.json\" size={2}/></panel>"
-                           L"<panel size=\"4\"><image src=\"assets/a.json\" size=\"1.5\"/></panel>");
-    CHECK(d && alc::ImageShare(*d, L"assets/a.json") == 10.0f && alc::ImageShare(*d, L"assets/z.json") == 10.0f);
+    // An image whose src is computed may show any of them; a computed panel size counts as 10.
+    const auto d = Compile(L"<div size={4 + 2}><img src=\"assets/{Time.second}.json\" style:height={(2) .. 'em'}/></div>"
+                           L"<div size=\"4\"><img src=\"assets/a.json\" style:height=\"1.5em\"/></div>");
+    CHECK(d && alc::ImageShare(*d, L"assets/a.json") == 40.0f && alc::ImageShare(*d, L"assets/z.json") == 40.0f);
     CHECK(LottieSide(0.0f) == kLottieSideUnseen && LottieSide(4.0f) == 130 && LottieSide(1.0f) == kMinLottieSide &&
           LottieSide(100.0f) == alc::kMaxImageSide);
 }
@@ -575,8 +577,8 @@ TEST(alcanimated_segments_play_on_the_clock) {
     // A part chosen by the data: the battery over half plays "b", else "a", round and round, from
     // when it began.
     Canvas c;
-    CHECK(c.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" "
-                 L"segment={Battery.level > 0.5 and \"b\" or \"a\"}/></panel>"));
+    CHECK(c.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\" "
+                 L"segment={Battery.level > 0.5 and \"b\" or \"a\"}/></div>"));
     c.clock = 10.0;
     CHECK(c.Frame() == 3 && !c.view.Animating());
     c.clock = 10.15;
@@ -593,7 +595,7 @@ TEST(alcanimated_segments_play_on_the_clock) {
 
     // Once, then its last frame, still.
     Canvas once;
-    CHECK(once.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" segment=\"b\" loop=\"false\"/></panel>"));
+    CHECK(once.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\" segment=\"b\" loop=\"false\"/></div>"));
     once.clock = 5.0;
     CHECK(once.Frame() == 3);
     once.clock = 5.25;
@@ -603,7 +605,7 @@ TEST(alcanimated_segments_play_on_the_clock) {
 
     // By frames and by seconds; a name it does not have plays all of it.
     Canvas frames;
-    CHECK(frames.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" segment=\"1-2\"/></panel>"));
+    CHECK(frames.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\" segment=\"1-2\"/></div>"));
     frames.clock = 1.0;
     CHECK(frames.Frame() == 1);
     frames.clock = 1.15;
@@ -611,7 +613,7 @@ TEST(alcanimated_segments_play_on_the_clock) {
     frames.clock = 1.25;
     CHECK(frames.Frame() == 1);
     Canvas seconds;
-    CHECK(seconds.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" segment=\"0.3s-0.5s\"/></panel>"));
+    CHECK(seconds.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\" segment=\"0.3s-0.5s\"/></div>"));
     seconds.clock = 2.0;
     CHECK(seconds.Frame() == 3);
     seconds.clock = 2.15;
@@ -619,7 +621,7 @@ TEST(alcanimated_segments_play_on_the_clock) {
     seconds.clock = 2.25;
     CHECK(seconds.Frame() == 3);
     Canvas unknown;
-    CHECK(unknown.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" segment=\"nosuch\"/></panel>"));
+    CHECK(unknown.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\" segment=\"nosuch\"/></div>"));
     unknown.clock = 3.0;
     CHECK(unknown.Frame() == 0);
     unknown.clock = 3.55;
@@ -628,12 +630,12 @@ TEST(alcanimated_segments_play_on_the_clock) {
     // Posters: the frame of its part that covers the most.
     Canvas poster;
     poster.view.SetPosters(true);
-    CHECK(poster.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\"/></panel>"));
+    CHECK(poster.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\"/></div>"));
     poster.clock = 0.0;
     CHECK(poster.Frame() == 4);
     poster.clock = 0.25;
     CHECK(poster.Frame() == 4 && !poster.view.Animating());
-    CHECK(poster.Show(L"<panel anchor=\"center\" size=\"20\"><image src=\"assets/six.gif\" size=\"2\" segment=\"a\"/></panel>"));
+    CHECK(poster.Show(L"<div anchor=\"center\" size=\"20\"><img src=\"assets/six.gif\" style:height=\"2em\" segment=\"a\"/></div>"));
     CHECK(poster.Frame() == 0);
 }
 
@@ -645,8 +647,8 @@ TEST(alcanimated_import_keeps_frames_and_parts_the_elevated_helper_checks) {
     paths::CreateDirectories(src + L"\\assets");
     const std::string alc =
         "<meta format=\"2\" name=\"Moving\"/>\n"
-        "<panel size=\"4\"><line><image src=\"assets/eq.json\" segment={Time.second % 10 < 5 and \"red\" or \"blue\"}/>"
-        "<image src=\"assets/a.png\"/></line></panel>\n";
+        "<div size=\"1\"><p><img src=\"assets/eq.json\" segment={Time.second % 10 < 5 and \"red\" or \"blue\"}/>"
+        "<img src=\"assets/a.png\"/></p></div>\n";
     ApngFrame red{SolidPng(4, 4, 0, 0, 255)}, blue{SolidPng(4, 4, 255, 0, 0)};
     const std::vector<uint8_t> apng = Apng({red, blue});
     scratch::WriteFileBytes(src + L"\\component.alc", alc.data(), alc.size());
@@ -663,7 +665,8 @@ TEST(alcanimated_import_keeps_frames_and_parts_the_elevated_helper_checks) {
     }
     CHECK(r.ok);
     if (!r.ok) std::printf("  %ls\n", r.error.c_str());
-    // The Lottie animation as frames 130 pixels square (4 % of a 4K display's height, half again),
+    // The Lottie animation as frames 130 pixels square (an image is taken as up to 4 em: 4 % of a 4K
+    // display's height in a panel of size 1, half again),
     // its times and its markers; the APNG's two frames and times, no parts.
     std::vector<uint8_t> first = ReadAll(staged + L"\\images\\eq.json.bmp");
     int w = 0, h = 0;

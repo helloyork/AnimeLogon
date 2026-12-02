@@ -14,6 +14,7 @@
 #include "animelogon/pattern.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
+#include "boxes.h"
 #include "check.h"
 
 using namespace animelogon;
@@ -96,13 +97,13 @@ const wchar_t *const kTodo = LR"(<meta format="2" name="Todo"/>
 <store>
   <number id="left" min="0"/>
 </store>
-<panel>
+<div>
   {#each Feed.tasks as t, i}
-    <line><text>{i}. {t.title}</text></line>
+    <p><span>{i}. {t.title}</span></p>
   {:else}
-    <line><text>nothing</text></line>
+    <p><span>nothing</span></p>
   {/each}
-</panel>
+</div>
 )";
 
 alc::Component Todo() {
@@ -459,11 +460,11 @@ TEST(MarkupReadsTheStore) {
     alc::Moment m;
     // No store yet: the component's own fallback.
     skin::Resolved r = instance.Render(m);
-    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 1 && r.panels[0].lines[0].texts[0].value == L"nothing");
+    CHECK(r.panels.size() == 1 && boxes::Words(r) == L"nothing");
     const Value store = Map({{L"tasks", List({Map({{L"title", Str(L"Milk")}}), Map({{L"title", Str(L"Bread")}})})}});
     m.store = &store;
     r = instance.Render(m);
-    CHECK(r.panels[0].lines.size() == 2 && r.panels[0].lines[1].texts[0].value == L"2. Bread");
+    CHECK(boxes::All(r, L"p").size() == 2 && boxes::TextOf(*boxes::All(r, L"p")[1]) == L"2. Bread");
 }
 
 TEST(AChoiceTakesItsOptionsFromTheStore) {
@@ -576,7 +577,7 @@ TEST(TheServiceKeepsAComponentsStoreInItsFolder) {
 TEST(StoreAndVarDeclareWhatTheyHoldAndTheirDefaults) {
     alc::Component c;
     const std::wstring meta = L"<meta format=\"2\" name=\"S\"/>\n";
-    const std::wstring panel = L"<panel><line><text>x</text></line></panel>";
+    const std::wstring panel = L"<div><p><span>x</span></p></div>";
     CHECK(ReadError(meta + LR"(<feed><text id="city" label="City"/></feed>
 <store>
   <number id="ticked" default="0" min="0"/>

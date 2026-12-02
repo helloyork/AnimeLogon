@@ -22,6 +22,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
+#include "boxes.h"
 #include "check.h"
 #include "stagedcapabilities.h"
 
@@ -280,22 +281,22 @@ TEST(SnapshotsTellPicturesApartByTheirId) {
 
 TEST(AlcReadsPicturesOnlyWhereTheMarkupNamesThem) {
     auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
-    alc::Reads r = reads(L"<permissions><media allow=\"cover\" description=\"What plays\"/></permissions>" L"<panel><line><image src={Media.cover}/></line></panel>");
+    alc::Reads r = reads(L"<permissions><media allow=\"cover\" description=\"What plays\"/></permissions>" L"<div><p><img src={Media.cover}/></p></div>");
     CHECK(r.cover && r.media && !r.picture);
-    r = reads(L"<permissions><user allow=\"picture\" description=\"Your picture\"/></permissions>" L"<panel><line><image src={User.picture or 'assets/me.png'}/></line></panel>");
+    r = reads(L"<permissions><user allow=\"picture\" description=\"Your picture\"/></permissions>" L"<div><p><img src={User.picture or 'assets/me.png'}/></p></div>");
     CHECK(r.picture && !r.cover && !r.media);
-    r = reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><text>{Media.title}</text></panel>");
+    r = reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<div><span>{Media.title}</span></div>");
     CHECK(r.media && !r.cover && !r.picture);
     // Only where <permissions> says so.
     std::wstring error;
-    CHECK(!Compile(kMeta + L"<panel><text>{Media.title}</text></panel>", &error) &&
+    CHECK(!Compile(kMeta + L"<div><span>{Media.title}</span></div>", &error) &&
           error.find(L"Media.title is not declared: add read to <media allow>") != std::wstring::npos);
-    CHECK(!Compile(kMeta + L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><line><image src={Media.cover}/></line></panel>", &error) &&
+    CHECK(!Compile(kMeta + L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<div><p><img src={Media.cover}/></p></div>", &error) &&
           error.find(L"Media.cover is not declared: add cover to <media allow>") != std::wstring::npos);
-    CHECK(!Compile(kMeta + L"<panel><line><image src={User.picture}/></line></panel>", &error) &&
+    CHECK(!Compile(kMeta + L"<div><p><img src={User.picture}/></p></div>", &error) &&
           error.find(L"User.picture is not declared: add picture to <user allow>") != std::wstring::npos);
     // Data pictures are values from data, never written out.
-    CHECK(!Compile(kMeta + L"<panel><image src=\"media.cover#0123456789abcdef\"/></panel>", &error));
+    CHECK(!Compile(kMeta + L"<div><img src=\"media.cover#0123456789abcdef\"/></div>", &error));
     CHECK(alc::IsDataPicture(L"media.cover#0123456789abcdef") && alc::IsDataPicture(L"user.picture#ffffffffffffffff"));
     CHECK(!alc::IsDataPicture(L"media.cover#0123") && !alc::IsDataPicture(L"store.x#0123456789abcdef") &&
           !alc::IsDataPicture(L"media.cover#0123456789ABCDEF") && !alc::IsDataPicture(L"assets/a.png"));
@@ -304,34 +305,39 @@ TEST(AlcReadsPicturesOnlyWhereTheMarkupNamesThem) {
 
 TEST(AlcImageTakesAPictureFromData) {
     const auto c = Compile(kMeta + L"<permissions><media allow=\"cover\" description=\"What plays\"/><user allow=\"picture\" description=\"Your picture\"/></permissions>"
-                                   L"<panel><line><image src={Media.cover} size=\"2\" mask=\"ellipse\"/>"
-                                   L"<image src={User.picture} radius=\"0.3\"/>"
-                                   L"<image src={Media.cover or 'assets/note.svg'}/>"
-                                   L"<text>{Media.cover and 'yes' or 'no'}</text></line></panel>");
+                                   L"<div><p><img src={Media.cover} style=\"height: 2em; border-radius: 50%\"/>"
+                                   L"<img src={User.picture} style=\"border-radius: 0.3em\"/>"
+                                   L"<img src={Media.cover or 'assets/note.svg'}/>"
+                                   L"<span>{Media.cover and 'yes' or 'no'}</span></p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     const alc::Instance instance(c, {});
     const data::Snapshot playing = Playing();
+    // What each <img> shows, and the words.
+    auto shown = [](const skin::Resolved &res, size_t i) {
+        const std::vector<const skin::Box *> imgs = boxes::All(res, L"img");
+        return i < imgs.size() && imgs[i]->item ? imgs[i]->item->value : L"(none)";
+    };
     skin::Resolved r = instance.Render(At(&playing));
-    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == 4);
-    if (r.panels.size() != 1 || r.panels[0].lines[0].texts.size() != 4) return;
-    const auto &t = r.panels[0].lines[0].texts;
+    const std::vector<const skin::Box *> imgs = boxes::All(r, L"img");
+    CHECK(r.panels.size() == 1 && imgs.size() == 3);
+    if (r.panels.size() != 1 || imgs.size() != 3) return;
     const std::wstring cover = alc::DataPictureValue(L"media.cover", playing.cover.id);
     const std::wstring picture = alc::DataPictureValue(L"user.picture", playing.picture.id);
-    CHECK(t[0].image && t[0].value == cover && t[0].ellipse && t[0].size == 2.0f);
-    CHECK(t[1].image && t[1].value == picture && t[1].radius == 0.3f);
-    CHECK(t[2].value == cover && t[3].value == L"yes");
+    CHECK(shown(r, 0) == cover && imgs[0]->style.height.rem == 2.0f && imgs[0]->style.radius[0][0].pct == 50.0f);
+    CHECK(shown(r, 1) == picture && imgs[1]->style.radius[0][0].rem == 0.3f);
+    CHECK(shown(r, 2) == cover && boxes::Words(r) == L"yes");
     CHECK(r.pictures.size() == 2 && r.pictures.count(cover) && r.pictures.count(picture));
     CHECK(r.pictures.count(cover) && r.pictures.at(cover).width == 64);
     // Nothing plays: no cover, as with any data that has no value, and the fallback shows.
     data::Snapshot stopped = playing;
     stopped.media = data::Media{};
     r = instance.Render(At(&stopped));
-    CHECK(r.panels[0].lines[0].texts[0].value.empty() && r.panels[0].lines[0].texts[2].value == L"assets/note.svg");
-    CHECK(r.panels[0].lines[0].texts[3].value == L"no" && !r.pictures.count(cover));
+    CHECK(shown(r, 0).empty() && shown(r, 2) == L"assets/note.svg");
+    CHECK(boxes::Words(r) == L"no" && !r.pictures.count(cover));
     // The account picture is the person's own: none on the start-up screen.
     r = instance.Render(At(&playing, false));
-    CHECK(r.panels[0].lines[0].texts[1].value.empty() && !r.pictures.count(picture));
+    CHECK(shown(r, 1).empty() && !r.pictures.count(picture));
     // A new cover is a new value, so the renderer knows to draw it again.
     data::Snapshot next = playing;
     next.cover = Solid(64, 64, 255, 0, 0);
@@ -340,9 +346,9 @@ TEST(AlcImageTakesAPictureFromData) {
 }
 
 TEST(SkinViewDrawsAPictureFromDataMaskedAsAnAssetIs) {
-    const auto c = Compile(kMeta + L"<permissions><media allow=\"cover\" description=\"What plays\"/></permissions>" L"<panel anchor=\"center\" size=\"20\"><line>"
-                                   L"<image src={Media.cover} size=\"4\" width=\"4\" fit=\"cover\" mask=\"ellipse\"/>"
-                                   L"</line></panel>");
+    const auto c = Compile(kMeta + L"<permissions><media allow=\"cover\" description=\"What plays\"/></permissions>" L"<div anchor=\"center\" size=\"20\"><p>"
+                                   L"<img src={Media.cover} style=\"width: 4em; height: 4em; object-fit: cover; border-radius: 50%\"/>"
+                                   L"</p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     Picture background;
@@ -384,37 +390,37 @@ TEST(SkinViewDrawsAPictureFromDataMaskedAsAnAssetIs) {
 }
 
 TEST(CapabilitiesComeFromWhatAComponentDoes) {
-    CHECK(IdsOf(L"<panel><text>{Time.text} {Battery.percent} {System.cpu}</text></panel>").empty());
-    CHECK(IdsOf(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><text>{Media.title}</text></panel>") == std::vector<std::string>{"media"});
-    CHECK((IdsOf(L"<permissions><media allow=\"read cover\" description=\"What plays\"/></permissions>" L"<panel><line><image src={Media.cover}/></line></panel>") ==
+    CHECK(IdsOf(L"<div><span>{Time.text} {Battery.percent} {System.cpu}</span></div>").empty());
+    CHECK(IdsOf(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<div><span>{Media.title}</span></div>") == std::vector<std::string>{"media"});
+    CHECK((IdsOf(L"<permissions><media allow=\"read cover\" description=\"What plays\"/></permissions>" L"<div><p><img src={Media.cover}/></p></div>") ==
            std::vector<std::string>{"media", "cover"}));
-    CHECK(IdsOf(L"<permissions><user allow=\"picture\" description=\"Your picture\"/></permissions>" L"<panel><line><image src={User.picture}/></line></panel>") == std::vector<std::string>{"picture"});
-    CHECK((IdsOf(L"<permissions><media allow=\"toggle\" description=\"What plays\"/></permissions>" L"<panel><button on:press={Media.toggle()}><text>p</text></button></panel>") ==
+    CHECK(IdsOf(L"<permissions><user allow=\"picture\" description=\"Your picture\"/></permissions>" L"<div><p><img src={User.picture}/></p></div>") == std::vector<std::string>{"picture"});
+    CHECK((IdsOf(L"<permissions><media allow=\"toggle\" description=\"What plays\"/></permissions>" L"<div><button on:click={Media.toggle()}><span>p</span></button></div>") ==
            std::vector<std::string>{"media_control"}));
-    CHECK(IdsOf(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<panel><button on:press={System.stepVolume(0.05)}><text>+</text></button></panel>") ==
+    CHECK(IdsOf(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<div><button on:click={System.stepVolume(0.05)}><span>+</span></button></div>") ==
           std::vector<std::string>{"volume"});
-    CHECK(IdsOf(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<panel><button on:longpress={System.toggleMute()} on:press={Screen.wake()}><text>m</text></button></panel>") ==
+    CHECK(IdsOf(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions>" L"<div><button on:longpress={System.toggleMute()} on:click={Screen.wake()}><span>m</span></button></div>") ==
           std::vector<std::string>{"volume"});
-    CHECK(IdsOf(L"<permissions><system allow=\"brightness\" description=\"The machine\"/></permissions>" L"<panel><line><slider bind:value={System.brightness}/></line></panel>") ==
+    CHECK(IdsOf(L"<permissions><system allow=\"brightness\" description=\"The machine\"/></permissions>" L"<div><p><input type=\"range\" bind:value={System.brightness}></p></div>") ==
           std::vector<std::string>{"brightness"});
     // What is not declared is not done: the component does not read.
     std::wstring undeclared;
-    CHECK(!Compile(kMeta + L"<panel><button on:press={Media.toggle()}><text>p</text></button></panel>", &undeclared) &&
+    CHECK(!Compile(kMeta + L"<div><button on:click={Media.toggle()}><span>p</span></button></div>", &undeclared) &&
           undeclared.find(L"Media.toggle is not declared: add toggle to <media allow>") != std::wstring::npos);
-    CHECK(IdsOf(L"<panel><button on:press={Screen.displayOff()}><text>o</text></button><button on:press={Component.nextPage()}>"
-                L"<text>n</text></button></panel>")
+    CHECK(IdsOf(L"<div><button on:click={Screen.displayOff()}><span>o</span></button><button on:click={Component.nextPage()}>"
+                L"<span>n</span></button></div>")
               .empty());
-    CHECK(IdsOf(L"<panel><sound src=\"assets/a.wav\"/><text>x</text></panel>") == std::vector<std::string>{"sounds"});
-    CHECK(IdsOf(L"<panel><button on:press={Screen.wake()} sound=\"assets/c.m4a\"><text>x</text></button></panel>") ==
+    CHECK(IdsOf(L"<div><sound src=\"assets/a.wav\"/><span>x</span></div>") == std::vector<std::string>{"sounds"});
+    CHECK(IdsOf(L"<div><button on:click={Screen.wake()} sound=\"assets/c.m4a\"><span>x</span></button></div>") ==
           std::vector<std::string>{"sounds"});
     // Data the person fills in on the Feed page, which every person on the computer shares.
     CHECK(IdsOf(L"<feed><list id=\"tasks\" label=\"Tasks\"><text id=\"title\" label=\"Task\"/></list></feed>"
-                L"<panel><text>{Feed.tasks}</text></panel>") == std::vector<std::string>{"feed"});
-    CHECK(IdsOf(L"<feed><note text=\"Only words.\"/></feed><panel><text>x</text></panel>").empty());
+                L"<div><span>{Feed.tasks}</span></div>") == std::vector<std::string>{"feed"});
+    CHECK(IdsOf(L"<feed><note text=\"Only words.\"/></feed><div><span>x</span></div>").empty());
     const auto keyed = Compile(L"<meta format=\"2\" name=\"Test\" pages=\"2\"/>\n<permissions>"
                                L"<keys key=\"space\" action={Component.nextPage()} description=\"Shows the next page\"/>"
                                L"<keys key=\"f5\" action={Media.next()} description=\"Skips to the next track\"/>" 
-                               L"<media allow=\"next\" description=\"Skips to the next track\"/></permissions><panel><text>x</text></panel>");
+                               L"<media allow=\"next\" description=\"Skips to the next track\"/></permissions><div><span>x</span></div>");
     CHECK(keyed != nullptr);
     if (keyed) {
         const std::vector<alc::Capability> list = alc::CapabilitiesOf(*keyed);
@@ -423,9 +429,9 @@ TEST(CapabilitiesComeFromWhatAComponentDoes) {
     }
     // Every line has its words: the name and what it means.
     const auto all = Compile(kMeta + L"<permissions><keys key=\"a\" action={Media.next()} description=\"a\"/>" L"<media allow=\"read cover next\" description=\"What plays\"/><user allow=\"picture\" description=\"Your picture\"/><system allow=\"volume brightness\" description=\"The machine\"/></permissions>"
-                                     L"<panel><line><image src={Media.cover}/>"
-                                     L"<image src={User.picture}/><slider bind:value={System.volume}/>"
-                                     L"<slider bind:value={System.brightness}/></line><sound src=\"assets/a.wav\"/></panel>");
+                                     L"<div><p><img src={Media.cover}/>"
+                                     L"<img src={User.picture}/><input type=\"range\" bind:value={System.volume}>"
+                                     L"<input type=\"range\" bind:value={System.brightness}></p><sound src=\"assets/a.wav\"/></div>");
     CHECK(all && Ids(alc::CapabilitiesOf(*all)).size() == 8);
     if (all)
         for (const alc::Capability &cap : alc::CapabilitiesOf(*all)) {
@@ -439,13 +445,13 @@ TEST(StagedComponentsListWhatTheyCanDoOncePerComponent) {
     const std::wstring dir = Temp(L"staged-caps-");
     // A component's import, and a theme package's with two components, one of them listed.
     const std::wstring cover = L"<meta format=\"2\" name=\"Cover\"/>\n" L"<permissions><media allow=\"read cover\" description=\"What plays\"/></permissions>"
-                               L"<panel><line><image src={Media.cover}/></line></panel>";
+                               L"<div><p><img src={Media.cover}/></p></div>";
     WriteText(dir + L"\\component.alc", ToUtf8(cover));
     const std::wstring package = Temp(L"staged-theme-");
     CreateDirectoryW((package + L"\\components").c_str(), nullptr);
     for (const wchar_t *name : {L"one", L"two"}) CreateDirectoryW((package + L"\\components\\" + name).c_str(), nullptr);
     WriteText(package + L"\\components\\one\\component.alc", ToUtf8(cover));
-    WriteText(package + L"\\components\\two\\component.alc", ToUtf8(L"<meta format=\"2\"/>\n<panel><text>{Time.text}</text></panel>"));
+    WriteText(package + L"\\components\\two\\component.alc", ToUtf8(L"<meta format=\"2\"/>\n<div><span>{Time.text}</span></div>"));
     const std::vector<app::ComponentCapabilities> list = app::StagedCapabilities({dir, package});
     CHECK(list.size() == 1 && list[0].name == L"Cover" && Ids(list[0].capabilities) == std::vector<std::string>({"media", "cover"}));
     CHECK(app::StagedCapabilities({package + L"\\components\\two"}).empty());

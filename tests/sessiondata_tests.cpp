@@ -16,6 +16,7 @@
 #include "animelogon/livepicture.h"
 #include "animelogon/sessiondata.h"
 #include "animelogon/text.h"
+#include "boxes.h"
 #include "check.h"
 
 using namespace animelogon;
@@ -56,15 +57,7 @@ std::shared_ptr<const alc::Component> Compile(const std::wstring &text) {
     return c;
 }
 
-std::wstring Words(const skin::Resolved &r) {
-    std::wstring out;
-    for (const skin::Panel &p : r.panels)
-        for (size_t l = 0; l < p.lines.size(); ++l) {
-            if (l) out += L"|";
-            for (size_t t = 0; t < p.lines[l].texts.size(); ++t) out += (t ? L" " : L"") + p.lines[l].texts[t].value;
-        }
-    return out;
-}
+using boxes::Words;
 
 }  // namespace
 
@@ -136,11 +129,11 @@ TEST(SnapshotsTellSessionDataApart) {
 
 TEST(MarkupReadsSessionDataOnlyOnItsPersonsLockScreen) {
     const auto c = Compile(L"<permissions><notifications allow=\"read\" description=\"n\"/><calendar allow=\"read\" description=\"c\"/><focus allow=\"read\" description=\"f\"/></permissions>"
-                           L"<panel><line><text>{Notifications.count} {Notifications.latest[1].app} {Notifications.latest[1].title} "
-                           L"{Notifications.latest[1].minutesAgo} {0 + #Notifications.latest}</text></line>"
-                           L"<line><text>{Calendar.title} @ {Calendar.location} in {Calendar.minutes} {Calendar.ongoing and 'now' or 'later'} "
-                           L"{Calendar.today and 'today' or Calendar.dayname} {Calendar.time}</text></line>"
-                           L"<line><text>{Focus.active and 'focus' or 'free'} {Focus.doNotDisturb and 'dnd' or 'open'}</text></line></panel>");
+                           L"<div><p><span>{Notifications.count} {Notifications.latest[1].app} {Notifications.latest[1].title} "
+                           L"{Notifications.latest[1].minutesAgo} {0 + #Notifications.latest}</span></p>"
+                           L"<p><span>{Calendar.title} @ {Calendar.location} in {Calendar.minutes} {Calendar.ongoing and 'now' or 'later'} "
+                           L"{Calendar.today and 'today' or Calendar.dayname} {Calendar.time}</span></p>"
+                           L"<p><span>{Focus.active and 'focus' or 'free'} {Focus.doNotDisturb and 'dnd' or 'open'}</span></p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     const alc::Reads reads = alc::ReadsOf(*c);
@@ -196,13 +189,13 @@ TEST(MarkupReadsSessionDataOnlyOnItsPersonsLockScreen) {
 }
 
 TEST(TheInstallConfirmationListsSessionData) {
-    const auto c = Compile(L"<permissions><notifications allow=\"read\" description=\"n\"/><calendar allow=\"read\" description=\"c\"/><focus allow=\"read\" description=\"f\"/></permissions>" L"<panel><line><text>{Notifications.count} {Calendar.title} {Focus.active}</text></line></panel>");
+    const auto c = Compile(L"<permissions><notifications allow=\"read\" description=\"n\"/><calendar allow=\"read\" description=\"c\"/><focus allow=\"read\" description=\"f\"/></permissions>" L"<div><p><span>{Notifications.count} {Calendar.title} {Focus.active}</span></p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     std::vector<std::string> ids;
     for (const alc::Capability &cap : alc::CapabilitiesOf(*c)) ids.push_back(cap.id);
     CHECK((ids == std::vector<std::string>{"notifications", "calendar", "focus"}));
-    const auto only = Compile(L"<permissions><focus allow=\"read\" description=\"f\"/></permissions><panel><line><text>{Focus.doNotDisturb}</text></line></panel>");
+    const auto only = Compile(L"<permissions><focus allow=\"read\" description=\"f\"/></permissions><div><p><span>{Focus.doNotDisturb}</span></p></div>");
     ids.clear();
     for (const alc::Capability &cap : alc::CapabilitiesOf(*only)) ids.push_back(cap.id);
     CHECK((ids == std::vector<std::string>{"focus"}));

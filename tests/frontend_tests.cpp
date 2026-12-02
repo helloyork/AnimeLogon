@@ -2,6 +2,7 @@
 // takes from it (variables, handlers, sliders), the messages between the lock screen and the script's
 // sandbox, the script's API run in this process, the backend's signals, and frontend.exe in its
 // sandbox on this machine with the screen's side around it.
+#include "boxes.h"
 #include "check.h"
 
 #include <windows.h>
@@ -220,8 +221,8 @@ TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
                                  L"function quiet() System.setVolume(0.1) Screen.wake() Component.setPage(2) end\n"
                                  L"local b = Battery\n"
                                  L"</script>\n"
-                                 L"<panel><line><button on:press={turn(2)}><text>{page}</text></button><slider bind:value={level}/>"
-                                 L"{#each items as it}<text>{it}</text>{/each}</line></panel>");
+                                 L"<div><p><button on:click={turn(2)}><span>{page}</span></button><input type=\"range\" bind:value={level}>"
+                                 L"{#each items as it}<span>{it}</span>{/each}</p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     CHECK((std::set<std::wstring>(c->variables.begin(), c->variables.end()) == std::set<std::wstring>{L"page", L"items", L"level"}));
@@ -263,7 +264,7 @@ TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
     CHECK(alc::ReadsOf(*c).system && alc::ReadsOf(*c).script);
 
     // What a frontend script may not say, refused as the component is read.
-    const std::wstring tail = L"</script><panel><text>x</text></panel>";
+    const std::wstring tail = L"</script><div><span>x</span></div>";
     // Names that are not reserved are the script's; setting a reserved one fails as it runs.
     CHECK(Parse(kMeta + L"<script lang=\"lua\">\nstore = {}\nfunction time() end\n" + tail) != nullptr);
     CHECK(Parse(kMeta + L"<script lang=\"lua\">\nlocal time = 1\nlocal t = { media = 2 }\n" + tail) != nullptr);
@@ -298,7 +299,7 @@ TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
     CHECK(Refused(open + L"<media allow=\"read stop\" description=\"x\"/>" + shut, L"not stop"));
     CHECK(Refused(open + L"<launch app=\"notepad\" description=\"x\"/>" + shut, L"not <launch>"));
     CHECK(Refused(kMeta + L"<permissions deny=\"all\"></permissions>" + script, L"<permissions> has no attributes"));
-    CHECK(Refused(kMeta + L"<panel><permissions></permissions><text>x</text></panel>", L"belongs at the top of the file"));
+    CHECK(Refused(kMeta + L"<div><permissions></permissions><span>x</span></div>", L"belongs at the top of the file"));
     // Written more than once, it is one declaration.
     const auto twice = Parse(open + L"<system allow=\"volume\" description=\"a\"/>" + L"</permissions><permissions>" +
                              L"<user allow=\"picture\" description=\"b\"/>" + shut);
@@ -313,19 +314,19 @@ TEST(FrontendComponentNamesItsVariablesMethodsAndKeys) {
                   L"the key space: Media.next is not declared: add next to <media allow>"));
     CHECK(Refused(open + L"<keys key=\"space\" action={go()} description=\"x\"/><keys key=\"space\" action={go()} description=\"y\"/>" + shut,
                   L"the key space is taken twice"));
-    CHECK(Refused(open + L"<keys key=\"space\" action={go()} description=\"x\"/></permissions><panel><text>x</text></panel>",
+    CHECK(Refused(open + L"<keys key=\"space\" action={go()} description=\"x\"/></permissions><div><span>x</span></div>",
                   L"go needs a frontend script"));
     CHECK(Refused(open + L"<keys key=\"space\" action={Service.go()} description=\"x\"/>" + shut, L"Service.go needs a backend script"));
     CHECK(Refused(open + L"<keys key=\"space\" action={Time.now()} description=\"x\"/>" + shut, L"not Time.now"));
     // A slider on a name alone needs a frontend script to own it.
-    CHECK(Refused(kMeta + L"<panel><line><slider bind:value={level}/></line></panel>", L"unknown name level"));
-    CHECK(Refused(kMeta + L"<script lang=\"lua\">x = 1</script><panel><line><slider bind:value={a.b}/></line></panel>", L"a <slider> sets"));
+    CHECK(Refused(kMeta + L"<div><p><input type=\"range\" bind:value={level}></p></div>", L"unknown name level"));
+    CHECK(Refused(kMeta + L"<script lang=\"lua\">x = 1</script><div><p><input type=\"range\" bind:value={a.b}></p></div>", L"a slider sets"));
 }
 
 TEST(FrontendVariablesHandlersAndSlidersReachTheMarkup) {
     const auto c = Parse(kMeta + L"<script lang=\"lua\">page = 1 level = 0.5 function turn(n) page = n end</script>\n"
-                                 L"<panel><line><button on:press={turn(page + 1)}><text>page {page}</text></button>"
-                                 L"<slider bind:value={level}/></line></panel>");
+                                 L"<div><p><button on:click={turn(page + 1)}><span>page {page}</span></button>"
+                                 L"<input type=\"range\" bind:value={level}></p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     alc::Instance instance(c, {});
@@ -334,7 +335,7 @@ TEST(FrontendVariablesHandlersAndSlidersReachTheMarkup) {
     const expr::Value vars = Record({{L"page", Num(2)}, {L"level", Num(0.75)}});
     m.script = &vars;
     const skin::Resolved r = instance.Render(m);
-    CHECK(r.panels.size() == 1 && !r.panels[0].lines.empty() && r.panels[0].lines[0].texts[0].value == L"page 2");
+    CHECK(r.panels.size() == 1 && boxes::Words(r) == L"page 2");
     CHECK(r.buttons.size() == 2);
     if (r.buttons.size() == 2) {
         CHECK(r.buttons[0].callPress.script && r.buttons[0].callPress.function == L"turn" && r.buttons[0].callPress.args.size() == 1 &&
@@ -345,7 +346,7 @@ TEST(FrontendVariablesHandlersAndSlidersReachTheMarkup) {
     alc::Moment bare;
     GetLocalTime(&bare.local);
     const skin::Resolved r2 = instance.Render(bare);
-    CHECK(!r2.panels.empty() && r2.panels[0].lines[0].texts[0].value == L"page ");
+    CHECK(!r2.panels.empty() && boxes::Words(r2) == L"page");
     // What a frontend script reads as data.
     data::Snapshot snapshot;
     snapshot.battery.state = data::BatteryState::Discharging;
@@ -436,7 +437,7 @@ TEST(FrontendScriptsShowTheirVariablesAfterEachRun) {
 TEST(FrontendVariablesAreReadByNameCheckedAndKept) {
     Bench b;
     b.alc = ToUtf8(kMeta + L"<var><number id=\"page\" default=\"1\" min=\"1\"/><toggle id=\"open\" default=\"false\"/>"
-                           L"<text id=\"label\" max=\"5\"/></var>\n<script lang=\"lua\">\n</script>\n<panel><text>{page}</text></panel>");
+                           L"<text id=\"label\" max=\"5\"/></var>\n<script lang=\"lua\">\n</script>\n<div><span>{page}</span></div>");
     CHECK(b.Start("function turn() page = page + 1 end\n"
                   "bad = pcall(function() page = 'two' end)\nlow = pcall(function() page = 0 end)\n"
                   "long = pcall(function() label = 'too long' end)\nstarted = open\nnone = label == nil\n",
@@ -457,9 +458,9 @@ TEST(FrontendVariablesAreReadByNameCheckedAndKept) {
     // holds at most kMaxVars.
     std::wstring many;
     for (size_t i = 0; i <= alc::kMaxVars; ++i) many += L"<number id=\"v" + std::to_wstring(i) + L"\"/>";
-    const std::wstring script = L"<script lang=\"lua\">\n</script><panel><text>x</text></panel>";
+    const std::wstring script = L"<script lang=\"lua\">\n</script><div><span>x</span></div>";
     CHECK(Refused(kMeta + L"<var>" + many + L"</var>" + script, L"declares at most 16 keys"));
-    CHECK(Refused(kMeta + L"<var><number id=\"page\"/></var><panel><text>x</text></panel>", L"needs <script lang=\"lua\">"));
+    CHECK(Refused(kMeta + L"<var><number id=\"page\"/></var><div><span>x</span></div>", L"needs <script lang=\"lua\">"));
     CHECK(Refused(kMeta + L"<var><number id=\"every\"/></var>" + script, L"every is a reserved name"));
 }
 
@@ -517,7 +518,7 @@ TEST(FrontendScriptsCallAnimeLogonsMethods) {
     // With its component.alc, one <permissions> does not declare fails where it is called.
     Bench declared;
     declared.alc = ToUtf8(kMeta + L"<permissions><media allow=\"pause\" description=\"Pauses what plays\"/></permissions>\n"
-                                  L"<script lang=\"lua\">\n</script><panel><text>x</text></panel>");
+                                  L"<script lang=\"lua\">\n</script><div><span>x</span></div>");
     CHECK(declared.Start("paused = pcall(Media.pause)\nok, why = pcall(Media.next)\n", {L"paused", L"ok", L"why"}));
     CHECK(declared.Shown(L"paused").boolean() && !declared.Shown(L"ok").boolean());
     CHECK(declared.Shown(L"why").string().find(L"Media.next is not declared: add next to <media allow>") != std::wstring::npos);
@@ -529,7 +530,7 @@ TEST(FrontendScriptsReadWhatTheComponentFetches) {
                                       L"<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>"
                                       L"<fetch id=\"wx\" type=\"json\" url=\"https://api.example.com/now\"/>"
                                       L"<fetch id=\"per\" type=\"text\" url=\"https://api.example.com/{Settings.city}\"/>"
-                                      L"<script lang=\"lua\">\n</script><panel><text>x</text></panel>";
+                                      L"<script lang=\"lua\">\n</script><div><span>x</span></div>";
     const auto c = Parse(text);
     CHECK(c != nullptr);
     if (!c) return;
@@ -563,8 +564,8 @@ TEST(FrontendAndMarkupSeeWhichSecretsAreFilledInNeverAValue) {
     const std::wstring text = kMeta + L"<feed><secret id=\"token\" label=\"Token\"/><secret id=\"other\" label=\"Other\"/></feed>"
                                       L"<permissions><http url=\"https://api.example.com/*\" description=\"x\"/></permissions>"
                                       L"<script lang=\"lua\">\n</script>"
-                                      L"<panel><line><text>{Secret.token and \"Connected\" or \"Fill in the token\"}</text><text>{Secret.token}</text>"
-                                      L"<text>{Secret.other and \"yes\" or \"no\"}</text></line></panel>";
+                                      L"<div><p><span>{Secret.token and \"Connected\" or \"Fill in the token\"}</span> <span>{Secret.token}</span>"
+                                      L"<span>{Secret.other and \"yes\" or \"no\"}</span></p></div>";
     const auto c = Parse(text);
     CHECK(c != nullptr);
     if (!c) return;
@@ -576,16 +577,17 @@ TEST(FrontendAndMarkupSeeWhichSecretsAreFilledInNeverAValue) {
     GetLocalTime(&m.local);
     m.secrets = &filled;
     const skin::Resolved r = instance.Render(m);
-    CHECK(!r.panels.empty() && r.panels[0].lines[0].texts.size() == 3 && r.panels[0].lines[0].texts[0].value == L"Connected" &&
-          r.panels[0].lines[0].texts[1].value == L"<secret token>" && r.panels[0].lines[0].texts[2].value == L"no");
+    const std::vector<const skin::Box *> spans = boxes::All(r, L"span");
+    CHECK(spans.size() == 3 && boxes::TextOf(*spans[0]) == L"Connected" && boxes::TextOf(*spans[1]) == L"<secret token>" &&
+          boxes::TextOf(*spans[2]) == L"no");
     alc::Moment none;
     GetLocalTime(&none.local);
     const skin::Resolved r2 = instance.Render(none);
-    CHECK(!r2.panels.empty() && r2.panels[0].lines[0].texts[0].value == L"Fill in the token");
+    CHECK(!boxes::All(r2, L"span").empty() && boxes::TextOf(*boxes::All(r2, L"span")[0]) == L"Fill in the token");
     // Only the component's secrets, and only whole.
     std::wstring why;
-    CHECK(!Parse(kMeta + L"<panel><text>{Secret.token}</text></panel>", &why) && why.find(L"there is no <secret id=\"token\">") != std::wstring::npos);
-    CHECK(!Parse(kMeta + L"<feed><secret id=\"token\" label=\"T\"/></feed><panel><text>{Secret.token.value}</text></panel>", &why) &&
+    CHECK(!Parse(kMeta + L"<div><span>{Secret.token}</span></div>", &why) && why.find(L"there is no <secret id=\"token\">") != std::wstring::npos);
+    CHECK(!Parse(kMeta + L"<feed><secret id=\"token\" label=\"T\"/></feed><div><span>{Secret.token.value}</span></div>", &why) &&
           why.find(L"read whole") != std::wstring::npos);
     // The frontend script: the object, whose :read() gives "" and which shows as "<secret token>".
     Bench b;
@@ -641,7 +643,7 @@ TEST(FrontendScriptsCallTheBackendAndWait) {
 TEST(FrontendScriptsHearSignalsSessionsAndTime) {
     Bench b;
     b.alc = ToUtf8(kMeta + L"<signal name=\"ping\" handler={onPing}/>\n<script lang=\"lua\" context=\"service\">\n</script>\n"
-                           L"<script lang=\"lua\">\n</script>\n<panel><text>x</text></panel>");
+                           L"<script lang=\"lua\">\n</script>\n<div><span>x</span></div>");
     CHECK(b.Start("got = nil\nwho = nil\nticks = 0\n"
                   "function onPing(v) got = v end\n"
                   "onChange(function(what) if what == 'Session' then who = Session.state end end)\n"
@@ -687,7 +689,7 @@ TEST(BackendSignalsGoToItsFrontendScripts) {
                    "none = Signals.nothing == nil\n";
     start.bytes = ToUtf8(kMeta + L"<signal name=\"hello\" handler={a}/><signal name=\"all\" handler={a}/><signal name=\"byid\" handler={a}/>"
                                  L"<signal name=\"flood\" handler={a}/>\n<script lang=\"lua\" context=\"service\">\n</script>\n"
-                                 L"<script lang=\"lua\">\n</script>\n<panel><text>x</text></panel>");
+                                 L"<script lang=\"lua\">\n</script>\n<div><span>x</span></div>");
     start.instructions = 2'000'000;
     start.memory = 32ull * 1024 * 1024;
     start.instances = {{L"c1", L"i1", L"t1", L"d1", {}, {}}};
@@ -742,7 +744,7 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"function back() local m = Media m.seek(-5) end\n"
                                            L"function toggle() open = not open end\n"
                                            L"</script>\n"
-                                           L"<panel><line><button on:press={turn()}><text>{page} {open} {why} {rows}</text></button></line></panel>");
+                                           L"<div><p><button on:click={turn()}><span>{page} {open} {why} {rows}</span></button></p></div>");
     WriteText(dir + L"\\component.alc", alc);
     std::wstring why;
     auto c = std::make_shared<alc::Component>();

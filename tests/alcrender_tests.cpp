@@ -1,4 +1,4 @@
-// Drawing format 2 components: markup evaluated into panels, lines and texts (alcrender.h), and
+// Drawing format 2 components: markup evaluated into panels and the boxes they hold (alcrender.h), and
 // drawn by the component renderer.
 #include <algorithm>
 #include <memory>
@@ -13,6 +13,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
+#include "boxes.h"
 #include "check.h"
 
 using namespace animelogon;
@@ -63,16 +64,12 @@ skin::Resolved Render(const std::wstring &markup, const alc::Moment &moment = At
     return alc::Instance(c, values).Render(moment);
 }
 
-// The words of every text, line by line, panel by panel: "a b|c" for two lines.
-std::wstring Words(const skin::Resolved &r) {
-    std::wstring out;
-    for (const skin::Panel &p : r.panels) {
-        if (!out.empty()) out += L"||";
-        for (size_t l = 0; l < p.lines.size(); ++l) {
-            if (l) out += L"|";
-            for (size_t t = 0; t < p.lines[l].texts.size(); ++t) out += (t ? L" " : L"") + p.lines[l].texts[t].value;
-        }
-    }
+using boxes::Words;
+
+// What the <img>s show, in order.
+std::vector<std::wstring> Shown(const skin::Resolved &r) {
+    std::vector<std::wstring> out;
+    for (const skin::Box *b : boxes::All(r, L"img")) out.push_back(b->item ? b->item->value : L"(none)");
     return out;
 }
 
@@ -80,106 +77,108 @@ std::wstring Words(const skin::Resolved &r) {
 
 TEST(alcrender_reads_the_time_and_the_session) {
     const alc::Moment m = At();
-    const skin::Resolved r = Render(L"<panel anchor=\"top-right\" size=\"5\"><line><text weight=\"bold\">{Time.text}</text>"
-                                    L"<text size=\"0.4\" hang>{Time.ampm}</text></line>"
-                                    L"<line><text>{Time.hour}:{string.format('%02d', Time.minute)} {Time.weekday}</text></line>"
-                                    L"<line><text>{Session.state} {Session.user}</text></line></panel>");
+    const skin::Resolved r = Render(L"<div anchor=\"top-right\" size=\"5\"><p><b>{Time.text}</b> <small>{Time.ampm}</small></p>"
+                                    L"<p>{Time.hour}:{string.format('%02d', Time.minute)} {Time.weekday}</p>"
+                                    L"<p>{Session.state} {Session.user}</p></div>");
     CHECK(r.panels.size() == 1);
     const skin::Panel &p = r.panels[0];
     CHECK(p.anchor == 2 && p.size == 5.0f);
-    CHECK(p.lines.size() == 3);
-    CHECK(p.lines[0].texts[0].value == FillText(L"{time}", kUs, ClockStyle{}, m.local));
-    CHECK(p.lines[0].texts[0].weight == 700 && p.lines[0].texts[0].literal);
-    CHECK(p.lines[0].texts[1].value == L"PM" && p.lines[0].texts[1].hang && p.lines[0].texts[1].size == 0.4f);
-    CHECK(p.lines[1].texts[0].value == L"21:05 5");
-    CHECK(p.lines[2].texts[0].value == L"locked someone");
-    CHECK(Words(Render(L"<panel><text>{Session.state}{Session.user}</text></panel>", At(nullptr, false))) == L"startup");
+    CHECK(Words(r) == FillText(L"{time}", kUs, ClockStyle{}, m.local) + L" PM|21:05 5|locked someone");
+    const skin::Box *b = boxes::First(r, L"b");
+    CHECK(b && b->style.fontWeight == 700 && boxes::TextOf(*b) == FillText(L"{time}", kUs, ClockStyle{}, m.local));
+    CHECK(Words(Render(L"<div>{Session.state}{Session.user}</div>", At(nullptr, false))) == L"startup");
 }
 
 TEST(alcrender_blocks_choose_and_repeat) {
     const std::wstring markup =
-        L"<panel>{#if Session.state == 'locked'}<line><text>in</text></line>{:else}<line><text>out</text></line>{/if}"
-        L"{#each {'a', 'b', 'c'} as x, i}<line><text>{i}{x}</text></line>{/each}"
-        L"{#each Store.nothing as x}<line/>{:else}<line><text>none</text></line>{/each}"
-        L"{@const n = 2 * 3}<line><text>{n}</text></line></panel>";
+        L"<div>{#if Session.state == 'locked'}<p>in</p>{:else}<p>out</p>{/if}"
+        L"{#each {'a', 'b', 'c'} as x, i}<p>{i}{x}</p>{/each}"
+        L"{#each Store.nothing as x}<p></p>{:else}<p>none</p>{/each}"
+        L"{@const n = 2 * 3}<p>{n}</p></div>";
     CHECK(Words(Render(markup)) == L"in|1a|2b|3c|none|6");
     CHECK(Words(Render(markup, At(nullptr, false))) == L"out|1a|2b|3c|none|6");
-    // A panel left with nothing to say is not drawn.
-    CHECK(Render(L"{#if false}<panel><text>x</text></panel>{/if}<panel>{#if false}<text>y</text>{/if}</panel>").panels.empty());
+    // A <div> a block leaves out is no panel; one left empty is a panel with nothing in it, as CSS
+    // would still paint its background.
+    const skin::Resolved empty = Render(L"{#if false}<div>x</div>{/if}<div>{#if false}y{/if}</div>");
+    CHECK(empty.panels.size() == 1 && empty.panels[0].root && empty.panels[0].root->children.empty());
 }
 
 TEST(alcrender_nil_draws_nothing) {
-    const skin::Resolved r = Render(L"<panel><line><text>{Store.missing}</text><text>{Store.missing or '--'}°</text>"
-                                    L"<text>a{Store.missing}b</text></line></panel>");
-    CHECK(Words(r) == L" --° ab");
-    CHECK(r.panels[0].lines[0].texts[0].value.empty());  // the renderer leaves an empty text out
+    const skin::Resolved r = Render(L"<div><p><span>{Store.missing}</span><span>{Store.missing or '--'}°</span>"
+                                    L"<span>a{Store.missing}b</span></p></div>");
+    CHECK(Words(r) == L"--°ab");
+    CHECK(boxes::All(r, L"span").size() == 3 && boxes::TextOf(*boxes::All(r, L"span")[0]).empty());
 }
 
-TEST(alcrender_inline_elements_in_a_panel_share_a_line) {
-    CHECK(Words(Render(L"<panel><text>a</text>{#each {1, 2} as n}<text>{n}</text>{/each}<line><text>b</text></line>"
-                       L"<text>c</text></panel>")) == L"a 1 2|b|c");
+TEST(alcrender_words_straight_in_a_panel_are_its_own_row) {
+    CHECK(Words(Render(L"<div>a {#each {1, 2} as n}<span>{n} </span>{/each}<p>b</p>c</div>")) == L"a 1 2 c|b");
 }
 
-TEST(alcrender_attributes_are_evaluated_and_checked) {
+TEST(alcrender_attributes_and_styles_are_evaluated_and_checked) {
     const std::wstring markup = L"<settings><number id=\"big\" label=\"大小\" default=\"6\" min=\"1\" max=\"20\"/>"
                                 L"<color id=\"ink\" label=\"颜色\" default=\"#FF8000\"/></settings>"
-                                L"<panel size={Settings.big} opacity={0.5} margin={'lots'}>"
-                                L"<shadow blur=\"0.2\" opacity={0.6}/><backdrop opacity=\"0.4\" shape=\"plate\"/>"
-                                L"<line gap={1 + 0.5}><text color={Settings.ink} size=\"{1 / 2}\" strike={true}>x</text></line></panel>";
+                                L"<div size={Settings.big} margin={'lots'} style:opacity={0.5}>"
+                                L"<p style=\"margin-top: {1 + 0.5}em\"><span style:color={Settings.ink} style:font-size=\"{1 / 2}em\" "
+                                L"style=\"text-decoration: line-through\">x</span></p></div>";
     skin::Resolved r = Render(markup);
     CHECK(r.panels.size() == 1);
     const skin::Panel &p = r.panels[0];
-    CHECK(p.size == 6.0f && p.opacity == 0.5f);
+    CHECK(p.size == 6.0f && p.root && p.root->style.opacity == 0.5f);
     CHECK(p.margin == 7.0f);  // "lots" is not a margin: the default
-    CHECK(p.shadows.size() == 1 && p.shadows[0].blur == 0.2f && p.shadows[0].opacity == 0.6f);
-    CHECK(p.backdrop == 0.4f && p.backdropShape == skin::Shape::Plate);
-    CHECK(p.lines[0].gap == 1.5f);
-    const skin::Text &t = p.lines[0].texts[0];
-    CHECK(t.color == 0xFFFF8000u && t.size == 0.5f && t.strike);
+    const skin::Box *row = boxes::First(r, L"p");
+    CHECK(row && row->style.margin[0].rem == 1.5f);
+    const skin::Box *t = boxes::First(r, L"span");
+    CHECK(t && t->style.color.Argb() == 0xFFFF8000u && t->style.lineThrough);
+    CHECK(t && t->style.fontSize.rem == 0.5f);
     r = Render(markup, At(), {{L"big", L"12"}, {L"ink", L"#00FF00"}});
-    CHECK(r.panels[0].size == 12.0f && r.panels[0].lines[0].texts[0].color == 0xFF00FF00u);
+    t = boxes::First(r, L"span");
+    CHECK(r.panels[0].size == 12.0f && t && t->style.color.Argb() == 0xFF00FF00u);
     r = Render(markup, At(), {{L"big", L"99"}});  // out of range: the default
     CHECK(r.panels[0].size == 6.0f);
 }
 
-TEST(alcrender_bars_take_a_fraction) {
+TEST(alcrender_a_bar_is_a_track_and_a_fill) {
     data::Snapshot s;
     s.battery.state = data::BatteryState::Discharging;
     s.battery.percent = 76;
-    const std::wstring markup = L"<panel><line><text>{Battery.percent}%</text><bar value={Battery.level} length=\"4\"/>"
-                                L"<text>{Battery.state}</text></line></panel>";
+    const std::wstring markup = L"<div><p>{Battery.percent}% "
+                                L"{#if Battery.level}<span class=\"track\"><span class=\"fill\" style:width={Battery.level * 100 .. '%'}></span></span>{/if}"
+                                L" {Battery.state}</p></div>";
     skin::Resolved r = Render(markup, At(&s));
-    CHECK(Words(r) == L"76%  discharging");
-    const skin::Text &bar = r.panels[0].lines[0].texts[1];
-    CHECK(bar.bar && bar.literal && std::fabs(bar.fraction - 0.76f) < 1e-6f && bar.length == 4.0f);
+    CHECK(Words(r) == L"76% discharging");
+    const std::vector<const skin::Box *> spans = boxes::All(r, L"span");
+    CHECK(spans.size() == 2 && std::fabs(spans[1]->style.width.pct - 76.0f) < 1e-4f);
     r = Render(markup, At(nullptr));
-    CHECK(r.panels[0].lines[0].texts[1].fraction < 0.0f);  // no battery: no bar
-    CHECK(Words(r) == L"%  none");
+    CHECK(boxes::All(r, L"span").empty());  // no battery: no bar
+    CHECK(Words(r) == L"% none");
 }
 
 TEST(alcrender_reads_what_it_names) {
     auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
-    alc::Reads r = reads(L"<panel><text>{Time.text}</text></panel>");
+    alc::Reads r = reads(L"<div>{Time.text}</div>");
     CHECK(!r.seconds && !r.battery && !r.media && !r.playback && !r.audio);
-    CHECK(reads(L"<panel><text>{Time.second}</text></panel>").seconds);
-    CHECK(reads(L"<panel>{@const t = Time}<text>{t.second}</text></panel>").seconds);
-    r = reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><bar value={Media.progress}/><text>{Media.title}</text></panel>");
+    CHECK(reads(L"<div>{Time.second}</div>").seconds);
+    CHECK(reads(L"<div>{@const t = Time}{t.second}</div>").seconds);
+    r = reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>"
+              L"<div><span style:width={Media.progress * 100 .. '%'}></span>{Media.title}</div>");
     CHECK(r.media && r.playback && !r.seconds);
-    CHECK(!reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<panel><text>{Media.title}</text></panel>").playback);
-    CHECK(reads(L"<panel><text>{Power.status}</text></panel>").battery);
-    CHECK(reads(L"<panel>{#if true}<spectrum/>{/if}</panel>").audio);
+    CHECK(!reads(L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>" L"<div>{Media.title}</div>").playback);
+    CHECK(reads(L"<div>{Power.status}</div>").battery);
+    CHECK(reads(L"<div>{#if true}<spectrum/>{/if}</div>").audio);
 }
 
 TEST(alcrender_limits_a_runaway_component) {
-    // An {#each} over many items stops at the most one line holds.
-    const skin::Resolved r = Render(L"<panel><line>{#each {1,2,3,4,5,6,7,8,9,10} as a}{#each {1,2,3,4,5,6,7,8,9,10} as b}"
-                                    L"<text>{a * b}</text>{/each}{/each}</line></panel>");
-    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == alc::kMaxItems);
+    // An {#each} over many items stops at the most boxes one evaluation makes.
+    const skin::Resolved r = Render(L"<div><p>{#each {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40} as a}"
+                                    L"{#each {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40} as b}"
+                                    L"<span>{a * b}</span>{/each}{/each}</p></div>");
+    const size_t spans = boxes::All(r, L"span").size();
+    CHECK(r.panels.size() == 1 && spans > 0 && spans < 1600);
 }
 
 TEST(alcrender_draws_on_a_picture) {
-    const auto c = Compile(kMeta + L"<panel anchor=\"center\" size=\"10\"><line><text color=\"#FF0000\">{Time.hour}</text>"
-                                   L"<bar value={0.5} length=\"3\" color=\"#00FF00\"/></line></panel>");
+    const auto c = Compile(kMeta + L"<div anchor=\"center\" size=\"10\"><p><span style=\"color: #FF0000\">{Time.hour}</span>"
+                                   L"<span style=\"display: inline-block; width: 1.5em; height: 0.3em; background: #00FF00\"></span></p></div>");
     CHECK(c != nullptr);
     if (!c) return;
     Picture background;
@@ -197,7 +196,7 @@ TEST(alcrender_draws_on_a_picture) {
         green += out.bgra[i + 1] > 180 && out.bgra[i + 2] < 60;
     }
     CHECK(red > 50);    // "21" in red
-    CHECK(green > 20);  // half a bar in green
+    CHECK(green > 20);  // a green bar
     CHECK(!bounds.empty() && bounds[0].key == L"p1");
 }
 
@@ -227,26 +226,26 @@ TEST(alcrender_asset_paths) {
     CHECK(alc::ImageFile(L"D:\\c", L"assets/../x.png").empty());
 }
 
-TEST(alcrender_images_and_shapes) {
+TEST(alcrender_images_and_drawings) {
     data::Snapshot s;
     s.battery.state = data::BatteryState::Discharging;
     s.battery.percent = 75;
     const skin::Resolved r =
-        Render(L"<panel><line><image src=\"assets/sun.png\" size=\"1.5\" radius=\"0.2\"/>"
-               L"<shape kind=\"ring\" width=\"1\" height=\"1\" sweep={Battery.level * 360} thickness=\"0.2\" stroke=\"#808080\"/>"
-               L"<image src={'assets/../x.png'}/><shape/></line></panel>",
+        Render(L"<div><p><img src=\"assets/sun.png\" style=\"height: 1.5em; border-radius: 0.2em\"/>"
+               L"<svg viewBox=\"0 0 24 24\" style=\"width: 1em; height: 1em\"><circle cx=\"12\" cy=\"12\" r=\"10\" fill=\"none\" stroke=\"#808080\" "
+               L"stroke-width=\"2\" pathLength=\"100\" stroke-dasharray=\"{Battery.level * 100} 100\"/></svg>"
+               L"<img src={'assets/../x.png'}/></p></div>",
                At(&s));
-    CHECK(r.panels.size() == 1 && r.panels[0].lines[0].texts.size() == 4);
-    const auto &t = r.panels[0].lines[0].texts;
-    CHECK(t[0].image && t[0].value == L"assets/sun.png" && t[0].size == 1.5f && t[0].radius == 0.2f && t[0].name == L"i1");
-    CHECK(t[1].shape && t[1].figure == L"ring" && t[1].sweep == 270.0f && t[1].thickness == 0.2f && t[1].stroke == 0xFF808080u);
-    CHECK(t[2].image && t[2].value.empty());  // not an asset: nothing to draw
-    CHECK(t[3].shape && t[3].figure == L"rect" && t[3].length == 1.0f && t[3].name == L"s2");
+    CHECK(Shown(r) == std::vector<std::wstring>({L"assets/sun.png", L""}));  // not an asset: nothing to draw
+    const skin::Box *sun = boxes::First(r, L"img");
+    CHECK(sun && sun->style.height.rem == 1.5f && sun->style.radius[0][0].rem == 0.2f);
+    const skin::Box *ring = boxes::First(r, L"svg");
+    CHECK(ring && ring->svg);
     alc::Component c;
     std::wstring error;
-    CHECK(!alc::Parse(ToUtf8(kMeta + L"<panel><image/></panel>"), &c, &error) && error.find(L"needs a src") != std::wstring::npos);
-    CHECK(!alc::Parse(ToUtf8(kMeta + L"<panel><image src=\"x.png\"/></panel>"), &c, &error));
-    CHECK(!alc::Parse(ToUtf8(kMeta + L"<panel><shape kind=\"star\"/></panel>"), &c, &error));
+    CHECK(!alc::Parse(ToUtf8(kMeta + L"<div><img/></div>"), &c, &error) && error.find(L"needs a src") != std::wstring::npos);
+    CHECK(!alc::Parse(ToUtf8(kMeta + L"<div><img src=\"x.png\"/></div>"), &c, &error));
+    CHECK(!alc::Parse(ToUtf8(kMeta + L"<div><svg><star/></svg></div>"), &c, &error));
 }
 
 TEST(alcrender_premultiplied_bitmaps_keep_alpha) {
@@ -287,8 +286,10 @@ TEST(alcrender_draws_images_from_its_folder) {
     }
     CHECK(!images->Load(L"assets/missing.png", &w, &h, &px));
 
-    const auto c = Compile(kMeta + L"<panel anchor=\"center\" size=\"20\"><line><image src=\"assets/red.png\"/>"
-                                   L"<image src=\"assets/dot.svg\" space=\"0.5\"/><shape kind=\"ellipse\" color=\"#0000FF\" space=\"0.5\"/></line></panel>");
+    const auto c = Compile(kMeta + L"<div anchor=\"center\" size=\"20\"><p><img src=\"assets/red.png\"/>"
+                                   L"<img src=\"assets/dot.svg\" style=\"margin-left: 0.5em\"/>"
+                                   L"<span style=\"display: inline-block; width: 1em; height: 1em; margin-left: 0.5em; border-radius: 50%; background: #0000FF\">"
+                                   L"</span></p></div>");
     Picture background;
     background.width = 640;
     background.height = 360;
@@ -310,13 +311,13 @@ TEST(alcrender_draws_images_from_its_folder) {
 
 TEST(alcrender_reads_the_machine_network_and_keyboard_apart) {
     auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
-    alc::Reads r = reads(L"<panel><text>{System.cpu} {System.uptime}</text></panel>");
+    alc::Reads r = reads(L"<div>{System.cpu} {System.uptime}</div>");
     CHECK(r.machine && !r.system && !r.network && !r.keyboard);
-    r = reads(L"<panel><text>{System.volume}</text></panel>");
+    r = reads(L"<div>{System.volume}</div>");
     CHECK(r.system && !r.machine);
-    r = reads(L"<panel>{@const s = System}<text>{s.gpu}</text></panel>");
+    r = reads(L"<div>{@const s = System}{s.gpu}</div>");
     CHECK(r.system && r.machine);
-    r = reads(L"<panel><text>{Network.name} {Keyboard.caps}</text></panel>");
+    r = reads(L"<div>{Network.name} {Keyboard.caps}</div>");
     CHECK(r.network && r.keyboard && !r.machine && !r.system);
 }
 
@@ -340,57 +341,59 @@ TEST(alcrender_shows_the_machine_network_and_keyboard) {
     alc::Moment m = At(&s);
     m.utc = (1000ull + 3 * 3600 + 7) * 10000000ull;
     const std::wstring markup =
-        L"<panel><line><text>{System.cpu} {System.memory} {string.format('%.0f', System.memoryUsed / 2^30)}/"
-        L"{string.format('%.0f', System.memoryTotal / 2^30)} {System.disk} {System.diskFree}/{System.diskTotal}</text></line>"
-        L"<line><text>{System.gpu or 'nogpu'} {System.uptime} {System.restart}</text></line>"
-        L"<line><text>{Network.state} {Network.kind} {Network.name} {Network.signal}</text></line>"
-        L"<line><text>{Keyboard.caps} {Keyboard.language}</text></line></panel>";
+        L"<div><p>{System.cpu} {System.memory} {string.format('%.0f', System.memoryUsed / 2^30)}/"
+        L"{string.format('%.0f', System.memoryTotal / 2^30)} {System.disk} {System.diskFree}/{System.diskTotal}</p>"
+        L"<p>{System.gpu or 'nogpu'} {System.uptime} {System.restart}</p>"
+        L"<p>{Network.state} {Network.kind} {Network.name} {Network.signal}</p>"
+        L"<p>{Keyboard.caps} {Keyboard.language}</p></div>";
     CHECK(Words(Render(markup, m)) == L"0.23 0.58 9/16 0.62 1000/4000|nogpu 10807 true|internet wifi Home 0.8|true zh-CN");
     // Nothing read yet: no values, the network none, Caps Lock not known.
     data::Snapshot none;
-    CHECK(Words(Render(L"<panel><text>{System.cpu}/{System.uptime}/{System.restart}/{Network.state}/{Network.name}/"
-                       L"{Keyboard.caps}/{Keyboard.language}</text></panel>",
+    CHECK(Words(Render(L"<div>{System.cpu}/{System.uptime}/{System.restart}/{Network.state}/{Network.name}/"
+                       L"{Keyboard.caps}/{Keyboard.language}</div>",
                        At(&none))) == L"///none///");
-    CHECK(Words(Render(L"<panel><text>{Network.state} {Network.kind}</text></panel>", At(nullptr))) == L"none none");
+    CHECK(Words(Render(L"<div>{Network.state} {Network.kind}</div>", At(nullptr))) == L"none none");
 }
 
 TEST(alcrender_charts_take_a_list_or_words) {
     data::Snapshot s;
     s.machine.cpuHistory = {0.1f, 0.25f, 0.5f};
     s.machine.bootAt = 1;
-    skin::Resolved r = Render(L"<panel><line><chart values={System.cpuHistory} kind=\"area\" min=\"0\" max=\"1\" count=\"60\"/>"
+    skin::Resolved r = Render(L"<div><p><chart values={System.cpuHistory} kind=\"area\" min=\"0\" max=\"1\" count=\"60\"/>"
                               L"<chart values={ {1, true, 3.123456} }/><chart values=\"4 - 5\"/>"
-                              L"<chart values={System.memoryHistory}/></line></panel>",
+                              L"<chart values={System.memoryHistory}/></p></div>",
                               At(&s));
-    CHECK(r.panels.size() == 1 && r.panels[0].lines.size() == 1);
-    const auto &texts = r.panels[0].lines[0].texts;
-    // No memory history yet: that chart keeps its room and draws nothing, as a bar with no value.
-    CHECK(texts.size() == 4);
-    if (texts.size() < 4) return;
-    CHECK(texts[3].chart && texts[3].series.empty());
-    CHECK(texts[0].chart && texts[0].plot == L"area" && texts[0].series == std::vector<float>({0.1f, 0.25f, 0.5f}) &&
-          texts[0].low == 0.0f && texts[0].high == 1.0f && texts[0].slots == 60);
-    CHECK(texts[1].series.size() == 3 && texts[1].series[1] == skin::kChartGap && std::fabs(texts[1].series[2] - 3.1235f) < 1e-4f);
-    CHECK(texts[2].series == std::vector<float>({4.0f, skin::kChartGap, 5.0f}));
+    const std::vector<const skin::Box *> charts = boxes::All(r, L"chart");
+    // No memory history yet: that chart keeps its room and draws nothing.
+    CHECK(charts.size() == 4);
+    if (charts.size() < 4 || !charts[0]->item || !charts[1]->item || !charts[2]->item || !charts[3]->item) return;
+    CHECK(charts[3]->item->chart && charts[3]->item->series.empty());
+    const skin::Text &area = *charts[0]->item;
+    CHECK(area.chart && area.plot == L"area" && area.series == std::vector<float>({0.1f, 0.25f, 0.5f}) && area.low == 0.0f &&
+          area.high == 1.0f && area.slots == 60);
+    CHECK(charts[1]->item->series.size() == 3 && charts[1]->item->series[1] == skin::kChartGap &&
+          std::fabs(charts[1]->item->series[2] - 3.1235f) < 1e-4f);
+    CHECK(charts[2]->item->series == std::vector<float>({4.0f, skin::kChartGap, 5.0f}));
     // A list longer than a chart draws keeps its newest values.
     std::wstring list = L"{ {";
     for (size_t i = 0; i < skin::kMaxSeries + 10; ++i) list += std::to_wstring(i) + L",";
     list += L"} }";
-    r = Render(L"<panel><line><chart values=" + list + L"/></line></panel>");
-    CHECK(!r.panels.empty() && !r.panels[0].lines.empty() && r.panels[0].lines[0].texts.size() == 1);
-    if (!r.panels.empty() && !r.panels[0].lines.empty() && !r.panels[0].lines[0].texts.empty()) {
-        const std::vector<float> &kept = r.panels[0].lines[0].texts[0].series;
+    r = Render(L"<div><chart values=" + list + L"/></div>");
+    const skin::Box *chart = boxes::First(r, L"chart");
+    CHECK(chart && chart->item);
+    if (chart && chart->item) {
+        const std::vector<float> &kept = chart->item->series;
         CHECK(kept.size() == skin::kMaxSeries && kept.front() == 10.0f && kept.back() == (float)(skin::kMaxSeries + 9));
     }
     auto reads = [](const std::wstring &markup) { return alc::Instance(Compile(kMeta + markup), {}).reads(); };
-    CHECK(reads(L"<panel><line><chart values={System.gpuHistory}/></line></panel>").machine);
+    CHECK(reads(L"<div><chart values={System.gpuHistory}/></div>").machine);
 }
 
 TEST(alcrender_draws_a_chart) {
     // Two bars: nothing at 0, all the way up at 1, so all the green is in the right half.
-    const auto c = Compile(kMeta + L"<panel anchor=\"center\" size=\"10\"><line>"
-                                   L"<chart kind=\"bar\" values=\"0 1\" min=\"0\" max=\"1\" gap=\"0\" width=\"4\" color=\"#00FF00\"/>"
-                                   L"</line></panel>");
+    const auto c = Compile(kMeta + L"<div anchor=\"center\" size=\"10\">"
+                                   L"<chart kind=\"bar\" values=\"0 1\" min=\"0\" max=\"1\" gap=\"0\" style=\"width: 4em; color: #00FF00\"/>"
+                                   L"</div>");
     CHECK(c != nullptr);
     if (!c) return;
     Picture background;

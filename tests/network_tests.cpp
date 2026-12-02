@@ -76,7 +76,7 @@ const wchar_t kHome[] = LR"(<meta format="2" name="Home" author="t"/>
 </permissions>
 <script lang="lua" context="service">
 </script>
-<panel><line><text>x</text></line></panel>
+<div><p><span>x</span></p></div>
 )";
 
 // A runtime driven by hand, as backend_tests.cpp drives one.

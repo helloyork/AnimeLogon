@@ -35,7 +35,7 @@ namespace ch = animelogon::channels;
 namespace {
 
 const std::wstring kMeta = L"<meta format=\"2\" name=\"t\"/>\n";
-const std::wstring kPanel = L"<panel><line><text>x</text></line></panel>\n";
+const std::wstring kPanel = L"<div><p><span>x</span></p></div>\n";
 const std::wstring kBackend = L"<script lang=\"lua\" context=\"service\">\nprint(1)\n</script>\n";
 
 std::wstring ReadError(const std::wstring &text, alc::Component *out = nullptr) {
@@ -117,10 +117,10 @@ end
 function Service.count() return tostring(#(Feed.tasks or {})) end
 function Service.finish(i) Events.ticked(Feed.tasks[i].title) return true end
 </script>
-<panel>{#each Feed.tasks as t}<line><text>{t.title}</text></line>{/each}</panel>
+<div>{#each Feed.tasks as t}<p><span>{t.title}</span></p>{/each}</div>
 )";
 const wchar_t *const kPlain = LR"(<meta format="2" name="Plain"/>
-<panel><line><text>{Time.text}</text></line></panel>
+<div><p><span>{Time.text}</span></p></div>
 )";
 const std::wstring kTasksId = L"00000000000000a1", kPlainId = L"00000000000000a3";
 
