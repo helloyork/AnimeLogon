@@ -11,7 +11,8 @@ set(installer_libs mfuuid ole32 oleaut32 shell32 comctl32 d2d1 dwrite dwmapi wbe
 #
 # The programs: these targets' files, under their own names, for this build's architecture and,
 # when ANIMELOGON_ARM64_PAYLOAD_DIR names an ARM64 build's bin directory, the same names from there.
-set(payload_programs overlay launcher app scene backend fetcher frontend webview2::loader uninstaller)
+# parser is what alc, the component developer's command line, hands its work to (parser/).
+set(payload_programs overlay launcher app scene backend fetcher frontend parser webview2::loader uninstaller)
 # The documents, the same for every architecture: the name in the install directory, then the source.
 set(payload_documents
     "LICENSE.txt"                    "${PROJECT_SOURCE_DIR}/LICENSE"
@@ -101,7 +102,7 @@ animelogon_add_executable(installer ADMIN WIN32 LOCALES
     DESCRIPTION "AnimeLogon Setup"
     LIBS ${installer_libs})
 # The resource compiler reads the programs; they must be built first.
-add_dependencies(installer overlay launcher app scene backend fetcher frontend uninstaller)
+add_dependencies(installer overlay launcher app scene backend fetcher frontend parser uninstaller)
 if(payload_arm64_files)
     # Before anything else in the target (Visual Studio runs PRE_BUILD before the resource compiler).
     string(JOIN "|" payload_arm64_list ${payload_arm64_files})

@@ -82,6 +82,7 @@ jobs:
             build/arm64/bin/Release/backend.exe
             build/arm64/bin/Release/fetcher.exe
             build/arm64/bin/Release/frontend.exe
+            build/arm64/bin/Release/parser.exe
             build/arm64/bin/Release/WebView2Loader.dll
             build/arm64/bin/Release/uninstall.exe
           retention-days: 1
