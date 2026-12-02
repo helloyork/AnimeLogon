@@ -133,6 +133,9 @@
 <!-- The part of the day: 1 morning, 2 noon, 3 afternoon, 4 evening, 5 night. -->
 {@const h = Time.hour or 0}
 {@const part = h >= 5 and h < 11 and 1 or h >= 11 and h < 13 and 2 or h >= 13 and h < 18 and 3 or h >= 18 and h < 23 and 4 or 5}
+<!-- Each part's words in the lock screen's language, from the tables at the end. English has no noon
+     greeting: until 12 it says the morning's, after that the afternoon's (its table gives 中午好 as
+     "Good afternoon"). -->
 {@const words = {t("早上好"), t(Locale.resolved == "en" and h < 12 and "早上好" or "中午好"), t("下午好"), t("晚上好"), t("夜深了")}}
 <!-- The account name, only where somebody signed in has locked the computer; the comma before it is
      the language's own. -->
