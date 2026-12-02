@@ -178,9 +178,11 @@ engine places it as it would by itself.
   to it does not make a new still. A theme keeps it as four values beside the plugin's settings,
   `<id>.anchor`, `<id>.offset-x`, `<id>.offset-y` and `<id>.size`: one of nine points of the display,
   the offsets in percent of the display's width and height from that point to the same point of the
-  box (-50 to 50), and the box's height in percent of the display's height (2 to 200). As with a
-  component's panel, at least a quarter of the box stays on the display each way. **Reset** in the
-  part's panel takes all four away, and the engine places it again.
+  box (-100 to 100), and the box's height in percent of the display's height (2 to 200). As with a
+  component's panel, at least a quarter of the box stays on the display each way; unlike one, a box
+  taller or wider than the display is not centred on it, so a character taller than the screen can
+  run off its bottom edge. **Reset** in the part's panel takes all four away, and the engine places
+  it again.
 - Name the sign-in screen's parts after what the person sees, and keep their own settings (a voice,
   say) among the plugin's settings.
 
