@@ -384,6 +384,7 @@
   "export.error.too_large": "这个主题的视频壁纸加上声音太大，无法导出。",
   "export.error.too_many": "这个主题的调整项太多，超出了主题文件的上限，无法导出。",
   "export.error.wallpaper": "这个主题的壁纸已不存在或无法读取，无法导出。",
+  "export.error.web": "这个主题的壁纸是网页壁纸，这个版本的 AnimeLogon 暂不支持导出带网页壁纸的主题。",
   "export.error.write": "无法写入 {path}。",
 
   "feed.add": "添加项目",
@@ -1109,6 +1110,7 @@
   "package.error.picture": "主题包里的壁纸图片无法使用：{why}",
   "package.error.scene": "场景包有误：{why}",
   "package.error.scene_wallpaper": "这个主题的壁纸是场景，这个版本的 AnimeLogon 暂不支持导入场景壁纸。",
+  "package.error.web_wallpaper": "这个主题的壁纸是网页壁纸，这个版本的 AnimeLogon 暂不支持从主题包导入网页壁纸。",
   "package.error.theme_xml": "主题包里的 theme.xml 有误：{why}",
   "package.error.unused_component": "主题包里有组件文件 {name}，但 theme.xml 没有使用它。",
   "package.error.unused_font": "主题包里有字体文件 {name}，但 theme.xml 没有使用它。",
@@ -1594,6 +1596,7 @@
   "wallpaper.meta.still": " · 静止画面",
   "wallpaper.meta.legacy": " · 旧版场景，不再播放动画",
   "wallpaper.meta.video": "视频 · {size} · {fps} fps · {length}",
+  "wallpaper.meta.web": "网页 · {size}",
   "wallpaper.missing": "壁纸缺失",
   "wallpaper.none": "无壁纸",
 
@@ -1631,6 +1634,14 @@
   "we.summary.wallpaper.none": "选择一个视频用作这个主题的壁纸。",
   "we.title": "从 Wallpaper Engine 导入",
   "we.title.wallpaper": "从 Wallpaper Engine 选择壁纸",
+  "web_import.codecs": "其中有 {n} 个视频或音频文件使用 H.264、HEVC 或 AAC 编码，网页壁纸无法播放，页面会在没有它们的情况下显示。",
+  "web_import.error": "网页壁纸无法导入：{why}",
+  "web_import.no_page": "文件夹里没有页面 {page}。",
+  "web_import.no_still": "页面 15 秒内没有画出内容，静止画面改用壁纸的预览图。",
+  "web_import.not_web": "这是 {type} 类型的壁纸，不是网页壁纸。",
+  "web_import.pack": "文件夹无法打包：{why}",
+  "web_import.project": "project.json 无法读取。",
+  "web_import.unsupported": "这个版本的 AnimeLogon 暂不支持导入网页壁纸。",
 
   "weight.100": "极细",
   "weight.200": "特细",

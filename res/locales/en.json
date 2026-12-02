@@ -384,6 +384,7 @@
   "export.error.too_large": "This theme's video wallpaper with its sound is too large to export.",
   "export.error.too_many": "This theme has more adjustments than a theme file holds, so it can't be exported.",
   "export.error.wallpaper": "This theme's wallpaper is gone or can't be read, so the theme can't be exported.",
+  "export.error.web": "This theme's wallpaper is a web wallpaper, and this version of AnimeLogon can't export themes with web wallpapers yet.",
   "export.error.write": "{path} couldn't be written.",
 
   "feed.add": "Add an item",
@@ -1109,6 +1110,7 @@
   "package.error.picture": "The package's wallpaper picture can't be used: {why}",
   "package.error.scene": "The scene package is invalid: {why}",
   "package.error.scene_wallpaper": "This theme's wallpaper is a scene, and this version of AnimeLogon can't import scene wallpapers yet.",
+  "package.error.web_wallpaper": "This theme's wallpaper is a web wallpaper, and this version of AnimeLogon can't import web wallpapers from theme packages yet.",
   "package.error.theme_xml": "The package's theme.xml is invalid: {why}",
   "package.error.unused_component": "The package has the component file {name}, but theme.xml doesn't use it.",
   "package.error.unused_font": "The package has the font file {name}, but theme.xml doesn't use it.",
@@ -1594,6 +1596,7 @@
   "wallpaper.meta.still": " · Still",
   "wallpaper.meta.legacy": " · Old scene, no longer animated",
   "wallpaper.meta.video": "Video · {size} · {fps} fps · {length}",
+  "wallpaper.meta.web": "Web page · {size}",
   "wallpaper.missing": "Wallpaper missing",
   "wallpaper.none": "No wallpaper",
 
@@ -1631,6 +1634,14 @@
   "we.summary.wallpaper.none": "Choose a video for this theme's wallpaper.",
   "we.title": "Import from Wallpaper Engine",
   "we.title.wallpaper": "Choose a wallpaper from Wallpaper Engine",
+  "web_import.codecs": "{n} of its video or sound files use H.264, HEVC or AAC, which web wallpapers can't play; the page shows without them.",
+  "web_import.error": "The web wallpaper can't be imported: {why}",
+  "web_import.no_page": "The folder has no page {page}.",
+  "web_import.no_still": "The page drew nothing within 15 seconds, so the wallpaper's preview is used as its still picture.",
+  "web_import.not_web": "This is a {type} wallpaper, not a web wallpaper.",
+  "web_import.pack": "The folder can't be packed: {why}",
+  "web_import.project": "project.json can't be read.",
+  "web_import.unsupported": "This version of AnimeLogon can't import web wallpapers yet.",
 
   "weight.100": "Thin",
   "weight.200": "Extra Light",

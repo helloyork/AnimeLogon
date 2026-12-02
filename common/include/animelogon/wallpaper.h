@@ -16,6 +16,10 @@
 // A plugin (plugin.h) is installed as the wallpaper whose id is the plugin's own, holding
 // wallpaper.ini, plugin.xml, still.bmp and the files plugin.xml lists. A newer version of the same
 // plugin replaces that directory whole, so its id, and everything naming it, stays.
+//
+// A web wallpaper (type = web) holds wallpaper.ini, web.pak (the folder it came from as one file,
+// webpak.h), settings.xml (its properties, websettings.h) and still.bmp, the picture shown before
+// and instead of the page. Its sha256 is that of web.pak.
 #pragma once
 
 #include <cstdint>
@@ -26,7 +30,7 @@
 
 namespace animelogon {
 
-enum class WallpaperKind { Image, Video, Scene, Plugin };
+enum class WallpaperKind { Image, Video, Scene, Plugin, Web };
 
 struct WallpaperInfo {
     std::wstring id;
@@ -49,8 +53,15 @@ struct WallpaperInfo {
     int pluginContract = 0;
     // Plugin only: the light its program's first frame starts at (plugin.h <scene cover>).
     float pluginCoverGain = 1.0f, pluginCoverOffset = 0.0f;
+    // Web only: the page web.exe opens, a path in web.pak ('/' between folders); how many files the
+    // pack holds and how long it is; and where it came from (kWebFromWallpaperEngine or kWebFromFolder).
+    std::wstring webEntry;
+    uint32_t webFiles = 0;
+    uint64_t webBytes = 0;
+    std::wstring webOrigin;
     // SHA-256 of the normalised payload as 64 lowercase hex digits: the bytes of image.bmp, or
-    // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml. The elevated
+    // of video.mp4 followed by those of audio.wav; for a plugin, of its plugin.xml; for a web
+    // wallpaper, of its web.pak. The elevated
     // helper fills it in and uses it to find a wallpaper that is already installed. A plugin's is
     // also what plugin::CheckInstalled holds its plugin.xml to before the program starts. Empty when
     // unknown.
@@ -60,6 +71,7 @@ struct WallpaperInfo {
     std::wstring videoPath, audioPath, imagePath;  // empty where the wallpaper has no such file
     std::wstring scenePath;
     std::wstring pluginPath;  // a plugin's plugin.xml
+    std::wstring webPakPath, webSettingsPath;  // a web wallpaper's web.pak and settings.xml
     // A scene in the first scene format, which is no longer played: only its still picture is shown.
     bool sceneLegacy = false;
     uint64_t bytes = 0;                            // the payload on disk
@@ -73,6 +85,10 @@ constexpr const wchar_t *kNoWallpaper = L"none";
 constexpr const wchar_t *kBundledWallpaper = L"0000000000000001";
 // The longest side an image wallpaper may have; larger images are scaled down on import.
 constexpr int kMaxImageSide = 7680;
+// Where a web wallpaper came from (wallpaper.ini's web_origin): a Wallpaper Engine project, which
+// stays the person's own and is not shared on, or a folder of their choosing.
+constexpr const wchar_t *kWebFromWallpaperEngine = L"wallpaper engine";
+constexpr const wchar_t *kWebFromFolder = L"folder";
 
 // Imported wallpapers have ids of 16 lowercase hex digits.
 bool IsWallpaperId(std::wstring_view id);
@@ -86,6 +102,9 @@ std::wstring WallpaperInfoPath(const std::wstring &id);   // wallpaper.ini
 std::wstring WallpaperVideoPath(const std::wstring &id);  // video.mp4
 std::wstring WallpaperAudioPath(const std::wstring &id);  // audio.wav
 std::wstring WallpaperImagePath(const std::wstring &id);  // image.bmp
+std::wstring WallpaperStillPath(const std::wstring &id);  // still.bmp: a scene's, a web wallpaper's
+std::wstring WallpaperWebPakPath(const std::wstring &id);       // web.pak
+std::wstring WallpaperWebSettingsPath(const std::wstring &id);  // settings.xml
 
 // A scene drawn with the values a theme gives its settings, which the scene's own still.bmp does not
 // show (it has the defaults): the library's stills\<theme id>-<16 hex digits>.bmp, the digits from a
@@ -104,7 +123,9 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
                              long revision, const std::map<std::wstring, std::wstring> &values);
 
 // wallpaper.ini: one `key = value` per line, unknown keys ignored. `type`, `width` and `height`
-// are required, and for a video also `frame_rate` and `duration_ms`. `why` says what was wrong.
+// are required, and for a video also `frame_rate` and `duration_ms`; for a web wallpaper `web_entry`,
+// `web_files`, `web_bytes` and `web_origin`, and its width and height are its still picture's.
+// `why` says what was wrong.
 std::wstring SerializeWallpaperInfo(const WallpaperInfo &info);
 bool ParseWallpaperInfo(const std::wstring &text, WallpaperInfo *info, std::wstring *why = nullptr);
 

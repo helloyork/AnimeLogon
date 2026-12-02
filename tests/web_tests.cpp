@@ -1,6 +1,7 @@
 // Web wallpapers: the web.pak format, and web.exe drawing a page in the sandbox -- frames through
 // the shared textures, the wallpaper's properties, a click, its clickable regions and its sound.
 #include "check.h"
+#include "containers.h"
 
 #include <aclapi.h>
 #include <d3d11.h>
@@ -60,32 +61,6 @@ std::string IndexEntry(const std::string &path, uint64_t size) {
     e += path;
     e.append((const char *)&size, 8);
     return e;
-}
-
-// Lets every AppContainer read and run what is in `dir`, as the installer lets it in the install
-// folder: web.exe loads libcef.dll and the rest from its own folder inside the sandbox.
-bool LetContainersRead(const std::wstring &dir) {
-    BYTE sid[SECURITY_MAX_SID_SIZE];
-    DWORD size = sizeof(sid);
-    PACL current = nullptr, updated = nullptr;
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    if (!CreateWellKnownSid(WinBuiltinAnyPackageSid, nullptr, sid, &size) ||
-        GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &current, nullptr, &sd) !=
-            ERROR_SUCCESS)
-        return false;
-    EXPLICIT_ACCESSW grant{};
-    grant.grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
-    grant.grfAccessMode = GRANT_ACCESS;
-    grant.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-    grant.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
-    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
-    const bool ok = SetEntriesInAclW(1, &grant, current, &updated) == ERROR_SUCCESS &&
-                    SetNamedSecurityInfoW(const_cast<LPWSTR>(dir.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
-                                          updated, nullptr) == ERROR_SUCCESS;
-    if (updated) LocalFree(updated);
-    LocalFree(sd);
-    return ok;
 }
 
 bool ReadsAsPack(const std::wstring &path) {

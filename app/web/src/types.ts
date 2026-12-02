@@ -113,7 +113,7 @@ export interface Rotation {
   change: { at: number; list: number; theme: string };  // the next change of list (0 when none), and the theme it brings when known
 }
 
-export type WallpaperKind = 'scene' | 'video' | 'image' | 'plugin' | 'builtin' | 'none' | 'missing';
+export type WallpaperKind = 'scene' | 'video' | 'image' | 'plugin' | 'web' | 'builtin' | 'none' | 'missing';
 
 export interface ThemeEntry {
   id: string;

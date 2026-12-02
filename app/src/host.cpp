@@ -1,5 +1,6 @@
 #include "host.h"
 #include "sceneimport.h"
+#include "webimport.h"
 
 #include <commctrl.h>
 #include <commdlg.h>
@@ -932,6 +933,8 @@ void Host::SendEnvironment() {
     // Whether this build takes scenes (D64 keeps them out of the released app for now): the settings
     // that only scenes use are shown when it does.
     w.Member(L"scenes", staging::kTakesScenes);
+    // Whether this build takes web wallpapers: Wallpaper Engine's are offered with its videos when it does.
+    w.Member(L"web", staging::kTakesWeb);
     // Whether the machine has a battery, and which of the frame rate rows is in force now: energy
     // saver's, the battery's or mains power's. Sent again whenever the power changes.
     {
@@ -2418,7 +2421,8 @@ void Host::PickPlugin(const std::wstring &expect) {
 void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     if (jobs.empty() || RefuseWhileBusy()) return;
     for (ImportJob &j : jobs) {
-        j.dir = staging::NewImportDir();
+        // A web wallpaper's staging is as large as its folder: on the install drive where it can be.
+        j.dir = staging::NewImportDir(j.web);
         if (j.dir.empty()) {
             for (const ImportJob &made : jobs)
                 if (!made.dir.empty()) secure::RemoveTree(made.dir);
@@ -2427,7 +2431,8 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
         }
     }
     // A scene brought in for a theme's wallpaper comes as a theme of its own.
-    importWallpaper_ = wallpaper && jobs.size() == 1 && !EndsWith(jobs[0].source, L".alscene");
+    // So does a web wallpaper.
+    importWallpaper_ = wallpaper && jobs.size() == 1 && !EndsWith(jobs[0].source, L".alscene") && !jobs[0].web;
     importJobs_ = jobs;
     importResults_.clear();
     cancel_ = false;
@@ -2454,6 +2459,7 @@ void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
             const bool scene = EndsWith(j.source, L".alscene");
             const bool package = !wallpaper && EndsWith(j.source, L".altheme");
             results[i] = j.plugin    ? staging::Plugin(j.source, j.dir)
+                         : j.web     ? staging::Web(j.source, j.wallpaperEngine, j.dir, cancel_, progressed, j.name)
                          : scene     ? staging::Scene(j.source, j.dir, cancel_, progressed)
                          : package   ? staging::Package(j.source, j.dir, cancel_, progressed, j.name)
                          : wallpaper ? staging::Wallpaper(j.source, j.dir, cancel_, progressed, j.name)
@@ -2476,7 +2482,7 @@ std::wstring Host::ImportLabel() const {
     const std::wstring name = j.name.empty() ? FileStem(j.source) : j.name;
     std::wstring label = i18n::Tr(j.plugin                                             ? "busy.checking_plugin"
                                   : !importWallpaper_ && EndsWith(j.source, L".altheme") ? "busy.reading"
-                                  : staging::LooksLikePicture(j.source)                ? "busy.processing"
+                                  : j.web || staging::LooksLikePicture(j.source)       ? "busy.processing"
                                                                                        : "busy.transcoding",
                                   {{L"name", name}});
     if (importJobs_.size() > 1)
@@ -2601,6 +2607,15 @@ void Host::FinishImport() {
                 }
             } else if (!added.empty()) {
                 Toast(i18n::Tr("msg.imported_many", {{L"n", std::to_wstring(added.size())}}));
+            }
+            // What the person should know about what came in, which did not keep it out (a web
+            // wallpaper's video it cannot play, say).
+            if (code == commit::kOk) {
+                std::wstring notes;
+                for (size_t k : staged)
+                    if (!results[k].warning.empty())
+                        notes += (notes.empty() ? L"" : L"\n") + (staged.size() > 1 ? results[k].name + L": " : L"") + results[k].warning;
+                if (!notes.empty()) Problem(notes);
             }
             if (code == commit::kDeclined) {
                 if (added.empty()) Toast(i18n::Tr("msg.import_cancelled"));
@@ -2928,14 +2943,18 @@ void Host::FoundWorkshop() {
     workshop_ = std::move(scanned_);
     json::Writer w;
     w.BeginObject().Member(L"type", L"workshop").Member(L"folders", (int)workshop_.folders.size());
-    w.Member(L"others", workshop_.others).Key(L"items").BeginArray();
-    for (const workshop::Item &v : workshop_.videos) {
-        w.BeginObject().Member(L"id", v.id).Member(L"title", v.title);
+    // Web wallpapers are among those that cannot be imported until this build takes them.
+    w.Member(L"others", workshop_.others + (staging::kTakesWeb ? 0 : (int)workshop_.webs.size())).Key(L"items").BeginArray();
+    auto item = [&](const workshop::Item &v) {
+        w.BeginObject().Member(L"id", v.id).Member(L"title", v.title).Member(L"kind", v.web ? L"web" : L"video");
         w.Member(L"base", L"https://" + WorkshopHost(v.folder) + L"/").Member(L"dir", v.dir);
         w.Member(L"video", v.video).Member(L"preview", v.preview).Member(L"bytes", (double)v.bytes);
         w.Member(L"source", workshop_.folders[v.folder].source == workshop::Source::Mine ? L"mine" : L"workshop");
         w.EndObject();
-    }
+    };
+    for (const workshop::Item &v : workshop_.videos) item(v);
+    if (staging::kTakesWeb)
+        for (const workshop::Item &v : workshop_.webs) item(v);
     w.EndArray().EndObject();
     Send(w);
 }
@@ -2944,9 +2963,19 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
     // Only what the last look found: the page names wallpapers, never paths.
     std::vector<ImportJob> jobs;
     for (const json::Value &id : ids.Items()) {
+        bool found = false;
         for (const workshop::Item &v : workshop_.videos)
             if (v.id == id.Str()) {
                 jobs.push_back({workshop_.folders[v.folder].path + L"\\" + v.dir + L"\\" + v.video, v.title, L""});
+                found = true;
+                break;
+            }
+        // A web wallpaper: its whole folder.
+        for (const workshop::Item &v : workshop_.webs)
+            if (!found && staging::kTakesWeb && v.id == id.Str()) {
+                ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir, v.title, L""};
+                j.web = j.wallpaperEngine = true;
+                jobs.push_back(std::move(j));
                 break;
             }
         if (wallpaper && !jobs.empty()) break;

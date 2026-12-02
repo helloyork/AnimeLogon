@@ -214,7 +214,8 @@ const Picture *Pictures::Still(const std::wstring &id) {
         if (w.id != id || w.builtIn) continue;
         Picture full;
         // A plugin is shown by the still it was installed with (plugin.h).
-        if (w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene || w.kind == WallpaperKind::Plugin) {
+        if (w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene || w.kind == WallpaperKind::Plugin ||
+            w.kind == WallpaperKind::Web) {
             LoadPicture(w.imagePath, kStillWidth, &still);
         } else if (FirstFrame(w.videoPath, &full)) {
             if (full.width > kStillWidth) {
