@@ -112,7 +112,9 @@ using Args = devtool::DevArgs;
 // --- the picture ---------------------------------------------------------------------------------
 
 // The component on a display of the chosen size, drawn as the overlay draws components into a
-// window's back buffer, the swap chain stretched to the window.
+// window's back buffer, the swap chain stretched to the window. Without a window (parser shot) it is
+// drawn into a texture of that size instead: a swap chain needs the desktop's compositor, which a
+// session without a desktop (SSH, a service, a CI runner) does not have.
 class Canvas {
 public:
     enum class Backdrop { Dark, Light, Picture };
@@ -132,7 +134,18 @@ public:
         if (SUCCEEDED(hr)) hr = device_.As(&dxgi);
         if (SUCCEEDED(hr)) hr = dxgi->GetAdapter(&adapter);
         if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory));
-        if (SUCCEEDED(hr)) {
+        if (SUCCEEDED(hr) && !hwnd) {
+            D3D11_TEXTURE2D_DESC d{};
+            d.Width = width;
+            d.Height = height;
+            d.MipLevels = 1;
+            d.ArraySize = 1;
+            d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            d.SampleDesc.Count = 1;
+            d.Usage = D3D11_USAGE_DEFAULT;
+            d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            hr = device_->CreateTexture2D(&d, nullptr, &offscreen_);
+        } else if (SUCCEEDED(hr)) {
             DXGI_SWAP_CHAIN_DESC1 d{};
             d.Width = width;
             d.Height = height;
@@ -145,12 +158,16 @@ public:
             d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
             hr = factory->CreateSwapChainForHwnd(device_.Get(), hwnd, &d, nullptr, nullptr, &chain_);
         }
-        if (SUCCEEDED(hr)) factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+        if (SUCCEEDED(hr) && hwnd) factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
         const D2D1_FACTORY_OPTIONS options{};
         if (SUCCEEDED(hr))
             hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options, reinterpret_cast<void **>(factory_.GetAddressOf()));
         if (SUCCEEDED(hr)) hr = factory_->CreateDevice(dxgi.Get(), &d2d_);
         if (SUCCEEDED(hr)) hr = d2d_->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc_);
+        if (hr == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE && hwnd) {
+            *why = L"this session has no desktop to show the window on (as over SSH or in a service); a shot needs none";
+            return false;
+        }
         if (FAILED(hr)) {
             *why = Format(L"Direct3D or Direct2D could not be started (0x%08X)", (unsigned)hr);
             return false;
@@ -227,9 +244,12 @@ public:
 
     // Draws a frame; with `shot`, also reads it back, as shown, before it goes to the window.
     bool Draw(devtool::DevHost &host, Picture *shot = nullptr) {
-        if (!chain_) return false;
         ComPtr<IDXGISurface> surface;
-        if (FAILED(chain_->GetBuffer(0, IID_PPV_ARGS(&surface)))) return false;
+        if (offscreen_) {
+            if (FAILED(offscreen_.As(&surface))) return false;
+        } else if (!chain_ || FAILED(chain_->GetBuffer(0, IID_PPV_ARGS(&surface)))) {
+            return false;
+        }
         const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                                                                       D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
         ComPtr<ID2D1Bitmap1> target;
@@ -256,13 +276,13 @@ public:
         }
         surface.Reset();
         if (shot) ReadBack(shot);
-        return SUCCEEDED(chain_->Present(1, 0));
+        return offscreen_ || SUCCEEDED(chain_->Present(1, 0));
     }
 
     // The back buffer as drawn, opaque.
     bool ReadBack(Picture *out) {
-        ComPtr<ID3D11Texture2D> back, staging;
-        if (FAILED(chain_->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
+        ComPtr<ID3D11Texture2D> back = offscreen_, staging;
+        if (!back && FAILED(chain_->GetBuffer(0, IID_PPV_ARGS(&back)))) return false;
         D3D11_TEXTURE2D_DESC d{};
         back->GetDesc(&d);
         d.Usage = D3D11_USAGE_STAGING;
@@ -318,6 +338,7 @@ private:
     ComPtr<ID3D11Device> device_;
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<IDXGISwapChain1> chain_;
+    ComPtr<ID3D11Texture2D> offscreen_;  // in place of the swap chain, without a window
     ComPtr<ID2D1Factory1> factory_;
     ComPtr<ID2D1Device> d2d_;
     ComPtr<ID2D1DeviceContext> dc_;
@@ -615,7 +636,9 @@ int App::Run(const Args &args) {
                             MulDiv(1480, dpi, 96), MulDiv(880, dpi, 96), nullptr, nullptr, instance, nullptr);
     canvas_ = CreateWindowExW(0, cc.lpszClassName, L"", WS_CHILD | WS_VISIBLE, 0, 0, 16, 9, hwnd_, nullptr, instance, nullptr);
     std::wstring why;
-    if (!hwnd_ || !canvas_ || !picture_.Init(canvas_, args_.width, args_.height, &why)) {
+    // A picture is drawn without the window's swap chain, so that it can be taken where there is no
+    // desktop to show a window on.
+    if (!hwnd_ || !canvas_ || !picture_.Init(args_.shot.empty() ? canvas_ : nullptr, args_.width, args_.height, &why)) {
         Say(L"dev: " + (why.empty() ? std::wstring(L"the window could not be made") : why));
         return protocol::kExitRefused;
     }

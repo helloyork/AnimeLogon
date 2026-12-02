@@ -123,7 +123,9 @@ HANDLE Inheritable(DWORD which) {
     return h;
 }
 
-int Spawn(const fs::path &program, const std::vector<std::wstring> &arguments, HANDLE output, bool wait, std::wstring *why,
+// Runs a program on alc's console (its output to `output` when given) and waits for it, or hands
+// back its process to wait on.
+int Spawn(const fs::path &program, const std::vector<std::wstring> &arguments, HANDLE output, std::wstring *why,
           HANDLE *process = nullptr) {
     STARTUPINFOW si{sizeof(si)};
     si.dwFlags = STARTF_USESTDHANDLES;
@@ -137,10 +139,6 @@ int Spawn(const fs::path &program, const std::vector<std::wstring> &arguments, H
         return -1;
     }
     CloseHandle(pi.hThread);
-    if (!wait) {
-        CloseHandle(pi.hProcess);
-        return 0;
-    }
     if (process) {
         *process = pi.hProcess;
         return 0;
@@ -157,11 +155,23 @@ int Spawn(const fs::path &program, const std::vector<std::wstring> &arguments, H
 }  // namespace
 
 int Run(const fs::path &program, const std::vector<std::wstring> &arguments, std::wstring *why) {
-    return Spawn(program, arguments, nullptr, true, why);
+    return Spawn(program, arguments, nullptr, why);
 }
 
+// A program that outlives alc (the app) is given none of alc's handles: holding the write end of a
+// pipe alc's output goes to, it would keep whatever reads that pipe (`$x = alc app`, an editor's
+// task, CI) waiting until the app is closed.
 bool Start(const fs::path &program, const std::vector<std::wstring> &arguments, std::wstring *why) {
-    return Spawn(program, arguments, nullptr, false, why) == 0;
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    std::wstring line = CommandLine(program, arguments);
+    if (!CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+        if (why) *why = animelogon::Format(L"%s could not be started (%lu)", program.c_str(), GetLastError());
+        return false;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
 }
 
 int Capture(const fs::path &program, const std::vector<std::wstring> &arguments, std::string *out, std::wstring *why) {
@@ -173,7 +183,7 @@ int Capture(const fs::path &program, const std::vector<std::wstring> &arguments,
     }
     SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
     HANDLE process = nullptr;
-    const int started = Spawn(program, arguments, writeEnd, true, why, &process);
+    const int started = Spawn(program, arguments, writeEnd, why, &process);
     CloseHandle(writeEnd);
     if (started < 0) {
         CloseHandle(readEnd);
