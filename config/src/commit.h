@@ -76,8 +76,13 @@ std::wstring Quote(const std::wstring &arg);
 // user declined the prompt. The first call in a process starts the helper with --serve, which
 // takes the one prompt; later calls hand their command lines to it with none, for as long as this
 // process (the settings window) runs. A helper that has gone is started again, with a prompt. Calls
-// from several threads take turns.
+// from several threads take turns; a call on a thread that is already inside one (a window message
+// let through while the prompt is up) is refused with kFailed.
 int RunElevated(HWND owner, const std::wstring &args);
+
+// Whether RunElevated is under way. While it waits for the prompt, the window that called it still
+// receives its messages; one that may ask for administrator rights should wait until this is false.
+bool Elevating();
 
 // How the window and its helper talk, apart from starting the helper; the tests use it on its own.
 // One command line goes as one message of UTF-16 text, and its exit code comes back as four bytes.

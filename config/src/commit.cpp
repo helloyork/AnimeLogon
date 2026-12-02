@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <tlhelp32.h>
 
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 
@@ -275,6 +276,9 @@ struct Helper {
 
 std::mutex g_helperLock;
 Helper g_helper;
+// RunElevated under way: on any thread, and on this one.
+std::atomic<int> g_elevating{0};
+thread_local bool t_elevating = false;
 
 // Waits for the helper just started to open the other end of `pipe`, and makes sure that end is
 // that very process. ERROR_SUCCESS, or why not.
@@ -356,7 +360,24 @@ int StartHelper(HWND owner, Helper *h) {
 int RunElevated(HWND owner, const std::wstring &args) {
     if (!paths::Sandbox().empty()) return RunInSandbox(args);
     // Deliberately does not pump messages while it waits: the click that started this must not
-    // start it again before it finishes.
+    // start it again before it finishes. ShellExecuteEx does let this thread's messages through
+    // while the prompt is up, though; one of them asking again here cannot wait for the call it
+    // interrupted, and is refused rather than left to deadlock. (The settings window holds such
+    // messages back until this returns: Elevating.)
+    if (t_elevating) {
+        ALOG(L"commit: asked for administrator rights again while the prompt was up -- refused");
+        return kFailed;
+    }
+    struct Under {
+        Under() {
+            t_elevating = true;
+            ++g_elevating;
+        }
+        ~Under() {
+            --g_elevating;
+            t_elevating = false;
+        }
+    } under;
     std::lock_guard<std::mutex> hold(g_helperLock);
     if (g_helper.process && WaitForSingleObject(g_helper.process, 0) != WAIT_TIMEOUT) {
         ALOG(L"commit: the elevated helper has gone");
@@ -375,6 +396,8 @@ int RunElevated(HWND owner, const std::wstring &args) {
     }
     return code;
 }
+
+bool Elevating() { return g_elevating.load() > 0; }
 
 namespace wire {
 

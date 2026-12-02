@@ -81,16 +81,17 @@ constexpr UINT kDiagnosticsDone = WM_APP + 22;
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
-// The window's timers: the one that lets go of idle scene previews, and the one that reads the
-// displays again once a change of them has settled (Windows says so several times in a row).
-constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2;
+// The window's timers: the one that lets go of idle scene previews, the one that reads the
+// displays again once a change of them has settled (Windows says so several times in a row), and
+// the one that posts held messages again once no change waits for its prompt (Host::Hold).
+constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3;
 
 // A folder of Wallpaper Engine's wallpapers, read-only, so the page can show their previews and
 // play their videos before they are imported: r0.workshop.animelogon.invalid for the first.
 std::wstring WorkshopHost(size_t folder) { return L"r" + std::to_wstring(folder) + L".workshop.animelogon.invalid"; }
 
-// The elevated helper's command line is kept short enough for any way Windows passes it on;
-// installing more than fit takes another prompt.
+// A command line for the elevated helper is kept short; installing more packages than fit on one
+// takes another line, on the same helper and with no further prompt.
 constexpr size_t kMaxElevatedArgs = 2000;
 
 // A file dialog's list of filters, as OPENFILENAME takes it: each name, then its patterns.
@@ -540,6 +541,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             DisplaysChanged();
             return 0;
         }
+        if (wp == kHeldTimer) {
+            ReleaseHeld();
+            return 0;
+        }
         spectra_.Idle();
         // The lock-screen preview's live components, once nothing has asked for them in a while.
         if (lock_ && GetTickCount64() - lockUsed_ > 30000) {
@@ -597,6 +602,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (importing_) Busy(ImportLabel(), importPermille_.load() / 10);
         return 0;
     case kImportDone:
+        if (Hold(msg)) return 0;
         ImportStaged();
         return 0;
     case kExportDone:
@@ -617,6 +623,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         Reveal();
         return 0;
     case kOpen:
+        if (Hold(msg)) return 0;
         // Comes forward; the import starts now, or once the page is there.
         Reveal();
         if (ready_) OpenPackages();
@@ -631,6 +638,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         OnSteamLines();
         return 0;
     case kPageMessage:
+        if (Hold(msg)) return 0;
         if (!inbox_.empty()) {
             const json::Value m = std::move(inbox_.front());
             inbox_.pop_front();
@@ -2236,6 +2244,21 @@ void Host::OnMessage(const json::Value &m) {
 }
 
 // --- what needs the elevated helper ----------------------------------------------------------
+
+bool Host::Hold(UINT msg) {
+    if (!commit::Elevating()) return false;
+    held_.push_back(msg);
+    SetTimer(hwnd_, kHeldTimer, 100, nullptr);
+    return true;
+}
+
+void Host::ReleaseHeld() {
+    if (commit::Elevating()) return;
+    KillTimer(hwnd_, kHeldTimer);
+    // A page message's own message stays at the front of inbox_ until its post comes round again.
+    for (UINT msg : held_) PostMessageW(hwnd_, msg, 0, 0);
+    held_.clear();
+}
 
 bool Host::RefuseWhileBusy() {
     // A plugin waiting for its warning to be answered is an import not yet over, as is a component
