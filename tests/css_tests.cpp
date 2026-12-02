@@ -93,7 +93,6 @@ TEST(css_refuses_what_it_does_not_support_where_it_is_written) {
     CHECK(Refusal(L".a { color: red !important }").find(L"!important") != std::wstring::npos);
     CHECK(Refusal(L"@media (min-width: 1px) { .a { color: red } }").find(L"@media") != std::wstring::npos);
     CHECK(Refusal(L"@font-face { font-family: x }").find(L"@font-face") != std::wstring::npos);
-    CHECK(Refusal(L".a + .b { color: red }").find(L"sibling") != std::wstring::npos);
     CHECK(Refusal(L"[x] { color: red }").find(L"attribute") != std::wstring::npos);
     CHECK(Refusal(L"table { color: red }").find(L"<table>") != std::wstring::npos);
     CHECK(Refusal(L".a { .b { color: red } }").find(L"nested") != std::wstring::npos);
@@ -146,6 +145,22 @@ TEST(css_matches_selectors_with_specificity) {
     CHECK(Near(sb.opacity, 0.5f));
     // The element's own style wins over every rule.
     CHECK(Styled(s, b, L"color: #00FFFF").color == Color::Rgba(0, 1, 1));
+}
+
+// The sibling combinators: + the element just before, ~ any before it, among the same parent's.
+TEST(css_sibling_combinators_match_what_comes_before) {
+    Sheet sheet;
+    Error error;
+    CHECK(ParseSheet(L".icon + .title { color: red }\n.icon ~ .time { color: blue }\nspan + span { font-weight: 700 }", 1, &sheet, &error));
+    const Element row = Make(L"div");
+    Element icon = Make(L"span", {L"icon"}, &row), title = Make(L"span", {L"title"}, &row), time = Make(L"span", {L"time"}, &row);
+    title.previous = &icon, time.previous = &title;
+    CHECK(Styled(sheet, title).color.Argb() == 0xFFFF0000u);
+    CHECK(Styled(sheet, time).color.Argb() == 0xFF0000FFu);  // two after the icon
+    CHECK(Styled(sheet, icon).fontWeight == 400 && Styled(sheet, title).fontWeight == 700);
+    Element alone = Make(L"span", {L"title"}, &row);
+    CHECK(Styled(sheet, alone).color.Argb() != 0xFFFF0000u);  // nothing before it
+    CHECK(Refusal(L".a + { color: red }").find(L"ends with '+'") != std::wstring::npos);
 }
 
 TEST(css_states_match_hover_active_and_pending) {

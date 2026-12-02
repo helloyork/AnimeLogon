@@ -1,6 +1,7 @@
 #include "animelogon/alcrender.h"
 
 #include <algorithm>
+#include <deque>
 #include <cmath>
 #include <cwchar>
 
@@ -1347,9 +1348,13 @@ private:
     }
 
     // The style of `m` and all it holds, computed down the tree, into `out`.
+    // `previous` is the element before it among its parent's (for the sibling combinators), and stays
+    // where it is while this one is computed; `self`, if given, gets what this one matches as.
     void Compute(const Made &m, const css::Element *parent, const css::Style *parentStyle, size_t index, size_t count, bool top, int column,
-                 skin::Box *out) {
-        const css::Element e = ElementOf(m, parent, index, count);
+                 skin::Box *out, const css::Element *previous = nullptr, css::Element *self = nullptr) {
+        css::Element e = ElementOf(m, parent, index, count);
+        e.previous = previous;
+        if (self) *self = e;
         css::Sources sources{&c_.sheet, m.presentation, m.own};
         out->kind = skin::Box::Kind::Element;
         out->tag = m.tag;
@@ -1384,10 +1389,14 @@ private:
         pseudo(css::Pseudo::Before);
         size_t elements = 0, k = 0;
         for (const Made &c : m.children) elements += c.kind == skin::Box::Kind::Element;
+        // Each element child as selectors see it, kept for those after it (+ and ~).
+        std::deque<css::Element> siblings;
         for (const Made &c : m.children) {
             skin::Box child;
             if (c.kind == skin::Box::Kind::Element) {
-                Compute(c, &e, &out->style, ++k, elements, false, column, &child);
+                const css::Element *before = siblings.empty() ? nullptr : &siblings.back();
+                siblings.emplace_back();
+                Compute(c, &e, &out->style, ++k, elements, false, column, &child, before, &siblings.back());
                 if (child.style.display == css::Display::None) continue;
             } else {
                 child.kind = c.kind;

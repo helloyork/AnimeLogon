@@ -248,6 +248,7 @@ struct Style {
     bool borderCurrentColor[4] = {true, true, true, true};
     Length radius[4][2];  // top-left, top-right, bottom-right, bottom-left; horizontal, vertical
     Overflow overflowX = Overflow::Visible, overflowY = Overflow::Visible;
+    Length clipMargin;  // overflow-clip-margin: how far past its padding box `overflow: clip` paints
     Visibility visibility = Visibility::Visible;
     int zIndex = 0;
     bool zAuto = true;
@@ -446,7 +447,8 @@ struct Element {
     std::wstring id;
     std::vector<std::wstring> classes;
     const Element *parent = nullptr;
-    size_t index = 1, count = 1;  // among its parent's element children
+    const Element *previous = nullptr;  // the element child of the same parent just before it
+    size_t index = 1, count = 1;        // among its parent's element children
     bool hover = false, active = false;
     std::vector<std::wstring> states;  // :state(pending)
     bool HasClass(std::wstring_view name) const;

@@ -3,6 +3,7 @@
 // conditions, dates, and the built-in components.
 #include "check.h"
 
+#include <functional>
 #include <cmath>
 #include <string>
 
@@ -345,7 +346,7 @@ TEST(BuiltInComponentsShowSomethingFittingWhenThereIsNothingToShow) {
     CHECK(data::ParseCondition(L"power.source=mains", &c) && !data::ParseCondition(L"power.source=ac", &c));
 
     // What a built-in component shows, drawn as the lock screen draws it with `d`: each text's words
-    // and each bar, in order; nothing when no panel is drawn.
+    // (an element of class "text") and each bar, in order; nothing when no panel is drawn.
     auto shows = [&](const wchar_t *id, const skin::Values &values, const data::Snapshot &d) {
         skin::Skin s;
         std::vector<std::wstring> out;
@@ -356,11 +357,27 @@ TEST(BuiltInComponentsShowSomethingFittingWhenThereIsNothingToShow) {
         m.format = us;
         m.data = &d;
         m.locked = true;
+        std::function<std::wstring(const skin::Box &)> words = [&](const skin::Box &b) {
+            std::wstring w = b.kind == skin::Box::Kind::Text ? b.text : L"";
+            for (const skin::Box &c : b.children) w += words(c);
+            return w;
+        };
+        std::function<void(const skin::Box &)> walk = [&](const skin::Box &b) {
+            if (b.kind != skin::Box::Kind::Element) return;
+            if (b.tag == L"span" && b.children.size() == 2 && b.children[0].tag == L"span" && b.children[1].tag == L"span" &&
+                b.children[0].children.empty()) {
+                out.push_back(L"[bar]");  // a track and what has played
+                return;
+            }
+            if (b.tag == L"span" && !b.children.empty() && (b.children[0].kind == skin::Box::Kind::Text || b.children[0].tag == L"span")) {
+                const std::wstring w = words(b);
+                if (!w.empty()) out.push_back(w);
+                return;
+            }
+            for (const skin::Box &c : b.children) walk(c);
+        };
         for (const skin::Panel &p : alc::Instance(s.format2, values).Render(m).panels)
-            for (const skin::Line &l : p.lines)
-                for (const skin::Text &t : l.texts)
-                    if (t.name[0] == L'r') out.push_back(L"[bar]");
-                    else if (!t.value.empty()) out.push_back(t.value);
+            if (p.root) walk(*p.root);
         return out;
     };
     const std::wstring plug(1, (wchar_t)0xE95F), hint(1, (wchar_t)0xEC4F);

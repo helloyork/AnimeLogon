@@ -205,6 +205,9 @@ private:
         // What it was built from, so that a panel whose motion changed nothing is not built again.
         skin::Panel source;
         std::vector<std::vector<std::wstring>> words;
+        // A box panel's layer under its words (BuildBoxes): drawn at `at` before `text`, without the
+        // panel's shadows.
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> under;
         // A blurred plate (glass), in the target's pixels before the panel is moved.
         bool glass = false;
         // Format 2 with HTML elements: each box with a backdrop-filter, where it is in the target's

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cwchar>
+#include <functional>
 #include <sstream>
 
 #include "animelogon/alc.h"
@@ -108,7 +109,18 @@ bool BackdropSwitch(const skin::Skin &skin, const skin::Values &values, const sk
     if (panel[0]->lines.size() != panel[1]->lines.size()) return false;
     for (size_t l = 0; l < panel[0]->lines.size(); ++l)
         if (panel[0]->lines[l].texts.size() != panel[1]->lines[l].texts.size()) return false;
-    const bool shown[2] = {panel[0]->backdrop > 0.0f, panel[1]->backdrop > 0.0f};
+    // Written with HTML elements: the same words in both states.
+    std::function<void(const skin::Box &, std::wstring *)> words = [&](const skin::Box &b, std::wstring *out) {
+        if (b.kind == skin::Box::Kind::Text) *out += b.text;
+        for (const skin::Box &c : b.children) words(c, out);
+    };
+    if (!panel[0]->root != !panel[1]->root) return false;
+    if (panel[0]->root) {
+        std::wstring said[2];
+        for (int i = 0; i < 2; ++i) words(*panel[i]->root, &said[i]);
+        if (said[0] != said[1]) return false;
+    }
+    const bool shown[2] = {skin::Backdrop(*panel[0]) > 0.0f, skin::Backdrop(*panel[1]) > 0.0f};
     if (shown[0] == shown[1]) return false;
     *off = shown[0] ? states[1] : states[0];
     return true;
@@ -327,7 +339,7 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
             // Light, with dark words: no shade under them, and a faint light glow around them.
             darkWords = true;
             if (!lightest.measured || r.level > lightest.level) lightest = r;
-            if (panel.backdrop > 0.0f) shadeOff();
+            if (skin::Backdrop(panel) > 0.0f) shadeOff();
             for (size_t s = first; s < panel.shadows.size(); ++s) {
                 if (s == first || panel.shadows[s].opacity > 0.01f) {
                     put(shadow(s, L"color"), L"#FFFFFF");
@@ -340,7 +352,7 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
         // Light, with white words: a dark shade under them over a calm picture is a grey smudge, so
         // it goes; over a busy one it is what lets them be read, so it stays. The shadows take a deep
         // shade of the picture's own colour, which lifts the words without greying it.
-        if (!busy && panel.backdrop > 0.0f) shadeOff();
+        if (!busy && skin::Backdrop(panel) > 0.0f) shadeOff();
         const std::wstring colour = rules.tinted ? Shade(r, 20.0f, 40.0f) : L"#1A1A1A";
         // How strong, from how light it is: 0.35 just past `light`, up to 0.55 over white (0.5 over the
         // bundled wallpaper, as its theme was set by hand), and a tenth more over a busy picture.

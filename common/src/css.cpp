@@ -36,7 +36,7 @@ struct Compound {
 
 struct Selector {
     std::vector<Compound> parts;        // left to right
-    std::vector<wchar_t> combinators;  // between parts: ' ' (descendant) or '>' (child)
+    std::vector<wchar_t> combinators;  // between parts: ' ' (descendant), '>' (child), '+' (next sibling), '~' (later sibling)
     Pseudo pseudo = Pseudo::None;
     Specificity specificity;
 };
@@ -59,6 +59,12 @@ bool MatchFrom(const Selector &s, size_t k, const Element &e) {
     if (!MatchCompound(s.parts[k], e)) return false;
     if (k == 0) return true;
     if (s.combinators[k - 1] == L'>') return e.parent && MatchFrom(s, k - 1, *e.parent);
+    if (s.combinators[k - 1] == L'+') return e.previous && MatchFrom(s, k - 1, *e.previous);
+    if (s.combinators[k - 1] == L'~') {
+        for (const Element *b = e.previous; b; b = b->previous)
+            if (MatchFrom(s, k - 1, *b)) return true;
+        return false;
+    }
     for (const Element *a = e.parent; a; a = a->parent)
         if (MatchFrom(s, k - 1, *a)) return true;
     return false;
@@ -364,14 +370,12 @@ private:
             pending = 0;
             bool space = false;
             while (k < end && t_[k].type == Type::Whitespace) ++k, space = true;
-            if (k < end && t_[k].type == Type::Delim && t_[k].text == L">") {
+            if (k < end && t_[k].type == Type::Delim && (t_[k].text == L">" || t_[k].text == L"+" || t_[k].text == L"~")) {
                 if (inNot) return Fail(line, L":not() takes simple selectors");
-                pending = L'>';
+                pending = t_[k].text[0];
                 ++k;
                 while (k < end && t_[k].type == Type::Whitespace) ++k;
-                if (k >= end) return Fail(line, L"a selector ends with '>'");
-            } else if (k < end && t_[k].type == Type::Delim && (t_[k].text == L"+" || t_[k].text == L"~")) {
-                return Fail(line, L"the sibling combinators + and ~ are not supported yet");
+                if (k >= end) return Fail(line, std::wstring(L"a selector ends with '") + pending + L"'");
             } else if (space && k < end) {
                 if (inNot) return Fail(line, L":not() takes simple selectors");
                 pending = L' ';
@@ -549,7 +553,6 @@ private:
         }
         if (!any) {
             const Token &t = t_[k < end ? k : end - 1];
-            if (t.type == Type::Delim && (t.text == L"+" || t.text == L"~")) return Fail(line, L"the sibling combinators + and ~ are not supported yet");
             if (t.type == Type::Delim && t.text == L"&") return Fail(line, L"nesting with & is not supported");
             return Fail(line, L"this is not a selector a component's sheet takes");
         }
@@ -1043,7 +1046,7 @@ bool operator==(const Style &a, const Style &b) {
            a.height == b.height && a.minWidth == b.minWidth && a.minHeight == b.minHeight && a.maxWidth == b.maxWidth &&
            a.maxHeight == b.maxHeight && a.aspectRatio == b.aspectRatio && same4(a.margin, b.margin) && same4(a.padding, b.padding) &&
            same4(a.inset, b.inset) && same4(a.borderWidth, b.borderWidth) && same4(a.borderStyle, b.borderStyle) &&
-           same4(a.borderColor, b.borderColor) && same4(a.borderCurrentColor, b.borderCurrentColor) && a.overflowX == b.overflowX &&
+           same4(a.borderColor, b.borderColor) && same4(a.borderCurrentColor, b.borderCurrentColor) && a.overflowX == b.overflowX && a.clipMargin == b.clipMargin &&
            a.overflowY == b.overflowY && a.visibility == b.visibility && a.zIndex == b.zIndex && a.zAuto == b.zAuto &&
            a.flexDirection == b.flexDirection && a.flexWrap == b.flexWrap && a.justifyContent == b.justifyContent &&
            a.alignItems == b.alignItems && a.alignSelf == b.alignSelf && a.alignContent == b.alignContent && a.rowGap == b.rowGap &&

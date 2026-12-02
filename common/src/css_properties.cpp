@@ -889,6 +889,7 @@ std::vector<Property> Make() {
     add(L"min-width", false, true, ApplyLength<&Style::minWidth, kPercent | kAuto | kContent>, Copy<L, &Style::minWidth>);
     add(L"min-height", false, true, ApplyLength<&Style::minHeight, kPercent | kAuto | kContent>, Copy<L, &Style::minHeight>);
     add(L"max-width", false, true, ApplyLength<&Style::maxWidth, kPercent | kNone | kContent>, Copy<L, &Style::maxWidth>);
+    add(L"overflow-clip-margin", false, false, ApplyLength<&Style::clipMargin, 0>, Copy<L, &Style::clipMargin>);
     add(L"max-height", false, true, ApplyLength<&Style::maxHeight, kPercent | kNone | kContent>, Copy<L, &Style::maxHeight>);
     add(L"aspect-ratio", false, true,
         [](Style &s, Values &v) {

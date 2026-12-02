@@ -1,6 +1,7 @@
 #include "animelogon/skin.h"
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 #include <cwchar>
 #include <mutex>
@@ -2431,12 +2432,30 @@ bool operator==(const Resolved &a, const Resolved &b) {
                       [](const auto &x, const auto &y) { return x.first == y.first; });
 }
 
+bool Listens(const Panel &panel) {
+    for (const Line &l : panel.lines)
+        for (const Text &t : l.texts)
+            if (t.spectrum) return true;
+    std::function<bool(const Box &)> holds = [&](const Box &b) {
+        return (b.tag == L"spectrum" && b.item) || std::any_of(b.children.begin(), b.children.end(), holds);
+    };
+    return panel.root && holds(*panel.root);
+}
+
 bool Listens(const Resolved &skin) {
-    for (const Panel &p : skin.panels)
-        for (const Line &l : p.lines)
-            for (const Text &t : l.texts)
-                if (t.spectrum) return true;
-    return false;
+    return std::any_of(skin.panels.begin(), skin.panels.end(), [](const Panel &p) { return Listens(p); });
+}
+
+float Backdrop(const Panel &panel) {
+    if (!panel.root) return panel.backdrop;
+    float most = 0.0f;
+    for (const Box &b : panel.root->children) {
+        const css::Style &s = b.style;
+        if (b.kind != Box::Kind::Element || s.display == css::Display::None || s.visibility != css::Visibility::Visible) continue;
+        if (s.position == css::Position::Static || s.zAuto || s.zIndex >= 0) continue;
+        most = std::max(most, s.opacity);
+    }
+    return most * panel.root->style.opacity;
 }
 
 std::vector<AttributeInfo> Attributes() {

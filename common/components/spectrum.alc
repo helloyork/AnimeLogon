@@ -62,17 +62,35 @@
   </properties>
 </settings>
 
-<panel anchor="bottom" size="6" margin="5" opacity={Settings.opacity} extend="animation shadow backdrop reflection">
+<div anchor="bottom"
+     size="6"
+     margin="5"
+     extend="animation shadow backdrop reflection"
+     style="opacity: {Settings.opacity}">
   {#if Settings.spectrum.show}
-    <line>
-      <spectrum length={Settings.width} bands={Settings.bands} mode={Settings.mode} direction={Settings.direction}
-                colors={Settings.colors} gradient={Settings.gradient} flow={Settings.flow}
-                sensitivity={Settings.sensitivity} smoothing={Settings.smoothing}
-                idle-opacity={Settings.hide and 0 or Settings.idle_opacity}
-                bass={Settings.spectrum.bass} height={Settings.spectrum.height} gap={Settings.spectrum.gap}
-                radius={Settings.spectrum.radius} stroke={Settings.spectrum.stroke} floor={Settings.spectrum.floor}
-                opacity={Settings.spectrum.opacity} peak={Settings.spectrum.peak}
-                low={Settings.spectrum.low} high={Settings.spectrum.high}/>
-    </line>
+    <div class="row">
+      <spectrum bands={Settings.bands}
+            mode={Settings.mode}
+            direction={Settings.direction}
+            colors={Settings.colors}
+            gradient={Settings.gradient}
+            flow={Settings.flow}
+            sensitivity={Settings.sensitivity}
+            smoothing={Settings.smoothing}
+            idle-opacity={Settings.hide and 0 or Settings.idle_opacity}
+            bass={Settings.spectrum.bass}
+            gap={Settings.spectrum.gap}
+            radius={Settings.spectrum.radius}
+            stroke={Settings.spectrum.stroke}
+            floor={Settings.spectrum.floor}
+            peak={Settings.spectrum.peak}
+            low={Settings.spectrum.low}
+            high={Settings.spectrum.high}
+            style="width: min({Settings.width * Settings.spectrum.height}rem, 100vw); height: {Settings.spectrum.height}rem; opacity: {Settings.spectrum.opacity}"/>
+    </div>
   {/if}
-</panel>
+</div>
+
+<style>
+  spectrum { display: block; }
+</style>

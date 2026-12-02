@@ -1694,9 +1694,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     const skin::Panel &panel = r.panels[k];
                     // A panel that holds a spectrum the page draws from frames that follow the sound
                     // (spectrum/..., below), rather than from one picture.
-                    bool audio = false;
-                    for (const skin::Line &l : panel.lines)
-                        for (const skin::Text &x : l.texts) audio = audio || x.spectrum;
+                    const bool audio = skin::Listens(panel);
                     const wchar_t *how = panel.enter == skin::Enter::Rise   ? L"rise"
                                          : panel.enter == skin::Enter::Zoom ? L"zoom"
                                          : panel.enter == skin::Enter::None ? L"none"
