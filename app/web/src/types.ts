@@ -153,6 +153,8 @@ export interface ComponentEntry {
   description: string;
   author: string;
   builtIn: boolean;
+  // Its place in the default order: a built-in component's rank (the clock 0), -1 for any other.
+  rank: number;
   // One of the component library's kinds (components.h kComponentCategories), or '' for other.
   category: string;
   preview: boolean;     // its author gave a picture of it (<meta preview>)

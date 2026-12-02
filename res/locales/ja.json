@@ -180,6 +180,7 @@
   "complib.sample": "サンプル データ",
   "complib.search": "コンポーネントを検索",
   "complib.sort": "並べ替え",
+  "complib.sort.default": "既定",
   "complib.sort.name": "名前",
   "complib.sort.recent": "追加日",
   "complib.sort.used": "使用数",
