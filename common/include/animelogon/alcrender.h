@@ -144,8 +144,6 @@ expr::Value DataOf(const Moment &moment, const std::vector<std::wstring> &parts)
 // The most one evaluation draws. What lies beyond is left out: these are limits against a
 // component that runs away, not part of what a component may say.
 constexpr size_t kMaxPanels = 32;    // panels
-constexpr size_t kMaxLines = 64;     // lines of one panel
-constexpr size_t kMaxItems = 64;     // texts, bars and spectra of one line
 constexpr size_t kMaxRepeats = 1000; // times one {#each} repeats its body
 constexpr size_t kMaxWords = 4096;   // characters of one text
 constexpr size_t kMaxButtons = 64;   // buttons of one evaluation

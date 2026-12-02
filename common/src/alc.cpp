@@ -1298,27 +1298,19 @@ float ImageShare(const Component &component, const std::wstring &asset) {
     std::function<void(const std::vector<Node> &, double)> walk = [&](const std::vector<Node> &nodes, double panel) {
         for (const Node &n : nodes) {
             double inner = panel;
-            if (n.kind == Node::Kind::Element && n.name == L"panel") inner = number(n, L"size", 10.0, 10.0);
-            // A top-level <div> of HTML markup is a panel; an <img> in it is sized by CSS, taken here
-            // as up to four of the panel's em.
-            if (n.kind == Node::Kind::Element && component.html && n.name == L"div" && panel == 0.0) inner = number(n, L"size", 10.0, 10.0);
+            // A top-level <div> is a panel; an <img> in it is sized by CSS, taken here as up to four
+            // of the panel's em.
+            if (n.kind == Node::Kind::Element && n.name == L"div" && panel == 0.0) inner = number(n, L"size", 10.0, 10.0);
             if (n.kind == Node::Kind::Element && n.name == L"img") {
                 const Attribute *src = n.Find(L"src");
                 if (src && (src->kind != Attribute::Kind::Literal || src->literal == asset)) share = std::max(share, 4.0 * panel);
-            }
-            if (n.kind == Node::Kind::Element && n.name == L"image") {
-                const Attribute *src = n.Find(L"src");
-                if (src && (src->kind != Attribute::Kind::Literal || src->literal == asset)) {
-                    const double em = std::max(number(n, L"size", 1.0, 1.0), number(n, L"width", 0.0, 0.0));
-                    share = std::max(share, em * panel);
-                }
             }
             walk(n.children, inner);
             for (const auto &b : n.branches) walk(b, inner);
             walk(n.otherwise, inner);
         }
     };
-    walk(component.markup, component.html ? 0.0 : 10.0);
+    walk(component.markup, 0.0);
     return (float)share;
 }
 
@@ -1410,15 +1402,8 @@ namespace {
 // text between the braces. No quoted value holds it: Decode refuses control characters.
 constexpr wchar_t kReference = L'';
 
-const wchar_t *const kElements[] = {L"panel",  L"line",   L"text",    L"image", L"shape", L"bar",    L"spectrum",
-                                    L"button", L"slider", L"animate", L"pages", L"chart", L"shadow", L"backdrop", L"sound"};
-// The elements whose attributes are checked as they are read (skin::TakesAttribute): format 1's,
-// which take its attributes, and images and shapes.
-const wchar_t *const kChecked[] = {L"panel",    L"line",  L"text",  L"bar",     L"spectrum", L"shadow",
-                                   L"backdrop", L"image", L"shape", L"animate", L"slider",   L"chart"};
 // The transitions transition:, in: and out: may name.
 const wchar_t *const kTransitions[] = {L"fade", L"rise", L"zoom"};
-const wchar_t *const kInline[] = {L"text", L"image", L"shape", L"bar", L"spectrum", L"button", L"slider", L"chart", L"pages"};
 // A source's address or header value in pieces: words, and {Settings.<id>[.<field>]},
 // {Feed.<id>[.<field>]} or {Secret.<id>}. What they name is checked once the file is read.
 bool ParseParts(const std::wstring &text, std::vector<SourcePart> *out, std::wstring *why) {
@@ -1496,18 +1481,6 @@ template <size_t N>
 bool OneOf(const std::wstring &name, const wchar_t *const (&list)[N]) {
     for (const wchar_t *item : list)
         if (name == item) return true;
-    return false;
-}
-
-// Which elements may hold which: panels at the top, lines and inline elements in panels, inline
-// elements in lines and buttons, words only in <text>, and <animate> in any element.
-bool Holds(const std::wstring &parent, const std::wstring &child) {
-    if (child == L"animate") return !parent.empty() && parent != L"animate";
-    if (parent.empty()) return child == L"panel";
-    if (parent == L"panel") return child == L"line" || child == L"shadow" || child == L"backdrop" || child == L"sound" || OneOf(child, kInline);
-    if (parent == L"line") return child == L"sound" || OneOf(child, kInline);
-    if (parent == L"button") return OneOf(child, kInline) && child != L"button" && child != L"slider";
-    if (parent == L"pages") return child == L"line" || OneOf(child, kInline);
     return false;
 }
 
@@ -1690,11 +1663,6 @@ public:
         if (!Children(&out_->markup, L"", false, 0, &stop) || !Expect(stop, Stop::Kind::End, L"")) return Failed(error);
         if (!metaSeen_) {
             Fail(0, L"the file must start with <meta format=\"2\" name=\"...\"/>");
-            return Failed(error);
-        }
-        out_->html = mode_ == 2;
-        if (styleAt_ != std::wstring::npos && !out_->html) {
-            Fail(styleAt_, L"a <style> sheet styles markup written with HTML elements: start the markup with a <div>");
             return Failed(error);
         }
         // A placement's settings and the component's Feed are apart (the theme editor and the Feed
@@ -3368,39 +3336,18 @@ private:
         node.kind = Node::Kind::Text;
         node.line = LineAt(words->at);
         bool blank = words->expressions.empty();
-        if (mode_ == 2) {
-            // HTML keeps words as written, white space and all: the layout treats it as the
-            // element's white-space says. Spaces alone between elements matter only where words may be.
-            for (const std::wstring &piece : words->texts)
-                for (wchar_t c : piece)
-                    if (!IsSpace(c)) blank = false;
-            node.texts = std::move(words->texts);
-            node.expressions = std::move(words->expressions);
-            *words = Words();
-            if (!inText) {
-                if (blank) return true;
-                return Fail(starts_[node.line - 1], L"words go inside an element, such as a <div> or a <span>");
-            }
-            out->push_back(std::move(node));
-            return true;
-        }
-        for (std::wstring &piece : words->texts) {
-            std::wstring collapsed;
-            for (wchar_t c : piece) {
-                if (IsSpace(c)) {
-                    if (collapsed.empty() || collapsed.back() != L' ') collapsed.push_back(L' ');
-                } else {
-                    collapsed.push_back(c);
-                    blank = false;
-                }
-            }
-            piece = std::move(collapsed);
-        }
+        // Words are kept as written, white space and all: the layout treats it as the element's
+        // white-space says. Spaces alone between elements matter only where words may be.
+        for (const std::wstring &piece : words->texts)
+            for (wchar_t c : piece)
+                if (!IsSpace(c)) blank = false;
         node.texts = std::move(words->texts);
         node.expressions = std::move(words->expressions);
         *words = Words();
-        if (blank) return true;
-        if (!inText) return Fail(starts_[node.line - 1], L"words go inside <text>");
+        if (!inText) {
+            if (blank) return true;
+            return Fail(starts_[node.line - 1], L"words go inside an element, such as a <div> or a <span>");
+        }
         out->push_back(std::move(node));
         return true;
     }
@@ -3447,7 +3394,6 @@ private:
                 }
                 if (!metaSeen_) return Fail(at, L"the file must start with <meta format=\"2\" name=\"...\"/>");
                 seenOther_ = true;
-                if (mode_ != 2 && inText && name != L"animate") return Fail(at, L"<text> holds words, and <animate>, not elements");
                 if (!ReadElement(out, parent, depth)) return false;
                 continue;
             }
@@ -3632,27 +3578,6 @@ private:
         return true;
     }
 
-    // An <animate> names, in so many words, an attribute of its parent that can be animated, and
-    // gives two or more values for it, which are checked here when they too are written out.
-    bool CheckAnimate(const Node &node, const std::wstring &parent, size_t at) {
-        const Attribute *attribute = node.Find(L"attribute");
-        if (!attribute || attribute->kind != Attribute::Kind::Literal)
-            return Fail(at, L"an <animate> names the attribute it animates in so many words: attribute=\"opacity\"");
-        if (!skin::Animatable(parent, attribute->literal))
-            return Fail(at, L"<" + parent + L"> has no attribute " + attribute->literal + L" that can be animated");
-        if (!node.Find(L"values") && !(node.Find(L"from") && node.Find(L"to")))
-            return Fail(at, L"an <animate> needs values=\"a; b; ...\", or from and to");
-        skin::Evaluated literal;
-        for (const Attribute &a : node.attributes) {
-            if (a.kind != Attribute::Kind::Literal) return true;  // checked when it is evaluated
-            literal.emplace_back(a.name, a.literal);
-        }
-        skin::Animation animation;
-        if (!skin::ReadAnimation(parent, literal, &animation))
-            return Fail(at, L"<animate>: these are not two to 64 values " + attribute->literal + L" on <" + parent + L"> can take");
-        return true;
-    }
-
     bool ReadElement(std::vector<Node> *out, const std::wstring &parent, int depth) {
         const size_t at = pos_;
         if (++nodes_ > kMaxNodes) return Fail(at, L"the markup is too large");
@@ -3661,25 +3586,14 @@ private:
         node.kind = Node::Kind::Element;
         node.line = LineAt(at);
         if (!ReadName(&node.name, false)) return false;
-        const bool html = mode_ == 2;
-        if (html) {
-            if (!OneOf(node.name, kHtml)) {
-                if (const wchar_t *hint = OldElementHint(node.name)) return Fail(at, hint);
-                return Fail(at, L"unknown element <" + node.name + L">");
-            }
-            std::wstring why;
-            if (!HtmlHolds(parent, node.name, buttonDepth_ > 0, &why)) {
-                if (node.name == L"line" && ModelOf(parent) != Model::Svg && !parent.empty()) return Fail(at, OldElementHint(L"line"));
-                return Fail(at, why);
-            }
-        } else {
-            if (!OneOf(node.name, kElements)) {
-                if (OneOf(node.name, kHtml))
-                    return Fail(at, L"<" + node.name + L"> is an HTML element: markup written with <panel>s does not take them. A component writes all its markup one way; a top-level <div> starts markup with HTML elements and CSS");
-                return Fail(at, L"unknown element <" + node.name + L">");
-            }
-            if (!Holds(parent, node.name))
-                return Fail(at, parent.empty() ? L"<" + node.name + L"> must be inside a <panel>" : L"<" + parent + L"> cannot hold <" + node.name + L">");
+        if (!OneOf(node.name, kHtml)) {
+            if (const wchar_t *hint = OldElementHint(node.name)) return Fail(at, hint);
+            return Fail(at, L"unknown element <" + node.name + L">");
+        }
+        std::wstring why;
+        if (!HtmlHolds(parent, node.name, buttonDepth_ > 0, &why)) {
+            if (node.name == L"line" && ModelOf(parent) != Model::Svg && !parent.empty()) return Fail(at, OldElementHint(L"line"));
+            return Fail(at, why);
         }
         bool closed = false;
         std::set<std::wstring> seen;
@@ -3737,83 +3651,28 @@ private:
                     return Fail(attributeAt, L"bind:" + attribute.name + L" binds to {a value}");
                 const bool transition = directive.kind == Directive::Kind::Transition || directive.kind == Directive::Kind::In ||
                                         directive.kind == Directive::Kind::Out;
-                if (!html && (directive.kind == Directive::Kind::Class || directive.kind == Directive::Kind::Style))
-                    return Fail(attributeAt, name.substr(0, colon) + L": is for markup written with HTML elements");
                 if (transition && !OneOf(attribute.name, kTransitions))
                     return Fail(attributeAt, name + L": a transition is fade, rise or zoom");
                 if (transition && directive.hasValue && attribute.kind != Attribute::Kind::Expression)
                     return Fail(attributeAt, name + L" takes {{ duration = seconds, delay = seconds }}");
-                if (transition && (node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate"))
-                    return Fail(attributeAt, L"<" + node.name + L"> has no transition");
                 directive.value = std::move(attribute);
                 node.directives.push_back(std::move(directive));
             } else {
                 node.attributes.push_back(std::move(attribute));
             }
         }
-        if (html) {
-            if (!CheckHtml(node, parent, at)) return false;
-            // <img>, <br> and <input> are HTML's void elements: '>' ends them as '/>' does.
-            if (!closed && (node.name == L"img" || node.name == L"br" || node.name == L"input")) closed = true;
-            if (!closed) {
-                const bool words = ModelOf(node.name) == Model::Flow || ModelOf(node.name) == Model::Phrasing;
-                const bool button = node.name == L"button";
-                buttonDepth_ += button;
-                Stop stop;
-                const bool read = Children(&node.children, node.name, words, depth + 1, &stop);
-                buttonDepth_ -= button;
-                if (!read) return false;
-                if (!(stop.kind == Stop::Kind::Close && stop.text == node.name)) return Unclosed(stop, at, L"<" + node.name + L">", L"</" + node.name + L">");
-            }
-            out->push_back(std::move(node));
-            return true;
-        }
-        if (OneOf(node.name, kChecked)) {
-            for (const Attribute &a : node.attributes) {
-                // The ready-made groups a panel is drawn with, named once the whole file is read
-                // (CheckExtend).
-                if (a.name == L"extend") {
-                    if (node.name != L"panel") return Fail(at, L"extend is written on a <panel>");
-                    if (a.kind != Attribute::Kind::Literal)
-                        return Fail(at, L"extend names ready-made groups of <settings>, written as words: extend=\"animation shadow\"");
-                    continue;
-                }
-                if (!skin::TakesAttribute(node.name, a.name)) {
-                    if (node.name == L"text" && a.name == L"value") return Fail(at, L"a <text> holds its words inside it, not in value");
-                    return Fail(at, L"<" + node.name + L"> has no attribute " + a.name);
-                }
-                if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(node.name, a.name, a.literal))
-                    return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <" + node.name + L">");
-            }
-            if (node.name == L"bar" && !node.Find(L"value")) return Fail(at, L"a <bar> needs a value from 0 to 1");
-            if (node.name == L"chart" && !node.Find(L"values")) return Fail(at, L"a <chart> needs its values");
-            if (node.name == L"image" && !node.Find(L"src")) return Fail(at, L"an <image> needs a src in assets/");
-            if (node.name == L"animate" && !CheckAnimate(node, parent, at)) return false;
-            // The theme page reads how a panel may be resized without evaluating anything, and
-            // only a free panel has a width and height of its own to change.
-            if (const Attribute *l = node.name == L"panel" ? node.Find(L"label") : nullptr; l && l->kind != Attribute::Kind::Literal)
-                return Fail(at, L"a panel's label is written as words");
-            if (const Attribute *r = node.name == L"panel" ? node.Find(L"resize") : nullptr) {
-                if (r->kind != Attribute::Kind::Literal) return Fail(at, L"resize is scale, none or free, written as a word");
-                const Attribute *layout = node.Find(L"layout");
-                if (r->literal == L"free" && !(layout && layout->kind == Attribute::Kind::Literal && layout->literal == L"free"))
-                    return Fail(at, L"resize=\"free\" is for a panel with layout=\"free\"");
-            }
-        }
-        for (const Directive &d : node.directives)
-            if (d.kind == Directive::Kind::On && node.name != L"button")
-                return Fail(at, L"on:" + d.value.name + L" works on a <button>");
-        if (node.name == L"button" && !CheckButton(node, at)) return false;
-        if (node.name == L"slider" && !CheckSlider(node, at)) return false;
-        if (node.name == L"sound" && !CheckSound(node, at)) return false;
-        if ((node.name == L"shadow" || node.name == L"backdrop" || node.name == L"animate" || node.name == L"slider" ||
-             node.name == L"sound") && !closed)
-            return Fail(at, L"<" + node.name + L"> holds nothing: write <" + node.name + L" .../>");
+        if (!CheckHtml(node, parent, at)) return false;
+        // <img>, <br> and <input> are HTML's void elements: '>' ends them as '/>' does.
+        if (!closed && (node.name == L"img" || node.name == L"br" || node.name == L"input")) closed = true;
         if (!closed) {
+            const bool words = ModelOf(node.name) == Model::Flow || ModelOf(node.name) == Model::Phrasing;
+            const bool button = node.name == L"button";
+            buttonDepth_ += button;
             Stop stop;
-            if (!Children(&node.children, node.name, node.name == L"text", depth + 1, &stop)) return false;
+            const bool read = Children(&node.children, node.name, words, depth + 1, &stop);
+            buttonDepth_ -= button;
+            if (!read) return false;
             if (!(stop.kind == Stop::Kind::Close && stop.text == node.name)) return Unclosed(stop, at, L"<" + node.name + L">", L"</" + node.name + L">");
-            if (node.name == L"text") TrimEnds(&node.children);
         }
         out->push_back(std::move(node));
         return true;
@@ -3840,7 +3699,6 @@ private:
         for (css::Rule &r : sheet.rules) out_->sheet.rules.push_back(std::move(r));
         for (css::Keyframes &k : sheet.keyframes) out_->sheet.keyframes.push_back(std::move(k));
         if (out_->sheet.rules.size() > kMaxRules) return Fail(at, L"a component's sheets hold at most " + std::to_wstring(kMaxRules) + L" rules");
-        if (styleAt_ == std::wstring::npos) styleAt_ = at;
         pos_ = end + 8;
         return true;
     }
@@ -4092,37 +3950,6 @@ private:
         return true;
     }
 
-    // A <button>'s own attributes, and what pressing it, holding it and the wheel over it call: its
-    // on:press, on:longpress, on:wheel-up and on:wheel-down, at least one. In a free panel it goes
-    // where its place says, as a line would.
-    bool CheckButton(const Node &node, size_t at) {
-        static const wchar_t *const kActions[] = {L"action", L"longpress", L"wheel-up", L"wheel-down"};
-        static const wchar_t *const kPlaces[] = {L"x", L"y", L"origin", L"rotate", L"scale", L"dx", L"dy"};
-        for (const Attribute &a : node.attributes) {
-            if (OneOf(a.name, kActions)) {
-                return Fail(at, L"a button calls what it does: on:" + std::wstring(a.name == L"action" ? L"press" : a.name) +
-                                L"={Media.pause()}, not " + a.name + L"=\"...\"");
-            } else if (OneOf(a.name, kPlaces)) {
-                if (a.kind == Attribute::Kind::Literal && !skin::IsAttributeValue(L"line", a.name, a.literal))
-                    return Fail(at, L"\"" + a.literal + L"\" is not a value for " + a.name + L" on <button>");
-            } else if (a.name == L"sound") {
-                if (a.kind != Attribute::Kind::Literal || !IsSoundPath(a.literal))
-                    return Fail(at, L"a button's sound is a sound in assets/, written as words, such as assets/click.wav");
-            } else {
-                return Fail(at, L"<button> has no attribute " + a.name);
-            }
-        }
-        bool acts = false;
-        for (const Directive &d : node.directives) {
-            if (d.kind != Directive::Kind::On) continue;
-            if (d.value.name != L"press" && d.value.name != L"longpress" && d.value.name != L"wheel-up" && d.value.name != L"wheel-down")
-                return Fail(at, L"a button's handlers are on:press, on:longpress, on:wheel-up and on:wheel-down");
-            acts = true;
-        }
-        if (!acts) return Fail(at, L"a <button> calls something: on:press={...}, on:longpress, on:wheel-up or on:wheel-down");
-        return true;
-    }
-
     // A slider (<input type="range">) sets the value its bind:value names, one AnimeLogon can set (IsBindable), so the
     // value is written as that name alone. Without a frontend script nothing else can be bound.
     bool CheckSlider(const Node &node, size_t at) {
@@ -4209,26 +4036,6 @@ private:
             if (!CheckStates(node.otherwise, inButton)) return false;
         }
         return true;
-    }
-
-    // The words at the very start and end of a <text> lose their spaces.
-    static void TrimEnds(std::vector<Node> *children) {
-        // An <animate> among the words is not one of them.
-        auto words = [](const Node &n) { return !(n.kind == Node::Kind::Element && n.name == L"animate"); };
-        const auto firstWords = std::find_if(children->begin(), children->end(), words);
-        const auto lastWords = std::find_if(children->rbegin(), children->rend(), words);
-        if (firstWords == children->end()) return;
-        Node &first = *firstWords;
-        if (first.kind == Node::Kind::Text && !first.texts.empty()) {
-            std::wstring &t = first.texts.front();
-            t.erase(0, t.find_first_not_of(L' ') == std::wstring::npos ? t.size() : t.find_first_not_of(L' '));
-        }
-        Node &last = *lastWords;
-        if (last.kind == Node::Kind::Text && !last.texts.empty()) {
-            std::wstring &t = last.texts.back();
-            const size_t end = t.find_last_not_of(L' ');
-            t.erase(end == std::wstring::npos ? 0 : end + 1);
-        }
     }
 
     // --- names -----------------------------------------------------------------------------
@@ -4368,7 +4175,7 @@ private:
                     for (const Directive &d : node.directives)
                         if (d.hasValue && !CheckAttribute(d.value, *locals)) return false;
                 {
-                    const bool panel = node.name == L"panel" || (out_->html && node.name == L"div" && elementDepth_ == 0);
+                    const bool panel = node.name == L"div" && elementDepth_ == 0;
                     if (const Attribute *x = panel ? node.Find(L"extend") : nullptr; x && !CheckExtend(*x, node)) return false;
                     // What a panel holds reads its box as Panel.width and Panel.height, and where the
                     // pointer is over it as Pointer.x and Pointer.y (nil while it is elsewhere).
@@ -4428,10 +4235,8 @@ private:
     // How the markup is written, as its first top-level element says: 0 not yet known, 1 with
     // <panel>s, 2 with HTML elements (Component::html). How many <button>s the reading is in, how
     // deep in elements the names are being checked (Check), and where the first <style> is.
-    int mode_ = 2;
     int buttonDepth_ = 0;
     int elementDepth_ = 0;
-    size_t styleAt_ = std::wstring::npos;
     // Where the text came from: each span, from its `begin` to the next one's, is a run of one file's
     // text starting on its `line`; `chain` the files imported to reach it, none for component.alc's
     // own. An import puts a file's text in place of its tag (Import), splitting the span it is in.

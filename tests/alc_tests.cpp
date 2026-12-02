@@ -134,7 +134,6 @@ TEST(alc_reads_a_weather_component) {
     CHECK(c.backend && !c.frontend);
     CHECK(c.backend->source.find(L"if a < b and c > d then end") != std::wstring::npos);
     CHECK(c.backend->line == 15);  // the script's first line is the rest of the <script> line
-    CHECK(c.html);
     CHECK(c.markup.size() == 1);
     const Node &guard = c.markup[0];
     CHECK(guard.kind == Node::Kind::If && guard.branches.size() == 1);

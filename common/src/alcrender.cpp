@@ -423,8 +423,7 @@ public:
             for (const auto &selector : r.selectors) pseudos_ = pseudos_ || css::PseudoOf(*selector) != css::Pseudo::None;
         Walk(c_.markup, roots, [&](const Node &n, const expr::Scope &scope) {
             if (n.kind != Node::Kind::Element) return;
-            if (n.name == L"panel") Panel(n, scope);
-            else if (c_.html && n.name == L"div") BoxPanel(n, scope);
+            if (n.name == L"div") BoxPanel(n, scope);
         });
         return std::move(out_);
     }
@@ -488,9 +487,8 @@ private:
     }
 
     // What a format 2 element carries besides its look: its key, the attributes that ease (from
-    // `motions`), its transitions, and with `children` the <animate>s among its children.
-    void Live(const Node &n, const expr::Scope &scope, const std::vector<skin::Motion> &motions, const std::wstring &element,
-              skin::Live *live, bool children = true) {
+    // `motions`), and its ways in and out.
+    void Live(const Node &n, const expr::Scope &scope, const std::vector<skin::Motion> &motions, skin::Live *live) {
         live->key = Key(n);
         live->motions = motions;
         for (const Directive &d : n.directives) {
@@ -501,14 +499,6 @@ private:
             if (d.kind != Directive::Kind::Out) live->in = t;
             if (d.kind != Directive::Kind::In) live->out = t;
         }
-        if (children) Walk(n.children, scope, [&](const Node &child, const expr::Scope &s) { Animate(child, s, element, live); });
-    }
-
-    // An <animate> among an element's children, for that element.
-    void Animate(const Node &n, const expr::Scope &scope, const std::wstring &element, skin::Live *live) {
-        if (n.kind != Node::Kind::Element || n.name != L"animate" || live->animations.size() >= 16) return;
-        skin::Animation a;
-        if (skin::ReadAnimation(element, Attributes(n, scope), &a)) live->animations.push_back(std::move(a));
     }
 
     Value Eval(int index, const expr::Scope &scope) {
@@ -579,22 +569,6 @@ private:
         return false;
     }
 
-    // An element's attributes, evaluated; those that ease toward new values (tween, spring) are
-    // added to `motions`, under `prefix` and their name.
-    skin::Evaluated Attributes(const Node &n, const expr::Scope &scope, const wchar_t *skip = nullptr,
-                               std::vector<skin::Motion> *motions = nullptr, const std::wstring &prefix = {}) {
-        skin::Evaluated out;
-        for (const Attribute &a : n.attributes) {
-            if (skip && a.name == skip) continue;
-            std::wstring v;
-            if (Text(a, scope, &v)) out.emplace_back(a.name, std::move(v));
-            if (motions && a.kind == Attribute::Kind::Expression && a.expression >= 0 &&
-                (size_t)a.expression < c_.expressions.size())
-                if (const auto m = MotionOf(c_.expressions[a.expression].motion(), prefix + a.name)) motions->push_back(*m);
-        }
-        return out;
-    }
-
     static std::optional<skin::Motion> MotionOf(const expr::Motion &m, const std::wstring &attribute) {
         if (m.kind == expr::Motion::Kind::None) return std::nullopt;
         skin::Motion out;
@@ -604,188 +578,6 @@ private:
         out.stiffness = (float)std::clamp(m.stiffness, 0.001, 1.0);
         out.damping = (float)std::clamp(m.damping, 0.0, 1.0);
         return out;
-    }
-
-    void Panel(const Node &n, const expr::Scope &scope) {
-        if (out_.panels.size() >= kMaxPanels) return;
-        skin::Panel panel;
-        std::vector<skin::Motion> motions;
-        skin::Evaluated attributes = Attributes(n, scope, L"extend", &motions);
-        // The ready-made groups it is drawn with (alc.h), in the order named. How it comes in is
-        // its own enter, enter-delay and enter-duration, as the person set them for <animation/>.
-        std::vector<const Instance::ReadyMade *> extend;
-        if (const Attribute *x = n.Find(L"extend"))
-            for (size_t i = 0; i < x->literal.size();) {
-                while (i < x->literal.size() && iswspace(x->literal[i])) ++i;
-                size_t end = i;
-                while (end < x->literal.size() && !iswspace(x->literal[end])) ++end;
-                if (const auto it = placements_.presets.find(x->literal.substr(i, end - i)); end > i && it != placements_.presets.end())
-                    extend.push_back(&it->second);
-                i = end;
-            }
-        // The text effects every text of it takes (<texteffects/>), unless the text writes its own.
-        const skin::Evaluated *lettering = nullptr;
-        for (const Instance::ReadyMade *made : extend)
-            if (made->preset == Preset::TextEffects) lettering = &made->attributes;
-        for (const Instance::ReadyMade *made : extend)
-            if (made->preset == Preset::Animation)
-                for (const auto &[name, value] : made->attributes) {
-                    const auto same = std::find_if(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; });
-                    if (same != attributes.end()) same->second = value;
-                    else attributes.emplace_back(name, value);
-                }
-        // Where the user put it and how large they made it win over what the markup says.
-        if (const auto at = placements_.index.find(&n); at != placements_.index.end()) {
-            const size_t place = at->second;
-            panel.part = (int)place + 1;
-            const std::wstring pk = L"p" + std::to_wstring(place + 1) + L".";
-            if (authored_)
-                for (const auto &[name, value] : attributes)
-                    if (IsPlacement(c_, pk + name)) authored_->emplace(pk + name, value);
-            if (place < placements_.values.size())
-                for (const auto &[name, value] : placements_.values[place]) {
-                    const auto same = std::find_if(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; });
-                    if (same != attributes.end()) same->second = value;
-                    else attributes.emplace_back(name, value);
-                }
-        }
-        skin::ReadPanel(attributes, &panel);
-        // What it holds reads its box, in em, as panel.width and panel.height (0 where its lines
-        // say how large it is).
-        Frame inside(&scope);
-        expr::Table box;
-        Put(box, L"width", Value::Number(panel.width));
-        Put(box, L"height", Value::Number(panel.height));
-        inside.Set(L"Panel", TableOf(std::move(box)));
-        inside.Set(L"Pointer", PointerHere());
-        // Inline elements written straight in the panel, one after another, share a line; in a
-        // free panel each is a line of its own, placed by its x and y.
-        skin::Line *open = nullptr;
-        lettering_ = lettering;
-        Walk(n.children, inside, [&](const Node &child, const expr::Scope &s) {
-            if (child.kind != Node::Kind::Element) return;
-            if (child.name == L"line") {
-                open = nullptr;
-                if (panel.lines.size() >= kMaxLines) return;
-                skin::Line line;
-                std::vector<skin::Motion> own;
-                skin::ReadLine(Attributes(child, s, nullptr, &own), &line);
-                Live(child, s, own, L"line", &line.live, false);
-                Walk(child.children, s, [&](const Node &item, const expr::Scope &is) {
-                    if (item.kind == Node::Kind::Element && item.name == L"animate") Animate(item, is, L"line", &line.live);
-                    else Inline(item, is, &line);
-                });
-                panel.lines.push_back(std::move(line));
-            } else if (child.name == L"shadow") {
-                open = nullptr;
-                if (panel.shadows.size() >= skin::kMaxShadows) return;
-                skin::Shadow shadow;
-                skin::ReadShadow(Attributes(child, s), &shadow);
-                panel.shadows.push_back(shadow);
-            } else if (child.name == L"backdrop") {
-                open = nullptr;
-                skin::ReadBackdrop(Attributes(child, s, nullptr, &motions, L"backdrop."), &panel);
-            } else if (child.name == L"animate") {
-                Animate(child, s, L"panel", &panel.live);
-            } else if (child.name == L"sound") {
-                Sound(child, s);
-            } else if (panel.free) {
-                if (panel.lines.size() >= kMaxLines) return;
-                skin::Line line;
-                line.gap = 0.0f;
-                if (child.name == L"button") {
-                    // A line of its own, placed by the button's x and y, holding what it holds.
-                    std::vector<skin::Motion> own;
-                    skin::ReadLine(Attributes(child, s, nullptr, &own), &line);
-                    Live(child, s, own, L"line", &line.live, false);
-                    line.button = (int)out_.buttons.size();
-                    Inline(child, s, &line);
-                    if (line.button >= (int)out_.buttons.size()) line.button = -1;  // too many buttons
-                    if (!line.texts.empty()) panel.lines.push_back(std::move(line));
-                    return;
-                }
-                Inline(child, s, &line);
-                if (line.texts.empty()) return;
-                // The line only carries the element, which says where it goes; the element's way
-                // in and out is the line's, as the line comes and goes with it.
-                skin::Live &item = line.texts.back().live;
-                line.wraps = true;
-                line.live.key = item.key + L"/line";
-                line.live.in = item.in;
-                line.live.out = item.out;
-                item.in = item.out = {};
-                panel.lines.push_back(std::move(line));
-            } else {
-                if (!open) {
-                    if (panel.lines.size() >= kMaxLines) return;
-                    panel.lines.emplace_back();
-                    open = &panel.lines.back();
-                }
-                Inline(child, s, open);
-            }
-        });
-        lettering_ = nullptr;
-        // Its shadows, backdrop and reflection from the ready-made groups it names, after those its
-        // markup writes: shadows add up in the order named, while a backdrop or a reflection named
-        // takes the place of one written.
-        for (const Instance::ReadyMade *made : extend) {
-            if (made->preset == Preset::Shadow && panel.shadows.size() < skin::kMaxShadows) {
-                skin::Shadow shadow;
-                skin::ReadShadow(made->attributes, &shadow);
-                panel.shadows.push_back(shadow);
-            } else if (made->preset == Preset::Backdrop) {
-                skin::ReadBackdrop(made->attributes, &panel);
-            } else if (made->preset == Preset::Reflection) {
-                skin::Reflection r;
-                for (const auto &[name, value] : made->attributes) skin::SetReflection(&r, name, value);
-                panel.reflection = r;
-            }
-        }
-        // Its own <animate>s were read with its children above.
-        Live(n, scope, motions, L"panel", &panel.live, false);
-        // A panel with nothing to say is not drawn at all.
-        const bool says = std::any_of(panel.lines.begin(), panel.lines.end(), [](const skin::Line &l) { return !l.texts.empty(); });
-        if (says) out_.panels.push_back(std::move(panel));
-    }
-
-    // The words of a <text>: its words and expressions, blocks opened.
-    void Content(const std::vector<Node> &nodes, const expr::Scope &scope, std::wstring *out) {
-        Walk(nodes, scope, [&](const Node &n, const expr::Scope &s) {
-            if (n.kind != Node::Kind::Text) return;
-            for (size_t i = 0; i < n.texts.size() && out->size() < kMaxWords; ++i) {
-                *out += n.texts[i];
-                if (i < n.expressions.size()) *out += expr::ToText(Eval(n.expressions[i], s));
-            }
-        });
-        if (out->size() > kMaxWords) {
-            size_t cut = kMaxWords;
-            if (cut && (*out)[cut - 1] >= 0xD800 && (*out)[cut - 1] <= 0xDBFF) --cut;  // not half a pair
-            out->resize(cut);
-        }
-    }
-
-    // A text whose words are one number in tween() or spring(), `{tween(battery.percent, 1)}`:
-    // the number eases toward each new value, written with as many decimals as the value has.
-    void Counting(const Node &n, const expr::Scope &scope, skin::Text *t, std::vector<skin::Motion> *motions) {
-        const Node *words = nullptr;
-        for (const Node &child : n.children) {
-            if (child.kind == Node::Kind::Element && child.name == L"animate") continue;
-            if (child.kind != Node::Kind::Text || words) return;
-            words = &child;
-        }
-        if (!words || words->expressions.size() != 1 || words->texts.size() != 2 || !words->texts[0].empty() ||
-            !words->texts[1].empty())
-            return;
-        const int index = words->expressions[0];
-        if (index < 0 || (size_t)index >= c_.expressions.size()) return;
-        const auto m = MotionOf(c_.expressions[index].motion(), L"#");
-        const Value v = Eval(index, scope);
-        if (!m || v.type() != Value::Type::Number || !std::isfinite(v.number()) || std::fabs(v.number()) > 1e12) return;
-        t->counts = true;
-        t->number = v.number();
-        const size_t dot = t->value.find(L'.');
-        t->decimals = dot == std::wstring::npos ? 0 : (int)std::min<size_t>(6, t->value.size() - dot - 1);
-        motions->push_back(*m);
     }
 
     // The attributes `n`'s hover: or pressed: give (`kind`), evaluated; `names` gets every
@@ -869,112 +661,6 @@ private:
             }
         }
         if (IsSoundPath(sound.asset)) out_.sounds.push_back(std::move(sound));
-    }
-
-    void Inline(const Node &n, const expr::Scope &scope, skin::Line *line) {
-        if (n.kind != Node::Kind::Element) return;
-        if (n.name == L"sound") return Sound(n, scope);
-        if (n.name == L"button") {
-            // What it holds is drawn in the line, each element marked as part of it; buttons do
-            // not hold buttons.
-            if (!buttons_.empty()) return;
-            const bool counted = out_.buttons.size() < kMaxButtons;
-            ButtonScope b;
-            if (counted) {
-                skin::Button button;
-                button.key = Key(n);
-                for (const Attribute &a : n.attributes) {
-                    if (a.kind != Attribute::Kind::Literal) continue;
-                    if (a.name == L"action") button.action = a.literal;
-                    else if (a.name == L"longpress") button.longpress = a.literal;
-                    else if (a.name == L"wheel-up") button.wheelUp = a.literal;
-                    else if (a.name == L"wheel-down") button.wheelDown = a.literal;
-                    else if (a.name == L"sound") button.sound = a.literal;
-                }
-                Calls(n, scope, &button);
-                b.index = (int)out_.buttons.size();
-                b.hovered = Hovered(button.key);
-                b.pressed = !moment_.pressed.empty() && moment_.pressed == button.key;
-                b.pending = std::find(moment_.pending.begin(), moment_.pending.end(), button.key) != moment_.pending.end();
-                b.hover = States(n, Directive::Kind::Hover, scope, &b.changes);
-                b.press = States(n, Directive::Kind::Pressed, scope, &b.changes);
-                b.wait = States(n, Directive::Kind::Pending, scope, &b.changes);
-                out_.buttons.push_back(std::move(button));
-            }
-            buttons_.push_back(std::move(b));
-            Walk(n.children, scope, [&](const Node &item, const expr::Scope &s) { Inline(item, s, line); });
-            buttons_.pop_back();
-            return;
-        }
-        const bool text = n.name == L"text", slider = n.name == L"slider", bar = n.name == L"bar" || slider;
-        const bool spectrum = n.name == L"spectrum", image = n.name == L"image", chart = n.name == L"chart";
-        const bool shape = n.name == L"shape" || chart;
-        if ((!text && !bar && !spectrum && !image && !shape) || line->texts.size() >= kMaxItems) return;
-        skin::Text t;
-        std::vector<skin::Motion> motions;
-        skin::Evaluated attributes = Attributes(n, scope, bar && !slider ? L"value" : chart ? L"values" : nullptr, &motions);
-        if (chart) Series(n, scope, &attributes);
-        if (text && lettering_)
-            for (const auto &[name, value] : *lettering_)
-                if (std::none_of(attributes.begin(), attributes.end(), [&](const auto &a) { return a.first == name; }))
-                    attributes.emplace_back(name, value);
-        if (slider) {
-            Slider(n, scope, &attributes, &motions, &t);
-        } else if (!buttons_.empty() && buttons_.back().index >= 0) {
-            // In a button: while it is hovered or held down, what its hover: and pressed: say, then
-            // the element's own; each such attribute eases there and back.
-            const ButtonScope &b = buttons_.back();
-            std::vector<std::wstring> changes = b.changes;
-            const skin::Evaluated hover = States(n, Directive::Kind::Hover, scope, &changes);
-            const skin::Evaluated press = States(n, Directive::Kind::Pressed, scope, &changes);
-            const skin::Evaluated wait = States(n, Directive::Kind::Pending, scope, &changes);
-            if (b.hovered) Override(attributes, b.hover), Override(attributes, hover);
-            if (b.pressed) Override(attributes, b.press), Override(attributes, press);
-            if (b.pending) Override(attributes, b.wait), Override(attributes, wait);
-            for (const std::wstring &name : changes)
-                if (std::none_of(motions.begin(), motions.end(), [&](const skin::Motion &m) { return m.attribute == name; })) {
-                    skin::Motion m;
-                    m.attribute = name;
-                    m.seconds = kStateSeconds;
-                    motions.push_back(std::move(m));
-                }
-            t.button = b.index;
-        }
-        skin::ReadText(n.name, attributes, &t);
-        // An image whose src is a picture from data shows it as it would an asset; one the data does
-        // not have now shows nothing, as a missing asset does.
-        if (image)
-            for (const auto &[name, value] : attributes)
-                if (name == L"src" && IsDataPicture(value)) {
-                    const data::Picture *p = PictureFor(value, moment_);
-                    t.value = p ? value : L"";
-                    if (p) out_.pictures[value] = *p;
-                }
-        t.literal = true;
-        size_t count = 1;
-        for (const skin::Text &other : line->texts)
-            count += other.bar == bar && other.spectrum == spectrum && other.image == image && other.shape == shape;
-        t.name = (spectrum ? L"a" : bar ? L"r" : image ? L"i" : shape ? L"s" : L"t") + std::to_wstring(count);
-        if (text) {
-            Content(n.children, scope, &t.value);
-            Counting(n, scope, &t, &motions);
-        }
-        if (bar && !slider) {
-            t.fraction = -1.0f;
-            if (const Attribute *a = n.Find(L"value")) {
-                std::wstring v;
-                double f = 0.0;
-                if (Text(*a, scope, &v) && !v.empty()) {
-                    wchar_t *end = nullptr;
-                    f = std::wcstod(v.c_str(), &end);
-                    if (end == v.c_str() + v.size() && std::isfinite(f)) t.fraction = (float)std::clamp(f, 0.0, 1.0);
-                }
-                if (a->kind == Attribute::Kind::Expression && a->expression >= 0 && (size_t)a->expression < c_.expressions.size())
-                    if (const auto m = MotionOf(c_.expressions[a->expression].motion(), L"value")) motions.push_back(*m);
-            }
-        }
-        Live(n, scope, motions, n.name, &t.live);
-        line->texts.push_back(std::move(t));
     }
 
     // A <chart>'s values as the words skin::ParseSeries reads: a list from an expression (its
@@ -1146,7 +832,7 @@ private:
                 if (Text(d.value, scope, &v) && OneValue(v)) out->own.push_back(css::Declaration{d.value.name, v, n.line, false});
             }
         }
-        Live(n, scope, motions, n.name, &out->live, false);
+        Live(n, scope, motions, &out->live);
 
         // What it shows and what it does.
         if (out->tag == L"img" || out->tag == L"spectrum" || out->tag == L"chart") {

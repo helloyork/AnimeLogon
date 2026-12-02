@@ -393,7 +393,7 @@ bool CssReference(std::wstring *out, std::vector<std::wstring> *missing) {
     s += L"# CSS in format 2 components\n\n";
     s += L"What a format 2 component's markup may be styled with: in an element's `style` attribute, in "
          L"`style:<property>={...}` and `class:<name>={...}` directives, and in the `<style>` sheet. "
-         L"See [format-2.md](format-2.md#styles) for how they fit together.\n\n";
+         L"See [format-2.md](format-2.md#markup-styles) for how they fit together.\n\n";
     s += L"## Values\n\n";
     s += L"- **Lengths**: `rem` (the panel's em: its `size` attribute in percent of the display's height), `em` "
          L"(the element's own font size), `px` (a sixteenth of a rem), `%`, `vw` `vh` `vmin` `vmax` (the display).\n";
@@ -868,7 +868,7 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     std::set<std::wstring> extended;
     std::function<void(const std::vector<alc::Node> &)> extends = [&](const std::vector<alc::Node> &nodes) {
         for (const alc::Node &n : nodes) {
-            const bool panel = n.name == L"panel" || (c->html && n.name == L"div");
+            const bool panel = n.name == L"div";
             if (const alc::Attribute *x = n.kind == alc::Node::Kind::Element && panel ? n.Find(L"extend") : nullptr) {
                 std::wistringstream words(x->literal);
                 for (std::wstring id; words >> id;) extended.insert(id);

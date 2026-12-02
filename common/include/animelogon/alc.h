@@ -553,10 +553,7 @@ struct Component {
     // The files it imports (<import file>), each once, in the order first read.
     std::vector<std::wstring> imports;
     std::vector<Node> markup;
-    // Whether the markup is written with HTML elements and CSS (<div>, <span>, <img> ...), each
-    // top-level <div> a panel, rather than with <panel>, <line> and <text>; and its sheet, from
-    // its <style> blocks (css.h), in the order written.
-    bool html = false;
+    // The markup's sheet, from its <style> blocks (css.h), in the order written.
     css::Sheet sheet;
     std::vector<expr::Expression> expressions;
     // The frontend script's globals the markup reads (and a <slider> binds), in the order first
