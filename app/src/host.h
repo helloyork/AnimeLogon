@@ -379,7 +379,9 @@ private:
     std::map<std::wstring,SceneEntry> scenePreviews_;
     // SceneFrame for a theme whose wallpaper is the plugin `wallpaper` (plugin.h): its program in
     // preview mode, or the theme's still where it cannot draw.
-    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
+    // `asked` is the page's own size (width), which its bounds are in; the program draws at one of a
+    // few (SceneKey).
+    bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, UINT asked,
                      const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                      std::wstring *headers, size_t *pictureBytes);
     // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it

@@ -67,6 +67,7 @@ from the plugin folder, naming the files and folders at the top.
   <engine arch="arm64" exe="engine/arm64/harbour.exe"/>
   <timing prepare_after_desktop_ms="15000"/>
   <settings>...</settings>
+  <part id="guide" page="sign-in" label="Guide" aspect="0.45"/>
   <migrate>...</migrate>
   <files>
     <file path="engine/x64/harbour.exe" bytes="1843200" sha256="..."/>
@@ -98,6 +99,7 @@ nested at most 6 deep, with at most 16 attributes each.
 | `<engine arch exe/>` | At least one; once per architecture. `arch` is `x64` or `arm64`; `exe` a listed `.exe` under `engine/`. Each architecture's engine is a program of its own. AnimeLogon starts the one for the architecture it runs as and refuses a plugin without one, so one archive can serve both. |
 | `<timing prepare_after_desktop_ms/>` | Optional, once. How long, in milliseconds (0–3600000), somebody must have used the desktop after a screen showed the plugin before its engine picks the next screen's picture ([engine.md](engine.md#prepare-mode)). Default 0. |
 | `<settings>` | Optional, once. What the theme page offers; below. |
+| `<part>` | Optional, up to 8. Something the engine draws that the person places; [below](#parts). |
 | `<migrate>` | Optional, once. Setting ids renamed since an earlier version; below. |
 | `<files>` | Once. `<file path bytes sha256/>` for every entry but `plugin.xml` and `plugin.sig`: `path` as in the archive, `bytes` its size, `sha256` 64 lowercase hexadecimal digits. Nothing more, nothing less. `plugin_check --files <folder>` prints it. |
 
@@ -146,6 +148,41 @@ person picks reach the engine as `key=value` lines ([engine.md](engine.md#values
   under the SHA-256 of their bytes, and gives the engine the full path of that file. The engine
   only ever reads AnimeLogon's copy, never the person's file. With nothing chosen, or a file that is
   gone, nothing is given and the plugin uses its own.
+
+## Parts
+
+A part is something the engine draws -- a character, say -- that the person places on the theme
+page as they place a component: they drag it, and drag a corner to make it larger or smaller.
+AnimeLogon keeps where they put it and tells the engine
+([engine.md](engine.md#parts)); the engine draws it there. Until the person first moves it, the
+engine places it as it would by itself.
+
+```xml
+<part id="guide" page="sign-in" label="Guide" aspect="0.45">
+  <tr lang="zh-Hans" label="向导"/>
+</part>
+```
+
+| Attribute | Rules |
+|---|---|
+| `id` | 1–16 of `a`–`z`, `0`–`9` and `-`, starting with a letter; not `p1` to `p8`. Each once. |
+| `page` | The page of the theme it is on: `sign-in`, the sign-in screen the engine keeps after a wake. `lock`, the lock screen, is reserved: this contract refuses it. |
+| `label` | 1–48 printable characters: its name in the theme page's list. `<tr lang label/>` inside gives it in another language. |
+| `aspect` | Its box's width over its height, 0.05 to 20. The box keeps this shape as it is resized. |
+
+- A theme with a part on the sign-in screen has two pages on the theme page, **Lock screen** and
+  **Sign-in screen**. The sign-in page shows a sketch of Windows' sign-in screen with the engine's
+  preview frames of it over the sketch, as the lock screen preview does after a wake; the person
+  selects, moves and sizes the parts there. They cannot add, hide or remove a part.
+- Where a part goes is not one of its settings: it does not come in `Command::values`, and a change
+  to it does not make a new still. A theme keeps it as four values beside the plugin's settings,
+  `<id>.anchor`, `<id>.offset-x`, `<id>.offset-y` and `<id>.size`: one of nine points of the display,
+  the offsets in percent of the display's width and height from that point to the same point of the
+  box (-50 to 50), and the box's height in percent of the display's height (2 to 200). As with a
+  component's panel, at least a quarter of the box stays on the display each way. **Reset** in the
+  part's panel takes all four away, and the engine places it again.
+- Name the sign-in screen's parts after what the person sees, and keep their own settings (a voice,
+  say) among the plugin's settings.
 
 ### `<migrate>`
 

@@ -31,6 +31,24 @@ export function adjustment(instId: string | null, key: string): Adjustment | nul
 }
 export const valueOf = (instId: string | null, key: string) => adjustment(instId, key)?.value ?? '';
 
+// Whether `pk` is a plugin's part its program still places itself (types.ts Part.auto).
+export const placedByProgram = (instId: string | null, pk: string) =>
+  instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.auto;
+// What a part placed by its program says once it is moved or sized: all of its placement at once,
+// as it stands -- the anchor it is held by, its offsets read off where it is, its height -- under
+// what the move itself sets. A part is placed by the theme only with all four (app/src/library.cpp).
+export function wholePlacement(instId: string, pk: string, g: Geometry, set: Record<string, string>): Record<string, string> {
+  if (!placedByProgram(instId, pk)) return set;
+  const shown = shownOffset(g);
+  return {
+    [pk + '.anchor']: ANCHORS[g.row * 3 + g.col],
+    [pk + '.offset-x']: String(clamp(roundTo(shown.ox, 0.1), -50, 50)),
+    [pk + '.offset-y']: String(clamp(roundTo(shown.oy, 0.1), -50, 50)),
+    [pk + '.size']: String(clamp(roundTo((g.r.height / g.H) * 100, 0.5), 2, 200)),
+    ...set,
+  };
+}
+
 // Spanning with components on every display, an instance is drawn once per display: the marks
 // follow the copy last clicked.
 export function boundOf(instId: string, key: string, screen: number): Bound | undefined {
@@ -74,7 +92,15 @@ export function geometry(instId: string, pk: string, k: number, stage: { width: 
   const b = boundOf(instId, pk, screen);
   if (!b || !instOf(instId)) return null;
   const f = frameOf(b, k, stage), r = rectOf(b, k), W = f.width, H = f.height;
-  const idx = Math.max(0, ANCHORS.indexOf(valueOf(instId, pk + '.anchor'))), col = idx % 3, row = Math.floor(idx / 3);
+  const anchor = valueOf(instId, pk + '.anchor');
+  let idx = Math.max(0, ANCHORS.indexOf(anchor));
+  // A plugin's part its program places itself has no anchor yet: it is held by the one nearest its
+  // middle, as a drag would put it, and its offsets are read off where it is (shownOffset).
+  if (instId === 'wallpaper' && anchor === '') {
+    const fx = r.left + r.width / 2 - f.left, fy = r.top + r.height / 2 - f.top;
+    idx = (fy < H / 3 ? 0 : fy < (H * 2) / 3 ? 1 : 2) * 3 + (fx < W / 3 ? 0 : fx < (W * 2) / 3 ? 1 : 2);
+  }
+  const col = idx % 3, row = Math.floor(idx / 3);
   const M = (+valueOf(instId, pk + '.margin') || 0) / 100 * Math.min(W, H);
   const hx = b.hold ? b.hold.slice(0, 3).map(v => v * k) : [r.left, r.left + r.width / 2, r.left + r.width];
   const hy = b.hold ? b.hold.slice(3, 6).map(v => v * k) : [r.top, r.top + r.height / 2, r.top + r.height];
@@ -301,11 +327,12 @@ export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, sca
 // The smallest panel or text under a point of the stage. Bounds are whole boxes, also where a
 // panel hangs past its display's edge; on a wall of displays, the part past the edge is not on
 // the next display, so a point there does not hit it.
-export function hitTest(x: number, y: number, k: number): Bound | null {
+export function hitTest(x: number, y: number, k: number, keep: (b: Bound) => boolean = () => true): Bound | null {
   if (!k) return null;
   const px = x / k, py = y / k, pad = 4 / k;
   let best: Bound | null = null, area = 0;
   for (const b of pv.bounds) {
+    if (!keep(b)) continue;
     if (px < b.left - pad || px > b.right + pad || py < b.top - pad || py > b.bottom + pad) continue;
     const s = b.instance !== 'wallpaper' && pv.screens.length > 1 ? pv.screens[b.screen] : undefined;
     if (s && (px < s.left || px > s.right || py < s.top || py > s.bottom)) continue;

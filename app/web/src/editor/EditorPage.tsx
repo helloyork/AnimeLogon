@@ -10,7 +10,7 @@ import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } fr
 import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, panelOf, select, setState, themeOf, usedOn, useStore } from '../store';
 import { Button, Crumbs, IconButton } from '../ui/controls';
 import { Canvas } from './Canvas';
-import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf } from './geometry';
+import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
 import { AddPanel } from './AddPanel';
 import { Inspector } from './Inspector';
 
@@ -94,7 +94,8 @@ function useKeys() {
       if (!inst) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        if (inst.id === 'wallpaper') { if (sel.part) setValue(inst.id, sel.part + '.visible', 'false'); return; }
+        // A plugin's part is not hidden or removed: it is the program's (Inspector.tsx SignInList).
+        if (inst.id === 'wallpaper') { if (sel.part && !inst.parts?.find(p => p.key === sel.part)?.page) setValue(inst.id, sel.part + '.visible', 'false'); return; }
         if ('base' in inst && inst.base) edit('visible', { instance: inst.id, on: false });
         else { select(null); edit('removeInstance', { instance: inst.id }); }
         return;
@@ -115,8 +116,9 @@ function useKeys() {
       const oy = clamp(roundTo(+(pending[pk + '.offset-y'] ?? nudge.oy ?? from?.oy ?? valueOf(inst.id, pk + '.offset-y')) + d[1], 0.1), lim.y0, lim.y1);
       nudge.ox = ox;
       nudge.oy = oy;
-      const values: Record<string, string> = { [pk + '.offset-x']: String(ox), [pk + '.offset-y']: String(oy) };
+      let values: Record<string, string> = { [pk + '.offset-x']: String(ox), [pk + '.offset-y']: String(oy) };
       if (inst.id === 'wallpaper' && valueOf(inst.id, pk + '.anchor') === 'full') values[pk + '.anchor'] = 'center';
+      if (g) values = wholePlacement(inst.id, pk, g, values);
       liveSet(inst.id, values, nudge.gesture);
       clearTimeout(nudge.timer);
       nudge.timer = window.setTimeout(() => { nudge.ox = nudge.oy = undefined; endGesture(); }, 600);

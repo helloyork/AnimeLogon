@@ -169,7 +169,11 @@ std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wa
                              long revision, const std::map<std::wstring, std::wstring> &values) {
     if (!IsThemeId(themeId) || !IsWallpaperId(wallpaperId)) return {};
     std::string key = "plugin 1\n" + ToUtf8(wallpaperId) + "\n" + ToUtf8(version) + "\n" + std::to_string(revision);
-    for (const auto &[name, value] : values) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
+    // Where the theme puts the plugin's parts is left out: parts are only on the sign-in screen
+    // (plugin.h AllowsParts), which no still shows, so moving one draws no new still. A contract that
+    // lets parts on the lock screen names stills by theirs.
+    for (const auto &[name, value] : values)
+        if (!plugin::IsPartKey(name)) key += "\n" + ToUtf8(name) + "=" + ToUtf8(value);
     const std::wstring hash = Sha256Of(key.data(), key.size());
     if (hash.size() < 16) return {};
     return StillsDir() + L"\\" + themeId + L"-" + hash.substr(0, 16) + L".bmp";

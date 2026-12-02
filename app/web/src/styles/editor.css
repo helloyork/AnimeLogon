@@ -39,6 +39,12 @@
 .stage .cut { position: absolute; inset: 0; pointer-events: none; }
 /* A plugin's characters over the components, placed with each frame (media.tsx SceneFrames). */
 .stage .characters { position: absolute; display: none; pointer-events: none; }
+/* A plugin's theme's sign-in page: the lock screen preview's sketch of Windows' sign-in screen, whose
+   cqh are the stage's (lock.css), under the program's frames. */
+.stage .signin-sketch { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; container-type: size; pointer-events: none; }
+/* The choice of page, over the stage, for a theme that has two. */
+.stage-pages { position: absolute; top: 12px; left: 50%; z-index: 2; transform: translateX(-50%); width: max-content; }
+.stage-pages .seg button { padding: 0 14px; }
 /* Panels with a spectrum, drawn moving over the picture that leaves them out (media.tsx SpectrumFrames). */
 .stage .live-spectra { position: absolute; inset: 0; pointer-events: none; }
 .stage .view > video { pointer-events: none; }

@@ -1143,6 +1143,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     const bool audio = Param(query, L"audio") == L"1";
     const auto signature=library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
+    const UINT asked = width;
     const auto key = SceneKey(id, &width, &height, Param(query, L"for") == L"lock", audio, &plugged);
     if (!scenePreviews_.count(key) && scenePreviews_.size() >= 2) {
         auto oldest=scenePreviews_.begin();
@@ -1152,8 +1153,8 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     auto &entry=scenePreviews_[key]; entry.used=GetTickCount64();
     std::wstring why;
     if (plugged)
-        return PluginFrame(id, *plugged, width, height, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds, headers,
-                           pictureBytes);
+        return PluginFrame(id, *plugged, width, height, asked, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds,
+                           headers, pictureBytes);
     *pictureBytes = 0;
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
@@ -1261,8 +1262,8 @@ std::wstring BoxJson(const RECT &r, UINT width, UINT height) {
 
 }  // namespace
 
-bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query, bool audio,
-                       SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
+bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, UINT asked, const std::wstring &query,
+                       bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
                        size_t *pictureBytes) {
     *pictureBytes = 0;
     // Started again for another version of the plugin, which installs over the same wallpaper, and
@@ -1298,6 +1299,8 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         entry->given = given;
         entry->plugin->SetValues(plugin::EngineValues(entry->manifest, given, nullptr, plugin::LibraryFilePath));
     }
+    // Where the theme puts its parts, which the page moves them by; unchanged, nothing is written.
+    if (!entry->failed) entry->plugin->SetParts(plugin::EngineParts(entry->manifest, given, (int)width, (int)height));
     // What the page shows: the lock screen, or the sign-in screen with its stand-in controls where the
     // page drew them (pluginipc.h kMock* in order, "x,y,w,h" apart by "_", in ten-thousandths of the
     // frame); and the pointer over it ("x,y,down", x -1 when it is outside).
@@ -1346,7 +1349,22 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     bool fresh = false;
     const plugin::Layers *f = entry->plugin->Frame(&fresh, &why);
     if (!f || !f->current || f->back.empty()) return false;
-    *bounds = L"[]";
+    // Where the program drew the theme's parts, in the page's pixels, for it to mark and move them as
+    // a scene's layers: the wallpaper's, by the part's id.
+    {
+        json::Writer b;
+        b.BeginArray();
+        const double k = f->width > 0 && asked > 0 ? (double)asked / f->width : 1.0;
+        for (size_t i = 0; i < entry->manifest.parts.size() && i < pluginipc::kPartSlots; ++i) {
+            const pluginipc::Rect &r = f->drawn[i];
+            if (r.w <= 0 || r.h <= 0) continue;
+            b.BeginObject().Member(L"instance", L"wallpaper").Member(L"key", entry->manifest.parts[i].id).Member(L"screen", 0);
+            b.Member(L"left", r.x * k).Member(L"top", r.y * k).Member(L"right", (r.x + r.w) * k).Member(L"bottom", (r.y + r.h) * k);
+            b.EndObject();
+        }
+        b.EndArray();
+        *bounds = b.text();
+    }
     // The page asks more often than the program draws: a frame already sent is not sent again, and
     // the page asks again shortly (X-Scene-Same, with nothing else).
     if (!fresh && entry->sent) {

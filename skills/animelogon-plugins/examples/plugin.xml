@@ -33,6 +33,9 @@
       <tr lang="zh-Hans" label="字幕字体"/>
     </file>
   </settings>
+  <part id="guide" page="sign-in" label="Guide" aspect="0.45">
+    <tr lang="zh-Hans" label="向导"/>
+  </part>
   <migrate>
     <key from="volume" to="voice-volume"/>
   </migrate>

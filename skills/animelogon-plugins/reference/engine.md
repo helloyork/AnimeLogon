@@ -69,6 +69,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `pointerSequence`, `pointerX`, `pointerY`, `pointerDown` | Preview mode: the pointer over the preview in texture pixels (−1 outside), and whether its button is down. Written like `sequence`, once per event; read the newest once a frame. |
 | `valuesBytes`, `values` | The theme's values for the plugin's settings (below), at most 16384 bytes. |
 | `furniture` | Host mode: the handle value of the components texture (below), or 0. It is inherited, but not on the command line. Present when `size` reaches it. |
+| `partCount`, `parts[8]` | Where the theme puts the plugin's parts ([below](#parts)), written like `values` (`sequence`). Present when `size` reaches them. |
 
 `Status` (the engine to AnimeLogon):
 
@@ -85,6 +86,7 @@ on its command line. AnimeLogon may add arguments in a later contract; ignore th
 | `result`, `error` | An `HRESULT` and a sentence, for the log, when you fail. |
 | `room` | Printable ASCII, at most 63 characters: what is drawn now (host, preview) or next (prepare). It goes into AnimeLogon's log, and the still is named by its revision. |
 | `furniture` | Host mode: −1 (as AnimeLogon writes it) unless you draw the components handed to you at the wake. If you do, from the wake on: how much of them shows, in thousandths. Set it before state 2. |
+| `partsSequence`, `drawn[8]` | Where you draw each part now ([below](#parts)). Add one to `partsSequence` before writing `drawn` and one after, so that it is odd while you write. |
 
 ## Frames
 
@@ -188,6 +190,31 @@ preview, which also shows the sign-in screen after a wake.
 - The pointer arrives in `pointerX`, `pointerY` and `pointerDown`.
 - Values change while the engine runs (`sequence`). Nothing is kept: there is no `--state`.
 - It runs as the signed-in user, who can run but not change the files under `engine/`.
+
+## Parts
+
+A plugin's `<part>` elements ([plugin-format.md](plugin-format.md#parts)) are things you draw that the
+person places. `Command::parts` has a slot for each, in the order `plugin.xml` lists them, and
+`partCount` says how many:
+
+| Field | Meaning |
+|---|---|
+| `id` | The part's name in the theme, printable ASCII ending in a zero byte: today its `<part id>`, as a theme has each part once. A later contract may give a theme more than one of a kind, each with an `id` of its own. |
+| `kind` | Which `<part>` it is, from 0 in the order `plugin.xml` lists them. |
+| `page` | The page it is on: 0 the lock screen, 1 the sign-in screen (as `phase`). |
+| `flags` | `kPartPlaced` (1): `box` is where the person put it. Without it, place the part as you would by yourself. |
+| `box` | When placed: where it goes, in texture pixels. It may run past the texture's edges. |
+
+- Draw a placed part in its box: its height is the part's height, and the box has the part's
+  `aspect`. What belongs to the part -- where it may be clicked, a caption under it -- goes with it.
+- Draw a part only on its page: a sign-in part once you have taken the screen over (host mode), or in
+  `phase` 1 (preview mode).
+- Each frame, before you release it, write in `Status::drawn` where you draw each part, slot for
+  slot, in texture pixels: its box, or where you put it yourself. Leave a zero width for a part you
+  do not draw now. The settings app marks the parts there, for the person to select and drag; until
+  you say where one is, it cannot be.
+- In host and prepare modes the slots are fixed for the run. In preview they change as the person
+  moves a part (`sequence`), and a frame or two later they expect it where it went.
 
 ## Values
 

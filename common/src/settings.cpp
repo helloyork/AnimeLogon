@@ -12,6 +12,7 @@
 #include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
+#include "animelogon/plugin.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -215,6 +216,8 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
             key=attribute == L"anchor" || attribute == L"offset-x" || attribute == L"offset-y" ||
                 attribute == L"size" || attribute == L"opacity" || attribute == L"visible";
         }
+        // A plugin's part, placed: <part id>.anchor, .offset-x, .offset-y, .size (plugin.h).
+        if (plugin::IsPartKey(name)) key = true;
         if (!key || !IsTypedValueText(value)) return false;
         s->themeOverrides[themeId].wallpaperValues[name] = value;
         return true;

@@ -31,6 +31,7 @@ struct Preview::State {
     Layers last;
     bool any = false;  // a frame has been read back
     std::string values;
+    std::vector<pluginipc::Part> parts;
     ULONGLONG started = 0;
     unsigned phaseFrom = 0;  // the first frame taken that the program drew after the newest SetPhase
     mutable std::wstring failure;
@@ -158,6 +159,15 @@ void Preview::Point(int x, int y, bool down) {
     if (s_) s_->engine.Point(x, y, down);
 }
 
+void Preview::SetParts(const std::vector<pluginipc::Part> &parts) {
+    if (!s_) return;
+    const bool same = parts.size() == s_->parts.size() &&
+                      (parts.empty() || memcmp(parts.data(), s_->parts.data(), parts.size() * sizeof(pluginipc::Part)) == 0);
+    if (same) return;
+    s_->parts = parts;
+    s_->engine.SetParts(parts);
+}
+
 bool Preview::Failed(std::wstring *why) const {
     if (!s_) return !Fail(why, L"the plugin preview is not open");
     if (!s_->Gone()) return false;
@@ -171,6 +181,7 @@ const Layers *Preview::Frame(bool *fresh, std::wstring *why) {
     State &s = *s_;
     const bool taken = s.engine.Poll();
     const bool read = taken && s.ReadBack();
+    if (read) s.engine.Drawn(s.last.drawn);
     if (taken && !read && !s.any) return Fail(why, L"its frame cannot be read back"), nullptr;
     if (!s.any) return Fail(why, L"no frame yet"), nullptr;
     if (fresh) *fresh = read;

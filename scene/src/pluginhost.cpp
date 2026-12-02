@@ -129,6 +129,8 @@ bool Engine::Start(ID3D11Device *device, const Launch &l, std::wstring *why) {
     c.advance = l.advance ? 1 : 0;
     c.valuesBytes = (uint32_t)l.values.size();
     memcpy(c.values, l.values.data(), l.values.size());
+    c.partCount = (uint32_t)std::min<size_t>(l.parts.size(), pluginipc::kPartSlots);
+    for (uint32_t i = 0; i < c.partCount; ++i) c.parts[i] = l.parts[i];
 
     if (draws && (!s->Texture(s->back, s->backMutex, &s->backHandle, s->backCopy, s->backView) ||
                   !s->Texture(s->front, s->frontMutex, &s->frontHandle, s->frontCopy, s->frontView)))
@@ -344,6 +346,34 @@ void Engine::Point(int x, int y, bool down) {
     c.pointerDown = down ? 1 : 0;
     MemoryBarrier();
     InterlockedIncrement(&c.pointerSequence);
+}
+
+void Engine::SetParts(const std::vector<pluginipc::Part> &parts) {
+    if (!s_) return;
+    pluginipc::Command &c = *s_->command;
+    const uint32_t count = (uint32_t)std::min<size_t>(parts.size(), pluginipc::kPartSlots);
+    InterlockedIncrement(&c.sequence);  // odd: being written
+    MemoryBarrier();
+    c.partCount = count;
+    for (uint32_t i = 0; i < pluginipc::kPartSlots; ++i) c.parts[i] = i < count ? parts[i] : pluginipc::Part{};
+    MemoryBarrier();
+    InterlockedIncrement(&c.sequence);
+}
+
+bool Engine::Drawn(pluginipc::Rect drawn[pluginipc::kPartSlots]) const {
+    if (!s_) return false;
+    const pluginipc::Status &st = *s_->status;
+    pluginipc::Rect copy[pluginipc::kPartSlots];
+    const LONG before = st.partsSequence;
+    MemoryBarrier();
+    memcpy(copy, (const void *)st.drawn, sizeof(copy));
+    MemoryBarrier();
+    if ((before & 1) || st.partsSequence != before) return false;
+    for (pluginipc::Rect &r : copy)
+        if (r.w <= 0 || r.h <= 0 || r.w > 65536 || r.h > 65536 || r.x < -65536 || r.x > 65536 || r.y < -65536 || r.y > 65536)
+            r = {};
+    memcpy(drawn, copy, sizeof(copy));
+    return true;
 }
 
 std::wstring DescribeExit(DWORD code) {

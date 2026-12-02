@@ -177,6 +177,7 @@ bool PluginStills::Start(const Job &job) {
     l.width = m.width;
     l.height = m.height;
     l.values = plugin::EngineValues(m, w.values, nullptr, plugin::LibraryFilePath);
+    l.parts = plugin::EngineParts(m, w.values, l.width, l.height);
     l.advance = job.advance;
     l.stillOut = out_ = l.state + L"\\still.bmp";
     if (!paths::CreateDirectories(l.state)) {

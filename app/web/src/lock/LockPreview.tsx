@@ -48,7 +48,8 @@ let lastInput = 0;
 // in it can be typed into.
 // `slice`: on a wall of displays, the main display's part of it, which the sign-in screen fills; the
 // still is of the whole wall, and only that part of it shows behind the sketch.
-function SignIn({ still, slice }: { still: string; slice?: Slice }) {
+// Also the theme page's stage, on a plugin's theme's sign-in page (editor/Canvas.tsx).
+export function SignIn({ still, slice }: { still: string; slice?: Slice }) {
   const { env } = useStore();
   return (
     <div className="lock-signin" aria-hidden="true">
@@ -319,7 +320,7 @@ let soundChosen: boolean | null = null;
 // keeps clear of Windows' own (pluginipc.h kMock*, in order: the account picture, the name, the PIN
 // box, the links under it, the buttons in the corner), each a little larger than drawn: "x,y,w,h"
 // in ten-thousandths of the frame, apart by "_".
-function mocks(frame: HTMLElement | null): string {
+export function mocks(frame: HTMLElement | null): string {
   const r = frame?.getBoundingClientRect();
   const signIn = frame?.querySelector('.lock-signin');
   if (!r || !r.width || !r.height || !signIn) return '';
