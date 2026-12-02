@@ -1,11 +1,11 @@
-// component_dev's screen without its window: a format 2 component from a folder of its author's,
-// with its backend and frontend scripts run as AnimeLogon runs them -- backend.exe and frontend.exe
-// in their sandboxes, its requests through the network process (fetcher.exe) with the same network
-// list -- but on the author's own desktop, from their own token, as a tool
-// rather than a lock screen. Its <fetch>es run as on a lock screen too, in the same backend.
-// Nothing here is installed or reaches AnimeLogon's own data: the component's store, the pictures its
-// backend makes, what its frontend keeps, the crash counts and the secrets entered for development all
-// live in the tool's own folder for the component (Options::scratch).
+// The parser's development session (parser dev, alc dev) without its window: a format 2 component
+// from a folder of its author's, with its backend and frontend scripts run as AnimeLogon runs them --
+// backend.exe and frontend.exe in their sandboxes, its requests through the network process
+// (fetcher.exe) with the same network list -- but on the author's own desktop, from their own token,
+// only while they run it, rather than on a lock screen. Its <fetch>es run as on a lock screen too, in
+// the same backend. Nothing here reaches AnimeLogon's own data: the component's store, the pictures
+// its backend makes, what its frontend keeps, the crash counts and the secrets entered for
+// development all live in the session's own folder (Options::scratch; alc gives <project>\.alc\dev).
 //
 // What it pretends, at a click (Situation): the sign-in screen at startup or a person's lock screen;
 // the backend not there (never started: service.ready false, every call "unavailable"); the machine
@@ -40,7 +40,7 @@ namespace animelogon::devtool {
 
 // The placement the tool shows, as its scripts see it (instances, the caller of a call).
 constexpr const wchar_t *kInstance = L"dev";
-constexpr const wchar_t *kTheme = L"component_dev";
+constexpr const wchar_t *kTheme = L"dev";
 constexpr const wchar_t *kDisplay = L"display1";
 // The most lines and records kept; older ones are let go.
 constexpr size_t kMaxLog = 20000;
@@ -98,6 +98,9 @@ public:
         LottieBaker lottie;      // draws its Lottie images; none: they are not drawn
         std::wstring programs;   // where backend.exe, frontend.exe and fetcher.exe are; beside this program by default
         std::function<void(const LogLine &)> echo;  // each line as it is logged
+        // Each event its backend sends (Events.<name>(text)), with the text as JSON, as a program
+        // listening to its namespace would get it.
+        std::function<void(const std::wstring &event, const std::wstring &json)> emitted;
         // Answers the backend's requests (Fetch, WsOpen) in place of the network process, which is
         // then never started: true with the answer, made as fetcher.exe makes one (a Fetched with
         // the backend's id; a binary body in `bytes`). For tests, which never reach the network.
@@ -260,10 +263,8 @@ private:
     std::deque<RequestRecord> requests_;
 };
 
-// The tool's own folder, %LOCALAPPDATA%\AnimeLogonDev, which nothing of AnimeLogon's reads or writes;
-// and its folder for the component in `folder`: <that>\<folder's name>-<8 hexadecimal digits of the
-// hash of its path>.
-std::wstring ToolDir();
-std::wstring ScratchFor(const std::wstring &folder);
+// What the development sessions keep for every component, %LOCALAPPDATA%\AnimeLogon\dev: the panel's
+// browser profile, large and the same for every project.
+std::wstring DevDir();
 
 }  // namespace animelogon::devtool

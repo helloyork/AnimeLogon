@@ -9,12 +9,15 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
+#include <vector>
 #include <string>
 
 #include "animelogon/alcprotocol.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 #include "checker.h"
+#include "devpipe.h"
 #include "json.h"
 
 using namespace animelogon;
@@ -195,4 +198,82 @@ TEST(ParserSchemaIsJsonNamingWhatTheReadersTake) {
     CHECK(volume);
     CHECK(schema[L"component"][L"1"][L"elements"].size() >= 7);
     CHECK(schema[L"builtins"].size() >= 5);
+}
+
+// --- the development session's control pipe ----------------------------------------------------------
+
+TEST(DevPipeFramesMessagesAsTheLanguageServerProtocolDoes) {
+    using namespace animelogon::devtool;
+    std::string buffer = Frame("{\"a\":1}") + Frame("{}") + "Content-Length: 7\r\n\r\n{\"b\"";
+    std::string body;
+    bool bad = false;
+    CHECK(Unframe(&buffer, &body, &bad) && body == "{\"a\":1}");
+    CHECK(Unframe(&buffer, &body, &bad) && body == "{}");
+    CHECK(!Unframe(&buffer, &body, &bad) && !bad);  // the third has not all come yet
+    buffer += ":2}";
+    CHECK(Unframe(&buffer, &body, &bad) && body == "{\"b\":2}" && buffer.empty());
+    std::string noLength = "X-Other: 1\r\n\r\n{}";
+    CHECK(!Unframe(&noLength, &body, &bad) && bad);
+    std::string tooLong = "Content-Length: 99999999999\r\n\r\n";
+    CHECK(!Unframe(&tooLong, &body, &bad) && bad);
+}
+
+TEST(DevPipeIsTheFoldersAndOnlyItsUsersOwn) {
+    using namespace animelogon::devtool;
+    // One name for a folder however it is written; another for another folder.
+    CHECK(PipeName(L"C:\\Work\\Clock") == PipeName(L"c:\\work\\clock\\"));
+    CHECK(PipeName(L"C:\\Work\\Clock") != PipeName(L"C:\\Work\\Weather"));
+    CHECK(PipeName(L"C:\\Work\\Clock").rfind(L"\\\\.\\pipe\\AnimeLogon.Dev.", 0) == 0);
+    // One access entry, for this process's user: no other account, no AppContainer (S-1-15-2-1).
+    std::wstring sddl;
+    CHECK(PipeSddl(&sddl));
+    CHECK(sddl.rfind(L"D:P(A;;GA;;;S-1-5-", 0) == 0 && sddl.find(L")(") == std::wstring::npos);
+    CHECK(sddl.find(L"S-1-15-2-1") == std::wstring::npos && sddl.find(L";WD)") == std::wstring::npos);
+}
+
+TEST(DevPipeTakesOneSessionAFolderAndCarriesMessagesBothWays) {
+    using namespace animelogon::devtool;
+    const std::wstring name = PipeName(L"C:\\animelogon-tests\\pipe-" +std::to_wstring(GetCurrentProcessId()));
+    PipeServer server;
+    std::mutex lock;
+    std::vector<std::pair<uint64_t, std::string>> got;
+    bool taken = false;
+    std::wstring why;
+    CHECK(server.Start(
+        name,
+        [&](uint64_t client, const std::string &body) {
+            std::lock_guard<std::mutex> hold(lock);
+            got.emplace_back(client, body);
+        },
+        nullptr, &taken, &why));
+    // A second session on the same folder finds the name taken.
+    PipeServer second;
+    CHECK(!second.Start(name, [](uint64_t, const std::string &) {}, nullptr, &taken, &why) && taken);
+
+    PipeClient a, b;
+    CHECK(a.Connect(name, 2000) && b.Connect(name, 2000));
+    CHECK(a.Send("{\"from\":\"a\"}") && b.Send("{\"from\":\"b\"}"));
+    const ULONGLONG until = GetTickCount64() + 5000;
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (got.size() >= 2 || GetTickCount64() > until) break;
+        }
+        Sleep(10);
+    }
+    uint64_t fromA = 0;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        CHECK(got.size() == 2);
+        for (const auto &[client, body] : got)
+            if (body == "{\"from\":\"a\"}") fromA = client;
+    }
+    CHECK(fromA != 0);
+    // An answer reaches the client that asked, and only it.
+    CHECK(server.Send(fromA, "{\"to\":\"a\"}"));
+    std::string answer;
+    CHECK(a.Receive(&answer, 5000) && answer == "{\"to\":\"a\"}");
+    CHECK(!b.Receive(&answer, 200));
+    server.Stop();
+    CHECK(!a.Receive(&answer, 1000));
 }

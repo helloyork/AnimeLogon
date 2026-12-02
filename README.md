@@ -116,9 +116,9 @@ assistants such as Claude Code. Copy the folder into the assistant's skills fold
 Code, `%USERPROFILE%\.claude\skills\`) and the assistant can write, check and package components
 in the format. The folder is also a reference for writing components by hand.
 
-A build from source includes three developer tools: `parser` checks components and theme packages
-with AnimeLogon's own readers and packs `.alcomp` and `.altheme` files; `skin_preview` draws a component
-over a picture; and `component_dev` develops a format 2 component without a lock screen. It draws
+A build from source includes two developer tools: `parser` checks components and theme packages
+with AnimeLogon's own readers and packs `.alcomp` and `.altheme` files, and `skin_preview` draws a
+component over a picture. `parser dev` develops a format 2 component without a lock screen. It draws
 the component on the desktop as the lock screen draws it, runs its background script, interface
 script and network requests in the same isolated processes as the lock screen, loads it again when
 a file is saved, and has a panel for the store, the Component data page's modules, its namespace's actions and events, calls and

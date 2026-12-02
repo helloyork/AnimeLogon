@@ -5,6 +5,7 @@
 #pragma once
 
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -102,5 +103,9 @@ struct Template {
 const std::vector<Template> &Templates();
 // Writes template `name` into `folder`, which must not hold any of its files yet.
 bool WriteTemplate(const std::wstring &name, const std::filesystem::path &folder, std::wstring *why);
+
+// Drawing a Lottie animation starts and ends the vector renderer, which two threads may not do at
+// once: the checks draw them holding this, and so does anything else in the program that draws one.
+std::mutex &LottieLock();
 
 }  // namespace animelogon::checker

@@ -463,6 +463,7 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
     size_t images = 0, sounds = 0;
     // A Lottie animation drawn here, as the import draws it in the sandboxed renderer.
     const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *problem) {
+        std::lock_guard<std::mutex> hold(LottieLock());
         scene::LottieFrames f;
         if (!scene::DrawLottie(json, side, &f, problem)) return false;
         into->frames = std::move(f.frames);
@@ -775,6 +776,11 @@ bool HasFile(const fs::path &folder, const wchar_t *name) {
 }
 
 }  // namespace
+
+std::mutex &LottieLock() {
+    static std::mutex lock;
+    return lock;
+}
 
 Result Check(const fs::path &path) {
     Result result;
