@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
 #include "animelogon/components.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
@@ -525,6 +526,77 @@ TEST(SpectrumIsDrawnWhereItsRoomIs) {
             for (size_t i = 0; i < out.bgra.size(); i += 4) lit += out.bgra[i] + out.bgra[i + 1] + out.bgra[i + 2] > 60;
             CHECK(lit > 300);
         }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// Format 2's ring: bars round a circle in the element's box, out from its inner circle, in from
+// its outer one, or both ways; a format 1 skin has none.
+TEST(SpectrumDrawsARing) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    CHECK(!ParsesWith(L"<spectrum mode=\"ring\"/>") && !ParsesWith(L"<spectrum inner=\"0.5\"/>") && ParsesWith(L"<spectrum mode=\"area\"/>"));
+    Picture background, out;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 0);
+    SkinPreview preview;
+    const RegionalFormat us{L"en-US", L"h:mm tt", L"dddd, MMMM d, yyyy"};
+    // A ring 4 em across in a panel at the middle of the screen, drawn in plain white.
+    auto draw = [&](const std::wstring &attributes, const std::wstring &colors = L"#FFFFFF 0%") {
+        auto c = std::make_shared<alc::Component>();
+        std::wstring error;
+        const std::wstring text = L"<meta format=\"2\" name=\"Ring\"/>\n<div anchor=\"center\" size=\"10\"><spectrum " + attributes +
+                                  L" colors=\"" + colors + L"\" style=\"display: block; width: 4em\"/></div>";
+        if (!alc::Parse(ToUtf8(text), c.get(), &error)) {
+            std::printf("  %ls\n", error.c_str());
+            return false;
+        }
+        alc::Moment m;
+        m.format = us;
+        return preview.Render(background, alc::Instance(c, {}).Render(m), ClockStyle{}, us, SYSTEMTIME{}, &out);
+    };
+    // Where it is lit: how much, how far from the middle on average, and whether its corners are dark.
+    struct Lit {
+        size_t count = 0;
+        double radius = 0.0;  // mean distance of the lit pixels from the screen's middle
+        double nearest = 1e9, farthest = 0.0;
+    };
+    auto lit = [&] {
+        Lit l;
+        for (int y = 0; y < 540; ++y)
+            for (int x = 0; x < 960; ++x) {
+                const uint8_t *p = out.bgra.data() + ((size_t)y * 960 + x) * 4;
+                if (p[0] + p[1] + p[2] < 300) continue;
+                const double d = std::hypot(x + 0.5 - 480.0, y + 0.5 - 270.0);
+                ++l.count;
+                l.radius += d;
+                l.nearest = std::min(l.nearest, d), l.farthest = std::max(l.farthest, d);
+            }
+        if (l.count) l.radius /= (double)l.count;
+        return l;
+    };
+    // Its box is square, 4 em (216 pixels) across: the outer circle 108 pixels out, the inner 54.
+    CHECK(draw(L"mode=\"ring\" inner=\"0.5\" bands=\"48\""));
+    const Lit out_ = lit();
+    CHECK(out_.count > 2000 && out_.nearest > 52.0 && out_.farthest < 110.0);
+    // Inwards from the outer circle: lit nearer the edge.
+    CHECK(draw(L"mode=\"ring\" inner=\"0.5\" bands=\"48\" direction=\"down\""));
+    const Lit in_ = lit();
+    CHECK(in_.count > 2000 && in_.nearest > 52.0 && in_.farthest < 110.0 && in_.radius > out_.radius + 10.0);
+    // Both ways from the circle between them, and peak marks: still inside the ring.
+    CHECK(draw(L"mode=\"ring\" inner=\"0.3\" bands=\"64\" direction=\"both\" peak=\"1\" bass=\"middle\""));
+    const Lit both = lit();
+    CHECK(both.count > 2000 && both.nearest > 31.0 && both.farthest < 110.0);
+    // Coloured along the bars (vertical), across the box (horizontal) or by height, it draws.
+    for (const wchar_t *gradient : {L"vertical", L"horizontal", L"level"}) {
+        CHECK(draw(std::wstring(L"mode=\"ring\" gradient=\"") + gradient + L"\"", L"#FF0000 0%, #00FF00 100%"));
+        size_t coloured = 0;
+        for (size_t i = 0; i < out.bgra.size(); i += 4) coloured += out.bgra[i + 1] + out.bgra[i + 2] > 200;
+        CHECK(coloured > 2000);
+    }
+    // A ring's inner circle is 0 to 0.95 of its outer one.
+    auto c = std::make_shared<alc::Component>();
+    std::wstring error;
+    CHECK(!alc::Parse(ToUtf8(L"<meta format=\"2\" name=\"R\"/>\n<div><spectrum mode=\"ring\" inner=\"2\"/></div>"), c.get(), &error));
     if (SUCCEEDED(co)) CoUninitialize();
 }
 

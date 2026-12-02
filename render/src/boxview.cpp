@@ -817,7 +817,9 @@ private:
         const css::Style &s = item->box->style;
         float ratio = s.aspectRatio;
         if (ratio <= 0) ratio = YGNodeStyleGetAspectRatio(node);
-        if (!(ratio > 0)) ratio = item->box->tag == L"spectrum" || item->box->tag == L"chart" ? 4.0f : 1.0f;
+        // A spectrum is a band four times as wide as it is tall, but a ring is round; a chart is a band.
+        const bool ring = item->box->item && item->box->item->spectrum && item->box->item->audio.mode == skin::Mode::Ring;
+        if (!(ratio > 0)) ratio = (item->box->tag == L"spectrum" && !ring) || item->box->tag == L"chart" ? 4.0f : 1.0f;
         float h = hm == YGMeasureModeExactly ? height : 0.0f;
         float w = wm == YGMeasureModeExactly ? width : 0.0f;
         if (wm != YGMeasureModeExactly && hm != YGMeasureModeExactly) h = item->em, w = h * ratio;

@@ -206,11 +206,12 @@ enum class Case { None, Upper, Lower };
 // rounded corners around it.
 enum class Shape { Glow, Plate };
 
-// How a spectrum draws its bands: as bars, as a line through their tops, or as the area under
-// that line.
-enum class Mode { Bars, Line, Area };
+// How a spectrum draws its bands: as bars, as a line through their tops, as the area under
+// that line, or (format 2's alone) as bars round a circle.
+enum class Mode { Bars, Line, Area, Ring };
 // Which way the bands reach from where they start: up from the bottom, down from the top, or
-// both ways from the middle.
+// both ways from the middle. In a ring, up is outwards from its inner circle and down inwards
+// from its outer one.
 enum class Direction { Up, Down, Both };
 // Where the bass is: at the left end, at the right, or in the middle with the treble at both ends.
 enum class Bass { Left, Right, Middle };
@@ -314,6 +315,7 @@ struct Spectrum {
     float flow = 0.0f;  // seconds for the colours to slide once along the gradient and back; 0 still
     float idleOpacity = 1.0f;  // while nothing is heard, times the opacity
     float peak = 0.0f;         // the opacity of a mark held above each bar, times the opacity
+    float inner = 0.5f;        // a ring's inner circle, as a share of its outer one (its box's)
 };
 
 // A text, a bar or a spectrum: what a line holds, in order.
