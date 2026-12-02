@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "animelogon/pluginipc.h"
 
@@ -37,6 +38,7 @@ struct Launch {
     bool audio = false;          // preview: let its voice and music play
     std::wstring stillOut;       // prepare: where it writes the still of the room queued
     std::string values;          // UTF-8 `key=value` lines, at most pluginipc::kValuesMax bytes
+    std::vector<pluginipc::Part> parts;  // the theme's parts (plugin.h EngineParts), at most kPartSlots
     std::wstring extra;          // further arguments, for a test engine
 };
 
@@ -92,6 +94,11 @@ public:
     // `mock`, pluginipc.h kMock* slots, in texture pixels), and the pointer over the preview.
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);
     void Point(int x, int y, bool down);
+    // Replaces where the theme's parts go (pluginipc.h Command::parts).
+    void SetParts(const std::vector<pluginipc::Part> &parts);
+    // Where the engine says it draws each part now (Status::drawn), slot for slot, a zero width for
+    // one it does not draw. False, leaving `drawn` alone, while it is being written.
+    bool Drawn(pluginipc::Rect drawn[pluginipc::kPartSlots]) const;
 
 private:
     struct State;

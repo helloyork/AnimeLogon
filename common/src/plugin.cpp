@@ -4,6 +4,8 @@
 #include <tlhelp32.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <cwchar>
 #include <set>
 
@@ -75,6 +77,15 @@ bool IsFilePath(const std::wstring &path) {
     return true;
 }
 
+// A part's id: an instance's shape (theme.h IsInstanceId), and not one of a scene's layer keys
+// (p1 to p8), which the same values may hold.
+bool IsPartId(std::wstring_view id) {
+    if (id.empty() || id.size() > 16 || id[0] < L'a' || id[0] > L'z') return false;
+    for (wchar_t c : id)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-')) return false;
+    return !(id.size() == 2 && id[0] == L'p' && id[1] >= L'1' && id[1] <= L'8');
+}
+
 bool SameNoCase(const std::string &a, const std::string &b) {
     if (a.size() != b.size()) return false;
     for (size_t i = 0; i < a.size(); ++i)
@@ -109,7 +120,7 @@ public:
         std::set<std::wstring> once;
         const xml::Element *settings = nullptr, *migrate = nullptr;
         for (const xml::Element &e : root.children) {
-            if (e.name != L"name" && e.name != L"engine" && !once.insert(e.name).second)
+            if (e.name != L"name" && e.name != L"engine" && e.name != L"part" && !once.insert(e.name).second)
                 return Fail(e, L"<" + e.name + L"> may appear once");
             if (e.name == L"name") {
                 if (!Name(e)) return false;
@@ -134,6 +145,8 @@ public:
                 settings = &e;
             } else if (e.name == L"migrate") {
                 migrate = &e;
+            } else if (e.name == L"part") {
+                if (!PartOf(e)) return false;
             } else if (e.name == L"files") {
                 if (!Files(e)) return false;
             } else {
@@ -370,6 +383,33 @@ private:
         return true;
     }
 
+    bool PartOf(const xml::Element &e) {
+        plugin::Part p;
+        const std::wstring *page = nullptr, *aspect = nullptr;
+        for (const auto &[name, value] : e.attributes) {
+            if (name == L"id") p.id = value;
+            else if (name == L"page") page = &value;
+            else if (name == L"label") p.label = value;
+            else if (name == L"aspect") aspect = &value;
+            else return Fail(e, L"unknown attribute " + name + L" on <part>");
+        }
+        if (!IsPartId(p.id)) return Fail(e, L"a part id is 1 to 16 of a-z, 0-9 and '-', starting with a letter, and not p1 to p8");
+        if (m_.FindPart(p.id)) return Fail(e, L"part " + p.id + L" is repeated");
+        if (!page || (*page != L"lock" && *page != L"sign-in")) return Fail(e, L"part " + p.id + L"'s page is lock or sign-in");
+        p.page = *page == L"lock" ? Page::Lock : Page::Credential;
+        if (!AllowsParts(p.page)) return Fail(e, L"part " + p.id + L": parts can only be on the sign-in page in contract 1");
+        if (!IsLabel(p.label, kMaxLabel)) return Fail(e, L"part " + p.id + L" needs a label of up to 48 characters");
+        if (!aspect || !ParseNumber(*aspect, &p.aspect) || p.aspect < 0.05 || p.aspect > 20)
+            return Fail(e, L"part " + p.id + L"'s aspect is its width over its height, 0.05 to 20");
+        std::map<std::wstring, Text> texts;
+        for (const xml::Element &c : e.children)
+            if (c.name != L"tr" || !Translation(c, &texts, false)) return error_.empty() ? Fail(c, L"a part holds only <tr>") : false;
+        for (const auto &[lang, t] : texts) p.labels[lang] = t.label;
+        if (m_.parts.size() >= kMaxParts) return Fail(e, L"too many parts");
+        m_.parts.push_back(std::move(p));
+        return true;
+    }
+
     bool Migrate(const xml::Element &list) {
         if (!list.attributes.empty()) return Fail(list, L"<migrate> takes no attributes");
         for (const xml::Element &e : list.children) {
@@ -456,6 +496,110 @@ const Setting *Manifest::FindSetting(std::wstring_view settingId) const {
     for (const Setting &s : settings)
         if (s.base.id == settingId) return &s;
     return nullptr;
+}
+
+const Part *Manifest::FindPart(std::wstring_view partId) const {
+    for (const Part &p : parts)
+        if (p.id == partId) return &p;
+    return nullptr;
+}
+
+bool AllowsParts(Page page) { return page == Page::Credential; }
+
+const wchar_t *const kAnchors[9] = {L"top-left",    L"top",    L"top-right",    L"left", L"center",
+                                    L"right",       L"bottom-left", L"bottom", L"bottom-right"};
+
+bool IsPartKey(std::wstring_view key, std::wstring *part, std::wstring *what) {
+    const size_t dot = key.find(L'.');
+    if (dot == std::wstring_view::npos || key.find(L'.', dot + 1) != std::wstring_view::npos) return false;
+    const std::wstring_view id = key.substr(0, dot), attribute = key.substr(dot + 1);
+    if (!IsPartId(id) || std::none_of(std::begin(kPlacementKeys), std::end(kPlacementKeys), [&](const wchar_t *k) { return attribute == k; }))
+        return false;
+    if (part) *part = std::wstring(id);
+    if (what) *what = std::wstring(attribute);
+    return true;
+}
+
+bool AcceptsPlacement(const Manifest &m, const std::wstring &key, const std::wstring &value) {
+    std::wstring part, what;
+    if (!IsPartKey(key, &part, &what) || !m.FindPart(part)) return false;
+    if (what == L"anchor") return std::any_of(std::begin(kAnchors), std::end(kAnchors), [&](const wchar_t *a) { return value == a; });
+    double v = 0;
+    if (!ParseNumber(value, &v)) return false;
+    return what == L"size" ? v >= kPartSizeMin && v <= kPartSizeMax : v >= -kPartOffsetLimit && v <= kPartOffsetLimit;
+}
+
+std::wstring LabelOf(const Part &p, std::wstring_view language) {
+    const auto it = p.labels.find(std::wstring(language));
+    return it != p.labels.end() && !it->second.empty() ? it->second : p.label;
+}
+
+namespace {
+
+// A part's placement as the theme gives it: false unless all four keys are there and taken.
+struct Place {
+    int col = 1, row = 1;
+    double ox = 0, oy = 0, size = 0;
+};
+bool PlaceOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Part &p, Place *out) {
+    std::wstring v[4];
+    for (size_t i = 0; i < 4; ++i) {
+        const std::wstring key = p.id + L"." + kPlacementKeys[i];
+        const auto it = theme.find(key);
+        if (it == theme.end() || !AcceptsPlacement(m, key, it->second)) return false;
+        v[i] = it->second;
+    }
+    const auto at = std::find_if(std::begin(kAnchors), std::end(kAnchors), [&](const wchar_t *a) { return v[0] == a; });
+    const int index = (int)(at - std::begin(kAnchors));
+    out->col = index % 3, out->row = index / 3;
+    ParseNumber(v[1], &out->ox);
+    ParseNumber(v[2], &out->oy);
+    ParseNumber(v[3], &out->size);
+    return true;
+}
+
+// Moves a box's near edge, at `lo`, `size` long, so that at least a quarter of it stays on a display
+// `limit` long: the rule a component's panel keeps (render/src/skinview.cpp PanelShift), but for one
+// thing -- a box at least as long as the display is not centred on it. The theme page keeps the same
+// (app/web/src/editor/geometry.ts edgeRange, Geometry.part).
+double Kept(double lo, double size, double limit) { return std::clamp(lo, -0.75 * size, limit - 0.25 * size); }
+
+}  // namespace
+
+bool Placed(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Part &p) {
+    Place place;
+    return PlaceOf(m, theme, p, &place);
+}
+
+bool BoxOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Part &p, int width, int height,
+           pluginipc::Rect *box) {
+    Place place;
+    if (width <= 0 || height <= 0 || !PlaceOf(m, theme, p, &place)) return false;
+    const double W = width, H = height, h = place.size / 100 * H, w = h * p.aspect;
+    // The point of the display it is anchored to, and the same point of its box, apart by the offsets.
+    const double ax = place.col * W / 2, ay = place.row * H / 2;
+    const double left = Kept(ax + place.ox / 100 * W - place.col * w / 2, w, W);
+    const double top = Kept(ay + place.oy / 100 * H - place.row * h / 2, h, H);
+    box->x = (int32_t)std::lround(left);
+    box->y = (int32_t)std::lround(top);
+    box->w = std::max<int32_t>(1, (int32_t)std::lround(w));
+    box->h = std::max<int32_t>(1, (int32_t)std::lround(h));
+    return true;
+}
+
+std::vector<pluginipc::Part> EngineParts(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, int width, int height) {
+    std::vector<pluginipc::Part> out;
+    for (size_t i = 0; i < m.parts.size() && i < pluginipc::kPartSlots; ++i) {
+        const Part &p = m.parts[i];
+        pluginipc::Part slot;
+        const std::string id = ToUtf8(p.id);  // a-z, 0-9 and '-', at most 16
+        memcpy(slot.id, id.data(), std::min(id.size(), sizeof(slot.id) - 1));
+        slot.kind = (uint32_t)i;
+        slot.page = (uint32_t)p.page;
+        if (BoxOf(m, theme, p, width, height, &slot.box)) slot.flags |= pluginipc::kPartPlaced;
+        out.push_back(slot);
+    }
+    return out;
 }
 
 std::wstring Manifest::Name(std::wstring_view language) const {
@@ -610,8 +754,10 @@ std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::ws
         }
         text += ToUtf8(s.base.id) + "=" + ToUtf8(value) + "\n";
     }
+    // Where the parts go is not a setting: it reaches the engine as its parts (EngineParts).
     if (dropped)
-        for (const auto &[id, value] : values) dropped->push_back(id);
+        for (const auto &[id, value] : values)
+            if (!AcceptsPlacement(m, id, value)) dropped->push_back(id);
     return text;
 }
 

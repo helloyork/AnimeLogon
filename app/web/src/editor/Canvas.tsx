@@ -12,6 +12,12 @@
 // A panel may hang past its display's edges (geometry.ts edgeRange). The pictures are cut at the
 // display's edge, as the logon screen cuts them; the marks are not, so the box and its handles
 // still show, and can be grabbed, beyond it.
+//
+// A theme has two pages (store.ts pagesOf): the lock screen, and the sign-in screen after a wake,
+// which only a plugin's theme has anything on -- the parts its program draws there. The stage shows
+// one at a time, and marks, moves and sizes only what is on it. The sign-in screen is shown as the
+// lock screen preview shows it once woken: a sketch of Windows' own, with the program's frames over
+// it, the program told where the sketch's controls are, as it keeps clear of Windows' real ones.
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular } from '@fluentui/react-icons';
@@ -27,16 +33,18 @@ import {
   newGesture,
   prefetchLift,
   pv,
+  sceneBounds,
   setValues,
   subscribePreview,
   askPreview,
   type Lift,
 } from '../preview';
-import { addComponent, displayName, getState, instOf, multiPanel, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, spanning, useStore, wallSlices } from '../store';
-import { componentLayerUrl } from '../native';
+import { addComponent, displayName, getState, instOf, multiPanel, pageOfBound, pagesOf, panelKey, panelOf, ratioLabel, screenOf, select, setState, shapeOf, showPage, spanning, useStore, wallSlices } from '../store';
+import { componentLayerUrl, lockUrl } from '../native';
+import { mocks, SignIn } from '../lock/LockPreview';
 import { DRAG_TYPE } from './AddPanel';
 import type { Bound } from '../types';
-import { cx } from '../ui/controls';
+import { cx, Segmented } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import { FocusMark } from './FocusMark';
@@ -53,12 +61,14 @@ import {
   offsetsScaledAbout,
   panelBounds,
   placeDragged,
+  placedByProgram,
   rectOf,
   roundTo,
   scaleRange,
   shownOffset,
   unionOf,
   valueOf,
+  wholePlacement,
   type Geometry,
   type Rect,
   type SnapLine,
@@ -117,6 +127,7 @@ export function Canvas() {
   const well = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const characters = useRef<HTMLCanvasElement>(null);
+  const sketch = useRef<HTMLDivElement>(null);
   const [stage, setStage] = useState({ left: 0, top: 0, width: 0, height: 0 });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [dropping, setDropping] = useState(false);  // a component from the list is dragged over the stage
@@ -128,14 +139,22 @@ export function Canvas() {
   useEffect(() => setPickStage(stageRef.current));
   useEffect(() => () => setPickStage(null), []);
 
+  /* --- the page shown: the lock screen, or the sign-in screen --- */
+  const pages = pagesOf(t), page = s.themePage, signIn = page === 'sign-in';
+  const onPage = (b: Bound) => pageOfBound(b) === page;
+  // The page the program's frame on the stage is of. After a change it still shows the other page's
+  // until the first frame of this one; meanwhile it is hidden.
+  const [framePage, setFramePage] = useState(page);
+
   /* --- the stage's size: the display's shape, as large as the well allows --- */
   const shape = shapeOf(t.id);
   useLayoutEffect(() => {
     const el = well.current;
     if (!el) return;
     const fit = () => {
-      // Room around the picture, more below it for the line that says which display it is.
-      const r = el.getBoundingClientRect(), side = 32, above = 32, below = 48, ratio = shape.width / shape.height;
+      // Room around the picture, more below it for the line that says which display it is, and above
+      // it for the choice of page where the theme has two.
+      const r = el.getBoundingClientRect(), side = 32, above = pages.length > 1 ? 52 : 32, below = 48, ratio = shape.width / shape.height;
       let w = Math.max(0, r.width - side * 2), h = w / ratio;
       if (h > r.height - above - below) {
         h = Math.max(0, r.height - above - below);
@@ -151,7 +170,7 @@ export function Canvas() {
     ro.observe(el);
     fit();
     return () => ro.disconnect();
-  }, [shape.width, shape.height, s.noVideo]);
+  }, [shape.width, shape.height, s.noVideo, pages.length]);
   // A picture frozen for picking a colour no longer fits a stage that has moved or changed size.
   useEffect(() => cancelPick(), [stage.left, stage.top, stage.width, stage.height]);
   // A video that would not play: the picture is asked for again, with the wallpaper in it.
@@ -202,7 +221,7 @@ export function Canvas() {
   };
   const onMove = (e: ReactPointerEvent) => {
     if (dragRef.current || e.buttons) return;
-    const p = local(e), hit = hitTest(p.x, p.y, k);
+    const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     setOver(!!hit);
     setHover(hit ? { inst: hit.instance, pk: hit.key.split('.')[0] } : null);
   };
@@ -215,7 +234,7 @@ export function Canvas() {
       else startResize(e, handle);
       return;
     }
-    const p = local(e), hit = hitTest(p.x, p.y, k);
+    const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
     if (!hit) {
       select(null);
       return;
@@ -252,7 +271,7 @@ export function Canvas() {
   const othersOf = (inst: string, pk: string, screen: number) => {
     const own = boundOf(inst, pk, screen);
     return pv.bounds
-      .filter(b => b.instance !== 'wallpaper' && /^p\d+$/.test(b.key) && !(b.instance === inst && b.key === pk) && b.screen === own?.screen)
+      .filter(b => onPage(b) && (b.instance !== 'wallpaper' ? /^p\d+$/.test(b.key) : signIn) && !(b.instance === inst && b.key === pk) && b.screen === own?.screen)
       .map(b => rectOf(b, k));
   };
 
@@ -282,7 +301,7 @@ export function Canvas() {
         else dx = 0;
       }
       const place = placeDragged(g, dx, dy, { free: ev.ctrlKey, others });
-      last = { [pk + '.anchor']: place.anchor, [pk + '.offset-x']: String(place.ox), [pk + '.offset-y']: String(place.oy) };
+      last = wholePlacement(inst, pk, g, { [pk + '.anchor']: place.anchor, [pk + '.offset-x']: String(place.ox), [pk + '.offset-y']: String(place.oy) });
       const at = middleMoved(g, place.left - g.r.left, place.top - g.r.top);
       if (lift) hold(lift);
       setDrag({ inst, pk, g, lift, left: place.left, top: place.top, anchor: place.anchor, col: place.col, row: place.row, bx: place.bx, by: place.by,
@@ -304,7 +323,8 @@ export function Canvas() {
     if (!inst || !instOf(inst)) return;
     const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen);
     if (!g) return;
-    const a = adjustment(inst, pk + '.size'), s0 = +(a ? a.value : 10);
+    // A part its program places itself has no size yet: the height it is drawn at, in percent of its display's.
+    const a = adjustment(inst, pk + '.size'), s0 = placedByProgram(inst, pk) ? roundTo((g.r.height / g.H) * 100, 0.5) : +(a ? a.value : 10);
     const lo = a ? a.min : 1, hi = a ? a.max : 50;
     // A layer filling the picture has no corner to keep: it grows about the point it is held by.
     const full = inst === 'wallpaper' && valueOf(inst, pk + '.anchor') === 'full';
@@ -333,6 +353,7 @@ export function Canvas() {
         last[pk + '.offset-x'] = String(o.ox);
         last[pk + '.offset-y'] = String(o.oy);
       }
+      last = wholePlacement(inst, pk, g, last);
       if (lift) hold(lift);
       setDrag({ inst, pk, g, lift, left: g.r.left, top: g.r.top, scale, origin, readout: tr('canvas.size', { size: size.toFixed(1) }) });
       const at = middleMoved(g, 0, 0, scale, origin);
@@ -420,7 +441,7 @@ export function Canvas() {
   const hoverRects: Rect[] = [];
   if (hover && !drag && instOf(hover.inst) && k) {
     for (const b of panelBounds(hover.inst)) {
-      if (hover.pk && b.key !== hover.pk) continue;
+      if (!onPage(b) || (hover.pk && b.key !== hover.pk)) continue;
       if (sel.inst === hover.inst && (!multiPanel(hover.inst) || !panelOf(sel) || panelKey(sel) === b.key)) continue;
       hoverRects.push(rectOf(b, k));
     }
@@ -457,10 +478,17 @@ export function Canvas() {
   const wallpaper = t.wallpaper;
   // A plugin's program draws its frames as a scene's renderer does (its settings come as a scene's).
   const scene = (wallpaper.kind === 'scene' || wallpaper.kind === 'plugin') && wallpaper.scene;
-  const video = wallpaper.kind === 'video' && pv.shownLayer && !scene;
+  const video = wallpaper.kind === 'video' && pv.shownLayer && !scene && !signIn;
+  const lockShown = !signIn;  // what only the lock screen has: the components, the wallpaper's own picture
   const m = screenOf(t.id);
   return (
     <div className="stage-area">
+      {pages.length > 1 && (
+        <div className="stage-pages">
+          <Segmented label={tr('canvas.pages')} value={page} onChange={v => showPage(v as typeof page)}
+            options={[{ value: 'lock', label: tr('canvas.page.lock') }, { value: 'sign-in', label: tr('canvas.page.sign_in') }]} />
+        </div>
+      )}
       <div className="well" ref={well}>
         {stage.width > 0 && (
           <div
@@ -468,9 +496,9 @@ export function Canvas() {
             data-stage
             className={cx('stage', over && 'over', !!drag && !drag.settling && 'dragging', dropping && 'dropping')}
             style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }}
-            // A component dragged from the list of those to add goes where it is dropped.
+            // A component dragged from the list of those to add goes where it is dropped, on the lock screen.
             onDragOver={e => {
-              if (!e.dataTransfer.types.includes(DRAG_TYPE)) return;
+              if (!e.dataTransfer.types.includes(DRAG_TYPE) || signIn) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = 'copy';
               setDropping(true);
@@ -490,22 +518,35 @@ export function Canvas() {
           >
             {/* What the display shows, cut at its edges. */}
             <div className="view">
+              {/* The sign-in screen: a sketch of Windows' own, under the program's frames. */}
+              {signIn && (
+                <div ref={sketch} className="signin-sketch">
+                  <SignIn still={lockUrl(t.id, 'still', `w=${Math.max(640, pv.width)}&r=${t.revision}`)} />
+                </div>
+              )}
               {/* Paused while the lock screen preview covers the page: that preview runs a program of
                   its own, and this one, unasked for frames, is let go of by the window soon after
-                  instead of drawing unseen beside it. Back on this page, it starts again. */}
+                  instead of drawing unseen beside it. Back on this page, it starts again. On the
+                  sign-in page the same program shows the sign-in screen: what it draws over Windows'
+                  own, placed where it is in the frame. */}
               {scene && pv.width > 0 && (
-                <SceneFrames theme={t.id} width={pv.width} height={pv.height} moving={motion() && !scene.static} refresh={pv.rev} front={characters}
-                  paused={!!s.lock}
-                  onBounds={rects => { pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper').concat(rects as Bound[]); redraw(); }} />
+                <div className="layer" style={framePage === page ? undefined : { visibility: 'hidden' }}>
+                  <SceneFrames theme={t.id} width={pv.width} height={pv.height} moving={motion() && !scene.static} front={characters}
+                    // Asked again when the page changes too, so that a frame of it comes where frames do not follow one another.
+                    refresh={pv.rev * 2 + (signIn ? 1 : 0)} paused={!!s.lock} still={!signIn}
+                    query={signIn ? () => `&phase=credential&mock=${mocks(sketch.current)}` : undefined}
+                    onFrame={asked => setFramePage(asked.includes('phase=credential') ? 'sign-in' : 'lock')}
+                    onBounds={rects => sceneBounds(rects as Bound[])} />
+                </div>
               )}
               {video && <WallpaperVideo key={wallpaper.ref} wallpaper={wallpaper.ref} fit={t.fit} focus={t.focus} brightness={t.brightness} blur={t.blur} crossfade={t.crossfade} slices={wallSlices()} />}
-              {pv.url && <Picture url={pv.url} hidden={!!lifted} />}
+              {lockShown && pv.url && <Picture url={pv.url} hidden={!!lifted} />}
               {lifted && <img className="layer" src={lifted.base} alt="" draggable={false} />}
               {/* A component pointed at in the list of those to add, faded, where it would go. */}
-              {s.adding && s.addHover && pv.width > 0 && (
+              {lockShown && s.adding && s.addHover && pv.width > 0 && (
                 <img key={s.addHover} className="layer ghost" src={componentLayerUrl(s.addHover, pv.width, pv.height, s.tick)} alt="" draggable={false} />
               )}
-              {pv.url && motion() && pv.spectra.length > 0 && (
+              {lockShown && pv.url && motion() && pv.spectra.length > 0 && (
                 // The panels with a spectrum, left out of the picture, moving with the sound; the one
                 // being dragged with a lift moves with the pointer as part of its lifted layer instead.
                 <div className="live-spectra" aria-hidden="true">
@@ -519,7 +560,7 @@ export function Canvas() {
               {/* A plugin's characters, over the components, when its high character drawing is on
                   (SceneFrames shows and places it with each frame). */}
               {scene && wallpaper.kind === 'plugin' && <canvas ref={characters} className="characters" />}
-              {pv.previous && <Leaving url={pv.previous} />}
+              {lockShown && pv.previous && <Leaving url={pv.previous} />}
             </div>
 
             {!picking && <svg className="marks">
@@ -544,7 +585,7 @@ export function Canvas() {
               </div>
             )}
             {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(selRect)}>{drag.readout}</div>}
-            {!picking && <FocusMark width={stage.width} height={stage.height} />}
+            {!picking && lockShown && <FocusMark width={stage.width} height={stage.height} />}
             {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>
         )}
@@ -553,7 +594,7 @@ export function Canvas() {
       <div className="stage-foot">
         <Desktop16Regular />
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
-        {!s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
+        {signIn ? <span>· {tr('canvas.sign_in_note')}</span> : !s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
       </div>
     </div>
   );

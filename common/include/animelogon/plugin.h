@@ -31,6 +31,7 @@
 //                                                    without one
 //     <timing prepare_after_desktop_ms/>           how long after reaching the desktop it picks the next screen
 //     <settings> ... </settings>                   the settings a theme gives it, below
+//     <part id page label aspect> ... </part> ...  what it draws that the person places, below
 //     <migrate> <key from to/> ... </migrate>      setting ids renamed since an earlier version
 //     <files> <file path bytes sha256/> ... </files>  every other file in the archive, exactly
 //   </plugin>
@@ -49,6 +50,16 @@
 // `when` is "$id", "!$id" or "$id=value" for a toggle or choice: the setting is shown only while
 // that holds. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
 // language (i18n.h); without one the label as written is shown. Setting ids are a-z, 0-9 and '-'.
+//
+// <part id page label aspect> names something the engine draws -- a character, say -- that the
+// person places on a page of the theme on the theme page, as they place a component: moved, and
+// grown or shrunk about a corner. AnimeLogon keeps where (Placement, below) and tells the engine
+// (pluginipc.h Command::parts); the engine draws it there, says where it drew it (Status::drawn),
+// and until the person has moved it places it as it would by itself. `id` is 1 to 16 of a-z, 0-9 and
+// '-', starting with a letter, and not p1 to p8; `page` is the page it is on; `aspect` is its box's
+// width over its height, 0.05 to 20; <tr lang label/> gives `label` in another language. At most
+// kMaxParts. The sign-in screen is the only page parts may be on in this contract (AllowsParts):
+// the theme's components are on the lock screen, and a part there would also be in the still.
 //
 // The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
 // "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
@@ -70,6 +81,7 @@
 #include <vector>
 
 #include "animelogon/package.h"
+#include "animelogon/pluginipc.h"
 #include "animelogon/skin.h"
 
 namespace animelogon::plugin {
@@ -101,6 +113,37 @@ struct Setting {
     std::string image;  // a toggle's picture, an archive path; empty for none
 };
 
+// A theme's pages, as the wire names them: the lock screen, and the sign-in screen after a wake.
+using Page = pluginipc::Phase;
+constexpr size_t kMaxParts = pluginipc::kPartSlots;
+
+struct Part {
+    std::wstring id;
+    Page page = Page::Credential;
+    std::wstring label;
+    std::map<std::wstring, std::wstring> labels;  // by language, from <tr>
+    double aspect = 1;                            // its box's width over its height
+};
+
+// Whether parts may be on `page` in this contract: the sign-in screen only. A part on the lock screen
+// would be drawn into the still (prepare mode) and go between the components and the characters,
+// neither of which says yet where it goes; the wire already carries a page for every part.
+bool AllowsParts(Page page);
+
+// Where the theme says a part goes, among the plugin's values: `<part id>.anchor` (one of nine points
+// of the display, kAnchors), `.offset-x` and `.offset-y` (percent of the display's width and height,
+// -100 to 100, from that point to the same point of the part's box) and `.size` (its box's height, in
+// percent of the display's height). Placed when all four are there; otherwise the engine places it,
+// as it does until the person first moves it. Like a component's panel, a placed box keeps at least
+// a quarter of itself on the display each way; unlike one, a box larger than the display is not
+// centred on it -- a character taller than the screen, running off its bottom edge, is what a part is
+// made for -- and its offsets reach twice as far.
+extern const wchar_t *const kAnchors[9];
+constexpr double kPartOffsetLimit = 100, kPartSizeMin = 2, kPartSizeMax = 200;
+constexpr const wchar_t *kPlacementKeys[] = {L"anchor", L"offset-x", L"offset-y", L"size"};
+// Whether `key` has the shape of a part's placement key, by shape alone (settings.h reads them so).
+bool IsPartKey(std::wstring_view key, std::wstring *part = nullptr, std::wstring *what = nullptr);
+
 // Where the theme a plugin comes with is in its archive (above).
 constexpr const char *kThemeDir = "theme/";
 constexpr const char *kThemeFile = "theme/theme.xml";
@@ -123,11 +166,13 @@ struct Manifest {
     std::string engine;                          // the one for this build's Architecture(); empty when none
     unsigned prepareAfterDesktopMs = 0;
     std::vector<Setting> settings;
+    std::vector<Part> parts;
     std::vector<std::pair<std::wstring, std::wstring>> migrate;  // old id, new id
     std::vector<File> files;
 
     const File *Find(std::string_view path) const;
     const Setting *FindSetting(std::wstring_view settingId) const;
+    const Part *FindPart(std::wstring_view partId) const;
     // The name in `language`, else in zh-Hans, else the first.
     std::wstring Name(std::wstring_view language) const;
 };
@@ -167,6 +212,22 @@ std::wstring LibraryFilePath(const Setting &setting, const std::wstring &fileId,
 // theme's values that were not used.
 std::string EngineValues(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme,
                          std::vector<std::wstring> *dropped = nullptr, FilePath path = nullptr, void *context = nullptr);
+
+// Whether a part's placement key takes `value`: `part` is one of the manifest's, and the value one
+// that key takes (above).
+bool AcceptsPlacement(const Manifest &manifest, const std::wstring &key, const std::wstring &value);
+// A part's text in `language`, from its <tr>, else as written.
+std::wstring LabelOf(const Part &part, std::wstring_view language);
+// Whether the theme places `part` itself (all four keys there and taken), rather than the engine.
+bool Placed(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Part &part);
+// Where a part's box goes on a display `width` x `height` pixels as the theme places it. False when
+// the theme does not place it.
+bool BoxOf(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Part &part, int width, int height,
+           pluginipc::Rect *box);
+// The theme's parts as the engine is told them (pluginipc.h Command::parts) for textures `width` x
+// `height`: one slot for each part, in the manifest's order.
+std::vector<pluginipc::Part> EngineParts(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, int width,
+                                         int height);
 
 // --- archives and installed plugins -----------------------------------------------------------
 

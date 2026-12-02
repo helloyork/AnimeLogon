@@ -20,6 +20,7 @@ import {
   Image16Regular,
   MoreHorizontal16Regular,
   MusicNote216Regular,
+  Person16Regular,
   PuzzlePiece16Regular,
   Timer16Regular,
   Warning16Regular,
@@ -28,13 +29,13 @@ import { ARRIVE, calm } from '../motion';
 import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
-import { getState, instOf, openDialog, openFeed, select, setState, showSoundSettings, useStore } from '../store';
+import { getState, instOf, openDialog, openFeed, partsOn, select, setState, showSoundSettings, useStore } from '../store';
 import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
 import { FocusField, hasFocus } from './FocusMark';
-import { adjustment, centreOf, clamp, geometry, placeCentre } from './geometry';
+import { adjustment, centreOf, clamp, geometry, placeCentre, roundTo, wholePlacement } from './geometry';
 import { SummaryContext, summarise, useSummary, type Report, type Said } from './summary';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
@@ -149,6 +150,7 @@ export function Inspector() {
 
   let view: ReactNode;
   if (inst && sel.part?.startsWith('g:')) view = <GroupView inst={inst as Instance} id={sel.part.slice(2)} />;
+  else if (inst && sel.part && inst.id === 'wallpaper' && inst.parts?.find(p => p.key === sel.part)?.page) view = <PluginPartView partKey={sel.part} />;
   else if (inst && sel.part) view = <PartView inst={inst} partKey={sel.part} />;
   else if (inst && inst.id !== 'wallpaper') view = <InstanceView inst={inst as Instance} />;
   else view = <Overview />;
@@ -462,9 +464,9 @@ function Overview() {
           </div>
         )}
         {scene && scene.static && <p className="inote">{tr('inspector.scene_static')}</p>}
-        {scene && scene.parts.length > 0 && (
+        {scene && scene.parts.some(p => !p.page) && (
           <div className="list">
-            {scene.parts.map(p => (
+            {scene.parts.filter(p => !p.page).map(p => (
               <div key={p.key} className="item">
                 <button type="button" className="go" onClick={() => select('wallpaper', p.key)}>
                   <span className="ic"><Image16Regular /></span>
@@ -479,6 +481,7 @@ function Overview() {
         )}
       </Section>
       <Section value="components" title={tr('inspector.components')} sections={sections}>
+        {s.themePage === 'sign-in' ? <SignInList /> : (<>
         <div className="list">
           {t.instances.map(i => (
             <div key={i.id} className={cx('item', s.hover?.inst === i.id && 'hover')} onPointerEnter={() => hoverOn(i.id, true)} onPointerLeave={() => hoverOn(i.id, false)}>
@@ -503,6 +506,7 @@ function Overview() {
           )}
         </div>
         {full && <p className="inote">{tr('inspector.full')}</p>}
+        </>)}
       </Section>
       {/* How the lock screen gives way to the sign-in screen when a key or a click wakes it. The
           lock-screen preview plays it. */}
@@ -525,6 +529,36 @@ function Overview() {
       <Section value="greeting" title={tr('inspector.greeting')} sections={sections}>
         <GreetingView g={t.greeting} />
       </Section>
+    </>
+  );
+}
+
+// What is on the sign-in page: the parts the plugin's program draws there, which the person moves
+// and sizes as components but neither adds, hides nor removes. The plugin's own settings for them
+// are among the wallpaper's.
+function SignInList() {
+  const s = useStore();
+  const parts = partsOn('sign-in');
+  const hoverOn = (key: string, on: boolean) =>
+    setState({ hover: on ? { inst: 'wallpaper', pk: key } : getState().hover?.pk === key ? null : getState().hover });
+  return (
+    <>
+      <div className="list">
+        {parts.map(p => (
+          <div key={p.key} className={cx('item', s.hover?.inst === 'wallpaper' && s.hover.pk === p.key && 'hover')}
+            onPointerEnter={() => hoverOn(p.key, true)} onPointerLeave={() => hoverOn(p.key, false)}>
+            <button type="button" className="go" onClick={() => select('wallpaper', p.key)}>
+              <span className="ic"><Person16Regular /></span>
+              <span className="tx">
+                <span className="ellipsis">{p.label}</span>
+                <small className="ellipsis">{tr(p.auto ? 'inspector.part.auto' : 'inspector.part.placed')}</small>
+              </span>
+              <ChevronRight12Regular className="chev" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <p className="inote">{tr('inspector.sign_in.note')}</p>
     </>
   );
 }
@@ -782,6 +816,49 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
   );
 }
 
+// A part a plugin's program draws (plugin.xml <part>): its size and where it is, as a panel's, until
+// moved or sized the program's own choice. Putting it back gives it back to the program.
+function PluginPartView({ partKey }: { partKey: string }) {
+  const sections = useSections('plugin-part', ['look', 'place']);
+  const draft = useDraft('wallpaper');
+  const [, redraw] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => subscribePreview(redraw), []);
+  const pt = getState().open?.wallpaper.scene?.parts.find(p => p.key === partKey);
+  if (!pt) return null;
+  const size = adjustment('wallpaper', partKey + '.size');
+  const g = pv.width ? geometry('wallpaper', partKey, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
+  // The height it is drawn at while its program places it; none until the program has drawn it.
+  const shown = draft?.[partKey + '.size'] ?? (size?.value || (g ? String(roundTo((g.r.height / g.H) * 100, 0.5)) : ''));
+  const keys = ['anchor', 'offset-x', 'offset-y', 'size'].map(k => partKey + '.' + k);
+  const write = (v: number | string, gesture?: number) => {
+    const set = { [partKey + '.size']: String(v) };
+    const values = g ? wholePlacement('wallpaper', partKey, g, set) : set;
+    if (gesture) liveSet('wallpaper', values, gesture);
+    else setValues('wallpaper', values);
+  };
+  return (
+    <>
+      <div className="ihead">
+        <div className="top"><Crumbs label={tr('inspector.crumbs')} items={[{ label: tr('inspector.components'), go: () => select(null) }, { label: pt.label }]} /></div>
+      </div>
+      <Section value="look" title={tr('inspector.look')} sections={sections}>
+        <div className="props">
+          {size && shown !== '' && (
+            <NumberField id={'part-' + partKey + '-size'} label={size.label} min={size.min} max={size.max} step={size.step} value={shown}
+              modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
+              write={write} onReset={() => clearValues('wallpaper', keys)} />
+          )}
+          {pt.auto && <p className="inote">{tr('inspector.part.auto.detail')}</p>}
+        </div>
+      </Section>
+      <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId="wallpaper" pk={partKey} /></Section>
+      <div className="ifoot">
+        <Button size="sm" disabled={!pt.modified} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: pt.label })}</Button>
+      </div>
+    </>
+  );
+}
+
 // One of a panel's own adjustments (its size, how its lines align), showing what a resize on the
 // stage is about to set while it is under way. `label` names it where its own name is not enough.
 function PanelField({ instId, pk, attr, label }: { instId: string; pk: string; attr: string; label?: string }) {
@@ -854,18 +931,20 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const full = cur === 'full';
   const g = pv.width && !full ? geometry(instId, pk, 1, { width: pv.width, height: pv.height }, getState().screen) : null;
   const c = g ? centreOf(g) : null;
+  // A plugin's part: placed whole the first time (geometry.ts wholePlacement), given back whole.
+  const plugged = instId === 'wallpaper' && !!instOf(instId)?.parts?.find(p => p.key === pk)?.page;
   const put = (x: number | null, y: number | null, gesture?: number) => {
     if (!g) return;
     const p = placeCentre(g, x, y);
-    const values = { [pk + '.anchor']: p.anchor, [pk + '.offset-x']: String(p.ox), [pk + '.offset-y']: String(p.oy) };
+    const values = wholePlacement(instId, pk, g, { [pk + '.anchor']: p.anchor, [pk + '.offset-x']: String(p.ox), [pk + '.offset-y']: String(p.oy) });
     if (gesture) liveSet(instId, values, gesture);
     else setValues(instId, values);
   };
-  const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y']);
+  const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
   return (
     <div className="props">
-      {instId === 'wallpaper' && (
+      {instId === 'wallpaper' && !plugged && (
         <ToggleField id={`fill-${pk}`} label={tr('inspector.fill_picture')} value={full}
           write={on => (on ? setValue(instId, pk + '.anchor', 'full') : setValues(instId, { [pk + '.anchor']: 'center', [pk + '.offset-x']: '0', [pk + '.offset-y']: '0' }))} />
       )}

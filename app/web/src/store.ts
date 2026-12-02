@@ -7,7 +7,7 @@ import { list, setLang, t, tn, type Key } from './i18n';
 import { listen, send } from './native';
 import { endGesture, liveSet, newGesture, onPreview, pv, requestPreviewAgain, resetPreview } from './preview';
 import { onSnapshot } from './editor/eyedropper';
-import type { ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, Workshop } from './types';
+import type { Bound, ComponentLog, Environment, Feed, FeedValue, FromNative, ImportKind, Instance, Library, Monitor, OpenTheme, Part, PluginArriving, ComponentCapabilities, Rotation, RotationPeriod, SceneControls, ThemePage, Workshop } from './types';
 
 export type Tab = 'mine' | 'feed' | 'components' | 'discover' | 'settings';
 // What the settings page points out when asked to: the switch, or one of the sound settings.
@@ -43,6 +43,9 @@ export interface State {
   rotationList: number;             // on the rotation's page: the list whose settings are shown
   tab: Tab;
   sel: Selection;
+  // Which page of the open theme the stage shows and the panel lists: the lock screen, or the
+  // sign-in screen of a theme that has something there (pagesOf).
+  themePage: ThemePage;
   screen: number;                   // spanning with components on every screen: which copy was clicked
   hover: { inst: string; pk: string | null } | null;  // what the pointer is over, on the stage or in the list
   busy: { label: string; percent: number } | null;
@@ -84,6 +87,7 @@ let state: State = {
   rotationList: 0,
   tab: 'mine',
   sel: { inst: null, part: null },
+  themePage: 'lock',
   screen: 0,
   hover: null,
   busy: null,
@@ -231,20 +235,48 @@ export const multiPanel = (id: string | null) => {
 // The panel the chosen part is on (p2 for p2.l1.t1), or null when no part is chosen or the part is
 // the whole component's (a format 2 component's reflection): the stage then treats the component
 // as chosen as a whole.
-export const panelOf = (sel: Selection) => (sel.part && /^p\d+(\.|$)/.test(sel.part) ? sel.part.split('.')[0] : null);
+// The panel selected: p1 of p1.l1.t1; or, on the wallpaper, one of a plugin's parts, whose key is its
+// own panel (types.ts Part.page).
+export const panelOf = (sel: Selection) =>
+  sel.part && /^p\d+(\.|$)/.test(sel.part) ? sel.part.split('.')[0]
+    : sel.inst === 'wallpaper' && sel.part && state.open?.wallpaper.scene?.parts.some(p => p.key === sel.part && p.page) ? sel.part : null;
 export const panelKey = (sel: Selection) => panelOf(sel) ?? 'p1';
 
 /* --- navigation --- */
 // A theme's page sits under the library's: the library's tab stays chosen while it is open.
 export function openTheme(id: string) {
   resetPreview();
-  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, adding: false, addHover: null });
+  setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', adding: false, addHover: null });
   send('open', { theme: id, seq: ++pv.seq });
 }
 // Back to the list of themes, closing the open one.
 export function leaveTheme() {
   send('close');
-  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, hover: null, adding: false, addHover: null });
+  setState({ view: 'library', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock', hover: null, adding: false, addHover: null });
+}
+
+/* --- the pages of a theme --- */
+// The pages the open theme has something on. The lock screen always; the sign-in screen when its
+// plugin's program draws parts there. The two are pages of one kind: what each holds is listed by
+// the same panel and placed on the same stage, and which page may hold what is the native side's to
+// say (app/src/library.cpp), so that the sign-in screen can later hold what the lock screen does.
+export function pagesOf(t: OpenTheme | null = state.open): ThemePage[] {
+  const parts = t?.wallpaper.scene?.parts ?? [];
+  return parts.some(p => p.page === 'sign-in') ? ['lock', 'sign-in'] : ['lock'];
+}
+// The parts of the open theme's wallpaper on a page: a plugin's, drawn by its program.
+export const partsOn = (page: ThemePage): Part[] => (state.open?.wallpaper.scene?.parts ?? []).filter(p => (p.page ?? 'lock') === page);
+// The page a mark on the stage belongs to: a part's own page; the components and anything else are
+// on the lock screen.
+export function pageOfBound(b: Bound): ThemePage {
+  if (b.instance !== 'wallpaper') return 'lock';
+  return state.open?.wallpaper.scene?.parts.find(p => p.key === b.key)?.page ?? 'lock';
+}
+export function showPage(page: ThemePage) {
+  if (page === state.themePage || !pagesOf().includes(page)) return;
+  // The marks of the program's parts are those of the frame shown, which is the other page's now.
+  pv.bounds = pv.bounds.filter(b => b.instance !== 'wallpaper');
+  setState({ themePage: page, sel: { inst: null, part: null }, hover: null, adding: false, addHover: null });
 }
 
 /* --- adding components on a theme's page --- */
@@ -577,6 +609,11 @@ function receive(m: FromNative) {
       const inst = state.sel.inst;
       if (inst && m.open && !(inst === 'wallpaper' ? m.open.wallpaper.scene : m.open.instances.find(i => i.id === inst)))
         patch.sel = { inst: null, part: null };
+      // A page the theme no longer has anything on (its plugin updated, say): back to the lock screen.
+      if (state.themePage !== 'lock' && !pagesOf(m.open).includes(state.themePage)) {
+        patch.themePage = 'lock';
+        patch.sel = { inst: null, part: null };
+      }
       setState(patch);
       break;
     }
@@ -587,7 +624,7 @@ function receive(m: FromNative) {
     case 'problem': openDialog({ kind: 'problem', text: m.text }); break;
     case 'busy': setState({ busy: m.label ? { label: m.label, percent: m.percent ?? 0 } : null }); break;
     case 'added': setState({ sel: { inst: m.instance, part: null } }); placeDropped(m.instance); break;
-    case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null } }); break;
+    case 'navigate': resetPreview(); setState({ view: 'theme', tab: 'mine', sel: { inst: null, part: null }, themePage: 'lock' }); break;
     case 'show': show(m.what); break;
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;

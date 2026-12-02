@@ -411,6 +411,48 @@ TEST(PluginPreviewShowsTheSignInScreen) {
     CHECK(lock);
 }
 
+// Where the theme puts a plugin's parts reaches its program, which says where it draws them: those of
+// the page shown, at their boxes where the theme places them, and where it likes otherwise.
+TEST(PluginPreviewTellsWhereItsPartsAre) {
+    ComPtr<ID3D11Device> device = Warp();
+    CHECK(device != nullptr);
+    if (!device) return;
+    plugin::Launch l = FakeLaunch(L"preview");
+    pluginipc::Part placed, own;
+    strcpy_s(placed.id, "character");
+    placed.page = (uint32_t)pluginipc::Phase::Credential;
+    placed.flags = pluginipc::kPartPlaced;
+    placed.box = {10, 20, 30, 40};
+    strcpy_s(own.id, "partner");
+    own.kind = 1;
+    own.page = (uint32_t)pluginipc::Phase::Credential;
+    l.parts = {placed, own};
+    plugin::Preview preview;
+    std::wstring why;
+    plugin::Layers f;
+    CHECK(preview.Start(device.Get(), l, &why));
+    preview.SetParts(l.parts);
+    const auto same = [](const pluginipc::Rect &a, const pluginipc::Rect &b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; };
+    // On the lock screen neither is drawn.
+    bool lock = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !lock && GetTickCount64() < end; Sleep(10))
+        lock = Take(preview, &f, &why) && f.current;
+    CHECK(lock && f.drawn[0].w == 0 && f.drawn[1].w == 0);
+    preview.SetPhase(pluginipc::Phase::Credential);
+    bool both = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !both && GetTickCount64() < end; Sleep(10))
+        both = Take(preview, &f, &why) && f.current && same(f.drawn[0], {10, 20, 30, 40}) && same(f.drawn[1], {110, 50, 40, 80});
+    CHECK(both);
+    CHECK(f.drawn[2].w == 0);
+    // Moved, it is drawn where it went.
+    placed.box = {12, 22, 30, 40};
+    preview.SetParts({placed, own});
+    bool moved = false;
+    for (const ULONGLONG end = GetTickCount64() + 10000; !moved && GetTickCount64() < end; Sleep(10))
+        moved = Take(preview, &f, &why) && same(f.drawn[0], {12, 22, 30, 40});
+    CHECK(moved);
+}
+
 // What a preview tells its program -- the phase, the stand-in controls and the pointer -- reaches it
 // as pluginipc.h says.
 TEST(PluginEngineTakesThePhaseAndThePointer) {

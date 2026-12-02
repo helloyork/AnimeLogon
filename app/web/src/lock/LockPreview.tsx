@@ -48,7 +48,8 @@ let lastInput = 0;
 // in it can be typed into.
 // `slice`: on a wall of displays, the main display's part of it, which the sign-in screen fills; the
 // still is of the whole wall, and only that part of it shows behind the sketch.
-function SignIn({ still, slice }: { still: string; slice?: Slice }) {
+// Also the theme page's stage, on a plugin's theme's sign-in page (editor/Canvas.tsx).
+export function SignIn({ still, slice }: { still: string; slice?: Slice }) {
   const { env } = useStore();
   return (
     <div className="lock-signin" aria-hidden="true">
@@ -310,14 +311,16 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   return <img ref={img} className="lock-live" alt="" draggable={false} />;
 }
 
-// A plugin's sound in its preview: off until it is turned on, then as it was left while the app is open.
-let soundOn = false;
+// A plugin's sound in its preview: as the settings' Play sound says, as on the logon screen, until
+// it is turned on or off here; then as it was left while the app is open. Without sound the plugin
+// still talks, with its subtitles, only nothing is heard.
+let soundChosen: boolean | null = null;
 
 // Where the sketch's controls are in `frame`, for a plugin's program to keep clear of them as it
 // keeps clear of Windows' own (pluginipc.h kMock*, in order: the account picture, the name, the PIN
 // box, the links under it, the buttons in the corner), each a little larger than drawn: "x,y,w,h"
 // in ten-thousandths of the frame, apart by "_".
-function mocks(frame: HTMLElement | null): string {
+export function mocks(frame: HTMLElement | null): string {
   const r = frame?.getBoundingClientRect();
   const signIn = frame?.querySelector('.lock-signin');
   if (!r || !r.width || !r.height || !signIn) return '';
@@ -363,7 +366,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     return () => clearTimeout(timer);
   }, [plugin, woke, handed]);
   const leaves = woke && (!plugin || handed);
-  const [sound, setSound] = useState(soundOn);
+  const [sound, setSound] = useState(soundChosen ?? !!s.lib?.settings.audio.enabled);
   // The pointer over the frame as the program is to be told it, oldest first: "x,y,down" in
   // ten-thousandths of the frame, x -1 outside it. Each frame's request takes one (SceneFrames
   // `query`), so that a press and a release between two frames still both arrive; moves with the
@@ -530,7 +533,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
             own once it takes the screen over, under what the lock screen leaves behind. The same
             program as the lock screen's frames, which stop where they were. */}
         {plugin && woke && (
-          <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion()} lock audio={sound} still={false}
+          <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion()} lock audio={live && sound} still={false}
             query={() => `&phase=credential&mock=${mocks(frame.current)}${point()}`} onFrame={() => setHanded(true)} />
         )}
 
@@ -542,7 +545,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           )}
           {scene && (
             <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} lock={plugin} audio={sound} paused={plugin && woke} front={plugin ? characters : undefined}
+              style={fade(started, 0)} lock={plugin} audio={live && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={plugin ? point : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the
@@ -565,7 +568,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         {/* Turning it on or off starts the program again: it can only be asked for at its start. */}
         {live && (
           <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
-            onPointerDown={e => e.stopPropagation()} onClick={() => { soundOn = !sound; setSound(soundOn); }}>
+            onPointerDown={e => e.stopPropagation()} onClick={() => { soundChosen = !sound; setSound(soundChosen); }}>
             {tr(sound ? 'lock.sound.off' : 'lock.sound.on')}
           </Button>
         )}

@@ -281,13 +281,22 @@ export interface Adjustment {
   options: Option[];
 }
 
-// A panel (p1), or a text, shadow or backdrop in one (p1.l1.t1).
+// A panel (p1), or a text, shadow or backdrop in one (p1.l1.t1). Or a plugin's part (plugin.xml
+// <part>), which its program draws and the person places as a panel: with the page it is on, its
+// box's width over its height, and `auto` while the program places it itself (its adjustments empty).
 export interface Part {
   key: string;
   label: string;
   modified: boolean;
   adjustments: Adjustment[];
+  page?: ThemePage;
+  aspect?: number;
+  auto?: boolean;
 }
+
+// The two pages of a theme: the lock screen, and the sign-in screen after a wake. Only a plugin's
+// theme has anything on the sign-in screen: the parts its program draws there.
+export type ThemePage = 'lock' | 'sign-in';
 
 // A format 2 component's group of settings: a card of its own, or with `properties` a row of the
 // Properties card that opens to a page. A ready-made one (`preset`: animation, shadow, reflection,

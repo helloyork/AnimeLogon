@@ -31,6 +31,9 @@ struct Layers {
     // Drawn once the program had been told the phase asked for last (SetPhase): a frame or two
     // after a change still shows the phase before it.
     bool current = true;
+    // Where the program says it draws each part (pluginipc.h Status::drawn, slot for slot with what
+    // SetParts gave), as it said when this frame was taken; a zero width for one not drawn.
+    pluginipc::Rect drawn[pluginipc::kPartSlots]{};
 };
 
 class Preview {
@@ -55,6 +58,8 @@ public:
     void SetPhase(pluginipc::Phase phase, const pluginipc::Rect *mock = nullptr, uint32_t count = 0);
     // The pointer over it, in its pixels ((-1, -1) when outside), and whether the button is down.
     void Point(int x, int y, bool down);
+    // Where the theme's parts go (plugin.h EngineParts), in its pixels.
+    void SetParts(const std::vector<pluginipc::Part> &parts);
     // The newest frame the program drew: the one before when no new one has come since, `fresh`
     // saying which. Null until the first, and once it has failed. It is this preview's own and stays
     // as it is until the next call, which reads the next frame into the same buffers.

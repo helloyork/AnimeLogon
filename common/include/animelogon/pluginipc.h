@@ -21,6 +21,11 @@
 // Host mode has a third texture, the furniture (Command::furniture), going the other way: AnimeLogon
 // draws its components into it when the screen is woken, and the engine draws them into its own
 // picture from then on, so that they stay while the plugin's picture does and leave with it.
+//
+// Parts (Command::parts) are things the engine draws that the person places on a page of the theme
+// as they place components: AnimeLogon says where each goes, the engine draws it there and says where
+// it drew it (Status::drawn). A theme has two pages, the lock screen and the sign-in screen, which a
+// Phase names; the wire carries a page for every part, whichever pages plugin.h lets parts be on.
 #pragma once
 
 #include <windows.h>
@@ -65,6 +70,25 @@ struct Rect {
 
 constexpr uint32_t kValuesMax = 16384;
 
+// A part of the theme's (plugin.xml <part>), as Command::parts carries it.
+constexpr uint32_t kPartSlots = 8;
+enum : uint32_t {
+    // `box` is where AnimeLogon places the part. Without it the engine places the part as it would
+    // by itself, as it does until the person first moves it.
+    kPartPlaced = 1,
+};
+struct Part {
+    // The part's name in the theme, printable ASCII ending in 0. Each slot's is its own: today the
+    // <part id> of plugin.xml, as a theme has each part once; `kind` says which <part> it is.
+    char id[32]{};
+    uint32_t kind = 0;   // which <part> of plugin.xml, from 0 in the order it lists them
+    uint32_t page = 0;   // Phase: the page it is on, the lock screen (0) or the sign-in screen (1)
+    uint32_t flags = 0;  // kPart*
+    uint32_t reserved = 0;
+    Rect box{};          // where it goes, in texture pixels, when kPartPlaced; it may run past the edges
+};
+static_assert(sizeof(Part) == 64, "the contract's Part layout");
+
 // AnimeLogon -> engine. What the engine reads more than once -- the values, the phase, the mock
 // rectangles -- is written between two increments of `sequence`, odd while writing, so the engine
 // copies them only when it reads the same even number before and after. `wake` and `stop` are
@@ -103,8 +127,15 @@ struct Command {
     // its picture from that frame on, and says so in Status::furniture before kTookOver. Added at the
     // end, so `size` tells an engine whether it is there.
     uint64_t furniture = 0;
+    // The theme's parts, `partCount` slots of `parts`. Written like `values`, between two increments
+    // of `sequence`: fixed for the run in host and prepare modes, changed as the person moves them in
+    // preview. Added at the end, so `size` tells an engine whether they are there.
+    uint32_t partCount = 0;
+    uint32_t partsReserved = 0;
+    Part parts[kPartSlots]{};
 };
-static_assert(sizeof(Command) == 16624 && offsetof(Command, furniture) == 16616, "the contract's Command layout");
+static_assert(sizeof(Command) == 17144 && offsetof(Command, furniture) == 16616 && offsetof(Command, parts) == 16632,
+              "the contract's Command layout");
 
 // Engine -> AnimeLogon.
 struct Status {
@@ -128,8 +159,16 @@ struct Status {
     // mapping; it fits where the structure had padding, so `size` does not change and the -1 is
     // what tells an engine that knows nothing of it.
     volatile LONG furniture = -1;
+    // Where the engine draws each part, slot for slot with Command::parts, in texture pixels; a zero
+    // width for one it does not draw now, as a part of the page not shown. Written between two
+    // increments of `partsSequence`, odd while writing. The settings app shows the parts there for
+    // the person to move; the logon screen does not read it.
+    volatile LONG partsSequence = 0;
+    uint32_t partsReserved = 0;
+    Rect drawn[kPartSlots]{};
 };
-static_assert(sizeof(Status) == 1136 && offsetof(Status, furniture) == 1132, "the contract's Status layout");
+static_assert(sizeof(Status) == 1272 && offsetof(Status, furniture) == 1132 && offsetof(Status, drawn) == 1144,
+              "the contract's Status layout");
 
 // How an engine ends.
 constexpr DWORD kExitNotWoken = 0;    // nobody woke the screen: told to stop, or the device was lost

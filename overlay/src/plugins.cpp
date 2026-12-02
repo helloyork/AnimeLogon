@@ -161,6 +161,12 @@ void Plugins::Begin(ID3D11Device *device, HWND insertAfter, int fps, RenderQuali
     l.mode = pluginipc::Mode::Host;
     l.width = c.width;
     l.height = c.height;
+    // Where the theme puts the plugin's parts, on the primary display it draws for.
+    l.parts = plugin::EngineParts(m, c.values, l.width, l.height);
+    for (const pluginipc::Part &p : l.parts)
+        ALOG(L"plugin: %s: part %S %s", c.id.c_str(), p.id,
+             p.flags & pluginipc::kPartPlaced ? Format(L"placed at %d,%d %dx%d", p.box.x, p.box.y, p.box.w, p.box.h).c_str()
+                                              : L"placed by the engine");
     l.dpi = PrimaryDpi();
     l.fps = fps == kFpsDisplay ? 0.0f : (float)fps;
     l.quality = (uint32_t)quality;

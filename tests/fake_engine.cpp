@@ -19,6 +19,9 @@
 //   console     as frames, its room "shared=<1 if it shares its parent's console, else 0>": started with
 //               CREATE_NO_WINDOW it has none of its parent's, whether or not that console shows a window
 // Each frame's back is BGRA (frame & 255, 0x40, 0x80, 255); front is (0, 0, 0x60, 0x80) premultiplied.
+// Whatever it does, each frame it says where it draws the theme's parts (Status::drawn): a part on the
+// page its phase shows is drawn at its box where AnimeLogon places it, and placed by the engine itself
+// at (100 + 10 x its slot, 50) 40 x 80 otherwise; a part of the other page is not drawn.
 // The first line of Command::values is copied into Status::room. Without --behave, a `behave=<word>`
 // line among the values says it: a test plugin's setting, for trying the lock screen in a VM.
 //
@@ -208,6 +211,15 @@ int wmain(int argc, wchar_t **argv) {
             InterlockedExchange(&st->state, ipc::kIdle);
         }
         const bool credential = behave == L"preview" && cmd->phase == (uint32_t)ipc::Phase::Credential;
+        if (cmd->size >= offsetof(ipc::Command, parts) + sizeof(cmd->parts)) {
+            InterlockedIncrement(&st->partsSequence);  // odd: being written
+            for (uint32_t i = 0; i < ipc::kPartSlots; ++i) {
+                const ipc::Part &p = cmd->parts[i];
+                const bool shown = i < cmd->partCount && p.page == cmd->phase;
+                st->drawn[i] = !shown ? ipc::Rect{} : (p.flags & ipc::kPartPlaced) ? p.box : ipc::Rect{100 + 10 * (int32_t)i, 50, 40, 80};
+            }
+            InterlockedIncrement(&st->partsSequence);
+        }
         if (behave == L"preview") {
             char room[64] = {};
             const ipc::Rect &m = cmd->mock[0];

@@ -312,7 +312,7 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
 // - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer;
 // - when it has drawn nothing new, the answer is 204, and the page asks again shortly.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
-// nothing shows until the first frame.
+// nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
 export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, style, front, lock, audio, query, paused, still = true }: {
   theme: string;
   width: number;
@@ -320,7 +320,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   moving: boolean;
   refresh?: number;
   onBounds?: (bounds: Bound[]) => void;
-  onFrame?: () => void;
+  onFrame?: (asked: string) => void;
   style?: CSSProperties;
   front?: RefObject<HTMLCanvasElement | null>;
   lock?: boolean;
@@ -389,7 +389,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           characters(f && f.width > 0 && f.height > 0 && at.width > 0 && at.height > 0 ? c => paintCharacters(c, at.width, at.height, f.box,
             (g, x, y) => g.putImageData(new ImageData(new Uint8ClampedArray(memory, f.offset, f.width * f.height * 4), f.width, f.height), x, y)) : null);
           show(true);
-          callbacks.current.onFrame?.();
+          callbacks.current.onFrame?.(more);
         } else if (response.ok) {
           const blob = await response.blob();
           if (!active || ticket !== serial) return;
@@ -414,7 +414,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
           if (img.current) {
             if (box || img.current.style.left) place(img.current, box);
             img.current.src = fresh;
-            img.current.decode().then(() => callbacks.current.onFrame?.(), () => {});
+            img.current.decode().then(() => callbacks.current.onFrame?.(more), () => {});
           }
           characters(people && said ? c => {
             if (frame.naturalWidth > 0 && frame.naturalHeight > 0) {
