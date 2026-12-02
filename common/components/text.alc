@@ -1,0 +1,196 @@
+<meta format="2" name="文字" author="AnimeLogon" category="text"/>
+<!-- Words of the person's own, large: a title and, if written, a smaller subtitle under it. The title
+     may be solid, outlined (an outline round letters left empty) or filled with a gradient of the
+     person's colours (background-clip: text). Words wider than the most width set are cut short with
+     an ellipsis, scroll round in their width (text-overflow: -al-marquee), or wrap onto more lines,
+     as set; with no most width they stay on one line. With no title nothing is shown, the subtitle
+     included. What it shows is the person's own words, the same on the sign-in screen at startup as
+     on a lock screen.
+
+     AnimeLogon's own text component, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <choice id="look" label="样式" detail="作用于标题。" default="solid">
+    <option value="solid" label="常规"/>
+    <option value="outline" label="空心描边"/>
+    <option value="gradient" label="渐变"/>
+  </choice>
+  <number id="stroke" label="描边宽度" detail="用于空心描边样式；相对于标题的字号。" default="0.025" min="0.005" max="0.1" step="0.005" unit="em"/>
+  <colors id="gradient" label="渐变" detail="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#FFD6A5 0%, #FF8FAB 50%, #C6B9FF 100%"/>
+  <choice id="gradient_direction" label="渐变方向" detail="用于渐变样式。" default="right">
+    <option value="right" label="从左到右"/>
+    <option value="down" label="从上到下"/>
+    <option value="diagonal" label="从左上到右下"/>
+  </choice>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <text id="title" label="标题" detail="留空时不显示此组件。" default="" max="128"/>
+    <text id="subtitle" label="副标题" detail="显示在标题下方；留空时不显示。" default="" max="128"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式；自动时居中。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <number id="max" label="最大宽度" detail="标题和副标题的最大宽度；为 0 时不限制。相对于组件大小。" default="12" min="0" max="30" step="0.1" unit="em" zero="none"/>
+    <choice id="overflow" label="超出最大宽度时" default="cut">
+      <option value="cut" label="以省略号截断"/>
+      <option value="marquee" label="滚动显示"/>
+      <option value="wrap" label="自动换行"/>
+    </choice>
+    <number id="speed" label="滚动速度" detail="用于滚动显示：每秒移动的距离，相对于文字的字号。" default="1.5" min="0.2" max="10" step="0.1" unit="em"/>
+    <number id="leading" label="行高" detail="用于自动换行：各行之间的距离，相对于文字的字号。" default="1.25" min="0.8" max="3" step="0.05" unit="times"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="title" label="标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="渐变样式中不使用。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="subtitle" label="副标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.42" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与标题的距离，相对于组件大小。" default="0.42" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.45" y="0.012"/>
+    <shadow id="halo" label="外围阴影" blur="0.18" opacity="0.2" y="0.03"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#000000"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.2" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.4" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.28" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The person's words; without a title nothing is shown. -->
+{@const title = Settings.content.title or ""}
+{@const subtitle = Settings.content.subtitle or ""}
+<!-- How the title is drawn: solid, outlined, or its own background cut to its letters (a gradient). -->
+{@const outline = Settings.look == "outline"}
+{@const gradient = Settings.look == "gradient"}
+{@const angle = Settings.gradient_direction == "down" and "180deg" or Settings.gradient_direction == "diagonal" and "135deg" or "90deg"}
+<!-- What happens past the most width: cut short, scrolled or wrapped; nothing without one. -->
+{@const max = Settings.layout.max}
+{@const mode = max > 0 and Settings.layout.overflow or "none"}
+
+{#if title ~= ""}
+  <div anchor="center"
+     size="6"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or 'center'}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em; --max: {max}rem; --speed: {Settings.layout.speed}em; --leading: {Settings.layout.leading}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <div class="row">
+      <span class="text" class:capped={mode == 'cut'} class:marquee={mode == 'marquee'} class:wrap={mode == 'wrap'}
+        class:hollow={outline} class:clear={gradient} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+        style:color={not (outline or gradient) and Settings.title.color or nil}
+        style:background={gradient and ('linear-gradient(' .. angle .. ', ' .. Settings.gradient .. ')') or nil}
+        style:background-clip={gradient and 'text' or nil}
+        style="--ink: {Settings.title.color}; font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{title}</span>
+    </div>
+    {#if subtitle ~= ""}
+      <div class="row" style="--gap: {Settings.subtitle.gap}rem">
+        <span class="text" class:capped={mode == 'cut'} class:marquee={mode == 'marquee'} class:wrap={mode == 'wrap'} style:font-family={Settings.subtitle.font ~= '' and ('"' .. Settings.subtitle.font .. '"') or nil}
+          style="font-weight: {Settings.subtitle.weight}; font-size: {Settings.subtitle.size}rem; color: {Settings.subtitle.color}; opacity: {Settings.subtitle.opacity}; letter-spacing: {Settings.subtitle.tracking}em; vertical-align: {Settings.subtitle.rise}rem; font-variant-numeric: {Settings.subtitle.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.subtitle.style}; text-transform: {Settings.subtitle.case == 'upper' and 'uppercase' or Settings.subtitle.case == 'lower' and 'lowercase' or 'none'}">{subtitle}</span>
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Past the most width: cut short with an ellipsis, what it clips reaching a little past its box so
+     that letters reaching above their capitals, below the baseline or past their advance are not
+     cut; or scrolled round in it, pausing where the words begin; or wrapped onto more lines, each
+     as far below the last as the line height says. */
+  .capped { max-width: var(--max); overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  .marquee { max-width: var(--max); overflow: hidden; text-overflow: -al-marquee; -al-marquee-speed: var(--speed); }
+  .wrap { max-width: var(--max); white-space: normal; overflow-wrap: break-word; line-height: var(--leading); }
+  /* An outlined title: only an outline round the letters, in their colour (--ink), as wide as the
+     outline setting says (--stroke, in em of the title). A gradient title: transparent, so that its
+     background shows in its letters. */
+  .hollow { color: transparent; -webkit-text-stroke: var(--stroke) var(--ink); }
+  .clear { color: transparent; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 0.8rem) calc(-25% - 0.8rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
