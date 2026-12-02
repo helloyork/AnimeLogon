@@ -352,6 +352,73 @@ TEST(alcmotion_transitions_bring_elements_in_and_take_them_out) {
     CHECK(boxes::Words(c.view.Drawn()) == L"stays");
 }
 
+TEST(alcmotion_a_key_block_makes_what_it_holds_new) {
+    // Read as Svelte writes it.
+    CHECK(Compile(L"<div><p>{#key Battery.percent}<span>a</span>{/key}</p></div>") != nullptr);
+    CHECK(Compile(L"{#key Settings.n}<div>a</div>{/key}<settings><number id=\"n\" label=\"N\"/></settings>") != nullptr);
+    CHECK(Fails(L"<div>{#key}<p>a</p>{/key}</div>", L"names the value"));
+    CHECK(Fails(L"<div>{#key Battery.percent}<p>a</p></div>", L"{/key}"));
+    CHECK(Fails(L"<div>{#key Battery.percent}<p>a</p>{:else}<p>b</p>{/key}</div>", L"does not belong in {#key}"));
+    CHECK(Fails(L"<div>{#if true}{#key 1}<p>a</p>{/if}</div>", L"{/key} is expected before {/if}"));
+    CHECK(Fails(L"<div>{#key Clock.x}<p>a</p>{/key}</div>", L"Clock"));
+    // Its value is part of the keys of what it holds: another value, other elements; the same value,
+    // the same ones; outside it, the same elements whatever it is.
+    const std::wstring keyed = L"<div><p>{#key Battery.percent}<span>{Battery.percent}</span>{/key}<b>x</b></p></div>";
+    auto keyOf = [&](int percent, const wchar_t *tag) {
+        const data::Snapshot s = Battery(percent);
+        const skin::Resolved r = Render(keyed, &s);
+        const skin::Box *b = boxes::First(r, tag);
+        return b ? b->live.key : std::wstring();
+    };
+    CHECK(!keyOf(50, L"span").empty() && keyOf(50, L"span") == keyOf(50, L"span") && keyOf(50, L"span") != keyOf(40, L"span"));
+    CHECK(!keyOf(50, L"b").empty() && keyOf(50, L"b") == keyOf(40, L"b"));
+
+    // On the screen: when the value changes, what was there goes out as its out: says while what is
+    // there comes in as its in: says.
+    Canvas c;
+    CHECK(c.Show(L"<div anchor=\"center\" size=\"10\"><p>{#key Battery.percent}<span in:fade={{ duration = 1 }} out:fade={{ duration = 1 }}>"
+                 L"{Battery.percent}</span>{/key}</p></div>",
+                 50));
+    c.Draw();
+    CHECK(!c.view.Animating() && boxes::All(c.view.Drawn(), L"span").size() == 1);
+    c.clock = 1.0;
+    c.SetBattery(40);
+    c.clock = 1.5;
+    c.Draw();
+    std::vector<const skin::Box *> spans = boxes::All(c.view.Drawn(), L"span");
+    CHECK(spans.size() == 2 && c.view.Animating());
+    if (spans.size() == 2) {
+        const skin::Box *going = spans[0]->live.leaving >= 0.0 ? spans[0] : spans[1];
+        const skin::Box *coming = going == spans[0] ? spans[1] : spans[0];
+        CHECK(going->live.leaving == 1.0 && coming->live.leaving < 0.0);
+        CHECK(boxes::TextOf(*going) == L"50" && boxes::TextOf(*coming) == L"40");
+        CHECK(going->style.opacity > 0.0f && going->style.opacity < 1.0f && coming->style.opacity > 0.0f && coming->style.opacity < 1.0f);
+    }
+    c.clock = 2.5;
+    c.Draw();
+    CHECK(boxes::All(c.view.Drawn(), L"span").size() == 1 && boxes::Words(c.view.Drawn()) == L"40" && !c.view.Animating());
+    // The same value again: nothing new.
+    c.SetBattery(40);
+    c.Draw();
+    CHECK(!c.view.Animating());
+
+    // A CSS animation in it starts again.
+    c.clock = 20.0;
+    CHECK(c.Show(L"<div anchor=\"center\" size=\"20\">{#key Battery.percent}<div class=\"b\"></div>{/key}</div>"
+                 L"<style>.b { width: 2em; height: 2em; background: #FF0000; animation: pulse 2s linear forwards }"
+                 L" @keyframes pulse { from { opacity: 0 } to { opacity: 1 } }</style>",
+                 50));
+    c.Draw();
+    c.clock = 21.0;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 8.0f));
+    c.clock = 23.0;
+    CHECK(Canvas::Reddest(c.Draw()) == 255);
+    c.SetBattery(40);
+    CHECK(Canvas::Reddest(c.Draw()) < 8);
+    c.clock = 24.0;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 8.0f));
+}
+
 TEST(alcmotion_keyframes_play) {
     Canvas c;
     CHECK(c.Show(L"<div anchor=\"center\" size=\"20\"><div class=\"b\"></div></div>"

@@ -3505,6 +3505,17 @@ private:
                 if (!Children(&node.otherwise, parent, inText, depth + 1, &stop)) return false;
             }
             if (!(stop.kind == Stop::Kind::Delimiter && stop.text == L"/each")) return Unclosed(stop, at, L"{#each}", L"{/each}");
+        } else if (keyword(L"#key")) {
+            node.kind = Node::Kind::Key;
+            const std::wstring value(Trim(inner.substr(4)));
+            if (value.empty()) return Fail(at, L"{#key value} names the value whose changes make what it holds new");
+            node.expression = AddExpression(value, expr::Mode::Value, at);
+            if (node.expression < 0) return false;
+            Stop stop;
+            if (!Children(&node.children, parent, inText, depth + 1, &stop)) return false;
+            if (stop.kind == Stop::Kind::Delimiter && stop.text.compare(0, 1, L":") == 0)
+                return Fail(stop.at, L"{" + stop.text + L"} does not belong in {#key}");
+            if (!(stop.kind == Stop::Kind::Delimiter && stop.text == L"/key")) return Unclosed(stop, at, L"{#key}", L"{/key}");
         } else if (keyword(L"@const")) {
             node.kind = Node::Kind::Const;
             const std::wstring rest(Trim(inner.substr(6)));
@@ -4214,6 +4225,9 @@ private:
                         return Fail(node.line > 0 ? starts_[node.line - 1] : 0, node.item + L" is a reserved name: call the constant something else");
                     if (!CheckExpression(node.expression, *locals)) return false;
                     locals->push_back(node.item);  // seen by what follows it in the same list
+                    break;
+                case Node::Kind::Key:
+                    if (!CheckExpression(node.expression, *locals) || !Check(node.children, locals)) return false;
                     break;
             }
         }

@@ -850,6 +850,20 @@ Blocks decide what is shown. A block may hold panels, elements or words.
 {/each}
 ```
 
+<a id="expressions-key"></a>
+
+#### key
+
+When the value of `{#key value}` changes, what it holds counts as new: the elements that were there go out with their `out:`, the new ones come in with their `in:`, and the CSS animations in it start again, as Svelte's `{#key}` does. While the value stays the same, so does what it holds. A flip clock plays its flip again each time a digit changes:
+
+```svelte
+{#key Time.minute}
+  <span class="digit" in:rise={{ duration = 0.4 }}>{string.format("%02d", Time.minute)}</span>
+{/key}
+```
+
+Two values are the same when their type and what they hold are: the number `1` and the string `"1"` are not; tables by what they hold.
+
 <a id="expressions-const"></a>
 
 #### const
@@ -943,6 +957,8 @@ An element a block shows or hides can play a transition as it does:
 ```
 
 Transitions play only for changes after the component first shows; when the lock screen appears, panels come in by their entrance. An element going out keeps its place until it is gone.
+
+To play a transition again each time a value changes (a flip clock's digit, say), put the element in `{#key value}`: when the value changes, the element that was there goes out and a new one comes in; see [Blocks](#expressions-key). The two are there together while they do, so lay them over each other with `position: absolute`.
 
 <a id="motion-counting"></a>
 

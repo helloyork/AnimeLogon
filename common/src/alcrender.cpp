@@ -518,12 +518,43 @@ private:
     bool Spent() const { return budget_.exhausted; }
 
     // The element as it is known from one evaluation to the next: where it is written, and for
-    // each {#each} around it which time round.
+    // each {#each} around it which time round, for each {#key} its value.
     std::wstring Key(const Node &n) const {
         const auto it = ids_.find(&n);
         std::wstring key = L"e" + std::to_wstring(it == ids_.end() ? 0 : it->second);
-        for (size_t i : rounds_) key += L"/" + std::to_wstring(i);
+        for (const std::wstring &round : rounds_) key += round;
         return key;
+    }
+
+    // A {#key}'s value as part of a key: a hash of its type and what it holds (a table by what it
+    // holds, as it is made anew each evaluation), so that a long value keeps keys short.
+    static std::wstring KeyOf(const Value &v) {
+        uint64_t h = 1469598103934665603ull;  // FNV-1a
+        auto mix = [&](const std::wstring &s) {
+            for (wchar_t c : s) {
+                h ^= (uint64_t)c;
+                h *= 1099511628211ull;
+            }
+            h ^= 0xFFFF;
+            h *= 1099511628211ull;
+        };
+        std::function<void(const Value &, int)> add = [&](const Value &x, int depth) {
+            mix(std::to_wstring((int)x.type()));
+            if (x.type() != Value::Type::Table) {
+                mix(expr::ToText(x));
+                return;
+            }
+            if (depth > 8) return;
+            for (const Value &item : x.table()->list) add(item, depth + 1);
+            for (const auto &[name, field] : x.table()->fields) {
+                mix(name);
+                add(field, depth + 1);
+            }
+        };
+        add(v, 0);
+        wchar_t text[17];
+        swprintf(text, 17, L"%016llx", (unsigned long long)h);
+        return text;
     }
 
     // Whether the pointer is over the element known by `key` (Moment::hovered).
@@ -622,10 +653,17 @@ private:
                     Frame item(&frame);
                     item.Set(n.item, t->list[i]);
                     if (!n.index.empty()) item.Set(n.index, Value::Number((double)(i + 1)));
-                    rounds_.push_back(i + 1);
+                    rounds_.push_back(L"/" + std::to_wstring(i + 1));
                     Walk(n.children, item, visit);
                     rounds_.pop_back();
                 }
+                break;
+            }
+            case Node::Kind::Key: {
+                // What it holds is known by the value too: another value, other elements.
+                rounds_.push_back(L"#" + KeyOf(Eval(n.expression, frame)));
+                Walk(n.children, frame, visit);
+                rounds_.pop_back();
                 break;
             }
             }
@@ -1374,7 +1412,9 @@ private:
     std::vector<ButtonScope> buttons_;
     // The text effects of the panel being read (<texteffects/>), for each of its texts; null for none.
     const skin::Evaluated *lettering_ = nullptr;
-    std::vector<size_t> rounds_;  // for each {#each} the walk is in, which time round (from 1)
+    // For each block the walk is in that tells its elements apart, what it adds to their keys: an
+    // {#each}'s time round ("/1" for the first), a {#key}'s value ("#" and its hash).
+    std::vector<std::wstring> rounds_;
     size_t boxes_ = 0;            // elements and words made, against kMaxBoxes
     bool pseudos_ = false;        // the sheet has ::before or ::after rules
     expr::Budget budget_;
