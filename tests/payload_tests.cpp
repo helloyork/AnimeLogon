@@ -93,8 +93,9 @@ TEST(PayloadTableNamesEachFileOncePerMachine) {
                                   L"uninstall.exe"})
         CHECK(std::any_of(programs.begin(), programs.end(), [&](const wchar_t *n) { return _wcsicmp(n, needed) == 0; }));
     const std::vector<const wchar_t *> documents = payload::Names(payload::Kind::Document);
+    // And the place list beside the programs, which components' places are read from, with its notice.
     for (const wchar_t *needed : {L"LICENSE.txt", L"licenses\\npm.txt", L"licenses\\WebView2.txt", L"licenses\\WebView2-NOTICE.txt",
-                                  L"licenses\\Lua.txt"})
+                                  L"licenses\\Lua.txt", L"places.bin", L"licenses\\GeoNames.txt"})
         CHECK(std::any_of(documents.begin(), documents.end(), [&](const wchar_t *n) { return _wcsicmp(n, needed) == 0; }));
     // The bundled wallpaper's video, which the engine writes into the wallpaper store.
     const std::vector<const wchar_t *> wallpapers = payload::Names(payload::Kind::Wallpaper);

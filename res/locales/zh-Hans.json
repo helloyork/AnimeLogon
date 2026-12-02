@@ -1126,6 +1126,12 @@
   "picture.error.size": "图片的尺寸超出了壁纸的上限。",
   "picture.error.too_large": "图片文件超过 256 MB，无法导入。",
 
+  "place.coordinates": "使用坐标 {lat}, {lon}",
+  "place.credit": "地点数据来自 {source}",
+  "place.none": "未找到匹配的城市",
+  "place.search": "搜索城市，或输入纬度和经度",
+  "place.zone": "时区：{zone}",
+
   "plugin_warning.ack": "我信任这些插件的来源",
   "plugin_warning.ack.one": "我信任此插件的来源",
   "plugin_warning.author_none": "未注明",
@@ -1196,6 +1202,8 @@
   "service.description": "显示 AnimeLogon 锁屏。",
 
   "settings.about": "关于",
+  "settings.about.data": "数据来源",
+  "settings.about.data.detail": "城市名称、坐标和时区来自 GeoNames，依据 CC BY 4.0 许可使用。",
   "settings.about.home": "项目主页",
   "settings.about.issues": "报告问题",
   "settings.about.license": "MPL 2.0 许可证",

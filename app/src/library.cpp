@@ -2044,7 +2044,10 @@ void Library::WriteOpen(json::Writer &w) const {
             for (const skin::Setting &s : skin.settings) {
                 const skin::Adjustment *only = StandsFor(skin, parts, s);
                 w.BeginObject();
-                w.Member(L"id", s.id).Member(L"kind", KindName(s.kind)).Member(L"label", Said(skin, s.label));
+                // A format 2 place is kept as text ("lat,lon"); the page searches for it by name.
+                const alc::Setting *own = skin.format2 ? skin.format2->FindSetting(s.id) : nullptr;
+                const bool place = own && own->kind == alc::SettingKind::Place;
+                w.Member(L"id", s.id).Member(L"kind", place ? L"place" : KindName(s.kind)).Member(L"label", Said(skin, s.label));
                 w.Member(L"detail", Said(skin, s.detail)).Member(L"folded", Folded(skin, s.id));
                 w.Member(L"content", Content(skin, s));
                 // A format 2 setting's place on the page (alc.h): its group, the switch or the choice it

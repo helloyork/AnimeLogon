@@ -232,8 +232,9 @@ export interface Option {
 export interface Setting {
   id: string;
   // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id;
-  // sound (a plugin's): a library sound file's id, or empty for the plugin's own
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound';
+  // sound (a plugin's): a library sound file's id, or empty for the plugin's own; place (a format 2
+  // component's): "lat,lon"
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place';
   label: string;
   detail: string;
   value: string;

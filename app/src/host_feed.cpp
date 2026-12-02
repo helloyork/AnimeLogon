@@ -137,7 +137,10 @@ void Host::SendFeed() {
         componentdata::Answer a;
         if (available && feeddata::Ask(read, &a, nullptr) && a.ok) {
             feedCache_.Put(c.component, a.block);
-            WriteStoreValue(w, a.block.table() && !a.block.table()->fields.empty() ? a.block : expr::Value());
+            // Nothing filled in yet is an empty object: null says it could not be read, which leaves
+            // the card's fields disabled.
+            if (a.block.table() && !a.block.table()->fields.empty()) WriteStoreValue(w, a.block);
+            else w.BeginObject().EndObject();
         } else {
             w.Null();
         }

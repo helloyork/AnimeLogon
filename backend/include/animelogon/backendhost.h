@@ -72,8 +72,9 @@ struct LoggedFailure {
 // own output is never mistaken for one unless it starts with the same words.
 bool ReadFailureLine(std::wstring_view line, LoggedFailure *out);
 // The placement's settings as its markup reads them (alc::ValueOf), from the values settings.ini
-// keeps.
-expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values);
+// keeps; a place named in `language` (a locale name, as Locale.language says it; English where empty).
+expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values,
+                       std::wstring_view language = {});
 
 // --- how a component's backend has fared --------------------------------------------------------
 

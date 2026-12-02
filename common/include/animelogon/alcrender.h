@@ -25,7 +25,8 @@
 //             location, allDay, minutes (until it starts, 0 once it has), ongoing, time (its start
 //             in the clock's style; not for an all-day one), dayname, today; while locked.
 //   Focus     active (a focus session runs) and doNotDisturb; while locked.
-//   Settings  the placement's values for the component's settings (alc::ValueOf).
+//   Settings  the placement's values for the component's settings (alc::ValueOf); a place, here and
+//             in the Feed, named in the clock's language (alcplaces.h).
 //   Component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   Pointer   inside a panel: x and y, where the pointer is as shares of that panel's box (0,0 its
 //             top left, 1,1 its bottom right, beyond them outside it). Only while the pointer is

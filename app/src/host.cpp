@@ -49,6 +49,7 @@
 #include "exporter.h"
 #include "fonts.h"
 #include "lockscreen.h"
+#include "placesearch.h"
 #include "resources.h"
 #include "stagedcapabilities.h"
 #include "tray.h"
@@ -1643,6 +1644,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = sceneHeaders == kSharedFrame ? L"application/json" : L"image/bmp";
+    } else if (path == L"places" || path == L"places/near") {
+        // A <place> control's search as the person types, and the place typed coordinates are at
+        // (placesearch.h), named in the interface language.
+        std::string text;
+        if (PlacesAnswer(places::List::Installed(), path, query, i18n::Tag(i18n::Current()), &text)) body.assign(text.begin(), text.end());
+        type = L"application/json";
     } else if (path == L"preview") {
         body = previewBytes_;
         type = previewLayer_ ? L"image/png" : L"image/bmp";
@@ -2239,6 +2246,7 @@ void Host::OnMessage(const json::Value &m) {
         else if (to == L"notices")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\licenses").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\licenses" : project + L"/tree/master/vendor";
+        else if (to == L"geonames") target = L"https://www.geonames.org/";  // where the place list comes from (places.h)
         if (!target.empty()) ShellExecuteW(hwnd_, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {

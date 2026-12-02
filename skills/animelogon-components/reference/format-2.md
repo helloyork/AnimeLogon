@@ -1318,7 +1318,7 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 | `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
-| `<place>` | a table `{lat, lon, id}` | `default` is required, such as `"31.23,121.47"` |
+| `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
 
 A `<number>` may say how the page shows it, without changing the value the markup reads:
 
@@ -1399,6 +1399,39 @@ The theme editor offers them as the data is when it is opened, at most 64. With 
   </list>
 </feed>
 ```
+
+<a id="settings-places"></a>
+
+### Places
+
+A `<place>` is a place, as a setting or as a module of the [Component data page](#data). In the settings app the person types a city's name and picks it from the results shown as they type, or types a latitude and a longitude, such as `31.23, 121.47`. The cities that can be found are those of 15,000 people or more and the seats of government, about 40,000, by the start of their Simplified Chinese, Traditional Chinese, Japanese or English names; finding them needs no network. The place data is from [GeoNames](https://www.geonames.org/), used under CC BY 4.0.
+
+```svelte
+<settings>
+  <place id="city" label="City" default="35.68,139.69"/>
+</settings>
+
+<div anchor="top-right" size="4">
+  <p>{Settings.city.name}</p>
+  <p>{Settings.city.tz}</p>
+</div>
+```
+
+A place's value is a table:
+
+| Field | Value |
+|---|---|
+| `lat`, `lon` | its latitude and longitude |
+| `name` | its name in the lock screen language, such as `"Tokyo"` |
+| `names` | its four names: `names["zh-Hans"]`, `names["zh-Hant"]`, `names.ja`, `names.en`. A language it has no name in has its English name |
+| `tz` | its IANA time zone, such as `"Asia/Tokyo"` |
+| `id` | a setting's only: `"latitude,longitude"` |
+
+- A place given as coordinates (typed by the person, or in a `default` or a `sample`) takes the `name`, `names` and `tz` of the nearest city. Where cities with more people are within 5 km of the nearest one, it takes the one with the most.
+- Where the lock screen language is other than Simplified Chinese, Traditional Chinese or Japanese, `name` is the English name.
+- A name the person gives a place on the Component data page (such as "Home") stays as given, whatever the lock screen language.
+- A theme keeps only `"latitude,longitude"` for a setting. The Component data page keeps a place as `{lat, lon, name, tz, names}`, `name` in the app's language when it was chosen; a background script reads what is kept, and the markup and the interface script read `name` in the lock screen language.
+- In a `<fetch>`'s address, a setting's place is written as `.lat`, `.lon` or `.id`, and a Component data page's as `.lat`, `.lon` or `.name`; see [Network](#network).
 
 <a id="settings-ready-made"></a>
 
@@ -1533,7 +1566,7 @@ AnimeLogon keeps the Feed and the store in the component's folder, and they go w
 | `<choice>` | the chosen `<option>`'s `value` | `<option value="…" label="…"/>` children |
 | `<date>` | `"YYYY-MM-DD"` | `min`, `max` as dates |
 | `<time>` | `"HH:MM"`, 00:00 to 23:59 | `min`, `max` as times |
-| `<place>` | a table `{lat, lon, name}`, `name` optional | |
+| `<place>` | a table `{lat, lon, name, tz, names}`; see [Places](#settings-places); the page shows a city search box | |
 | `<status>` | a string a script writes; the page shows it | |
 | `<note>` | no value: the author's words on the card; `http://` and `https://` addresses in `text` open in the browser | `text` (at most 1000 characters), `label` |
 | `<host>` | `"scheme://host[:port]"`: the address of the person's own server | `schemes`: `http`, `https` or both (the default), apart by spaces |

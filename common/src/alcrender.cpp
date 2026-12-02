@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/secure.h"
@@ -320,7 +321,8 @@ public:
         roots_[L"Power"] = PowerTable(m);
         roots_[L"Media"] = MediaTable(m);
         roots_[L"Session"] = SessionTable(m);
-        roots_[L"Settings"] = settings;
+        // A place, in Settings or the Feed, named in the lock screen's language (alcplaces.h).
+        roots_[L"Settings"] = NamedPlaces(c, settings, m.format.locale);
         // The store block holds what the person fills in on the Feed page, by module id, the
         // component's own data and what its <fetch>es fetched; the markup reads them as Feed, Store
         // and each fetch's id. A fetch made once per setting keeps one entry for each; the placement
@@ -328,7 +330,7 @@ public:
         Value feed, store, results, status;
         const Value block = m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({});
         SplitStore(c, block, &feed, &store);
-        roots_[L"Feed"] = feed;
+        roots_[L"Feed"] = NamedFeedPlaces(c, feed, m.format.locale);
         roots_[L"Store"] = store;
         // What each <fetch> fetched, by its id, and how fetching went (Fetch.<id>).
         FetchView(c, block, &results, &status);

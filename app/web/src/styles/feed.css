@@ -113,8 +113,13 @@
 .frow .flabel { margin-bottom: 0; }
 .frow .fdetail { margin: 0; }
 .fmod .select { width: 100%; }
+/* A place: the search, its name and coordinates, then where it is and where the places come from. */
+.fmod .placesearch { margin-bottom: var(--s2); }
 .fplace { display: grid; grid-template-columns: minmax(0, 1fr) 84px 84px; gap: var(--s2); }
 .fplace .field.num input { width: 100%; }
+.fwhere { margin: 6px 0 0; color: var(--text-2); }
+.placecredit { margin: 2px 0 0; color: var(--text-3); }
+.placecredit .link { font-size: inherit; }
 
 /* A list: an item a row. */
 .flist { list-style: none; margin: 0 calc(var(--s2) * -1); padding: 0; }
