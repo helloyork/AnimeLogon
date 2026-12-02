@@ -56,7 +56,7 @@ Read these as you need them:
    be able to change (position, size, font, colour, parts on or off). Ask only what you cannot
    decide from the request; a clock in the top-left corner needs no questions.
 2. **Start from something close.** Copy the nearest example below, or a built-in component
-   (`component_check --builtin battery`), rather than starting from nothing.
+   (`parser builtin battery`), rather than starting from nothing.
 3. **Write the XML** by the rules below. Check each attribute's values in `attributes.md`.
 4. **Check it** (next section) and fix every error. Errors name the line.
 5. **Look at it**, when you can build AnimeLogon: draw it over a picture with `skin_preview`.
@@ -152,14 +152,14 @@ Most refusals come from these. The full rules are in `component-format.md`.
 ## Checking and previewing
 
 With a build of AnimeLogon (`cmake --preset x64`, then
-`cmake --build --preset x64-release --target component_check skin_preview`; the programs are in
+`cmake --build --preset x64-release --target parser skin_preview`; the programs are in
 `build\x64\bin\Release\`):
 
 ```powershell
-component_check my-clock.xml                 # the reader's verdict, with the line of each error
-component_check theme-folder                 # a package folder: theme.xml, components\*.xml
-component_check --pack theme-folder out.altheme
-component_check --builtin media              # a built-in component's XML, to start from
+parser check my-clock.xml                    # the reader's verdict, with the line of each error
+parser check theme-folder                    # a package folder: theme.xml, components\*.xml
+parser pack theme-folder out.altheme
+parser builtin media                         # a built-in component's component.alc, to start from
 skin_preview wallpaper.jpg out.png --skin my-clock.xml --data sample size=12
 ```
 

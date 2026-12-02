@@ -6,7 +6,7 @@
 #   applies it) and the agent's side of the network process (netclient.cpp). No Lua: the programs
 #   that link it never run a script.
 # animelogon_lua: Lua with what a component's script may use (luaenv.cpp, luajson.cpp) and the
-#   backend's API (runtime.cpp). The settings app and component_check use it only to check that a
+#   backend's API (runtime.cpp). The settings app and the parser use it only to check that a
 #   script compiles; backend.exe runs scripts with it, and the frontend sandbox will too.
 add_library(animelogon_backend_link STATIC src/wire.cpp src/names.cpp src/host.cpp src/link.cpp
     src/policy.cpp src/netpolicy.cpp src/netclient.cpp)

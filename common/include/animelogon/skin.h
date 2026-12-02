@@ -718,7 +718,7 @@ bool ParseNumbers(const std::wstring &text, std::vector<float> *out, size_t most
 // --- the format, described ---------------------------------------------------------------
 //
 // Every attribute each element may carry, as Parse checks it, for documentation and tools
-// (tools/component_check). Reading a component does not go through this.
+// (parser/src/reference.cpp). Reading a component does not go through this.
 
 struct AttributeInfo {
     std::wstring element, name;  // e.g. text, weight

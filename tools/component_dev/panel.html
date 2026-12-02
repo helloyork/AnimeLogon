@@ -81,7 +81,7 @@ td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-n
   <div class="title"><span id="name">component_dev</span> <span id="author" class="dim"></span></div>
   <div class="sub dim" id="folder"></div>
   <div id="problem" class="banner bad" hidden></div>
-  <div class="check"><span id="checkState" class="dim">component_check: not run yet</span><details id="checkMore" hidden><summary class="dim">output</summary><pre id="checkText"></pre></details><button id="checkAgain">Check</button></div>
+  <div class="check"><span id="checkState" class="dim">parser: not run yet</span><details id="checkMore" hidden><summary class="dim">output</summary><pre id="checkText"></pre></details><button id="checkAgain">Check</button></div>
 </header>
 <section class="screen">
   <div class="row">
@@ -424,8 +424,8 @@ chrome.webview.addEventListener('message', e => {
       drawRecords();
       break;
     case 'check':
-      if (m.running) { $('checkState').textContent = 'component_check: checking…'; $('checkState').className = 'dim'; break; }
-      $('checkState').textContent = m.code === 0 ? 'component_check: accepted' : m.code === -1 || m.code === 4294967295 ? 'component_check: ' + m.text : 'component_check: refused';
+      if (m.running) { $('checkState').textContent = 'parser: checking…'; $('checkState').className = 'dim'; break; }
+      $('checkState').textContent = m.code === 0 ? 'parser: accepted' : m.code === -1 || m.code === 4294967295 ? 'parser: ' + m.text : 'parser: refused';
       $('checkState').className = m.code === 0 ? 'ok' : 'bad';
       $('checkText').textContent = m.text || '';
       $('checkMore').hidden = !m.text || m.code === -1 || m.code === 4294967295;

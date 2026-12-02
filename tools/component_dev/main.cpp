@@ -17,7 +17,7 @@
 // modules, calls the actions of its namespace, lists every call and request with its outcome and how long it
 // took, prints what the scripts print, and switches between the sign-in screen at startup and a lock
 // screen, a backend that is down, no network, an empty store. Saving any file in the folder loads the
-// component again; component_check checks it each time, as an import would.
+// component again; the parser checks it each time, as an import would.
 //
 // A developer tool, not installed: it runs a component's scripts on the author's own desktop, which
 // AnimeLogon itself never does, and everything it keeps -- the store, what the frontend keeps, crash
@@ -380,7 +380,7 @@ private:
     std::wstring sentComponent_, sentState_;
     HANDLE watch_ = INVALID_HANDLE_VALUE;
     double reloadAt_ = 0;
-    // component_check, run on a thread of its own after each load.
+    // The parser, run on a thread of its own after each load.
     std::thread checker_;
     std::atomic<bool> checking_{false};
     bool checkAgain_ = false;
@@ -531,7 +531,7 @@ LRESULT App::Main(UINT msg, WPARAM wp, LPARAM lp) {
             w.BeginObject().Member(L"type", L"check").Member(L"running", false).Member(L"code", (int)code).Member(L"text", text).EndObject();
             Send(w);
             while (!text.empty() && (text.back() == L'\n' || text.back() == L'\r')) text.pop_back();
-            Say(code == 0 ? L"component_check: accepted" + (text.empty() ? std::wstring() : L"\n" + text) : L"component_check: refused\n" + text);
+            Say(code == 0 ? L"parser: accepted" + (text.empty() ? std::wstring() : L"\n" + text) : L"parser: refused\n" + text);
             if (checkAgain_) {
                 checkAgain_ = false;
                 RunCheck();
@@ -1015,7 +1015,7 @@ void App::OnPanel(const json::Value &m) {
     dirty_ = true;
 }
 
-// component_check, beside this program, on component.alc: what an import would refuse, and its notes.
+// The parser, beside this program, on the folder: what an import would refuse, and its notes.
 void App::RunCheck() {
     if (checking_) {
         checkAgain_ = true;
@@ -1028,15 +1028,15 @@ void App::RunCheck() {
         w.BeginObject().Member(L"type", L"check").Member(L"running", true).EndObject();
         Send(w);
     }
-    const std::wstring exe = paths::ModuleDir() + L"component_check.exe";
-    const std::wstring target = args_.folder + L"\\component.alc";
+    const std::wstring exe = paths::ModuleDir() + L"parser.exe";
+    const std::wstring target = args_.folder;
     checker_ = std::thread([this, exe, target] {
         std::wstring text;
         DWORD code = 0;
         SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
         HANDLE readEnd = nullptr, writeEnd = nullptr;
         if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            text = L"component_check.exe is not beside component_dev.exe";
+            text = L"parser.exe is not beside component_dev.exe";
             code = (DWORD)-1;
         } else if (CreatePipe(&readEnd, &writeEnd, &sa, 0)) {
             SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
@@ -1045,7 +1045,7 @@ void App::RunCheck() {
             si.hStdOutput = writeEnd;
             si.hStdError = writeEnd;
             PROCESS_INFORMATION pi{};
-            std::wstring command = L"\"" + exe + L"\" \"" + target + L"\"";
+            std::wstring command = L"\"" + exe + L"\" check \"" + target + L"\"";
             if (CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
                 CloseHandle(writeEnd);
                 writeEnd = nullptr;
@@ -1060,7 +1060,7 @@ void App::RunCheck() {
                 text = FromUtf8(bytes);
                 text.erase(std::remove(text.begin(), text.end(), L'\r'), text.end());
             } else {
-                text = Format(L"component_check could not be started (%lu)", GetLastError());
+                text = Format(L"the parser could not be started (%lu)", GetLastError());
                 code = (DWORD)-1;
             }
             if (writeEnd) CloseHandle(writeEnd);
