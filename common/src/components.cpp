@@ -36,8 +36,8 @@ struct BuiltInFile {
 // tasks, system, text, picture, control), each category's best known first.
 const wchar_t *const kBuiltInOrder[] = {kClockComponent,
                                         L"clock_compact", L"clock_analog", L"clock_flip", L"clock_stacked", L"clock_words",
-                                        L"date_card", L"calendar", L"countdown", L"anniversary", L"progress",
-                                        L"moon",
+                                        L"date_card", L"calendar", L"countdown", L"anniversary", L"progress", L"lunar", L"world_clock",
+                                        L"moon", L"sun",
                                         L"media", L"media_card", L"media_controls", L"vinyl", L"spectrum", L"spectrum_ring",
                                         L"next_event", L"notifications", L"todo", L"note",
                                         L"battery", L"battery_ring", L"system_monitor", L"performance",
