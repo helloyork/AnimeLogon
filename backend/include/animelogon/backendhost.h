@@ -163,6 +163,7 @@ struct Run {
     bool network = false;               // its backend may use the network (a lock screen's only)
     SecretValues secrets;               // its secrets filled in, with their values (Secret.<id>)
     expr::Value locale;                 // what its script reads as Locale (Message::locale)
+    expr::Value clock;                  // the clock's format and style, for Time.at (Message::clock)
 };
 
 class Manager {

@@ -17,6 +17,7 @@
 #include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
+#include "animelogon/zones.h"
 
 namespace {
 
@@ -645,10 +646,12 @@ std::vector<backend::Run> BackendService::Runs() const {
     std::vector<backend::Run> runs;
     // What the scripts read as Locale: the lock screen's language, the clock's, as the overlay gives
     // it to the frontend scripts.
-    expr::Value locale;
+    expr::Value locale, clock;
     if (!instances_.empty()) {
         const Settings settings = LoadSettings(false);
-        locale = alc::LocaleValue(alc::LocaleOf(FormatFor(clocktext::UserFormat(), settings.clock.locale), settings.clock), nullptr);
+        const RegionalFormat format = FormatFor(clocktext::UserFormat(), settings.clock.locale);
+        locale = alc::LocaleValue(alc::LocaleOf(format, settings.clock), nullptr);
+        clock = zones::ClockValue(format, settings.clock);
     }
     for (const backend::Instance &i : instances_) {
         auto it = std::find_if(runs.begin(), runs.end(), [&](const backend::Run &r) { return r.component == i.component; });
@@ -662,6 +665,7 @@ std::vector<backend::Run> BackendService::Runs() const {
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
             r.secrets = SecretsOf(i.component);
             r.locale = locale;
+            r.clock = clock;
             runs.push_back(std::move(r));
             it = runs.end() - 1;
         }
@@ -688,6 +692,7 @@ void BackendService::SendRuns() {
         m.component = r.component;
         m.secrets = r.secrets;
         m.locale = r.locale;
+        m.clock = r.clock;
         m.network = networkOn_;
         // Its list reaches the agent before its backend can ask for anything.
         SendPolicy(r.component, r.store);

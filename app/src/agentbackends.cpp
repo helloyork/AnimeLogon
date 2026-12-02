@@ -116,6 +116,7 @@ void AgentBackends::Run() {
                     r.network = m.network;
                     r.secrets = std::move(m.secrets);
                     r.locale = std::move(m.locale);
+                    r.clock = std::move(m.clock);
                     break;
                 }
                 case Kind::Cover: {

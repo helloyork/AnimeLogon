@@ -150,6 +150,9 @@ struct Message {
     // Start, Run: what the script reads as Locale, the lock screen's language and its regional ways
     // (alc::LocaleValue without a component: the sandbox works out `resolved` itself); nil for none.
     expr::Value locale;
+    // Start, Run: the clock's format and style (zones::ClockValue), which Time.at writes its words in;
+    // nil for the standard format of Locale's language.
+    expr::Value clock;
     // Bytes that are not text. Start: component.alc as installed, for its <fetch>es; Picture: the
     // picture as a canonical bitmap (componentdata.h); Fetched: the body of a fetch asked for as
     // binary (its `body` left out of `values`).
