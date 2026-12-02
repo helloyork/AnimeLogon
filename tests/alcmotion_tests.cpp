@@ -17,6 +17,7 @@
 
 #include "animelogon/alcrender.h"
 #include "animelogon/componentimages.h"
+#include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/skinview.h"
@@ -84,6 +85,9 @@ public:
     static constexpr UINT kWidth = 640, kHeight = 360;
     double clock = 0.0;
     SkinView view;
+    // Premultiplied, cleared to nothing: as the lock screen draws components over what it shows
+    // with their coverage; otherwise opaque, cleared to black. Set before the first Ready.
+    bool coverage = false;
 
     bool Ready() {
         if (target_) return true;
@@ -109,7 +113,7 @@ public:
         ComPtr<IDXGISurface> surface;
         const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
             D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, coverage ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
         if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture_)) || FAILED(texture_.As(&surface)) ||
             FAILED(view.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &target_)))
             return false;
@@ -141,7 +145,7 @@ public:
         ID2D1DeviceContext *dc = view.context();
         dc->SetTarget(target_.Get());
         dc->BeginDraw();
-        dc->Clear(D2D1::ColorF(0, 0, 0, 1));
+        dc->Clear(D2D1::ColorF(0, 0, 0, coverage ? 0.0f : 1.0f));
         dc->EndDraw();
         dc->SetTarget(nullptr);
         if (!view.Draw(target_.Get(), kWidth, kHeight, 0)) return out;
@@ -699,6 +703,71 @@ TEST(alcmotion_evaluates_again_for_what_it_last_read) {
         set(c, {}, playing);
         CHECK(tick(5, 31) == each);
     }
+}
+
+// Each built-in, and a few of its states, drawn afresh and from its image, compared: on a target
+// over black, or with `coverage` over nothing.
+static void DrawnFromItsImage(bool coverage) {
+    Canvas canvas;
+    canvas.coverage = coverage;
+    CHECK(canvas.Ready());
+    if (!canvas.Ready()) return;
+    const uint64_t utc = 134070000000000000ull;
+    const data::Snapshot sample = data::Sample(utc);
+    // The first time a panel is drawn, afresh; the second and third, from the image made of it then.
+    // `entrance` draws it on its way in, the same moment each time.
+    int ink = 0;  // the brightest byte of the last picture drawn afresh
+    auto compare = [&](const std::wstring &id, const std::map<std::wstring, std::wstring> &values, float entrance = -1.0f) {
+        skin::Skin s;
+        if (!BuiltInComponent(id, &s) || !s.format2) return false;
+        canvas.view.SetData(sample);
+        canvas.view.Set(std::make_shared<alc::Instance>(s.format2, values), ClockStyle{}, kUs);
+        canvas.view.Tick(Friday(), utc);
+        canvas.view.SetEntrance(entrance);
+        const std::vector<uint8_t> fresh = canvas.Draw(), kept = canvas.Draw(), again = canvas.Draw();
+        ink = 0;
+        for (size_t i = 0; i < fresh.size(); i += 4) ink = std::max({ink, (int)fresh[i], (int)fresh[i + 1], (int)fresh[i + 2]});
+        int most = 0, differ = 0;
+        for (size_t i = 0; i < fresh.size() && i < kept.size(); ++i) {
+            const int d = std::max(std::abs((int)fresh[i] - (int)kept[i]), std::abs((int)fresh[i] - (int)again[i]));
+            most = std::max(most, d);
+            differ += d != 0;
+        }
+        if (most) std::printf("  %ls: %d byte(s) differ, by %d at most\n", id.c_str(), differ, most);
+        canvas.view.SetEntrance(-1.0f);
+        return !fresh.empty() && fresh.size() == kept.size() && most == 0;
+    };
+    size_t composed = 0;
+    for (const std::wstring &id : BuiltInComponents()) {
+        CHECK(compare(id, {}));
+        composed += canvas.view.ComposedBytes() > 0;
+    }
+    CHECK(composed + 1 >= BuiltInComponents().size());  // all but the spectrum, which moves
+    // A reflection, glass under the panel, on its way in.
+    CHECK(compare(L"clock_analog", {{L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-20"}, {L"reflection.blur", L"0.05"}}));
+    CHECK(compare(L"clock_analog", {{L"dial.face", L"glass"}}));
+    int seen = 0;  // the moments on the way in that showed anything, and less than all of it
+    int whole = 0;
+    CHECK(compare(L"clock", {}) && (whole = ink) > 0);
+    for (float t : {0.1f, 0.2f, 0.3f, 0.45f, 0.6f, 0.8f}) {
+        CHECK(compare(L"clock", {}, t));
+        seen += ink > 0 && ink < whole;
+    }
+    CHECK(seen > 0);
+    // Built again, it is drawn afresh first; the image goes with what it was made of.
+    skin::Skin clock;
+    CHECK(BuiltInComponent(L"clock", &clock));
+    canvas.view.Set(std::make_shared<alc::Instance>(clock.format2, std::map<std::wstring, std::wstring>{}), ClockStyle{}, kUs);
+    canvas.view.Tick(Friday(), utc);
+    canvas.Draw();
+    CHECK(canvas.view.ComposedBytes() == 0);
+    canvas.Draw();
+    CHECK(canvas.view.ComposedBytes() > 0);
+}
+
+TEST(alcmotion_a_panel_at_rest_is_drawn_from_its_image_as_it_was_drawn_afresh) {
+    DrawnFromItsImage(false);
+    DrawnFromItsImage(true);
 }
 
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {

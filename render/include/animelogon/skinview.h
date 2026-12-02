@@ -1,7 +1,8 @@
 // Draws a skin with Direct2D. Each panel's text is laid out when its words change -- once a
 // minute for a clock, when the data changes, and every second for a playback position -- into a
-// cached bitmap; drawing composites the bitmaps with their shadows. Bars are laid out with the
-// text, as inline objects. A spectrum takes its room in the line the same way, but its bands move
+// cached bitmap; drawing composites the bitmaps with their shadows, and once a panel has been drawn
+// twice without changing, from an image kept of that, its reflection's too. Bars are laid out with
+// the text, as inline objects. A spectrum takes its room in the line the same way, but its bands move
 // with the sound, so they are drawn again every frame, into a second bitmap beside the text's.
 #pragma once
 
@@ -170,6 +171,9 @@ public:
     // Everything the panels last drawn in `slot` can touch -- their ink, shadows and backdrops --
     // in the target's pixels. False when nothing was drawn.
     bool Reach(size_t slot, D2D1_RECT_F *area) const;
+    // The GPU memory the images kept of its panels at rest take (Built::composed, reflected), in
+    // every slot, in bytes (tests, measurements).
+    size_t ComposedBytes() const;
 
 private:
     // A panel laid out for one display.
@@ -235,6 +239,27 @@ private:
         std::vector<Glass> glasses;
         // Where its buttons are (Regions).
         std::vector<Region> regions;
+        // An image of what Composite draws of it, kept from one frame to the next while nothing in it
+        // changes, so that its shadows' and its reflection's blurs are not worked out again each
+        // frame; its bytes are counted against what all such images may take while any copy of it is
+        // kept (KeepImage). Freed with the rest when the panel is built again.
+        struct Kept {
+            Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+            D2D1_POINT_2F at{};          // its top left, on a whole pixel of the target
+            std::shared_ptr<void> held;  // its bytes counted
+        };
+        // All it draws but its glass and its reflection -- its backdrop, the layer under its words, the
+        // shadows of its words and the words -- at full opacity (Compose). Made the second time it is
+        // drawn since it was built, so that a panel built again each frame never makes one; none for a
+        // panel with moving parts (live), which change each frame.
+        Kept composed;
+        std::vector<skin::Shadow> composedShadows;  // the panel's shadows it was made with
+        // Its reflection as Reflect draws it, made from `composed`, as visible as `reflectedShown`.
+        Kept reflected;
+        skin::Reflection reflectedAs;
+        float reflectedShown = -1.0f;
+        float lastShown = -1.0f;  // how visible its reflection was last drawn
+        unsigned draws = 0;       // times drawn since it was built, up to 2
     };
     struct Slot {
         UINT width = 0, height = 0;
@@ -371,10 +396,22 @@ private:
     // Whether a slot's built panel must be built again for what is drawn now.
     bool Stale(const Built &built, size_t panel) const;
     // Draws one built panel onto the target being drawn, as far in and as faded as it is.
-    void Composite(ID2D1Bitmap1 *target, const Built &b, size_t panel, float opacity);
+    void Composite(ID2D1Bitmap1 *target, Built &b, size_t panel, float opacity);
+    // Everything a built panel draws but its glass, in the target's pixels before it is moved: its
+    // backdrop, the layer under its words, the shadows of its words and of its moving parts, and
+    // both, onto whatever is being drawn, through the transform set.
+    void PaintPanel(const Built &b, const skin::Panel &panel);
+    // Makes b.composed, unless it has one made with the panel's shadows as they are; outside a
+    // BeginDraw.
+    void Compose(Built &b, const skin::Panel &panel);
+    // Makes `kept` an image `width` by `height` pixels whose top left is `at` in the target, of what
+    // `paint` draws there in the target's pixels; false, `kept` left empty, when the images kept may
+    // not take that much more (kKeptBytes) or it cannot be made. Outside a BeginDraw.
+    bool KeepImage(Built::Kept *kept, D2D1_POINT_2F at, UINT32 width, UINT32 height, const std::function<void()> &paint);
     // Draws the panel's reflection (skin::Reflection) onto `target`: what `paint` draws, mirrored,
-    // faded, folded and blurred, moved by `move` and as visible as `shown`.
-    void Reflect(ID2D1Bitmap1 *target, const Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown,
+    // faded, folded and blurred, moved by `move` and as visible as `shown`. With `keep`, from
+    // b.reflected, made first if it is not made for the reflection as it is.
+    void Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
                  const std::function<void()> &paint);
     // What a built panel can touch: its text, its shadows and its backdrop.
     D2D1_RECT_F AreaOf(const Built &built, const skin::Panel &panel) const;
