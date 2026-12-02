@@ -145,6 +145,60 @@ bool Draws(const std::wstring &id, const skin::Values &values, const SYSTEMTIME 
     return false;
 }
 
+// A state of a built-in component that shows what is written on the Component data page: its settings
+// and its store block, as on 2026-11-27.
+struct FeedState {
+    const wchar_t *id;
+    const char *what;
+    skin::Values values;
+    expr::Value store;
+};
+
+std::vector<FeedState> FeedStates() {
+    using expr::Value;
+    auto table = [](std::vector<std::pair<std::wstring, Value>> fields) {
+        auto t = std::make_shared<expr::Table>();
+        for (auto &[k, v] : fields) t->fields[k] = v;
+        return Value::Of(std::move(t));
+    };
+    auto list = [](std::vector<Value> items) {
+        auto t = std::make_shared<expr::Table>();
+        t->list = std::move(items);
+        return Value::Of(std::move(t));
+    };
+    auto task = [&](const wchar_t *title, bool done = false, const wchar_t *due = nullptr) {
+        std::vector<std::pair<std::wstring, Value>> f = {{L"title", Value::String(title)}, {L"done", Value::Boolean(done)}};
+        if (due) f.emplace_back(L"due", Value::String(due));
+        return table(std::move(f));
+    };
+    const Value tasks = table({{L"tasks", list({task(L"提交周报", true), task(L"买牛奶", false, L"2026-11-27"), task(L"给家里打电话", false, L"2026-11-30"),
+                                               task(L"预约牙医", false, L"2026-11-25")})}});
+    const Value finished = table({{L"tasks", list({task(L"提交周报", true), task(L"买牛奶", true)})}});
+    const Value longer = table({{L"tasks", list({task(L"整理第四季度的项目复盘材料，并在周五之前发给全组成员审阅和补充意见", false, L"2026-11-28"),
+                                                task(L"An item with a title far too long to fit on one line of the list")})}});
+    const Value note = table({{L"text", Value::String(L"下午三点开会，\n晚饭不用等我。\n钥匙在门口的抽屉里。")}, {L"from", Value::String(L"小林")},
+                              {L"updated", Value::String(L"2026-11-27 09:41")}});
+    const Value line = table({{L"text", Value::String(L"记得浇花")}});
+    const Value essay = table({{L"text", Value::String(std::wstring(40, L'长') + L"\n" + std::wstring(200, L'字'))}, {L"from", Value::String(L"A")}});
+    const Value own = table({{L"quotes", list({table({{L"text", Value::String(L"慢慢来，比较快。")}, {L"source", Value::String(L"自己")}})})}});
+    const Value details = table({{L"phone", Value::String(L"138 0013 8000")}, {L"email", Value::String(L"lin.xia@example.com")},
+                                 {L"other", Value::String(L"Signal: @linxia")}, {L"caption", Value::String(L"拾到请联系，必有酬谢")}});
+    return {
+        {L"todo", "tasks, one due today, one past", {}, tasks},
+        {L"todo", "all finished", {}, finished},
+        {L"todo", "long titles", {}, longer},
+        {L"todo", "finished hidden, at most two rows", {{L"content.done", L"false"}, {L"layout.rows", L"2"}}, tasks},
+        {L"todo", "empty, with the hint", {{L"content.empty", L"true"}}, table({})},
+        {L"note", "paper, signed and dated", {{L"content.updated", L"true"}}, note},
+        {L"note", "one line", {}, line},
+        {L"note", "too long, cut short", {}, essay},
+        {L"note", "frosted glass", {{L"look", L"glass"}}, note},
+        {L"note", "words alone", {{L"look", L"plain"}, {L"plate", L"true"}}, note},
+        {L"quote", "the person's own sentence", {{L"content.sentences", L"own"}}, own},
+        {L"contact", "details on the Component data page", {}, details},
+    };
+}
+
 }  // namespace
 
 // The countdown: the days to its date with the words around them, on the day itself "today", and
@@ -414,8 +468,9 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
     const uint64_t utc = 134070000000000000ull;
     const SYSTEMTIME when = Day(2026, 11, 27);
     const data::Snapshot sample = data::Sample(utc), none;
-    // A contact card and a text with nothing written in them yet.
-    const std::vector<std::wstring> empty = {L"contact", L"text"};
+    // A contact card and a text with nothing written in them yet, and a to-do list and a note with
+    // nothing on the Component data page (their states with data are drawn below).
+    const std::vector<std::wstring> empty = {L"contact", L"text", L"todo", L"note"};
     // The sample data with what plays paused, without a cover, or nothing playing.
     data::Snapshot paused = sample, bare = sample, silent = sample;
     paused.media.state = data::MediaState::Paused;
@@ -508,6 +563,32 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
                 CHECK(ink == o.shows);
             }
         }
+    }
+    // The components that show what is written on the Component data page, in their own states: each
+    // drawn on a lock screen and on the start-up screen, on the screen and showing something.
+    for (const FeedState &state : FeedStates()) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(state.id, &s) && s.format2);
+        if (!s.format2) continue;
+        const auto instance = std::make_shared<const alc::Instance>(s.format2, state.values);
+        for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US", L"ko-KR"})
+            for (const bool locked : {true, false}) {
+                Picture out;
+                std::vector<SkinView::Bound> bounds;
+                const bool drawn = preview.Render(background, instance, locked, ClockStyle{}, StandardFormat(locale), when, &out, &bounds,
+                                                  false, &sample, nullptr, &state.store);
+                if (!drawn) std::printf("  %ls (%s), %ls: not drawn\n", state.id, state.what, locale);
+                CHECK(drawn);
+                if (!drawn) continue;
+                bool on = !bounds.empty(), ink = false;
+                for (const SkinView::Bound &bound : bounds) {
+                    const D2D1_RECT_F &r = bound.rect;
+                    on = on && r.left >= -2.0f && r.top >= -2.0f && r.right <= 962.0f && r.bottom <= 542.0f;
+                }
+                for (size_t i = 0; i < out.bgra.size() && !ink; i += 4) ink = out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96;
+                if (!on || !ink) std::printf("  %ls (%s), %ls, %s: %s\n", state.id, state.what, locale, locked ? "lock screen" : "start-up", !on ? "off the screen" : "nothing shown");
+                CHECK(on && ink);
+            }
     }
     if (SUCCEEDED(co)) CoUninitialize();
 }

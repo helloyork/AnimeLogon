@@ -255,6 +255,9 @@ target_sources(animelogon_tests PRIVATE spectrum_tests.cpp)
 # The built-in components written in format 2 drawn against the format 1 ones 1.0 had, with what 1.0
 # kept for a placement moved to their keys now.
 target_sources(animelogon_tests PRIVATE builtins_tests.cpp)
+# The built-in components that show what the person writes on the Component data page: what their
+# markup says, and their scripts run in this process.
+target_sources(animelogon_tests PRIVATE builtin_feed_tests.cpp)
 # The parser program's checks, packing, templates and schema, and the protocol alc speaks with it;
 # and alc's own reading of an author's folders.
 target_sources(animelogon_tests PRIVATE parser_tests.cpp alccli_tests.cpp)

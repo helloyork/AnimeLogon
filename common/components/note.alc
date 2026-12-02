@@ -1,0 +1,261 @@
+<meta format="2" lang="zh-CN" description="显示一则本机所有用户共用的便签，开机屏和每位用户的锁屏上均可看到。" name="便签" author="AnimeLogon" category="tasks"/>
+<!-- A note written on the Component data page (the Feed): the words, their own line breaks kept,
+     wrapped within a width and cut short after so many lines, then, if written and switched on, who
+     wrote it and when it was last changed. It is drawn on a sheet of paper (a soft colour, dark ink,
+     a slight tilt and a strip of tape at the top, each a setting), on a card of frosted glass, or as
+     words alone with the usual backdrop to keep them readable on a light wallpaper.
+
+     The note is one for the whole computer: the same on the sign-in screen at startup as on every
+     person's lock screen. With no words written, nothing is shown. The Feed's samples are only for
+     the component library's card and the theme editor's preview.
+
+     When it was changed: the person changes the note on the desktop, where no background script
+     runs, so the background script dates it the first time a screen shows it changed -- usually the
+     next time the computer is locked -- and keeps that in the store. "Updated 10:32" is today's time
+     in the clock's style; an earlier day is said as yesterday or so many days ago. The words it
+     draws are in the lock screen language, from its tables.
+
+     AnimeLogon's own note, written only with what any component may write, so that it can be the
+     start of one of your own. Its size and where it is are the panel's, which the theme page always
+     offers; everything else is a setting. Each text's font and colour follow the component's until
+     set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" detail="毛玻璃和纯文字样式中的文字颜色。" default="#FFFFFF"/>
+  <!-- Each style's own settings are written in its option: the page shows them while it is chosen. -->
+  <choice id="look" label="样式" detail="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。" default="paper">
+    <option value="paper" label="纸张">
+      <choice id="paper" label="纸张颜色" default="white">
+        <option value="white" label="白色"/>
+        <option value="yellow" label="黄色"/>
+        <option value="pink" label="粉色"/>
+        <option value="blue" label="蓝色"/>
+      </choice>
+      <color id="ink" label="文字颜色" detail="纸张上所有文字的颜色。" default="#2E2A25"/>
+      <toggle id="tilt" label="倾斜" detail="将纸张略微倾斜放置。" default="true"/>
+      <toggle id="tape" label="胶带" detail="在纸张顶部显示一段胶带。" default="true"/>
+    </option>
+    <option value="glass" label="毛玻璃">
+      <color id="tint" label="卡片颜色" default="#101218"/>
+      <number id="tint_opacity" label="卡片不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="frost" label="模糊" detail="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </option>
+    <option value="plain" label="纯文字"/>
+  </choice>
+  <toggle id="plate" label="背景底板" detail="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="signature" label="署名" detail="显示在「数据」页填写的署名；未填写时不显示。" default="true"/>
+    <toggle id="updated" label="更新时间" detail="显示便签内容更改后首次在锁屏或开机屏上显示的时间。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="自动时便签内容左对齐，署名右对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <number id="width" label="宽度" detail="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。" default="11" min="3" max="40" step="0.5" unit="em"/>
+    <number id="lines" label="最多行数" detail="超出时最后一行以省略号截断。" default="8" min="1" max="30" step="1"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="text" label="便签内容">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.8" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="纸张样式中使用纸张的文字颜色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="leading" label="行高" detail="各行之间的距离，相对于本段文字的字号。" default="1.5" min="0.8" max="3" step="0.05" unit="times"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="signature" label="署名" toggle={Settings.content.signature}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.62" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="纸张样式中使用纸张的文字颜色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与便签内容的距离，相对于组件大小。" default="0.55" min="-1" max="3" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="updated" label="更新时间" toggle={Settings.content.updated}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.52" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="纸张样式中使用纸张的文字颜色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+    </group>
+    <group id="card" label="卡片">
+      <number id="radius" label="圆角" detail="纸张和毛玻璃样式的卡片圆角，相对于组件大小。" default="0.16" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到卡片左右边缘的距离，相对于组件大小。" default="0.8" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到卡片上下边缘的距离，相对于组件大小。" default="0.75" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.4" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.25" y="0.08"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.7" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The note, written on the Component data page: one copy for the whole computer. The samples are
+     only for the component library's card and the theme editor's preview. -->
+<feed>
+  <note text="写给使用此电脑的每个人的便签，显示在开机屏和每位用户的锁屏上。"/>
+  <text id="text" label="便签内容" multiline="true" max="500" sample="下午三点开会，&#10;晚饭不用等我。&#10;钥匙在门口的抽屉里。"/>
+  <text id="from" label="署名" max="32" sample="小林"/>
+</feed>
+
+<!-- When the note was last changed, as the background script saw it: "YYYY-MM-DD HH:MM", local. -->
+<store>
+  <text id="updated" default="" max="16"/>
+</store>
+
+<!-- The background script: it dates the note when it finds it changed. It runs only while a lock
+     screen or the sign-in screen at startup is up. -->
+<script lang="lua" context="service">
+  -- The note as last seen is kept in Private, apart from what any screen shows; a note found
+  -- different from it is dated now. The person changes the note on the desktop, where no background
+  -- script runs, so this is the first time a screen shows it changed, not the moment they wrote it.
+  local function stamp()
+    local now = (Feed.text or "") .. "\n" .. (Feed.from or "")
+    if Private.seen == now then return end
+    Private.seen = now
+    Store.updated = (Feed.text or "") ~= "" and os.date("%Y-%m-%d %H:%M") or ""
+  end
+
+  -- As the screen comes up, and whenever the note is changed while it is up.
+  stamp()
+  onChange(function(object)
+    if object == "Feed" then stamp() end
+  end)
+</script>
+
+{@const words = Feed.text or ""}
+{@const signature = Settings.content.signature and Feed.from or ""}
+{@const paper = Settings.look == "paper"}
+{@const glass = Settings.look == "glass"}
+{@const card = paper or glass}
+<!-- The sheet's colour, and the ink every text on it is written in. -->
+{@const sheet = Settings.paper == "yellow" and "#FDF0A6" or Settings.paper == "pink" and "#FAD6DF" or Settings.paper == "blue" and "#D4E7F8" or "#F8F5EE"}
+{@const ink = paper and Settings.ink or nil}
+<!-- When it was changed, as the background script dated it: today at a time in the clock's style,
+     yesterday, or so many days ago. A 12-hour time takes its half of the day from the tables, which
+     put it before the time or after it as each language does. -->
+{@const stamp = Settings.content.updated and Store.updated or ""}
+{@const ago = stamp ~= "" and days(sub(stamp, 1, 10))}
+{@const hh = tonumber(sub(stamp, 12, 13)) or 0}
+{@const mm = tonumber(sub(stamp, 15, 16)) or 0}
+{@const clock = Locale.hour12 and string.format("%d:%02d", (hh + 11) % 12 + 1, mm) or string.format("%02d:%02d", hh, mm)}
+{@const at = Locale.hour12 and (hh < 12 and t("上午 {time}", {time = clock}) or t("下午 {time}", {time = clock})) or clock}
+{@const updated = ago and (ago >= 0 and t("更新于 {time}", {time = at}) or ago == -1 and t("昨天更新") or t("{count} 天前更新", {count = -ago}))}
+<!-- Set as the layout says; on its own, the note to the left and who wrote it to the right. -->
+{@const align = Settings.layout.align}
+{@const spread = align == "auto"}
+
+{#if words ~= ""}
+  <div anchor="right"
+     size="2.4"
+     margin="6"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={not card and Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={not card and (Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0)}
+     class:glass-plate={not card and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <!-- The card: a sheet of paper, a pane of frosted glass, or none, for words alone. -->
+    <div class="card" class:paper={paper} class:pane={glass} class:tilt={paper and Settings.tilt}
+         style="--sheet: {sheet}; --tint: color-mix(in srgb, {Settings.tint} {round(Settings.tint_opacity * 100)}%, transparent); --frost: {Settings.frost / 2}rem; --card-radius: {Settings.card.radius}rem; --card-x: {card and Settings.card.padding_x or 0}rem; --card-y: {card and Settings.card.padding_y or 0}rem"
+         style:width={card and (Settings.layout.width .. 'rem') or nil}
+         style:max-width={not card and (Settings.layout.width .. 'rem') or nil}>
+      {#if paper and Settings.tape}
+        <span class="tape"></span>
+      {/if}
+      <div class="words" style:font-family={Settings.text.font ~= '' and ('"' .. Settings.text.font .. '"') or nil}
+        style="text-align: {spread and 'left' or align}; line-clamp: {Settings.layout.lines}; font-weight: {Settings.text.weight}; font-size: {Settings.text.size}rem; line-height: {Settings.text.leading}; color: {ink or Settings.text.color}; opacity: {Settings.text.opacity}; letter-spacing: {Settings.text.tracking}em; font-style: {Settings.text.style}; text-transform: {Settings.text.case == 'upper' and 'uppercase' or Settings.text.case == 'lower' and 'lowercase' or 'none'}">{words}</div>
+      {#if signature ~= "" or updated}
+        <!-- When it was changed, then who wrote it, on one line under the note. -->
+        <div class="foot" class:spread={spread} style="--gap: {Settings.signature.gap}rem; justify-content: {align == 'center' and 'center' or align == 'right' and 'flex-end' or 'flex-start'}">
+          {#if updated}
+            <span class="text" style:font-family={Settings.updated.font ~= '' and ('"' .. Settings.updated.font .. '"') or nil}
+              style="font-weight: {Settings.updated.weight}; font-size: {Settings.updated.size}rem; color: {ink or Settings.updated.color}; opacity: {Settings.updated.opacity}; letter-spacing: {Settings.updated.tracking}em; font-variant-numeric: {Settings.updated.figures == 'tabular' and 'tabular-nums' or 'normal'}">{updated}</span>
+          {/if}
+          {#if signature ~= ""}
+            <span class="text sign" style:font-family={Settings.signature.font ~= '' and ('"' .. Settings.signature.font .. '"') or nil}
+              style="font-weight: {Settings.signature.weight}; font-size: {Settings.signature.size}rem; color: {ink or Settings.signature.color}; opacity: {Settings.signature.opacity}; letter-spacing: {Settings.signature.tracking}em; font-style: {Settings.signature.style}">{t("—— {name}", {name = signature})}</span>
+          {/if}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* The card holds the note and the line under it; the tape is placed on it. */
+  .card { position: relative; box-sizing: border-box; padding: var(--card-y) var(--card-x); border-radius: var(--card-radius); }
+  /* A sheet of paper, turned a little if set so; the panel's shadows fall from its edges. */
+  .paper { background: var(--sheet); }
+  .tilt { rotate: -1.6deg; }
+  /* A strip of tape across the sheet's top edge, half on it, turned against the sheet. */
+  .tape { position: absolute; top: -0.32rem; left: 50%; width: 2.6rem; height: 0.64rem; margin-left: -1.3rem; rotate: 4deg;
+          background: rgba(236, 226, 200, 0.82); box-shadow: 0 0.02rem 0.08rem rgba(0, 0, 0, 0.16); }
+  /* A pane of frosted glass: what is under it blurred, a tint over that, and a fine light edge. */
+  .pane { background: var(--tint); backdrop-filter: blur(var(--frost)); border: 0.03rem solid rgba(255, 255, 255, 0.18); }
+  /* The note keeps its own line breaks and wraps within the width; its box runs from the top of its
+     first line's capitals to its last line's baseline, so that the card's padding is even. */
+  .words { white-space: pre-line; overflow-wrap: break-word; text-box: trim-both cap alphabetic; }
+  /* The line under it: when it was changed, then who wrote it, to the right on its own. */
+  .foot { display: flex; align-items: flex-end; gap: 0.6em; margin-top: var(--gap, 0); white-space: nowrap; }
+  .foot.spread > .sign { margin-left: auto; }
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+
+  /* The shade under words alone: a soft glow fading out well past them, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass-plate::before { backdrop-filter: blur(var(--blur)); }
+</style>

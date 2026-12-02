@@ -27,7 +27,7 @@
 // --motion says how many seconds into the clock to draw what moves; a format 2 component's Lottie
 // animations are drawn into frames here, as its import draws them. --store gives a component.alc
 // its store, as a JSON object (an array is a list, an object a table), as the Feed page and its
-// backend would have filled it. --user names the account a component.alc reads as Session.user on a
+// backend would have filled it; --pick measures the component with it too. --user names the account a component.alc reads as Session.user on a
 // lock screen (none otherwise, as in the app's previews); --cover none takes the sample's cover
 // away, as from an app that gives none; --battery sets the battery's charge, in percent, as of
 // --data (the sample's, discharging, without it). --with changes one part of the data, the sample's
@@ -422,6 +422,10 @@ int wmain(int argc, wchar_t **argv) {
         return true;
     };
     if (!builtIn.empty()) values = Migrated(builtIn, values);
+    // What --pick measures is the component drawn as the settings app's previews draw it, which find a
+    // component's store by its folder: --store is that store, so that a component showing what is
+    // written on the Component data page is measured with it.
+    if (store) skin::UsePreviewStores([store](const std::wstring &) { return std::shared_ptr<const expr::Value>(store); });
     if (pick) {
         autocolor::Shape shape;
         shape.canvasW = (int)background.width, shape.canvasH = (int)background.height;
