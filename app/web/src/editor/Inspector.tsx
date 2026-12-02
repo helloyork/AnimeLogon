@@ -539,6 +539,7 @@ function Overview() {
 function SignInList() {
   const s = useStore();
   const parts = partsOn('sign-in');
+  const addable = (s.open?.wallpaper.scene?.addable ?? []).filter(a => a.page === 'sign-in');
   const hoverOn = (key: string, on: boolean) =>
     setState({ hover: on ? { inst: 'wallpaper', pk: key } : getState().hover?.pk === key ? null : getState().hover });
   return (
@@ -558,6 +559,16 @@ function SignInList() {
           </div>
         ))}
       </div>
+      {/* A part there is room for another of, such as a second character. */}
+      {addable.length > 0 && (
+        <div className="adds">
+          {addable.map(a => (
+            <Button key={a.part} size="sm" variant="ghost" icon={<Add16Regular />} onClick={() => edit('addPart', { part: a.part })}>
+              {tr('inspector.part.add', { name: a.label })}
+            </Button>
+          ))}
+        </div>
+      )}
       <p className="inote">{tr('inspector.sign_in.note')}</p>
     </>
   );
@@ -819,7 +830,7 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
 // A part a plugin's program draws (plugin.xml <part>): its size and where it is, as a panel's, until
 // moved or sized the program's own choice. Putting it back gives it back to the program.
 function PluginPartView({ partKey }: { partKey: string }) {
-  const sections = useSections('plugin-part', ['look', 'place']);
+  const sections = useSections('plugin-part', ['own', 'look', 'place']);
   const draft = useDraft('wallpaper');
   const [, redraw] = useReducer((x: number) => x + 1, 0);
   useEffect(() => subscribePreview(redraw), []);
@@ -841,6 +852,13 @@ function PluginPartView({ partKey }: { partKey: string }) {
       <div className="ihead">
         <div className="top"><Crumbs label={tr('inspector.crumbs')} items={[{ label: tr('inspector.components'), go: () => select(null) }, { label: pt.label }]} /></div>
       </div>
+      {(pt.settings?.length ?? 0) > 0 && (
+        <Section value="own" title={tr('inspector.part.settings')} sections={sections}>
+          <div className="props">
+            {pt.settings!.map(st => <SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />)}
+          </div>
+        </Section>
+      )}
       <Section value="look" title={tr('inspector.look')} sections={sections}>
         <div className="props">
           {size && shown !== '' && (
@@ -848,12 +866,15 @@ function PluginPartView({ partKey }: { partKey: string }) {
               modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
               write={write} onReset={() => clearValues('wallpaper', keys)} />
           )}
-          {pt.auto && <p className="inote">{tr('inspector.part.auto.detail')}</p>}
         </div>
+        {pt.auto && <p className="inote">{tr('inspector.part.auto.detail')}</p>}
       </Section>
       <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId="wallpaper" pk={partKey} /></Section>
       <div className="ifoot">
         <Button size="sm" disabled={!pt.modified} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: pt.label })}</Button>
+        {pt.removable && (
+          <Button size="sm" onClick={() => { select(null); edit('removePart', { instance: partKey }); }}>{tr('inspector.part.remove', { name: pt.label })}</Button>
+        )}
       </div>
     </>
   );

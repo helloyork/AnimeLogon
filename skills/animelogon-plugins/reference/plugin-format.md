@@ -158,8 +158,12 @@ AnimeLogon keeps where they put it and tells the engine
 engine places it as it would by itself.
 
 ```xml
-<part id="guide" page="sign-in" label="Guide" aspect="0.45">
+<part id="guide" page="sign-in" label="Guide" aspect="0.45" max="2">
   <tr lang="zh-Hans" label="向导"/>
+  <choice id="who" label="Who" default="fox" unique="yes">
+    <option value="fox" label="Fox"/>
+    <option value="owl" label="Owl"/>
+  </choice>
 </part>
 ```
 
@@ -169,14 +173,25 @@ engine places it as it would by itself.
 | `page` | The page of the theme it is on: `sign-in`, the sign-in screen the engine keeps after a wake. `lock`, the lock screen, is reserved: this contract refuses it. |
 | `label` | 1–48 printable characters: its name in the theme page's list. `<tr lang label/>` inside gives it in another language. |
 | `aspect` | Its box's width over its height, 0.05 to 20. The box keeps this shape as it is resized. |
+| `max` | Optional, 1 to 8, 1 without it: how many of it a theme may hold. All parts together hold at most 8. |
 
 - A theme with a part on the sign-in screen has two pages on the theme page, **Lock screen** and
   **Sign-in screen**. The sign-in page shows a sketch of Windows' sign-in screen with the engine's
   preview frames of it over the sketch, as the lock screen preview does after a wake; the person
-  selects, moves and sizes the parts there. They cannot add, hide or remove a part.
-- Where a part goes is not one of its settings: it does not come in `Command::values`, and a change
-  to it does not make a new still. A theme keeps it as four values beside the plugin's settings,
-  `<id>.anchor`, `<id>.offset-x`, `<id>.offset-y` and `<id>.size`: one of nine points of the display,
+  selects, moves and sizes the parts there.
+- **Instances.** The first of a part is always there, named by the part's `id`. A part with a `max`
+  above 1 offers **Add** on that page; each one added is named `<id>-2`, `<id>-3` and so on, and can
+  be removed again. The first cannot.
+- **A part's own settings.** `<toggle>`, `<number>` and `<choice>` inside `<part>`, written as the
+  plugin's settings are but without `when`, `image` or `<group>`, are settings each instance has
+  apart, shown in its panel; no id `part`, `anchor`, `offset-x`, `offset-y` or `size`. A choice with
+  `unique="yes"` is held by no two instances of the part: the first takes its `default`, one added
+  takes the first value no other holds, and choosing a value another holds gives that one this one's
+  value in exchange. The engine receives each instance's settings in `Command::values` as
+  `<instance>.<setting id>=<value>` ([engine.md](engine.md#values)).
+- Where an instance goes is not one of its settings: it does not come in `Command::values`, and a
+  change to it does not make a new still. A theme keeps it as four values beside the plugin's
+  settings, `<instance>.anchor`, `.offset-x`, `.offset-y` and `.size`: one of nine points of the display,
   the offsets in percent of the display's width and height from that point to the same point of the
   box (-100 to 100), and the box's height in percent of the display's height (2 to 200). As with a
   component's panel, at least a quarter of the box stays on the display each way; unlike one, a box

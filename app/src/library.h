@@ -151,6 +151,11 @@ public:
     bool SetVisible(const std::wstring &instance, bool visible);
     // Adds an instance of `component`; returns its id, or empty when the theme has no room.
     std::wstring AddInstance(const std::wstring &component);
+    // The open theme's plugin's parts (plugin.h Instance): adds the next instance of part `part`,
+    // returning its id (empty when the part holds as many as it may), or removes an instance the
+    // person added, with everything kept for it. Each a step to undo.
+    std::wstring AddPart(const std::wstring &part);
+    bool RemovePart(const std::wstring &instance);
     // The same on any installed theme, from the component library: a step to undo only when it
     // is the open theme. settings.ini is not saved here.
     std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component);

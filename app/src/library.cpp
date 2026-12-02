@@ -573,12 +573,24 @@ int Library::ForgetFont(const std::wstring &id) {
 bool Library::SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture) {
     if (open_.empty() || !IsTypedValueText(value)) return false;
     if (plugin::Manifest m; instance == L"wallpaper" && LoadPlugin(open_, &m)) {
-        // Where one of its parts goes (plugin.h): kept as written, with no default to fall back to --
-        // without all four the plugin places the part itself.
-        if (plugin::IsPartKey(key)) {
-            if (!plugin::AcceptsPlacement(m, key, value)) return false;
+        // One of its part instances' (plugin.h Instance): where it goes, kept as written with no default
+        // to fall back to (without all four the plugin places the part itself), or one of its own
+        // settings. Which part an added instance is, is AddPart's to say.
+        if (std::wstring id, what; plugin::IsPartKey(key, &id, &what)) {
+            if (what == L"part" || !plugin::AcceptsPartValue(m, key, value)) return false;
+            const std::vector<plugin::Instance> all = plugin::Instances(m, Overrides().wallpaperValues);
+            const auto in = std::find_if(all.begin(), all.end(), [&](const plugin::Instance &x) { return x.id == id; });
+            if (in == all.end()) return false;
             Step(gesture);
-            Overrides().wallpaperValues[key] = value;
+            auto &values = Overrides().wallpaperValues;
+            values[key] = value;
+            // A unique choice another instance of the part holds goes to that one in exchange, so that
+            // no two hold it and the person can swap them in one step.
+            if (const plugin::Setting *s = in->part->FindSetting(what); s && s->unique) {
+                const std::wstring was = in->values.at(what);
+                for (const plugin::Instance &other : all)
+                    if (other.kind == in->kind && other.id != id && other.values.at(what) == value) values[other.id + L"." + what] = was;
+            }
             Tidy();
             return true;
         }
@@ -650,6 +662,34 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
     else values[key] = value;
     if (skin.Find(key))
         for (const std::wstring &k : skin::AdjustmentsOf(skin, key)) values.erase(k);
+    Tidy();
+    return true;
+}
+
+std::wstring Library::AddPart(const std::wstring &part) {
+    plugin::Manifest m;
+    if (open_.empty() || !LoadPlugin(open_, &m)) return {};
+    std::wstring id;
+    std::map<std::wstring, std::wstring> start;
+    if (!plugin::NextInstance(m, Overrides().wallpaperValues, part, &id, &start)) return {};
+    Step(0);
+    auto &values = Overrides().wallpaperValues;
+    // Nothing left over from an instance of the same id removed before.
+    for (auto it = values.begin(); it != values.end();) it = it->first.rfind(id + L".", 0) == 0 ? values.erase(it) : std::next(it);
+    values[id + L".part"] = part;
+    for (const auto &[setting, value] : start) values[id + L"." + setting] = value;
+    Tidy();
+    return id;
+}
+
+bool Library::RemovePart(const std::wstring &instance) {
+    plugin::Manifest m;
+    if (open_.empty() || !LoadPlugin(open_, &m)) return false;
+    const std::vector<plugin::Instance> all = plugin::Instances(m, Overrides().wallpaperValues);
+    if (std::none_of(all.begin(), all.end(), [&](const plugin::Instance &x) { return x.id == instance && x.added; })) return false;
+    Step(0);
+    auto &values = Overrides().wallpaperValues;
+    for (auto it = values.begin(); it != values.end();) it = it->first.rfind(instance + L".", 0) == 0 ? values.erase(it) : std::next(it);
     Tidy();
     return true;
 }
@@ -1764,19 +1804,42 @@ void Library::WriteOpen(json::Writer &w) const {
                 w.BeginObject().Member(L"value", option.value).Member(L"label", plugin::OptionOf(setting, option, lang)).EndObject();
             w.EndArray().EndObject();
         }
-        // Its parts (plugin.h <part>), each on its page, moved and sized on the stage as a panel is:
-        // their placement as a panel's adjustments, empty while the plugin places the part itself.
+        // Its part instances (plugin.h Instance), each on its page, moved and sized on the stage as a
+        // panel is: their placement as a panel's adjustments, empty while the plugin places the
+        // instance itself; their own settings; and the parts there is room to add another of.
         w.EndArray().Key(L"parts").BeginArray();
-        for (const plugin::Part &part : m.parts) {
-            const bool placed = plugin::Placed(m, given, part);
-            w.BeginObject().Member(L"key", part.id).Member(L"label", plugin::LabelOf(part, lang)).Member(L"modified", placed);
+        const std::vector<plugin::Instance> instances = plugin::Instances(m, given);
+        for (const plugin::Instance &in : instances) {
+            const plugin::Part &part = *in.part;
+            const bool placed = plugin::Placed(m, given, in.id);
+            // Named by its part and, where it has one, the value of its unique choice: which character.
+            std::wstring label = plugin::LabelOf(part, lang);
+            for (const plugin::Setting &s : part.settings)
+                if (s.unique)
+                    for (const skin::Option &o : s.base.options)
+                        if (o.value == in.values.at(s.base.id)) label += L" \u00b7 " + plugin::OptionOf(s, o, lang);
+            w.BeginObject().Member(L"key", in.id).Member(L"label", label).Member(L"modified", placed);
             w.Member(L"page", part.page == plugin::Page::Lock ? L"lock" : L"sign-in").Member(L"aspect", part.aspect);
-            w.Member(L"auto", !placed).Key(L"adjustments").BeginArray();
+            w.Member(L"auto", !placed).Member(L"removable", in.added);
+            w.Key(L"settings").BeginArray();
+            for (const plugin::Setting &setting : part.settings) {
+                const skin::Setting &s = setting.base;
+                const plugin::Text text = plugin::TextOf(setting, lang);
+                const std::wstring key = in.id + L"." + s.id;
+                w.BeginObject().Member(L"id", key).Member(L"kind", KindName(s.kind)).Member(L"label", text.label).Member(L"detail", text.detail);
+                w.Member(L"value", in.values.at(s.id)).Member(L"modified", given.count(key) > 0 && !in.added);
+                w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step).Member(L"group", L"").Member(L"shown", true);
+                w.Key(L"options").BeginArray();
+                for (const skin::Option &option : s.options)
+                    w.BeginObject().Member(L"value", option.value).Member(L"label", plugin::OptionOf(setting, option, lang)).EndObject();
+                w.EndArray().EndObject();
+            }
+            w.EndArray().Key(L"adjustments").BeginArray();
             auto value = [&](const wchar_t *what) {
-                const auto it = given.find(part.id + L"." + what);
+                const auto it = given.find(in.id + L"." + what);
                 return placed && it != given.end() ? it->second : std::wstring();
             };
-            w.BeginObject().Member(L"key", part.id + L".anchor").Member(L"label", i18n::Tr("inspector.part.anchor"));
+            w.BeginObject().Member(L"key", in.id + L".anchor").Member(L"label", i18n::Tr("inspector.part.anchor"));
             w.Member(L"detail", L"").Member(L"control", L"choice").Member(L"min", 0.0).Member(L"max", 0.0).Member(L"step", 0.0);
             w.Member(L"value", value(L"anchor")).Member(L"modified", placed).Key(L"options").BeginArray();
             for (const wchar_t *a : plugin::kAnchors) w.BeginObject().Member(L"value", a).Member(L"label", a).EndObject();
@@ -1789,12 +1852,17 @@ void Library::WriteOpen(json::Writer &w) const {
                            {L"offset-y", "inspector.part.offset_y", -plugin::kPartOffsetLimit, plugin::kPartOffsetLimit, 0.1},
                            {L"size", "inspector.part.size", plugin::kPartSizeMin, plugin::kPartSizeMax, 0.5}};
             for (const auto &n : numbers) {
-                w.BeginObject().Member(L"key", part.id + L"." + n.what).Member(L"label", i18n::Tr(n.label)).Member(L"detail", L"");
+                w.BeginObject().Member(L"key", in.id + L"." + n.what).Member(L"label", i18n::Tr(n.label)).Member(L"detail", L"");
                 w.Member(L"control", L"slider").Member(L"min", n.min).Member(L"max", n.max).Member(L"step", n.step);
                 w.Member(L"value", value(n.what)).Member(L"modified", placed).Key(L"options").BeginArray().EndArray().EndObject();
             }
             w.EndArray().EndObject();
         }
+        w.EndArray().Key(L"addable").BeginArray();
+        for (const plugin::Part &part : m.parts)
+            if (plugin::NextInstance(m, given, part.id, nullptr, nullptr))
+                w.BeginObject().Member(L"part", part.id).Member(L"label", plugin::LabelOf(part, lang))
+                    .Member(L"page", part.page == plugin::Page::Lock ? L"lock" : L"sign-in").EndObject();
         w.EndArray().EndObject();
     }
     w.EndObject();
