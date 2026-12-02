@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <set>
 
+#include "animelogon/alcplaces.h"
+#include "animelogon/alctext.h"
 #include "animelogon/backendhost.h"
 #include "animelogon/backendwire.h"
 #include "animelogon/componentdata.h"
@@ -322,10 +324,13 @@ void Screen::WriteKept(Entry &e) {
 }
 
 // The store block as a script reads it, {Feed = ..., Store = ..., Fetch = ...} (alc::SplitStore;
-// Fetch: each <fetch>'s entry as the block holds it, which each placement picks its own of).
-static expr::Value ForScript(const alc::Instance &component, const expr::Value &block, const std::vector<std::wstring> &secrets) {
+// Fetch: each <fetch>'s entry as the block holds it, which each placement picks its own of). A place
+// in the Feed is named in `locale`'s language, as the markup reads it (alcplaces.h).
+static expr::Value ForScript(const alc::Instance &component, const expr::Value &block, const std::vector<std::wstring> &secrets,
+                             const expr::Value &locale) {
     expr::Value feed, store;
     alc::SplitStore(component.component(), block, &feed, &store);
+    feed = alc::NamedFeedPlaces(component.component(), feed, alc::LocaleFrom(locale).language);
     auto fetches = std::make_shared<expr::Table>();
     for (const alc::Source &src : component.component().sources) {
         const expr::Value entry = block.table() ? block.table()->Field(src.id) : expr::Value();
@@ -361,7 +366,7 @@ void Screen::Cover(bool locked, const std::wstring &user, const std::vector<Plac
         if (!p.format2 || !p.format2->component().frontend || views_.count(p.view)) continue;
         auto view = std::make_unique<View>();
         view->placement = p;
-        view->settings = backend::SettingsOf(p.format2->component(), p.values);
+        view->settings = backend::SettingsOf(p.format2->component(), p.values, alc::LocaleFrom(options_.locale).language);
         view->watch = p.format2->component().variables;
         auto &slot = entries_[p.component];
         if (!slot) {
@@ -519,7 +524,7 @@ void Screen::Start(Entry &e) {
     e.storeSent = store != stores_.end() ? store->second : componentdata::EmptyBlock();
     const auto secrets = secrets_.find(e.component);
     e.secretsSent = secrets != secrets_.end() ? secrets->second : std::vector<std::wstring>{};
-    start.store = ForScript(*e.format2, e.storeSent, e.secretsSent);
+    start.store = ForScript(*e.format2, e.storeSent, e.secretsSent, options_.locale);
     start.data = DataFor(e);
     e.dataSent = start.data;
     start.locked = locked_;
@@ -743,7 +748,7 @@ void Screen::Store(const std::wstring &component, const expr::Value &block) {
     e.storeSent = block;
     Message m;
     m.kind = Kind::Store;
-    m.store = ForScript(*e.format2, block, e.secretsSent);
+    m.store = ForScript(*e.format2, block, e.secretsSent, options_.locale);
     e.host->Send(m);
 }
 
@@ -756,7 +761,7 @@ void Screen::Secrets(const std::wstring &component, const std::vector<std::wstri
     e.secretsSent = filled;
     Message m;
     m.kind = Kind::Store;
-    m.store = ForScript(*e.format2, e.storeSent, filled);
+    m.store = ForScript(*e.format2, e.storeSent, filled, options_.locale);
     e.host->Send(m);
 }
 

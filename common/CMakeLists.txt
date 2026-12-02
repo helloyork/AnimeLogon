@@ -2,6 +2,7 @@
 add_library(animelogon_common STATIC
     src/alc.cpp
     src/alcmanifest.cpp
+    src/alcplaces.cpp
     src/alcrender.cpp
     src/alctext.cpp
     src/audiocapture.cpp

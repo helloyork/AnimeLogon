@@ -12,6 +12,7 @@
 #include <memory>
 #include <set>
 
+#include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
 #include "animelogon/data.h"
 #include "animelogon/netallow.h"
@@ -1044,9 +1045,11 @@ bool ScalarValue(const FeedModule &m, const expr::Value &v, std::wstring *why) {
     }
     case ModuleKind::Place: {
         const expr::Table *t = v.table();
-        if (!t || !t->list.empty()) return Refuse(why, name + L" is a place: {lat, lon, name}");
+        if (!t || !t->list.empty()) return Refuse(why, name + L" is a place: {lat, lon, name, tz, names}");
         for (const auto &[field, value] : t->fields)
-            if (field != L"lat" && field != L"lon" && field != L"name") return Refuse(why, name + L" is a place: {lat, lon, name}");
+            if (field != L"lat" && field != L"lon" && field != L"name" && field != L"tz" && field != L"names")
+                return Refuse(why, name + L" is a place: {lat, lon, name, tz, names}");
+        if (std::wstring inner; !IsPlaceDetail(t->Field(L"tz"), t->Field(L"names"), &inner)) return Refuse(why, name + L": " + inner);
         const expr::Value lat = t->Field(L"lat"), lon = t->Field(L"lon"), named = t->Field(L"name");
         if (!Finite(lat) || !Finite(lon) || lat.number() < -90 || lat.number() > 90 || lon.number() < -180 || lon.number() > 180)
             return Refuse(why, name + L" is a place, its lat from -90 to 90 and lon from -180 to 180");
@@ -1379,7 +1382,7 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
     return false;
 }
 
-expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
+expr::Value ValueOf(const Setting &setting, const std::wstring *stored, std::wstring_view language) {
     const std::wstring &text = stored && IsValue(setting, *stored) ? *stored : setting.fallback;
     switch (setting.kind) {
         case SettingKind::Number: {
@@ -1396,6 +1399,7 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored) {
             place->fields[L"lat"] = expr::Value::Number(lat);
             place->fields[L"lon"] = expr::Value::Number(lon);
             place->fields[L"id"] = expr::Value::String(expr::ToText(expr::Value::Number(lat)) + L"," + expr::ToText(expr::Value::Number(lon)));
+            AddPlace(place.get(), lat, lon, language);
             return expr::Value::Of(std::move(place));
         }
         default: return expr::Value::String(text);

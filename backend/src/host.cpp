@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "animelogon/alctext.h"
 #include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -114,11 +115,11 @@ void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap) {
     CloseHandle(h);
 }
 
-expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values) {
+expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values, std::wstring_view language) {
     auto t = std::make_shared<expr::Table>();
     for (const alc::Setting &s : component.settings) {
         const auto it = values.find(s.id);
-        t->fields[s.id] = alc::ValueOf(s, it == values.end() ? nullptr : &it->second);
+        t->fields[s.id] = alc::ValueOf(s, it == values.end() ? nullptr : &it->second, language);
     }
     return expr::Value::Of(std::move(t));
 }
@@ -410,7 +411,7 @@ void Manager::Start(const Run &run) {
     e.component = std::move(script.component);
     e.instances = run.instances;
     e.secrets = run.secrets;
-    for (Instance &i : e.instances) i.settings = SettingsOf(e.component, i.values);
+    for (Instance &i : e.instances) i.settings = SettingsOf(e.component, i.values, alc::LocaleFrom(run.locale).language);
     Message start;
     start.kind = Kind::Start;
     start.component = run.component;
@@ -454,7 +455,7 @@ void Manager::Cover(const std::vector<Run> &runs) {
         e.lingerUntil = 0;
         // Its placements again, if they changed.
         std::vector<Instance> instances = run.instances;
-        for (Instance &i : instances) i.settings = SettingsOf(e.component, i.values);
+        for (Instance &i : instances) i.settings = SettingsOf(e.component, i.values, alc::LocaleFrom(run.locale).language);
         if (run.secrets != e.secrets) {
             e.secrets = run.secrets;
             Secrets(run.component, e.secrets);

@@ -120,9 +120,10 @@ bool IsSettingId(const std::wstring &id);
 // The shape of a key a setting's value is kept under: an id, or a group's id, a dot and an id.
 bool IsSettingKey(const std::wstring &key);
 // The setting's value as expressions read it: a number, a boolean, a string, or for a place a
-// table {lat, lon, id}. `stored` is the value kept for the placement, if any and usable. A choice
-// from the store with none chosen is nil.
-expr::Value ValueOf(const Setting &setting, const std::wstring *stored);
+// table {lat, lon, id, tz, names, name} (alcplaces.h), its name in `language` (a locale name; English
+// where empty). `stored` is the value kept for the placement, if any and usable. A choice from the
+// store with none chosen is nil.
+expr::Value ValueOf(const Setting &setting, const std::wstring *stored, std::wstring_view language = {});
 // The options a choice with `from` offers from `store` (the component's store block, a table), after
 // its own: each word of the list at Feed.<id>, or each item's <field> of a list of tables -- words,
 // or numbers written as words -- the first time it appears, up to kMaxStoreOptions, each value and
@@ -143,7 +144,7 @@ enum class ModuleKind {
     Choice,  // one of its options' values
     Date,    // "YYYY-MM-DD"
     Time,    // "HH:MM", 00:00 to 23:59
-    Place,   // a table {lat, lon, name}
+    Place,   // a table {lat, lon, name, tz, names} (alcplaces.h)
     Status,  // a string the backend writes; the Feed page shows it and does not change it
     Note,    // words of the author's on the page, with links in them; no value
     // A personal token or a private address (an ICS link): never in the store. The service keeps it
