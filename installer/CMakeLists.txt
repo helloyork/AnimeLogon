@@ -13,9 +13,12 @@ set(installer_libs mfuuid ole32 oleaut32 shell32 comctl32 d2d1 dwrite dwmapi wbe
 # when ANIMELOGON_ARM64_PAYLOAD_DIR names an ARM64 build's bin directory, the same names from there.
 # parser is what alc, the component developer's command line, hands its work to (parser/).
 set(payload_programs overlay launcher app scene backend fetcher frontend parser webview2::loader uninstaller)
-# The documents, the same for every architecture: the name in the install directory, then the source.
+# The documents and the data beside the programs, the same for every architecture: the name in the
+# install directory, then the source. places.bin is the place list (common/include/animelogon/places.h).
 set(payload_documents
     "LICENSE.txt"                    "${PROJECT_SOURCE_DIR}/LICENSE"
+    "places.bin"                     "${PROJECT_SOURCE_DIR}/res/places/places.bin"
+    "licenses/GeoNames.txt"          "${PROJECT_SOURCE_DIR}/res/places/NOTICE.txt"
     "licenses/WebView2.txt"          "${PROJECT_SOURCE_DIR}/vendor/webview2/LICENSE"
     "licenses/WebView2-NOTICE.txt"   "${PROJECT_SOURCE_DIR}/vendor/webview2/NOTICE"
     "licenses/ThorVG.txt"            "${PROJECT_SOURCE_DIR}/vendor/thorvg/LICENSE"

@@ -39,6 +39,7 @@ add_library(animelogon_common STATIC
     src/package.cpp
     src/paths.cpp
     src/pattern.cpp
+    src/places.cpp
     src/plugin.cpp
     src/psl.cpp
     src/resolve.cpp
@@ -102,3 +103,14 @@ endforeach()
 string(APPEND builtin_text "static const BuiltInFile kBuiltInFiles[] = {\n${builtin_table}};\n")
 file(WRITE ${PROJECT_BINARY_DIR}/builtin_components.inc.new "${builtin_text}")
 configure_file(${PROJECT_BINARY_DIR}/builtin_components.inc.new ${PROJECT_BINARY_DIR}/include/animelogon/builtin_components.inc COPYONLY)
+
+# The places a <place> is chosen from (src/places.cpp), made from GeoNames by tools/places/places.py:
+# beside the programs, where each reads it, as install.exe puts it beside them in the install directory.
+set(places_file ${PROJECT_SOURCE_DIR}/res/places/places.bin)
+set(places_copy ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/places.bin)
+add_custom_command(OUTPUT ${places_copy}
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${places_file} ${places_copy}
+    DEPENDS ${places_file}
+    VERBATIM)
+add_custom_target(places_file DEPENDS ${places_copy})
+add_dependencies(animelogon_common places_file)
