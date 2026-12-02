@@ -51,9 +51,12 @@ public:
     // it (`locked`, with their name), or nobody is signed in.
     void SetSession(bool locked, const std::wstring &user);
     // A format 2 placement's own state on the screen, for the next Tick: its page
-    // (component.page), and the button the pointer is over and the one held down, by key
-    // (skin::Button::key; empty for none), which its hover: and pressed: follow.
-    void SetPointer(int page, const std::wstring &hovered, const std::wstring &pressed);
+    // (component.page), the buttons and elements with pointer events the pointer is over and the
+    // one held down, by key (skin::Button::key; empty for none), which :hover and :active follow;
+    // and where the pointer is over each of its panels, which Pointer reads (alc::Moment::pointer).
+    // A change of `pointer` evaluates it again only when its markup reads Pointer.
+    void SetPointer(int page, const std::vector<std::wstring> &hovered, const std::wstring &pressed,
+                    const std::vector<std::pair<float, float>> &pointer = {});
     // The battery, what is playing and the rest, for the next Tick. The component is evaluated again
     // only for a change in a part it reads (PartsRead): a machine reading that moves each second does
     // not make every other component evaluate each second.
@@ -151,6 +154,9 @@ public:
         bool drawn = false;
     };
     std::vector<Region> Regions(size_t slot) const;
+    // Each panel last drawn in `slot`, in the order drawn (skin::Resolved::panels), as its whole box
+    // in the target's pixels; an empty rectangle for one that drew nothing.
+    std::vector<D2D1_RECT_F> PanelBoxes(size_t slot) const;
     // Everything the panels last drawn in `slot` can touch -- their ink, shadows and backdrops --
     // in the target's pixels. False when nothing was drawn.
     bool Reach(size_t slot, D2D1_RECT_F *area) const;
@@ -439,7 +445,9 @@ private:
     // SetPointer's; a change counts as a change of session (sessionVersion_), so the next Tick
     // evaluates the placement again.
     int page_ = 1;
-    std::wstring hovered_, pressed_;
+    std::vector<std::wstring> hovered_;
+    std::wstring pressed_;
+    std::vector<std::pair<float, float>> pointer_;
     unsigned sessionVersion_ = 0;
     expr::Value store_;
     std::shared_ptr<const std::map<std::wstring, data::Picture>> storePictures_;

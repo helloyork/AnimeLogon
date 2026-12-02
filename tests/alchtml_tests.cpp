@@ -293,6 +293,87 @@ TEST(alchtml_boxes_are_laid_out_and_painted) {
     CHECK(words.count > 100 && words.bottom - words.top < 30);  // one line
 }
 
+TEST(alchtml_pointer_events_on_any_element) {
+    // Any element drawn as a box of its own takes on:pointerdown, -up, -enter and -leave; one with a
+    // press or a release takes presses, one only entered and left does not; a <button> takes them too.
+    const std::wstring markup =
+        L"<div anchor=\"center\" size=\"10\" on:pointerenter={Theme.next()} on:pointerleave={Theme.previous()}>"
+        L"<span on:pointerdown={Wallpaper.toggleMute()}>a</span>"
+        L"<button on:click={Theme.next()} on:pointerup={Theme.previous()}>b</button></div>"
+        L"<style>div:hover { opacity: 0.5 }</style>";
+    const skin::Resolved r = Render(markup);
+    CHECK(r.buttons.size() == 3);
+    if (r.buttons.size() != 3) return;
+    CHECK(!r.buttons[0].presses && r.buttons[0].pointerEnter == L"theme.next" && r.buttons[0].pointerLeave == L"theme.previous");
+    CHECK(r.buttons[1].presses && r.buttons[1].pointerDown == L"wallpaper.mute.toggle" && r.buttons[1].action.empty());
+    CHECK(r.buttons[2].presses && r.buttons[2].action == L"theme.next" && r.buttons[2].pointerUp == L"theme.previous");
+    const skin::Box *panel = r.panels.empty() ? nullptr : r.panels[0].root.get();
+    const skin::Box *span = Tagged(r, L"span"), *button = Tagged(r, L"button");
+    CHECK(panel && panel->pointer && panel->button == 0 && span && span->pointer && span->button == 1);
+    CHECK(button && !button->pointer && button->button == 2);
+    // Hovered, it takes :hover.
+    const auto c = Compile(markup);
+    alc::Moment m;
+    m.local = Friday();
+    m.format = kUs;
+    m.hovered = {r.buttons[0].key};
+    const skin::Resolved hovered = alc::Instance(c, {}).Render(m);
+    CHECK(!hovered.panels.empty() && hovered.panels[0].root && hovered.panels[0].root->style.opacity == 0.5f);
+    CHECK(panel && panel->style.opacity == 1.0f);
+
+    // What a button holds is pressed as the button; a slider and an SVG's parts take none.
+    CHECK(Fails(L"<div><button on:click={Theme.next()}><span on:pointerenter={Theme.next()}>x</span></button></div>", L"button itself"));
+    CHECK(Fails(L"<div><input type=\"range\" bind:value={Wallpaper.volume} on:pointerdown={Theme.next()}/></div>", L"box of its own"));
+    CHECK(Fails(L"<div><svg viewBox=\"0 0 1 1\"><circle cx=\"0.5\" cy=\"0.5\" r=\"0.5\" on:pointerup={Theme.next()}/></svg></div>",
+                L"box of its own"));
+    CHECK(Fails(L"<div on:hover={Theme.next()}>x</div>", L"on:pointerenter"));
+}
+
+TEST(alchtml_pointer_is_where_it_is_over_each_panel) {
+    const std::wstring markup =
+        L"<div anchor=\"top-left\" size=\"10\"><span style:opacity={Pointer and Pointer.x or 1}>a</span></div>"
+        L"<div anchor=\"bottom-right\" size=\"10\"><span style:opacity={Pointer and Pointer.y or 1}>b</span></div>";
+    const auto c = Compile(markup);
+    CHECK(c != nullptr);
+    if (!c) return;
+    const alc::Instance placed(c, {});
+    CHECK(placed.reads().pointer);
+    alc::Moment m;
+    m.local = Friday();
+    m.format = kUs;
+    auto opacities = [&](const skin::Resolved &r) {
+        std::vector<float> out;
+        for (const skin::Panel &p : r.panels)
+            if (p.root)
+                if (const skin::Box *span = Find(*p.root, [](const skin::Box &b) { return b.tag == L"span"; })) out.push_back(span->style.opacity);
+        return out;
+    };
+    // Elsewhere, nil.
+    CHECK((opacities(placed.Render(m)) == std::vector<float>{1.0f, 1.0f}));
+    // Over the placement: each panel reads where the pointer is over it.
+    m.pointer = {{0.25f, 0.5f}, {-1.5f, 0.75f}};
+    CHECK((opacities(placed.Render(m)) == std::vector<float>{0.25f, 0.75f}));
+    // Markup that never reads it is not evaluated again as it moves.
+    const auto plain = Compile(L"<div><span>a</span></div>");
+    CHECK(plain && !alc::Instance(plain, {}).reads().pointer);
+
+    // On the screen, each element with pointer events is where it can be hovered or pressed, and
+    // the panels' boxes are where Pointer is measured from.
+    Canvas canvas;
+    CHECK(canvas.Show(L"<div anchor=\"center\" size=\"10\" style=\"display: flex; gap: 1rem\" on:pointerenter={Theme.next()}>"
+                      L"<div style=\"width: 2rem; height: 1rem\" on:pointerdown={Theme.next()}></div>"
+                      L"<button style=\"width: 2rem; height: 1rem\" on:click={Theme.next()}></button></div>"));
+    canvas.Draw();
+    const std::vector<SkinView::Region> regions = canvas.view.Regions(0);
+    CHECK(regions.size() == 3);
+    size_t pressing = 0;
+    for (const SkinView::Region &region : regions) pressing += region.button.presses;
+    CHECK(pressing == 2);
+    const std::vector<D2D1_RECT_F> boxes = canvas.view.PanelBoxes(0);
+    const D2D1_RECT_F bound = canvas.BoundOf(L"p1");
+    CHECK(boxes.size() == 1 && boxes[0].left == bound.left && boxes[0].right == bound.right);
+}
+
 TEST(alchtml_mixed_lengths_and_inline_opacity) {
     Canvas canvas;
     // Insets that add a percentage of the containing block to a length: 4 by 2 rem (144 by 72

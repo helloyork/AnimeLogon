@@ -169,14 +169,47 @@ std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y,
         if (*it >= views_.size()) continue;
         const std::vector<animelogon::SkinView::Region> regions = views_[*it]->Regions(slot);
         for (auto r = regions.rbegin(); r != regions.rend(); ++r)
-            if (x >= r->rect.left && x < r->rect.right && y >= r->rect.top && y < r->rect.bottom)
-                return press::Hit{*it, r->button, r->from.x, r->from.y, r->to.x, r->to.y};
+            if (r->button.presses && x >= r->rect.left && x < r->rect.right && y >= r->rect.top && y < r->rect.bottom)
+                return press::Hit{*it, r->button, r->from.x, r->from.y, r->to.x, r->to.y, r->rect.left, r->rect.top, r->rect.right, r->rect.bottom};
     }
     return std::nullopt;
 }
 
+std::vector<press::Hit> ComponentLayer::HoversAt(size_t slot, float x, float y, const std::vector<size_t> &which) const {
+    std::vector<press::Hit> out;
+    for (const size_t i : which) {
+        if (i >= views_.size()) continue;
+        for (const animelogon::SkinView::Region &r : views_[i]->Regions(slot)) {
+            if (!(x >= r.rect.left && x < r.rect.right && y >= r.rect.top && y < r.rect.bottom)) continue;
+            // A button drawn in two panels is one button: it is over it once.
+            if (std::any_of(out.begin(), out.end(), [&](const press::Hit &h) { return h.instance == i && h.button.key == r.button.key; }))
+                continue;
+            out.push_back(press::Hit{i, r.button, r.from.x, r.from.y, r.to.x, r.to.y, r.rect.left, r.rect.top, r.rect.right, r.rect.bottom});
+        }
+    }
+    return out;
+}
+
+void ComponentLayer::SetPointerAt(std::optional<size_t> slot, float x, float y, const std::vector<size_t> &which,
+                                  std::optional<size_t> holding) {
+    pointer_.assign(views_.size(), {});
+    if (!slot) return;
+    for (const size_t i : which) {
+        if (i >= views_.size()) continue;
+        const std::vector<D2D1_RECT_F> boxes = views_[i]->PanelBoxes(*slot);
+        const bool over = std::any_of(boxes.begin(), boxes.end(),
+                                      [&](const D2D1_RECT_F &b) { return x >= b.left && x < b.right && y >= b.top && y < b.bottom; });
+        if (!over && holding != i) continue;
+        for (const D2D1_RECT_F &b : boxes) {
+            const float w = b.right - b.left, h = b.bottom - b.top;
+            pointer_[i].emplace_back(w > 0.0f ? (x - b.left) / w : 0.0f, h > 0.0f ? (y - b.top) / h : 0.0f);
+        }
+    }
+}
+
 void ComponentLayer::SetPointer(const press::Router &router) {
-    for (size_t i = 0; i < views_.size(); ++i) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i));
+    if (pointer_.size() != views_.size()) pointer_.resize(views_.size());
+    for (size_t i = 0; i < views_.size(); ++i) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i), pointer_[i]);
 }
 
 std::vector<ComponentLayer::Sound> ComponentLayer::TakeSounds(const std::vector<size_t> &which) {

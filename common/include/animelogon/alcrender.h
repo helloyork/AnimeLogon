@@ -26,6 +26,10 @@
 //   Focus     active (a focus session runs) and doNotDisturb; while locked.
 //   Settings  the placement's values for the component's settings (alc::ValueOf).
 //   Component page, the placement's page on the screen (from 1), and pages (<meta pages>).
+//   Pointer   inside a panel: x and y, where the pointer is as shares of that panel's box (0,0 its
+//             top left, 1,1 its bottom right, beyond them outside it). Only while the pointer is
+//             over one of the placement's panels or holds one of its elements down; nil otherwise,
+//             and always nil where nothing interactive is taken (Moment::pointer).
 //   Feed, Store  the component's own data (componentdata.h), the same for every placement of it:
 //             Feed the keys its Feed modules fill, Store its <store>'s, each <fetch>'s result by
 //             its id and Fetch how fetching went -- for one made once per setting, this placement's.
@@ -62,10 +66,17 @@ struct Moment {
     RegionalFormat format;                 // in the style's language already (FormatFor)
     bool locked = false;                   // session.state
     std::wstring user;                     // session.user, while locked
-    // The placement's own state on the screen: its page (component.page), and the <button> the
-    // pointer is over and the one held down, by key (skin::Button::key); empty for none.
+    // The placement's own state on the screen: its page (component.page), the elements the pointer
+    // is over (its <button>s and the elements with pointer events, by key, skin::Button::key) and the
+    // one held down, empty for none. They take :hover and :active.
     int page = 1;
-    std::wstring hovered, pressed;
+    std::vector<std::wstring> hovered;
+    std::wstring pressed;
+    // Where the pointer is over each panel the placement draws, in the order it draws them
+    // (skin::Resolved::panels), as shares of the panel's box: what Pointer reads inside it. Empty,
+    // and Pointer nil, while the pointer is neither over one of its panels nor holding one of its
+    // elements down. A panel past its end reads nil.
+    std::vector<std::pair<float, float>> pointer;
     // The component's store block (componentdata.h), a table; null reads as an empty one.
     const expr::Value *store = nullptr;
     // The ids of its secrets the person filled in: Secret.<id> reads "<secret id>" for each, nil for
@@ -118,6 +129,8 @@ struct Reads {
     bool sessionData() const { return notifications || calendar || focus; }
     // Variables of its frontend script (Component::variables).
     bool script = false;
+    // Pointer.*: it is evaluated again as the pointer moves over it.
+    bool pointer = false;
 };
 // What a component's markup reads, from the paths of its expressions and the elements it has, and
 // what its <permissions> declares (the signed-in person's own data only from there).

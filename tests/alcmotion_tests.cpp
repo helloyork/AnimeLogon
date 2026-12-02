@@ -805,7 +805,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     const skin::Line &line = still.panels[0].lines[0];
     CHECK(line.texts.size() == 2 && line.texts[0].button == 0 && line.texts[1].button == 0);
     CHECK(line.texts[1].value == L"Next 2/3" && line.texts[0].opacity == 1.0f && line.texts[0].live.scale == 1.0f);
-    m.hovered = key;
+    m.hovered = {key};
     const skin::Resolved hovered = alc::Instance(c, {}).Render(m);
     CHECK(hovered.panels[0].lines[0].texts[1].opacity == 0.8f && hovered.panels[0].lines[0].texts[0].live.scale == 1.0f);
     m.pressed = key;
@@ -850,7 +850,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     CHECK(there.size() == 1);
     if (there.size() == 1) CHECK(Near((there[0].rect.left + there[0].rect.right) / 2, 3 * em, 1.5f) && Near(there[0].rect.right - there[0].rect.left, em, 1.5f));
     // Held down, it shrinks as its pressed: says, easing there.
-    placed.view.SetPointer(1, L"", there.empty() ? L"" : there[0].button.key);
+    placed.view.SetPointer(1, {}, there.empty() ? L"" : there[0].button.key);
     placed.view.Tick(Friday(), 1);
     placed.clock += 1.0;
     placed.Draw();
@@ -916,7 +916,8 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     CHECK(s.slider && s.bar && s.button == 0 && Near(s.fraction, 0.4f, 0.001f) && s.length == 4.0f && s.thumb == 0.3f);
     CHECK(r.buttons[0].binds == L"system.volume" && r.buttons[0].step == 0.1f && r.buttons[0].action.empty());
     // Hovered and held, its own hover: and pressed: change it.
-    m.hovered = m.pressed = r.buttons[0].key;
+    m.pressed = r.buttons[0].key;
+    m.hovered = {m.pressed};
     const skin::Text &held = alc::Instance(c, {}).Render(m).panels[0].lines[0].texts[1];
     CHECK(held.thumb == 0.5f && held.thickness == 0.3f);
     // With nothing known it is empty, and system.* has nothing to say.

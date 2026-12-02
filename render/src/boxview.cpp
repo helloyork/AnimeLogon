@@ -1559,7 +1559,9 @@ private:
             Border(item, radii, opacity);
         }
         if (own && !s.backdropFilter.empty()) Glass(item, world, radii);
-        if (b.button >= 0 && s.pointerEvents && (b.tag == L"button")) Press(b.button, Bounds(world, r));
+        // A <button>, or an element with pointer events of its own (skin::Box::pointer): pressed and
+        // hovered where it is drawn.
+        if (b.button >= 0 && s.pointerEvents && (b.tag == L"button" || b.pointer)) Press(b.button, Bounds(world, r));
         // What it holds, cut to its padding box where it clips.
         const bool clip = s.overflowX != css::Overflow::Visible || s.overflowY != css::Overflow::Visible;
         if (clip) {

@@ -2396,7 +2396,7 @@ bool operator==(const Svg &a, const Svg &b) {
 
 bool operator==(const Box &a, const Box &b) {
     if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.button != b.button ||
-        a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
+        a.pointer != b.pointer || a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
         return false;
     if (a.item.has_value() != b.item.has_value() || (a.item && !Same(*a.item, *b.item))) return false;
     if (a.svg != b.svg && (!a.svg || !b.svg || !(*a.svg == *b.svg))) return false;
@@ -2425,7 +2425,10 @@ bool operator==(const Resolved &a, const Resolved &b) {
     return std::equal(a.buttons.begin(), a.buttons.end(), b.buttons.begin(), b.buttons.end(), [](const Button &x, const Button &y) {
         return x.key == y.key && x.action == y.action && x.longpress == y.longpress && x.wheelUp == y.wheelUp &&
                x.wheelDown == y.wheelDown && x.binds == y.binds && x.step == y.step && x.sound == y.sound && x.callPress == y.callPress &&
-               x.callLongpress == y.callLongpress && x.callWheelUp == y.callWheelUp && x.callWheelDown == y.callWheelDown;
+               x.callLongpress == y.callLongpress && x.callWheelUp == y.callWheelUp && x.callWheelDown == y.callWheelDown &&
+               x.pointerDown == y.pointerDown && x.pointerUp == y.pointerUp && x.pointerEnter == y.pointerEnter &&
+               x.pointerLeave == y.pointerLeave && x.callPointerDown == y.callPointerDown && x.callPointerUp == y.callPointerUp &&
+               x.callPointerEnter == y.callPointerEnter && x.callPointerLeave == y.callPointerLeave && x.presses == y.presses;
     }) && a.sounds == b.sounds &&
            // A picture's value carries its id: the same values are the same pictures.
            std::equal(a.pictures.begin(), a.pictures.end(), b.pictures.begin(), b.pictures.end(),

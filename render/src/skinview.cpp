@@ -1301,11 +1301,17 @@ void SkinView::SetSession(bool locked, const std::wstring &user) {
     ++sessionVersion_;
 }
 
-void SkinView::SetPointer(int page, const std::wstring &hovered, const std::wstring &pressed) {
-    if (page == page_ && hovered == hovered_ && pressed == pressed_) return;
+void SkinView::SetPointer(int page, const std::vector<std::wstring> &hovered, const std::wstring &pressed,
+                          const std::vector<std::pair<float, float>> &pointer) {
+    // Where the pointer is matters only to markup that reads Pointer: anything else is not drawn
+    // again as the pointer moves.
+    const bool reads = instance_ && instance_->reads().pointer;
+    const bool moved = reads && pointer != pointer_;
+    if (page == page_ && hovered == hovered_ && pressed == pressed_ && !moved) return;
     page_ = page;
     hovered_ = hovered;
     pressed_ = pressed;
+    if (reads) pointer_ = pointer;
     ++sessionVersion_;
 }
 
@@ -1389,6 +1395,7 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.page = page_;
     moment.hovered = hovered_;
     moment.pressed = pressed_;
+    moment.pointer = pointer_;
     moment.store = &store_;
     moment.secrets = &secrets_;
     moment.pictures = storePictures_.get();
@@ -2775,6 +2782,13 @@ std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
     std::vector<Bound> out;
     if (slot < slots_.size())
         for (const Built &b : slots_[slot].panels) out.insert(out.end(), b.bounds.begin(), b.bounds.end());
+    return out;
+}
+
+std::vector<D2D1_RECT_F> SkinView::PanelBoxes(size_t slot) const {
+    std::vector<D2D1_RECT_F> out;
+    if (slot < slots_.size())
+        for (const Built &b : slots_[slot].panels) out.push_back(b.bounds.empty() ? D2D1_RECT_F{} : b.bounds.front().rect);
     return out;
 }
 

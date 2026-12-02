@@ -86,10 +86,19 @@ public:
     bool Entering() const;
 
     // The button under (`x`, `y`) of slot `slot`'s window, in its pixels, among the instances
-    // `which` names there: the one drawn last, on top, wins. None where no button is.
+    // `which` names there: the one drawn last, on top, wins. Only what takes presses counts (a
+    // button, a slider, an element with on:pointerdown or on:pointerup). None where nothing does.
     std::optional<press::Hit> HitTest(size_t slot, float x, float y, const std::vector<size_t> &which) const;
-    // What each instance's buttons show, as `router` has the pointer (press::Router), for the next
-    // Tick.
+    // Every button and element with pointer events under (`x`, `y`), as HitTest looks, the topmost
+    // last: what the pointer is over (press::Router::Hover).
+    std::vector<press::Hit> HoversAt(size_t slot, float x, float y, const std::vector<size_t> &which) const;
+    // Where the pointer is, for what the instances' markup reads as Pointer: at (`x`, `y`) of slot
+    // `slot`, where the instances `which` are; an instance with a panel there, or `holding` (the
+    // instance whose element the pointer holds down), is told where it is over each of its panels on
+    // that slot, every other is told it is nowhere. Null `at`: the pointer is nowhere.
+    void SetPointerAt(std::optional<size_t> slot, float x, float y, const std::vector<size_t> &which, std::optional<size_t> holding);
+    // What each instance's buttons show, as `router` has the pointer (press::Router), and where the
+    // pointer is over its panels (SetPointerAt), for the next Tick.
     void SetPointer(const press::Router &router);
     // Carries out a page action (alc::PageAfter) for `instance`; true when its page changed.
     bool Turn(size_t instance, const std::wstring &action);
@@ -121,6 +130,8 @@ private:
     std::vector<std::unique_ptr<animelogon::SkinView>> views_;
     // For each view: how many pages its component has (format 1's one), and the page it shows.
     std::vector<int> pages_, page_;
+    // SetPointerAt's, by instance: where the pointer is over each of its panels, empty for nowhere.
+    std::vector<std::vector<std::pair<float, float>>> pointer_;
     std::vector<std::wstring> components_;  // for each view: its component's id, empty for format 1
     // For each view: its <meta paused>, the cap it keeps to now (SetRates), where its clock stopped
     // while it holds still, and the step of its cap it last took sound in.

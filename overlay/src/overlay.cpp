@@ -291,14 +291,15 @@ void DoWallpaper(const animelogon::alc::WallpaperAction &a) {
 // Carries out what pressing answered; `what` names, for the log, what woke the screen. `key`: it is
 // a key press a component took, whose action is not logged, so that the log never says which key.
 // `script`: a frontend script asked for the action (a built-in method), already checked against its
-// <permissions>.
-void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool script = false) {
+// <permissions>. `event`: an element's pointer event (press::Router::TakeEvents), not logged, as the
+// pointer moving about the screen makes them.
+void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool script = false, bool event = false) {
     if (o.wake) {
         g_press.Cancel();
         Wake(what);
     } else if (o.call.script && !o.call.function.empty() && g_pressLayer) {
         // A function of the component's frontend script; its arguments may be someone's own words.
-        ALOG(L"components: %s -- the frontend script's %s", key ? L"a key" : L"a button", o.call.function.c_str());
+        if (!event) ALOG(L"components: %s -- the frontend script's %s", key ? L"a key" : L"a button", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (g_pressFronts) g_pressFronts->Event(o.instance, o.call.function, o.call.args);
     } else if (!o.action.empty() && g_pressLayer && g_pressFronts && g_pressFronts->Bind(o.instance, o.action)) {
@@ -308,7 +309,7 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         // A call of the component's backend: what it does comes back as the component's store, and
         // the button shows its pending: until the answer. Its arguments may be someone's own words:
         // not logged.
-        ALOG(L"components: a button -- service.%s", o.call.function.c_str());
+        if (!event) ALOG(L"components: a button -- service.%s", o.call.function.c_str());
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (g_pressCalls && o.instance < g_pressCallers.size()) {
             g_pressCalls->Call(o.instance, o.button, g_pressCallers[o.instance].first, g_pressCallers[o.instance].second, o.call);
@@ -326,7 +327,7 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
                              (isMedia && media.what == animelogon::alc::MediaAction::What::Progress && !media.relative) ||
                              (isWallpaper && wallpaper.what == animelogon::alc::WallpaperAction::What::Volume && wallpaper.set);
         if (key) ALOG(L"components: a key press went to a component -- the one this time");
-        else if (!dragged) ALOG(L"components: %s -- %s", script ? L"a frontend script" : L"a button", o.action.c_str());
+        else if (!dragged && !event) ALOG(L"components: %s -- %s", script ? L"a frontend script" : L"a button", o.action.c_str());
         // The button's sound, as it does what it says (heard only when the settings let components be).
         if (!o.sound.empty()) g_music.PlayEffect(g_pressLayer->SoundPath(o.instance, o.sound), 1.0f);
         if (o.action == L"wake") {
@@ -349,6 +350,29 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
             g_pressLayer->Turn(o.instance, o.action);
         }
     }
+    if (g_pressLayer) g_pressLayer->SetPointer(g_press);
+}
+
+// Carries out the pointer events the router has made (press::Router::TakeEvents): elements'
+// on:pointerdown, on:pointerup, on:pointerenter and on:pointerleave, in order. One that wakes the
+// screen ends them.
+void ActEvents() {
+    for (const press::Outcome &e : g_press.TakeEvents()) {
+        if (!Pressing()) return;
+        Act(e, L"", false, false, true);
+    }
+}
+
+// The pointer -- the mouse, or a pen or finger -- is at `at`: what it is over (press::Router::Hover)
+// and where it is for the components' Pointer. Null: it has gone, a finger lifted or a pen out of
+// range, and what it was over is left where it was last.
+void PointTo(const POINT *at) {
+    static POINT last{};
+    if (!Pressing()) return;
+    if (at) last = *at;
+    g_press.Hover(at ? g_pressPresenter->HoversAt(*at) : std::vector<press::Hit>{}, last);
+    g_pressPresenter->PointerAt(at, g_press.HoldingInstance());
+    ActEvents();
     if (g_pressLayer) g_pressLayer->SetPointer(g_press);
 }
 
@@ -384,16 +408,23 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
     }
     RECT display{};
     const std::optional<press::Hit> hit = PressableAt(at, &display);
+    PointTo(&at);
     Act(g_press.Move(press::Device::Mouse, at, hit), L"");
     if ((flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding()) {
         const press::Outcome o = g_press.Down(press::Device::Mouse, at, hit, display, PreciseSeconds());
         if (!o.wake) {
             flags &= ~RI_MOUSE_LEFT_BUTTON_DOWN;  // the button has it
             g_pressDevice = press::Device::Mouse;
+            ActEvents();  // its on:pointerdown first
             Act(o, L"");
         }
     }
-    if (flags & RI_MOUSE_LEFT_BUTTON_UP) Act(g_press.Up(press::Device::Mouse, at, hit), L"");
+    if (flags & RI_MOUSE_LEFT_BUTTON_UP) {
+        const press::Outcome o = g_press.Up(press::Device::Mouse, at, hit);
+        ActEvents();  // the on:pointerup of what was pressed, before the press counts
+        Act(o, L"");
+        PointTo(&at);  // nothing is held now: Pointer is only where the pointer is
+    }
     if (flags & RI_MOUSE_WHEEL) Act(g_press.Wheel(hit, (SHORT)input.data.mouse.usButtonData), L"");
     if (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN)) g_press.Cancel();
     return false;
@@ -408,6 +439,7 @@ void SettlePointer() {
     if (!Pressing() || !GetCursorPos(&at)) return;
     RECT display{};
     const std::optional<press::Hit> hit = PressableAt(at, &display);
+    PointTo(&at);
     Act(g_press.Move(press::Device::Mouse, at, hit), L"");
 }
 
@@ -451,7 +483,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 if (const std::optional<press::Hit> hit = PressableAt(at, &display)) {
                     g_pressPointer = GET_POINTERID_WPARAM(wp);
                     g_pressDevice = device;
-                    Act(g_press.Down(device, at, hit, display, PreciseSeconds()), L"");
+                    PointTo(&at);  // what it touched is entered first, as on a web page
+                    const press::Outcome o = g_press.Down(device, at, hit, display, PreciseSeconds());
+                    ActEvents();
+                    Act(o, L"");
                     return DefWindowProcW(hwnd, msg, wp, lp);
                 }
         }
@@ -470,11 +505,30 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const std::optional<press::Hit> hit = PressableAt(at, nullptr);
             if (msg == WM_POINTERUP) {
                 g_pressPointer = 0;
-                Act(g_press.Up(g_pressDevice, at, hit), L"");
+                const press::Outcome o = g_press.Up(g_pressDevice, at, hit);
+                ActEvents();
+                Act(o, L"");
+                // A lifted finger is over nothing; a pen goes on hovering where it is.
+                PointTo(g_pressDevice == press::Device::Touch ? nullptr : &at);
             } else {
+                PointTo(&at);
                 Act(g_press.Move(g_pressDevice, at, hit), L"a swipe up from the bottom edge");
             }
+        } else if (msg == WM_POINTERUPDATE && !g_press.Holding() && Pressing()) {
+            // A pen hovering over the screen, not touching it, hovers as the mouse does; it never wakes.
+            POINTER_INFO info{};
+            if (GetPointerInfo(GET_POINTERID_WPARAM(wp), &info) && info.pointerType == PT_PEN &&
+                !(info.pointerFlags & POINTER_FLAG_INCONTACT)) {
+                at = info.ptPixelLocation;
+                PointTo(&at);
+            }
         }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    case WM_POINTERLEAVE: {
+        // A hovering pen gone out of range is over nothing any more.
+        POINTER_INPUT_TYPE type = PT_POINTER;
+        if (!g_press.Holding() && Pressing() && GetPointerType(GET_POINTERID_WPARAM(wp), &type) && type == PT_PEN) PointTo(nullptr);
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     case keyhook::kWakeMessage:  // a withheld wake key, from the hook thread
