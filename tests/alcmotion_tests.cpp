@@ -615,6 +615,44 @@ TEST(alcmotion_words_wrap_outline_and_glow) {
     CHECK(blue > 1000);
 }
 
+// visibility: hidden hides an element's words -- in a block, in an inline element, in an inline-block
+// -- with their outline, shadows, decorations and an inline element's background, and keeps their
+// room in the line; a visible element in a hidden one shows.
+TEST(alcmotion_hidden_words_take_room_and_show_nothing) {
+    SkinPreview preview;
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    auto draw = [&](const std::wstring &p) {
+        Picture out;
+        const auto c = Compile(L"<div anchor=\"center\" size=\"20\" style=\"font-weight: bold\">" + p + L"</div>");
+        CHECK(c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true, ClockStyle{},
+                                  kUs, Friday(), &out, nullptr));
+        return Where(out.bgra, [](int b, int g, int r) { return r + g + b > 120; }, 640);
+    };
+    const Spot plain = draw(L"<p>HH</p>");
+    CHECK(plain.count > 500);
+    CHECK(draw(L"<p style=\"visibility: hidden\">HH</p>").count == 0);
+    CHECK(draw(L"<p><span style=\"display: inline-block; visibility: hidden\">HH</span></p>").count == 0);
+    CHECK(draw(L"<p><span style=\"display: inline-block; visibility: hidden; padding: 0.2em\"><b>HH</b></span></p>").count == 0);
+    CHECK(draw(L"<p style=\"visibility: hidden; text-decoration: underline overline; -webkit-text-stroke: 0.05em #FFFFFF; "
+               L"text-shadow: 0 0 0.1em #FFFFFF\">HH</p>").count == 0);
+    CHECK(draw(L"<p><span style=\"visibility: hidden; background: #FFFFFF\">HH</span></p>").count == 0);
+    // Its room stays: the words after a hidden inline element or inline-block are where they were.
+    const Spot both = draw(L"<p style=\"text-align: left\">HHHH</p>");
+    const Spot after = draw(L"<p style=\"text-align: left\"><span style=\"visibility: hidden\">HH</span>HH</p>");
+    CHECK(Near((float)after.count, (float)plain.count, plain.count * 0.05f) && Near((float)after.right, (float)both.right, 1.5f));
+    CHECK(after.left > both.left + 10);
+    const Spot afterBlock = draw(L"<p style=\"text-align: left\"><span style=\"display: inline-block; visibility: hidden\">HH</span>HH</p>");
+    CHECK(Near((float)afterBlock.count, (float)plain.count, plain.count * 0.05f) && Near((float)afterBlock.right, (float)both.right, 1.5f));
+    CHECK(afterBlock.left > both.left + 10);
+    // A visible element in a hidden one shows.
+    const Spot shown = draw(L"<p style=\"visibility: hidden; text-align: left\">HH<span style=\"visibility: visible\">HH</span></p>");
+    CHECK(Near((float)shown.count, (float)plain.count, plain.count * 0.05f) && Near((float)shown.right, (float)both.right, 1.5f));
+}
+
 TEST(alcmotion_a_background_cut_to_letters_fills_them) {
     // Read as CSS writes it, and under the name browsers took it first.
     CHECK(Compile(L"<div><p style=\"background: #FF0000; background-clip: text\">a</p></div>") != nullptr);
