@@ -42,7 +42,7 @@ AnimeLogon 使用自己绘制的叠层替换了 Windows 10/11 的锁屏界面，
 
 如需更换，在「主题库」中单击一个主题即可套用。视频、图片和主题包（.altheme）用「导入… › 主题」添加，导入的主题会直接设为当前主题。双击 .altheme 文件也会以同样方式导入。组件用「导入… › 组件」或在组件库中添加，双击 .alcomp 文件也会以同样方式导入。选择主题的「自定义」可以调整壁纸和组件。主题可以导出为 .altheme 文件分享给他人。
 
-在主题库的「轮播」中加入多个主题并开启轮播后，锁屏按设定的间隔（最短 5 分钟）或在每次锁屏后依次更换主题，登录界面背景随之更换。切换只在已登录且未锁定时进行。
+在主题库底部的「轮播」中加入两个或更多主题后，锁屏按设定的间隔（最短 5 分钟）、在每次锁屏后或按时段更换主题，登录界面背景随之更换。切换只在已登录且未锁定时进行。
 
 界面语言可在「设置 > 常规 > 显示语言」中选择：简体中文、繁體中文、English 或日本語，默认跟随 Windows。
 
@@ -53,6 +53,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 - **关闭 Windows 锁屏。** 这是显示视频的必要条件。安装期间，Windows 聚焦和锁屏小组件不可用。
 - **登录界面背景由 AnimeLogon 设置。** 已登录账户的锁屏图片会被设为当前主题的画面，该账户的 Windows 聚焦随之关闭；在 Windows 设置中更改的锁屏图片会被替换。关闭「启用 AnimeLogon」或卸载时，所有账户的锁屏图片和 Windows 聚焦都会恢复原状：已登录的账户立即恢复，其他账户在下次登录时恢复。
 - **导入的视频、图片和主题保存在 AnimeLogon 所安装的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装到该磁盘。卸载时保留的主题会留在原来的磁盘上。
+- **重启后先显示登录界面。** 「设置 › 常规 › 重启后显示登录界面」默认开启：因 Windows 更新等原因重启后，Windows 不再自动登录并锁定。这项设置写入 Windows 策略 `DisableAutomaticRestartSignOn`，关闭该设置时恢复原来的值。
 - **登录时运行系统托盘图标。** 安装程序添加一个对所有账户生效的启动项，卸载时删除。也可以在任务管理器的「启动应用」中禁用。
 - **用 AnimeLogon 打开 .altheme、.alcomp 和 .alplugin 文件。** 安装程序为所有账户注册这些文件类型，卸载时删除。
 - **安装名为 AnimeLogon 的 Windows 服务。** 该服务以本地系统账户运行，随 Windows 启动，负责显示锁屏。关闭「启用 AnimeLogon」后服务停止并改为手动启动，卸载时删除。
@@ -71,12 +72,13 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 
 | 格式 | 说明 |
 |---|---|
-| 组件（`.xml`，根元素 `<component>`） | 主题中绘制在壁纸之上的内容，如时钟、日期、电量、正在播放、倒计时和音频频谱。见[组件格式](skills/animelogon-components/reference/component-format.md)和[组件属性](skills/animelogon-components/reference/attributes.md)（英文）。 |
-| 主题（`theme.xml`）与主题包（`.altheme`） | 主题由一个壁纸和最多 8 个组件组成。主题包是不压缩的 zip 文件，包含主题及其壁纸和组件文件。见[主题与主题包](skills/animelogon-components/reference/theme-package.md)（英文）。 |
+| 组件（格式 2：文件夹中的 `component.alc`，打包为 `.alcomp`） | 主题中绘制在壁纸之上的内容，如时钟、日期、电量、正在播放和待办事项。用 HTML 元素和 CSS 写成，可以带脚本、联网和交互。见[格式 2](skills/animelogon-components/reference/format-2.md)和[CSS](skills/animelogon-components/reference/css.md)（英文）。 |
+| 组件（格式 1：`.xml`，根元素 `<component>`） | AnimeLogon 1.0 的组件格式，仍可导入和使用。见[组件格式](skills/animelogon-components/reference/component-format.md)和[组件属性](skills/animelogon-components/reference/attributes.md)（英文）。 |
+| 主题（`theme.xml`）与主题包（`.altheme`） | 主题由一个壁纸和最多 64 个组件组成。主题包是不压缩的 zip 文件，包含主题及其壁纸、组件、音乐和字体文件。见[主题与主题包](skills/animelogon-components/reference/theme-package.md)（英文）。 |
 | 场景壁纸（`.alscene`） | 当前版本不导入。 |
 | 插件（`.alplugin`） | 由插件自己的程序绘制的场景。该程序在登录界面上以 SYSTEM 身份运行，可以控制整台电脑。在「设置 › 插件」中经过警告和管理员批准后安装；AnimeLogon 不验证插件由谁制作。见[插件格式](skills/animelogon-plugins/reference/plugin-format.md)和[插件程序](skills/animelogon-plugins/reference/engine.md)（英文）。契约版本 `1`。 |
 
-以上格式的版本均为 `format="1"`。AnimeLogon 拒绝无法识别的元素和属性，因此使用了较新版本所增加内容的文件，无法在较早的版本中导入。
+格式 2 的组件，以及带背景音乐、焦点、非默认交叉淡化或超过 8 个组件的主题，写作 `format="2"`；其余格式的版本为 `format="1"`。AnimeLogon 拒绝无法识别的元素和属性，因此使用了较新版本所增加内容的文件，无法在较早的版本中导入。
 
 ### 编写组件
 

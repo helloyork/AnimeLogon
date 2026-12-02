@@ -50,9 +50,9 @@ Double-clicking a .altheme file imports it the same way. Widgets are added with
 imports one the same way. Select **Customize** on a theme to change its wallpaper and widgets.
 Themes can be exported as .altheme files to share.
 
-Add several themes under **Rotation** in the theme library and turn it on, and the lock screen
-switches between them at the interval you set (at least 5 minutes) or after each lock. The sign-in
-screen background changes with them. Themes switch only while someone is signed in and the PC is
+Add two or more themes under **Rotation** at the foot of the theme library, and the lock screen
+switches between them at the interval you set (at least 5 minutes), after each lock or by time
+period. The sign-in screen background changes with them. Themes switch only while someone is signed in and the PC is
 unlocked.
 
 Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English or
@@ -76,6 +76,10 @@ and the number of themes in its menu changed.
   `%ProgramData%\AnimeLogon` on the drive Windows is on, and in `<drive>:\AnimeLogon\Library` on
   another drive. To use another drive, uninstall AnimeLogon and install it again on that drive.
   Themes the uninstall keeps stay on the drive they are on.
+- **The sign-in screen shows after a restart.** **Settings > General > Show the sign-in screen
+  after a restart** is on by default: after a restart, such as for a Windows update, Windows no longer
+  signs in and locks automatically. The setting is the Windows policy
+  `DisableAutomaticRestartSignOn`; turning it off restores the value it had.
 - **The system tray icon runs at sign-in.** The installer adds a startup entry for every account
   and uninstalling removes it. It can also be disabled under **Startup apps** in Task Manager.
 - **.altheme, .alcomp and .alplugin files open with AnimeLogon.** The installer registers the
@@ -100,12 +104,14 @@ programs.
 
 | Format | Description |
 |---|---|
-| Component (`.xml`, root element `<component>`) | What a theme draws over its wallpaper: clocks, dates, battery, now playing, countdowns and audio spectra. See [Component format](skills/animelogon-components/reference/component-format.md) and [Component attributes](skills/animelogon-components/reference/attributes.md). |
+| Component (format 2: `component.alc` in a folder, packed as `.alcomp`) | What a theme draws over its wallpaper: clocks, dates, battery, now playing, tasks and more. Written as HTML elements styled with CSS, with scripts, network access and interaction. See [Format 2](skills/animelogon-components/reference/format-2.md) and [CSS](skills/animelogon-components/reference/css.md). |
+| Component (format 1: `.xml`, root element `<component>`) | The component format of AnimeLogon 1.0, still imported and used. See [Component format](skills/animelogon-components/reference/component-format.md) and [Component attributes](skills/animelogon-components/reference/attributes.md). |
 | Theme (`theme.xml`) and theme package (`.altheme`) | A theme is a wallpaper and up to 64 components. A theme package is an uncompressed zip file that carries a theme with its wallpaper, component, music and font files. See [Themes and theme packages](skills/animelogon-components/reference/theme-package.md). |
 | Scene wallpaper (`.alscene`) | Not imported by the current version. |
 | Plug-in (`.alplugin`) | A scene drawn by a program of its own, which runs as SYSTEM on the sign-in screen and can take over the whole PC. Installed from **Settings › Plug-ins** after a warning and an administrator's approval; nothing verifies who made one. See [Plug-in format](skills/animelogon-plugins/reference/plugin-format.md) and [The engine](skills/animelogon-plugins/reference/engine.md). Contract `1`. |
 
-Each format is at version `format="1"`. AnimeLogon refuses elements and attributes it does not
+A format 2 component, and a theme with background music, a focal point, a crossfade other than the
+default or more than 8 components, say `format="2"`; every other file says `format="1"`. AnimeLogon refuses elements and attributes it does not
 recognize, so a file that uses something added in a later version cannot be imported by an
 earlier one.
 
