@@ -1,0 +1,247 @@
+<meta format="2" name="性能曲线" author="AnimeLogon" category="system"/>
+<!-- How busy the machine has been over the last minute: the processor, memory and the graphics
+     processor, each a small chart of its readings, one a second, under its name, with its reading
+     now at the right of the name; or all of them in one chart, a line of its own colour each, under
+     a key of coloured dots, names and readings. The charts are areas or lines. The readings are kept
+     from when the lock screen comes up, so at first a chart holds only a few of them, at its right,
+     and fills in to the left over the first minute. An item Windows gives no reading for -- the
+     graphics processor where Windows keeps no such counts -- takes no room; with none to show,
+     nothing. The readings are the machine's, so they show on the sign-in screen at startup as on a
+     lock screen. The names are in the clock's language -- Simplified and Traditional Chinese,
+     Japanese, and English for any other.
+
+     The readings move each second and the component is drawn again each time; nothing in it eases,
+     so that it is drawn once a second and not through an animation every second.
+
+     A chart stands from 0 at its foot to 100% at its top, with 60 places, the newest reading at the
+     right. In one chart, the lines lie one over another in the same box, the processor's on top,
+     their areas half as strong as alone so that those under them still show through.
+
+     AnimeLogon's own performance chart, written only with what any component may write, so that it
+     can be the start of one of your own. Its size and where it is are the panel's, which the theme
+     page always offers; everything else is a setting. Each text's font and colour follow the
+     component's until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="cpu" label="CPU" default="true"/>
+    <toggle id="memory" label="内存" default="true"/>
+    <toggle id="gpu" label="GPU" detail="Windows 未提供 GPU 占用数据时不显示。" default="true"/>
+    <toggle id="values" label="当前值" detail="显示各项当前的占用百分比。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="look" label="样式" default="area">
+      <option value="area" label="面积"/>
+      <option value="line" label="折线"/>
+    </choice>
+    <toggle id="merge" label="合并为一张图" detail="各项曲线绘制在同一张图表中，以颜色区分。" default="false"/>
+  </group>
+
+  <group id="curves" label="曲线颜色">
+    <color id="cpu" label="CPU" default="#6CB8FF"/>
+    <color id="memory" label="内存" default="#B99CFF"/>
+    <color id="gpu" label="GPU" default="#5FD6A4"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="label" label="名称">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="value" label="当前值" toggle={Settings.content.values}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="unit" label="百分号大小" detail="相对于数字的大小；为 0 时不显示百分号。" default="0.75" min="0" max="1" step="0.01" unit="times" zero="none"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="chart" label="图表">
+      <number id="width" label="宽度" detail="相对于组件大小。" default="6.5" min="1" max="30" step="0.05" unit="em"/>
+      <number id="height" label="高度" detail="每项单独一张图时图表的高度，相对于组件大小。" default="1.5" min="0.2" max="10" step="0.05" unit="em"/>
+      <number id="merged_height" label="合并图高度" detail="合并为一张图时图表的高度，相对于组件大小。" default="2.6" min="0.2" max="10" step="0.05" unit="em"/>
+      <number id="stroke" label="线宽" detail="曲线的粗细，相对于组件大小。" default="0.07" min="0.01" max="0.5" step="0.005" unit="em"/>
+      <number id="fill" label="面积不透明度" detail="面积样式中曲线下方填充的不透明度；合并为一张图时为此值的一半。" default="0.28" min="0" max="1" step="0.01" unit="percent"/>
+      <toggle id="smooth" label="平滑曲线" detail="以平滑曲线连接各读数。" default="true"/>
+      <color id="track" label="轨道颜色" detail="图表底部的基线。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" detail="为 0 时不显示基线。" default="0.2" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="名称与图表之间的距离，相对于组件大小。" default="0.36" min="0" max="2" step="0.01" unit="em"/>
+      <number id="gap" label="行距" detail="相邻两项之间的距离，相对于组件大小。" default="0.7" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the names need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+{@const names = hant and {"CPU", "記憶體", "GPU"}
+             or zh and {"CPU", "内存", "GPU"}
+             or ja and {"CPU", "メモリ", "GPU"}
+             or {"CPU", "Memory", "GPU"}}
+
+<!-- The items shown, in order: each its name, its reading now (0 to 1), its readings over the last
+     minute and its colour. An item needs both a reading and readings kept. -->
+{@const all = {
+  Settings.content.cpu and System.cpu and System.cpuHistory and {name = names[1], share = System.cpu, history = System.cpuHistory, color = Settings.curves.cpu} or false,
+  Settings.content.memory and System.memory and System.memoryHistory and {name = names[2], share = System.memory, history = System.memoryHistory, color = Settings.curves.memory} or false,
+  Settings.content.gpu and System.gpu and System.gpuHistory and {name = names[3], share = System.gpu, history = System.gpuHistory, color = Settings.curves.gpu} or false}}
+{@const any = all[1] or all[2] or all[3]}
+{@const merged = Settings.layout.merge}
+<!-- The charts' look, the same for each. -->
+{@const smooth = Settings.chart.smooth and "true" or "false"}
+
+{#if any}
+  <div anchor="right"
+     size="2.2"
+     margin="14"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    {#if merged}
+      <!-- One chart: a key of a coloured dot, the name and the reading for each, then the lines. -->
+      <div class="key">
+        {#each all as item}
+          {#if item}
+            <span class="entry">
+              <span class="dot" style="background: {item.color}"></span>
+              <span class="text" style:font-family={Settings.label.font ~= '' and ('"' .. Settings.label.font .. '"') or nil}
+                style="font-weight: {Settings.label.weight}; font-size: {Settings.label.size}rem; color: {Settings.label.color}; opacity: {Settings.label.opacity}; letter-spacing: {Settings.label.tracking}em; top: {-Settings.label.rise}rem; font-style: {Settings.label.style}; text-transform: {Settings.label.case == 'upper' and 'uppercase' or Settings.label.case == 'lower' and 'lowercase' or 'none'}">{item.name}</span>
+              {#if Settings.content.values}
+                <span class="text figure" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+                  style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+                  >{round(item.share * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+              {/if}
+            </span>
+          {/if}
+        {/each}
+      </div>
+      <div class="plot" style="min-width: {Settings.chart.width}rem; height: {Settings.chart.merged_height}rem; margin-top: {Settings.chart.space}rem">
+        {#if Settings.chart.track_opacity > 0}
+          <span class="base" style="height: max(1px, {Settings.chart.stroke / 2}rem); background: {Settings.chart.track}; opacity: {Settings.chart.track_opacity}"></span>
+        {/if}
+        <!-- The last item first, so that the processor's line lies on top. -->
+        {#each {all[3], all[2], all[1]} as item}
+          {#if item}
+            <chart class="curve" kind={Settings.layout.look} values={item.history} min="0" max="1" count="60" smooth={smooth}
+              stroke-width={Settings.chart.stroke} fill-opacity={Settings.chart.fill / 2} style="color: {item.color}"/>
+          {/if}
+        {/each}
+      </div>
+    {:else}
+      <!-- A chart each, its name and reading over it. -->
+      {#each all as item}
+        {#if item}
+          <div class="item" style="width: {Settings.chart.width}rem; --gap: {Settings.chart.gap}rem">
+            <div class="head">
+              <span class="text" style:font-family={Settings.label.font ~= '' and ('"' .. Settings.label.font .. '"') or nil}
+                style="font-weight: {Settings.label.weight}; font-size: {Settings.label.size}rem; color: {Settings.label.color}; opacity: {Settings.label.opacity}; letter-spacing: {Settings.label.tracking}em; top: {-Settings.label.rise}rem; font-style: {Settings.label.style}; text-transform: {Settings.label.case == 'upper' and 'uppercase' or Settings.label.case == 'lower' and 'lowercase' or 'none'}">{item.name}</span>
+              {#if Settings.content.values}
+                <span class="text" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+                  style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+                  >{round(item.share * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+              {/if}
+            </div>
+            <div class="plot" style="height: {Settings.chart.height}rem; margin-top: {Settings.chart.space}rem">
+              {#if Settings.chart.track_opacity > 0}
+                <span class="base" style="height: max(1px, {Settings.chart.stroke / 2}rem); background: {Settings.chart.track}; opacity: {Settings.chart.track_opacity}"></span>
+              {/if}
+              <chart class="curve" kind={Settings.layout.look} values={item.history} min="0" max="1" count="60" smooth={smooth}
+                stroke-width={Settings.chart.stroke} fill-opacity={Settings.chart.fill} style="color: {item.color}"/>
+            </div>
+          </div>
+        {/if}
+      {/each}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* One item under another, or the key over the one chart. */
+  .panel { display: flex; flex-direction: column; align-items: flex-start; }
+  .item + .item { margin-top: var(--gap, 0); }
+  /* An item's name at the left and its reading at the right, on one baseline. */
+  .head { display: flex; justify-content: space-between; align-items: flex-end; white-space: nowrap; }
+  /* The key: one entry beside another, each a dot, the name and the reading. */
+  .key { display: flex; align-items: flex-end; white-space: nowrap; }
+  .entry { display: flex; align-items: flex-end; }
+  .entry + .entry { margin-left: 0.6rem; }
+  .dot { display: block; flex: none; width: 0.3rem; height: 0.3rem; border-radius: 50%; margin-right: 0.2rem; margin-bottom: 0.06rem; }
+  .figure { margin-left: 0.25rem; }
+  /* A chart's box, the base line along its foot; one chart spans the key over it when that is wider. */
+  .plot { position: relative; align-self: stretch; }
+  .base { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 1rem; }
+  .curve { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. A baseline offset moves it from where the row puts it. */
+  .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
+  .unit { margin-left: 0.04em; }
+
+  /* The shade: a soft glow fading out well past it, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
