@@ -1,0 +1,352 @@
+#include "animelogon/webhost.h"
+
+#include <d3d11_1.h>
+#include <dxgi1_2.h>
+#include <sddl.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <new>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/log.h"
+#include "animelogon/paths.h"
+#include "animelogon/sandbox.h"
+#include "animelogon/text.h"
+#include "animelogon/webpak.h"
+#include "protocol.h"
+
+using Microsoft::WRL::ComPtr;
+
+namespace animelogon::web {
+namespace {
+
+bool Fail(std::wstring *why, const std::wstring &what) {
+    if (why) *why = what;
+    return false;
+}
+
+std::wstring Hex(DWORD code) { return Format(L"0x%08X", code); }
+
+}  // namespace
+
+std::wstring Program() { return paths::ModuleDir() + L"\\web\\web.exe"; }
+
+struct Host::State {
+    HANDLE map = nullptr, pak = nullptr;
+    HANDLE shared[ipc::kTextures]{};
+    ipc::Block *block = nullptr;
+    sandbox::Process child;
+    std::wstring run;  // the run's own directory
+    int width = 0, height = 0;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Texture2D> texture[ipc::kTextures], copy;
+    ComPtr<IDXGIKeyedMutex> mutex[ipc::kTextures];
+    ComPtr<ID3D11ShaderResourceView> view;
+    LONG64 taken = 0;  // the sequence of the last frame taken
+    LONG frames = 0;
+    LONG beat = 0;
+    ULONGLONG beatAt = 0;
+    LONG64 audioRead = 0;
+
+    ~State() {
+        if (block) InterlockedExchange(&block->stop, 1);
+        // Time to close the page and shut Chromium down; then the job ends whatever is left.
+        child.End(2000);
+        if (block) UnmapViewOfFile(block);
+        for (HANDLE h : {map, pak, shared[0], shared[1]})
+            if (h) CloseHandle(h);
+        if (!run.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove_all(run, ignored);
+        }
+    }
+
+    template <typename F>
+    void Locked(volatile LONG *sequence, F write) {
+        InterlockedIncrement(sequence);
+        write();
+        InterlockedIncrement(sequence);
+    }
+};
+
+Host::Host() = default;
+Host::~Host() = default;
+
+void Host::Stop() { s_.reset(); }
+
+bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
+    Stop();
+    if (!device || o.width <= 0 || o.height <= 0 || o.width > 16384 || o.height > 16384 || !std::isfinite(o.scale) || o.scale < .5f ||
+        o.scale > 4)
+        return Fail(why, L"invalid web wallpaper canvas");
+    if (!webpak::IsPath(o.page) || o.page.size() >= ipc::kMaxEntryBytes) return Fail(why, L"the web wallpaper's page is no path");
+    if (o.properties.size() > ipc::kMaxProperties) return Fail(why, L"the web wallpaper's properties are too long");
+    if (o.scratch.empty()) return Fail(why, L"no directory for the web wallpaper to write in");
+    auto s = std::make_unique<State>();
+    s->device = device;
+    device->GetImmediateContext(&s->context);
+    s->width = o.width;
+    s->height = o.height;
+
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sandbox::SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr))
+        return Fail(why, L"cannot protect what web.exe shares");
+    SECURITY_ATTRIBUTES sa{sizeof(sa), sd, TRUE};
+    // The pack, checked here as well: a pack that is no pack, or lacks its page, never starts web.exe.
+    SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
+    s->pak = CreateFileW(o.pak.c_str(), GENERIC_READ, FILE_SHARE_READ, &inherit, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (s->pak == INVALID_HANDLE_VALUE) s->pak = nullptr;
+    webpak::Index index;
+    bool ok = s->pak && webpak::ReadIndex(s->pak, &index, why);
+    if (ok && !webpak::Find(index, o.page)) ok = Fail(why, L"web.pak has no " + FromUtf8(o.page));
+    if (!ok) {
+        LocalFree(sd);
+        return why && !why->empty() ? false : Fail(why, L"web.pak cannot be opened");
+    }
+
+    s->map = CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, (DWORD)sizeof(ipc::Block), nullptr);
+    if (s->map) s->block = static_cast<ipc::Block *>(MapViewOfFile(s->map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ipc::Block)));
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC ad{};
+    ok = s->block && SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&dxgi))) && SUCCEEDED(dxgi->GetAdapter(&adapter)) &&
+         SUCCEEDED(adapter->GetDesc(&ad));
+    for (UINT i = 0; ok && i < ipc::kTextures; ++i) {
+        D3D11_TEXTURE2D_DESC d{};
+        d.Width = o.width;
+        d.Height = o.height;
+        d.MipLevels = d.ArraySize = 1;
+        d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        d.SampleDesc.Count = 1;
+        d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        d.MiscFlags = D3D11_RESOURCE_MISC_SHARED_NTHANDLE | D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+        ComPtr<IDXGIResource1> resource;
+        ok = SUCCEEDED(device->CreateTexture2D(&d, nullptr, &s->texture[i])) && SUCCEEDED(s->texture[i].As(&resource)) &&
+             SUCCEEDED(resource->CreateSharedHandle(&sa, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, &s->shared[i])) &&
+             SUCCEEDED(s->texture[i].As(&s->mutex[i]));
+    }
+    if (ok) {
+        D3D11_TEXTURE2D_DESC d{};
+        s->texture[0]->GetDesc(&d);
+        d.MiscFlags = 0;
+        ok = SUCCEEDED(device->CreateTexture2D(&d, nullptr, &s->copy)) &&
+             SUCCEEDED(device->CreateShaderResourceView(s->copy.Get(), nullptr, &s->view));
+    }
+    LocalFree(sd);
+    if (!ok) return Fail(why, L"cannot create what web.exe shares");
+
+    // Made in place: the block is about a megabyte, too large to build on the stack and copy.
+    ipc::Block &b = *new (s->block) ipc::Block();
+    b.width = (uint32_t)o.width;
+    b.height = (uint32_t)o.height;
+    b.scale = o.scale;
+    b.adapter = ad.AdapterLuid;
+    b.flags = o.ignoreGpuBlocklist ? ipc::kIgnoreGpuBlocklist : 0;
+    b.fps = std::clamp(o.fps, 1, ipc::kMaxFps);
+    strncpy_s(b.entry, o.page.c_str(), _TRUNCATE);
+    strncpy_s(b.locale, o.locale == kChinese ? kChinese : kEnglish, _TRUNCATE);
+    b.propertiesBytes = (uint32_t)o.properties.size();
+    memcpy(b.properties, o.properties.data(), o.properties.size());
+    b.propertiesSequence = 2;
+
+    // The run's own directory, the only place the container may write.
+    s->run = o.scratch + Format(L"\\web-%lu-%llu", GetCurrentProcessId(), GetTickCount64());
+    std::error_code made;
+    std::filesystem::create_directories(s->run, made);
+    if (made) return Fail(why, L"the web wallpaper's directory cannot be made: " + s->run);
+
+    sandbox::Options so;
+    so.program = o.program.empty() ? Program() : o.program;
+    so.arguments = Format(L"--al-block=%llu --al-textures=%llu,%llu --al-pak=%llu --al-cache=\"%s\"", (unsigned long long)(uintptr_t)s->map,
+                          (unsigned long long)(uintptr_t)s->shared[0], (unsigned long long)(uintptr_t)s->shared[1],
+                          (unsigned long long)(uintptr_t)s->pak, s->run.c_str());
+    so.inherit = {s->map, s->shared[0], s->shared[1], s->pak};
+    so.memory = o.memory;
+    so.memoryForWholeJob = true;
+    so.processes = std::max(1, o.processes);
+    so.writable = {s->run};
+    so.profile = L"AnimeLogon.Web";
+    so.displayName = L"AnimeLogon Web Wallpaper";
+    so.description = L"Isolated web wallpaper renderer";
+    so.stationPrefix = L"AnimeLogonWeb";
+    so.desktopPrefix = L"Web";
+    if (!s->child.Start(so, why)) return false;
+    ALOG(L"web: AppContainer child %lu, no capabilities, private desktop, up to %d processes and %llu MiB", s->child.id(), so.processes,
+         so.memory >> 20);
+    s_ = std::move(s);
+    return true;
+}
+
+bool Host::Poll() {
+    if (!s_) return false;
+    bool held[ipc::kTextures]{};
+    int newest = -1;
+    for (UINT i = 0; i < ipc::kTextures; ++i) {
+        held[i] = s_->mutex[i]->AcquireSync(1, 0) == S_OK;
+        if (held[i] && s_->block->textureSequence[i] > s_->taken &&
+            (newest < 0 || s_->block->textureSequence[i] > s_->block->textureSequence[newest]))
+            newest = (int)i;
+    }
+    if (newest >= 0) {
+        s_->context->CopyResource(s_->copy.Get(), s_->texture[newest].Get());
+        s_->context->Flush();
+        s_->taken = s_->block->textureSequence[newest];
+        ++s_->frames;
+    }
+    for (UINT i = 0; i < ipc::kTextures; ++i)
+        if (held[i]) s_->mutex[i]->ReleaseSync(0);
+    return newest >= 0;
+}
+
+ID3D11ShaderResourceView *Host::View() const { return s_ && s_->frames ? s_->view.Get() : nullptr; }
+ID3D11Texture2D *Host::Texture() const { return s_ && s_->frames ? s_->copy.Get() : nullptr; }
+LONG Host::Frames() const { return s_ ? s_->frames : 0; }
+bool Host::Drawing() const { return s_ && s_->block->state == ipc::kDrawing; }
+bool Host::SoftwareFrames() const { return s_ && s_->block->softwareFrames > 0; }
+int Host::width() const { return s_ ? s_->width : 0; }
+int Host::height() const { return s_ ? s_->height : 0; }
+
+std::vector<uint8_t> Host::Bitmap(std::wstring *why) const {
+    if (!s_ || !s_->frames) {
+        Fail(why, L"no web wallpaper frame");
+        return {};
+    }
+    D3D11_TEXTURE2D_DESC d{};
+    s_->copy->GetDesc(&d);
+    d.BindFlags = 0;
+    d.Usage = D3D11_USAGE_STAGING;
+    d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ComPtr<ID3D11Texture2D> t;
+    if (FAILED(s_->device->CreateTexture2D(&d, nullptr, &t))) return {};
+    s_->context->CopyResource(t.Get(), s_->copy.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};
+    if (FAILED(s_->context->Map(t.Get(), 0, D3D11_MAP_READ, 0, &m))) return {};
+    std::vector<uint8_t> pixels((size_t)s_->width * s_->height * 4);
+    for (int y = 0; y < s_->height; ++y)
+        memcpy(pixels.data() + (size_t)y * s_->width * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)s_->width * 4);
+    s_->context->Unmap(t.Get(), 0);
+    // The page is opaque: what Chromium leaves in the alpha channel is not the picture's.
+    for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
+    return bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
+}
+
+Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
+    if (!s_) {
+        Fail(why, L"web.exe is not running");
+        return Failure::Exited;
+    }
+    const ipc::Block &b = *s_->block;
+    auto said = [&](const std::wstring &fallback) {
+        const std::wstring error(b.error, wcsnlen_s(b.error, std::size(b.error)));
+        return error.empty() ? fallback : error;
+    };
+    const sandbox::JobEvents events = s_->child.Events();
+    if (!s_->child.Running()) {
+        Fail(why, said(L"web.exe ended (" + Hex(s_->child.ExitCode()) + L")"));
+        return Failure::Exited;
+    }
+    if (b.state == ipc::kFailed) {
+        Fail(why, said(L"web.exe could not show the page"));
+        return Failure::Refused;
+    }
+    if (events.crashed) {
+        Fail(why, L"one of web.exe's processes crashed (" + Hex(events.crashCode) + L")");
+        return Failure::Crashed;
+    }
+    if (events.memoryLimit || events.processLimit) {
+        Fail(why, events.memoryLimit ? L"web.exe reached its memory limit" : L"web.exe reached its process limit");
+        return Failure::Limit;
+    }
+    if (b.gone) {
+        Fail(why, said(L"the page's process ended"));
+        return Failure::Gone;
+    }
+    if (b.unresponsive) {
+        Fail(why, L"the page stopped answering");
+        return Failure::Unresponsive;
+    }
+    const ULONGLONG now = GetTickCount64();
+    if (b.heartbeat != s_->beat) {
+        s_->beat = b.heartbeat;
+        s_->beatAt = now;
+    } else if (s_->beat && now - s_->beatAt > heartbeatMs) {
+        Fail(why, L"web.exe stopped answering");
+        return Failure::Stopped;
+    }
+    return Failure::None;
+}
+
+void Host::SetPaused(bool paused) {
+    if (s_) InterlockedExchange(&s_->block->paused, paused ? 1 : 0);
+}
+
+void Host::SetFps(int fps) {
+    if (s_) InterlockedExchange(&s_->block->fps, std::clamp(fps, 1, ipc::kMaxFps));
+}
+
+void Host::Pointer(uint32_t kind, float x, float y, float delta) {
+    if (!s_ || !std::isfinite(x) || !std::isfinite(y)) return;
+    ipc::Block &b = *s_->block;
+    ipc::Pointer &p = b.pointer[b.pointerWritten % ipc::kMaxPointer];
+    p.kind = kind;
+    p.x = x;
+    p.y = y;
+    p.delta = std::isfinite(delta) ? delta : 0;
+    InterlockedIncrement(&b.pointerWritten);
+}
+
+void Host::Spectrum(const float *levels) {
+    if (!s_ || !levels) return;
+    s_->Locked(&s_->block->spectrumSequence, [&] { std::copy(levels, levels + ipc::kSpectrumBands, s_->block->spectrum); });
+}
+
+void Host::SetProperties(const std::string &json) {
+    if (!s_ || json.size() > ipc::kMaxProperties) return;
+    s_->Locked(&s_->block->propertiesSequence, [&] {
+        s_->block->propertiesBytes = (uint32_t)json.size();
+        memcpy(s_->block->properties, json.data(), json.size());
+    });
+}
+
+size_t Host::Audio(float *out, size_t frames) {
+    if (!s_) return 0;
+    const LONG64 written = s_->block->audioWritten;
+    // Sound the ring has already overwritten is lost; what is left starts at the oldest kept.
+    if (written - s_->audioRead > (LONG64)ipc::kRingFrames) s_->audioRead = written - ipc::kRingFrames;
+    const size_t n = (size_t)std::min<LONG64>(written - s_->audioRead, (LONG64)frames);
+    for (size_t i = 0; i < n; ++i) {
+        const float *from = s_->block->audio + ((s_->audioRead + i) % ipc::kRingFrames) * ipc::kRingChannels;
+        out[i * 2] = from[0];
+        out[i * 2 + 1] = from[1];
+    }
+    s_->audioRead += n;
+    return n;
+}
+
+int Host::Rate() const { return s_ ? s_->block->audioRate : 0; }
+
+std::vector<Region> Host::Regions() const {
+    std::vector<Region> out;
+    if (!s_) return out;
+    const ipc::Block &b = *s_->block;
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        const LONG before = b.regionsSequence;
+        if (before & 1) continue;
+        MemoryBarrier();
+        const uint32_t n = std::min<uint32_t>(b.regionCount, ipc::kMaxRegions);
+        out.clear();
+        for (uint32_t i = 0; i < n; ++i) {
+            const ipc::Region &r = const_cast<const ipc::Region &>(b.regions[i]);
+            out.push_back({r.x, r.y, r.width, r.height});
+        }
+        MemoryBarrier();
+        if (b.regionsSequence == before) return out;
+    }
+    return {};
+}
+
+}  // namespace animelogon::web
