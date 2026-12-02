@@ -2043,10 +2043,12 @@ void Library::WriteOpen(json::Writer &w) const {
                 w.Member(L"id", s.id).Member(L"kind", KindName(s.kind)).Member(L"label", Said(skin, s.label));
                 w.Member(L"detail", Said(skin, s.detail)).Member(L"folded", Folded(skin, s.id));
                 w.Member(L"content", Content(skin, s));
-                // A format 2 setting's place on the page (alc.h): its group, the switch it shows under
-                // and in which state, and the setting whose value it takes until set.
+                // A format 2 setting's place on the page (alc.h): its group, the switch or the choice it
+                // shows under and in which state (the option chosen), and the setting whose value it
+                // takes until set.
                 if (!s.group.empty()) w.Member(L"groupId", s.group);
                 if (!s.parent.empty()) w.Member(L"parent", s.parent).Member(L"whileOff", s.whileOff);
+                if (!s.whileOption.empty()) w.Member(L"whileOption", s.whileOption);
                 if (!s.unit.empty()) w.Member(L"unit", s.unit);
                 if (s.zeroNone) w.Member(L"zeroNone", true);
                 if (!s.follows.empty()) {

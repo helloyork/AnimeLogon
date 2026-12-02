@@ -18,6 +18,7 @@
 #include <string>
 
 #include "animelogon/alcrender.h"
+#include "animelogon/alctext.h"
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
 #include "animelogon/image.h"
@@ -1931,6 +1932,31 @@ TEST(alcmotion_settings_tree_and_ready_made_groups) {
     CHECK(Fails(L"<settings><number id=\"n\" label=\"N\" while=\"off\"/></settings>", L"while is for a setting written in a <toggle>"));
     CHECK(Fails(L"<settings><toggle id=\"t\" label=\"T\"><toggle id=\"u\" label=\"U\"><number id=\"n\" label=\"N\"/></toggle></toggle></settings>",
                 L"a toggle in a toggle holds nothing"));
+    // Settings in an option hold none of their own, and the options of a choice in a switch or in
+    // an option hold none.
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><toggle id=\"u\" label=\"U\">"
+                L"<number id=\"n\" label=\"N\"/></toggle></option></choice></settings>",
+                L"a toggle in an <option> holds nothing"));
+    CHECK(Fails(L"<settings><toggle id=\"t\" label=\"T\"><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\">"
+                L"<number id=\"n\" label=\"N\"/></option></choice></toggle></settings>",
+                L"the options of a choice in a toggle hold nothing"));
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><choice id=\"d\" label=\"D\">"
+                L"<option value=\"x\" label=\"X\"><number id=\"n\" label=\"N\"/></option></choice></option></choice></settings>",
+                L"the options of a choice in an <option> hold nothing"));
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><number id=\"n\" label=\"N\" while=\"off\"/>"
+                L"</option></choice></settings>",
+                L"one written in an <option> shows while that option is chosen"));
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><group id=\"g\" label=\"G\"/></option></choice></settings>",
+                L"an <option> holds settings, not <group>"));
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><shadow/></option></choice></settings>",
+                L"an <option> holds settings, not <shadow>"));
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><number id=\"c\" label=\"N\"/></option></choice></settings>",
+                L"the setting c is declared twice"));
+    CHECK(Fails(L"<settings><choice id=\"c\" label=\"C\"><option value=\"a\" label=\"A\"><number id=\"n\" label=\"N\"/></option>"
+                L"<option value=\"b\" label=\"B\"><number id=\"n\" label=\"N\"/></option></choice></settings>",
+                L"the setting n is declared twice"));
+    CHECK(Fails(L"<settings><number id=\"n\" label=\"N\"><number id=\"m\" label=\"M\"/></number></settings>",
+                L"only a toggle or an <option> holds settings"));
     CHECK(Fails(L"<settings><color id=\"a\" label=\"A\" default={Settings.b}/></settings>", L"which is not a setting"));
     CHECK(Fails(L"<settings><color id=\"a\" label=\"A\" default={Settings.n}/><number id=\"n\" label=\"N\"/></settings>", L"a setting of another kind"));
     CHECK(Fails(L"<settings><color id=\"a\" label=\"A\" default={Settings.b}/><color id=\"b\" label=\"B\" default={Settings.a}/></settings>",
@@ -1951,6 +1977,68 @@ TEST(alcmotion_settings_tree_and_ready_made_groups) {
     std::wstring many = L"<settings>";
     for (int i = 0; i < 257; ++i) many += L"<toggle id=\"t" + std::to_wstring(i) + L"\" label=\"T\"/>";
     CHECK(Fails(many + L"</settings>", L"at most 256 settings"));
+}
+
+// The options of a choice hold the settings shown while each is chosen: read as the others where
+// they are written, kept under their keys, in the order written after the choice, and told to the
+// settings app with the option they show under.
+TEST(alcmotion_settings_under_an_option) {
+    const auto c = Compile(LR"(<settings>
+  <choice id="look" label="Look" default="solid">
+    <option value="solid" label="Solid"/>
+    <option value="outline" label="Outline">
+      <number id="stroke" label="Width" default="0.02" min="0.005" max="0.1" step="0.005"/>
+    </option>
+    <option value="gradient" label="Gradient">
+      <colors id="gradient" label="Gradient" default="#FF0000 0%, #0000FF 100%"/>
+      <choice id="direction" label="Direction" default="right">
+        <option value="right" label="Right"/>
+        <option value="down" label="Down"/>
+      </choice>
+    </option>
+  </choice>
+  <toggle id="plate" label="Plate" default="false">
+    <number id="strength" label="Strength" default="0.3" min="0" max="1" step="0.01"/>
+  </toggle>
+  <group id="title" label="Title">
+    <choice id="case" label="Case" default="none">
+      <option value="none" label="As written"/>
+      <option value="upper" label="Upper">
+        <number id="tracking" label="Tracking" default="0.05" min="0" max="0.5" step="0.005"/>
+      </option>
+    </choice>
+  </group>
+</settings>
+<div><p>{Settings.look} {Settings.stroke} {Settings.direction} {Settings.title.tracking}</p></div>)");
+    CHECK(c != nullptr);
+    if (!c) return;
+    std::vector<std::wstring> order;
+    for (const alc::Setting &s : c->settings) order.push_back(s.id);
+    CHECK((order == std::vector<std::wstring>{L"look", L"stroke", L"gradient", L"direction", L"plate", L"strength", L"title.case", L"title.tracking"}));
+    const alc::Setting *stroke = c->FindSetting(L"stroke"), *gradient = c->FindSetting(L"gradient");
+    const alc::Setting *direction = c->FindSetting(L"direction"), *tracking = c->FindSetting(L"title.tracking");
+    CHECK(stroke && stroke->parent == L"look" && stroke->whileOption == L"outline" && !stroke->whileOff && stroke->group.empty());
+    CHECK(gradient && gradient->parent == L"look" && gradient->whileOption == L"gradient");
+    CHECK(direction && direction->parent == L"look" && direction->whileOption == L"gradient" && direction->options.size() == 2);
+    CHECK(tracking && tracking->parent == L"title.case" && tracking->whileOption == L"upper" && tracking->group == L"title");
+    // A switch's settings have no option; the choice itself is under nothing and keeps its options.
+    const alc::Setting *strength = c->FindSetting(L"strength"), *look = c->FindSetting(L"look");
+    CHECK(strength && strength->parent == L"plate" && strength->whileOption.empty());
+    CHECK(look && look->parent.empty() && look->whileOption.empty() && look->options.size() == 3 && look->options[1].value == L"outline");
+    // The markup reads them all, whichever option is chosen.
+    CHECK(boxes::Words(alc::Instance(c, {}).Render(At())) == L"solid 0.02 right 0.05");
+    CHECK(boxes::Words(alc::Instance(c, {{L"look", L"outline"}, {L"stroke", L"0.05"}})
+                           .Render(At())) == L"outline 0.05 right 0.05");
+    // The settings app is told where each shows.
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    const skin::Setting *shown = s.Find(L"stroke"), *cased = s.Find(L"title.tracking");
+    CHECK(shown && shown->parent == L"look" && shown->whileOption == L"outline" && !shown->whileOff);
+    CHECK(cased && cased->parent == L"title.case" && cased->whileOption == L"upper" && cased->group == L"title");
+    CHECK(s.Find(L"strength") && s.Find(L"strength")->whileOption.empty());
+    // Their words are the component's texts to translate.
+    const std::vector<std::wstring> texts = alc::Texts(*c);
+    for (const wchar_t *word : {L"Width", L"Gradient", L"Direction", L"Down", L"Tracking"})
+        CHECK(std::find(texts.begin(), texts.end(), word) != texts.end());
 }
 
 // How the page shows a number: in a unit, and None at 0.

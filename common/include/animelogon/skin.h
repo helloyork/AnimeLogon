@@ -66,9 +66,11 @@ struct Setting {
     std::vector<Option> options;       // Choice; a Toggle has "on" then "off"
     double min = 0, max = 100, step = 1;  // Number
     // A format 2 setting's place in its component's page and its default (alc::Setting): the group it
-    // is in, the switch it is under and in which state it shows, and the setting it follows.
+    // is in, the switch or the choice it is under and in which state it shows (the switch off, or the
+    // option of the choice chosen), and the setting it follows.
     std::wstring group, parent, follows;
     bool whileOff = false;
+    std::wstring whileOption;
     // A format 2 number's unit and whether it says None at 0, for the page (alc::Setting).
     std::wstring unit;
     bool zeroNone = false;
