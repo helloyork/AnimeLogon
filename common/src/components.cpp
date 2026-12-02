@@ -33,7 +33,8 @@ struct BuiltInFile {
 
 // The order the component library lists the built-in ones in.
 const wchar_t *const kBuiltInOrder[] = {kClockComponent, L"battery", L"media", L"countdown", L"spectrum",
-                                        L"clock_analog", L"date_card", L"media_card", L"battery_ring", L"greeting"};
+                                        L"clock_analog", L"date_card", L"media_card", L"battery_ring", L"greeting",
+                                        L"media_controls"};
 
 const BuiltInFile *BuiltInAlc(const std::wstring &id) {
     for (const BuiltInFile &f : kBuiltInFiles)
