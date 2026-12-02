@@ -197,6 +197,10 @@ target_sources(animelogon_tests PRIVATE userdata_tests.cpp ${PROJECT_SOURCE_DIR}
 target_sources(animelogon_tests PRIVATE app_picture_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/pictures.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/livespectrum.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scene_host)
+# The lock-screen preview's components that take input, on the logon screen's own component layer
+# and press router.
+target_sources(animelogon_tests PRIVATE lock_session_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/locksession.cpp
+                                        ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp)
 # A theme's preview: the cover the Steam Workshop takes, and the clip with the wallpaper's video and
 # sound, drawn by the same renderer and encoded on the processor.
 target_sources(animelogon_tests PRIVATE themepreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/themepreview.cpp)

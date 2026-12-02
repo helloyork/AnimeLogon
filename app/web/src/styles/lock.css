@@ -60,3 +60,10 @@
 /* A plugin's characters: over the components on the lock screen, placed with each frame (media.tsx
    SceneFrames); on the sign-in screen, its whole layer over the sketch. */
 .lock-characters { position: absolute; display: none; pointer-events: none; }
+/* Components that take input: a pen or finger dragging a slider drags it, rather than scrolling or
+   zooming the page. Each shown live where its frame says (LockPreview.tsx LiveComponent). */
+.lock.lock-input { touch-action: none; }
+.lock-live { position: absolute; display: none; max-width: none; pointer-events: none; }
+/* The display a component turned off: dark until the next press or key, as the display stays off
+   until the next input. Under the preview's own words and buttons. */
+.lock-dark { position: absolute; inset: 0; z-index: 2; background: #000; }

@@ -102,6 +102,12 @@ public:
     void SetPointer(const press::Router &router);
     // Carries out a page action (alc::PageAfter) for `instance`; true when its page changed.
     bool Turn(size_t instance, const std::wstring &action);
+    // Everything `instance` last drew in slot `slot` can touch (SkinView::Reach); false when it drew
+    // nothing there. And whether it is moving on its own, so must be drawn again: easing, playing a
+    // transition or an animated image, scrolling words, a spectrum (the settings app's lock-screen
+    // preview draws each instance apart).
+    bool Reach(size_t instance, size_t slot, D2D1_RECT_F *area) const;
+    bool Moving(size_t instance) const;
 
     // A sound to play: the file it is kept in, and how loud, 0..1.
     struct Sound {
