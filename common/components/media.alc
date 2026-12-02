@@ -293,66 +293,107 @@
   <media allow="read" description="显示正在播放的标题、艺术家和进度"/>
 </permissions>
 
-<panel anchor="bottom-left" size="2.4" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation texteffects shadow halo reflection">
-    <backdrop opacity={Settings.plate and Settings.plate_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
-              radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
-            blur={Settings.backdrop.blur}/>
-  <line>
+<div anchor="bottom-left"
+     size="2.4"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  <div class="row">
     {#if Settings.title_icon.show}
-      <text font={Settings.title_icon.font} weight={Settings.title_icon.weight} size={Settings.title_icon.size} color={Settings.title_icon.color}
-                opacity={Settings.title_icon.opacity} tracking={Settings.title_icon.tracking} rise={Settings.title_icon.rise} max={Settings.title_icon.max}
-                figures={Settings.title_icon.figures} style={Settings.title_icon.style} case={Settings.title_icon.case} hang={Settings.title_icon.hang}>{Media.glyph}</text>
+      {#if (Media.glyph or '') ~= ''}<span class="text" class:hang={Settings.title_icon.hang == true or Settings.title_icon.hang == 'true'} class:capped={Settings.title_icon.max > 0} style:max-width={Settings.title_icon.max > 0 and (Settings.title_icon.max .. 'rem') or nil} style:font-family={Settings.title_icon.font ~= '' and ('"' .. Settings.title_icon.font .. '"') or nil}
+        style="font-weight: {Settings.title_icon.weight}; font-size: {Settings.title_icon.size}rem; color: {Settings.title_icon.color}; opacity: {Settings.title_icon.opacity}; letter-spacing: {Settings.title_icon.tracking}em; vertical-align: {Settings.title_icon.rise}rem; font-variant-numeric: {Settings.title_icon.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title_icon.style}; text-transform: {Settings.title_icon.case == 'upper' and 'uppercase' or Settings.title_icon.case == 'lower' and 'lowercase' or 'none'}; --lead: {Settings.title.space}rem"><span class="hung">{Media.glyph}</span></span>{/if}
     {/if}
     {#if Settings.title.show}
-      <text font={Settings.title.font} weight={Settings.title.weight} size={Settings.title.size} color={Settings.title.color}
-                opacity={Settings.title.opacity} tracking={Settings.title.tracking} rise={Settings.title.rise} max={Settings.title.max}
-                figures={Settings.title.figures} style={Settings.title.style} case={Settings.title.case} space={Settings.title.space}>{Media.title}</text>
+      {#if (Media.title or '') ~= ''}<span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+        style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {Settings.title.color}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.title.space}rem">{Media.title}</span>{/if}
     {/if}
     {#if not Media.title and Settings.content.idle}
-      <text font={Settings.idle_icon.font} weight={Settings.idle_icon.weight} size={Settings.idle_icon.size} color={Settings.idle_icon.color}
-                opacity={Settings.idle_icon.opacity} tracking={Settings.idle_icon.tracking} rise={Settings.idle_icon.rise} max={Settings.idle_icon.max}
-                figures={Settings.idle_icon.figures} style={Settings.idle_icon.style} case={Settings.idle_icon.case} space={Settings.idle_icon.space}>&#xEC4F;</text>
-      <text font={Settings.idle_status.font} weight={Settings.idle_status.weight} size={Settings.idle_status.size} color={Settings.idle_status.color}
-                opacity={Settings.idle_status.opacity} tracking={Settings.idle_status.tracking} rise={Settings.idle_status.rise} max={Settings.idle_status.max}
-                figures={Settings.idle_status.figures} style={Settings.idle_status.style} case={Settings.idle_status.case} space={Settings.idle_status.space}>{Media.status}</text>
+      <span class="text" class:capped={Settings.idle_icon.max > 0} style:max-width={Settings.idle_icon.max > 0 and (Settings.idle_icon.max .. 'rem') or nil} style:font-family={Settings.idle_icon.font ~= '' and ('"' .. Settings.idle_icon.font .. '"') or nil}
+        style="font-weight: {Settings.idle_icon.weight}; font-size: {Settings.idle_icon.size}rem; color: {Settings.idle_icon.color}; opacity: {Settings.idle_icon.opacity}; letter-spacing: {Settings.idle_icon.tracking}em; vertical-align: {Settings.idle_icon.rise}rem; font-variant-numeric: {Settings.idle_icon.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.idle_icon.style}; text-transform: {Settings.idle_icon.case == 'upper' and 'uppercase' or Settings.idle_icon.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.idle_icon.space}rem">&#xEC4F;</span>
+      {#if (Media.status or '') ~= ''}<span class="text" class:capped={Settings.idle_status.max > 0} style:max-width={Settings.idle_status.max > 0 and (Settings.idle_status.max .. 'rem') or nil} style:font-family={Settings.idle_status.font ~= '' and ('"' .. Settings.idle_status.font .. '"') or nil}
+        style="font-weight: {Settings.idle_status.weight}; font-size: {Settings.idle_status.size}rem; color: {Settings.idle_status.color}; opacity: {Settings.idle_status.opacity}; letter-spacing: {Settings.idle_status.tracking}em; vertical-align: {Settings.idle_status.rise}rem; font-variant-numeric: {Settings.idle_status.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.idle_status.style}; text-transform: {Settings.idle_status.case == 'upper' and 'uppercase' or Settings.idle_status.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.idle_status.space}rem">{Media.status}</span>{/if}
     {/if}
-  </line>
+  </div>
   {#if Media.artist}
-    <line gap={Settings.artist.gap}>
+    <div class="row" style="--gap: {Settings.artist.gap}rem">
       {#if Settings.content.artist}
-        <text font={Settings.artist.font} weight={Settings.artist.weight} size={Settings.artist.size} color={Settings.artist.color}
-                opacity={Settings.artist.opacity} tracking={Settings.artist.tracking} rise={Settings.artist.rise} max={Settings.artist.max}
-                figures={Settings.artist.figures} style={Settings.artist.style} case={Settings.artist.case}>{Media.artist}</text>
+        {#if (Media.artist or '') ~= ''}<span class="text" class:capped={Settings.artist.max > 0} style:max-width={Settings.artist.max > 0 and (Settings.artist.max .. 'rem') or nil} style:font-family={Settings.artist.font ~= '' and ('"' .. Settings.artist.font .. '"') or nil}
+        style="font-weight: {Settings.artist.weight}; font-size: {Settings.artist.size}rem; color: {Settings.artist.color}; opacity: {Settings.artist.opacity}; letter-spacing: {Settings.artist.tracking}em; vertical-align: {Settings.artist.rise}rem; font-variant-numeric: {Settings.artist.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.artist.style}; text-transform: {Settings.artist.case == 'upper' and 'uppercase' or Settings.artist.case == 'lower' and 'lowercase' or 'none'}">{Media.artist}</span>{/if}
       {/if}
       {#if Media.album and Settings.content.album}
-        <text font={Settings.album.font} weight={Settings.album.weight} size={Settings.album.size} color={Settings.album.color}
-                opacity={Settings.album.opacity} tracking={Settings.album.tracking} rise={Settings.album.rise} max={Settings.album.max}
-                figures={Settings.album.figures} style={Settings.album.style} case={Settings.album.case} space={Settings.album.space}>{"  ·  " .. Media.album}</text>
+        {#if ("  ·  " .. Media.album or '') ~= ''}<span class="text" class:capped={Settings.album.max > 0} style:max-width={Settings.album.max > 0 and (Settings.album.max .. 'rem') or nil} style:font-family={Settings.album.font ~= '' and ('"' .. Settings.album.font .. '"') or nil}
+        style="font-weight: {Settings.album.weight}; font-size: {Settings.album.size}rem; color: {Settings.album.color}; opacity: {Settings.album.opacity}; letter-spacing: {Settings.album.tracking}em; vertical-align: {Settings.album.rise}rem; font-variant-numeric: {Settings.album.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.album.style}; text-transform: {Settings.album.case == 'upper' and 'uppercase' or Settings.album.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.album.space}rem">{"  ·  " .. Media.album}</span>{/if}
       {/if}
-    </line>
+    </div>
   {/if}
   {#if Media.progress}
-    <line gap={Settings.state_icon.gap}>
+    <div class="row" style="--gap: {Settings.state_icon.gap}rem">
       {#if Settings.content.icon}
-        <text font={Settings.state_icon.font} weight={Settings.state_icon.weight} size={Settings.state_icon.size} color={Settings.state_icon.color}
-                opacity={Settings.state_icon.opacity} tracking={Settings.state_icon.tracking} rise={Settings.state_icon.rise} max={Settings.state_icon.max}
-                figures={Settings.state_icon.figures} style={Settings.state_icon.style} case={Settings.state_icon.case}>{Media.glyph}</text>
+        {#if (Media.glyph or '') ~= ''}<span class="text" class:capped={Settings.state_icon.max > 0} style:max-width={Settings.state_icon.max > 0 and (Settings.state_icon.max .. 'rem') or nil} style:font-family={Settings.state_icon.font ~= '' and ('"' .. Settings.state_icon.font .. '"') or nil}
+        style="font-weight: {Settings.state_icon.weight}; font-size: {Settings.state_icon.size}rem; color: {Settings.state_icon.color}; opacity: {Settings.state_icon.opacity}; letter-spacing: {Settings.state_icon.tracking}em; vertical-align: {Settings.state_icon.rise}rem; font-variant-numeric: {Settings.state_icon.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.state_icon.style}; text-transform: {Settings.state_icon.case == 'upper' and 'uppercase' or Settings.state_icon.case == 'lower' and 'lowercase' or 'none'}">{Media.glyph}</span>{/if}
       {/if}
       {#if Settings.content.progress}
-        <bar value={Media.progress} length={Settings.bar.length} thickness={Settings.bar.thickness} radius={Settings.bar.radius}
-             space={Settings.bar.space} color={Settings.bar.color} opacity={Settings.bar.opacity} track={Settings.bar.track}
-             track-opacity={Settings.bar.track_opacity}/>
+        <span class="bar" style="width: {Settings.bar.length}rem; height: max(1px, {Settings.bar.thickness}rem); border-radius: {Settings.bar.radius * Settings.bar.thickness}rem; --space: {Settings.bar.space}rem"
+        ><span class="track" style="background: {Settings.bar.track}; opacity: {Settings.bar.track_opacity}"></span
+        ><span class="fill" style="width: {Media.progress * 100}%; background: {Settings.bar.color}; opacity: {Settings.bar.opacity}"></span></span>
       {/if}
       {#if Settings.content.time}
-        <text font={Settings.position.font} weight={Settings.position.weight} size={Settings.position.size} color={Settings.position.color}
-                opacity={Settings.position.opacity} tracking={Settings.position.tracking} rise={Settings.position.rise} max={Settings.position.max}
-                figures={Settings.position.figures} style={Settings.position.style} case={Settings.position.case} space={Settings.position.space}>{Media.positionText}</text>
+        {#if (Media.positionText or '') ~= ''}<span class="text" class:capped={Settings.position.max > 0} style:max-width={Settings.position.max > 0 and (Settings.position.max .. 'rem') or nil} style:font-family={Settings.position.font ~= '' and ('"' .. Settings.position.font .. '"') or nil}
+        style="font-weight: {Settings.position.weight}; font-size: {Settings.position.size}rem; color: {Settings.position.color}; opacity: {Settings.position.opacity}; letter-spacing: {Settings.position.tracking}em; vertical-align: {Settings.position.rise}rem; font-variant-numeric: {Settings.position.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.position.style}; text-transform: {Settings.position.case == 'upper' and 'uppercase' or Settings.position.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.position.space}rem">{Media.positionText}</span>{/if}
         {#if Media.duration}
-          <text font={Settings.duration.font} weight={Settings.duration.weight} size={Settings.duration.size} color={Settings.duration.color}
-                opacity={Settings.duration.opacity} tracking={Settings.duration.tracking} rise={Settings.duration.rise} max={Settings.duration.max}
-                figures={Settings.duration.figures} style={Settings.duration.style} case={Settings.duration.case} space={Settings.duration.space}>{" / " .. Media.durationText}</text>
+          {#if (" / " .. Media.durationText or '') ~= ''}<span class="text" class:capped={Settings.duration.max > 0} style:max-width={Settings.duration.max > 0 and (Settings.duration.max .. 'rem') or nil} style:font-family={Settings.duration.font ~= '' and ('"' .. Settings.duration.font .. '"') or nil}
+        style="font-weight: {Settings.duration.weight}; font-size: {Settings.duration.size}rem; color: {Settings.duration.color}; opacity: {Settings.duration.opacity}; letter-spacing: {Settings.duration.tracking}em; vertical-align: {Settings.duration.rise}rem; font-variant-numeric: {Settings.duration.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.duration.style}; text-transform: {Settings.duration.case == 'upper' and 'uppercase' or Settings.duration.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.duration.space}rem">{" / " .. Media.durationText}</span>{/if}
         {/if}
       {/if}
-    </line>
+    </div>
   {/if}
-</panel>
+</div>
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .row > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* Hanging: beside the words before it, but left out of how the rows are aligned. Leading its row,
+     it hangs out before the edge the row is aligned to, as far from what follows as that says;
+     alone in its row (what it hangs beside not shown), it is aligned as the rest are. */
+  .hang { width: 0; margin-left: 0; position: relative; left: var(--space, 0); text-align: left; }
+  .hang > .hung { display: inline-block; }
+  .row > .hang:first-child { left: calc(-1 * var(--lead, 0)); }
+  .row > .hang:first-child > .hung { transform: translateX(-100%); }
+  .row > .hang:first-child + .text { margin-left: 0; }
+  .row > .hang:only-child { width: auto; left: 0; }
+  .row > .hang:only-child > .hung { transform: none; }
+
+  /* The progress bar: a track and the part played, centred on the words' middle. */
+  .bar { display: inline-block; position: relative; overflow: hidden; vertical-align: middle; margin-left: var(--space, 0); }
+  .bar > .track, .bar > .fill { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; }
+  .bar > .track { right: 0; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

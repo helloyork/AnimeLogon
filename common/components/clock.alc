@@ -123,27 +123,69 @@
   </properties>
 </settings>
 
-<panel anchor="top" size="10" margin="7" align={Settings.layout.align} opacity={Settings.opacity} extend="animation texteffects shadow reflection">
-  <backdrop opacity={Settings.shade and Settings.shade_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
-            radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
-            blur={Settings.backdrop.blur}/>
-  <line>
+<div anchor="top"
+     size="10"
+     margin="7"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.shade and Settings.shade_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  <div class="row">
     {#if Settings.time.show}
-      <text font={Settings.time.font} weight={Settings.time.weight} size={Settings.time.size} color={Settings.time.color}
-                opacity={Settings.time.opacity} tracking={Settings.time.tracking} rise={Settings.time.rise} max={Settings.time.max}
-                figures={Settings.time.figures} style={Settings.time.style} case={Settings.time.case}>{Time.text}</text>
+      {#if (Time.text or '') ~= ''}<span class="text" class:capped={Settings.time.max > 0} style:max-width={Settings.time.max > 0 and (Settings.time.max .. 'rem') or nil} style:font-family={Settings.time.font ~= '' and ('"' .. Settings.time.font .. '"') or nil}
+        style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {Settings.time.color}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; vertical-align: {Settings.time.rise}rem; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}; text-transform: {Settings.time.case == 'upper' and 'uppercase' or Settings.time.case == 'lower' and 'lowercase' or 'none'}">{Time.text}</span>{/if}
     {/if}
     {#if Settings.ampm.show}
-      <text font={Settings.ampm.font} weight={Settings.ampm.weight} size={Settings.ampm.size} color={Settings.ampm.color}
-                opacity={Settings.ampm.opacity} tracking={Settings.ampm.tracking} rise={Settings.ampm.rise} max={Settings.ampm.max}
-                figures={Settings.ampm.figures} style={Settings.ampm.style} case={Settings.ampm.case} space={Settings.ampm.space} hang={Settings.ampm.hang}>{Time.ampm}</text>
+      {#if (Time.ampm or '') ~= ''}<span class="text" class:hang={Settings.ampm.hang == true or Settings.ampm.hang == 'true'} class:capped={Settings.ampm.max > 0} style:max-width={Settings.ampm.max > 0 and (Settings.ampm.max .. 'rem') or nil} style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+        style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {Settings.ampm.color}; opacity: {Settings.ampm.opacity}; letter-spacing: {Settings.ampm.tracking}em; vertical-align: {Settings.ampm.rise}rem; font-variant-numeric: {Settings.ampm.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.ampm.style}; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.ampm.space}rem"><span class="hung">{Time.ampm}</span></span>{/if}
     {/if}
-  </line>
-  <line gap={Settings.date.gap}>
+  </div>
+  <div class="row" style="--gap: {Settings.date.gap}rem">
     {#if Settings.date.show}
-      <text font={Settings.date.font} weight={Settings.date.weight} size={Settings.date.size} color={Settings.date.color}
-                opacity={Settings.date.opacity} tracking={Settings.date.tracking} rise={Settings.date.rise} max={Settings.date.max}
-                figures={Settings.date.figures} style={Settings.date.style} case={Settings.date.case}>{Time.date}</text>
+      {#if (Time.date or '') ~= ''}<span class="text" class:capped={Settings.date.max > 0} style:max-width={Settings.date.max > 0 and (Settings.date.max .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+        style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{Time.date}</span>{/if}
     {/if}
-  </line>
-</panel>
+  </div>
+</div>
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .row > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* Hanging: beside the words before it, but left out of how the rows are aligned. Leading its row,
+     it hangs out before the edge the row is aligned to, as far from what follows as that says;
+     alone in its row (what it hangs beside not shown), it is aligned as the rest are. */
+  .hang { width: 0; margin-left: 0; position: relative; left: var(--space, 0); text-align: left; }
+  .hang > .hung { display: inline-block; }
+  .row > .hang:first-child { left: calc(-1 * var(--lead, 0)); }
+  .row > .hang:first-child > .hung { transform: translateX(-100%); }
+  .row > .hang:first-child + .text { margin-left: 0; }
+  .row > .hang:only-child { width: auto; left: 0; }
+  .row > .hang:only-child > .hung { transform: none; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

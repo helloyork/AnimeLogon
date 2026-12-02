@@ -2,6 +2,7 @@
 #include "check.h"
 #include "format1_builtins.h"
 
+#include <functional>
 #include <map>
 #include <string>
 
@@ -332,8 +333,14 @@ TEST(ResolveOverridePrecedence) {
         CHECK(v == (skin::Values{{L"color", L"#222222"}, {L"p1.size", L"12"}, {L"p1.anchor", L"bottom-left"}, {L"time.weight", L"600"}}));
         const skin::Resolved drawn = skin::Resolve(r.components[0].skin, v);
         CHECK(drawn.panels.size() == 1 && drawn.panels[0].size == 12.0f && drawn.panels[0].anchor == 6);
-        CHECK(drawn.panels.size() == 1 && drawn.panels[0].lines[0].texts[0].weight == 600);
-        CHECK(drawn.panels.size() == 1 && drawn.panels[0].lines[0].texts[0].color == 0xFF222222);
+        // The time is the first text of the clock's boxes.
+        const skin::Box *time = nullptr;
+        std::function<void(const skin::Box &)> find = [&](const skin::Box &b) {
+            if (!time && b.tag == L"span") time = &b;
+            for (const skin::Box &c : b.children) find(c);
+        };
+        if (drawn.panels.size() == 1 && drawn.panels[0].root) find(*drawn.panels[0].root);
+        CHECK(time && time->style.fontWeight == 600 && time->style.color.Argb() == 0xFF222222u);
     }
 
     // The wallpaper and the fit.

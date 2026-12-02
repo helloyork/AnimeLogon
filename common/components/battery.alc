@@ -199,39 +199,78 @@
 </settings>
 
 {#if Power.source ~= "none"}
-  <panel anchor="top-right" size="2.6" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation texteffects shadow halo reflection">
-    <backdrop opacity={Settings.plate and Settings.plate_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
-              radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
-            blur={Settings.backdrop.blur}/>
-    <line>
+  <div anchor="top-right"
+     size="2.6"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <div class="row">
       {#if Settings.content.icon}
-        <text font={Settings.glyph.font} weight={Settings.glyph.weight} size={Settings.glyph.size} color={Settings.glyph.color}
-                opacity={Settings.glyph.opacity} tracking={Settings.glyph.tracking} rise={Settings.glyph.rise} max={Settings.glyph.max}
-                figures={Settings.glyph.figures} style={Settings.glyph.style} case={Settings.glyph.case}>{Battery.glyph}</text>
+        {#if (Battery.glyph or '') ~= ''}<span class="text" class:capped={Settings.glyph.max > 0} style:max-width={Settings.glyph.max > 0 and (Settings.glyph.max .. 'rem') or nil} style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+        style="font-weight: {Settings.glyph.weight}; font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}; letter-spacing: {Settings.glyph.tracking}em; vertical-align: {Settings.glyph.rise}rem; font-variant-numeric: {Settings.glyph.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.glyph.style}; text-transform: {Settings.glyph.case == 'upper' and 'uppercase' or Settings.glyph.case == 'lower' and 'lowercase' or 'none'}">{Battery.glyph}</span>{/if}
       {/if}
       {#if Battery.percent and Settings.percent.show}
-        <text font={Settings.percent.font} weight={Settings.percent.weight} size={Settings.percent.size} color={Settings.percent.color}
-                opacity={Settings.percent.opacity} tracking={Settings.percent.tracking} rise={Settings.percent.rise} max={Settings.percent.max}
-                figures={Settings.percent.figures} style={Settings.percent.style} case={Settings.percent.case} space={Settings.percent.space}>{Battery.percent}%</text>
+        <span class="text" class:capped={Settings.percent.max > 0} style:max-width={Settings.percent.max > 0 and (Settings.percent.max .. 'rem') or nil} style:font-family={Settings.percent.font ~= '' and ('"' .. Settings.percent.font .. '"') or nil}
+        style="font-weight: {Settings.percent.weight}; font-size: {Settings.percent.size}rem; color: {Settings.percent.color}; opacity: {Settings.percent.opacity}; letter-spacing: {Settings.percent.tracking}em; vertical-align: {Settings.percent.rise}rem; font-variant-numeric: {Settings.percent.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.percent.style}; text-transform: {Settings.percent.case == 'upper' and 'uppercase' or Settings.percent.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.percent.space}rem">{Battery.percent}%</span>
       {/if}
       {#if Battery.state == "discharging" and Settings.content.remaining}
-        <text font={Settings.remaining.font} weight={Settings.remaining.weight} size={Settings.remaining.size} color={Settings.remaining.color}
-                opacity={Settings.remaining.opacity} tracking={Settings.remaining.tracking} rise={Settings.remaining.rise} max={Settings.remaining.max}
-                figures={Settings.remaining.figures} style={Settings.remaining.style} case={Settings.remaining.case} space={Settings.remaining.space}>{Battery.remainingLong}</text>
+        {#if (Battery.remainingLong or '') ~= ''}<span class="text" class:capped={Settings.remaining.max > 0} style:max-width={Settings.remaining.max > 0 and (Settings.remaining.max .. 'rem') or nil} style:font-family={Settings.remaining.font ~= '' and ('"' .. Settings.remaining.font .. '"') or nil}
+        style="font-weight: {Settings.remaining.weight}; font-size: {Settings.remaining.size}rem; color: {Settings.remaining.color}; opacity: {Settings.remaining.opacity}; letter-spacing: {Settings.remaining.tracking}em; vertical-align: {Settings.remaining.rise}rem; font-variant-numeric: {Settings.remaining.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.remaining.style}; text-transform: {Settings.remaining.case == 'upper' and 'uppercase' or Settings.remaining.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.remaining.space}rem">{Battery.remainingLong}</span>{/if}
       {/if}
       {#if Battery.state == "none" and Settings.content.mains}
-        <text font={Settings.plug.font} weight={Settings.plug.weight} size={Settings.plug.size} color={Settings.plug.color}
-                opacity={Settings.plug.opacity} tracking={Settings.plug.tracking} rise={Settings.plug.rise} max={Settings.plug.max}
-                figures={Settings.plug.figures} style={Settings.plug.style} case={Settings.plug.case} space={Settings.plug.space}>&#xE95F;</text>
-        <text font={Settings.power.font} weight={Settings.power.weight} size={Settings.power.size} color={Settings.power.color}
-                opacity={Settings.power.opacity} tracking={Settings.power.tracking} rise={Settings.power.rise} max={Settings.power.max}
-                figures={Settings.power.figures} style={Settings.power.style} case={Settings.power.case} space={Settings.power.space}>{Power.status}</text>
+        <span class="text" class:capped={Settings.plug.max > 0} style:max-width={Settings.plug.max > 0 and (Settings.plug.max .. 'rem') or nil} style:font-family={Settings.plug.font ~= '' and ('"' .. Settings.plug.font .. '"') or nil}
+        style="font-weight: {Settings.plug.weight}; font-size: {Settings.plug.size}rem; color: {Settings.plug.color}; opacity: {Settings.plug.opacity}; letter-spacing: {Settings.plug.tracking}em; vertical-align: {Settings.plug.rise}rem; font-variant-numeric: {Settings.plug.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.plug.style}; text-transform: {Settings.plug.case == 'upper' and 'uppercase' or Settings.plug.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.plug.space}rem">&#xE95F;</span>
+        {#if (Power.status or '') ~= ''}<span class="text" class:capped={Settings.power.max > 0} style:max-width={Settings.power.max > 0 and (Settings.power.max .. 'rem') or nil} style:font-family={Settings.power.font ~= '' and ('"' .. Settings.power.font .. '"') or nil}
+        style="font-weight: {Settings.power.weight}; font-size: {Settings.power.size}rem; color: {Settings.power.color}; opacity: {Settings.power.opacity}; letter-spacing: {Settings.power.tracking}em; vertical-align: {Settings.power.rise}rem; font-variant-numeric: {Settings.power.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.power.style}; text-transform: {Settings.power.case == 'upper' and 'uppercase' or Settings.power.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.power.space}rem">{Power.status}</span>{/if}
       {/if}
       {#if Power.source == "mains" and Settings.content.status}
-        <text font={Settings.charging.font} weight={Settings.charging.weight} size={Settings.charging.size} color={Settings.charging.color}
-                opacity={Settings.charging.opacity} tracking={Settings.charging.tracking} rise={Settings.charging.rise} max={Settings.charging.max}
-                figures={Settings.charging.figures} style={Settings.charging.style} case={Settings.charging.case} space={Settings.charging.space}>{Battery.status}</text>
+        {#if (Battery.status or '') ~= ''}<span class="text" class:capped={Settings.charging.max > 0} style:max-width={Settings.charging.max > 0 and (Settings.charging.max .. 'rem') or nil} style:font-family={Settings.charging.font ~= '' and ('"' .. Settings.charging.font .. '"') or nil}
+        style="font-weight: {Settings.charging.weight}; font-size: {Settings.charging.size}rem; color: {Settings.charging.color}; opacity: {Settings.charging.opacity}; letter-spacing: {Settings.charging.tracking}em; vertical-align: {Settings.charging.rise}rem; font-variant-numeric: {Settings.charging.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.charging.style}; text-transform: {Settings.charging.case == 'upper' and 'uppercase' or Settings.charging.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.charging.space}rem">{Battery.status}</span>{/if}
       {/if}
-    </line>
-  </panel>
+    </div>
+  </div>
 {/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .row > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* Hanging: beside the words before it, but left out of how the rows are aligned. Leading its row,
+     it hangs out before the edge the row is aligned to, as far from what follows as that says;
+     alone in its row (what it hangs beside not shown), it is aligned as the rest are. */
+  .hang { width: 0; margin-left: 0; position: relative; left: var(--space, 0); text-align: left; }
+  .hang > .hung { display: inline-block; }
+  .row > .hang:first-child { left: calc(-1 * var(--lead, 0)); }
+  .row > .hang:first-child > .hung { transform: translateX(-100%); }
+  .row > .hang:first-child + .text { margin-left: 0; }
+  .row > .hang:only-child { width: auto; left: 0; }
+  .row > .hang:only-child > .hung { transform: none; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

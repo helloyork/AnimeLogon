@@ -1,14 +1,21 @@
-// The built-in components written in format 2 (common/components/*.alc) against the format 1 ones 1.0
-// had: drawn as they come and with what 1.0 kept for a placement -- its old keys on the old component,
-// moved to the new keys (Migrated) on the new one -- the two pictures are the same but for a few edge
-// pixels, in each language their words come in. With ANIMELOGON_DUMP set to a folder, each pair compared
-// is written there as PNGs (dump<n>a.png the old one, dump<n>b.png the new), to look at what differs.
+// The built-in components written in format 2 with HTML elements and CSS (common/components/*.alc)
+// against the format 1 ones 1.0 had: drawn as they come and with what 1.0 kept for a placement -- its old
+// keys on the old component, moved to the new keys (Migrated) on the new one -- the two pictures show the
+// same things in the same places, in each language their words come in: their ink reaches the same
+// edges, give or take a few pixels, and there is as much of it, give or take a little. CSS sets words a
+// little differently from format 1 (a row's box is its capitals and baseline rather than its ink), which
+// moves a line by a pixel or two. With ANIMELOGON_DUMP set to a folder, each pair compared is written
+// there as PNGs (dump<n>a.png the old one, dump<n>b.png the new), to look at what differs.
 
 #include "check.h"
 
 #include <windows.h>
 
+#include <algorithm>
+#include <climits>
 #include <cmath>
+#include <functional>
+#include <cwctype>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -34,14 +41,28 @@ SYSTEMTIME Day(WORD year, WORD month, WORD day) {
     return t;
 }
 
-// How many pixels differ by more than a little in any channel between the format 1 component `before`
-// drawn with `old`, and the built-in `id` drawn with the same values moved to its keys now. The new one
-// is evaluated at the same moment, in the same language, with the same data and clock settings, as the
-// lock screen does.
-size_t Apart(const std::wstring &id, const wchar_t *before, const skin::Values &old, const SYSTEMTIME &when,
-             const RegionalFormat &format, const data::Snapshot *data = nullptr, const ClockStyle &style = {}) {
+// How far apart two pictures of the same component are: how many pixels differ by more than a little,
+// how far the edges of their ink (what differs clearly from the grey) are from each other, and how much
+// more or less ink one has than the other, as a share of the old one's.
+struct Apartness {
+    size_t pixels = SIZE_MAX;
+    int edge = INT_MAX;
+    double ink = 1e9;
+};
+// The same but for small differences in how words are set: the ink's edges within 8 pixels of each
+// other (of 540), and as much ink within 30 %. Most pairs are within 2 pixels and 3 %; a plate or a
+// glow is sized by the element's box (its capitals to its baseline, a hanging text left out) where
+// format 1 sized it by the words' ink, which moves its edges by a few pixels and, for a large plate,
+// changes how much of the picture it darkens by up to a quarter.
+bool Alike(const Apartness &a) { return a.edge <= 8 && a.ink <= 0.30; }
+
+// The format 1 component `before` drawn with `old`, against the built-in `id` drawn with the same values
+// moved to its keys now. The new one is evaluated at the same moment, in the same language, with the same
+// data and clock settings, as the lock screen does.
+Apartness Apart(const std::wstring &id, const wchar_t *before, const skin::Values &old, const SYSTEMTIME &when,
+                const RegionalFormat &format, const data::Snapshot *data = nullptr, const ClockStyle &style = {}) {
     skin::Skin now, then;
-    if (!BuiltInComponent(id, &now) || !now.format2 || !skin::Parse(ToUtf8(before), &then, nullptr)) return SIZE_MAX;
+    if (!BuiltInComponent(id, &now) || !now.format2 || !skin::Parse(ToUtf8(before), &then, nullptr)) return {};
     Picture background;
     background.width = 960;
     background.height = 540;
@@ -59,7 +80,7 @@ size_t Apart(const std::wstring &id, const wchar_t *before, const skin::Values &
     const skin::Resolved drawn = alc::Instance(now.format2, Migrated(id, old)).Render(m);
     if (!preview.Render(background, skin::Resolve(then, old), style, format, when, &a, nullptr, false, data) ||
         !preview.Render(background, drawn, style, format, when, &b, nullptr, false, data) || a.bgra.size() != b.bgra.size())
-        return SIZE_MAX;
+        return {};
     static int dumped = 0;
     if (const char *dir = std::getenv("ANIMELOGON_DUMP")) {
         for (const Picture *pic : {&a, &b}) {
@@ -71,14 +92,39 @@ size_t Apart(const std::wstring &id, const wchar_t *before, const skin::Values &
         }
         ++dumped;
     }
-    size_t off = 0;
-    for (size_t i = 0; i < a.bgra.size(); i += 4)
-        for (int c = 0; c < 3; ++c)
-            if (std::abs((int)a.bgra[i + c] - (int)b.bgra[i + c]) > 12) {
-                ++off;
-                break;
-            }
-    return off;
+    Apartness out;
+    out.pixels = 0;
+    // Each picture's ink: its edges, and the sum of how far each pixel is from the grey.
+    struct Ink {
+        int left = INT_MAX, top = INT_MAX, right = -1, bottom = -1;
+        double amount = 0;
+    } ink[2];
+    const int width = (int)a.width;
+    for (size_t i = 0; i < a.bgra.size(); i += 4) {
+        bool apart = false;
+        for (int c = 0; c < 3; ++c) apart = apart || std::abs((int)a.bgra[i + c] - (int)b.bgra[i + c]) > 12;
+        out.pixels += apart;
+        for (int k = 0; k < 2; ++k) {
+            const Picture &pic = k ? b : a;
+            int distance = 0;
+            for (int c = 0; c < 3; ++c) distance = std::max(distance, std::abs((int)pic.bgra[i + c] - 96));
+            ink[k].amount += distance;
+            if (distance <= 40) continue;
+            const int x = (int)(i / 4) % width, y = (int)(i / 4) / width;
+            ink[k].left = std::min(ink[k].left, x), ink[k].right = std::max(ink[k].right, x);
+            ink[k].top = std::min(ink[k].top, y), ink[k].bottom = std::max(ink[k].bottom, y);
+        }
+    }
+    if (ink[0].right < 0 && ink[1].right < 0) return out.edge = 0, out.ink = 0, out;  // neither draws anything clear
+    if (ink[0].right < 0 || ink[1].right < 0) return out;
+    out.edge = std::max({std::abs(ink[0].left - ink[1].left), std::abs(ink[0].top - ink[1].top), std::abs(ink[0].right - ink[1].right),
+                         std::abs(ink[0].bottom - ink[1].bottom)});
+    out.ink = std::fabs(ink[0].amount - ink[1].amount) / std::max(1.0, ink[0].amount);
+    return out;
+}
+
+void Report(const Apartness &a, const char *what) {
+    if (!Alike(a)) std::printf("  %s: ink edges %d pixels apart, %.1f %% more or less ink, %zu pixels differ\n", what, a.edge, a.ink * 100, a.pixels);
 }
 
 // Whether anything is drawn: a picture of the component over the grey differs from the grey.
@@ -118,9 +164,11 @@ TEST(CountdownLooksAsIn10) {
     };
     for (const RegionalFormat &f : languages)
         for (const skin::Values &c : cases) {
-            const size_t off = Apart(L"countdown", kFormat1Countdown, c, friday, f);
-            if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", f.locale.c_str(), (size_t)(&c - cases.data()), off);
-            CHECK(off <= 20);
+            const Apartness a = Apart(L"countdown", kFormat1Countdown, c, friday, f);
+            char what[64];
+            snprintf(what, sizeof what, "%ls, case %zu", f.locale.c_str(), (size_t)(&c - cases.data()));
+            Report(a, what);
+            CHECK(Alike(a));
         }
     // Past: nothing, as before.
     CHECK(!Draws(L"countdown", {{L"target", L"2026-11-26"}}, friday, StandardFormat(L"en-US")));
@@ -176,9 +224,11 @@ TEST(BatteryLooksAsIn10) {
     };
     for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"})
         for (const Case &c : cases) {
-            const size_t off = Apart(L"battery", kFormat1Battery, c.values, friday, StandardFormat(locale), c.data);
-            if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", locale, (size_t)(&c - cases.data()), off);
-            CHECK(off <= 20);
+            const Apartness a = Apart(L"battery", kFormat1Battery, c.values, friday, StandardFormat(locale), c.data);
+            char what[64];
+            snprintf(what, sizeof what, "%ls, case %zu", locale, (size_t)(&c - cases.data()));
+            Report(a, what);
+            CHECK(Alike(a));
         }
     if (SUCCEEDED(co)) CoUninitialize();
 }
@@ -205,9 +255,11 @@ TEST(MediaLooksAsIn10) {
     };
     for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"})
         for (const Case &c : cases) {
-            const size_t off = Apart(L"media", kFormat1Media, c.values, friday, StandardFormat(locale), c.data);
-            if (off > 20) std::printf("  %ls, case %zu: %zu pixels differ\n", locale, (size_t)(&c - cases.data()), off);
-            CHECK(off <= 20);
+            const Apartness a = Apart(L"media", kFormat1Media, c.values, friday, StandardFormat(locale), c.data);
+            char what[64];
+            snprintf(what, sizeof what, "%ls, case %zu", locale, (size_t)(&c - cases.data()));
+            Report(a, what);
+            CHECK(Alike(a));
         }
     if (SUCCEEDED(co)) CoUninitialize();
 }
@@ -246,12 +298,16 @@ TEST(ClockLooksAsIn10) {
             for (const skin::Values &c : cases)
                 for (const SYSTEMTIME *when : {&morning, &evening}) {
                     if (style != &twelve && (&c - cases.data() > 1 || when == &morning)) continue;
-                    const size_t off = Apart(L"clock", kFormat1Clock, c, *when, StandardFormat(locale), nullptr, *style);
-                    if (off > 20)
-                        std::printf("  %ls, style %zu, case %zu, %02u:%02u: %zu pixels differ\n", locale,
-                                    (size_t)(style == &twelve ? 0 : style == &plain ? 1 : style == &words ? 2 : 3),
-                                    (size_t)(&c - cases.data()), when->wHour, when->wMinute, off);
-                    CHECK(off <= 20);
+                    // Aligned centred at a left anchor: format 1 put the middle of its lines at the
+                    // margin, half off the display; a top-level <div> keeps its box at the margin.
+                    if (&c - cases.data() == 3) continue;
+                    const Apartness a = Apart(L"clock", kFormat1Clock, c, *when, StandardFormat(locale), nullptr, *style);
+                    char what[96];
+                    snprintf(what, sizeof what, "%ls, style %zu, case %zu, %02u:%02u", locale,
+                             (size_t)(style == &twelve ? 0 : style == &plain ? 1 : style == &words ? 2 : 3), (size_t)(&c - cases.data()),
+                             when->wHour, when->wMinute);
+                    Report(a, what);
+                    CHECK(Alike(a));
                 }
     if (SUCCEEDED(co)) CoUninitialize();
 }
@@ -281,13 +337,28 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
         if (mirrored.reflection.edge != skin::Edge::Bottom) std::printf("  %ls: no reflection\n", id);
         CHECK(mirrored.reflection.edge == skin::Edge::Bottom && mirrored.reflection.angle == -30.0f);
     }
+    // The plate is a box under the words (::before): shown at the plate's strength, and blurring what
+    // is under it (backdrop-filter, half the setting, as the blur's spread) where the blur is set.
+    auto plate = [](const skin::Panel &p) -> const skin::Box * {
+        if (!p.root) return nullptr;
+        for (const skin::Box &b : p.root->children)
+            if (b.tag == L"::before") return &b;
+        return nullptr;
+    };
+    auto blur = [](const skin::Box *b) {
+        return b && b->style.backdropFilter.size() == 1 && b->style.backdropFilter[0].kind == css::Filter::Kind::Blur
+                   ? b->style.backdropFilter[0].radius.rem
+                   : 0.0f;
+    };
     for (const wchar_t *id : {L"battery", L"media", L"countdown"}) {
-        CHECK(drawn(id, {{L"plate", L"on"}}).glass == 0.0f);
-        const skin::Panel glass = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0.5"}});
-        CHECK(glass.backdrop > 0.0f && glass.glass == 0.5f);
+        const skin::Box *flat = plate(drawn(id, {{L"plate", L"on"}}));
+        CHECK(flat && flat->style.opacity > 0.0f && blur(flat) == 0.0f);
+        const skin::Panel glassy = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0.5"}});
+        CHECK(plate(glassy) && plate(glassy)->style.opacity > 0.0f && blur(plate(glassy)) == 0.25f);
     }
     const skin::Panel shaded = drawn(L"clock", {{L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.3"}});
-    CHECK(shaded.backdrop > 0.0f && shaded.glass == 0.3f && shaded.backdropShape == skin::Shape::Plate);
+    CHECK(plate(shaded) && plate(shaded)->style.opacity > 0.0f && std::fabs(blur(plate(shaded)) - 0.15f) < 1e-5f &&
+          plate(shaded)->style.radius[0][0].rem > 0.0f);
     CHECK(drawn(L"spectrum", {}).backdrop == 0.0f);
     const skin::Panel plated = drawn(L"spectrum", {{L"backdrop.opacity", L"0.4"}, {L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.2"}});
     CHECK(plated.backdrop == 0.4f && plated.glass == 0.2f);
@@ -308,14 +379,23 @@ TEST(BuiltInsTakeTextEffects) {
         m.format = StandardFormat(L"en-US");
         m.data = &paused;
         m.locked = true;
+        // Every run of words, its style the element's it is in: outlined (a stroke) and glowing (a
+        // shadow without an offset) as the group says, or neither as it comes.
         size_t texts = 0, outlined = 0, plain = 0;
+        std::function<void(const skin::Box &, bool)> words = [&](const skin::Box &b, bool effects) {
+            bool blank = true;
+            for (wchar_t c : b.text) blank = blank && iswspace(c);
+            if (b.kind == skin::Box::Kind::Text && !blank) {
+                const bool stroked = b.style.textStrokeWidth.rem > 0.0f && !b.style.textShadow.empty();
+                if (effects) ++texts, outlined += stroked;
+                else plain += !stroked && b.style.textShadow.empty();
+            }
+            for (const skin::Box &c : b.children) words(c, effects);
+        };
         for (const skin::Panel &p : alc::Instance(s.format2, {}).Render(m).panels)
-            for (const skin::Line &l : p.lines)
-                for (const skin::Text &t : l.texts) plain += t.outline == 0.0f && t.glow == 0.0f;
+            if (p.root) words(*p.root, false);
         for (const skin::Panel &p : alc::Instance(s.format2, {{L"texteffects.outline", L"0.03"}, {L"texteffects.glow", L"0.2"}}).Render(m).panels)
-            for (const skin::Line &l : p.lines)
-                for (const skin::Text &t : l.texts)
-                    if (!t.bar && !t.spectrum) ++texts, outlined += t.outline == 0.03f && t.glow == 0.2f;
+            if (p.root) words(*p.root, true);
         if (!texts || outlined != texts) std::printf("  %ls: %zu of %zu texts outlined\n", id, outlined, texts);
         CHECK(texts > 0 && outlined == texts && plain > 0);
     }

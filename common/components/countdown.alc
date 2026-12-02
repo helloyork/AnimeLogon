@@ -156,37 +156,78 @@
 {@const d = days(Settings.target)}
 
 {#if d and d >= 0}
-  <panel anchor="bottom-right" size="5" margin="4.5" align={Settings.layout.align} opacity={Settings.opacity} extend="animation texteffects shadow halo reflection">
-    <backdrop opacity={Settings.plate and Settings.plate_strength or 0} shape={Settings.backdrop.shape} color={Settings.backdrop.color}
-              radius={Settings.backdrop.radius} padding-x={Settings.backdrop.padding_x} padding-y={Settings.backdrop.padding_y}
-            blur={Settings.backdrop.blur}/>
+  <div anchor="bottom-right"
+     size="5"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
     {#if d > 0}
-      <line>
+      <div class="row">
         <!-- English has no word before the number. -->
         {#if Settings.content.words and (zh or ja)}
-          <text font={Settings.prefix.font} weight={Settings.prefix.weight} size={Settings.prefix.size} color={Settings.prefix.color}
-                opacity={Settings.prefix.opacity} tracking={Settings.prefix.tracking} rise={Settings.prefix.rise} max={Settings.prefix.max}
-                figures={Settings.prefix.figures} style={Settings.prefix.style} case={Settings.prefix.case}>{hant and "還有" or zh and "还有" or "あと"}</text>
+          {#if (hant and "還有" or zh and "还有" or "あと" or '') ~= ''}<span class="text" class:capped={Settings.prefix.max > 0} style:max-width={Settings.prefix.max > 0 and (Settings.prefix.max .. 'rem') or nil} style:font-family={Settings.prefix.font ~= '' and ('"' .. Settings.prefix.font .. '"') or nil}
+        style="font-weight: {Settings.prefix.weight}; font-size: {Settings.prefix.size}rem; color: {Settings.prefix.color}; opacity: {Settings.prefix.opacity}; letter-spacing: {Settings.prefix.tracking}em; vertical-align: {Settings.prefix.rise}rem; font-variant-numeric: {Settings.prefix.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.prefix.style}; text-transform: {Settings.prefix.case == 'upper' and 'uppercase' or Settings.prefix.case == 'lower' and 'lowercase' or 'none'}">{hant and "還有" or zh and "还有" or "あと"}</span>{/if}
         {/if}
         {#if Settings.days.show}
-          <text font={Settings.days.font} weight={Settings.days.weight} size={Settings.days.size} color={Settings.days.color}
-                opacity={Settings.days.opacity} tracking={Settings.days.tracking} space={Settings.days.space} rise={Settings.days.rise}
-                max={Settings.days.max} figures={Settings.days.figures} style={Settings.days.style} case={Settings.days.case}>{d}</text>
+          {#if (d or '') ~= ''}<span class="text" class:capped={Settings.days.max > 0} style:max-width={Settings.days.max > 0 and (Settings.days.max .. 'rem') or nil} style:font-family={Settings.days.font ~= '' and ('"' .. Settings.days.font .. '"') or nil}
+        style="font-weight: {Settings.days.weight}; font-size: {Settings.days.size}rem; color: {Settings.days.color}; opacity: {Settings.days.opacity}; letter-spacing: {Settings.days.tracking}em; vertical-align: {Settings.days.rise}rem; font-variant-numeric: {Settings.days.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.days.style}; text-transform: {Settings.days.case == 'upper' and 'uppercase' or Settings.days.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.days.space}rem">{d}</span>{/if}
         {/if}
         {#if Settings.content.words}
-          <text font={Settings.unit.font} weight={Settings.unit.weight} size={Settings.unit.size} color={Settings.unit.color}
-                opacity={Settings.unit.opacity} tracking={Settings.unit.tracking} space={Settings.unit.space} rise={Settings.unit.rise}
-                max={Settings.unit.max} figures={Settings.unit.figures} style={Settings.unit.style} case={Settings.unit.case}>{(zh and "天") or (ja and "日") or (d == 1 and "day") or "days"}</text>
+          {#if ((zh and "天") or (ja and "日") or (d == 1 and "day") or "days" or '') ~= ''}<span class="text" class:capped={Settings.unit.max > 0} style:max-width={Settings.unit.max > 0 and (Settings.unit.max .. 'rem') or nil} style:font-family={Settings.unit.font ~= '' and ('"' .. Settings.unit.font .. '"') or nil}
+        style="font-weight: {Settings.unit.weight}; font-size: {Settings.unit.size}rem; color: {Settings.unit.color}; opacity: {Settings.unit.opacity}; letter-spacing: {Settings.unit.tracking}em; vertical-align: {Settings.unit.rise}rem; font-variant-numeric: {Settings.unit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.unit.style}; text-transform: {Settings.unit.case == 'upper' and 'uppercase' or Settings.unit.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.unit.space}rem">{(zh and "天") or (ja and "日") or (d == 1 and "day") or "days"}</span>{/if}
         {/if}
-      </line>
+      </div>
     {:else}
-      <line gap={Settings.layout.gap}>
+      <div class="row" style="--gap: {Settings.layout.gap}rem">
         {#if Settings.today.show}
-          <text font={Settings.today.font} weight={Settings.today.weight} size={Settings.today.size} color={Settings.today.color}
-                opacity={Settings.today.opacity} tracking={Settings.today.tracking} rise={Settings.today.rise} max={Settings.today.max}
-                figures={Settings.today.figures} style={Settings.today.style} case={Settings.today.case}>{hant and "今天" or zh and "今天" or ja and "今日" or "Today"}</text>
+          {#if (hant and "今天" or zh and "今天" or ja and "今日" or "Today" or '') ~= ''}<span class="text" class:capped={Settings.today.max > 0} style:max-width={Settings.today.max > 0 and (Settings.today.max .. 'rem') or nil} style:font-family={Settings.today.font ~= '' and ('"' .. Settings.today.font .. '"') or nil}
+        style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {Settings.today.color}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-variant-numeric: {Settings.today.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{hant and "今天" or zh and "今天" or ja and "今日" or "Today"}</span>{/if}
         {/if}
-      </line>
+      </div>
     {/if}
-  </panel>
+  </div>
 {/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .row > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* Hanging: beside the words before it, but left out of how the rows are aligned. Leading its row,
+     it hangs out before the edge the row is aligned to, as far from what follows as that says;
+     alone in its row (what it hangs beside not shown), it is aligned as the rest are. */
+  .hang { width: 0; margin-left: 0; position: relative; left: var(--space, 0); text-align: left; }
+  .hang > .hung { display: inline-block; }
+  .row > .hang:first-child { left: calc(-1 * var(--lead, 0)); }
+  .row > .hang:first-child > .hung { transform: translateX(-100%); }
+  .row > .hang:first-child + .text { margin-left: 0; }
+  .row > .hang:only-child { width: auto; left: 0; }
+  .row > .hang:only-child > .hung { transform: none; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
