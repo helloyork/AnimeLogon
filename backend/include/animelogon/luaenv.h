@@ -145,6 +145,15 @@ void SetGlobal(lua_State *L, const char *name);
 // `component` (null: none, and t gives the key) must outlive the state. After GuardGlobals.
 void SetWords(lua_State *L, const alc::Component *component, const expr::Value &locale);
 
+// --- the time somewhere else (zones.h) -----------------------------------------------------------
+//
+// Sets the global Time, read-only: Time.at(zone), the time in a time zone now as the markup's
+// Time.at gives it (zones::At), its words written as `clock` says the clock writes them
+// (zones::ClockValue, as the host sent it; nil: the standard format of `locale`'s language, 12 or 24
+// hours as `locale` says); and Time.offset, this computer's offset from UTC in minutes, as it is
+// when read. The script reads the local time itself with os.date. After GuardGlobals.
+void SetTime(lua_State *L, const expr::Value &clock, const expr::Value &locale);
+
 // --- secrets ------------------------------------------------------------------------------------
 //
 // Sets the global Secret to an object for each of `secrets` (id -> value), changing the table in

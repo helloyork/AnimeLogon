@@ -13,7 +13,8 @@
 //   math.floor math.ceil math.abs math.min math.max math.sqrt math.sin math.cos math.atan
 //   math.pi math.huge (constants), round(x[, digits]), clamp(x, low, high), lerp(a, b, t),
 //   upper(s), lower(s), sub(s, i[, j]), len(s), string.format(f, ...), tostring(v), tonumber(v),
-//   tween(x[, seconds]), spring(x[, stiffness[, damping]]), days(date), t(key[, args]).
+//   tween(x[, seconds]), spring(x[, stiffness[, damping]]), days(date), t(key[, args]),
+//   Time.at(zone).
 // tween and spring evaluate to x; the renderer eases toward each new value of the attribute they
 // are written in (Expression::motion).
 #pragma once
@@ -89,6 +90,9 @@ public:
     // placeholders filled from `args` (alctext.h). Without a component to ask, the key as text; nil
     // for a key that is neither text nor a number.
     virtual Value Translate(const Value &key, const Value &args) const;
+    // What Time.at(zone) gives: the time in a time zone (zones.h At); nil where there is no moment to
+    // ask, as without a component.
+    virtual Value TimeAt(const Value &zone) const;
 };
 
 enum class Mode {

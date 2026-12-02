@@ -15,6 +15,7 @@
 
 #include "animelogon/alctext.h"
 #include "animelogon/text.h"
+#include "animelogon/zones.h"
 
 namespace animelogon::luaenv {
 namespace {
@@ -306,6 +307,75 @@ void SetWords(lua_State *L, const alc::Component *component, const expr::Value &
     lua_pushlstring(L, language.data(), language.size());
     lua_pushcclosure(L, &SayWords, 2);
     SetGlobal(L, "t");
+}
+
+namespace {
+
+// The moment it is now, and this computer's time then.
+uint64_t Now(SYSTEMTIME *local) {
+    GetLocalTime(local);
+    FILETIME f{};
+    GetSystemTimeAsFileTime(&f);
+    return zones::MomentOf(*local, (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime);
+}
+
+// Time.at(zone): upvalue 1 the clock's format and style (zones::ClockValue).
+int ZoneTime(lua_State *L) {
+    if (lua_type(L, 1) != LUA_TSTRING)
+        return luaL_argerror(L, 1, "Time.at takes a time zone's name: Time.at(\"Asia/Tokyo\") or Time.at(\"Tokyo Standard Time\")");
+    size_t n = 0;
+    const char *name = lua_tolstring(L, 1, &n);
+    expr::Value clock;
+    ToValue(L, lua_upvalueindex(1), &clock);
+    RegionalFormat format;
+    ClockStyle style;
+    zones::ClockFrom(clock, &format, &style);
+    SYSTEMTIME local{};
+    const uint64_t now = Now(&local);
+    Push(L, zones::At(expr::Value::String(FromUtf8(std::string_view(name, n))), now, local, format, style));
+    return 1;
+}
+
+// Time's fields: upvalue 1 Time.at.
+int TimeField(lua_State *L) {
+    const char *key = lua_tostring(L, 2);
+    if (key && std::strcmp(key, "at") == 0) {
+        lua_pushvalue(L, lua_upvalueindex(1));
+    } else if (key && std::strcmp(key, "offset") == 0) {
+        SYSTEMTIME local{};
+        lua_pushinteger(L, zones::LocalOffset(Now(&local)));
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+int TimeWrite(lua_State *L) {
+    return luaL_error(L, "Time is read-only: Time.at(zone) gives the time in a time zone, Time.offset this computer's offset from UTC");
+}
+
+}  // namespace
+
+void SetTime(lua_State *L, const expr::Value &clock, const expr::Value &locale) {
+    expr::Value c = clock;
+    if (!c.table()) {
+        const alc::LocaleInfo info = alc::LocaleFrom(locale);
+        ClockStyle style;
+        style.hours = info.hour12 ? ClockHours::H12 : ClockHours::H24;
+        c = zones::ClockValue(StandardFormat(info.language.empty() ? L"en-US" : info.language), style);
+    }
+    lua_newtable(L);           // the table the script sees: everything is read through __index
+    lua_createtable(L, 0, 3);  // its metatable
+    Push(L, c);
+    lua_pushcclosure(L, &ZoneTime, 1);
+    lua_pushcclosure(L, &TimeField, 1);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, &TimeWrite);
+    lua_setfield(L, -2, "__newindex");
+    lua_pushstring(L, "Time");  // getmetatable gives this, and setmetatable refuses to change it
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, -2);
+    SetGlobal(L, "Time");
 }
 
 void SetSecrets(lua_State *L, const std::map<std::wstring, std::wstring> &secrets) {

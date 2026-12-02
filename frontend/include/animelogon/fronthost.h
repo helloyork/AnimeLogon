@@ -185,6 +185,9 @@ public:
         // What the scripts read as Locale: alc::LocaleValue of the lock screen's language (the
         // clock's) without a component; nil leaves them the language-less defaults.
         expr::Value locale;
+        // The clock's format and style (zones::ClockValue), which Time.at writes its words in; nil:
+        // the standard format of the Locale's language.
+        expr::Value clockFormat;
         // A line about `component`'s frontend: what its scripts print, and (`notable`) the screen's
         // own words about it starting, failing and ending.
         std::function<void(const std::wstring &component, const std::wstring &line, bool notable)> log;

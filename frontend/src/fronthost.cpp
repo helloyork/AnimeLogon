@@ -525,6 +525,7 @@ void Screen::Start(Entry &e) {
     start.locked = locked_;
     start.user = user_;
     start.locale = options_.locale;
+    start.clock = options_.clockFormat;
     const auto ready = ready_.find(e.component);
     start.ready = e.readySent = ready != ready_.end() && ready->second;
     for (size_t v : e.views) {

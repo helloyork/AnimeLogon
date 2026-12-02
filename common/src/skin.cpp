@@ -26,6 +26,7 @@ const wchar_t *const kEnters[] = {L"fade", L"rise", L"zoom", L"none"};
 const wchar_t *const kFigures[] = {L"proportional", L"tabular"};
 const wchar_t *const kShapes[] = {L"glow", L"plate"};
 const wchar_t *const kModes[] = {L"bars", L"line", L"area"};
+const wchar_t *const kRingModes[] = {L"bars", L"line", L"area", L"ring"};  // format 2's spectrum
 const wchar_t *const kDirections[] = {L"up", L"down", L"both"};
 const wchar_t *const kBasses[] = {L"left", L"right", L"middle"};
 const wchar_t *const kGradients[] = {L"horizontal", L"vertical", L"level"};
@@ -45,7 +46,7 @@ enum class Type {
     Figures, Shape, Count, Mode, Direction, Bass, Gradient, Stops, Asset, Figure,
     // format 2's own
     Overflow, Fit, Mask, Layout, Blend, Playback, Easing, Path, ViewBox, Dash, Repeat, Name, Values, Resize, Plot, Series,
-    Segment
+    Segment, RingMode
 };
 
 // `adjustable` attributes can be set by hand in the settings app.
@@ -170,6 +171,7 @@ WordList WordsOf(Type type) {
     case Type::Playback: return Words(kPlaybacks);
     case Type::Plot: return Words(kPlots);
     case Type::Easing: return Words(kEasings);
+    case Type::RingMode: return Words(kRingModes);
     default: return {nullptr, 0};
     }
 }
@@ -342,6 +344,7 @@ bool Check(const AttributeSpec &spec, const std::wstring &value) {
     case Type::Resize:
     case Type::Playback:
     case Type::Plot:
+    case Type::RingMode:
     case Type::Easing: return IsWordOf(spec.type, value);
     case Type::Series: return ParseSeries(value, nullptr);
     case Type::Segment: return ParseSegment(value, nullptr);
@@ -923,7 +926,7 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.smoothing = a.Number(L"smoothing", s.smoothing);
     const std::wstring mode = a.String(L"mode", L"bars"), direction = a.String(L"direction", L"up");
     const std::wstring bass = a.String(L"bass", L"left"), gradient = a.String(L"gradient", L"horizontal");
-    s.mode = mode == L"line" ? Mode::Line : mode == L"area" ? Mode::Area : Mode::Bars;
+    s.mode = mode == L"line" ? Mode::Line : mode == L"area" ? Mode::Area : mode == L"ring" ? Mode::Ring : Mode::Bars;
     s.direction = direction == L"down" ? Direction::Down : direction == L"both" ? Direction::Both : Direction::Up;
     s.bass = bass == L"right" ? Bass::Right : bass == L"middle" ? Bass::Middle : Bass::Left;
     s.gradient = gradient == L"vertical" ? Gradient::Vertical : gradient == L"level" ? Gradient::Level : Gradient::Horizontal;
@@ -935,6 +938,7 @@ void ReadSpectrum(Applied &a, Text *text) {
     s.stroke = a.Number(L"stroke", s.stroke);
     s.idleOpacity = a.Number(L"idle-opacity", s.idleOpacity);
     s.peak = a.Number(L"peak", s.peak);
+    s.inner = a.Number(L"inner", s.inner);
 }
 
 // A panel's own attributes, its settings and adjustments applied: everything but its lines,
@@ -1174,6 +1178,8 @@ const AttributeSpec kChart[] = {
     {L"fill-opacity", Type::Number, 0, 1},    {L"gap", Type::Number, 0, 0.95},
     {L"radius", Type::Number, 0, 4},          {L"smooth", Type::Bool},
     {L"dash", Type::Dash},                    {L"space", Type::Number, 0, 4}};
+// A <spectrum>'s own in format 2: a ring among its modes, and the ring's inner circle.
+const AttributeSpec kSpectrum2[] = {{L"mode", Type::RingMode}, {L"inner", Type::Number, 0, 0.95}};
 // A <slider>: a bar's look, its knob, and how far the wheel moves it.
 const AttributeSpec kSlider[] = {{L"length", Type::Number, 0.2, 40},   {L"thickness", Type::Number, 0.02, 1},
                                  {L"radius", Type::Number, 0, 0.5},    {L"color", Type::Color},
@@ -1206,6 +1212,8 @@ const AttributeSpec *Format2Spec(const std::wstring &element, const std::wstring
     if (element == L"shape") return Among(kShapeElement, attribute);
     if (element == L"slider") return Among(kSlider, attribute);
     if (element == L"chart") return Among(kChart, attribute);
+    if (element == L"spectrum")
+        if (const AttributeSpec *s = Among(kSpectrum2, attribute)) return s;
     if (element == L"text")
         if (const AttributeSpec *s = Among(kText2, attribute)) return s;
     if (element == L"line")
@@ -2292,7 +2300,8 @@ bool Same(const Spectrum &a, const Spectrum &b) {
     return a.bands == b.bands && a.low == b.low && a.high == b.high && a.sensitivity == b.sensitivity &&
            a.smoothing == b.smoothing && a.mode == b.mode && a.direction == b.direction && a.bass == b.bass &&
            a.height == b.height && a.gap == b.gap && a.floor == b.floor && a.stroke == b.stroke &&
-           a.gradient == b.gradient && a.flow == b.flow && a.idleOpacity == b.idleOpacity && a.peak == b.peak;
+           a.gradient == b.gradient && a.flow == b.flow && a.idleOpacity == b.idleOpacity && a.peak == b.peak &&
+           a.inner == b.inner;
 }
 
 bool Same(const std::vector<Stop> &a, const std::vector<Stop> &b) {

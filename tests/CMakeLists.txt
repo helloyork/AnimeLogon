@@ -5,6 +5,8 @@ target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_t
 target_sources(animelogon_tests PRIVATE expr_tests.cpp alc_tests.cpp alcrender_tests.cpp alcmotion_tests.cpp)
 # Their words in other languages: <strings>, t(), Locale and the settings app's lookups.
 target_sources(animelogon_tests PRIVATE alctext_tests.cpp)
+# The time in other time zones: Time.at and Time.offset.
+target_sources(animelogon_tests PRIVATE zones_tests.cpp)
 # Their styles: CSS read, matched, cascaded and computed.
 target_sources(animelogon_tests PRIVATE css_tests.cpp)
 target_sources(animelogon_tests PRIVATE alchtml_tests.cpp)

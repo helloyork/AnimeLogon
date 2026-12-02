@@ -737,6 +737,8 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"<script lang=\"lua\">\n"
                                            L"local pages = require 'pages'\n"
                                            L"open = false\nwhy = nil\nrows = Settings.rows\n"
+                                           L"zone = Time.at('Asia/Tokyo') and Time.at('Asia/Tokyo').offset\n"
+                                           L"india = Time.at('India Standard Time') and Time.at('India Standard Time').offset\n"
                                            L"function turn() page = pages.after(page, 3) end\n"
                                            L"function ask() local r, e = Service.nothing() why = e end\n"
                                            L"function loud() System.setVolume(0.5) end\n"
@@ -744,7 +746,7 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"function back() local m = Media m.seek(-5) end\n"
                                            L"function toggle() open = not open end\n"
                                            L"</script>\n"
-                                           L"<div><p><button on:click={turn()}><span>{page} {open} {why} {rows}</span></button></p></div>");
+                                           L"<div><p><button on:click={turn()}><span>{page} {open} {why} {rows} {zone} {india}</span></button></p></div>");
     WriteText(dir + L"\\component.alc", alc);
     std::wstring why;
     auto c = std::make_shared<alc::Component>();
@@ -787,6 +789,8 @@ TEST(FrontendRunsSandboxedForTheScreen) {
             }
         CHECK(started);
         CHECK(var(screen, L"rows").number() == 4);
+        // Windows' time zones and its ICU are there inside the sandbox.
+        CHECK(var(screen, L"zone").number() == 540 && var(screen, L"india").number() == 330);
         CHECK(var(screen, L"page").number() == 1);
         screen.Event(4, L"turn", {});
         CHECK(pump(screen, [&](const front::Out &) { return var(screen, L"page").number() == 2; }, 10));

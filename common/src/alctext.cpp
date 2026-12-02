@@ -81,7 +81,7 @@ Tag ParseTag(std::wstring_view text, bool strict) {
 
 bool Same(const Tag &a, const Tag &b) { return a.ok && b.ok && a.lang == b.lang && a.script == b.script && a.region == b.region; }
 
-// --- plural rules: Windows' own ICU (icu.dll, Windows 10 1903 and later) -----------------------
+// --- plural rules and time zone names: Windows' own ICU (icu.dll, Windows 10 1903 and later) ----
 
 using UErrorCode = int;  // ICU's: 0 success, above 0 failure
 struct UPluralRules;
@@ -128,6 +128,16 @@ public:
         return out;
     }
 
+    // The Windows id ICU maps an IANA time zone name to; empty where it maps none.
+    std::wstring WindowsZone(std::wstring_view iana) {
+        if (!windowsZone_ || iana.empty() || iana.size() > 128) return {};
+        wchar_t id[128] = {};
+        UErrorCode status = 0;
+        const int n = windowsZone_(iana.data(), (int)iana.size(), id, 127, &status);
+        if (status > 0 || n <= 0 || n >= 128) return {};
+        return std::wstring(id, (size_t)n);
+    }
+
 private:
     Icu() {
         HMODULE icu = LoadLibraryExW(L"icu.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
@@ -138,6 +148,7 @@ private:
         keywords_ = reinterpret_cast<KeywordsFn>(GetProcAddress(icu, "uplrules_getKeywords"));
         next_ = reinterpret_cast<Next>(GetProcAddress(icu, "uenum_next"));
         enumClose_ = reinterpret_cast<EnumClose>(GetProcAddress(icu, "uenum_close"));
+        windowsZone_ = reinterpret_cast<WindowsZoneFn>(GetProcAddress(icu, "ucal_getWindowsTimeZoneID"));
     }
 
     // The rules for a language, opened once: ICU's locale id is the language, its script and its
@@ -167,12 +178,15 @@ private:
     using KeywordsFn = UEnumeration *(__cdecl *)(const UPluralRules *, UErrorCode *);
     using Next = const char *(__cdecl *)(UEnumeration *, int *, UErrorCode *);
     using EnumClose = void(__cdecl *)(UEnumeration *);
+    // ICU's UChar is UTF-16, as wchar_t is here.
+    using WindowsZoneFn = int(__cdecl *)(const wchar_t *, int, wchar_t *, int, UErrorCode *);
     Open open_ = nullptr;
     SelectFn select_ = nullptr;
     Close close_ = nullptr;
     KeywordsFn keywords_ = nullptr;
     Next next_ = nullptr;
     EnumClose enumClose_ = nullptr;
+    WindowsZoneFn windowsZone_ = nullptr;
     std::mutex lock_;
     std::map<std::string, UPluralRules *> rules_;
 };
@@ -399,6 +413,8 @@ std::vector<std::wstring> PluralCategories(std::wstring_view language) {
     if (!out.empty() && std::find(out.begin(), out.end(), L"other") == out.end()) out.emplace_back(L"other");
     return out;
 }
+
+std::wstring WindowsZoneOf(std::wstring_view iana) { return Icu::Get().WindowsZone(iana); }
 
 // --- Locale ----------------------------------------------------------------------------------------
 

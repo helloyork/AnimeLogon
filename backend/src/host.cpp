@@ -428,6 +428,7 @@ void Manager::Start(const Run &run) {
     start.network = options_.locked && run.network && options_.net != nullptr;
     start.secrets = run.secrets;
     start.locale = run.locale;
+    start.clock = run.clock;
     e.host = std::make_unique<Host>();
     if (!e.host->Start(options_.program, start, options_.limits, &why)) {
         e.host.reset();

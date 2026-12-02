@@ -8,7 +8,8 @@
 //   Time      hour, minute, second, year, month, day, weekday (1 Monday .. 7 Sunday) as numbers;
 //             text, ampm, date, long, dayname, monthname as words in the clock's style and
 //             language, the same words format 1's {time}, {ampm}, {date}, {date.long}, {weekday}
-//             and {month} give.
+//             and {month} give. offset, this computer's offset from UTC in minutes. at(zone), a
+//             function: the time in a time zone (zones.h At) -- a Windows id or an IANA name.
 //   Battery   percent (0..100), level (0..1), secondsLeft, saver; state (none, charging,
 //             discharging, plugged); remaining, remainingLong, status and glyph as words.
 //   Power     source (none, battery, mains); status as words.
