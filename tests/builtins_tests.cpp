@@ -15,6 +15,7 @@
 #include <climits>
 #include <cmath>
 #include <functional>
+#include <memory>
 #include <cwctype>
 #include <cstdio>
 #include <string>
@@ -399,4 +400,57 @@ TEST(BuiltInsTakeTextEffects) {
         if (!texts || outlined != texts) std::printf("  %ls: %zu of %zu texts outlined\n", id, outlined, texts);
         CHECK(texts > 0 && outlined == texts && plain > 0);
     }
+}
+
+// Every built-in component, in each of the four languages its words come in, on a lock screen with the
+// sample data, on a lock screen with no data, and on the start-up screen with the sample data: it is
+// evaluated and drawn without fail, its panels land on the screen, and on a lock screen with the sample
+// data it shows something -- but for those that show nothing until the person fills them in.
+TEST(BuiltInsDrawInEveryLanguageAndState) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const uint64_t utc = 134070000000000000ull;
+    const SYSTEMTIME when = Day(2026, 11, 27);
+    const data::Snapshot sample = data::Sample(utc), none;
+    // A contact card and a text with nothing written in them yet.
+    const std::vector<std::wstring> empty = {L"contact", L"text"};
+    Picture background;
+    background.width = 960;
+    background.height = 540;
+    background.bgra.assign((size_t)960 * 540 * 4, 255);
+    for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96;
+    SkinPreview preview;
+    for (const std::wstring &id : BuiltInComponents()) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(id, &s) && s.format2);
+        if (!s.format2) continue;
+        const auto instance = std::make_shared<const alc::Instance>(s.format2, skin::Values{});
+        for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"}) {
+            const RegionalFormat format = StandardFormat(locale);
+            const struct {
+                const data::Snapshot *data;
+                bool locked;
+                const char *what;
+            } states[] = {{&sample, true, "sample"}, {&none, true, "no data"}, {&sample, false, "start-up"}};
+            for (const auto &state : states) {
+                Picture out;
+                std::vector<SkinView::Bound> bounds;
+                const bool drawn = preview.Render(background, instance, state.locked, ClockStyle{}, format, when, &out, &bounds, false, state.data);
+                if (!drawn) std::printf("  %ls, %ls, %s: not drawn\n", id.c_str(), locale, state.what);
+                CHECK(drawn);
+                if (!drawn) continue;
+                for (const SkinView::Bound &bound : bounds) {
+                    const D2D1_RECT_F &r = bound.rect;
+                    const bool on = r.left >= -2.0f && r.top >= -2.0f && r.right <= 962.0f && r.bottom <= 542.0f;
+                    if (!on) std::printf("  %ls, %ls, %s: %ls at %.0f,%.0f-%.0f,%.0f\n", id.c_str(), locale, state.what, bound.key.c_str(), r.left, r.top, r.right, r.bottom);
+                    CHECK(on);
+                }
+                if (state.data != &sample || !state.locked || std::find(empty.begin(), empty.end(), id) != empty.end()) continue;
+                bool ink = false;
+                for (size_t i = 0; i < out.bgra.size() && !ink; i += 4) ink = out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96;
+                if (!ink) std::printf("  %ls, %ls: nothing shown with the sample data\n", id.c_str(), locale);
+                CHECK(ink);
+            }
+        }
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
 }
