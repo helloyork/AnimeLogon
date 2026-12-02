@@ -42,7 +42,7 @@ jobs:
         run: cmake --preset x64
 
       - name: Build the checkers
-        run: cmake --build --preset x64-release --target parser scene_check plugin_check
+        run: cmake --build --preset x64-release --target parser alc scene_check plugin_check
 
       - name: Check the component, scene and plugin formats' examples and references
         run: ctest --preset x64-release --tests-regex "^(component|scene|plugin)_"

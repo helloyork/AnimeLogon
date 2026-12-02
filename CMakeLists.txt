@@ -52,6 +52,7 @@ add_subdirectory(render)
 add_subdirectory(overlay)
 add_subdirectory(app)
 add_subdirectory(parser)
+add_subdirectory(alc)
 add_subdirectory(steam)
 add_subdirectory(installer)
 
