@@ -244,8 +244,9 @@
 }
 .gstop.on { box-shadow: 0 0 0 1px rgba(0, 0, 0, .4), 0 0 0 3.5px var(--accent); z-index: 1; }
 .gstop:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.gedit { display: flex; align-items: center; gap: var(--s1); }
-.gedit > .field.mono { flex: 1; min-width: 0; }
+.gedit { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
+/* The value box holds #RRGGBBAA: nine characters of the mono face, the chip, the gap and the padding. */
+.gedit > .field.mono { flex: 1 0 calc(9ch + 16px + var(--s1) + 20px); min-width: 0; }
 /* The presets share the row's width, so all of them fit on one row in every language. */
 .gpresets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 5px; }
 .gpresets button { width: auto; height: 16px; border-radius: var(--r-xs); }

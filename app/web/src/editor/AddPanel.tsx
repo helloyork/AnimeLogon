@@ -19,7 +19,7 @@ export function AddPanel() {
   const room = s.open?.room ?? 0;
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const groups = useMemo(() => byKind(sorted(all.filter(c => passes(c, filter) && matches(c, query)), 'name')), [all, filter, query]);
+  const groups = useMemo(() => byKind(sorted(all.filter(c => passes(c, filter) && matches(c, query)), 'default')), [all, filter, query]);
   const back = () => setState({ adding: false, addHover: null });
 
   useEffect(() => {

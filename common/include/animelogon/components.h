@@ -30,6 +30,9 @@ constexpr const wchar_t *kClockComponent = L"clock";
 bool IsBuiltInComponent(const std::wstring &id);
 // The built-in components' ids, the clock first.
 const std::vector<std::wstring> &BuiltInComponents();
+// Where a component stands in the library's default order: a built-in one's place in
+// BuiltInComponents() (the clock 0), -1 for any other, which that order puts after them, by name.
+int DefaultLibraryRank(const std::wstring &id);
 // A built-in component, as it comes with AnimeLogon. False for any other id.
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component);
 // A built-in component's source: its component.alc as it is built in (common/components/). False for

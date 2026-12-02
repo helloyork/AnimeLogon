@@ -18,7 +18,7 @@ export function ComponentsPage() {
   const all = s.lib!.components;
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<Sort>('name');
+  const [sort, setSort] = useState<Sort>('default');
   const [open, setOpen] = useState<string | null>(null);
   const shown = useMemo(() => sorted(all.filter(c => passes(c, filter) && matches(c, query)), sort), [all, filter, query, sort]);
   const chosen = open ? all.find(c => c.id === open) ?? null : null;
@@ -49,7 +49,7 @@ export function ComponentsPage() {
                   onChange={e => setQuery(e.currentTarget.value)} />
               </label>
               <Select size="sm" label={tr('complib.sort')} className="complib-sort" value={sort} onChange={v => setSort(v as Sort)}
-                options={(['name', 'recent', 'used'] as Sort[]).map(v => ({ value: v, label: tr(`complib.sort.${v}` as Key) }))} />
+                options={(['default', 'name', 'recent', 'used'] as Sort[]).map(v => ({ value: v, label: tr(`complib.sort.${v}` as Key) }))} />
               {/* A file dialog, then the administrator's approval to install the component. */}
               <Button size="sm" shield disabled={!!s.busy} onClick={() => send('importComponent', { add: false })}>{tr('complib.import')}</Button>
             </div>
