@@ -276,7 +276,10 @@ private:
         return true;
     }
 
-    bool Setting(const xml::Element &e, const std::wstring &group, const std::map<std::wstring, std::wstring> &groupTexts) {
+    // A setting of the plugin's, or with `part` one of that part's own (each instance has it apart):
+    // a toggle, number or choice there, without `when` or a picture, and a choice may be `unique`.
+    bool Setting(const xml::Element &e, const std::wstring &group, const std::map<std::wstring, std::wstring> &groupTexts,
+                 plugin::Part *part = nullptr) {
         plugin::Setting s;
         s.group = group;
         s.groupTexts = groupTexts;
@@ -286,22 +289,30 @@ private:
         else if (e.name == L"choice") b.kind = skin::SettingKind::Choice;
         else if (e.name == L"file") b.kind = skin::SettingKind::Text;
         else return Fail(e, L"unknown setting <" + e.name + L">");
+        if (part && e.name == L"file") return Fail(e, L"part " + part->id + L" holds toggles, numbers and choices");
         const std::wstring *def = nullptr, *min = nullptr, *max = nullptr, *step = nullptr, *kind = nullptr, *image = nullptr;
         for (const auto &[name, value] : e.attributes) {
             if (name == L"id") b.id = value;
             else if (name == L"label") b.label = value;
             else if (name == L"detail") b.detail = value;
-            else if (name == L"when") s.when = value;
+            else if (name == L"when" && !part) s.when = value;
+            else if (name == L"unique" && part && e.name == L"choice") {
+                if (value != L"yes" && value != L"no") return Fail(e, L"unique is yes or no");
+                s.unique = value == L"yes";
+            }
             else if (name == L"default" && e.name != L"file") def = &value;
             else if (name == L"min" && e.name == L"number") min = &value;
             else if (name == L"max" && e.name == L"number") max = &value;
             else if (name == L"step" && e.name == L"number") step = &value;
             else if (name == L"kind" && e.name == L"file") kind = &value;
-            else if (name == L"image" && e.name == L"toggle") image = &value;
+            else if (name == L"image" && e.name == L"toggle" && !part) image = &value;
             else return Fail(e, L"unknown attribute " + name);
         }
         if (!skin::IsSettingId(b.id)) return Fail(e, L"a setting id is 1 to 32 of a-z, 0-9 and '-'");
-        if (m_.FindSetting(b.id)) return Fail(e, L"setting " + b.id + L" is repeated");
+        if (part ? part->FindSetting(b.id) != nullptr : m_.FindSetting(b.id) != nullptr) return Fail(e, L"setting " + b.id + L" is repeated");
+        // `part` names an instance's own part key (`<instance>.part`); the placement keys are AnimeLogon's.
+        if (part && (b.id == L"part" || std::any_of(std::begin(kPlacementKeys), std::end(kPlacementKeys), [&](const wchar_t *k) { return b.id == k; })))
+            return Fail(e, L"part " + part->id + L": " + b.id + L" names where the part goes, not a setting");
         if (!IsLabel(b.label, kMaxLabel)) return Fail(e, L"setting " + b.id + L" needs a label of up to 48 characters");
         if (!b.detail.empty() && !IsLabel(b.detail, kMaxDetail)) return Fail(e, L"setting " + b.id + L" has a bad detail");
         if (image) {
@@ -338,8 +349,9 @@ private:
             s.file = *kind;
         }
         if (def) b.fallback = *def;
-        m_.settings.push_back(std::move(s));
-        if (m_.settings.size() > kMaxSettings) return Fail(e, L"too many settings");
+        std::vector<plugin::Setting> &into = part ? part->settings : m_.settings;
+        into.push_back(std::move(s));
+        if (into.size() > kMaxSettings) return Fail(e, L"too many settings");
         return true;
     }
 
@@ -385,12 +397,13 @@ private:
 
     bool PartOf(const xml::Element &e) {
         plugin::Part p;
-        const std::wstring *page = nullptr, *aspect = nullptr;
+        const std::wstring *page = nullptr, *aspect = nullptr, *max = nullptr;
         for (const auto &[name, value] : e.attributes) {
             if (name == L"id") p.id = value;
             else if (name == L"page") page = &value;
             else if (name == L"label") p.label = value;
             else if (name == L"aspect") aspect = &value;
+            else if (name == L"max") max = &value;
             else return Fail(e, L"unknown attribute " + name + L" on <part>");
         }
         if (!IsPartId(p.id)) return Fail(e, L"a part id is 1 to 16 of a-z, 0-9 and '-', starting with a letter, and not p1 to p8");
@@ -401,11 +414,25 @@ private:
         if (!IsLabel(p.label, kMaxLabel)) return Fail(e, L"part " + p.id + L" needs a label of up to 48 characters");
         if (!aspect || !ParseNumber(*aspect, &p.aspect) || p.aspect < 0.05 || p.aspect > 20)
             return Fail(e, L"part " + p.id + L"'s aspect is its width over its height, 0.05 to 20");
+        long long n = 1;
+        if (max && (!ParsePositive(*max, (long long)kMaxParts, &n) || n < 1))
+            return Fail(e, L"part " + p.id + L"'s max is 1 to " + std::to_wstring(kMaxParts));
+        p.max = (size_t)n;
         std::map<std::wstring, Text> texts;
-        for (const xml::Element &c : e.children)
-            if (c.name != L"tr" || !Translation(c, &texts, false)) return error_.empty() ? Fail(c, L"a part holds only <tr>") : false;
+        for (const xml::Element &c : e.children) {
+            if (c.name == L"tr") {
+                if (!Translation(c, &texts, false)) return false;
+            } else if (c.name == L"toggle" || c.name == L"number" || c.name == L"choice" || c.name == L"file") {
+                if (!Setting(c, L"", {}, &p)) return false;
+            } else {
+                return Fail(c, L"a part holds <tr>, <toggle>, <number> and <choice>");
+            }
+        }
         for (const auto &[lang, t] : texts) p.labels[lang] = t.label;
-        if (m_.parts.size() >= kMaxParts) return Fail(e, L"too many parts");
+        // Its instances together with the other parts' fit the engine's slots.
+        size_t slots = p.max;
+        for (const plugin::Part &o : m_.parts) slots += o.max;
+        if (slots > kMaxParts) return Fail(e, L"the parts may hold at most " + std::to_wstring(kMaxParts) + L" instances together");
         m_.parts.push_back(std::move(p));
         return true;
     }
@@ -509,24 +536,153 @@ bool AllowsParts(Page page) { return page == Page::Credential; }
 const wchar_t *const kAnchors[9] = {L"top-left",    L"top",    L"top-right",    L"left", L"center",
                                     L"right",       L"bottom-left", L"bottom", L"bottom-right"};
 
-bool IsPartKey(std::wstring_view key, std::wstring *part, std::wstring *what) {
-    const size_t dot = key.find(L'.');
-    if (dot == std::wstring_view::npos || key.find(L'.', dot + 1) != std::wstring_view::npos) return false;
-    const std::wstring_view id = key.substr(0, dot), attribute = key.substr(dot + 1);
-    if (!IsPartId(id) || std::none_of(std::begin(kPlacementKeys), std::end(kPlacementKeys), [&](const wchar_t *k) { return attribute == k; }))
-        return false;
-    if (part) *part = std::wstring(id);
-    if (what) *what = std::wstring(attribute);
-    return true;
+namespace {
+
+// An instance's id: a part's id, or one with "-<n>" after it.
+bool IsInstanceShape(std::wstring_view id) {
+    if (id.empty() || id.size() > 20 || id[0] < L'a' || id[0] > L'z') return false;
+    for (wchar_t c : id)
+        if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-')) return false;
+    return !(id.size() == 2 && id[0] == L'p' && id[1] >= L'1' && id[1] <= L'8');
 }
 
-bool AcceptsPlacement(const Manifest &m, const std::wstring &key, const std::wstring &value) {
-    std::wstring part, what;
-    if (!IsPartKey(key, &part, &what) || !m.FindPart(part)) return false;
+bool IsPlacementKey(std::wstring_view what) {
+    return std::any_of(std::begin(kPlacementKeys), std::end(kPlacementKeys), [&](const wchar_t *k) { return what == k; });
+}
+
+bool AcceptsPlacementValue(std::wstring_view what, const std::wstring &value) {
     if (what == L"anchor") return std::any_of(std::begin(kAnchors), std::end(kAnchors), [&](const wchar_t *a) { return value == a; });
     double v = 0;
     if (!ParseNumber(value, &v)) return false;
     return what == L"size" ? v >= kPartSizeMin && v <= kPartSizeMax : v >= -kPartOffsetLimit && v <= kPartOffsetLimit;
+}
+
+}  // namespace
+
+const Setting *Part::FindSetting(std::wstring_view settingId) const {
+    for (const Setting &s : settings)
+        if (s.base.id == settingId) return &s;
+    return nullptr;
+}
+
+bool IsPartKey(std::wstring_view key, std::wstring *instance, std::wstring *what) {
+    const size_t dot = key.find(L'.');
+    if (dot == std::wstring_view::npos || key.find(L'.', dot + 1) != std::wstring_view::npos) return false;
+    const std::wstring_view id = key.substr(0, dot), name = key.substr(dot + 1);
+    if (!IsInstanceShape(id) || !skin::IsSettingId(std::wstring(name))) return false;
+    if (instance) *instance = std::wstring(id);
+    if (what) *what = std::wstring(name);
+    return true;
+}
+
+const Part *KindOf(const Manifest &m, std::wstring_view instance, size_t *kind) {
+    for (size_t i = 0; i < m.parts.size(); ++i)
+        if (m.parts[i].id == instance) {
+            if (kind) *kind = i;
+            return &m.parts[i];
+        }
+    // <part id>-<n>: a number without leading zeros, 2 to the part's max.
+    for (size_t i = 0; i < m.parts.size(); ++i) {
+        const Part &p = m.parts[i];
+        if (instance.size() < p.id.size() + 2 || instance.compare(0, p.id.size(), p.id) != 0 || instance[p.id.size()] != L'-') continue;
+        const std::wstring_view digits = instance.substr(p.id.size() + 1);
+        if (digits.size() > 2 || digits[0] == L'0' ||
+            std::any_of(digits.begin(), digits.end(), [](wchar_t c) { return c < L'0' || c > L'9'; }))
+            continue;
+        const size_t n = (size_t)std::stoi(std::wstring(digits));
+        if (n < 2 || n > p.max) continue;
+        if (kind) *kind = i;
+        return &p;
+    }
+    return nullptr;
+}
+
+bool AcceptsPartValue(const Manifest &m, const std::wstring &key, const std::wstring &value) {
+    std::wstring instance, what;
+    if (!IsPartKey(key, &instance, &what)) return false;
+    const Part *p = KindOf(m, instance, nullptr);
+    if (!p) return false;
+    // Only an instance the person added says which part it is; the first of a part always is.
+    if (what == L"part") return instance != p->id && value == p->id;
+    if (IsPlacementKey(what)) return AcceptsPlacementValue(what, value);
+    const Setting *s = p->FindSetting(what);
+    return s && Accepts(*s, value);
+}
+
+std::vector<Instance> Instances(const Manifest &m, const std::map<std::wstring, std::wstring> &theme) {
+    std::vector<Instance> out;
+    for (size_t k = 0; k < m.parts.size(); ++k) {
+        const Part &p = m.parts[k];
+        std::vector<std::wstring> ids{p.id};
+        for (size_t n = 2; n <= p.max; ++n) {
+            const std::wstring id = p.id + L"-" + std::to_wstring(n);
+            const auto it = theme.find(id + L".part");
+            if (it != theme.end() && it->second == p.id) ids.push_back(id);
+        }
+        const size_t first = out.size();
+        for (const std::wstring &id : ids) {
+            Instance in;
+            in.id = id;
+            in.part = &p;
+            in.kind = k;
+            in.added = id != p.id;
+            for (const Setting &s : p.settings) {
+                const auto it = theme.find(id + L"." + s.base.id);
+                std::wstring v = it != theme.end() && Accepts(s, it->second) ? it->second : L"";
+                if (s.unique) {
+                    // Held by an instance of this part before this one.
+                    const auto taken = [&](const std::wstring &x) {
+                        for (size_t j = first; j < out.size(); ++j)
+                            if (out[j].values.at(s.base.id) == x) return true;
+                        return false;
+                    };
+                    if (v.empty() || taken(v)) {
+                        v.clear();
+                        if (!taken(s.base.fallback)) v = s.base.fallback;
+                        for (size_t o = 0; v.empty() && o < s.base.options.size(); ++o)
+                            if (!taken(s.base.options[o].value)) v = s.base.options[o].value;
+                        if (v.empty()) v = s.base.fallback;
+                    }
+                } else if (v.empty()) {
+                    v = s.base.fallback;
+                }
+                in.values[s.base.id] = v;
+            }
+            out.push_back(std::move(in));
+        }
+    }
+    return out;
+}
+
+bool NextInstance(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const std::wstring &partId, std::wstring *instance,
+                  std::map<std::wstring, std::wstring> *values) {
+    size_t kind = 0;
+    const Part *p = m.FindPart(partId);
+    if (!p || !KindOf(m, partId, &kind)) return false;
+    std::vector<Instance> all = Instances(m, theme);
+    std::vector<const Instance *> mine;
+    for (const Instance &in : all)
+        if (in.kind == kind) mine.push_back(&in);
+    if (mine.size() >= p->max) return false;
+    std::wstring id;
+    for (size_t n = 2; n <= p->max && id.empty(); ++n) {
+        const std::wstring candidate = p->id + L"-" + std::to_wstring(n);
+        if (std::none_of(mine.begin(), mine.end(), [&](const Instance *in) { return in->id == candidate; })) id = candidate;
+    }
+    if (id.empty()) return false;
+    std::map<std::wstring, std::wstring> start;
+    for (const Setting &s : p->settings) {
+        if (!s.unique) continue;
+        std::wstring free;
+        for (const skin::Option &o : s.base.options)
+            if (free.empty() && std::none_of(mine.begin(), mine.end(), [&](const Instance *in) { return in->values.at(s.base.id) == o.value; }))
+                free = o.value;
+        if (free.empty()) return false;
+        start[s.base.id] = free;
+    }
+    if (instance) *instance = id;
+    if (values) *values = start;
+    return true;
 }
 
 std::wstring LabelOf(const Part &p, std::wstring_view language) {
@@ -536,17 +692,16 @@ std::wstring LabelOf(const Part &p, std::wstring_view language) {
 
 namespace {
 
-// A part's placement as the theme gives it: false unless all four keys are there and taken.
+// An instance's placement as the theme gives it: false unless all four keys are there and taken.
 struct Place {
     int col = 1, row = 1;
     double ox = 0, oy = 0, size = 0;
 };
-bool PlaceOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Part &p, Place *out) {
+bool PlaceOf(const std::map<std::wstring, std::wstring> &theme, const std::wstring &instance, Place *out) {
     std::wstring v[4];
     for (size_t i = 0; i < 4; ++i) {
-        const std::wstring key = p.id + L"." + kPlacementKeys[i];
-        const auto it = theme.find(key);
-        if (it == theme.end() || !AcceptsPlacement(m, key, it->second)) return false;
+        const auto it = theme.find(instance + L"." + kPlacementKeys[i]);
+        if (it == theme.end() || !AcceptsPlacementValue(kPlacementKeys[i], it->second)) return false;
         v[i] = it->second;
     }
     const auto at = std::find_if(std::begin(kAnchors), std::end(kAnchors), [&](const wchar_t *a) { return v[0] == a; });
@@ -566,16 +721,17 @@ double Kept(double lo, double size, double limit) { return std::clamp(lo, -0.75 
 
 }  // namespace
 
-bool Placed(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Part &p) {
+bool Placed(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const std::wstring &instance) {
     Place place;
-    return PlaceOf(m, theme, p, &place);
+    return KindOf(m, instance) && PlaceOf(theme, instance, &place);
 }
 
-bool BoxOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const Part &p, int width, int height,
+bool BoxOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, const std::wstring &instance, int width, int height,
            pluginipc::Rect *box) {
     Place place;
-    if (width <= 0 || height <= 0 || !PlaceOf(m, theme, p, &place)) return false;
-    const double W = width, H = height, h = place.size / 100 * H, w = h * p.aspect;
+    const Part *p = KindOf(m, instance);
+    if (!p || width <= 0 || height <= 0 || !PlaceOf(theme, instance, &place)) return false;
+    const double W = width, H = height, h = place.size / 100 * H, w = h * p->aspect;
     // The point of the display it is anchored to, and the same point of its box, apart by the offsets.
     const double ax = place.col * W / 2, ay = place.row * H / 2;
     const double left = Kept(ax + place.ox / 100 * W - place.col * w / 2, w, W);
@@ -589,14 +745,14 @@ bool BoxOf(const Manifest &m, const std::map<std::wstring, std::wstring> &theme,
 
 std::vector<pluginipc::Part> EngineParts(const Manifest &m, const std::map<std::wstring, std::wstring> &theme, int width, int height) {
     std::vector<pluginipc::Part> out;
-    for (size_t i = 0; i < m.parts.size() && i < pluginipc::kPartSlots; ++i) {
-        const Part &p = m.parts[i];
+    for (const Instance &in : Instances(m, theme)) {
+        if (out.size() >= pluginipc::kPartSlots) break;
         pluginipc::Part slot;
-        const std::string id = ToUtf8(p.id);  // a-z, 0-9 and '-', at most 16
+        const std::string id = ToUtf8(in.id);  // a-z, 0-9 and '-', at most 20
         memcpy(slot.id, id.data(), std::min(id.size(), sizeof(slot.id) - 1));
-        slot.kind = (uint32_t)i;
-        slot.page = (uint32_t)p.page;
-        if (BoxOf(m, theme, p, width, height, &slot.box)) slot.flags |= pluginipc::kPartPlaced;
+        slot.kind = (uint32_t)in.kind;
+        slot.page = (uint32_t)in.part->page;
+        if (BoxOf(m, theme, in.id, width, height, &slot.box)) slot.flags |= pluginipc::kPartPlaced;
         out.push_back(slot);
     }
     return out;
@@ -754,10 +910,14 @@ std::string EngineValues(const Manifest &m, const std::map<std::wstring, std::ws
         }
         text += ToUtf8(s.base.id) + "=" + ToUtf8(value) + "\n";
     }
-    // Where the parts go is not a setting: it reaches the engine as its parts (EngineParts).
+    // Each part instance's own settings, as `<instance>.<setting id>`. Where the parts go is not a
+    // setting: it reaches the engine as its parts (EngineParts).
+    for (const Instance &in : Instances(m, theme))
+        for (const Setting &s : in.part->settings)
+            text += ToUtf8(in.id) + "." + ToUtf8(s.base.id) + "=" + ToUtf8(in.values.at(s.base.id)) + "\n";
     if (dropped)
         for (const auto &[id, value] : values)
-            if (!AcceptsPlacement(m, id, value)) dropped->push_back(id);
+            if (!AcceptsPartValue(m, id, value)) dropped->push_back(id);
     return text;
 }
 

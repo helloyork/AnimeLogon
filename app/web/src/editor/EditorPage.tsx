@@ -103,8 +103,13 @@ function useKeys() {
       if (!inst) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        // A plugin's part is not hidden or removed: it is the program's (Inspector.tsx SignInList).
-        if (inst.id === 'wallpaper') { if (sel.part && !inst.parts?.find(p => p.key === sel.part)?.page) setValue(inst.id, sel.part + '.visible', 'false'); return; }
+        // A plugin's part is not hidden: an instance the person added goes (Inspector.tsx PluginPartView).
+        if (inst.id === 'wallpaper') {
+          const part = inst.parts?.find(p => p.key === sel.part);
+          if (part?.page) { if (part.removable) { select(null); edit('removePart', { instance: part.key }); } }
+          else if (sel.part) setValue(inst.id, sel.part + '.visible', 'false');
+          return;
+        }
         if ('base' in inst && inst.base) edit('visible', { instance: inst.id, on: false });
         else { select(null); edit('removeInstance', { instance: inst.id }); }
         return;

@@ -2041,6 +2041,17 @@ void Host::OnMessage(const json::Value &m) {
         Edited(!id.empty(), false, seq);
     } else if (op == L"removeInstance") {
         Edited(library_.RemoveInstance(instance), false, seq);
+    } else if (op == L"addPart") {
+        // Another instance of a plugin's part (plugin.h Instance); the page selects it.
+        const std::wstring id = library_.AddPart(m[L"part"].Str());
+        if (!id.empty()) {
+            json::Writer w;
+            w.BeginObject().Member(L"type", L"partAdded").Member(L"instance", id).EndObject();
+            Send(w);
+        }
+        Edited(!id.empty(), false, seq);
+    } else if (op == L"removePart") {
+        Edited(library_.RemovePart(instance), false, seq);
     } else if (op == L"order") {
         // Every instance of the open theme, in the order to draw them, the one at the bottom first.
         std::vector<std::wstring> ids;
