@@ -7,6 +7,7 @@
 // on it, so a component that does nothing listed shows nothing.
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -23,5 +24,9 @@ struct Capability {
 
 // The lines for `component`, in the order capabilities.cpp's table gives them.
 std::vector<Capability> CapabilitiesOf(const Component &component);
+// The same with the author's words in the details -- what a declaration, an address, a key or a call
+// is for, and a Feed module's label -- as `said` gives them (the settings app's alctext.h
+// InterfaceText); addresses, keys and names stay as they are.
+std::vector<Capability> CapabilitiesOf(const Component &component, const std::function<std::wstring(const std::wstring &)> &said);
 
 }  // namespace animelogon::alc

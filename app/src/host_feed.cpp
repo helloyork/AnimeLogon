@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <set>
 
+#include "animelogon/alctext.h"
 #include "animelogon/components.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -36,9 +37,12 @@ const wchar_t *ModuleKindName(alc::ModuleKind k) {
     return kNames[(int)k];
 }
 
-void WriteModule(json::Writer &w, const alc::FeedModule &m) {
-    w.BeginObject().Member(L"kind", ModuleKindName(m.kind)).Member(L"id", m.id).Member(L"label", m.label).Member(L"detail", m.detail);
-    if (m.kind == alc::ModuleKind::Note) w.Member(L"text", m.text);
+// A Feed module as the page shows it, its words in the app's language from the component's own
+// tables (alctext.h InterfaceText).
+void WriteModule(json::Writer &w, const alc::Component &c, const alc::FeedModule &m) {
+    const auto said = [&c](const std::wstring &text) { return alc::InterfaceText(c, text); };
+    w.BeginObject().Member(L"kind", ModuleKindName(m.kind)).Member(L"id", m.id).Member(L"label", said(m.label)).Member(L"detail", said(m.detail));
+    if (m.kind == alc::ModuleKind::Note) w.Member(L"text", said(m.text));
     w.Member(L"readonly", m.readonly).Member(L"required", m.required);
     switch (m.kind) {
     case alc::ModuleKind::Text:
@@ -47,7 +51,7 @@ void WriteModule(json::Writer &w, const alc::FeedModule &m) {
     case alc::ModuleKind::List:
         w.Member(L"items", (int)m.items);
         w.Key(L"fields").BeginArray();
-        for (const alc::FeedModule &f : m.fields) WriteModule(w, f);
+        for (const alc::FeedModule &f : m.fields) WriteModule(w, c, f);
         w.EndArray();
         break;
     case alc::ModuleKind::Number:
@@ -67,7 +71,7 @@ void WriteModule(json::Writer &w, const alc::FeedModule &m) {
         break;
     case alc::ModuleKind::Choice:
         w.Key(L"options").BeginArray();
-        for (const alc::Option &o : m.options) w.BeginObject().Member(L"value", o.value).Member(L"label", o.label).EndObject();
+        for (const alc::Option &o : m.options) w.BeginObject().Member(L"value", o.value).Member(L"label", said(o.label)).EndObject();
         w.EndArray();
         break;
     default: break;
@@ -141,7 +145,9 @@ void Host::SendFeed() {
     const size_t inThemes = cards.size();
     if (available)
         for (const std::wstring &id : listed.components) cardOf(id);
-    std::sort(cards.begin() + inThemes, cards.end(), [](const Card &a, const Card &b) { return a.format2->name < b.format2->name; });
+    std::sort(cards.begin() + inThemes, cards.end(), [](const Card &a, const Card &b) {
+        return alc::InterfaceText(*a.format2, a.format2->name) < alc::InterfaceText(*b.format2, b.format2->name);
+    });
 
     w.Key(L"themes").BeginObject();
     for (const auto &[theme, ids] : held) {
@@ -152,9 +158,9 @@ void Host::SendFeed() {
     w.EndObject();
     w.Key(L"cards").BeginArray();
     for (const Card &c : cards) {
-        w.BeginObject().Member(L"component", c.component).Member(L"name", c.format2->name).Member(L"author", c.format2->author);
+        w.BeginObject().Member(L"component", c.component).Member(L"name", alc::InterfaceText(*c.format2, c.format2->name)).Member(L"author", c.format2->author);
         w.Key(L"modules").BeginArray();
-        for (const alc::FeedModule &m : c.format2->feed) WriteModule(w, m);
+        for (const alc::FeedModule &m : c.format2->feed) WriteModule(w, *c.format2, m);
         w.EndArray();
         // What it holds now, as the service keeps it; the previews draw from the same.
         w.Key(L"values");

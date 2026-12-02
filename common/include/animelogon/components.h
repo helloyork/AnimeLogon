@@ -10,6 +10,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -85,6 +86,9 @@ struct ComponentEntry {
     std::wstring preview;
     // When it was installed, as a FILETIME in UTC: its folder's creation. 0 for a built-in one.
     uint64_t installed = 0;
+    // A format 2 component as read, for its words in the settings app's language (alctext.h
+    // InterfaceText: its name, its description); null for format 1. `name` is as written.
+    std::shared_ptr<const alc::Component> format2;
 };
 // The built-in components first, then the entries of components\ that load.
 std::vector<ComponentEntry> ListComponents();

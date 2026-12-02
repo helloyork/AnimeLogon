@@ -43,6 +43,7 @@ export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'cap
               {d.components.map((c, i) => (
                 <section key={i} className="capabilities" aria-label={c.name}>
                   <h3 className="selectable">{c.name}</h3>
+                  {c.description && <p className="capabilities-desc selectable">{c.description}</p>}
                   <ul>
                     {c.items.map(item => (
                       <li key={item.id}>

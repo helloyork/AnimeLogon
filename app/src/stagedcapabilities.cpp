@@ -4,6 +4,7 @@
 
 #include <algorithm>
 
+#include "animelogon/alctext.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 
@@ -50,7 +51,8 @@ std::vector<ComponentCapabilities> StagedCapabilities(const std::vector<std::wst
                 !alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &why,
                             alc::ImportsFrom(file.substr(0, file.find_last_of(L"\\/")), false)))
                 continue;
-            ComponentCapabilities one{c.name.empty() ? folder : c.name, alc::CapabilitiesOf(c)};
+            const auto said = [&c](const std::wstring &text) { return alc::InterfaceText(c, text); };
+            ComponentCapabilities one{c.name.empty() ? folder : said(c.name), said(c.description), alc::CapabilitiesOf(c, said)};
             if (one.capabilities.empty()) continue;
             const bool listed = std::any_of(out.begin(), out.end(), [&](const ComponentCapabilities &o) {
                 return o.name == one.name && Same(o.capabilities, one.capabilities);
@@ -64,7 +66,7 @@ void WriteCapabilities(json::Writer &w, const std::wstring &what, int count, con
     w.BeginObject().Member(L"type", L"capabilities").Member(L"what", what).Member(L"count", count);
     w.Key(L"components").BeginArray();
     for (const ComponentCapabilities &c : list) {
-        w.BeginObject().Member(L"name", c.name).Key(L"items").BeginArray();
+        w.BeginObject().Member(L"name", c.name).Member(L"description", c.description).Key(L"items").BeginArray();
         for (const alc::Capability &cap : c.capabilities) {
             w.BeginObject().Member(L"id", FromUtf8(cap.id)).Key(L"details").BeginArray();
             for (const std::wstring &d : cap.details) w.String(d);

@@ -14,6 +14,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/alcmanifest.h"
+#include "animelogon/alctext.h"
 #include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/channels.h"
@@ -907,7 +908,7 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
     if (!WriteNew(dir + L"\\component.alc", alcBytes.data(), alcBytes.size())) return Error(animelogon::i18n::Tr("error.temp_file"));
     Result r;
     r.ok = true;
-    r.name = parsed.name;
+    r.name = alc::InterfaceText(parsed, parsed.name);  // as the settings app says it once installed
     return r;
 }
 

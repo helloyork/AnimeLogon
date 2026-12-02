@@ -157,6 +157,17 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* What the component is, under its name and with it above the line. */
+.capabilities h3:has(+ .capabilities-desc) { padding-bottom: 0; border-bottom: 0; }
+.capabilities-desc {
+  margin: 0;
+  padding: 2px var(--s4) var(--s2);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
 .capabilities ul { margin: 0; padding: 0; list-style: none; }
 .capabilities li { display: flex; flex-direction: column; gap: 2px; padding: var(--s2) var(--s4); }
 .capabilities li + li { border-top: 1px solid var(--border); }

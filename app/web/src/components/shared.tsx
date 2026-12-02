@@ -41,7 +41,7 @@ export function passes(c: ComponentEntry, filter: Filter) {
 export function matches(c: ComponentEntry, query: string) {
   const words = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const hay = [c.name, c.author, kindName(kindOf(c)), c.origin, byline(c)].join(' ').toLocaleLowerCase();
+  const hay = [c.name, c.description, c.author, kindName(kindOf(c)), c.origin, byline(c)].join(' ').toLocaleLowerCase();
   return words.every(w => hay.includes(w));
 }
 

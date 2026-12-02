@@ -74,6 +74,18 @@
 .ctile:focus-visible { outline: none; }
 .ctile .nm { margin-top: var(--s2); font-size: 14px; line-height: 20px; }
 .ctile .by { color: var(--text-3); font-size: 12px; line-height: 18px; }
+/* Its description, cut after two lines. */
+.ctile .ds {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
 
 /* A component's picture: drawn over the wallpaper in use, darkened and blurred, or its author's. */
 .cpic { position: relative; display: block; aspect-ratio: 16 / 10; overflow: hidden; border-radius: var(--r-md); background: #1b1c1f; }
@@ -107,6 +119,7 @@
 .cdetails .cpic.big { width: 100%; }
 .cdetails h2 { margin: var(--s4) 0 0; }
 .cdetails .by { margin: 2px 0 0; }
+.cdetails-desc { margin: var(--s3) 0 0; color: var(--text-1); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .cdetails-acts { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
 .cdetails-sec { margin-top: var(--s6); }
 .cdetails-sec h3 { margin: 0 0 var(--s2); color: var(--text-2); font: 600 13px/20px var(--font); }

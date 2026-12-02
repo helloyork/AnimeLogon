@@ -148,7 +148,9 @@ export interface WallpaperEntry {
 
 export interface ComponentEntry {
   id: string;
-  name: string;
+  name: string;         // in the page's language: its own words for it, else AnimeLogon's, else as written
+  // What it is (<meta description>), likewise; '' when its author gave none.
+  description: string;
   author: string;
   builtIn: boolean;
   // One of the component library's kinds (components.h kComponentCategories), or '' for other.
@@ -187,6 +189,7 @@ export type PluginRunEnd = 'ended' | 'exited' | 'failed' | 'stalled' | 'handover
 // it takes).
 export interface ComponentCapabilities {
   name: string;
+  description: string;  // <meta description>, in the page's language; '' for none
   items: { id: string; details: string[] }[];
 }
 

@@ -7,6 +7,7 @@
 #include <cwchar>
 #include <set>
 
+#include "animelogon/alctext.h"
 #include "animelogon/autocolor.h"
 #include "animelogon/capabilities.h"
 #include "animelogon/clock.h"
@@ -221,9 +222,24 @@ const wchar_t *ControlName(skin::Control control) {
 using i18n::Label;
 using i18n::Tr;
 
-void WriteOptions(json::Writer &w, const std::vector<skin::Option> &options) {
+// A text of a component's own as the page shows it: a format 2 component's from its own tables in the
+// app's language, else AnimeLogon's translation of the words, else as written (alctext.h
+// InterfaceText); a format 1 component's through AnimeLogon's translations alone.
+std::wstring Said(const skin::Skin &skin, const std::wstring &text) {
+    return skin.format2 ? alc::InterfaceText(*skin.format2, text) : Label(text);
+}
+
+// A component's name as the library lists it, likewise; a format 1 component of somebody's as written.
+std::wstring ComponentName(const ComponentEntry &c) {
+    if (c.format2) return alc::InterfaceText(*c.format2, c.name);
+    return c.builtIn ? Label(c.name) : c.name;
+}
+
+// A setting's options, their labels as `skin` words them (Said), or AnimeLogon's own without one.
+void WriteOptions(json::Writer &w, const std::vector<skin::Option> &options, const skin::Skin *skin = nullptr) {
     w.Key(L"options").BeginArray();
-    for (const skin::Option &o : options) w.BeginObject().Member(L"value", o.value).Member(L"label", Label(o.label)).EndObject();
+    for (const skin::Option &o : options)
+        w.BeginObject().Member(L"value", o.value).Member(L"label", skin ? Said(*skin, o.label) : Label(o.label)).EndObject();
     w.EndArray();
 }
 
@@ -1476,7 +1492,7 @@ static const wchar_t *WallpaperKindName(const Library &library, const std::wstri
 
 std::wstring Library::InstanceLabel(const theme::Theme &edited, const theme::Instance &i) const {
     skin::Skin skin;
-    std::wstring name = LoadSkin(i.ref, &skin) ? i18n::Label(skin.name) : i18n::Tr("component.missing");
+    std::wstring name = LoadSkin(i.ref, &skin) ? Said(skin, skin.name) : i18n::Tr("component.missing");
     if (name.empty()) name = i18n::Tr("component.unnamed");
     size_t peers = 0, index = 0;
     for (const theme::Instance &other : edited.components) {
@@ -1659,7 +1675,9 @@ void Library::WriteLibrary(json::Writer &w) const {
     // do beyond showing things (the same lines the confirmation before installing lists).
     w.Key(L"components").BeginArray();
     for (const ComponentEntry &c : components_) {
-        w.BeginObject().Member(L"id", c.id).Member(L"name", c.builtIn ? i18n::Label(c.name) : c.name).Member(L"author", c.author);
+        // Its name and what it is in the app's language: from its own tables, AnimeLogon's words else.
+        w.BeginObject().Member(L"id", c.id).Member(L"name", ComponentName(c)).Member(L"author", c.author);
+        w.Member(L"description", c.format2 ? alc::InterfaceText(*c.format2, c.format2->description) : L"");
         w.Member(L"builtIn", c.builtIn).Member(L"category", c.category).Member(L"preview", !c.preview.empty());
         // A FILETIME as JavaScript's milliseconds since 1970.
         w.Member(L"installed", c.installed ? (double)((c.installed - 116444736000000000ull) / 10000) : 0.0);
@@ -1671,9 +1689,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         for (const std::wstring &t : ComponentUsers(c.id)) w.String(t);
         w.EndArray();
         w.Key(L"capabilities").BeginArray();
-        skin::Skin skin;
-        if (!c.builtIn && LoadSkin(c.id, &skin) && skin.format2)
-            for (const alc::Capability &cap : alc::CapabilitiesOf(*skin.format2)) {
+        if (!c.builtIn && c.format2)
+            for (const alc::Capability &cap : alc::CapabilitiesOf(*c.format2, [&c](const std::wstring &t) { return alc::InterfaceText(*c.format2, t); })) {
                 w.BeginObject().Member(L"id", FromUtf8(cap.id)).Key(L"details").BeginArray();
                 for (const std::wstring &d : cap.details) w.String(d);
                 w.EndArray().EndObject();
@@ -1907,8 +1924,8 @@ void Library::WriteOpen(json::Writer &w) const {
             for (const skin::Setting &s : skin.settings) {
                 const skin::Adjustment *only = StandsFor(skin, parts, s);
                 w.BeginObject();
-                w.Member(L"id", s.id).Member(L"kind", KindName(s.kind)).Member(L"label", i18n::Label(s.label));
-                w.Member(L"detail", i18n::Label(s.detail)).Member(L"folded", Folded(skin, s.id));
+                w.Member(L"id", s.id).Member(L"kind", KindName(s.kind)).Member(L"label", Said(skin, s.label));
+                w.Member(L"detail", Said(skin, s.detail)).Member(L"folded", Folded(skin, s.id));
                 w.Member(L"content", Content(skin, s));
                 // A format 2 setting's place on the page (alc.h): its group, the switch it shows under
                 // and in which state, and the setting whose value it takes until set.
@@ -1918,12 +1935,12 @@ void Library::WriteOpen(json::Writer &w) const {
                 if (s.zeroNone) w.Member(L"zeroNone", true);
                 if (!s.follows.empty()) {
                     const skin::Setting *f = skin.Find(s.follows);
-                    w.Member(L"follows", s.follows).Member(L"followsLabel", f ? i18n::Label(f->label) : s.follows);
+                    w.Member(L"follows", s.follows).Member(L"followsLabel", f ? Said(skin, f->label) : s.follows);
                 }
                 if (!only) {
                     w.Member(L"value", skin::ValueOf(skin, s, i.sets)).Member(L"modified", mine.count(s.id) > 0);
                     w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", s.step);
-                    WriteOptions(w, s.options);
+                    WriteOptions(w, s.options, &skin);
                 } else {
                     // The value in effect: set by hand or by the theme, else the setting's. Putting
                     // the setting back puts back both (the page's reset clears `adjusts` too).
@@ -1939,7 +1956,7 @@ void Library::WriteOpen(json::Writer &w) const {
                     for (const skin::Option &more : only->options)
                         if (std::none_of(options.begin(), options.end(), [&](const skin::Option &x) { return x.value == more.value; }))
                             options.push_back(more);
-                    WriteOptions(w, options);
+                    WriteOptions(w, options, &skin);
                 }
                 Strength strength;
                 if (StrengthOf(skin, parts, s, &strength)) {
@@ -1964,7 +1981,7 @@ void Library::WriteOpen(json::Writer &w) const {
                 for (const alc::Group &g : skin.format2->groups) {
                     bool modified = false;
                     for (const skin::Setting &s : skin.settings) modified = modified || (s.group == g.id && mine.count(s.id));
-                    w.BeginObject().Member(L"id", g.id).Member(L"label", !g.label.empty() ? g.label : PresetLabel(g.preset));
+                    w.BeginObject().Member(L"id", g.id).Member(L"label", !g.label.empty() ? Said(skin, g.label) : PresetLabel(g.preset));
                     w.Member(L"preset", alc::PresetName(g.preset)).Member(L"properties", g.properties);
                     w.Member(L"toggle", g.toggle).Member(L"modified", modified).EndObject();
                 }
@@ -1982,7 +1999,7 @@ void Library::WriteOpen(json::Writer &w) const {
                 if (p.adjustments.empty()) continue;
                 bool modified = false;
                 for (const skin::Adjustment &a : p.adjustments) modified = modified || mine.count(a.key) || fedModified.count(a.key);
-                w.BeginObject().Member(L"key", p.key).Member(L"label", i18n::Label(p.label)).Member(L"modified", modified);
+                w.BeginObject().Member(L"key", p.key).Member(L"label", Said(skin, p.label)).Member(L"modified", modified);
                 w.Key(L"adjustments").BeginArray();
                 for (const skin::Adjustment &a : p.adjustments) {
                     w.BeginObject();

@@ -13,6 +13,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/alctext.h"
 #include "animelogon/backendruntime.h"
+#include "animelogon/capabilities.h"
 #include "animelogon/frontruntime.h"
 #include "animelogon/i18n.h"
 #include "animelogon/text.h"
@@ -549,3 +550,24 @@ TEST(TheTextsTheSettingsAppTranslatesAreListed) {
     if (texts != expected)
         for (const std::wstring &t : texts) std::printf("  %ls\n", t.c_str());
 }
+
+TEST(ThePermissionsAreToldInTheSettingsAppsLanguage) {
+    // What a declaration is for, in the component's own words, translated; addresses as they are.
+    const auto net = Compile(L"<meta format=\"2\" lang=\"zh-CN\" name=\"x\"/>\n<permissions><http url=\"https://api.example.com/*\" "
+                             L"description=\"读取天气\"/></permissions>\n<script lang=\"lua\" context=\"service\">\n</script>\n"
+                             L"<strings lang=\"en\"><string key=\"读取天气\">Reads the weather</string></strings>\n<div><p>x</p></div>");
+    if (!net) { CHECK(false); return; }
+    const i18n::Lang before = i18n::Current();
+    const auto said = [&](const std::wstring &w) { return alc::InterfaceText(*net, w); };
+    auto network = [&] {
+        for (const alc::Capability &cap : alc::CapabilitiesOf(*net, said))
+            if (cap.id == "network") return cap.details;
+        return std::vector<std::wstring>{};
+    };
+    i18n::UseText(i18n::Lang::En, "{}", "{}");
+    CHECK(network() == std::vector<std::wstring>{L"https://api.example.com/*\tReads the weather"});
+    i18n::UseText(i18n::Lang::ZhHans, "{}", "{}");
+    CHECK(network() == std::vector<std::wstring>{L"https://api.example.com/*\t读取天气"});
+    i18n::Use(before);
+}
+

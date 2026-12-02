@@ -311,7 +311,11 @@ std::vector<ComponentEntry> ListComponents() {
     std::vector<ComponentEntry> out;
     for (const std::wstring &id : BuiltInComponents()) {
         skin::Skin s;
-        if (BuiltInComponent(id, &s)) out.push_back({id, s.name, s.author, true, s.format2->category});
+        if (BuiltInComponent(id, &s)) {
+            ComponentEntry e{id, s.name, s.author, true, s.format2->category};
+            e.format2 = s.format2;
+            out.push_back(std::move(e));
+        }
     }
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);
@@ -328,6 +332,7 @@ std::vector<ComponentEntry> ListComponents() {
         if (s.format2) {
             if (IsComponentCategory(s.format2->category)) e.category = s.format2->category;
             e.preview = s.format2->preview;
+            e.format2 = s.format2;
         }
         e.installed = (uint64_t)fd.ftCreationTime.dwHighDateTime << 32 | fd.ftCreationTime.dwLowDateTime;
         out.push_back(std::move(e));

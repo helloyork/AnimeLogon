@@ -12,8 +12,11 @@
 
 namespace app {
 
+// Its name and description in the settings app's language (alctext.h InterfaceText), and the author's
+// words in its capabilities likewise.
 struct ComponentCapabilities {
-    std::wstring name;  // the component's own name (<meta name>), else its folder's
+    std::wstring name;         // the component's own name (<meta name>), else its folder's
+    std::wstring description;  // <meta description>; empty for none
     std::vector<animelogon::alc::Capability> capabilities;
 };
 

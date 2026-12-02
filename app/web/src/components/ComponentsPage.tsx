@@ -62,6 +62,8 @@ export function ComponentsPage() {
                   <ComponentPicture c={c} />
                   <span className="nm ellipsis">{c.name}</span>
                   <span className="by ellipsis">{byline(c)}</span>
+                  {/* What it is, its first two lines; the details show it whole. */}
+                  {c.description && <span className="ds">{c.description}</span>}
                 </button>
               ))}
             </div>
@@ -137,6 +139,7 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
       <ComponentPicture c={c} caption className="big" />
       <h2 className="t-h">{c.name}</h2>
       <p className="t-cap by">{byline(c)}</p>
+      {c.description && <p className="cdetails-desc selectable">{c.description}</p>}
       <div className="cdetails-acts">
         <Menu positioning={{ position: 'below', align: 'start', offset: 4 }}>
           <MenuTrigger disableButtonEnhancement>

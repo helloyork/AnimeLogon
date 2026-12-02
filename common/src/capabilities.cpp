@@ -131,4 +131,18 @@ std::vector<Capability> CapabilitiesOf(const Component &component) {
     return out;
 }
 
+std::vector<Capability> CapabilitiesOf(const Component &component, const std::function<std::wstring(const std::wstring &)> &said) {
+    std::vector<Capability> out = CapabilitiesOf(component);
+    for (Capability &cap : out)
+        for (std::wstring &d : cap.details) {
+            // A detail is the author's words alone (a declaration's description, a secret's label), or
+            // what it is about, a tab and the author's words; a Feed address is about a module, whose
+            // label is the author's too.
+            const size_t tab = d.find(L'\t');
+            if (tab == std::wstring::npos) d = said(d);
+            else d = (cap.id == "network_feed" ? said(d.substr(0, tab)) : d.substr(0, tab)) + L"\t" + said(d.substr(tab + 1));
+        }
+    return out;
+}
+
 }  // namespace animelogon::alc
