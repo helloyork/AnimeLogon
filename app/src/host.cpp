@@ -80,6 +80,7 @@ constexpr UINT kReread = WM_APP + 15;  // the icon changed settings.ini
 constexpr UINT kExportDone = WM_APP + 17;
 constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to import a theme package
 constexpr UINT kDiagnosticsDone = WM_APP + 22;
+constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -451,6 +452,8 @@ bool Host::Create(int show, const std::wstring &reveal, const std::wstring &open
     if (!hwnd_) return false;
     // The icon asks by WM_COPYDATA, also when this window runs elevated and it does not.
     ChangeWindowMessageFilterEx(hwnd_, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+    // Windows 11's energy saver switched raises no PBT_APMPOWERSTATUSCHANGE: it is watched apart.
+    data::WatchEnergySaver(hwnd_, kEnergySaver);
     SetIcons();
     frame_.Attach(hwnd_, dark_);
     // Where it was left, maximised or not; otherwise where the shell puts a new window. Whoever
@@ -579,6 +582,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         // Plugged in, unplugged, or energy saver switched: the performance settings mark another row.
         if (wp == PBT_APMPOWERSTATUSCHANGE) SendEnvironment();
         return TRUE;
+    case kEnergySaver:
+        SendEnvironment();
+        return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
         // Read again once Windows has finished saying so.

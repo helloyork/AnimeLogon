@@ -64,8 +64,8 @@ add_library(animelogon_common STATIC
     src/xml.cpp
     src/zones.cpp)
 target_include_directories(animelogon_common PUBLIC include ${PROJECT_BINARY_DIR}/include)
-target_link_libraries(animelogon_common PUBLIC advapi32 bcrypt crypt32 normaliz ole32 oleaut32 shell32 taskschd user32 userenv
-                                               windowscodecs ws2_32)
+target_link_libraries(animelogon_common PUBLIC advapi32 bcrypt crypt32 normaliz ole32 oleaut32 powrprof shell32 taskschd user32
+                                               userenv windowscodecs ws2_32)
 
 # The Public Suffix List's rules (vendor/psl), one C string a line, for src/psl.cpp: the file's
 # lines up to their first space, without comments and blank lines. Written again only when they
