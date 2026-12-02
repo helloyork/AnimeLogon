@@ -21,10 +21,21 @@
 // commands one after another, so that one prompt covers, for example, removing a theme together
 // with the wallpaper and components only it used. Every command is checked before any runs;
 // they then run in order, and the first failure stops the rest.
+//
+//   --serve <token>                  stay, elevated, for the window that started this: run each
+//                                    command line it sends down the pipe <token> names, and answer
+//                                    with the exit code that command line would have had; leave
+//                                    when the window closes the pipe. <token> is 32 lowercase hex
+//                                    digits. It is never one of several commands on a line.
+//
+// The settings window asks for administrator rights once, the first time it needs them, and starts
+// the helper with --serve: whatever else it changes until it closes is done by that same helper,
+// with no further prompt (RunElevated).
 #pragma once
 
 #include <windows.h>
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -50,14 +61,53 @@ int Parse(const std::vector<std::wstring> &args, std::vector<Command> *out);
 int Execute(const Command &command, const store::Target &target);
 
 // The elevated child's whole run: parse, refuse unless running with administrator rights,
-// then execute in order. Logs to config.log.
+// then execute in order; or, with --serve, the same for each command line the window sends.
+// Logs to config.log.
 int Run(const std::vector<std::wstring> &args);
+
+// One command line, as the arguments after the program name (`args` of RunElevated), parsed and
+// executed against `target` in order: kOk, or the first failure's code.
+int RunLine(const std::wstring &line, const store::Target &target);
 
 // An argument as CommandLineToArgvW reads it back: quoted when it has spaces or quotes.
 std::wstring Quote(const std::wstring &arg);
 
-// Runs this program elevated with `args` and waits, returning its exit code, or kDeclined if
-// the user declined the prompt.
+// Has the elevated helper run `args` and waits, returning their exit code, or kDeclined if the
+// user declined the prompt. The first call in a process starts the helper with --serve, which
+// takes the one prompt; later calls hand their command lines to it with none, for as long as this
+// process (the settings window) runs. A helper that has gone is started again, with a prompt. Calls
+// from several threads take turns.
 int RunElevated(HWND owner, const std::wstring &args);
+
+// How the window and its helper talk, apart from starting the helper; the tests use it on its own.
+// One command line goes as one message of UTF-16 text, and its exit code comes back as four bytes.
+namespace wire {
+
+// The most a command line may take, in bytes.
+constexpr unsigned long kMaxLineBytes = 65536;
+
+// Whether `token` has the shape --serve takes.
+bool IsToken(const std::wstring &token);
+// The pipe `token` names: on this machine only.
+std::wstring PipeName(const std::wstring &token);
+
+// The window's end of a new pipe for the token, opened for overlapped I/O. Only SYSTEM and an
+// elevated administrator may open the other end: the person's other programs, though they run as
+// the window does, cannot pose as its helper. INVALID_HANDLE_VALUE when the name is taken.
+HANDLE Listen(const std::wstring &token);
+// The helper's end of the pipe the token names, opened so that the window may learn who it is but
+// never act as it. INVALID_HANDLE_VALUE when it cannot be opened.
+HANDLE Dial(const std::wstring &token);
+
+// Sends the command line `line` down `pipe` (the window's end) and waits for the exit code. False
+// when it could not be sent or no answer came: the helper has gone, or `helper`, its process (or
+// whatever else stands for it), was signalled first.
+bool Ask(HANDLE pipe, HANDLE helper, const std::wstring &line, int *code);
+// Answers each command line that comes down `pipe` (the helper's end) with `run`, one after
+// another, until the other end is closed. A message too long to be a command line is answered
+// kBadArgs.
+void Answer(HANDLE pipe, const std::function<int(const std::wstring &)> &run);
+
+}  // namespace wire
 
 }  // namespace commit

@@ -1,5 +1,6 @@
 // animelogon.exe: the settings app. Runs as the user; whatever needs administrator rights runs in
-// a short elevated child of itself, with the command line commit.h describes. With --agent it is
+// an elevated child of itself, with the command line commit.h describes, which the window starts on
+// the first prompt and keeps until it closes. With --agent it is
 // instead the service's agent in the signed-in person's session (agent.h); with --tray, the icon
 // in the notification area (tray.h); with call or listen, a namespace's command line
 // (callcli.h). The settings app's own arguments are in arguments.h.
