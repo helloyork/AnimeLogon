@@ -754,8 +754,9 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 
 | Attribute | Value | Default | Description |
 |---|---|---|---|
-| `mode` | `bars` `line` `area` | `bars` | Bars, a line across the bands' tops, or the area under it. |
-| `direction` | `up` `down` `both` | `up` | Where the bands grow: up, down, or both ways from the middle. |
+| `mode` | `bars` `line` `area` `ring` | `bars` | Bars, a line across the bands' tops, the area under it, or bars round a circle (see below). |
+| `direction` | `up` `down` `both` | `up` | Where the bands grow: up, down, or both ways from the middle. In a ring, `up` is out from the inner circle, `down` in from the outer one, and `both` both ways from between them. |
+| `inner` | 0 to 0.95 | `0.5` | A ring's inner radius, as a share of its outer one (`ring` only). |
 | `bass` | `left` `right` `middle` | `left` | Where the low frequencies are: left, right, or in the middle (the high ones at both ends). |
 | `bands` | whole number, 4 to 128 | `64` | How many bands. |
 | `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. |
@@ -772,6 +773,12 @@ Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a
 | `low`, `high` | Hz | `40`, `16000` | The lowest and highest frequency shown. |
 
 **Stops** are written as comma-separated "colour position" pairs, such as `"#8FD3FF 0%, #F3A6FF 100%"`.
+
+**A ring.** `mode="ring"` sets the bars round a circle: the outer circle is the largest the box holds, the inner one's radius is `inner` of it, and the bars reach between the two. The first band is at the top, the rest follow clockwise. With only its width set, the box is square. `gap` is a share of each band's width on the inner circle; `floor` a share of the distance between the circles; `radius` and `peak` are as for bars. With `gradient="vertical"` the colours run along each bar from its foot to its tip, with `horizontal` from the box's left to its right, and with `level` each bar takes the colour of its height.
+
+```svelte
+<spectrum mode="ring" inner="0.6" bands="72" gradient="vertical" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 8em"/>
+```
 
 <a id="expressions"></a>
 
@@ -813,6 +820,7 @@ AnimeLogon evaluates expressions itself, with a bound on the work one evaluation
 | `tostring(x)`, `tonumber(x)` | To a string, to a number. |
 | `days(date)` | Days from today to a date written `YYYY-MM-DD`: 0 on the day, negative once it is past, `nil` for anything that is not a date. |
 | `t(key, args)` | The component's words in the lock screen language, `args` filling in placeholders; see [Translation](#translation-t). |
+| `Time.at(zone)` | The time in a time zone now; see [Runtime data](#runtime-data-time-zones). |
 | `tween(value, seconds)`, `spring(value, stiffness, damping)` | When an element's words are one such number, it counts its way to each new value; see [Motion](#motion-counting). For attributes and styles that ease, use CSS's `transition`. |
 
 `days()` goes well with a `<date>` setting and `t()` in a countdown, the component's [tables](#translation-plurals) giving each language's words and plural forms:
@@ -887,13 +895,13 @@ Two values are the same when their type and what they hold are: the number `1` a
 
 AnimeLogon works a component out again, and draws it, when what it read the last time it was worked out changes:
 
-- Each minute; each second if the last time read `Time.second`.
+- Each minute; each second if the last time read `Time.second`, or the `second` of a `Time.at(…)`.
 - Each second while music plays, if the last time read where playback is.
 - When the battery, what plays, the volume, the brightness, the wallpaper's sound, the network or the keyboard the last time read changes; when its Feed or its store changes.
 - When a reading of how busy the machine is (`System.cpu` and the rest) the last time read moves, at most each second. Each second if it read `System.uptime`, which is as of each evaluation; `System.restart` only when it changes itself.
 - When the cover, the account picture, notifications (looked at every few seconds), the calendar (each minute) or focus (every two seconds) the last time read change.
 
-Only what was read counts: `Time.second` read only while a setting is on does not work the component out each second while the setting is off, and neither does an `{#if}` branch not taken nor the right side of an `and` not evaluated. `Time`, `System` and the rest used whole as a value (`{@const t = Time}`, `{#each Time as x}`, `Time[k]` with a key worked out) count as reading all their fields.
+Only what was read counts: `Time.second` read only while a setting is on does not work the component out each second while the setting is off, and neither does an `{#if}` branch not taken nor the right side of an `and` not evaluated. `Time`, a `Time.at(…)`, `System` and the rest used whole as a value (`{@const t = Time}`, `{#each Time as x}`, `Time[k]` with a key worked out) count as reading all their fields.
 
 How busy the machine is, the network and the keyboard are read only while a component on the screen may read them, and not the first for a component that reads only `System.restart` or `System.uptime`; the cover, the account picture, notifications, the calendar and focus only while a component of a theme in use may read them.
 
@@ -1253,6 +1261,7 @@ Where a panel is and how large need no declaration; the theme editor always offe
 |---|---|
 | straight in `<settings>` | the first card, Appearance |
 | in a `<toggle>` | under that switch, while it is on (or off, for those written `while="off"`) |
+| in an `<option>` of a `<choice>` | under that choice, while the option is chosen |
 | a `<group>` in `<settings>` | a card of its own, titled by the group's `label` |
 | a ready-made group in `<settings>` | a card of its own; `<animation/>` is the Entrance card |
 | in `<properties>` | the Properties card: each group and ready-made group in it is a row that opens to a page of its own |
@@ -1303,7 +1312,7 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 |---|---|---|
 | `<number>` | a number | `min`, `max`, `step`; `unit`, `zero` (below) |
 | `<toggle>` | `true` or `false` | children: the settings shown under it |
-| `<choice>` | the chosen `<option>`'s `value`; with `from` and none chosen, `nil` | `<option value="…" label="…"/>` children; `from` (see [Options from the Component data page](#settings-options-from-feed)) |
+| `<choice>` | the chosen `<option>`'s `value`; with `from` and none chosen, `nil` | `<option value="…" label="…"/>` children, each of which may hold settings shown while it is chosen; `from` (see [Options from the Component data page](#settings-options-from-feed)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
 | `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); the page shows a gradient editor | `default` is required |
 | `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
@@ -1346,6 +1355,20 @@ Every setting has:
 - Top-level settings and groups share one set of names; groups hold settings, never other groups. A group's `id` is never `p` and a number (those name panels).
 
 **Settings under a switch.** The settings in a `<toggle>` show while it is on; those written `while="off"` while it is off. They are read as any setting at their level is. A toggle in a toggle holds no settings.
+
+**Settings under an option.** The settings in an `<option>` of a `<choice>` show under that choice while the option is chosen. They are written as a switch's are, without `while`, and read as any setting at their level is; the markup reads them whichever option is chosen. A setting is written in one option only: one that several options use is written after the `<choice>`. Settings in an option hold no settings of their own, and neither do the options of a `<choice>` written in a switch or an option.
+
+```svelte
+<choice id="look" label="Style" default="solid">
+  <option value="solid" label="Solid"/>
+  <option value="outline" label="Outline">
+    <number id="stroke" label="Outline width" default="0.025" min="0.005" max="0.1" step="0.005" unit="em"/>
+  </option>
+  <option value="gradient" label="Gradient">
+    <colors id="gradient" label="Gradient" default="#FFD6A5 0%, #C6B9FF 100%"/>
+  </option>
+</choice>
+```
 
 **Groups.** `<group id="…" label="…">` holds settings. `toggle={Settings…}` names the switch the group's row (or card) carries, which usually also decides in the markup whether that part is drawn.
 
@@ -1619,7 +1642,7 @@ These writes are errors on their line, which stop the handler, with the reason i
 
 The built-in objects give the system's live data. Components read them and never write them. A field without a value is `nil`, words that would be empty included.
 
-> The markup reads every object below. The interface script reads `Battery`, `Power`, `Media`, `System`, `Network`, `Keyboard`, `Wallpaper`, `User`, `Session` and `Settings`; for the time, it uses `os.date`. The background script reads only `Session`, and each placement's settings (`Instances`).
+> The markup reads every object below. The interface script reads `Battery`, `Power`, `Media`, `System`, `Network`, `Keyboard`, `Wallpaper`, `User`, `Session` and `Settings`. The background script reads only `Session`, and each placement's settings (`Instances`). Both scripts have [`Time.at` and `Time.offset`](#runtime-data-time-zones); for the local time, they use `os.date`.
 
 <a id="runtime-data-time"></a>
 
@@ -1636,8 +1659,30 @@ The built-in objects give the system's live data. Components read them and never
 | `long` | The regional format's long date. |
 | `dayname`, `monthname` | The name of the day, the name of the month. |
 | `language` | The lock screen language, such as `zh-CN`, `ja-JP` or `en-US`; the same as `Locale.language`. A component's own words are shown with [t()](#translation-t). |
+| `offset` | This computer's offset from UTC, in minutes, such as `480` for UTC+8. |
+| `at(zone)` | A function: the time in a time zone now; see [Other time zones](#runtime-data-time-zones). |
 
 Fields of words are in the lock screen language: Chinese, Japanese or English.
+
+<a id="runtime-data-time-zones"></a>
+
+#### Other time zones
+
+`Time.at(zone)` gives the time in a time zone now. `zone` is a Windows time zone ID (such as `"Tokyo Standard Time"`, in any case) or an IANA time zone name (such as `"Asia/Tokyo"`). The time is worked out with Windows' own time zone data, daylight saving included. A zone Windows does not know gives `nil`.
+
+| Field | Description |
+|---|---|
+| `hour`, `minute`, `second` | Hours, minutes, seconds there, as numbers. |
+| `text`, `ampm`, `dayname` | As `Time`'s fields of those names are written: in the lock screen language, formatted by the clock settings. |
+| `offset` | The zone's offset from UTC now, in minutes, such as `540` for Tokyo and `330` for India. |
+| `day` | The zone's date against this computer's: `-1` the day before, `0` the same day, `1` the day after. |
+
+```svelte
+<p>Tokyo {Time.at("Asia/Tokyo").text}</p>
+<p>New York {Time.at("America/New_York").text}{Time.at("America/New_York").day == -1 and " (yesterday)" or ""}</p>
+```
+
+A component that reads only the hours and minutes is worked out once a minute, one that reads `second` once a second; see [When it is worked out again](#expressions-updates).
 
 <a id="runtime-data-battery"></a>
 
@@ -1850,6 +1895,7 @@ Lua 5.4 with `string` (without `string.dump`), `table`, `math`, `utf8`, `corouti
 | `Feed`, `Store` | Reads and writes of declared keys; for the rules, see [Data](#data-writes). |
 | `Settings` | This placement's settings, read-only. |
 | `Session`, `Battery`, `Power`, `Media`, `System`, `Network`, `Keyboard`, `Wallpaper`, `User` | Read-only, as the markup reads them. `Media` and `User` need their declarations. See [Runtime data](#runtime-data). |
+| `Time.at(zone)`, `Time.offset` | The time in a time zone now, and this computer's offset from UTC in minutes, as the markup reads them; see [Other time zones](#runtime-data-time-zones). `Time` has these two alone: for the local time, use `os.date`. |
 | a `<fetch>`'s `id`, `Fetch` | What it fetched and how fetching went, read-only; see [Network and fetching](#network-fetch). |
 | `Secret.<id>` | A token object once filled in, otherwise `nil`. In the interface script, `:read()` gives the empty string `""`. |
 | `Service.name(…)` | Calls the background script; see [Calling the background script](#frontend-service). `Service.ready` is `true` while it runs. |
@@ -2005,6 +2051,7 @@ The whole script runs once as it starts, to set up; then it waits for calls, tim
 | `Signals.<name>(value[, instance])` | A notice to the interface script; see [The interface script](#frontend-signal). |
 | `Events.<name>(text)` | An event to other programs; see [Talking to other programs](#namespace-events). |
 | `Session` | `state`: `"locked"` or `"startup"`; `user`: the account name of the person who locked the computer. |
+| `Time.at(zone)`, `Time.offset` | The time in a time zone now, and this computer's offset from UTC in minutes, as the markup reads them; see [Other time zones](#runtime-data-time-zones). For the local time, use `os.date`. |
 | `Secret.<id>` | A token the person filled in; `:read()` gives the value. See [Tokens](#network-secret). |
 | `fetch(url, options)`, `ws.connect(url, options)` | An HTTP request, a WebSocket; see [Network and fetching](#network-fetch-function). On the sign-in screen at startup, always `nil, "offline"`. |
 | a `<fetch>`'s `id`, `Fetch.<id>`, `Fetch.<id>.of(instance)` | What a `<fetch>` fetched and how it went; see [Network and fetching](#network-fetch). |
