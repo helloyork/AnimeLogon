@@ -72,7 +72,7 @@ bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values
 bool Empty(const ThemeOverrides &o) {
     return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
            !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
-           o.wallpaperValues.empty() && o.instances.empty();
+           !o.order && o.wallpaperValues.empty() && o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
@@ -299,7 +299,7 @@ int Library::Modifications(const std::wstring &id) const {
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.focus ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
             (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
             (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
-            (o.musicCrossfade ? 1 : 0) + (int)o.wallpaperValues.size();
+            (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }
@@ -506,9 +506,24 @@ void Library::Tidy(const std::wstring &id) {
     if (it != set_.themeOverrides.end()) {
         auto &instances = it->second.instances;
         for (auto i = instances.begin(); i != instances.end();) i = Empty(i->second) ? instances.erase(i) : std::next(i);
+        TidyOrder(id, &it->second);
         if (Empty(it->second)) set_.themeOverrides.erase(it);
     }
     Touched(id);
+}
+
+void Library::TidyOrder(const std::wstring &id, ThemeOverrides *o) const {
+    if (!o->order) return;
+    // Written out whole, as they are drawn: an instance removed since leaves it, one it did not name
+    // is put where it is drawn now, over the rest.
+    const theme::Theme own = Own(id);
+    std::vector<std::wstring> drawn, plain;
+    for (const theme::Instance &i : theme::Edited(own, *o).components) drawn.push_back(i.id);
+    ThemeOverrides without = *o;
+    without.order.reset();
+    for (const theme::Instance &i : theme::Edited(own, without).components) plain.push_back(i.id);
+    if (drawn == plain) o->order.reset();
+    else o->order = std::move(drawn);
 }
 
 std::map<std::wstring, std::vector<std::wstring>> Library::FileUsers() const {
@@ -734,7 +749,13 @@ std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstri
     if (taken(id) || !theme::IsInstanceId(id)) return L"";
     // On the open theme's page it is a step to undo; added to another theme, it is not.
     if (target == open_) Step(0);
-    set_.themeOverrides[target].instances[id].ref = component;
+    ThemeOverrides &mine = set_.themeOverrides[target];
+    mine.instances[id].ref = component;
+    // Over all the others. Tidy drops the order again where it is the one they have anyway.
+    std::vector<std::wstring> order;
+    for (const theme::Instance &i : edited.components) order.push_back(i.id);
+    order.push_back(id);
+    mine.order = std::move(order);
     Tidy(target);
     return id;
 }
@@ -792,6 +813,20 @@ bool Library::RemoveInstance(const std::wstring &instance) {
     return true;
 }
 
+bool Library::SetOrder(const std::vector<std::wstring> &ids) {
+    if (open_.empty()) return false;
+    const theme::Theme edited = Edited(open_);
+    std::vector<std::wstring> now;
+    for (const theme::Instance &i : edited.components) now.push_back(i.id);
+    if (ids.size() != now.size() || ids == now) return false;
+    for (size_t n = 0; n < ids.size(); ++n)
+        if (!edited.Find(ids[n]) || std::find(ids.begin(), ids.begin() + n, ids[n]) != ids.begin() + n) return false;
+    Step(0);
+    Overrides().order = ids;
+    Tidy();
+    return true;
+}
+
 // A target's own instances (its theme.xml) cannot be removed, only hidden, and hidden ones still
 // count towards the 8. So each wanted instance takes the place of one of the target's own where one
 // is left -- the same instance id and component first, then the same component, then any -- and
@@ -799,11 +834,12 @@ bool Library::RemoveInstance(const std::wstring &instance) {
 // than 8, as neither side has more. An instance given another component starts without its
 // theme's values. One that keeps its component keeps them under the overrides, so a value the
 // target's theme sets and the source does not is overridden with the value the source shows.
-// Added instances come after the target's own (theme::Edited): where components overlap, the
-// order they are drawn in may differ from the source's.
+// They are drawn in the source's order, over the target's own that are left over and hidden.
 ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vector<theme::Instance> &want) const {
     ThemeOverrides o = set_.OverridesFor(target);
     o.instances.clear();
+    o.order.reset();
+    std::vector<std::wstring> order;
     const theme::Theme own = Own(target);
     const size_t count = own.components.size();
     std::vector<int> placed(want.size(), -1);
@@ -837,9 +873,11 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
             if (!source.visible) io.visible = false;
             io.values = source.sets;
             o.instances[id] = std::move(io);
+            order.push_back(id);
             continue;
         }
         const theme::Instance &mine = own.components[placed[w]];
+        order.push_back(mine.id);
         const bool swapped = source.ref != mine.ref;
         if (swapped) io.ref = source.ref;
         if (source.visible != mine.visible) io.visible = source.visible;
@@ -859,8 +897,15 @@ ThemeOverrides Library::ComponentsFor(const std::wstring &target, const std::vec
         }
         if (!Empty(io)) o.instances[mine.id] = std::move(io);
     }
-    for (size_t i = 0; i < count; ++i)
-        if (!taken[i] && own.components[i].visible) o.instances[own.components[i].id].visible = false;
+    std::vector<std::wstring> under;
+    for (size_t i = 0; i < count; ++i) {
+        if (taken[i]) continue;
+        if (own.components[i].visible) o.instances[own.components[i].id].visible = false;
+        under.push_back(own.components[i].id);
+    }
+    order.insert(order.begin(), under.begin(), under.end());
+    o.order = std::move(order);
+    TidyOrder(target, &o);
     return o;
 }
 

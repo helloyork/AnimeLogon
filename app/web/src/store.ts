@@ -298,6 +298,33 @@ function placeDropped(instance: string) {
   liveSet(instance, { 'p1.anchor': 'center', 'p1.offset-x': pct(at.x), 'p1.offset-y': pct(at.y) }, newGesture());
   endGesture();
 }
+
+/* --- the order the open theme's components are drawn in --- */
+// The open theme's instances come from the bottom up: a later one is drawn over an earlier one.
+export const stackIndex = (id: string) => state.open?.instances.findIndex(i => i.id === id) ?? -1;
+// The open theme's instances drawn in the order `ids` gives, from the bottom up: every one of them once.
+export const setOrder = (ids: string[]) => send('order', { instances: ids, seq: ++pv.seq });
+export type Restack = 'front' | 'forward' | 'backward' | 'back';
+// The order `how` gives instance `id`, from the bottom up, or null where it would stay where it is.
+// A step forward or backward goes past the next component drawn there, past any hidden ones on the
+// way; with none drawn there it goes to that end.
+export function restacked(id: string, how: Restack): string[] | null {
+  const list = state.open?.instances ?? [];
+  const at = list.findIndex(i => i.id === id), last = list.length - 1;
+  if (at < 0 || ((how === 'front' || how === 'forward') && at === last) || ((how === 'back' || how === 'backward') && at === 0)) return null;
+  const drawn = (n: number) => list[n].visible && !list[n].missing;
+  let to = how === 'front' ? last : 0;
+  if (how === 'forward') for (let n = at + 1; n <= last; n++) if (drawn(n)) { to = n; break; }
+  if (how === 'forward' && to === 0) to = last;
+  if (how === 'backward') for (let n = at - 1; n >= 0; n--) if (drawn(n)) { to = n; break; }
+  const ids = list.map(i => i.id).filter(x => x !== id);
+  ids.splice(to, 0, id);
+  return ids;
+}
+export function restack(id: string, how: Restack) {
+  const ids = restacked(id, how);
+  if (ids) setOrder(ids);
+}
 // The rotation's page sits under the library's too, opened at list `list` (0 the main list, n the
 // n-th period), the one in force unless said.
 export function openRotation(list = state.lib?.settings.rotation.active ?? 0) {
