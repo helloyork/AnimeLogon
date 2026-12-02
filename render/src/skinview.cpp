@@ -1716,6 +1716,13 @@ std::wstring SkinView::SoundPath(const std::wstring &asset) const {
     return instance_ && instance_->images() ? instance_->images()->SoundPath(asset) : std::wstring();
 }
 
+void SkinView::Restart() {
+    evaluated_ = false;
+    eased_.clear();
+    born_.clear();
+    arrived_.clear();
+}
+
 bool SkinView::Tick() {
     SYSTEMTIME now{};
     GetLocalTime(&now);

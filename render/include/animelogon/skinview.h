@@ -95,6 +95,10 @@ public:
     // that covers the most of its box (the first such), so that a preview of one moment shows
     // something of a Lottie animation that starts from nothing. Off: animated images play.
     void SetPosters(bool posters);
+    // Has the next evaluation of a format 2 component count as its first, shown as it is without
+    // easing or coming in: for a picture of one moment whose time or data were set after the
+    // component was (SkinPreview).
+    void Restart();
 
     // Reads the time; returns true when the words changed. `utc` is the same moment as UTC
     // FILETIME ticks, for playback positions; 0 reads the clock.

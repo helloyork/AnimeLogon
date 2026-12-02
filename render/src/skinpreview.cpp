@@ -197,7 +197,7 @@ bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const 
     return Finish(
         background,
         [&](SkinView &v) {
-            v.SetSession(locked, L"");
+            v.SetSession(locked, locked ? user_ : L"");
             v.Set(instance, style, format);
             if (store) v.SetStore(*store);
         },
@@ -235,6 +235,9 @@ bool SkinPreview::Finish(const Picture &background, const std::function<void(Ski
     set(view_);
     view_.SetData(data ? *data : data::Snapshot{});
     view_.SettleAudio(audio ? *audio : spectrum::Sample());
+    // Setting the component evaluated it at the clock's time without its data; shown at `now` with
+    // them, it is as it first shows then, not easing there.
+    view_.Restart();
     view_.Tick(now);
     if (moving_) {
         if (!view_.Draw(bitmap.Get(), background.width, background.height, 0)) return false;

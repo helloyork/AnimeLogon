@@ -3,8 +3,9 @@
 //              [--time HH:MM[:SS]] [--date YYYY-MM-DD]
 //              [--hours auto|12|24] [--ampm on|off] [--date-style weekday|long|none] [--language ll-CC]
 //              [--component clock|battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
-//              [--media "title|artist|position|duration"] [--audio <sound.wav>|silence [--at seconds]]
+//              [--media "title|artist|position|duration|album"] [--audio <sound.wav>|silence [--at seconds]]
 //              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
+//              [--user name] [--cover none] [--battery percent]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the built-in clock. A built-in component also takes the keys
 // AnimeLogon 1.0 kept its values under (components.h, Migrated). A component.alc (format 2) is drawn as
@@ -13,10 +14,10 @@
 // format. Without --data there is no battery and nothing playing; with mains, a machine without a
 // battery, on mains power, playing nothing; with idle, the sample battery and nothing playing; with
 // charging and plugged, a battery on mains power, charging or full. --media says what is playing
-// instead of the sample: its title, artist, and how far in and how long it is, in seconds (the last
-// three may be left out). Spectra show a made-up sound unless --audio gives a WAV file (PCM or
-// float, any rate) and where in it, or silence. --pick chooses the component's colours, shadow and
-// shade from the background as a new theme made from it as a wallpaper does (autocolor.h), the
+// instead of the sample: its title, artist, how far in and how long it is, in seconds, and its album
+// (the last four may be left out), playing unless --data paused. Spectra show a made-up sound unless
+// --audio gives a WAV file (PCM or float, any rate) and where in it, or silence. --pick chooses the
+// component's colours, shadow and shade from the background as a new theme made from it as a wallpaper does (autocolor.h), the
 // background filling the display, and says what it measured and chose: by AnimeLogon's own rules
 // (white), or one of the others it was weighed against -- dark words over a light picture, or neutral
 // shadows instead of tinted ones -- with --light and --busy moving the thresholds. Values given on the
@@ -24,7 +25,10 @@
 // the most) unless --motion says how many seconds into the clock to draw what moves; a format 2
 // component's Lottie animations are drawn into frames here, as its import draws them. --store gives
 // a component.alc its store, as a JSON object (an array is a list, an object a table), as the Feed
-// page and its backend would have filled it.
+// page and its backend would have filled it. --user names the account a component.alc reads as
+// Session.user on a lock screen (none otherwise, as in the app's previews); --cover none takes the
+// sample's cover away, as from an app that gives none; --battery sets the battery's charge, in
+// percent, as of --data (the sample's, discharging, without it).
 #include <windows.h>
 
 #include <fcntl.h>
@@ -141,6 +145,9 @@ int wmain(int argc, wchar_t **argv) {
     bool pick = false;
     autocolor::Rules rules;
     std::shared_ptr<expr::Value> store;
+    std::wstring account;  // Session.user, with --user
+    bool noCover = false;
+    int charge = -1;  // --battery
     for (int i = 3; i < argc; ++i) {
         const std::wstring arg = argv[i];
         const bool more = i + 1 < argc;
@@ -164,6 +171,12 @@ int wmain(int argc, wchar_t **argv) {
             style.locale = argv[++i];
         } else if (arg == L"--startup") {
             locked = false;
+        } else if (arg == L"--user" && more) {
+            account = argv[++i];
+        } else if (arg == L"--battery" && more) {
+            charge = std::clamp(_wtoi(argv[++i]), 0, 100);
+        } else if (arg == L"--cover" && more) {
+            noCover = std::wstring(argv[++i]) == L"none";
         } else if (arg == L"--store" && more) {
             std::ifstream in(argv[++i], std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -250,21 +263,32 @@ int wmain(int argc, wchar_t **argv) {
             snapshot = data::Sample((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime);
             withData = true;
         }
-        std::wstring parts[4];
+        std::wstring parts[5];
         size_t start = 0;
-        for (int k = 0; k < 4; ++k) {
+        for (int k = 0; k < 5; ++k) {
             const size_t bar = media.find(L'|', start);
             parts[k] = media.substr(start, bar == std::wstring::npos ? std::wstring::npos : bar - start);
             if (bar == std::wstring::npos) break;
             start = bar + 1;
         }
-        snapshot.media.state = data::MediaState::Playing;
+        // Playing, unless --data paused said it is paused.
+        if (snapshot.media.state != data::MediaState::Paused) snapshot.media.state = data::MediaState::Playing;
         snapshot.media.title = parts[0];
         snapshot.media.artist = parts[1];
-        snapshot.media.album.clear();
+        snapshot.media.album = parts[4];
         snapshot.media.position = parts[2].empty() ? 0.0 : std::wcstod(parts[2].c_str(), nullptr);
         snapshot.media.duration = parts[3].empty() ? 0.0 : std::wcstod(parts[3].c_str(), nullptr);
     }
+    if (charge >= 0) {
+        if (!withData) {
+            FILETIME ft;
+            GetSystemTimeAsFileTime(&ft);
+            snapshot = data::Sample((uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime);
+            withData = true;
+        }
+        snapshot.battery.percent = charge;
+    }
+    if (noCover) snapshot.cover = {};
     for (const auto &[id, value] : values) {
         const skin::Setting *setting = s.Find(id);
         if (s.format2 ? !skin::Accepts(s, id, value)
@@ -285,6 +309,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     SkinPreview preview;
     if (moving) preview.SetMotion(motion);
+    preview.SetUser(account);
     // A Lottie animation drawn here, for the author, as the import draws it in the sandboxed renderer.
     const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *why) {
         scene::LottieFrames f;

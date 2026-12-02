@@ -46,6 +46,9 @@ public:
     // A picture of one moment shows each animated image at its poster (SkinView::SetPosters), unless
     // given how far into its clock to draw what moves, in seconds (authors' tools).
     void SetMotion(double seconds) { motion_ = seconds, moving_ = true; }
+    // The account name a format 2 component reads as Session.user on a lock screen; none unless
+    // given (authors' tools).
+    void SetUser(const std::wstring &user) { user_ = user; }
 
 private:
     bool Ready();
@@ -60,6 +63,7 @@ private:
     bool failed_ = false;
     double motion_ = 0.0, shown_ = 0.0;
     bool moving_ = false;
+    std::wstring user_;
 };
 
 // A skin drawn again and again over nothing, for a preview that moves with the sound: its view
