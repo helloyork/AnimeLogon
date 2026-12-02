@@ -54,7 +54,7 @@ public:
     // The pictures `block`, the store of `component`, names; the same map as last time while they
     // are the same, null when it names none.
     std::shared_ptr<const Map> For(const std::wstring &component, const animelogon::expr::Value &block);
-    // Where the pictures are read from instead of the service's files: component_dev keeps those of
+    // Where the pictures are read from instead of the service's files: the parser's development session keeps those of
     // the component it runs in its own folder. Nothing on the logon screen sets it.
     void SetLoader(Loader loader) {
         loader_ = std::move(loader);

@@ -87,28 +87,12 @@ struct DevHost::Generation {
     std::unique_ptr<backend::Manager> manager;
 };
 
-std::wstring ScratchFor(const std::wstring &folder) {
-    wchar_t full[MAX_PATH * 4]{};
-    const DWORD n = GetFullPathNameW(folder.c_str(), ARRAYSIZE(full), full, nullptr);
-    std::wstring path = n && n < ARRAYSIZE(full) ? std::wstring(full, n) : folder;
-    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
-    std::wstring lower = path;
-    for (wchar_t &c : lower) c = (wchar_t)towlower(c);
-    const std::string utf8 = ToUtf8(lower);
-    const std::wstring hash = Sha256Of(utf8.data(), utf8.size()).substr(0, 8);
-    std::wstring name = path.substr(path.find_last_of(L"\\/") + 1);
-    for (wchar_t &c : name)
-        if (!iswalnum(c) && c != L'-' && c != L'_' && c != L'.') c = L'_';
-    if (name.empty()) name = L"component";
-    return ToolDir() + L"\\" + name + L"-" + hash;
-}
-
-std::wstring ToolDir() {
+std::wstring DevDir() {
     PWSTR local = nullptr;
     std::wstring base;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local)) && local) base = local;
     CoTaskMemFree(local);
-    return base + L"\\AnimeLogonDev";
+    return base + L"\\AnimeLogon\\dev";
 }
 
 DevHost::DevHost(Options options)
@@ -425,9 +409,12 @@ void DevHost::Reported(Generation &g, const backend::Message &m) {
         case Kind::Clean: health_.Clean(id_); break;
         case Kind::Log: Log(L"backend", m.text, m.ok); break;
         case Kind::Picture: KeepPicture(m); break;
-        case Kind::Emit:
-            Log(L"namespace", L"sent " + m.function + L": " + Json(m.values.empty() ? expr::Value() : m.values[0]), true);
+        case Kind::Emit: {
+            const std::wstring json = Json(m.values.empty() ? expr::Value() : m.values[0]);
+            Log(L"namespace", L"sent " + m.function + L": " + json, true);
+            if (options_.emitted) options_.emitted(m.function, json);
             break;
+        }
         default: break;
     }
 }
@@ -555,7 +542,7 @@ void DevHost::Relay(Generation &g, const std::wstring &name, const backend::Mess
             backend::Message r;
             r.kind = Kind::Fetched;
             r.id = m.id;
-            r.values = {expr::Value(), expr::Value::String(L"failed"), expr::Value::String(L"the network is off (component_dev)")};
+            r.values = {expr::Value(), expr::Value::String(L"failed"), expr::Value::String(L"the network is off (alc dev)")};
             Delivered(name, r);
             return;
         }
@@ -973,7 +960,7 @@ void DevHost::SaveSecrets() {
     for (const auto &[id, value] : secrets_) t->fields[id] = expr::Value::String(value);
     std::string bytes = componentdata::Serialize(expr::Value::Of(std::move(t)));
     DATA_BLOB in{(DWORD)bytes.size(), (BYTE *)bytes.data()}, out{};
-    const bool ok = CryptProtectData(&in, L"component_dev secrets", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out) != FALSE;
+    const bool ok = CryptProtectData(&in, L"alc dev secrets", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out) != FALSE;
     SecureZeroMemory(bytes.data(), bytes.size());
     if (!ok) return;
     HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);

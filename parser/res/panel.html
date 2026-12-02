@@ -1,12 +1,12 @@
 <!doctype html>
-<!-- component_dev's panel (main.cpp): the component's situation, store, Feed modules, namespace,
+<!-- The development session's panel (parser/src/dev.cpp): the component's situation, store, Feed modules, namespace,
      settings, and what its scripts print and do. Talks to the program by chrome.webview messages
      only; it loads nothing from anywhere. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>component_dev</title>
+<title>alc dev</title>
 <style>
 :root {
   color-scheme: light dark;
@@ -78,7 +78,7 @@ td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-n
 </head>
 <body>
 <header>
-  <div class="title"><span id="name">component_dev</span> <span id="author" class="dim"></span></div>
+  <div class="title"><span id="name">alc dev</span> <span id="author" class="dim"></span></div>
   <div class="sub dim" id="folder"></div>
   <div id="problem" class="banner bad" hidden></div>
   <div class="check"><span id="checkState" class="dim">parser: not run yet</span><details id="checkMore" hidden><summary class="dim">output</summary><pre id="checkText"></pre></details><button id="checkAgain">Check</button></div>
@@ -195,7 +195,7 @@ function drawState() {
 }
 
 function drawComponent() {
-  $('name').textContent = comp.name || 'component_dev';
+  $('name').textContent = comp.name || 'alc dev';
   $('author').textContent = comp.author ? 'by ' + comp.author : '';
   $('folder').textContent = comp.folder + ' · display ' + comp.display;
   $('problem').hidden = !comp.problem;
@@ -340,7 +340,7 @@ function feedField(m) {
     kids.push(el('div', { class: 'row' }, input,
       el('button', { text: 'Set', onclick: () => { pending['secret:' + m.id] = err; post('secret', { id: m.id, value: input.value }); input.value = ''; } }),
       el('button', { text: 'Clear', onclick: () => { pending['secret:' + m.id] = err; post('secret', { id: m.id, value: '' }); } })));
-    kids.push(el('div', { class: 'dim', text: 'Kept in component_dev\'s own folder, never in AnimeLogon\'s. The backend reads it as Secret.' + m.id + ':read().' }));
+    kids.push(el('div', { class: 'dim', text: 'Kept in the session\'s own folder (.alc\\dev), encrypted for this account, never in AnimeLogon\'s. The backend reads it as Secret.' + m.id + ':read().' }));
   } else if (m.kind === 'status' || m.readonly) {
     kids.push(el('div', { class: 'now', text: now === undefined ? '(not set)' : JSON.stringify(now, null, 1) }));
   } else if (m.kind === 'toggle') {

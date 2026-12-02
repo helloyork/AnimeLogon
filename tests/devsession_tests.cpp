@@ -1,6 +1,6 @@
 // The tools around a format 2 component's scripts: the failure lines its logs get and the settings
-// app's reading of its logs and last crash (app/src/componentlogs.h), and component_dev's screen
-// without its window (tools/component_dev/devhost.h) -- the real backend.exe and frontend.exe in their
+// app's reading of its logs and last crash (app/src/componentlogs.h), and the parser's development
+// session without its window (parser/src/devhost.h) -- the real backend.exe and frontend.exe in their
 // sandboxes, made to play the start-up screen, a backend that is down and a machine off the network;
 // its <fetch>es, binary bodies and the pictures its backend makes, answered by a stand-in for the
 // network, never the network itself.
@@ -54,7 +54,7 @@ std::string Get(const std::wstring &path) {
     return secure::ReadFileBytes(path, &bytes, 1 << 20) ? std::string(bytes.begin(), bytes.end()) : std::string();
 }
 
-// --- component_dev ---
+// --- the development session ---
 
 const char *kServiceComponent = R"(<meta format="2" name="Dev test" author="tests"/>
 <feed>
@@ -353,9 +353,9 @@ TEST(HealthSaysHowManyInARow) {
     secure::RemoveTree(dir);
 }
 
-// --- component_dev's screen --------------------------------------------------------------------
+// --- the development session's screen ----------------------------------------------------------
 
-TEST(ComponentDevRunsTheBackendAndTimesItsCalls) {
+TEST(DevSessionRunsTheBackendAndTimesItsCalls) {
     Bench b(L"calls", kServiceComponent);
     const bool up = b.Until([&] { return b.host->ready(); });
     SKIP_WITHOUT_SANDBOX(b);
@@ -389,7 +389,7 @@ TEST(ComponentDevRunsTheBackendAndTimesItsCalls) {
     }
 }
 
-TEST(ComponentDevPlaysTheStartupScreenAndABackendThatIsDown) {
+TEST(DevSessionPlaysTheStartupScreenAndABackendThatIsDown) {
     Bench b(L"startup", kServiceComponent, false);
     b.Until([&] { return b.host->ready(); });
     SKIP_WITHOUT_SANDBOX(b);
@@ -412,7 +412,7 @@ TEST(ComponentDevPlaysTheStartupScreenAndABackendThatIsDown) {
     CHECK(b.Until([&] { return b.host->ready() && b.StoreSays(L"session", L"locked"); }));
 }
 
-TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
+TEST(DevSessionFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     Bench b(L"feed", kServiceComponent);
     b.Until([&] { return b.host->ready(); });
     SKIP_WITHOUT_SANDBOX(b);
@@ -451,7 +451,7 @@ TEST(ComponentDevFillsInTheFeedPushesAndKeepsItsOwnSecrets) {
     CHECK(b.Store(L"starts").number() >= 1);
 }
 
-TEST(ComponentDevCountsCrashesAsAnimeLogonDoes) {
+TEST(DevSessionCountsCrashesAsAnimeLogonDoes) {
     Bench b(L"crash", kFailingComponent);
     CHECK(b.Until([&] { return b.Logged(L"backend failure (1 in a row): its script could not start"); }));
     SKIP_WITHOUT_SANDBOX(b);
@@ -471,7 +471,7 @@ TEST(ComponentDevCountsCrashesAsAnimeLogonDoes) {
     }));
 }
 
-TEST(ComponentDevRunsTheFrontendAndGivesItTheOneKey) {
+TEST(DevSessionRunsTheFrontendAndGivesItTheOneKey) {
     Bench b(L"front", kFrontComponent);
     const auto count = [&] {
         const expr::Value v = b.host->variables();
@@ -500,7 +500,7 @@ TEST(ComponentDevRunsTheFrontendAndGivesItTheOneKey) {
     CHECK(count() == 11);
 }
 
-TEST(ComponentDevRunsItsFetchesAndDrawsTheirPictures) {
+TEST(DevSessionRunsItsFetchesAndDrawsTheirPictures) {
     // Under a sandbox of AnimeLogon's data, which nothing here may touch.
     const std::wstring box = TempDir(L"sources-box");
     secure::RemoveTree(box);
@@ -599,7 +599,7 @@ TEST(ComponentDevRunsItsFetchesAndDrawsTheirPictures) {
     CHECK(GetFileAttributesW((box + L"\\LocalAppData").c_str()) == INVALID_FILE_ATTRIBUTES);
 }
 
-TEST(ComponentDevRelaysBinaryBodiesAndKeepsWhatTheBackendMakes) {
+TEST(DevSessionRelaysBinaryBodiesAndKeepsWhatTheBackendMakes) {
     const std::string png = Png(80, 40);
     Bench b(L"binary", kBinaryComponent, true, StandIn(png, nullptr));
     const bool up = b.Until([&] { return b.host->ready(); });
@@ -622,7 +622,7 @@ TEST(ComponentDevRelaysBinaryBodiesAndKeepsWhatTheBackendMakes) {
     CHECK(count == 0);
 }
 
-TEST(ComponentDevKeepsPicturesWithinTheServicesLimits) {
+TEST(DevSessionKeepsPicturesWithinTheServicesLimits) {
     const std::wstring dir = TempDir(L"picture-limits");
     const auto picture = [](uint8_t shade, std::string *bytes) {
         std::vector<uint8_t> bgra = {shade, shade, shade, 255};

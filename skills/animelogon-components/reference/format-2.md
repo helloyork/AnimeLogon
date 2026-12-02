@@ -67,7 +67,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 
 - **AnimeLogon.** Its app can import and preview components in a sandbox without touching the themes in use; see [Developing and debugging](#tools-sandbox).
 - **A text editor.** `component.alc` is a UTF-8 text file.
-- **The development tools (optional).** Building AnimeLogon from source also builds `parser` (checking and packing), `skin_preview` (drawing a component over a picture) and `component_dev` (running a component with scripts on the desktop). See [Developing and debugging](#tools).
+- **The development tools (optional).** Building AnimeLogon from source also builds `parser` (checking, packing, and with `parser dev` running a component with scripts on the desktop) and `skin_preview` (drawing a component over a picture). See [Developing and debugging](#tools).
 
 <a id="index-start"></a>
 
@@ -1995,7 +1995,7 @@ Rules:
 - An error stops only the function it happens in and is logged; the call it was answering fails with `error`.
 - A background script that crashes, cannot start or runs too long three times in a row is not started again until the component is updated; the component still shows the data it has.
 
-Try it on the desktop first with `component_dev`; see [Developing and debugging](#tools-component-dev).
+Try it on the desktop first with `parser dev`; see [Developing and debugging](#tools-dev).
 
 <a id="backend-logs"></a>
 
@@ -2630,19 +2630,19 @@ Import a component in the sandbox and place it in a theme to see it in the previ
 & "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test D:\my-component.alcomp
 ```
 
-The app's previews run no scripts and fetch nothing. To run a background script, an interface script or a `<fetch>`, use [component_dev](#tools-component-dev).
+The app's previews run no scripts and fetch nothing. To run a background script, an interface script or a `<fetch>`, use [parser dev](#tools-dev).
 
 <a id="tools-build"></a>
 
 ### The development tools
 
-`parser`, `skin_preview`, `component_dev` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
+`parser`, `skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
 
 ```powershell
 git clone https://github.com/helloyork/AnimeLogon.git
 cd AnimeLogon
 cmake --preset x64
-cmake --build --preset x64-release --target parser skin_preview component_dev
+cmake --build --preset x64-release --target parser skin_preview
 ```
 
 <a id="tools-parser"></a>
@@ -2688,30 +2688,33 @@ skin_preview wallpaper.jpg out.png --skin my-component\component.alc --time 21:0
 | `--motion 0.5` | Draws the component 0.5 seconds after it appeared. Without it, animations show one frame, still, as in the app's previews. |
 | `setting=value` | The placement's settings, such as `seconds=true` or `time.weight=300`. |
 
-<a id="tools-component-dev"></a>
+<a id="tools-dev"></a>
 
-### component_dev
+### parser dev and parser shot
 
-`component_dev` runs a component from its folder on the desktop, with no lock screen and without installing it. Develop any component with a background script, an interface script, `<fetch>`es, Feed modules, a namespace or network addresses with it.
+`parser dev` runs a component from its folder on the desktop, with no lock screen and without installing it. Develop any component with a background script, an interface script, `<fetch>`es, Feed modules, a namespace or network addresses with it.
 
 ```powershell
-component_dev my-component                                  # the folder that holds component.alc
-component_dev my-component --startup --wallpaper D:\pictures\sea.jpg --display 2560x1440 rows=4
-component_dev my-component --shot out.png --seconds 5       # no window: runs 5 seconds, then saves the picture
+parser dev my-component                                     # the folder that holds component.alc
+parser dev my-component --startup --wallpaper D:\pictures\sea.jpg --display 2560x1440 rows=4
+parser shot my-component out.png --seconds 5                # no window: runs 5 seconds, then saves the picture
 ```
 
 - The window draws the component as the lock screen does, on a screen of the given size (the primary display's by default), over a dark, light or picture backdrop. Buttons hover, press, hold and call the background script; sliders drag; the one key a component may take each time the lock screen comes up goes to it. A press elsewhere or any other key would wake the lock screen, and the log says so.
 - The background script, the interface script and the requests run as on a lock screen: in the same sandboxed processes (`backend.exe`, `frontend.exe`, `fetcher.exe`), with the same address limits. They run from your account, on your desktop; AnimeLogon itself never runs a component there.
 - `<fetch>`es run in the background process as on a lock screen; run as the sign-in screen at startup, nothing is fetched. A `<fetch>` that names a setting keeps one result for each value, and the picture shows the placement's own; change the setting under **Settings** and it is fetched for the new value.
-- Pictures the background script makes are checked, kept and let go as AnimeLogon does, in the tool's own folder.
-- Saving any file in the folder loads the component again and starts its scripts afresh; the store is kept. A `component.alc` with an error leaves the last good one on the screen and shows the error. Each version is checked with `parser` as an import would check it.
+- Pictures the background script makes are checked, kept and let go as AnimeLogon does, in the session's own folder.
+- Saving any file in the folder loads the component again and starts its scripts afresh; the store is kept. A `component.alc` with an error leaves the last good one on the screen and shows the error. Each version is checked as an import would check it. Changes to what begins with a dot (`.alc\`, `.git\` and the like) load nothing again.
 - At the top of the panel, switch between **Lock screen** and **Start-up screen**, and make the background script stop (**Backend down**: calls answer `unavailable`, `Service.ready` is `false`) or the network go (**Network off**: every request fails with `failed`). **Restart** brings the screen up again and forgets the crash counts; **Empty store** empties the store and `Private`, as for a component just installed; **Sample data** writes the Feed modules' samples.
 - The tabs: **Log** has what the scripts print and what the sandboxes and the screen say; **Calls & requests** lists each call with its answer and how long it took, each request with its status and size or why it failed, and how each `<fetch>` went; **Store** shows and edits the store and `Private`; **Feed** fills in each module with the Component data page's rules; **Namespace** calls the component's actions and shows the events it sends; **Settings** sets the placement's settings, which the background script hears in `onInstances`. Each line is printed in the console too.
 - What the lock screen does to the machine (`System.setVolume(0.3)`, `Media.toggle()`, `Wallpaper.toggleMute()`) changes the sample data instead, so that what shows it moves; anything else is only logged. Sounds are not played.
-- The tool keeps the store, the pictures, `<var>` values, the crash counts and the tokens you fill in in its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>` (`--scratch <folder>` for another), never in AnimeLogon's data. Tokens there are encrypted for your Windows account.
-- `--shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant.
+- The session keeps the store, the pictures, `<var>` values, the crash counts and the tokens you fill in in the component folder's `.alc\dev` (`--scratch <folder>` for another), never in AnimeLogon's data. Tokens there are encrypted for your Windows account. The `.alc` folder can be deleted whole; do not commit it.
+- A folder has one session at a time: running `parser dev` on it again brings the open window to the front.
+- The session has a control pipe, through which another terminal fills in the Feed, calls actions and listens to events; only the account that started the session can connect to it.
+- `parser shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant. It uses `.alc\shot`; `--store store.json` starts it with a JSON object as the store.
+- With `--json`, every line printed is a JSON object.
 
-`component_dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe`, `parser.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder.
+`parser dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder. Its panel needs the WebView2 runtime, which keeps the panel's browser data in `%LOCALAPPDATA%\AnimeLogon\dev\WebView2`.
 
 <a id="tools-feed-cli"></a>
 

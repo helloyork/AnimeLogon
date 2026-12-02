@@ -82,7 +82,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 
 [`skills/animelogon-components`](skills/animelogon-components) 是供 Claude Code 等 AI 编程助手使用的技能（Agent Skill）。将该文件夹复制到助手的技能目录（Claude Code 为 `%USERPROFILE%\.claude\skills\`）后，助手即可按格式编写、检查和打包组件。该文件夹同时也是手工编写组件的参考。
 
-从源码构建时会生成三个开发工具：`parser` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.alcomp` 和 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果；`component_dev` 无需锁屏即可开发格式 2 组件：在桌面上按锁屏的方式绘制组件，在与锁屏相同的隔离进程中运行其后台脚本、界面脚本和网络请求，保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板。开发工具不随安装程序安装。
+从源码构建时会生成两个开发工具：`parser` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.alcomp` 和 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果。`parser dev` 无需锁屏即可开发格式 2 组件：在桌面上按锁屏的方式绘制组件，在与锁屏相同的隔离进程中运行其后台脚本、界面脚本和网络请求，保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板。开发工具不随安装程序安装。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 

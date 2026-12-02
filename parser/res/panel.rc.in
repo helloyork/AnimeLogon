@@ -1,0 +1,2 @@
+// The development session's panel, built into the parser (dev.cpp kPanelResource).
+101 RCDATA "@PARSER_PANEL@"

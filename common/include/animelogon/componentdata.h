@@ -215,8 +215,8 @@ void CollectPictures(const std::wstring &component, const expr::Value &store, co
 // The picture `id` of `component` as kept (an administrators' file, read with ReadPictureFile); false
 // when there is none or it is not one.
 bool LoadPicture(const std::wstring &component, uint64_t id, data::Picture *out, std::wstring *why = nullptr);
-// The same in a folder of one's own rather than a component's (component_dev keeps the pictures of the
-// component it runs in its own folder): plain files, the same reader, the same limits and the same
+// The same in a folder of one's own rather than a component's (the parser's development session keeps
+// the pictures of the component it runs in its own folder): plain files, the same reader, the same limits and the same
 // letting go. KeepPictureIn lets go of what `store` and `priv` no longer name when the limits are
 // reached; LoadPictureFrom reads a file of that folder with ReadPictureFile, checking its id, without
 // asking whose it is.

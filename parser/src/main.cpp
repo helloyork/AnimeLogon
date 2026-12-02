@@ -22,6 +22,13 @@
 //   parser templates
 //   parser template <name> <folder>
 //       Lists the templates a new project starts from, or writes one into a folder.
+//   parser dev <folder> [--scratch <dir>] [--startup] [--display WxH] [--wallpaper <image>]
+//              [--user <name>] [<setting>=<value>...]
+//       A development session (dev.cpp): the component drawn as the lock screen draws it, its
+//       scripts in the lock screen's sandboxes, a panel beside it, and a control pipe for alc
+//       (devpipe.h). It keeps its work in <folder>\.alc\dev unless --scratch says otherwise.
+//   parser shot <folder> <out.png> [--seconds <n>] [--store <file.json>] [the options of dev]
+//       The same session unseen, for a few seconds, then a picture of it (in <folder>\.alc\shot).
 //
 // Exit codes: 0 done and accepted; 1 something was refused or differs, and what is said; 2 the
 // command line is not one the parser takes; 4 the parser does not speak the protocol version asked.
@@ -43,7 +50,9 @@
 #include "animelogon/text.h"
 #include "animelogon/version.h"
 #include "checker.h"
+#include "dev.h"
 #include "json.h"
+#include "output.h"
 
 using namespace animelogon;
 using namespace animelogon::checker;
@@ -56,54 +65,17 @@ void Print(const std::wstring &line) { std::fwprintf(stdout, L"%s\n", line.c_str
 
 // --- what is printed --------------------------------------------------------------------------
 
-// Where a diagnostic is, for a person: file:line, or the file when nothing else says it. Without a
-// line, component.alc and theme.xml stand for the whole, and a message that begins with its file
-// names it already.
-std::wstring Where(const Diagnostic &d) {
-    if (d.file.empty()) return L"";
-    if (d.line > 0) return d.file + L":" + std::to_wstring(d.line);
-    if (d.file == L"component.alc" || d.file == L"theme.xml" || d.message.compare(0, d.file.size(), d.file) == 0) return L"";
-    return d.file;
-}
-
 void PrintDiagnostics(const Result &r) {
-    for (const Diagnostic &d : r.report.items()) {
-        const std::wstring where = Where(d);
-        Print(r.path + L": " + (where.empty() ? L"" : where + L": ") + SeverityName(d.severity) + L": " + d.message);
-    }
+    for (const std::wstring &line : Lines(r, false)) Print(line);
 }
 
 void PrintResult(const Result &r) {
-    PrintDiagnostics(r);
-    if (r.ok()) Print(r.path + L": ok" + (r.summary.empty() ? L"" : L", " + r.summary));
+    for (const std::wstring &line : Lines(r)) Print(line);
 }
 
 void StringOrNull(json::Writer *w, std::wstring_view key, const std::wstring &value) {
     if (value.empty()) w->Key(key).Null();
     else w->Member(key, value);
-}
-
-void WriteResult(json::Writer *w, const Result &r) {
-    w->BeginObject().Member(L"path", r.path).Member(L"kind", KindName(r.kind));
-    if (r.format) w->Member(L"format", r.format);
-    else w->Key(L"format").Null();
-    w->Member(L"ok", r.ok());
-    w->Key(L"diagnostics").BeginArray();
-    for (const Diagnostic &d : r.report.items()) {
-        w->BeginObject().Member(L"severity", SeverityName(d.severity));
-        StringOrNull(w, L"file", d.file);
-        if (d.line > 0) w->Member(L"line", d.line);
-        else w->Key(L"line").Null();
-        // Reserved: the readers stop at their first error and know its line only. A column, and a
-        // stable id for each kind of refusal, come as fields with values here.
-        w->Key(L"column").Null();
-        w->Member(L"message", d.message);
-        w->Key(L"code").Null();
-        w->EndObject();
-    }
-    w->EndArray();
-    StringOrNull(w, L"summary", r.summary);
-    w->EndObject();
 }
 
 void PrintJson(const json::Writer &w) { std::fwprintf(stdout, L"%s\n", w.text().c_str()); }
@@ -131,8 +103,54 @@ int Usage() {
                   L"       parser reference [--css] [--check] <file>\n"
                   L"       parser templates\n"
                   L"       parser template <name> <folder>\n"
+                  L"       parser dev <folder> [--scratch <dir>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>]\n"
+                  L"                  [<setting>=<value>...]\n"
+                  L"       parser shot <folder> <out.png> [--seconds <n>] [--store <file.json>] and the options of dev\n"
                   L"Every command takes --json, and --protocol <n> for the version alc agreed.\n");
     return protocol::kExitUsage;
+}
+
+// parser dev and parser shot: a session (dev.cpp). Without --scratch the session keeps its work in
+// the folder's .alc\dev (a picture's in .alc\shot), as alc does.
+int DevCommand(const Options &o, bool shot) {
+    devtool::DevArgs a;
+    a.json = o.json;
+    std::vector<std::wstring> positional;
+    for (size_t i = 0; i < o.args.size(); ++i) {
+        const std::wstring &arg = o.args[i];
+        const bool more = i + 1 < o.args.size();
+        if (arg == L"--startup") {
+            a.startup = true;
+        } else if (arg == L"--display" && more) {
+            if (swscanf_s(o.args[++i].c_str(), L"%ux%u", &a.width, &a.height) != 2 || a.width < 320 || a.height < 240 || a.width > 7680 ||
+                a.height > 4320)
+                return Usage();
+        } else if ((arg == L"--wallpaper" || arg == L"--background") && more) {
+            a.wallpaper = o.args[++i];
+        } else if (arg == L"--scratch" && more) {
+            a.scratch = o.args[++i];
+        } else if (arg == L"--user" && more) {
+            a.user = o.args[++i];
+        } else if (shot && arg == L"--seconds" && more) {
+            a.seconds = std::wcstod(o.args[++i].c_str(), nullptr);
+            if (!(a.seconds >= 0 && a.seconds <= 3600)) return Usage();
+        } else if (shot && arg == L"--store" && more) {
+            a.store = o.args[++i];
+        } else if (!arg.empty() && arg[0] == L'-') {
+            return Usage();
+        } else if (arg.find(L'=') != std::wstring::npos && positional.size() >= (shot ? 2u : 1u)) {
+            const size_t eq = arg.find(L'=');
+            a.values[arg.substr(0, eq)] = arg.substr(eq + 1);
+        } else {
+            positional.push_back(arg);
+        }
+    }
+    if (positional.size() != (shot ? 2u : 1u)) return Usage();
+    a.folder = fs::absolute(positional[0]).wstring();
+    if (fs::path(a.folder).filename() == L"component.alc") a.folder = fs::path(a.folder).parent_path().wstring();
+    if (shot) a.shot = fs::absolute(positional[1]).wstring();
+    if (a.scratch.empty()) a.scratch = (fs::path(a.folder) / L".alc" / (shot ? L"shot" : L"dev")).wstring();
+    return devtool::RunDev(a);
 }
 
 const wchar_t *Arch() {
@@ -386,5 +404,7 @@ int wmain(int argc, wchar_t **argv) {
     if (command == L"reference") return ReferenceCommand(o);
     if (command == L"templates") return TemplatesCommand(o);
     if (command == L"template") return TemplateCommand(o);
+    if (command == L"dev") return DevCommand(o, false);
+    if (command == L"shot") return DevCommand(o, true);
     return Usage();
 }

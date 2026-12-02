@@ -44,13 +44,31 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc.new "${templ
 configure_file(${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc.new
                ${CMAKE_CURRENT_BINARY_DIR}/include/parser_templates.inc COPYONLY)
 
-add_library(animelogon_checker STATIC src/checker.cpp src/reference.cpp src/schema.cpp src/templates.cpp)
+add_library(animelogon_checker STATIC src/checker.cpp src/reference.cpp src/schema.cpp src/templates.cpp src/output.cpp)
 target_include_directories(animelogon_checker PUBLIC src ${PROJECT_SOURCE_DIR}/config/src ${PROJECT_SOURCE_DIR}/app/src
                            PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 target_link_libraries(animelogon_checker PUBLIC animelogon_common animelogon_render animelogon_lottie animelogon_lua)
 
-# A console program: alc reads what it prints, and so does a person at a terminal.
-animelogon_add_executable(parser
-    SOURCES src/main.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
+# The development session (parser dev, parser shot): the overlay's own component layer draws the
+# component, its scripts and requests run in the product's sandboxes from beside the program
+# (backend.exe, frontend.exe, fetcher.exe), and a WebView2 panel sits beside it (src/dev.cpp).
+set(PARSER_PANEL ${CMAKE_CURRENT_SOURCE_DIR}/res/panel.html)
+configure_file(res/panel.rc.in ${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc @ONLY)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc PROPERTIES OBJECT_DEPENDS ${PARSER_PANEL})
+
+# A console program, which alc reads and a person at a terminal too, with the windows of a windowed
+# one (per-monitor DPI, common controls 6) for the session's.
+animelogon_add_executable(parser WIN32 LOCALES
+    SOURCES src/main.cpp src/dev.cpp src/devhost.cpp src/devpipe.cpp ${CMAKE_CURRENT_BINARY_DIR}/parser_panel.rc
+        ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+        ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     DESCRIPTION "AnimeLogon Parser"
-    LIBS animelogon_checker)
+    LIBS animelogon_checker animelogon_render animelogon_lottie animelogon_frontend_link webview2::loader
+         d3d11 dxgi d2d1 crypt32 ole32 shell32 delayimp)
+set_target_properties(parser PROPERTIES WIN32_EXECUTABLE OFF)
+target_include_directories(parser PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
+# WebView2 only for the session's panel: check, pack and shot start without it.
+target_link_options(parser PRIVATE /DELAYLOAD:WebView2Loader.dll)
+add_dependencies(parser backend frontend fetcher)
+add_custom_command(TARGET parser POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:parser>)
