@@ -57,7 +57,7 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *why) const override {
-        if (id == kClockComponent || id == L"spectrum") return BuiltInComponent(id, s);
+        if (id == kClockComponent || id == L"spectrum" || id == L"date_card") return BuiltInComponent(id, s);
         const auto it = components.find(id);
         if (it == components.end()) return false;
         // A format 2 component's component.alc, or a format 1 component's XML.
@@ -680,6 +680,68 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     CHECK(s.store.LoadTheme(kThemeV, &ownV, nullptr));
     const theme::Theme savedV = theme::Edited(ownV, saved.OverridesFor(kThemeV));
     CHECK(savedV.components.size() == 3 && savedV.Find(L"b2") && !savedV.Find(L"b2")->visible);
+}
+
+// The order a theme's components are drawn in: a component added goes over the others, the page
+// gives another order whole, and it is undone, saved, followed by removals and copies as any edit.
+TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
+    FakeStores s = Stores();
+    const std::wstring kOther = L"00aa00aa00aa00aa";
+    s.store.components[kOther] = s.store.components[kBattery];
+    app::Library l(s);
+    auto ids = [&](const std::wstring &theme) {
+        std::vector<std::wstring> v;
+        for (const theme::Instance &i : l.Edited(theme).components) v.push_back(i.id);
+        return v;
+    };
+    using Ids = std::vector<std::wstring>;
+    CHECK(!l.SetOrder({L"clock"}));  // nothing open
+    CHECK(l.Open(kThemeT));
+    // Added, over all the others: settings.ini keeps no order where it is the one they have anyway, and
+    // one where the new instance's id would put it under one added before.
+    const std::wstring battery = l.AddInstance(kBattery);
+    CHECK(ids(kThemeT) == (Ids{L"clock", battery}) && !l.settings().OverridesFor(kThemeT).order);
+    const std::wstring other = l.AddInstance(kOther);
+    CHECK(other < battery);
+    CHECK(ids(kThemeT) == (Ids{L"clock", battery, other}) && l.settings().OverridesFor(kThemeT).order);
+    // Another order names each instance once, hidden ones too, and nothing else.
+    CHECK(l.SetVisible(battery, false));
+    CHECK(!l.SetOrder({other, L"clock"}));
+    CHECK(!l.SetOrder({other, L"clock", L"clock"}));
+    CHECK(!l.SetOrder({other, L"clock", L"nobody"}));
+    CHECK(!l.SetOrder({L"clock", battery, other}));  // the order they have
+    CHECK(l.SetOrder({other, L"clock", battery}));
+    CHECK(ids(kThemeT) == (Ids{other, L"clock", battery}));
+    CHECK(l.Undo() && ids(kThemeT) == (Ids{L"clock", battery, other}));
+    CHECK(l.Redo() && ids(kThemeT) == (Ids{other, L"clock", battery}));
+    // Removed, an instance leaves the order; back to the order they would have anyway, it is dropped.
+    CHECK(l.RemoveInstance(other));
+    CHECK(ids(kThemeT) == (Ids{L"clock", battery}) && !l.settings().OverridesFor(kThemeT).order);
+    CHECK(l.SetOrder({battery, L"clock"}));
+    // Saved and read back, as the logon screen reads it (ResolveTheme goes through theme::Edited).
+    CHECK(l.Save());
+    CHECK(s.written.find(L"theme." + kThemeT + L".order = " + battery + L",clock\r\n") != std::wstring::npos);
+    const Settings saved = ParseSettings(s.written);
+    theme::Theme own;
+    CHECK(s.store.LoadTheme(kThemeT, &own, nullptr));
+    const theme::Theme back = theme::Edited(own, saved.OverridesFor(kThemeT));
+    CHECK(back.components.size() == 2 && back.components[0].id == battery && back.components[1].id == L"clock");
+    // Given to another theme, the components keep their order there.
+    CHECK(l.CopyComponents({kThemeU}) == 1);
+    CHECK(ids(kThemeU) == (Ids{battery, L"clock"}));
+}
+
+// A built-in component whose id has a "_" is placed as an instance whose id has a "-" there, as
+// instance ids take no "_".
+TEST(AppLibraryAddsBuiltInComponentsWhoseIdsHaveAnUnderscore) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(l.Open(kThemeT));
+    CHECK(l.AddInstance(L"date_card") == L"date-card");
+    CHECK(l.AddInstance(L"date_card") == L"date-card-2");
+    const theme::Theme t = l.Edited(kThemeT);
+    CHECK(t.Find(L"date-card") && t.Find(L"date-card")->ref == L"date_card");
+    CHECK(t.Find(L"date-card-2") && t.Find(L"date-card-2")->ref == L"date_card");
 }
 
 TEST(AppLibraryKeepsSettingsWithinTheirLimitWhenCopyingComponents) {

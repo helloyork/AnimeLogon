@@ -5,6 +5,7 @@
 #include <string>
 
 #include "animelogon/components.h"
+#include "animelogon/settings.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -327,6 +328,49 @@ TEST(ThemeEditedByOverrides) {
     theme::Theme back;
     CHECK(text.find("format=\"2\"") != std::string::npos);
     CHECK(theme::Parse(text, theme::Form::Installed, &back, nullptr) && back.components.size() == 64);
+}
+
+// theme.<id>.order puts a theme's instances in another order, the one drawn at the bottom first.
+TEST(ThemeEditedDrawsInstancesInTheOrderGiven) {
+    theme::Theme t;
+    CHECK(theme::Parse(Theme(kWallpaper + kClock + "<component id=\"b\" ref=\"0a7b0a7b0a7b0a7b\"/>"
+                             "<component id=\"c\" ref=\"0a7b0a7b0a7b0a7b\" visible=\"false\"/>"),
+                       theme::Form::Installed, &t, nullptr));
+    auto ids = [](const theme::Theme &e) {
+        std::wstring s;
+        for (const theme::Instance &i : e.components) s += (s.empty() ? L"" : L",") + i.id;
+        return s;
+    };
+    ThemeOverrides o;
+    o.instances[L"added"].ref = L"clock";
+    // Without an order: the theme's own as written, added ones after them in id order.
+    CHECK(ids(theme::Edited(t, o)) == L"clock,b,c,added");
+    // Hidden ones are ordered too; an id that names nothing is passed over.
+    o.order = std::vector<std::wstring>{L"c", L"added", L"gone", L"clock", L"b"};
+    const theme::Theme e = theme::Edited(t, o);
+    CHECK(ids(e) == L"c,added,clock,b");
+    CHECK(e.Find(L"c") && !e.Find(L"c")->visible && e.Find(L"added")->ref == L"clock");
+    // Those it does not name go over those it names, in the theme's order.
+    o.order = std::vector<std::wstring>{L"b"};
+    CHECK(ids(theme::Edited(t, o)) == L"b,clock,c,added");
+    // Written into theme.xml as it is drawn: exported, a later one still covers an earlier one.
+    theme::Theme back;
+    CHECK(theme::Parse(theme::Normalize(theme::Edited(t, o)), theme::Form::Installed, &back, nullptr));
+    CHECK(ids(back) == L"b,clock,c,added");
+
+    // In settings.ini: instance ids, each once, at most 64.
+    const std::wstring id = L"0123456789abcdef", key = L"theme." + id + L".order = ";
+    std::vector<std::wstring> problems;
+    Settings s = ParseSettings(L"theme = default\r\n" + key + L"c,added,clock\r\n", &problems);
+    CHECK(problems.empty() && s.OverridesFor(id).order == (std::vector<std::wstring>{L"c", L"added", L"clock"}));
+    CHECK(SerializeSettings(s).find(key + L"c,added,clock\r\n") != std::wstring::npos);
+    std::wstring sixtyFive;
+    for (int n = 0; n < 65; ++n) sixtyFive += (n ? L"," : L"") + (L"i" + std::to_wstring(n));
+    for (const std::wstring bad : {L"", L"c,,clock", L"c,clock,c", L"c,Clock", L"c,", sixtyFive.c_str()}) {
+        problems.clear();
+        s = ParseSettings(L"theme = default\r\n" + key + bad + L"\r\n", &problems);
+        CHECK(!s.OverridesFor(id).order && problems.size() == 1);
+    }
 }
 
 TEST(ThemeDefaultIsBuiltIn) {

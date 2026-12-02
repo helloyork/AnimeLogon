@@ -290,6 +290,20 @@
 /* The chevron after a part's switch, where the row's button ends before the switch: in line with
    the chevrons inside the buttons of the rows without one. */
 .item > .chev-after { flex: none; display: grid; place-items: center; margin-right: var(--s2); cursor: pointer; }
+/* The list of components: a row's icon box, outside its button, is its grip. Under the pointer, or
+   with the keyboard on it, it shows the grip's dots in place of the icon; the name is where the names
+   of the other lists are. Dragged, the row follows the pointer and those it passes make room. */
+.item > .grip { margin-left: var(--s2); padding: 0; border: 0; font: inherit; cursor: grab; touch-action: none; }
+.item > .grip + .go { padding-left: 2px; }
+.item > .grip .glyph { display: grid; place-items: center; }
+.item > .grip .dots { display: none; color: var(--text-2); }
+.item:hover > .grip .glyph, .item > .grip:focus-visible .glyph, .item.lifted > .grip .glyph { display: none; }
+.item:hover > .grip .dots, .item > .grip:focus-visible .dots, .item.lifted > .grip .dots { display: block; }
+.item > .grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.list.reordering, .list.reordering * { cursor: grabbing; }
+.list.reordering > .item:not(.lifted) { background: transparent; transition: transform 167ms cubic-bezier(0, 0, 0, 1); }
+.list.reordering > .item.lifted { position: relative; z-index: 1; background: var(--surface-3); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+@media (prefers-reduced-motion: reduce) { .list.reordering > .item:not(.lifted) { transition: none; } }
 /* Under the list: adding a component, and giving these components to other themes. Ghost buttons,
    their text in line with the list's. */
 .sec-b > .adds { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s1); margin-left: -6px; }
