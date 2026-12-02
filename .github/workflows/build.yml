@@ -52,8 +52,8 @@ jobs:
   arm64:
     name: arm64
     runs-on: windows-latest
-    # A build takes a few minutes; anything stuck is ended well before GitHub's six hours.
-    timeout-minutes: 30
+    # A build takes up to half an hour; anything stuck is ended well before GitHub's six hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
@@ -94,8 +94,8 @@ jobs:
     name: x64
     needs: arm64
     runs-on: windows-latest
-    # A build and test take a few minutes; anything stuck is ended well before GitHub's six hours.
-    timeout-minutes: 30
+    # A build and test take up to half an hour; anything stuck is ended well before GitHub's six hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
