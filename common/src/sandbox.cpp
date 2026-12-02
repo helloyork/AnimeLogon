@@ -4,6 +4,7 @@
 #include <sddl.h>
 #include <userenv.h>
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 
@@ -59,6 +60,28 @@ bool OwnedByItsAccount(HANDLE token) {
     return ok;
 }
 
+// Lets the container `sid` read and write `dir` and what is made in it.
+bool GrantWriting(const std::wstring &dir, PSID sid) {
+    PACL current = nullptr, updated = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &current, nullptr, &sd) !=
+        ERROR_SUCCESS)
+        return false;
+    EXPLICIT_ACCESSW grant{};
+    grant.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE;
+    grant.grfAccessMode = GRANT_ACCESS;
+    grant.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    grant.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+    bool ok = SetEntriesInAclW(1, &grant, current, &updated) == ERROR_SUCCESS &&
+              SetNamedSecurityInfoW(const_cast<LPWSTR>(dir.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                    updated, nullptr) == ERROR_SUCCESS;
+    if (updated) LocalFree(updated);
+    LocalFree(sd);
+    return ok;
+}
+
 std::atomic<unsigned> serial{0};
 // Making a desktop selects another window station for the whole process for a moment.
 std::mutex stationMutex;
@@ -94,8 +117,22 @@ Process::~Process() {
 void Process::End(DWORD ms) {
     if (process_ && WaitForSingleObject(process_, ms) != WAIT_OBJECT_0) TerminateProcess(process_, 0);
     if (process_) WaitForSingleObject(process_, 1000);
-    if (job_) CloseHandle(job_);
+    // The processes the child started go with the job (it kills them when it closes); waiting for
+    // them lets the parent remove the directories they wrote in.
+    if (job_) {
+        TerminateJobObject(job_, 0);
+        for (int i = 0; i < 100; ++i) {
+            JOBOBJECT_BASIC_ACCOUNTING_INFORMATION a{};
+            if (!QueryInformationJobObject(job_, JobObjectBasicAccountingInformation, &a, sizeof(a), nullptr) ||
+                !a.ActiveProcesses)
+                break;
+            Sleep(10);
+        }
+        CloseHandle(job_);
+    }
     job_ = nullptr;
+    if (port_) CloseHandle(port_);
+    port_ = nullptr;
     if (process_) CloseHandle(process_);
     process_ = nullptr;
 }
@@ -106,6 +143,29 @@ DWORD Process::ExitCode() const {
     DWORD code = STILL_ACTIVE;
     if (process_) GetExitCodeProcess(process_, &code);
     return code;
+}
+
+JobEvents Process::Events() {
+    DWORD message = 0;
+    ULONG_PTR key = 0;
+    LPOVERLAPPED value = nullptr;
+    while (port_ && GetQueuedCompletionStatus(port_, &message, &key, &value, 0)) {
+        switch (message) {
+        case JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS: {
+            ++events_.crashed;
+            // The message carries the process id; its exit code is read while the handle opens.
+            HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)(ULONG_PTR)value);
+            DWORD code = 0;
+            if (p && GetExitCodeProcess(p, &code)) events_.crashCode = code;
+            if (p) CloseHandle(p);
+            break;
+        }
+        case JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT: ++events_.processLimit; break;
+        case JOB_OBJECT_MSG_JOB_MEMORY_LIMIT:
+        case JOB_OBJECT_MSG_PROCESS_MEMORY_LIMIT: ++events_.memoryLimit; break;
+        }
+    }
+    return events_;
 }
 
 bool Process::Start(const Options &options, std::wstring *why) {
@@ -143,6 +203,11 @@ bool Process::Start(const Options &options, std::wstring *why) {
         ok = SUCCEEDED(CreateAppContainerProfile(profile_.c_str(), options.displayName.c_str(), options.description.c_str(), nullptr,
                                                  0, &package));
     record(ok, L"creating the AppContainer profile");
+    for (const std::wstring &dir : options.writable) {
+        if (!ok) break;
+        ok = GrantWriting(dir, package);
+        record(ok, L"letting the container write in its directory");
+    }
     // The capabilities it is given, if any.
     std::vector<PSID> capabilitySids;
     std::vector<SID_AND_ATTRIBUTES> capabilities;
@@ -174,13 +239,23 @@ bool Process::Start(const Options &options, std::wstring *why) {
     job_ = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limit{};
     limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-    limit.BasicLimitInformation.ActiveProcessLimit = 1;
-    if (options.memory) {
+    limit.BasicLimitInformation.ActiveProcessLimit = (DWORD)std::max(1, options.processes);
+    if (options.memory && options.memoryForWholeJob) {
+        limit.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+        limit.JobMemoryLimit = (SIZE_T)options.memory;
+    } else if (options.memory) {
         limit.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
         limit.ProcessMemoryLimit = (SIZE_T)options.memory;
     }
     ok = ok && job_ && SetInformationJobObject(job_, JobObjectExtendedLimitInformation, &limit, sizeof(limit));
     record(ok, L"setting the job limits");
+    if (ok && options.processes > 1) {
+        // A job of several processes says when one of them crashes or a limit is reached.
+        port_ = CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1);
+        JOBOBJECT_ASSOCIATE_COMPLETION_PORT association{job_, port_};
+        if (!port_ || !SetInformationJobObject(job_, JobObjectAssociateCompletionPortInformation, &association, sizeof(association)))
+            ALOG(L"sandbox: the job's reports could not be had (%lu)", GetLastError());
+    }
     if (ok && options.cpuPercent > 0 && options.cpuPercent < 100) {
         // A hard cap: a script that spins never takes more than this of the machine. A Windows
         // that refuses the cap (an older or nested job) still runs the child, without it.
