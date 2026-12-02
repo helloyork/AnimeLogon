@@ -1,0 +1,219 @@
+<meta format="2" name="网络" author="AnimeLogon" category="system"/>
+<!-- The network the machine reaches the internet through: its icon (Wi-Fi with its signal in four
+     steps, wired, or mobile; with a warning while it reaches no further than the local network), its
+     name, and under it whether it is connected, in the clock's language -- Simplified and
+     Traditional Chinese, Japanese, and English for any other. A network without a name is called by
+     its kind (WLAN, Ethernet ...). When there is no network, a globe crossed out and "Not connected"
+     -- or nothing, when that is switched off. The network is the machine's, so it shows on the
+     sign-in screen at startup as on a lock screen.
+
+     Wi-Fi's signal is two icons, one over the other: the full fan faint underneath, the bars lit for
+     the signal on top, so that the unlit bars still show.
+
+     AnimeLogon's own network status, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="name" label="名称" detail="Wi-Fi 网络的名称，或 Windows 显示的网络名称。" default="true"/>
+    <toggle id="status" label="状态文字" detail="在名称下方显示「已连接」或「无 Internet」。" default="true"/>
+    <toggle id="offline" label="未连接时显示" detail="没有网络连接时显示未连接图标和「未连接」。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="名称与状态文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="glyph" label="图标">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Segoe Fluent Icons"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1.5" min="0.05" max="4" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="track_opacity" label="轨道不透明度" detail="Wi-Fi 图标中未亮起的信号格的不透明度，相对于图标；为 0 时不显示。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="图标与文字之间的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="name" label="名称">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="8" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="status" label="状态文字" toggle={Settings.content.status}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.42" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the component's words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- Connected, no internet, not connected; and the names of the kinds of network, for one without a
+     name of its own: Wi-Fi, wired, mobile, any other. -->
+{@const states = hant and {"已連線", "沒有網際網路", "未連線"}
+              or zh and {"已连接", "无 Internet", "未连接"}
+              or ja and {"接続済み", "インターネットなし", "未接続"}
+              or {"Connected", "No internet", "Not connected"}}
+{@const kinds = hant and {"Wi-Fi", "乙太網路", "行動數據", "網路"}
+             or zh and {"WLAN", "以太网", "手机网络", "网络"}
+             or ja and {"Wi-Fi", "イーサネット", "携帯電話", "ネットワーク"}
+             or {"Wi-Fi", "Ethernet", "Cellular", "Network"}}
+
+<!-- The network's icon. Wi-Fi: the bars lit for its signal (one to four) over the full fan, with a
+     warning on both while it reaches no further than the local network. Wired and others: a monitor
+     with a plug, with a warning without the internet. Mobile: signal bars. None: a globe crossed out. -->
+{@const net = Network.state or "none"}
+{@const kind = Network.kind or "none"}
+{@const online = net ~= "none"}
+{@const wifi = online and kind == "wifi"}
+{@const signal = Network.signal or 1}
+{@const step = signal < 0.25 and 1 or signal < 0.5 and 2 or signal < 0.75 and 3 or 4}
+{@const wifiLit = {"\u{E872}", "\u{E873}", "\u{E874}", "\u{E701}"}}
+{@const wifiWarned = {"\u{EB60}", "\u{EB61}", "\u{EB62}", "\u{EB63}"}}
+{@const glyph = not online and "\u{F384}"
+             or wifi and (net == "local" and wifiWarned[step] or wifiLit[step])
+             or net == "local" and "\u{EB56}"
+             or kind == "cellular" and "\u{E870}"
+             or "\u{E839}"}
+{@const track = wifi and (net == "local" and "\u{EB5F}" or "\u{E701}") or nil}
+<!-- What it says: the name (or the kind) and the state; not connected, only that. -->
+{@const name = online and ((Network.name or '') ~= '' and Network.name or kinds[kind == "wifi" and 1 or kind == "ethernet" and 2 or kind == "cellular" and 3 or 4]) or states[3]}
+{@const status = online and (net == "internet" and states[1] or states[2]) or nil}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "left"}
+
+{#if online or Settings.content.offline}
+  <div anchor="top-right"
+     size="2.2"
+     margin="12"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <span class="stack">
+      {#if track and Settings.glyph.track_opacity > 0}
+        <span class="text glyph track" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+          style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity * Settings.glyph.track_opacity}">{track}</span>
+      {/if}
+      <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+        style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">{glyph}</span>
+    </span>
+    {#if Settings.content.name or not online or (status and Settings.content.status)}
+      <div class="words" style="margin-left: {Settings.glyph.space}rem; align-items: {align == 'center' and 'center' or align == 'right' and 'flex-end' or 'flex-start'}">
+        {#if Settings.content.name or not online}
+          <div class="row">
+            <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
+              style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; vertical-align: {Settings.name.rise}rem; font-variant-numeric: {Settings.name.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{name}</span>
+          </div>
+        {/if}
+        {#if status and Settings.content.status}
+          <div class="row" style="--gap: {Settings.content.name and Settings.status.gap or 0}rem">
+            <span class="text" class:capped={Settings.status.max > 0} style:max-width={Settings.status.max > 0 and (Settings.status.max .. 'rem') or nil} style:font-family={Settings.status.font ~= '' and ('"' .. Settings.status.font .. '"') or nil}
+              style="font-weight: {Settings.status.weight}; font-size: {Settings.status.size}rem; color: {Settings.status.color}; opacity: {Settings.status.opacity}; letter-spacing: {Settings.status.tracking}em; vertical-align: {Settings.status.rise}rem; font-style: {Settings.status.style}; text-transform: {Settings.status.case == 'upper' and 'uppercase' or Settings.status.case == 'lower' and 'lowercase' or 'none'}">{status}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* The icon and, beside it, the words, in the middle of it top to bottom. */
+  .panel { display: flex; align-items: center; }
+  .words { display: flex; flex-direction: column; }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; an icon font's capitals reach the top of its square, so an icon's box
+     is that square. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Wi-Fi's two icons, the lit bars over the full fan. */
+  .stack { position: relative; display: flex; flex: none; }
+  .stack > .track + .text { position: absolute; left: 0; top: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past it, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
