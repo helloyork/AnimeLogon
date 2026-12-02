@@ -804,12 +804,18 @@ static void DrawnFromItsImage(bool coverage) {
         canvas.view.SetEntrance(-1.0f);
         return !fresh.empty() && fresh.size() == kept.size() && most == 0;
     };
-    size_t composed = 0;
+    // Every built-in that shows anything with the sample data is drawn from its image the second time,
+    // but the spectrum, which moves. One that shows nothing with it (an empty contact card or text, a
+    // value the sample has not got) has no image to keep.
+    size_t composed = 0, shown = 0;
     for (const std::wstring &id : BuiltInComponents()) {
         CHECK(compare(id, {}));
-        composed += canvas.view.ComposedBytes() > 0;
+        if (ink == 0) continue;
+        ++shown;
+        if (canvas.view.ComposedBytes() > 0) ++composed;
+        else std::printf("  %ls: drawn afresh each time\n", id.c_str());
     }
-    CHECK(composed + 1 >= BuiltInComponents().size());  // all but the spectrum, which moves
+    CHECK(composed + 1 >= shown);
     // A reflection, glass under the panel, on its way in.
     CHECK(compare(L"clock_analog", {{L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-20"}, {L"reflection.blur", L"0.05"}}));
     CHECK(compare(L"clock_analog", {{L"dial.face", L"glass"}}));
