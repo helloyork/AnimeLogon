@@ -149,8 +149,9 @@
 {@const zh = lower(sub(lang, 1, 2)) == "zh"}
 {@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
-<!-- The time, with its seconds when they are switched on. Reading Time.second makes the component
-     worked out every second; the seconds are written two-figure after the clock's own minutes. -->
+<!-- The time, with its seconds when they are switched on. Time.second is read only then, so only then
+     is the component worked out every second; the seconds are written two-figure after the clock's own
+     minutes. -->
 {@const time = Time.text and (Time.text .. (Settings.content.seconds and string.format(":%02d", Time.second or 0) or ""))}
 {@const ampm = (Time.ampm or '') ~= '' and Time.ampm or nil}
 <!-- The date and the day of the week, short. Time.weekday is 1 for Monday to 7 for Sunday. -->
