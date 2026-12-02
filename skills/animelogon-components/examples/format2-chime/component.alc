@@ -8,18 +8,23 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
-<panel anchor="bottom-left" size="7" margin="6">
-  <shadow blur="0.1" opacity="0.35"/>
+<div anchor="bottom-left" size="7" margin="6" class="clock" style:color={Settings.ink}>
   {#if Time.minute == 0}
     <sound src="assets/chime.m4a" volume="0.8"/>
   {/if}
-  <line>
-    <button on:press={Component.nextPage()} sound="assets/click.m4a" pressed:scale="0.97">
-      {#if Component.page == 1}
-        <text weight="semibold" figures="tabular" color={Settings.ink}>{Time.text}</text>
-      {:else}
-        <text size="0.5" color={Settings.ink} transition:fade>{Time.date}</text>
-      {/if}
-    </button>
-  </line>
-</panel>
+  <button on:click={Component.nextPage()} sound="assets/click.m4a">
+    {#if Component.page == 1}
+      <span class="time">{Time.text}</span>
+    {:else}
+      <span class="date" transition:fade>{Time.date}</span>
+    {/if}
+  </button>
+</div>
+
+<style>
+  .clock { filter: drop-shadow(0 0 0.1em rgba(0, 0, 0, 0.35)); }
+  button { transition: scale 0.15s; }
+  button:active { scale: 0.97; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .date { font-size: 0.5em; }
+</style>

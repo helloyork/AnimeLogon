@@ -75,13 +75,16 @@
   refresh()
 </script>
 
-<panel anchor="top-right" size="4" margin="6">
+<div anchor="top-right" size="4" margin="6" style:color={Settings.ink}>
   {@const w = Store.weather and Store.weather[Settings.where.id .. "/" .. Settings.units]}
-  <line>
-    {#if w}
-      <text size="1.1" weight="light" color={Settings.ink}>{math.floor(w.temp + 0.5)}°</text>
-    {:else}
-      <text size="1.1" weight="light" opacity="0.5" color={Settings.ink}>--°</text>
-    {/if}
-  </line>
-</panel>
+  {#if w}
+    <span class="temp">{math.floor(w.temp + 0.5)}°</span>
+  {:else}
+    <span class="temp unknown">--°</span>
+  {/if}
+</div>
+
+<style>
+  .temp { font-size: 1.1em; font-weight: 300; }
+  .unknown { opacity: 0.5; }
+</style>

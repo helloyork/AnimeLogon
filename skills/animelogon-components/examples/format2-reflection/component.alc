@@ -8,6 +8,10 @@
   </properties>
 </settings>
 
-<panel anchor="bottom" size="8" label="Spectrum" extend="reflection">
-  <spectrum length="12" height="1" bands="48" gap="0.4" radius="0.5" colors="#5DCAA5 0%, #8FB6FF 100%"/>
-</panel>
+<div anchor="bottom" size="8" label="Spectrum" extend="reflection">
+  <spectrum bands="48" gap="0.4" radius="0.5" colors="#5DCAA5 0%, #8FB6FF 100%"/>
+</div>
+
+<style>
+  spectrum { display: block; width: 12em; height: 1em; }
+</style>

@@ -1607,9 +1607,18 @@ bool HtmlHolds(const std::wstring &parent, const std::wstring &child, bool inBut
 
 // A property a panel does not take in its own style: where it is comes from its anchor, margin and
 // offsets, which the person can change.
-bool PlacesPanel(const std::wstring &property) {
-    return property == L"position" || property == L"top" || property == L"right" || property == L"bottom" || property == L"left" ||
-           property.rfind(L"inset", 0) == 0 || property.rfind(L"margin", 0) == 0;
+// Whether `property` set to `value` would move a panel, which its anchor, margin and offsets place.
+// position: relative (or static) does not: it only makes the panel the box its absolutely
+// positioned elements are placed in.
+bool PlacesPanel(const std::wstring &property, const std::wstring &value) {
+    if (property == L"position") {
+        std::wstring v;
+        for (wchar_t c : value)
+            if (!iswspace(c)) v += (wchar_t)towlower(c);
+        return v != L"relative" && v != L"static";
+    }
+    return property == L"top" || property == L"right" || property == L"bottom" || property == L"left" || property.rfind(L"inset", 0) == 0 ||
+           property.rfind(L"margin", 0) == 0;
 }
 
 bool IsClassName(const std::wstring &name) {
@@ -3847,7 +3856,7 @@ private:
         if (!css::ParseDeclarations(text, LineAt(at), &declarations, &e)) return Fail(at, L"style: " + e.message);
         if (panel)
             for (const css::Declaration &d : declarations)
-                if (PlacesPanel(d.property))
+                if (PlacesPanel(d.property, d.value))
                     return Fail(at, L"a panel is placed by its anchor, margin and offsets, which the person can change, not by " + d.property);
         return true;
     }
@@ -4030,7 +4039,7 @@ private:
                 case Directive::Kind::Style: {
                     std::wstring why;
                     if (!css::IsProperty(name, &why)) return Fail(at, L"style:" + name + L": " + why);
-                    if (panel && PlacesPanel(name))
+                    if (panel && PlacesPanel(name, d.value.kind == Attribute::Kind::Literal ? d.value.literal : L""))
                         return Fail(at, L"a panel is placed by its anchor, margin and offsets, which the person can change, not by " + name);
                     if (!d.hasValue) return Fail(at, L"style:" + name + L" needs a value");
                     if (d.value.kind == Attribute::Kind::Literal && !css::IsValue(name, d.value.literal, &why))

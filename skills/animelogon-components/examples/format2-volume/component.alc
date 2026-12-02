@@ -11,29 +11,35 @@
   <system allow="volume brightness" description="Sets the volume and the built-in screen's brightness from the lock screen"/>
 </permissions>
 
-<panel anchor="bottom-right" size="4" margin="6">
-  <backdrop shape="plate" opacity="0.28" blur="0.3"/>
-  <line>
-    <button on:press={System.toggleMute()} on:wheel-up={System.stepVolume(0.02)} on:wheel-down={System.stepVolume(-0.02)}
-            hover:opacity="1" pressed:scale="0.88">
-      <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={Settings.ink}>{System.mute and "\u{E74F}" or "\u{E767}"}</text>
-    </button>
-    <slider bind:value={System.volume} length="5" thickness="0.08" thumb="0.3" space="0.35" color={Settings.ink}
-            track={Settings.ink} opacity={System.mute and 0.45 or 1} hover:thumb="0.38" pressed:thickness="0.12"/>
-    <text size="0.5" figures="tabular" space="0.35" opacity="0.75" color={Settings.ink}>{System.volume and math.floor(System.volume * 100 + 0.5) or "--"}</text>
-  </line>
+<div anchor="bottom-right" size="4" margin="6" class="sound" style:color={Settings.ink}>
+  <p class="row">
+    <button class="icon" on:click={System.toggleMute()} on:wheel-up={System.stepVolume(0.02)} on:wheel-down={System.stepVolume(-0.02)}>{System.mute and "\u{E74F}" or "\u{E767}"}</button>
+    <input type="range" bind:value={System.volume} class:muted={System.mute}>
+    <span class="figure">{System.volume and math.floor(System.volume * 100 + 0.5) or "--"}</span>
+  </p>
   {#if System.brightness}
-    <line gap="0.35">
-      <text font="Segoe Fluent Icons" size="0.55" opacity="0.75" color={Settings.ink}>&#xE706;</text>
-      <slider bind:value={System.brightness} length="5" thickness="0.08" thumb="0.3" space="0.35" step="0.05"
-              color={Settings.ink} track={Settings.ink} hover:thumb="0.38" pressed:thickness="0.12"/>
-      <text size="0.5" figures="tabular" space="0.35" opacity="0.75" color={Settings.ink}>{math.floor(System.brightness * 100 + 0.5)}</text>
-    </line>
+    <p class="row">
+      <span class="icon">&#xE706;</span>
+      <input type="range" bind:value={System.brightness} step="0.05">
+      <span class="figure">{math.floor(System.brightness * 100 + 0.5)}</span>
+    </p>
   {/if}
-  <line gap="0.35">
-    <button on:press={Screen.displayOff()} hover:opacity="1" pressed:scale="0.92">
-      <text font="Segoe Fluent Icons" size="0.5" opacity="0.6" color={Settings.ink}>&#xE708;</text>
-      <text size="0.45" space="0.3" opacity="0.6" color={Settings.ink}>Screen off</text>
-    </button>
-  </line>
-</panel>
+  <p class="row">
+    <button class="off" on:click={Screen.displayOff()}><span class="icon">&#xE708;</span>Screen off</button>
+  </p>
+</div>
+
+<style>
+  .sound { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.28); backdrop-filter: blur(0.15em); }
+  .row { display: flex; align-items: center; gap: 0.35rem; margin-top: 0.35rem; }
+  .row:first-child { margin-top: 0; }
+  .icon { font-family: "Segoe Fluent Icons"; font-size: 0.55em; opacity: 0.75; }
+  input { width: 5rem; height: 0.08rem; background: rgba(255, 255, 255, 0.3); accent-color: currentColor; transition: opacity 0.2s; }
+  input.muted { opacity: 0.45; }
+  .figure { font-size: 0.5em; font-variant-numeric: tabular-nums; opacity: 0.75; }
+  button { transition: opacity 0.15s, scale 0.1s; }
+  button:hover, button:hover .icon { opacity: 1; }
+  button:active { scale: 0.9; }
+  .off { display: flex; align-items: center; gap: 0.3rem; font-size: 0.45em; opacity: 0.6; }
+  .off .icon { font-size: 1.1em; opacity: 1; }
+</style>

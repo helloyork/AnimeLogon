@@ -6,35 +6,36 @@
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
 
-<panel anchor="bottom-left" size="5" margin="6">
-  <backdrop shape="plate" opacity="0.25" blur="0.3"/>
-  <line>
-    <button on:press={Component.previousPage()} hover:opacity="1" pressed:scale="0.85">
-      <text font="Segoe Fluent Icons" size="0.45" opacity="0.55" color={Settings.ink}>&#xE76B;</text>
-    </button>
-    <button on:press={Component.nextPage()} on:longpress={Screen.wake()} on:wheel-up={Component.previousPage()} on:wheel-down={Component.nextPage()}>
+<div anchor="bottom-left" size="5" margin="6" class="pages" style:color={Settings.ink}>
+  <p class="row">
+    <button class="arrow" on:click={Component.previousPage()}>&#xE76B;</button>
+    <button on:click={Component.nextPage()} on:longpress={Screen.wake()} on:wheel-up={Component.previousPage()} on:wheel-down={Component.nextPage()}>
       {#if Component.page == 1}
-        <text weight="semibold" figures="tabular" space="0.3" color={Settings.ink}>{Time.text}</text>
+        <span class="time">{Time.text}</span>
       {:else if Component.page == 2}
-        <text space="0.3" color={Settings.ink} transition:fade>{Time.dayname}</text>
+        <span transition:fade>{Time.dayname}</span>
       {:else}
-        <text figures="tabular" space="0.3" color={Settings.ink} transition:fade>{Battery.percent and Battery.percent .. "%" or "--"}</text>
+        <span class="time" transition:fade>{Battery.percent and Battery.percent .. "%" or "--"}</span>
       {/if}
     </button>
-    <button on:press={Component.nextPage()} hover:opacity="1" pressed:scale="0.85">
-      <text font="Segoe Fluent Icons" size="0.45" opacity="0.55" space="0.3" color={Settings.ink}>&#xE76C;</text>
-    </button>
-  </line>
+    <button class="arrow" on:click={Component.nextPage()}>&#xE76C;</button>
+  </p>
   <!-- An action is words, never an expression, so each dot names its own page. -->
-  <line gap="0.15">
-    <button on:press={Component.setPage(1)}>
-      <shape kind="ellipse" width="0.14" height="0.14" color={Settings.ink} opacity={Component.page == 1 and 0.9 or 0.3}/>
-    </button>
-    <button on:press={Component.setPage(2)}>
-      <shape kind="ellipse" width="0.14" height="0.14" space="0.12" color={Settings.ink} opacity={Component.page == 2 and 0.9 or 0.3}/>
-    </button>
-    <button on:press={Component.setPage(3)}>
-      <shape kind="ellipse" width="0.14" height="0.14" space="0.12" color={Settings.ink} opacity={Component.page == 3 and 0.9 or 0.3}/>
-    </button>
-  </line>
-</panel>
+  <p class="dots">
+    <button class="dot" class:here={Component.page == 1} on:click={Component.setPage(1)}></button>
+    <button class="dot" class:here={Component.page == 2} on:click={Component.setPage(2)}></button>
+    <button class="dot" class:here={Component.page == 3} on:click={Component.setPage(3)}></button>
+  </p>
+</div>
+
+<style>
+  .pages { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.25); backdrop-filter: blur(0.15em); }
+  .row { display: flex; align-items: center; gap: 0.3em; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .arrow { font-family: "Segoe Fluent Icons"; font-size: 0.45em; opacity: 0.55; transition: opacity 0.15s, scale 0.1s; }
+  .arrow:hover { opacity: 1; }
+  .arrow:active { scale: 0.85; }
+  .dots { display: flex; gap: 0.12em; margin-top: 0.15em; }
+  .dot { width: 0.14em; height: 0.14em; border-radius: 50%; background: currentColor; opacity: 0.3; transition: opacity 0.2s; }
+  .dot.here { opacity: 0.9; }
+</style>

@@ -1,25 +1,38 @@
 <meta format="2" name="Battery ring" author="AnimeLogon" category="system"/>
 
-<!-- A ring that fills with the charge, easing to each new level, red when low, and the percentage
-     beside it. Nothing is drawn on a machine without a battery. -->
+<!-- A ring that fills with the charge, red when low, and the percentage beside it: an SVG
+     circle's outline, dashed as far round as the charge. Nothing is drawn on a machine without a
+     battery. -->
 <settings>
   <number id="low" label="Low below" default="20" min="5" max="50" step="5"/>
 </settings>
 
 {#if Battery.percent}
-  <panel anchor="top-right" size="3.5" margin="5">
-    <backdrop opacity="0.3" shape="plate"/>
+  <div anchor="top-right" size="3.5" margin="5" class="plate">
     {@const low = Battery.percent < Settings.low}
-    <line>
-      <shape kind="ring" width="1" height="1" thickness="0.14" sweep={tween(Battery.level * 360, 0.8)}
-             color={low and "#FF6060" or "#7CE38B"} stroke="#FFFFFF" stroke-opacity="0.25"/>
-      <text space="0.35" figures="tabular">{Battery.percent}%</text>
+    <p class="row">
+      <!-- A ring drawn as a circle's outline: pathLength 100 makes the dash a percentage. -->
+      <svg viewBox="0 0 24 24" class="ring">
+        <circle cx="12" cy="12" r="10.3" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="3.4"/>
+        <circle cx="12" cy="12" r="10.3" fill="none" stroke={low and "#FF6060" or "#7CE38B"} stroke-width="3.4"
+                stroke-linecap="round" pathLength="100" stroke-dasharray="{Battery.percent} 100" transform="rotate(-90 12 12)"/>
+      </svg>
+      <span class="percent">{Battery.percent}%</span>
       {#if Battery.state == "charging"}
-        <text font="Segoe Fluent Icons" size="0.7" space="0.25">{Battery.glyph}</text>
+        <span class="glyph">{Battery.glyph}</span>
       {/if}
-    </line>
+    </p>
     {#if Battery.remaining}
-      <line gap="0.2"><text size="0.6" opacity="0.75">{Battery.remaining}</text></line>
+      <p class="left">{Battery.remaining}</p>
     {/if}
-  </panel>
+  </div>
 {/if}
+
+<style>
+  .plate { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.3); }
+  .row { display: flex; align-items: center; gap: 0.35em; }
+  .ring { width: 1em; height: 1em; }
+  .percent { font-variant-numeric: tabular-nums; }
+  .glyph { font-family: "Segoe Fluent Icons"; font-size: 0.7em; }
+  .left { margin-top: 0.2rem; font-size: 0.6em; opacity: 0.75; }
+</style>

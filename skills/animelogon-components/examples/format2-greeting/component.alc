@@ -11,21 +11,31 @@
   <media allow="read" description="Shows the title and progress of what plays under the greeting"/>
 </permissions>
 
-<panel anchor="top-left" size={Settings.size} margin="5">
-  <shadow blur="0.1" opacity="0.3"/>
+<div anchor="top-left" size={Settings.size} margin="5" class="greeting">
   {@const day = Time.hour >= 6 and Time.hour < 18}
-  <line>
-    <image src="assets/{day and 'sun' or 'moon'}.svg" size="1.2"/>
+  <p class="row">
+    <img src="assets/{day and 'sun' or 'moon'}.svg"/>
     {#if Session.state == "locked"}
-      <text space="0.3" weight="light">{Settings.words}</text>
+      <span>{Settings.words}</span>
     {:else}
-      <text space="0.3" weight="light">{day and "Good day" or "Good evening"}</text>
+      <span>{day and "Good day" or "Good evening"}</span>
     {/if}
-  </line>
+  </p>
   {#if Media.title}
-    <line gap="0.2">
-      <text size="0.45" opacity="0.8" max="18">{Media.title}</text>
-      <bar value={Media.progress} length="4" space="0.4"/>
-    </line>
+    <p class="row playing">
+      <span class="title">{Media.title}</span>
+      <!-- A track and the part played: two boxes, the inner one as wide as the progress. -->
+      <span class="track"><span class="played" style:width={(Media.progress or 0) * 100 .. "%"}></span></span>
+    </p>
   {/if}
-</panel>
+</div>
+
+<style>
+  .greeting { font-weight: 300; filter: drop-shadow(0 0 0.1em rgba(0, 0, 0, 0.3)); }
+  .row { display: flex; align-items: center; gap: 0.3em; }
+  img { height: 1.2em; }
+  .playing { margin-top: 0.2rem; gap: 0.4rem; }
+  .title { font-size: 0.45em; max-width: 18rem; opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track { width: 4rem; height: 0.08rem; border-radius: 0.04rem; background: rgba(255, 255, 255, 0.3); overflow: hidden; }
+  .played { display: block; height: 100%; background: currentColor; }
+</style>

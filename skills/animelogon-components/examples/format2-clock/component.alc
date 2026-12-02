@@ -12,14 +12,23 @@
   </choice>
 </settings>
 
-<panel anchor={Settings.corner} size="9" enter="rise">
-  <shadow blur="0.12" opacity="0.35" y="0.03"/>
-  <line>
-    <text weight="semibold" figures="tabular" color={Settings.ink}>{Time.text}</text>
+<div anchor={Settings.corner} size="9" enter="rise" class="clock" style:color={Settings.ink}>
+  <p class="row">
+    <span class="time">{Time.text}</span>
     {#if Settings.seconds}
-      <text size="0.4" opacity="0.7" space="0.15" figures="tabular" color={Settings.ink}>{string.format("%02d", Time.second)}</text>
+      <span class="seconds">{string.format("%02d", Time.second)}</span>
     {/if}
-    <text size="0.32" hang space="0.2" color={Settings.ink}>{Time.ampm}</text>
-  </line>
-  <line gap="0.15"><text size="0.32" opacity="0.9" color={Settings.ink}>{Time.date}</text></line>
-</panel>
+    <span class="ampm">{Time.ampm}</span>
+  </p>
+  <p class="date">{Time.date}</p>
+</div>
+
+<style>
+  .clock { filter: drop-shadow(0 0.03em 0.12em rgba(0, 0, 0, 0.35)); }
+  /* The time, its seconds and AM/PM on one baseline. */
+  .row { display: flex; align-items: baseline; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .seconds { margin-left: 0.15rem; font-size: 0.4em; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .ampm { margin-left: 0.2rem; font-size: 0.32em; }
+  .date { margin-top: 0.15rem; font-size: 0.32em; opacity: 0.9; }
+</style>

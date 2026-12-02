@@ -296,6 +296,16 @@ TEST(alc_rejects_bad_files) {
     CHECK(Fails(kMeta + L"<div anchor=\"middle\"></div>", L"is not a value for anchor"));
     CHECK(Fails(kMeta + L"<div size=\"$big\"></div>", L"is not a value for size"));
     CHECK(Fails(kMeta + L"<div><p anchor=\"top\"></p></div>", L"anchor"));
+    // What would move it is its anchor's; position: relative only makes it the box its absolutely
+    // positioned elements are placed in.
+    alc::Component c;
+    CHECK(Read(kMeta + L"<div style=\"position: relative\"></div>", &c));
+    CHECK(Fails(kMeta + L"<div style=\"position: absolute\"></div>", L"a panel is placed by its anchor"));
+    CHECK(Fails(kMeta + L"<div style=\"left: 1em\"></div>", L"a panel is placed by its anchor"));
+    // A panel the person resizes freely has the box they resize; any other is sized by CSS.
+    CHECK(Read(kMeta + L"<div resize=\"free\" width=\"3\" height=\"2\"></div>", &c));
+    CHECK(Fails(kMeta + L"<div width=\"3\"></div>", L"takes width in CSS"));
+    CHECK(Fails(kMeta + L"<div resize=\"free\" width=\"-1\"></div>", L"is not a value for width on a panel"));
 }
 
 TEST(alc_refuses_the_earlier_elements_with_what_to_write) {
