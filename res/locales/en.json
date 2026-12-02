@@ -180,6 +180,7 @@
   "complib.sample": "Sample data",
   "complib.search": "Search components",
   "complib.sort": "Sort by",
+  "complib.sort.default": "Default",
   "complib.sort.name": "Name",
   "complib.sort.recent": "Date added",
   "complib.sort.used": "Most used",

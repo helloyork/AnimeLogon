@@ -180,6 +180,7 @@
   "complib.sample": "範例資料",
   "complib.search": "搜尋元件",
   "complib.sort": "排序方式",
+  "complib.sort.default": "預設",
   "complib.sort.name": "依名稱",
   "complib.sort.recent": "依新增日期",
   "complib.sort.used": "依使用次數",
