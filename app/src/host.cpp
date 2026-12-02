@@ -1636,25 +1636,36 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         body.swap(snapshot_);
         snapshot_.clear();
         type = L"image/png";
-    } else if (path.rfind(L"lift/without/", 0) == 0 || path.rfind(L"lift/only/", 0) == 0) {
+    } else if (path.rfind(L"lift/", 0) == 0) {
         // A component lifted out of the open theme's picture, so that a drag on the page can move
-        // its pixels at once (app/web/src/preview.ts): the picture as the stage shows it but
-        // without that component, or the component alone over nothing. The page lays them over
-        // each other until the drag ends and the picture is drawn again.
-        const bool alone = path.rfind(L"lift/only/", 0) == 0;
-        const std::wstring id = path.substr(alone ? 10 : 13);
+        // its pixels at once (app/web/src/preview.ts):
+        //   lift/without/<instance>  the picture as the stage shows it, without that component
+        //   lift/only/<instance>     the component alone over nothing
+        //   lift/below/<instance>    the picture with only the components drawn under it
+        //   lift/above/<instance>    the components drawn over it, alone over nothing
+        // The page lays them over each other -- the component between the two last where others are
+        // drawn over it -- until the drag ends and the picture is drawn again.
+        const std::wstring rest = path.substr(5);
+        const size_t slash = rest.find(L'/');
+        const std::wstring what = slash == std::wstring::npos ? L"" : rest.substr(0, slash);
+        const std::wstring id = slash == std::wstring::npos ? L"" : rest.substr(slash + 1);
+        const bool alone = what == L"only" || what == L"above";
         const bool layer = alone || previewLayer_;
-        if (!library_.open().empty() && previewW_ >= 16 && previewH_ >= 16) {
+        const bool known = what == L"without" || what == L"only" || what == L"below" || what == L"above";
+        if (known && !library_.open().empty() && previewW_ >= 16 && previewH_ >= 16) {
             theme::Theme t = library_.Edited(library_.open());
-            bool found = false;
-            for (theme::Instance &i : t.components) {
-                if (i.id == id) found = i.visible;
-                if (alone ? i.id != id : i.id == id) i.visible = false;
+            size_t at = t.components.size();
+            for (size_t n = 0; n < t.components.size(); ++n)
+                if (t.components[n].id == id && t.components[n].visible) at = n;
+            for (size_t n = 0; n < t.components.size(); ++n) {
+                const bool kept = what == L"only" ? n == at : what == L"without" ? n != at : what == L"below" ? n < at : n > at;
+                if (!kept) t.components[n].visible = false;
             }
             const std::vector<Screen> wall = Wall(previewW_, previewH_);
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
-            if (found && pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                         L"", nullptr, L"", alone ? nullptr : &previewSpectra_))
+            if (at < t.components.size() &&
+                pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
+                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
@@ -2041,6 +2052,11 @@ void Host::OnMessage(const json::Value &m) {
         Edited(!id.empty(), false, seq);
     } else if (op == L"removePart") {
         Edited(library_.RemovePart(instance), false, seq);
+    } else if (op == L"order") {
+        // Every instance of the open theme, in the order to draw them, the one at the bottom first.
+        std::vector<std::wstring> ids;
+        for (const json::Value &v : m[L"instances"].Items()) ids.push_back(v.Str());
+        Edited(library_.SetOrder(ids), false, seq);
     } else if (op == L"copyComponents") {
         // The open theme is unchanged, so its picture stays; the targets' pictures follow their
         // revisions in the state.

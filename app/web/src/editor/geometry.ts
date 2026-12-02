@@ -3,7 +3,7 @@
 // anchor (one of nine points of their display), a margin from the display's edges, and an offset
 // in percent of the display.
 import { pv } from '../preview';
-import { instOf } from '../store';
+import { instOf, stackIndex } from '../store';
 import type { Adjustment, Bound } from '../types';
 
 export const ANCHORS = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
@@ -334,22 +334,26 @@ export function offsetsScaledAbout(g: Geometry, o: { x: number; y: number }, sca
   return { ox: clamp(roundTo(shown.ox + ((hx - g.rx) / g.W) * 100, 0.1), -n, n), oy: clamp(roundTo(shown.oy + ((hy - g.ry) / g.H) * 100, 0.1), -n, n) };
 }
 
-// The smallest panel or text under a point of the stage. Bounds are whole boxes, also where a
-// panel hangs past its display's edge; on a wall of displays, the part past the edge is not on
-// the next display, so a point there does not hit it.
+// What is under a point of the stage: of the components there, the one drawn over the others
+// (store.ts stackIndex), and of its panels and texts the smallest; a scene's layers and a plugin's
+// parts, which are drawn under every component, only where no component is, the smallest first.
+// Bounds are whole boxes, also where a panel hangs past its display's edge; on a wall of displays,
+// the part past the edge is not on the next display, so a point there does not hit it.
 export function hitTest(x: number, y: number, k: number, keep: (b: Bound) => boolean = () => true): Bound | null {
   if (!k) return null;
   const px = x / k, py = y / k, pad = 4 / k;
-  let best: Bound | null = null, area = 0;
+  let best: Bound | null = null, area = 0, level = 0;
   for (const b of pv.bounds) {
     if (!keep(b)) continue;
     if (px < b.left - pad || px > b.right + pad || py < b.top - pad || py > b.bottom + pad) continue;
     const s = b.instance !== 'wallpaper' && pv.screens.length > 1 ? pv.screens[b.screen] : undefined;
     if (s && (px < s.left || px > s.right || py < s.top || py > s.bottom)) continue;
     const a = (b.right - b.left) * (b.bottom - b.top);
-    if (!best || a < area) {
+    const l = b.instance === 'wallpaper' ? -1 : stackIndex(b.instance);
+    if (!best || l > level || (l === level && a < area)) {
       best = b;
       area = a;
+      level = l;
     }
   }
   return best;

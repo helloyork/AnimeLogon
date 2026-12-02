@@ -205,6 +205,22 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         s->themeOverrides[themeId].musicCrossfade = seconds;
         return true;
     }
+    if (what == L"order") {
+        // Instance ids, each once, at most as many as a theme holds; none at all is no order.
+        std::vector<std::wstring> ids;
+        for (size_t at = 0; at <= value.size();) {
+            size_t comma = value.find(L',', at);
+            if (comma == std::wstring_view::npos) comma = value.size();
+            const std::wstring id(value.substr(at, comma - at));
+            if (!theme::IsInstanceId(id) || std::find(ids.begin(), ids.end(), id) != ids.end() ||
+                ids.size() == theme::kMaxInstances)
+                return false;
+            ids.push_back(id);
+            at = comma + 1;
+        }
+        s->themeOverrides[themeId].order = std::move(ids);
+        return true;
+    }
     const size_t inner = what.find(L'.');
     if (inner == std::wstring_view::npos) return false;
     const std::wstring instance(what.substr(0, inner));
@@ -724,6 +740,11 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         if (o.music) *out += prefix + L"music = " + *o.music + L"\r\n";
         if (o.musicVolume) *out += prefix + L"music-volume = " + Format(L"%g", *o.musicVolume) + L"\r\n";
         if (o.musicCrossfade) *out += prefix + L"music-crossfade = " + Format(L"%g", *o.musicCrossfade) + L"\r\n";
+        if (o.order && !o.order->empty()) {
+            std::wstring list;
+            for (const std::wstring &id : *o.order) list += (list.empty() ? L"" : L",") + id;
+            *out += prefix + L"order = " + list + L"\r\n";
+        }
         for (const auto &[key, value] : o.wallpaperValues)
             *out += prefix + L"wallpaper." + key + L" = " + value + L"\r\n";
         for (const auto &[instance, io] : o.instances) {

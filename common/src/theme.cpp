@@ -393,6 +393,22 @@ Theme Edited(const Theme &theme, const ThemeOverrides &overrides, std::vector<st
             e.components.push_back({id, *o.ref, o.visible.value_or(true), Migrated(*o.ref, o.values)});
         }
     }
+    // The order the person has given them, from the bottom up. An instance it does not name -- one
+    // the theme gained since, or one added without it -- goes over those it names.
+    if (overrides.order) {
+        std::vector<Instance> ordered;
+        std::vector<bool> taken(e.components.size(), false);
+        for (const std::wstring &id : *overrides.order)
+            for (size_t i = 0; i < e.components.size(); ++i)
+                if (!taken[i] && e.components[i].id == id) {
+                    ordered.push_back(std::move(e.components[i]));
+                    taken[i] = true;
+                    break;
+                }
+        for (size_t i = 0; i < e.components.size(); ++i)
+            if (!taken[i]) ordered.push_back(std::move(e.components[i]));
+        e.components = std::move(ordered);
+    }
     return e;
 }
 
