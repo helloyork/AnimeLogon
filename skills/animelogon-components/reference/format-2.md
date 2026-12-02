@@ -1008,6 +1008,65 @@ The arguments are the values as the component shows them when it is pressed, and
 
 **Waking.** A press anywhere else wakes the lock screen, as it always has; the right and middle buttons currently do too. A pen or finger that swipes up from near the bottom edge wakes it even when it starts on a button. With the screen dark, the first press only lights it. A component that fills the screen with buttons should have one that wakes it (`{Screen.wake()}`). When the person turns off Settings › Components › Interactive lock screen content, every press wakes the lock screen.
 
+<a id="interaction-pointer"></a>
+
+### Pointer events
+
+Not only buttons: as on a web page, any element drawn as a box of its own answers the pointer, that is `div`, `p`, `span`, `b`, `strong`, `i`, `em`, `s`, `small`, `img`, `button`, `svg`, `spectrum` and `chart`, the panel itself included.
+
+| Event | When |
+|---|---|
+| `on:pointerdown` | Pressed on the element with the left mouse button, a pen or a finger. |
+| `on:pointerup` | Let go. It always goes to the element that was pressed, even when the pointer has moved off it. |
+| `on:pointerenter` | The pointer comes into the element's box. |
+| `on:pointerleave` | The pointer leaves the element's box. |
+
+```svelte
+<meta format="2" name="Date on hover" pages="2"/>
+
+<div anchor="bottom-right" size="6" class="card"
+     on:pointerenter={Component.setPage(2)} on:pointerleave={Component.setPage(1)}>
+  {Component.page == 1 and Time.text or Time.date}
+</div>
+
+<style>
+  .card { padding: 0.3em 0.6em; border-radius: 0.4em; transition: background-color 0.2s; }
+  .card:hover { background-color: rgba(255, 255, 255, 0.15); }
+</style>
+```
+
+- An event's value is what a button's is: a built-in method, a function of the interface script or `Service.name(…)`. A script's function is given one more argument after the ones written: where the pointer is on the element, `{ x = …, y = … }`, measured on the element's own box, 0, 0 at its top left and 1, 1 at its bottom right, below 0 or above 1 outside it.
+- An element with `on:pointerdown` or `on:pointerup` is pressed: a press on it does not wake the lock screen. One with only `on:pointerenter` and `on:pointerleave` takes no presses, and a press on it wakes the lock screen as anywhere else.
+- Entering and leaving are as on the web: every element with pointer events under the pointer counts as under it, so a card does not leave when the pointer moves onto a button in it. When both happen at once, the leave comes first.
+- In the sheet, `:hover` and `:active` apply to elements with pointer events as well.
+- What a button holds is pressed as the button and takes no pointer events of its own; neither do sliders or the shapes inside an SVG drawing.
+- A pen held over the screen without touching it counts as over an element but never wakes the lock screen; a finger counts only while it touches.
+- There is no pointer move event and no double click. Only the main pointer counts (the left mouse button, a pen, a finger); the right and middle buttons wake the lock screen as before.
+- When the person turns off Interactive lock screen content, pointer events do not fire and `Pointer` is always `nil`.
+
+**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
+
+```svelte
+<meta format="2" name="Glow"/>
+
+<div anchor="center" size="8" class="pad">
+  {#if Pointer}
+    <span class="glow" style:left={Pointer.x * 100 .. "%"} style:top={Pointer.y * 100 .. "%"}></span>
+  {/if}
+  {Time.text}
+</div>
+
+<style>
+  .pad { position: relative; padding: 0.5em 1em; }
+  .glow {
+    position: absolute; width: 3em; height: 3em; translate: -50% -50%; border-radius: 50%;
+    background: radial-gradient(rgba(255, 255, 255, 0.35), transparent 70%);
+  }
+</style>
+```
+
+A very large panel, one filling the screen for instance, reads `Pointer` nearly all the time, but that is not a good way to make a component: it should answer the pointer only when the person points at it.
+
 <a id="interaction-methods"></a>
 
 ### Built-in methods
@@ -1614,6 +1673,7 @@ What plays, from Windows' media controls in the session of the person who locked
 | `Wallpaper.volume`, `Wallpaper.mute` | The theme's background music's volume (0 to 1, of what the theme and the settings give it) and whether it is muted, while the theme has background music. |
 | `Component.page`, `Component.pages` | This placement's page and how many there are; see [Buttons, sliders and keys](#interaction-pages). |
 | `Panel.width`, `Panel.height` | The width and height of the box of the panel it is in, in em; 0 where the panel is as large as what it holds. Read only inside a panel. |
+| `Pointer.x`, `Pointer.y` | Where the pointer is on the box of the panel it is in, 0 to 1 with 0, 0 at the top left. `Pointer` is `nil` while the pointer is not over the panel; see [Pointer events](#interaction-pointer). Read only inside a panel. |
 
 <a id="runtime-data-private-data"></a>
 
