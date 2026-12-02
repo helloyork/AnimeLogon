@@ -82,7 +82,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 
 [`skills/animelogon-components`](skills/animelogon-components) 是供 Claude Code 等 AI 编程助手使用的技能（Agent Skill）。将该文件夹复制到助手的技能目录（Claude Code 为 `%USERPROFILE%\.claude\skills\`）后，助手即可按格式编写、检查和打包组件。该文件夹同时也是手工编写组件的参考。
 
-从源码构建时会生成三个开发工具：`component_check` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果；`component_dev` 无需锁屏即可开发格式 2 组件：在桌面上按锁屏的方式绘制组件，在与锁屏相同的隔离进程中运行其后台脚本、界面脚本和网络请求，保存文件后自动重新加载，并提供 store、“数据”页模块、推送频道、调用与请求记录和脚本输出的面板。开发工具不随安装程序安装。
+从源码构建时会生成三个开发工具：`component_check` 使用 AnimeLogon 自身的读取器检查组件和主题包，并可打包 `.altheme`；`skin_preview` 将组件绘制在一张图片上以便查看效果；`component_dev` 无需锁屏即可开发格式 2 组件：在桌面上按锁屏的方式绘制组件，在与锁屏相同的隔离进程中运行其后台脚本、界面脚本和网络请求，保存文件后自动重新加载，并提供 store、“数据”页模块、命名空间的操作与事件、调用与请求记录和脚本输出的面板。开发工具不随安装程序安装。
 
 如需在不影响已安装内容的情况下试用组件，可使用 `animelogon.exe --sandbox <文件夹>`（见下文），在其中导入不需要管理员批准。
 
@@ -125,10 +125,10 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | `<文件>.alplugin` | 在显示警告后安装该插件，与「设置 › 插件 › 安装插件」相同。双击 .alplugin 文件即以此方式运行 AnimeLogon。可与 `--sandbox` 同时使用。 |
 | `--switch-on`、`--switch-off` | 启用或停用 AnimeLogon，与设置中的开关相同。需要管理员权限。退出代码：`0` 完成，`1` 失败，`4` 未以管理员身份运行。 |
 | `--lock-feed`、`--unlock-feed` | 锁定「组件数据」页（锁定后窗口需以管理员权限才能打开此页），或解除锁定。需要管理员权限，退出代码同上。 |
-| `push <频道> <JSON 文件>`、`push <频道> -` | 将 JSON（`-` 表示从标准输入读取）发送给监听该推送频道的组件。已登录用户会话中的任何程序都可以运行此命令。退出代码：`0` 已接受，`1` 无法连接 AnimeLogon 服务，`2` 参数无法识别，`3` 不是可推送的 JSON，`4` 没有组件监听该频道，`5` 被拒绝，`6` 被部分组件拒绝，`7` 推送过于频繁，请稍后重试。参见[推送频道](skills/animelogon-components/reference/format-2.md#push-channels)。 |
-| `listen <频道> [--once]` | 逐行输出组件在推送频道上发送的事件（每行一个 JSON），包括无人监听期间发送的事件。指定 `--once` 时输出第一个事件后退出。退出代码：`0` 已输出事件（`--once`），`1` 无法连接服务，`2` 参数无法识别。 |
+| `call <命名空间> <操作> <文字>`、`call <命名空间> <操作> -` | 把文字（`-` 表示从标准输入读取）交给组件在 `<namespace>` 中声明的操作的处理函数，并打印它的回答。已登录用户会话中的任何程序都可以运行此命令；只有该组件的后台脚本正在运行时才有效，即组件显示在锁屏上的时候。退出代码：`0` 已回答，`1` 无法连接 AnimeLogon 服务，`2` 参数无法识别，`3` 无法读取文字或文字超过 64 KB，`4` 没有已安装的组件使用该命名空间或该操作，`5` 处理函数失败，`6` 该组件的后台脚本目前没有运行，`7` 调用过于频繁，请稍后重试，`8` 没有及时回答。参见[命令行](skills/animelogon-components/reference/format-2.md#namespace-cli)。 |
+| `listen <命名空间> <事件> [--once]` | 逐行输出组件在其 `<namespace>` 的事件上发出的内容（每行一个 JSON），包括无人监听期间发出的。指定 `--once` 时输出第一个事件后退出。退出代码：`0` 已输出事件（`--once`），`1` 无法连接服务，`2` 参数无法识别。 |
 
-参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。它是 Windows 程序：在 PowerShell 中需将其输出通过管道传出（`& animelogon.exe push todo tasks.json | Out-Host`），PowerShell 才会等待它结束并设置 `$LASTEXITCODE`。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
+参数无法识别时，`animelogon.exe` 显示提示并以代码 `2` 退出。它是 Windows 程序：在 PowerShell 中需将其输出通过管道传出（`& animelogon.exe listen you.today ticked --once | Out-Host`），PowerShell 才会等待它结束并设置 `$LASTEXITCODE`。提权运行时的 `--commit-*` 与 `--remove-*` 参数用于安装或删除窗口已准备好的导入内容，格式见 [config/src/commit.h](config/src/commit.h)。Steam 版（规划中）的辅助程序 `animelogon-steam.exe` 使用的协议见 [steam/PROTOCOL.md](steam/PROTOCOL.md)。
 
 ### 文件位置
 
