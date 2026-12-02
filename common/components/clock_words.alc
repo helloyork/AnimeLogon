@@ -1,0 +1,321 @@
+<meta format="2" name="文字时钟" author="AnimeLogon" category="time"/>
+<!-- The time written in words, in the clock's language (Time.language): Simplified and Traditional
+     Chinese, Japanese, and English for any other. Two ways of saying it:
+
+     - As read off the clock ("九点十五分", "九時十五分", "nine fifteen"): the hour as the clock
+       settings show it, 12- or 24-hour (Time.text begins with it), and the AM/PM marker beside it
+       while the clock shows one.
+     - As said aloud ("上午九点一刻", "午前九時十五分過ぎ", "quarter past nine in the morning"): on
+       a 12-hour count with the part of the day, a quarter and a half, and the minutes before the
+       coming hour from a quarter to it on ("差一刻十点", "十時十五分前", "quarter to ten"). The minutes
+       may be rounded to the nearest five. Chinese names the part of the day by the hour it is
+       (凌晨 0 to 5, 早上 5 to 9, 上午 9 to 12, 中午 12 to 13, 下午 13 to 18, 晚上 18 to 24),
+       Japanese by the hour it names (午前 before noon, 午後 from noon, noon itself 午後零時), English
+       says midnight and noon by name and otherwise the morning (1 to 12), the afternoon (12 to 18),
+       the evening (18 to 21) or the night (21 to 24).
+
+     The number words 0 to 59 are the component's own: one list of Chinese numerals serves both
+     Chinese scripts and Japanese, which write them alike (两 / 兩 stands for a lone 2 in Chinese),
+     and one of English words. The part of the day stands on a line of its own: before the time in
+     Chinese and Japanese, after it in English. Chinese and Japanese may also be set vertically, one
+     character under another in columns read from the right, the part of the day first; English is
+     always set across. It reads only the hour and the minute, so it is worked out once a minute, and
+     needs no data but the time, so the start-up screen shows the same.
+
+     AnimeLogon's own word clock, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <choice id="way" label="说法" detail="精确：按时钟设置的 12 或 24 小时制读出时间；口语：12 小时制，带时段，使用「一刻」「半」等说法。" default="exact">
+      <option value="exact" label="精确"/>
+      <option value="spoken" label="口语"/>
+    </choice>
+    <toggle id="round" label="取整到五分钟" detail="仅用于口语说法：分钟取最接近的五分钟。" default="false"/>
+    <toggle id="period" label="时段" detail="口语说法中的「上午」「晚上」等；精确说法中为时钟的上午/下午，时钟为 12 小时制时显示。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="direction" label="文字方向" detail="竖排仅用于中文和日文，各列从右向左排列；英文始终横排。" default="horizontal">
+      <option value="horizontal" label="横排"/>
+      <option value="vertical" label="竖排"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="横排时各行文字的对齐方式；自动时左对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="time" label="时间">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号；竖排时为上下字符之间的距离。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="joins" label="连接词">
+      <font id="font" label="字体" detail="「点」「分」「時」「past」「to」等连接时间的字词。列出为所有用户安装的字体和导入的字体文件。" default={Settings.time.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default={Settings.time.size} min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.time.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号；竖排时为上下字符之间的距离。" default={Settings.time.tracking} min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="period" label="时段" toggle={Settings.content.period}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.4" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号；竖排时为上下字符之间的距离。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="间距" detail="与时间之间的距离：横排时为行距，竖排时为列距。相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.45" y="0.012"/>
+    <shadow id="halo" label="外围阴影" blur="0.18" opacity="0.2" y="0.03"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#000000"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.2" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.4" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.28" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+{@const en = not (zh or ja)}
+<!-- The number words for 0 to 59, at [n + 1]. -->
+{@const cjk = {"零", "一", "二", "三", "四", "五", "六", "七", "八", "九",
+               "十", "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九",
+               "二十", "二十一", "二十二", "二十三", "二十四", "二十五", "二十六", "二十七", "二十八", "二十九",
+               "三十", "三十一", "三十二", "三十三", "三十四", "三十五", "三十六", "三十七", "三十八", "三十九",
+               "四十", "四十一", "四十二", "四十三", "四十四", "四十五", "四十六", "四十七", "四十八", "四十九",
+               "五十", "五十一", "五十二", "五十三", "五十四", "五十五", "五十六", "五十七", "五十八", "五十九"}}
+{@const words = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+                 "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen",
+                 "twenty", "twenty-one", "twenty-two", "twenty-three", "twenty-four", "twenty-five", "twenty-six", "twenty-seven", "twenty-eight", "twenty-nine",
+                 "thirty", "thirty-one", "thirty-two", "thirty-three", "thirty-four", "thirty-five", "thirty-six", "thirty-seven", "thirty-eight", "thirty-nine",
+                 "forty", "forty-one", "forty-two", "forty-three", "forty-four", "forty-five", "forty-six", "forty-seven", "forty-eight", "forty-nine",
+                 "fifty", "fifty-one", "fifty-two", "fifty-three", "fifty-four", "fifty-five", "fifty-six", "fifty-seven", "fifty-eight", "fifty-nine"}}
+{@const two = hant and "兩" or "两"}
+{@const dian = hant and "點" or "点"}
+{@const spoken = Settings.content.way == "spoken"}
+
+<!-- The time as said: the minutes of the day, rounded to the nearest five when set so (23:58 is
+     midnight), then its hour (0 to 23) and minute. -->
+{@const now = (Time.hour or 0) * 60 + (Time.minute or 0)}
+{@const said = spoken and Settings.content.round and (math.floor((now + 2) / 5) * 5) % 1440 or now}
+{@const h = math.floor(said / 60)}
+{@const m = said % 60}
+<!-- As read off the clock: its hour, the number Time.text begins with ("9:08" or "21:08"), 12- or
+     24-hour as the clock settings say; 12-hour where it differs from the hour of the day or the
+     clock shows AM/PM. -->
+{@const text = Time.text or ""}
+{@const shown = tonumber(sub(text, 1, 2)) or tonumber(sub(text, 1, 1)) or h}
+{@const ampm = (Time.ampm or '') ~= '' and Time.ampm or nil}
+{@const twelve = ampm ~= nil or shown ~= h}
+<!-- On a 12-hour count: the hour (1 to 12), and the hour after it. -->
+{@const h12 = h % 12 == 0 and 12 or h % 12}
+{@const next12 = h12 % 12 + 1}
+<!-- From a quarter to the hour on, Chinese and English name the coming hour; Japanese from a
+     quarter to it too. Japanese counts the hours of each half of the day from 0. -->
+{@const before = m >= 45}
+{@const named = (m > 30 and (en or before)) and (h + 1) % 24 or h}
+
+<!-- The time as pieces of words: each its words (empty for none) and whether it is a number ("n")
+     or a word joining them ("j"), styled apart. -->
+{@const pieces = (not spoken and zh) and {
+                   {t = shown == 2 and two or cjk[shown + 1], k = "n"},
+                   {t = dian, k = "j"},
+                   {t = m == 0 and "" or (m < 10 and "零" or "") .. cjk[m + 1], k = "n"},
+                   {t = m == 0 and "整" or "分", k = "j"}}
+              or (not spoken and ja) and {
+                   {t = cjk[shown + 1], k = "n"},
+                   {t = "時", k = "j"},
+                   {t = m == 0 and "" or cjk[m + 1], k = "n"},
+                   {t = m == 0 and "" or "分", k = "j"}}
+              or (not spoken) and {
+                   {t = words[shown + 1], k = "n"},
+                   {t = m == 0 and (twelve and "o'clock" or "hundred") or m < 10 and "oh" or "", k = "j"},
+                   {t = m == 0 and "" or words[m + 1], k = "n"}}
+              or zh and {
+                   {t = before and "差" or "", k = "j"},
+                   {t = not before and "" or m == 45 and "一刻" or 60 - m == 2 and two or cjk[60 - m + 1], k = "n"},
+                   {t = before and m > 45 and "分" or "", k = "j"},
+                   {t = (before and next12 or h12) == 2 and two or cjk[(before and next12 or h12) + 1], k = "n"},
+                   {t = dian, k = "j"},
+                   {t = (before or m == 0) and "" or m == 15 and "一刻" or m == 30 and "半" or (m < 10 and "零" or "") .. cjk[m + 1], k = "n"},
+                   {t = (before or m == 0 or m == 15 or m == 30) and "" or "分", k = "j"}}
+              or ja and {
+                   {t = cjk[named % 12 + 1], k = "n"},
+                   {t = "時", k = "j"},
+                   {t = m == 0 and "" or m == 30 and "半" or before and cjk[60 - m + 1] or cjk[m + 1], k = "n"},
+                   {t = m == 0 and "ちょうど" or m == 30 and "" or before and "分前" or m > 30 and "分" or "分過ぎ", k = "j"}}
+              or {
+                   {t = m == 0 and "" or m == 15 and "quarter" or m == 30 and "half" or m == 45 and "quarter" or m < 30 and words[m + 1] or words[60 - m + 1], k = "n"},
+                   {t = m == 0 and "" or (m == 15 or m == 30) and "past" or m == 45 and "to"
+                        or m < 30 and (m % 5 == 0 and "past" or m == 1 and "minute past" or "minutes past")
+                        or ((60 - m) % 5 == 0 and "to" or 60 - m == 1 and "minute to" or "minutes to"), k = "j"},
+                   {t = named == 0 and "midnight" or named == 12 and m == 0 and "noon" or words[(named % 12 == 0 and 12 or named % 12) + 1], k = "n"},
+                   {t = m == 0 and named ~= 0 and named ~= 12 and "o'clock" or "", k = "j"}}}
+<!-- The part of the day: the clock's AM/PM as read off it; as said, by the hour it is (Chinese,
+     English) or the hour named (Japanese), none beside midnight and noon by name. -->
+{@const part = zh and (h < 5 and "凌晨" or h < 9 and "早上" or h < 12 and "上午" or h < 13 and "中午" or h < 18 and "下午" or "晚上")
+            or ja and (named < 12 and "午前" or "午後")
+            or not (named == 0 or (named == 12 and m == 0))
+               and (h >= 1 and h < 12 and "in the morning" or h >= 12 and h < 18 and "in the afternoon" or h >= 18 and h < 21 and "in the evening"
+                    or h >= 21 and "at night" or "in the morning")
+            or nil}
+{@const period = Settings.content.period and (spoken and part or not spoken and ampm) or nil}
+<!-- Set vertically: Chinese and Japanese only. A column is each piece's characters one under
+     another, at most eight a piece. -->
+{@const vertical = Settings.layout.direction == "vertical" and not en}
+{@const places = {1, 2, 3, 4, 5, 6, 7, 8}}
+
+<div anchor="left"
+     size="6"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:upright={vertical}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style:text-align={not vertical and (Settings.layout.align ~= 'auto' and Settings.layout.align or 'left') or nil}
+     style="opacity: {Settings.opacity}; --gap: {Settings.period.gap}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  {#if vertical}
+    <!-- Columns read from the right: the part of the day, then the time. -->
+    {#if period}
+      <div class="column period">
+        {#each places as i}
+          {#if i <= len(period)}
+            <span class="char" style:font-family={Settings.period.font ~= '' and ('"' .. Settings.period.font .. '"') or nil}
+              style="--track: {Settings.period.tracking}em; font-weight: {Settings.period.weight}; font-size: {Settings.period.size}rem; color: {Settings.period.color}; opacity: {Settings.period.opacity}; font-style: {Settings.period.style}">{sub(period, i, i)}</span>
+          {/if}
+        {/each}
+      </div>
+    {/if}
+    <div class="column">
+      {#each pieces as piece}
+        {@const g = piece.k == "j" and Settings.joins or Settings.time}
+        {#each places as i}
+          {#if i <= len(piece.t)}
+            <span class="char" style:font-family={g.font ~= '' and ('"' .. g.font .. '"') or nil}
+              style="--track: {g.tracking}em; font-weight: {g.weight}; font-size: {g.size}rem; color: {g.color}; opacity: {g.opacity}; font-style: {g.style}">{sub(piece.t, i, i)}</span>
+          {/if}
+        {/each}
+      {/each}
+    </div>
+  {:else}
+    {#if period and not en}
+      <div class="row">
+        <span class="text" style:font-family={Settings.period.font ~= '' and ('"' .. Settings.period.font .. '"') or nil}
+          style="font-weight: {Settings.period.weight}; font-size: {Settings.period.size}rem; color: {Settings.period.color}; opacity: {Settings.period.opacity}; letter-spacing: {Settings.period.tracking}em; font-style: {Settings.period.style}; text-transform: {Settings.period.case == 'upper' and 'uppercase' or Settings.period.case == 'lower' and 'lowercase' or 'none'}">{period}</span>
+      </div>
+    {/if}
+    <!-- The time on one line; in English its words apart by a space of each later word's own size. -->
+    <div class="row" class:after={period and not en} class:spaced={en}>
+      {#each pieces as piece}
+        {#if piece.t ~= ""}
+          {@const g = piece.k == "j" and Settings.joins or Settings.time}
+          <span class="text" style:font-family={g.font ~= '' and ('"' .. g.font .. '"') or nil}
+            style="font-weight: {g.weight}; font-size: {g.size}rem; color: {g.color}; opacity: {g.opacity}; letter-spacing: {g.tracking}em; font-style: {g.style}; text-transform: {g.case == 'upper' and 'uppercase' or g.case == 'lower' and 'lowercase' or 'none'}">{piece.t}</span>
+        {/if}
+      {/each}
+    </div>
+    {#if period and en}
+      <div class="row after">
+        <span class="text" style:font-family={Settings.period.font ~= '' and ('"' .. Settings.period.font .. '"') or nil}
+          style="font-weight: {Settings.period.weight}; font-size: {Settings.period.size}rem; color: {Settings.period.color}; opacity: {Settings.period.opacity}; letter-spacing: {Settings.period.tracking}em; font-style: {Settings.period.style}; text-transform: {Settings.period.case == 'upper' and 'uppercase' or Settings.period.case == 'lower' and 'lowercase' or 'none'}">{period}</span>
+      </div>
+    {/if}
+  {/if}
+</div>
+
+<style>
+  /* Across: the part of the day and the time in rows. Upright: columns side by side, read from the
+     right, their tops level. */
+  .panel.upright { display: flex; flex-direction: row-reverse; align-items: flex-start; }
+  .column { display: flex; flex-direction: column; align-items: center; }
+  .column.period { margin-left: var(--gap); }
+  /* A character of a column, in a box as tall as its font size; the next one stands as far below
+     it as its letter spacing says (--track). */
+  .char { display: block; line-height: 1; }
+  .char + .char { margin-top: var(--track, 0); }
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The row after another stands as far below it as the
+     part of the day's spacing says. */
+  .row { white-space: nowrap; font-size: 0; }
+  .row.after { margin-top: var(--gap); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  .spaced > .text + .text { margin-left: 0.25em; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 0.8rem) calc(-25% - 0.8rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
