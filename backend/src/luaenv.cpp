@@ -13,6 +13,7 @@
 #include "lua.h"
 #include "lualib.h"
 
+#include "animelogon/alctext.h"
 #include "animelogon/text.h"
 
 namespace animelogon::luaenv {
@@ -239,6 +240,72 @@ void SetGlobal(lua_State *L, const char *name) {
         return;
     }
     lua_setglobal(L, name);
+}
+
+namespace {
+
+// t(key[, args]): upvalue 1 the component (light userdata, or null), 2 the language.
+int SayWords(lua_State *L) {
+    const int keyType = lua_type(L, 1);
+    if (keyType != LUA_TSTRING && keyType != LUA_TNUMBER) return luaL_argerror(L, 1, "t takes the words to look up: t(\"words\"[, {count = n}])");
+    if (!lua_isnoneornil(L, 2) && lua_type(L, 2) != LUA_TTABLE) return luaL_argerror(L, 2, "t's arguments are a table: t(\"{n} left\", {n = 3})");
+    std::string failed;
+    {
+        const auto *component = static_cast<const alc::Component *>(lua_touserdata(L, lua_upvalueindex(1)));
+        size_t n = 0;
+        const char *language = lua_tolstring(L, lua_upvalueindex(2), &n);
+        std::wstring key;
+        if (keyType == LUA_TNUMBER) {
+            key = expr::ToText(expr::Value::Number(lua_tonumber(L, 1)));
+        } else {
+            size_t k = 0;
+            const char *s = lua_tolstring(L, 1, &k);
+            key = FromUtf8(std::string_view(s, k));
+        }
+        expr::Value args;
+        std::wstring why;
+        if (lua_type(L, 2) == LUA_TTABLE && !ToValue(L, 2, &args, &why)) {
+            failed = "t's arguments: " + ToUtf8(why);
+        } else {
+            const std::wstring words = component ? alc::Words(*component, FromUtf8(std::string_view(language, n)), key, args) : alc::Fill(key, args);
+            const std::string utf8 = ToUtf8(words);
+            lua_pushlstring(L, utf8.data(), utf8.size());
+            return 1;
+        }
+    }
+    lua_pushlstring(L, failed.data(), failed.size());
+    return lua_error(L);
+}
+
+int LocaleWrite(lua_State *L) {
+    return luaL_error(L, "Locale is read-only: it is the lock screen's language and its regional ways, which the person sets");
+}
+
+}  // namespace
+
+void SetWords(lua_State *L, const alc::Component *component, const expr::Value &locale) {
+    const alc::LocaleInfo info = alc::LocaleFrom(locale);
+    Push(L, alc::LocaleValue(info, component));
+    const int data = lua_gettop(L);
+    lua_newtable(L);           // the table the script sees
+    lua_createtable(L, 0, 4);  // its metatable
+    lua_pushvalue(L, data);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, &LocaleWrite);
+    lua_setfield(L, -2, "__newindex");
+    lua_pushvalue(L, data);
+    lua_pushcclosure(L, &CheckedPairs, 1);
+    lua_setfield(L, -2, "__pairs");
+    lua_pushstring(L, "Locale");  // getmetatable gives this, and setmetatable refuses to change it
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, -2);
+    SetGlobal(L, "Locale");
+    lua_pop(L, 1);  // the data
+    lua_pushlightuserdata(L, const_cast<alc::Component *>(component));
+    const std::string language = ToUtf8(info.language);
+    lua_pushlstring(L, language.data(), language.size());
+    lua_pushcclosure(L, &SayWords, 2);
+    SetGlobal(L, "t");
 }
 
 void SetSecrets(lua_State *L, const std::map<std::wstring, std::wstring> &secrets) {

@@ -5,7 +5,9 @@
 
 #include <algorithm>
 
+#include "clocktext.h"
 #include "componentdata.h"
+#include "animelogon/alctext.h"
 #include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/netpolicy.h"
@@ -641,6 +643,13 @@ void BackendService::TakeScreen(Message &m) {
 
 std::vector<backend::Run> BackendService::Runs() const {
     std::vector<backend::Run> runs;
+    // What the scripts read as Locale: the lock screen's language, the clock's, as the overlay gives
+    // it to the frontend scripts.
+    expr::Value locale;
+    if (!instances_.empty()) {
+        const Settings settings = LoadSettings(false);
+        locale = alc::LocaleValue(alc::LocaleOf(FormatFor(clocktext::UserFormat(), settings.clock.locale), settings.clock), nullptr);
+    }
     for (const backend::Instance &i : instances_) {
         auto it = std::find_if(runs.begin(), runs.end(), [&](const backend::Run &r) { return r.component == i.component; });
         if (it == runs.end()) {
@@ -652,6 +661,7 @@ std::vector<backend::Run> BackendService::Runs() const {
                 ALOG(L"backends: %s's store cannot be read -- it starts empty (%s)", i.component.c_str(), why.c_str());
             componentdata::ReadBlock(componentdata::PrivatePath(i.component), &r.priv, &why);
             r.secrets = SecretsOf(i.component);
+            r.locale = locale;
             runs.push_back(std::move(r));
             it = runs.end() - 1;
         }
@@ -677,6 +687,7 @@ void BackendService::SendRuns() {
         m.kind = Kind::Run;
         m.component = r.component;
         m.secrets = r.secrets;
+        m.locale = r.locale;
         m.network = networkOn_;
         // Its list reaches the agent before its backend can ask for anything.
         SendPolicy(r.component, r.store);

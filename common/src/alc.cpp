@@ -12,6 +12,7 @@
 #include <memory>
 #include <set>
 
+#include "animelogon/alctext.h"
 #include "animelogon/data.h"
 #include "animelogon/netallow.h"
 #include "animelogon/luascan.h"
@@ -288,7 +289,10 @@ const std::vector<std::wstring> &ReservedNames() {
         L"Theme",    L"Store",    L"Feed",          L"Private",     L"Service",  L"Notifications",
         L"Calendar", L"Focus",    L"Fetch",         L"Secret",      L"Signals",  L"Events",   L"Instances",
         L"every",    L"after",    L"fetch",         L"ws",          L"json",     L"xml",      L"rss",
-        L"ics",      L"picture",  L"onChange",      L"onInstances", L"onStop",   L"Pointer"};
+        L"ics",      L"picture",  L"onChange",      L"onInstances", L"onStop",   L"Pointer",  L"Locale",
+        // The component's words in the language it is shown in (alctext.h): a function the markup
+        // finds where it calls it, so that {@const t = ...} and {#each list as t} name their own.
+        L"t"};
     return names;
 }
 
@@ -296,6 +300,10 @@ bool IsReserved(std::wstring_view name) {
     const auto &names = ReservedNames();
     return std::find(names.begin(), names.end(), name) != names.end();
 }
+
+// The markup finds its functions where it calls them (expr.h), so a name of its own ({@const},
+// {#each}) may be one of theirs: t, though reserved in scripts, can name a constant or an item.
+static bool IsMarkupLocal(std::wstring_view name) { return name == L"t"; }
 
 void SplitStore(const Component &component, const expr::Value &block, expr::Value *feed, expr::Value *store) {
     auto f = std::make_shared<expr::Table>(), s = std::make_shared<expr::Table>();
@@ -623,7 +631,7 @@ const std::vector<std::wstring> &DataRoots() {
                                                     L"System",   L"Network",  L"Keyboard",  L"Wallpaper",
                                                     L"Settings", L"Feed",     L"Store",     L"Service",       L"Component",
                                                     L"User",     L"Notifications", L"Calendar", L"Focus",    L"Fetch",
-                                                    L"Secret"};
+                                                    L"Secret",   L"Locale"};
     return roots;
 }
 
@@ -1665,6 +1673,7 @@ public:
             Fail(0, L"the file must start with <meta format=\"2\" name=\"...\"/>");
             return Failed(error);
         }
+        if (!CheckStrings()) return Failed(error);
         // A placement's settings and the component's Feed are apart (the theme editor and the Feed
         // page): one id is never both.
         for (const FeedModule &m : out_->feed)
@@ -2005,20 +2014,54 @@ private:
     bool Plain(xml::Element *out, int depth) {
         if (depth > 8) return Fail(pos_, L"the section nests too deeply");
         const size_t start = pos_;
+        bool closed = false;
+        if (!OpenTag(out, &closed)) return false;
+        if (closed) return true;
+        while (true) {
+            SkipSpace();
+            if (!SkipComment()) return false;
+            SkipSpace();
+            if (pos_ >= text_.size()) return Fail(start, L"<" + out->name + L"> is not closed");
+            if (At(L"</")) {
+                pos_ += 2;
+                std::wstring name;
+                if (!ReadName(&name, false)) return false;
+                SkipSpace();
+                if (!At(L">") || name != out->name) return Fail(pos_, L"</" + out->name + L"> is expected");
+                ++pos_;
+                return true;
+            }
+            if (At(L"<!--")) continue;
+            if (!At(L"<")) return Fail(pos_, L"<" + out->name + L"> holds elements only");
+            if (AtImport()) {
+                if (!Import(pos_, out->name, false, depth + 1, true)) return false;
+                continue;
+            }
+            xml::Element child;
+            if (!Plain(&child, depth + 1)) return false;
+            out->children.push_back(std::move(child));
+        }
+    }
+
+    // A section's opening tag at pos_, <name attribute="value" ...> or <name .../> (`closed`): its
+    // name, its line and its attributes, values decoded, a reference name={...} kept as kReference
+    // and the text between its braces.
+    bool OpenTag(xml::Element *out, bool *closed) {
+        const size_t start = pos_;
         ++pos_;  // '<'
         if (!ReadName(&out->name, false)) return false;
         out->line = LineAt(start);
-        bool closed = false;
+        *closed = false;
         while (true) {
             SkipSpace();
             if (At(L"/>")) {
                 pos_ += 2;
-                closed = true;
-                break;
+                *closed = true;
+                return true;
             }
             if (At(L">")) {
                 ++pos_;
-                break;
+                return true;
             }
             std::wstring name;
             if (!ReadName(&name, false)) return false;
@@ -2045,31 +2088,153 @@ private:
             if (out->Find(name)) return Fail(start, L"the attribute " + name + L" is written twice");
             out->attributes.emplace_back(name, value);
         }
-        if (closed) return true;
-        while (true) {
+    }
+
+    // --- <strings>: the component's words in another language (alctext.h) ------------------
+
+    // Words of a table as written between tags or in an attribute, entities decoded: without white
+    // space at either end, and each run of white space that breaks a line (or holds a tab) one space,
+    // so that long words may be written over several lines.
+    static std::wstring Spoken(const std::wstring &decoded) {
+        std::wstring out;
+        for (size_t i = 0; i < decoded.size();) {
+            if (!IsSpace(decoded[i])) {
+                out.push_back(decoded[i++]);
+                continue;
+            }
+            size_t end = i;
+            bool breaks = false;
+            for (; end < decoded.size() && IsSpace(decoded[end]); ++end)
+                if (decoded[end] != L' ') breaks = true;
+            if (i > 0 && end < decoded.size()) out += breaks ? std::wstring(1, L' ') : decoded.substr(i, end - i);
+            i = end;
+        }
+        return out;
+    }
+
+    // <strings lang="en"> <string key="..." one="...">...</string> ... </strings>: one language's table.
+    bool ReadStrings(size_t at) {
+        seenOther_ = true;
+        xml::Element head;
+        bool closed = false;
+        if (!OpenTag(&head, &closed) || !OnlyAttributes(head, {L"lang"})) return false;
+        const std::wstring *lang = head.Find(L"lang");
+        if (!lang) return Fail(at, L"<strings> names the language of its words: <strings lang=\"en\">");
+        if (!IsLanguageTag(*lang))
+            return Fail(at, L"<strings lang> is a BCP 47 language tag, such as en, en-GB, ja or zh-Hant, not \"" + *lang + L"\"");
+        for (const StringTable &t : out_->strings)
+            if (SameLanguageTag(t.lang, *lang))
+                return Fail(at, L"<strings lang=\"" + *lang + L"\"> is the second table for " + t.lang + L": each language has one table");
+        if (out_->strings.size() >= kMaxStringTables) return Fail(at, L"a component has at most 32 <strings> tables");
+        StringTable table;
+        table.lang = *lang;
+        // The plural forms its language has, where Windows' ICU says (an older Windows takes any).
+        const std::vector<std::wstring> categories = PluralCategories(*lang);
+        std::vector<size_t> where;
+        while (!closed) {
             SkipSpace();
             if (!SkipComment()) return false;
             SkipSpace();
-            if (pos_ >= text_.size()) return Fail(start, L"<" + out->name + L"> is not closed");
+            if (pos_ >= text_.size()) return Fail(at, L"<strings> is not closed");
+            if (At(L"<!--")) continue;
             if (At(L"</")) {
                 pos_ += 2;
                 std::wstring name;
                 if (!ReadName(&name, false)) return false;
                 SkipSpace();
-                if (!At(L">") || name != out->name) return Fail(pos_, L"</" + out->name + L"> is expected");
+                if (!At(L">") || name != L"strings") return Fail(pos_, L"</strings> is expected");
                 ++pos_;
+                break;
+            }
+            if (AtImport())
+                return Fail(pos_, L"a <strings> table is imported whole: write <import file=\"...\"/> beside <settings>, and the whole "
+                                  L"<strings lang=\"...\"> ... </strings> in that file");
+            if (!At(L"<")) return Fail(pos_, L"<strings> holds <string key=\"...\">words</string> elements only");
+            const size_t eat = pos_;
+            xml::Element e;
+            bool empty = false;
+            if (!OpenTag(&e, &empty)) return false;
+            if (e.name != L"string") return Fail(eat, L"<strings> holds <string key=\"...\">words</string>, not <" + e.name + L">");
+            if (e.Find(L"other")) return Fail(eat, L"the words between <string> and </string> are the plural form other: write them there");
+            if (!OnlyAttributes(e, {L"key", L"zero", L"one", L"two", L"few", L"many"})) return false;
+            StringEntry entry;
+            const std::wstring *key = e.Find(L"key");
+            if (!key || key->empty()) return Fail(eat, L"a <string> names its key, the words as the component writes them: <string key=\"早上好\">");
+            if (key->size() > kMaxStringText || HasControl(*key)) return Fail(eat, L"a <string key> is at most 1000 characters, on one line");
+            entry.key = *key;
+            if (table.index.count(entry.key)) return Fail(eat, L"the key \"" + entry.key + L"\" is in this table twice");
+            if (empty) return Fail(eat, L"a <string> has its words between <string key=\"...\"> and </string>");
+            const size_t lt = text_.find(L'<', pos_);
+            if (lt == std::wstring::npos) return Fail(eat, L"<string> is not closed");
+            if (text_.compare(lt, 9, L"</string>") != 0) return Fail(lt, L"a <string> holds words alone: write < in them as &lt;");
+            std::wstring body;
+            if (!Decode(pos_, lt, &body)) return false;
+            pos_ = lt + 9;
+            entry.text = Spoken(body);
+            auto words = [&](const std::wstring &text, const std::wstring &what) {
+                if (text.empty()) return Fail(eat, what + L" is empty");
+                if (text.size() > kMaxStringText) return Fail(eat, what + L" is longer than 1000 characters");
+                if (HasControl(text)) return Fail(eat, what + L" holds a control character");
                 return true;
+            };
+            if (!words(entry.text, L"the words of \"" + entry.key + L"\"")) return false;
+            for (const auto &[form, value] : e.attributes) {
+                if (form == L"key") continue;
+                if (!categories.empty() && std::find(categories.begin(), categories.end(), form) == categories.end()) {
+                    std::wstring list;
+                    for (const std::wstring &c : categories) list += (list.empty() ? L"" : L", ") + c;
+                    return Fail(eat, L"<string " + form + L"> is not a plural form of " + table.lang + L", which has " + list +
+                                         L" (the words between the tags are other)");
+                }
+                std::wstring spoken = Spoken(value);
+                if (!words(spoken, L"the form " + form + L" of \"" + entry.key + L"\"")) return false;
+                entry.forms[form] = std::move(spoken);
             }
-            if (At(L"<!--")) continue;
-            if (!At(L"<")) return Fail(pos_, L"<" + out->name + L"> holds elements only");
-            if (AtImport()) {
-                if (!Import(pos_, out->name, false, depth + 1, true)) return false;
-                continue;
-            }
-            xml::Element child;
-            if (!Plain(&child, depth + 1)) return false;
-            out->children.push_back(std::move(child));
+            if (table.entries.size() >= kMaxStrings) return Fail(eat, L"a <strings> table holds at most 2048 strings");
+            table.index[entry.key] = table.entries.size();
+            table.entries.push_back(std::move(entry));
+            where.push_back(eat);
         }
+        stringsAt_.push_back(at);
+        stringAt_.push_back(std::move(where));
+        out_->strings.push_back(std::move(table));
+        return true;
+    }
+
+    // After the whole file is read: a component with tables says its own language, and a translation
+    // has no placeholder the words it translates lack (t()'s arguments fill only those).
+    bool CheckStrings() {
+        if (out_->strings.empty()) return true;
+        if (out_->lang.empty())
+            return Fail(stringsAt_[0], L"a component with <strings> says the language it is written in: <meta lang=\"zh-CN\" ...>");
+        for (size_t t = 0; t < out_->strings.size(); ++t) {
+            const StringTable &table = out_->strings[t];
+            for (size_t i = 0; i < table.entries.size(); ++i) {
+                const StringEntry &e = table.entries[i];
+                // The words translated: those of the table in the language the component is written in
+                // (every form of them), else the key, which is the text as written.
+                std::vector<std::wstring> source;
+                const StringEntry *original = nullptr;
+                for (const StringTable &s : out_->strings)
+                    if (SameLanguageTag(s.lang, out_->lang)) original = s.Find(e.key);
+                if (original) {
+                    source = Placeholders(original->text);
+                    for (const auto &[form, text] : original->forms)
+                        for (const std::wstring &p : Placeholders(text))
+                            if (std::find(source.begin(), source.end(), p) == source.end()) source.push_back(p);
+                } else {
+                    source = Placeholders(e.key);
+                }
+                std::vector<std::wstring> said = Placeholders(e.text);
+                for (const auto &[form, text] : e.forms)
+                    for (const std::wstring &p : Placeholders(text)) said.push_back(p);
+                for (const std::wstring &p : said)
+                    if (std::find(source.begin(), source.end(), p) == source.end())
+                        return Fail(stringAt_[t][i], L"{" + p + L"} in the " + table.lang + L" words of \"" + e.key +
+                                                         L"\" is not in the words they translate: a translation fills in only their placeholders");
+            }
+        }
+        return true;
     }
 
     static std::wstring Get(const xml::Element &e, const wchar_t *name) {
@@ -2129,7 +2294,7 @@ private:
     bool Meta(const xml::Element &e, size_t at) {
         if (metaSeen_ || seenOther_) return Fail(at, L"<meta> must come first, once");
         metaSeen_ = true;
-        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages", L"category", L"preview", L"paused"})) return false;
+        if (!OnlyAttributes(e, {L"format", L"name", L"author", L"pages", L"category", L"preview", L"paused", L"lang", L"description"})) return false;
         const std::wstring format = Get(e, L"format");
         if (format == L"1") return Fail(at, L"format 1 components are written as component.xml");
         if (format != L"2") return Fail(at, format.empty() ? L"<meta> needs format=\"2\"" : L"format " + format + L" needs a newer AnimeLogon");
@@ -2137,6 +2302,18 @@ private:
         out_->author = Get(e, L"author");
         if (out_->name.empty() || out_->name.size() > kMaxLabel || HasControl(out_->name)) return Fail(at, L"<meta> needs a name of at most 80 characters");
         if (out_->author.size() > kMaxLabel || HasControl(out_->author)) return Fail(at, L"the author is too long");
+        // The language it is written in, and what it is: the component library shows the
+        // description, translated through <strings> as its name is.
+        if (const std::wstring *lang = e.Find(L"lang")) {
+            if (!IsLanguageTag(*lang))
+                return Fail(at, L"<meta lang> is a BCP 47 language tag, such as en, en-GB, ja or zh-Hans, not \"" + *lang + L"\"");
+            out_->lang = *lang;
+        }
+        if (const std::wstring *d = e.Find(L"description")) {
+            if (d->empty() || d->size() > kMaxComponentDescription || HasControl(*d) || Trim(*d).size() != d->size())
+                return Fail(at, L"<meta description> is plain text of 1 to 200 characters, on one line, without spaces at either end");
+            out_->description = *d;
+        }
         if (e.Find(L"pages")) {
             out_->pages = PageNumber(Get(e, L"pages"), 20);
             if (!out_->pages) return Fail(at, L"pages is a whole number from 1 to 20");
@@ -3123,6 +3300,7 @@ private:
         if (name != L"meta" && !metaSeen_) return Fail(at, L"the file must start with <meta format=\"2\" name=\"...\"/>");
         if (name == L"script") return ReadScript(at);
         if (name == L"style") return ReadStyle(at);
+        if (name == L"strings") return ReadStrings(at);
         xml::Element e;
         if (!Plain(&e, 0)) return false;
         if (name == L"meta") return Meta(e, at);
@@ -3386,7 +3564,7 @@ private:
                 static const wchar_t *const kSections[] = {L"meta",    L"settings", L"feed",   L"network",    L"channel",
                                                            L"sources", L"keys",     L"script", L"reflection", L"actions",
                                                            L"store",   L"var",      L"permissions", L"fetch", L"namespace",
-                                                           L"signal",  L"style"};
+                                                           L"signal",  L"style",    L"strings"};
                 if (OneOf(name, kSections)) {
                     if (!parent.empty() || depth > 0 || inText) return Fail(at, L"<" + name + L"> belongs at the top of the file");
                     if (!Section(name, at)) return false;
@@ -4125,6 +4303,7 @@ private:
                 if (root == L"Focus" && !p.focus) return Fail(at, path + L" is not declared: add read to <focus allow>");
                 continue;
             }
+            if (root == L"t") return Fail(at, L"t is the function that gives the component's words in the lock screen's language: call it, t(\"words\")");
             // A reserved name the markup does not read (Signals, every, ...): a script's alone.
             if (IsReserved(root)) return Fail(at, root + L" is not something the markup reads");
             if (out_->frontend) {
@@ -4210,7 +4389,7 @@ private:
                 case Node::Kind::Each: {
                     if (!CheckExpression(node.expression, *locals)) return false;
                     for (const std::wstring *name : {&node.item, &node.index})
-                        if (IsReserved(*name))
+                        if (IsReserved(*name) && !IsMarkupLocal(*name))
                             return Fail(node.line > 0 ? starts_[node.line - 1] : 0, *name + L" is a reserved name: call the item something else");
                     const size_t before = locals->size();
                     locals->push_back(node.item);
@@ -4221,7 +4400,7 @@ private:
                     break;
                 }
                 case Node::Kind::Const:
-                    if (IsReserved(node.item))
+                    if (IsReserved(node.item) && !IsMarkupLocal(node.item))
                         return Fail(node.line > 0 ? starts_[node.line - 1] : 0, node.item + L" is a reserved name: call the constant something else");
                     if (!CheckExpression(node.expression, *locals)) return false;
                     locals->push_back(node.item);  // seen by what follows it in the same list
@@ -4246,6 +4425,9 @@ private:
     size_t pos_ = 0;
     size_t nodes_ = 0;
     bool metaSeen_ = false, seenOther_ = false;
+    // Where each <strings> table was written, and each of its <string>s.
+    std::vector<size_t> stringsAt_;
+    std::vector<std::vector<size_t>> stringAt_;
     // How the markup is written, as its first top-level element says: 0 not yet known, 1 with
     // <panel>s, 2 with HTML elements (Component::html). How many <button>s the reading is in, how
     // deep in elements the names are being checked (Check), and where the first <style> is.

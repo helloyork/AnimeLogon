@@ -31,6 +31,10 @@
 struct lua_State;
 struct lua_Debug;
 
+namespace animelogon::alc {
+struct Component;
+}
+
 namespace animelogon::luaenv {
 
 constexpr size_t kDefaultMemory = 64ull * 1024 * 1024;
@@ -132,6 +136,14 @@ State *Of(lua_State *L);
 void GuardGlobals(lua_State *L, std::function<bool(std::string_view)> reserved, std::function<std::string(std::string_view)> said = {});
 // Sets the global `name` to the value on top of the stack, popping it.
 void SetGlobal(lua_State *L, const char *name);
+
+// --- the component's words (alctext.h) -----------------------------------------------------------
+//
+// Sets the globals Locale, a read-only table of `locale` (alc::LocaleValue's fields, as the host sent
+// them) with `resolved` worked out for `component`, and t(key[, args]), the component's words for
+// `key` in Locale.language, a plural form chosen by args.count and {name}s filled from args (a table).
+// `component` (null: none, and t gives the key) must outlive the state. After GuardGlobals.
+void SetWords(lua_State *L, const alc::Component *component, const expr::Value &locale);
 
 // --- secrets ------------------------------------------------------------------------------------
 //

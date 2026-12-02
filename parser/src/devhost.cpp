@@ -8,6 +8,8 @@
 #include <cwctype>
 
 #include "animelogon/alc.h"
+#include "animelogon/alctext.h"
+#include "animelogon/clock.h"
 #include "animelogon/netpolicy.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -18,6 +20,14 @@
 
 namespace animelogon::devtool {
 namespace {
+
+// What the scripts read as Locale here: the language of this Windows account's regional format, in
+// which the tool's window draws the clock too (dev.cpp), with the clock's settings as they come.
+expr::Value ScriptLocale() {
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
+    GetUserDefaultLocaleName(locale, ARRAYSIZE(locale));
+    return alc::LocaleValue(alc::LocaleOf(StandardFormat(locale), ClockStyle{}), nullptr);
+}
 
 double Seconds() {
     static LARGE_INTEGER frequency = [] {
@@ -266,6 +276,7 @@ backend::Run DevHost::RunFor(const Generation &g) const {
     // The setting that lets components use the network is on here; the start-up screen never has it.
     run.network = situation_.locked;
     run.secrets = secrets_;
+    run.locale = ScriptLocale();
     return run;
 }
 
@@ -311,6 +322,7 @@ void DevHost::StartFrontend() {
     o.keepDir = options_.scratch;
     o.health = options_.scratch + L"\\frontend-health.ini";
     o.log = [this](const std::wstring &, const std::wstring &line, bool notable) { Log(L"frontend", line, notable); };
+    o.locale = ScriptLocale();
     fronts_ = std::make_unique<front::Screen>(o);
     fronts_->Store(id_, store_);
     fronts_->Secrets(id_, FilledSecrets());

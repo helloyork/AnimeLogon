@@ -120,7 +120,7 @@ enum class Op : unsigned char {
 
 enum class Builtin {
     Floor, Ceil, Abs, Min, Max, Sqrt, Sin, Cos, Atan, Round, Clamp, Lerp,
-    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days,
+    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate,
 };
 
 struct Node {
@@ -169,6 +169,7 @@ const BuiltinInfo kBuiltins[] = {
     {L"string.format", Builtin::Format, 1, -1}, {L"tostring", Builtin::ToString, 1, 1},
     {L"tonumber", Builtin::ToNumber, 1, 1},  {L"tween", Builtin::Tween, 1, 2},
     {L"spring", Builtin::Spring, 1, 3},      {L"days", Builtin::Days, 1, 1},
+    {L"t", Builtin::Translate, 1, 2},
 };
 
 const BuiltinInfo *FindBuiltin(const std::wstring &name) {
@@ -1136,6 +1137,7 @@ private:
             case Builtin::ToNumber: return number(0, &x) ? Value::Number(x) : Value();
             case Builtin::Tween:
             case Builtin::Spring: return args[0];
+            case Builtin::Translate: return scope_.Translate(args[0], args.size() > 1 ? args[1] : Value());
         }
         return {};
     }
@@ -1147,6 +1149,11 @@ private:
 };
 
 }  // namespace
+
+Value Scope::Translate(const Value &key, const Value &) const {
+    if (key.type() != Value::Type::String && key.type() != Value::Type::Number) return {};
+    return Value::String(ToText(key));
+}
 
 Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget, Watch *watch) {
     if (expression.root_ < 0 || expression.mode_ != Mode::Value) return {};

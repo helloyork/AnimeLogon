@@ -230,6 +230,8 @@ bool Runtime::Start(const Message &start) {
     state_->SetModules(start.modules);
     state_->SetPrint([this](const std::string &line) { Log(line); });
     OpenApi();
+    // Locale and t(): the component's words in the lock screen's language, from its own tables.
+    state_->Protected([&](lua_State *L) { luaenv::SetWords(L, decl_ ? &*decl_ : nullptr, start.locale); });
     SetBlock(Block::Store, store_);
     SetBlock(Block::Private, priv_);
     SetSecrets(secrets_);

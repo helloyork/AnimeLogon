@@ -545,10 +545,10 @@ TEST(FrontendScriptsReadWhatTheComponentFetches) {
     Bench b;
     b.alc = ToUtf8(text);
     b.fetches = entries(7);
-    CHECK(b.Start("t = wx.t\nwhen = Fetch.wx.updated\nmine = per\nset = select(2, pcall(function() wx = 1 end))\n"
-                  "store = select(2, pcall(function() Store.wx = 1 end))\nfunction again() t = wx.t end\n",
-                  {L"t", L"when", L"mine", L"set", L"store"}, {}, {}, settings));
-    CHECK(b.Shown(L"t").number() == 7 && b.Shown(L"when").number() == 5 && b.Shown(L"mine").string() == L"mine");
+    CHECK(b.Start("temp = wx.t\nwhen = Fetch.wx.updated\nmine = per\nset = select(2, pcall(function() wx = 1 end))\n"
+                  "store = select(2, pcall(function() Store.wx = 1 end))\nfunction again() temp = wx.t end\n",
+                  {L"temp", L"when", L"mine", L"set", L"store"}, {}, {}, settings));
+    CHECK(b.Shown(L"temp").number() == 7 && b.Shown(L"when").number() == 5 && b.Shown(L"mine").string() == L"mine");
     CHECK(b.Shown(L"set").string().find(L"wx is what <fetch id=\"wx\"> fetched: a script reads it and cannot set it") != std::wstring::npos);
     CHECK(b.Shown(L"store").string().find(L"Store has no key wx: wx is what <fetch id=\"wx\"> fetched") != std::wstring::npos);
     // A new answer reaches the script with the store.
@@ -557,7 +557,7 @@ TEST(FrontendScriptsReadWhatTheComponentFetches) {
     store.store = ForScript({}, entries(8));
     b.runtime.Take(store);
     b.Send(front::Kind::Event, L"again");
-    CHECK(b.Shown(L"t").number() == 8);
+    CHECK(b.Shown(L"temp").number() == 8);
 }
 
 TEST(FrontendAndMarkupSeeWhichSecretsAreFilledInNeverAValue) {

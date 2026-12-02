@@ -15,6 +15,8 @@
 //   Settings, Session, Battery, Power, Media, System, Network, Keyboard, Wallpaper, User
 //                        read-only: this placement's settings; the data parts it reads (alc::DataOf),
 //                        the tables the markup reads under those names; Session.state and .user
+//   Locale, t(key[, args])   read-only: the lock screen's language and its regional ways, and the
+//                        component's words in that language from its <strings> tables (luaenv.h)
 //   Service.name(...)    calls the backend and waits: what it returns, or nil, why (unavailable,
 //                        timeout, undefined, error or the backend's own reason). Service.ready
 //   Media.pause(), System.setVolume(0.4), Component.nextPage() ...

@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "animelogon/alctext.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/secure.h"
 
@@ -308,7 +309,8 @@ Value SessionTable(const Moment &m) {
 // (alc::IsReserved), and the frontend script's variables.
 class Roots : public expr::Scope {
 public:
-    Roots(const Moment &m, const Component &c, const Value &settings, const std::vector<std::pair<std::wstring, std::wstring>> &views) {
+    Roots(const Moment &m, const Component &c, const Value &settings, const std::vector<std::pair<std::wstring, std::wstring>> &views)
+        : moment_(m), component_(c), order_(TableOrder(c, m.format.locale)) {
         roots_[L"Time"] = TimeTable(m);
         roots_[L"Battery"] = BatteryTable(m);
         roots_[L"Power"] = PowerTable(m);
@@ -363,10 +365,20 @@ public:
             }
         }
         const auto it = roots_.find(name);
-        if (it == roots_.end()) return false;
-        *out = it->second;
+        if (it != roots_.end()) {
+            *out = it->second;
+            return true;
+        }
+        if (name != L"Locale") return false;
+        // The lock screen's language, the clock's, and what the component's words resolve to in it,
+        // worked out the first time an expression reads it (it asks Windows for the regional ways).
+        if (locale_.nil()) locale_ = LocaleValue(LocaleOf(moment_.format, moment_.style), &component_);
+        *out = locale_;
         return true;
     }
+
+    // t(): the component's words in the clock's language, down the tables TableOrder gave for it.
+    Value Translate(const Value &key, const Value &args) const override { return alc::Translate(component_, order_, key, args); }
 
     // A root's table as this moment gives it; null for a name that is not one.
     const expr::Table *Table(std::wstring_view name) const {
@@ -375,6 +387,10 @@ public:
     }
 
 private:
+    const Moment &moment_;
+    const Component &component_;
+    std::vector<int> order_;
+    mutable Value locale_;
     std::map<std::wstring, Value, std::less<>> roots_;
     const expr::Table *script_ = nullptr;
 };
@@ -470,6 +486,10 @@ public:
                 return true;
             }
         return parent_ && parent_->Lookup(name, out);
+    }
+
+    Value Translate(const Value &key, const Value &args) const override {
+        return parent_ ? parent_->Translate(key, args) : expr::Scope::Translate(key, args);
     }
 
 private:

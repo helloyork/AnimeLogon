@@ -24,6 +24,7 @@
 #include <thread>
 #include <vector>
 
+#include "animelogon/alctext.h"
 #include "animelogon/backendhost.h"
 #include "animelogon/components.h"
 #include "animelogon/fronthost.h"
@@ -1242,9 +1243,13 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     StoreFeed stores;
     // The components' backends, run by the service while the screen is up.
     ServiceCalls calls;
+    const animelogon::RegionalFormat format = clocktext::UserFormat();
     // Their frontend scripts, run here in the sandbox while the screen is up (fronthost.h). What they
-    // keep is written only on the logon screen, as SYSTEM, never from the ordinary desktop.
+    // keep is written only on the logon screen, as SYSTEM, never from the ordinary desktop. They read
+    // the lock screen's language, the clock's, as Locale.
     animelogon::front::Screen::Options frontOptions;
+    frontOptions.locale = animelogon::alc::LocaleValue(
+        animelogon::alc::LocaleOf(animelogon::FormatFor(format, settings.clock.locale), settings.clock), nullptr);
     frontOptions.keep = !opt.windowed;
     if (!opt.windowed) frontOptions.health = animelogon::paths::DataDir() + L"\\frontend-health.ini";
     frontOptions.log = [](const std::wstring &component, const std::wstring &line, bool notable) {
@@ -1262,7 +1267,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     int layerReady = 0;  // 1 the layer is up, -1 it could not be, 0 not tried
     // The instances drawn on some display now, whose <sound>s are heard.
     std::vector<size_t> drawnInstances;
-    const animelogon::RegionalFormat format = clocktext::UserFormat();
     // The keys the components take, unless the settings say every key wakes the screen: each
     // instance's <permissions><keys>, the primary display's theme's instances first; the first instance
     // to take a key has it.

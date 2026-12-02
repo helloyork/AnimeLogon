@@ -387,7 +387,9 @@ TEST(alc_reads_the_elements_that_draw) {
 TEST(alc_locals_follow_blocks) {
     alc::Component c;
     // {#each} names are seen only inside its body; {@const} names by what follows them.
-    CHECK(Fails(kMeta + L"<div>{#each Feed.tasks as t}<p></p>{/each}<p><span>{t}</span></p></div>", L"unknown name t"));
+    CHECK(Fails(kMeta + L"<div>{#each Feed.tasks as task}<p></p>{/each}<p><span>{task}</span></p></div>", L"unknown name task"));
+    // Outside the block that names it, t is the function of the component's words.
+    CHECK(Fails(kMeta + L"<div>{#each Feed.tasks as t}<p></p>{/each}<p><span>{t}</span></p></div>", L"t is the function"));
     CHECK(Fails(kMeta + L"<div><p><span>{w}</span></p>{@const w = 1}</div>", L"unknown name w"));
     CHECK(Read(kMeta + L"<div>{@const w = 1}<p><span>{w}</span></p></div>", &c));
     CHECK(Read(kMeta + L"<div>{#each Feed.tasks as t, i}<p><span>{i}. {t.title}</span></p>{/each}</div>", &c));

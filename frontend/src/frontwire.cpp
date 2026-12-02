@@ -245,6 +245,7 @@ std::string Encode(const Message &m) {
     w.Byte(m.locked ? 1 : 0);
     w.Text(m.user);
     w.Byte(m.ready ? 1 : 0);
+    w.Value(m.locale);
     w.Text(m.text);
     w.Number(m.token);
     w.Byte(m.ok ? 1 : 0);
@@ -305,7 +306,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         m.placements.push_back(std::move(p));
     }
     if (!r.Value(&m.store) || !r.Value(&m.data) || !r.Flag(&m.locked) || !r.Text(&m.user, 256) || !r.Flag(&m.ready) ||
-        !r.Text(&m.text, kMaxText) || !r.Number(&m.token) || !r.Flag(&m.ok) || !r.Count(&n, kMaxListed))
+        !r.Value(&m.locale) || !r.Text(&m.text, kMaxText) || !r.Number(&m.token) || !r.Flag(&m.ok) || !r.Count(&n, kMaxListed))
         return done(false);
     m.values.resize(n);
     for (size_t i = 0; i < n; ++i)

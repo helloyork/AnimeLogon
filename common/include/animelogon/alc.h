@@ -1,8 +1,10 @@
 // Format 2 components: one file, component.alc, in the component's folder next to its assets\ and
 // lib\. It is written like a Svelte component:
 //
-//   <meta format="2" name="Weather" author="someone"/>
+//   <meta format="2" lang="en" name="Weather" description="..." author="someone"/>
 //   <settings> ... </settings>                 what each placement can adjust (the theme editor)
+//   <strings lang="ja"> ... </strings>         its words in another language, one table each
+//                                              (alctext.h)
 //   <feed> ... </feed>                         data the person keeps for the component (the Feed page)
 //   <permissions> ... </permissions>           what it may do beyond showing things: the addresses
 //                                              it reaches, the keys it takes, the volume, what plays
@@ -512,9 +514,45 @@ expr::Value StoreView(const expr::Value &store, const std::vector<std::pair<std:
 // which only energy saver may choose (settings.h render_component_fps_saver).
 enum class Paused { None, Pause, BatteryRate };
 
+// --- the component's words in other languages (<strings>, alctext.h) ---------------------------
+//
+//   <strings lang="en">
+//     <string key="早上好">Good morning</string>
+//     <string key="还有 {count} 天" one="{count} day to go">{count} days to go</string>
+//   </strings>
+// One table for each language, at the top of the file beside <settings>, or in a file it imports.
+// A key is the text as the component writes it (or any name the author gives it); the body is its
+// words in the table's language, trimmed, entities decoded; zero, one, two, few and many give the
+// plural forms besides the body, which is "other".
+struct StringEntry {
+    std::wstring key;
+    std::wstring text;  // the body: the form "other"
+    // The other plural forms, by CLDR category (zero, one, two, few, many), as written.
+    std::map<std::wstring, std::wstring> forms;
+};
+
+struct StringTable {
+    std::wstring lang;  // a BCP 47 tag (alctext.h IsLanguageTag), as written
+    std::vector<StringEntry> entries;  // in the order written
+    std::map<std::wstring, size_t, std::less<>> index;  // each entry's place in `entries`, by its key
+    // The entry for `key`; null for none.
+    const StringEntry *Find(std::wstring_view key) const;
+};
+
+constexpr size_t kMaxStringTables = 32;  // tables of one component
+constexpr size_t kMaxStrings = 2048;     // entries of one table
+constexpr size_t kMaxStringText = 1000;  // characters of a key or of one form
+constexpr size_t kMaxComponentDescription = 200;  // characters of <meta description>
+
 struct Component {
     int format = 2;
     std::wstring name, author;
+    // <meta lang>: the language the component is written in, a BCP 47 tag; empty when not said, which
+    // only a component without <strings> may leave. <meta description>: what it is, in a sentence or
+    // two of plain text (1 to kMaxComponentDescription characters); empty when not given.
+    std::wstring lang, description;
+    // Its <strings> tables, in the order written.
+    std::vector<StringTable> strings;
     // <meta category>: which of the component library's kinds it is (components.h
     // kComponentCategories), as the author says; a word a later version may know, kept as written.
     // Empty when not said.

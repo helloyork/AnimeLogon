@@ -88,6 +88,9 @@ struct Message {
     bool locked = false;             // Start, Session: a locked person's screen, or the start-up screen
     std::wstring user;               // Start, Session: session.user while locked
     bool ready = false;              // Start, Ready: service.ready
+    // Start: what the script reads as Locale, the lock screen's language and its regional ways
+    // (alc::LocaleValue without a component: the sandbox works out `resolved` itself); nil for none.
+    expr::Value locale;
     // Event: the function; Key: the key; Bind: the variable; Signal: its name; Call: the backend's
     // function; Act: the action; Reply: why it failed; Failed, Log, Timeout: words.
     std::wstring text;

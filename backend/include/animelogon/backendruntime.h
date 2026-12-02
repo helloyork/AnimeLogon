@@ -23,6 +23,8 @@
 //                        service for a program listening to it (animelogon.exe listen); goes out
 //                        after what the same run wrote to the store
 //   Session              {state = "locked" | "startup", user = the person's account name or nil}
+//   Locale, t(key[, args])   the lock screen's language and its regional ways, and the component's
+//                        words in that language from its <strings> tables (luaenv.h SetWords)
 //   json.decode/encode, xml.decode, rss.decode, ics.decode   (luaenv.h)
 //   picture(bytes [, side])   decodes an image's bytes (a fetch with binary = true) here, in the
 //                        sandbox, as an imported image is decoded (image.h DecodeImage), at most `side`
