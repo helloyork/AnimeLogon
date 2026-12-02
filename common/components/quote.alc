@@ -1,4 +1,4 @@
-<meta format="2" lang="zh-CN" description="按日期显示一句诗词或名言，并注明出处。" name="每日一句" author="AnimeLogon" category="text"/>
+<meta format="2" lang="zh-CN" description="按日期显示一句诗词、名言或自己添加的句子，并注明出处。" name="每日一句" author="AnimeLogon" category="text"/>
 <!-- A line of verse or prose for the day, with where it comes from under it, in the clock's language:
      classical Chinese poetry for Simplified and Traditional Chinese (Tang and Song and older, in
      traditional characters for Traditional Chinese), classical waka for Japanese (the Hyakunin Isshu,
@@ -12,6 +12,14 @@
      factor with that number, so each line comes once in that many days, and two days in a row never
      show the same line, across the end of a year too. It needs no data but the date, so the start-up
      screen shows the same line as the lock screen.
+
+     The person may add sentences of their own on the Component data page (the Feed), one list for
+     the whole computer, each with where it comes from if they like, and choose for each placement
+     which to draw from: the built-in lines, their own, or both by turns -- a built-in line on even
+     day numbers and one of theirs on odd ones. Their own come one a day in the order written, so
+     with two or more two days in a row never show the same one; with none written, the built-in
+     lines show, as they do whatever is chosen. Their own are shown as written, whatever the
+     language.
 
      An expression holds at most 4096 characters, so each language's lines are written as several
      tables of the same length (the last may be shorter); only the clock's language's tables are made.
@@ -30,6 +38,11 @@
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
 
   <group id="content" label="显示内容">
+    <choice id="sentences" label="句子来源" detail="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。" default="both">
+      <option value="builtin" label="内置句子"/>
+      <option value="own" label="我的句子"/>
+      <option value="both" label="两者轮换"/>
+    </choice>
     <toggle id="source" label="出处" detail="在引文下方显示作者和作品名。" default="true"/>
     <toggle id="mark" label="引号装饰" detail="在引文上方显示大号的前引号。" default="true"/>
   </group>
@@ -108,6 +121,15 @@
     <reflection/>
   </properties>
 </settings>
+
+<!-- The person's own sentences, written on the Component data page: one list for the whole computer. -->
+<feed>
+  <note text="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。"/>
+  <list id="quotes" label="我的句子" max="200">
+    <text id="text" label="句子" multiline="true" max="300" required="true"/>
+    <text id="source" label="出处" detail="例如作者和作品名；留空时不显示。" max="100"/>
+  </list>
+</feed>
 
 <!-- The clock's language, as the lines need it. -->
 {@const lang = Time.language or ""}
@@ -669,7 +691,13 @@
 {@const per = hant and twP or zh and zhP or ja and jaP or enP}
 {@const step = hant and twS or zh and zhS or ja and jaS or enS}
 {@const k = day * step % n}
-{@const q = parts[k // per + 1][k % per + 1]}
+<!-- One of the person's own sentences instead, as chosen: every day, or on odd day numbers when both
+     take turns; theirs one a day in the order written. None written leaves the built-in line. -->
+{@const own = Feed.quotes}
+{@const m = own and #own or 0}
+{@const from = Settings.content.sentences}
+{@const mine = m > 0 and (from == "own" or (from == "both" and day % 2 == 1)) and own[(from == "own" and day or day // 2) % m + 1]}
+{@const q = mine and {mine.text, (mine.source or "") ~= "" and mine.source or nil} or parts[k // per + 1][k % per + 1]}
 <!-- Who and where from: after a long dash, Chinese and Japanese two, English one. -->
 {@const source = q[2] and ((zh or ja) and "—— " or "— ") .. q[2]}
 
@@ -740,7 +768,6 @@
      them in the lock screen's. A word missing from a table is shown as written. -->
 
 <strings lang="en">
-  <string key="按日期显示一句诗词或名言，并注明出处。">Shows a line of verse or a saying for the day, with its source.</string>
   <string key="每日一句">Daily quote</string>
   <string key="字体">Font</string>
   <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
@@ -803,7 +830,6 @@
 </strings>
 
 <strings lang="ja">
-  <string key="按日期显示一句诗词或名言，并注明出处。">日付に応じて詩や名言を一句表示し、出典を添えます。</string>
   <string key="每日一句">今日のひとこと</string>
   <string key="字体">フォント</string>
   <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
@@ -866,7 +892,6 @@
 </strings>
 
 <strings lang="zh-Hant">
-  <string key="按日期显示一句诗词或名言，并注明出处。">依日期顯示一句詩詞或名言，並註明出處。</string>
   <string key="每日一句">每日一句</string>
   <string key="字体">字型</string>
   <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
