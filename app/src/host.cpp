@@ -1308,7 +1308,9 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         entry->plugin->SetValues(plugin::EngineValues(entry->manifest, given, nullptr, plugin::LibraryFilePath));
     }
     // Where the theme puts its parts, which the page moves them by; unchanged, nothing is written.
-    if (!entry->failed) entry->plugin->SetParts(plugin::EngineParts(entry->manifest, given, (int)width, (int)height));
+    // One slot per instance, in the order the program reports where it drew them (below).
+    const std::vector<pluginipc::Part> slots = plugin::EngineParts(entry->manifest, given, (int)width, (int)height);
+    if (!entry->failed) entry->plugin->SetParts(slots);
     // What the page shows: the lock screen, or the sign-in screen with its stand-in controls where the
     // page drew them (pluginipc.h kMock* in order, "x,y,w,h" apart by "_", in ten-thousandths of the
     // frame); and the pointer over it ("x,y,down", x -1 when it is outside).
@@ -1358,15 +1360,17 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     const plugin::Layers *f = entry->plugin->Frame(&fresh, &why);
     if (!f || !f->current || f->back.empty()) return false;
     // Where the program drew the theme's parts, in the page's pixels, for it to mark and move them as
-    // a scene's layers: the wallpaper's, by the part's id.
+    // a scene's layers: the wallpaper's, by the instance in each slot -- a part held more than once
+    // has a slot for each, and the page selects and moves them by instance.
     {
         json::Writer b;
         b.BeginArray();
         const double k = f->width > 0 && asked > 0 ? (double)asked / f->width : 1.0;
-        for (size_t i = 0; i < entry->manifest.parts.size() && i < pluginipc::kPartSlots; ++i) {
+        for (size_t i = 0; i < slots.size() && i < pluginipc::kPartSlots; ++i) {
             const pluginipc::Rect &r = f->drawn[i];
             if (r.w <= 0 || r.h <= 0) continue;
-            b.BeginObject().Member(L"instance", L"wallpaper").Member(L"key", entry->manifest.parts[i].id).Member(L"screen", 0);
+            const std::wstring instance = FromUtf8(std::string(slots[i].id, strnlen(slots[i].id, sizeof(slots[i].id))));
+            b.BeginObject().Member(L"instance", L"wallpaper").Member(L"key", instance).Member(L"screen", 0);
             b.Member(L"left", r.x * k).Member(L"top", r.y * k).Member(L"right", (r.x + r.w) * k).Member(L"bottom", (r.y + r.h) * k);
             b.EndObject();
         }
