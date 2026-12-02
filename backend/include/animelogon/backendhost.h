@@ -71,8 +71,12 @@ struct LoggedFailure {
 // One whole line of a log AppendLog wrote, read as a FailureLine; false for any other line. A script's
 // own output is never mistaken for one unless it starts with the same words.
 bool ReadFailureLine(std::wstring_view line, LoggedFailure *out);
-// The placement's settings as its markup reads them (alc::ValueOf), from the values settings.ini
-// keeps; a place named in `language` (a locale name, as Locale.language says it; English where empty).
+// The placement's settings as its markup reads them, from the values settings.ini keeps: what its
+// scripts read as Settings and as Instances[i].settings, and what fetch addresses take their values
+// from. A setting at the top level by its id, a group as a table of its settings by their own ids
+// (Settings.layout.rows), a default that follows another setting with that setting's value in effect
+// (alc::SettingsTable), and a place named in `language` (alcplaces.h NamedPlaces; a locale name, as
+// Locale.language says it; English where empty).
 expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values,
                        std::wstring_view language = {});
 
