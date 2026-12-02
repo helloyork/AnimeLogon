@@ -12,22 +12,28 @@ the lock screen. It declares panels of text, progress bars and audio spectra, th
 AnimeLogon app. Nothing in it computes: there are no scripts, expressions, images or links.
 
 There are two formats. Format 1 (`component.xml`, below) is static. Format 2 (`component.alc`, a
-folder with its images and sounds) adds expressions computed from data, `{#if}` and `{#each}` blocks, images
-and shapes: [reference/format-2.md](reference/format-2.md). Use format 2 when a component needs any
-of those; examples are the `examples/format2-*` folders (`format2-dial` places and turns parts freely,
-`format2-pages` turns pages with a button, `format2-volume` sets the volume and brightness, `format2-media` plays, pauses and seeks,
+folder with its images and sounds) is written with HTML elements styled with CSS: each `<div>` at the
+top of the markup is a panel, and styles go in `style` attributes and a `<style>` sheet. It adds
+expressions computed from data, `{#if}` and `{#each}` blocks, images, SVG, transitions and keyframe
+animations, buttons, sliders and scripts: [reference/format-2.md](reference/format-2.md), with every
+CSS property it takes in [reference/css.md](reference/css.md). Use format 2 when a component needs
+any of those; examples are the `examples/format2-*` folders (`format2-clock` is the time with
+optional seconds and the date, `format2-dial` places a dial's marks and hands absolutely and turns
+them, `format2-pages` turns pages with a button, `format2-volume` sets the volume and brightness
+with sliders, `format2-media` plays, pauses and seeks,
 `format2-details` shows more when space is pressed; taking a key is rarely right, see Keys in the reference;
 `format2-wallpaper` switches theme and sets its music's level for as long as the screen is up,
 `format2-chime` chimes on the hour and clicks when pressed, `format2-system` shows how busy the machine is, with a chart of the last minute, its network and Caps Lock,
 `format2-reflection` stands a spectrum on glass with a reflection the person can change,
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
 `format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer,
-`format2-todo` shows tasks the person writes on the Feed page: data the person keeps belongs in `<feed>`, not in settings,
-`format2-todo-backend` lets the lock screen tick those tasks through a backend script; write a backend only when the lock screen must change data or fetch it, see The backend in the reference,
-`format2-pushed-todo` shows tasks a program on the computer pushes on a push channel and emits those pressed on the lock screen for it, with the PowerShell script that does both; data that lives in a file or another app comes in this way, see Push channels in the reference;
-`format2-weather-sources` and `format2-headlines` fetch the weather for each placement's place and a feed's headlines with `<sources>` and no script at all, see Declared sources in the reference: reach for a source before a backend;
-`format2-weather` fetches the temperature from the internet in its backend, with an optional token the person enters, see The network in the reference: list every address in `<network>` with a label, and never put a token in the file;
-`format2-flip` flips through cards and opens one with a frontend script, keeping the card it was on and taking one key; write a frontend script only when a button's action cannot say what happens next, see The frontend script in the reference, and list in `<actions allow>` every action its `act` asks for: nothing else is done).
+`format2-battery-ring` fills an SVG ring with the charge,
+`format2-todo` shows tasks the person writes on the Component data page: data the person keeps belongs in `<feed>`, not in settings,
+`format2-todo-backend` lets the lock screen tick those tasks through a background script; write one only when the lock screen must change data or fetch it, see The background script in the reference,
+`format2-pushed-todo` shows tasks a program on the computer sends through a namespace and tells it of those pressed on the lock screen, with the PowerShell script that does both; data that lives in a file or another app comes in this way, see Talking to other programs in the reference;
+`format2-weather-sources` and `format2-headlines` fetch the weather for each placement's place and a feed's headlines with `<fetch>` and no script at all, see Network and fetching in the reference: reach for `<fetch>` before a background script;
+`format2-weather` fetches the temperature in its background script, with an optional token the person enters: list every address in `<permissions>` with a description, and never put a token in the file;
+`format2-flip` flips through cards with an interface script, keeping the card it was on and taking one key; write an interface script only when a button's call cannot say what happens next, see The interface script in the reference).
 
 Read these as you need them:
 
@@ -36,6 +42,11 @@ Read these as you need them:
   component from scratch.
 - [reference/attributes.md](reference/attributes.md): every attribute of every element with its
   values, default and meaning, every data name, and the limits. Generated from AnimeLogon's reader.
+- [reference/format-2.md](reference/format-2.md): format 2, `component.alc`: the file, markup and
+  styles, graphics, expressions, motion, interaction, settings, data, scripts, the network,
+  permissions, packaging and tools, with worked examples.
+- [reference/css.md](reference/css.md): every CSS property format 2 markup takes, whether it is
+  inherited and eases, and what is refused. Generated from AnimeLogon's style module.
 - [reference/theme-package.md](reference/theme-package.md): `theme.xml` and `.altheme` packages.
 - [examples/](examples/): complete components that AnimeLogon accepts.
 
@@ -157,14 +168,14 @@ sample values (`paused`, `charging`, `mains`, `idle` show other states); `--time
 `--date 2027-01-01`, `--hours 12` and `--locale ja-JP` set the clock; `setting=value` and
 `p1.l1.t1.weight=300` set settings and adjustments. Look at the picture before you deliver.
 
-A format 2 component with a backend, declared sources, a frontend script, Feed modules, push
-channels or a network list is developed with `component_dev <folder>` (build the `component_dev`
+A format 2 component with a background script, `<fetch>` sources, an interface script, Feed modules,
+a namespace or network addresses is developed with `component_dev <folder>` (build the `component_dev`
 target): it runs the scripts and the sources in AnimeLogon's own sandboxes on the desktop, draws the
 component as the lock screen does, pictures from the network included, loads it again on every save,
-and has a panel for the store, the Feed modules, push channels, every call, request and source, and
-the start-up screen, a backend that is down or no network. Without a window,
+and has a panel for the store, the Feed modules, the namespace, every call, request and source, and
+the start-up screen, a background script that is down or no network. Without a window,
 `component_dev <folder> --shot out.png --seconds 5` prints the scripts' log and writes what the
-component shows once they have run. See "Developing with component_dev" in
+component shows once they have run. See component_dev under Developing and debugging in
 [reference/format-2.md](reference/format-2.md).
 
 Without a build, AnimeLogon itself checks the file when it is added (below) and shows the reader's

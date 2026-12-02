@@ -4,7 +4,7 @@
 
 # CSS in format 2 components
 
-What a format 2 component's markup may be styled with: in an element's `style` attribute, in `style:<property>={...}` and `class:<name>={...}` directives, and in the `<style>` sheet. See [format-2.md](format-2.md#styles) for how they fit together.
+What a format 2 component's markup may be styled with: in an element's `style` attribute, in `style:<property>={...}` and `class:<name>={...}` directives, and in the `<style>` sheet. See [format-2.md](format-2.md#markup-styles) for how they fit together.
 
 ## Values
 

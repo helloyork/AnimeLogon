@@ -1,89 +1,1164 @@
+<!-- The English text of AnimeLogon's documentation on components, in one file. Change the two together. -->
+
 # Format 2: component.alc
 
-A format 2 component is a folder:
+Components are what sits over a theme's wallpaper: a clock, the date, the battery, the music playing, tasks, the weather. This reference describes the component format (format 2) and how to write, debug and publish components.
+
+AnimeLogon's five built-in components, the clock, countdown, spectrum, battery and now playing, use nothing but the public format this reference describes, and make good starting points. Their source files are in the `common/components/` folder of the AnimeLogon repository.
+
+> Components in AnimeLogon 1.0's format (`component.xml`) can still be imported and used. Write new components in format 2, as described here.
+
+<a id="index-folder"></a>
+
+### A component's files
+
+A component is a folder:
 
 ```text
 my-component/
-  component.alc     the component: settings, markup, expressions
-  assets/           its images: .png .jpg .jpeg .webp .bmp .gif .svg, and Lottie animations: .json
-                    and sounds: .wav .mp3 .m4a .aac .flac .wma
-  lib/              Lua modules its backend script requires: lib/<name>.lua
+  component.alc    the component: settings, data declarations, scripts and markup
+  assets/          images, Lottie animations and sounds
+  lib/             Lua modules the scripts load with require
+  *.alc            other .alc files component.alc imports
 ```
 
-Pack it into an `.alcomp` (a zip of stored entries) with
-`component_check --pack-component my-component my-component.alcomp`, or import the folder
-itself: in the AnimeLogon app, import a component and pick its `component.alc`. AnimeLogon reads
-everything when it is imported. Images are decoded then, as the signed-in user, into plain bitmaps,
-and sounds into plain samples; the lock screen never decodes a file.
+- `assets/` holds images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`, `.svg`), Lottie animations (`.json`) and sounds (`.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`, `.wma`).
+- Import the folder itself (pick its `component.alc`), or pack it into an `.alcomp` file to share.
+- AnimeLogon reads everything when the component is imported: images are decoded into bitmaps and sounds into audio samples. The lock screen itself never decodes a file.
 
-Format 1 (`component.xml`, [component-format.md](component-format.md)) keeps working. Use format 2
-when a component needs a value computed from data, a list, a choice between layouts, an image or a
-shape, freely placed or turned parts, or anything that moves.
+<a id="index-rules"></a>
 
-## The file
+### The format's rules
+
+The lock screen is a sensitive and important part of the system. Everything done on it must be true to its intent, and the intent must be the person's, not the program's. The component format is designed so that a component states its intent plainly, and that is why it has the limits it has. Four rules follow:
+
+1. **What a component can do is what it declares.** A capability that is not declared does not exist.
+2. **A literal is only a value.** A piece of text is never used as the name of a function, an action or a variable.
+3. **The names AnimeLogon provides are reserved.** The list of reserved names is fixed by the version in `<meta format>`; every other name is the author's.
+4. **Anything not allowed is an error on its line.** Nothing is silently ignored.
+
+<a id="index-parts"></a>
+
+### What component.alc holds
+
+`component.alc` starts with `<meta>`, followed by the declarations below in any order, and then the markup.
+
+| Element | What it does | See |
+|---|---|---|
+| `<meta>` | The format version, name, author, category and more; always first | [The file](#file) |
+| `<settings>` | What each placement can adjust in the theme editor | [Settings](#settings) |
+| `<feed>` | Data the person fills in on the Component data page | [Data](#data) |
+| `<store>` | Data the component keeps for itself | [Data](#data) |
+| `<var>` | Variables of each placement | [Data](#data) |
+| `<permissions>` | Network addresses, keys, system volume and brightness, media control and private data | [Permissions and the install confirmation](#permissions) |
+| `<fetch>` | Data fetched from the network on a schedule, without a script | [Network and fetching](#network) |
+| `<namespace>` | Actions other programs may call and events sent to them | [Talking to other programs](#namespace) |
+| `<signal>` | Notices the background script sends the interface script | [The interface script](#frontend) |
+| `<script lang="lua" context="service">` | The background script | [The background script](#backend) |
+| `<script lang="lua">` | The interface script | [The interface script](#frontend) |
+| `<import file="…"/>` | Another `.alc` file, read in its place | [The file](#file-import) |
+| Panels (`<div>`s) and `<style>` | The markup and its styles: what the component shows on the lock screen | [Markup and styles](#markup) |
+
+Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when the person should fill in data, and scripts with the declarations they need when the component changes data on the lock screen, reaches the network or works with other programs.
+
+<a id="index-what-you-need"></a>
+
+### What you need
+
+- **AnimeLogon.** Its app can import and preview components in a sandbox without touching the themes in use; see [Developing and debugging](#tools-sandbox).
+- **A text editor.** `component.alc` is a UTF-8 text file.
+- **The development tools (optional).** Building AnimeLogon from source also builds `component_check` (checking and packing), `skin_preview` (drawing a component over a picture) and `component_dev` (running a component with scripts on the desktop). See [Developing and debugging](#tools).
+
+<a id="index-start"></a>
+
+### Where to start
+
+- [Quick start](#quick-start): write a first clock component and try it in AnimeLogon.
+- [Examples](#examples): from a simple clock to a complete component that talks to Home Assistant.
+- [Markup and styles](#markup): panels written with HTML elements and CSS, and where a component sits on the screen.
+- [CSS reference](css.md): the CSS properties, values and selectors a component may use.
+- [Data](#data): what settings, the Component data page, the store and variables are each for.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [The file](#file)
+- [Markup and styles](#markup)
+- [Images, graphics and charts](#graphics)
+- [Expressions and blocks](#expressions)
+- [Motion](#motion)
+- [Buttons, sliders and keys](#interaction)
+- [Settings](#settings)
+- [Data](#data)
+- [Runtime data](#runtime-data)
+- [The interface script](#frontend)
+- [The background script](#backend)
+- [Network and fetching](#network)
+- [Talking to other programs](#namespace)
+- [Permissions and the install confirmation](#permissions)
+- [Publishing and theme packages](#packaging)
+- [Developing and debugging](#tools)
+- [Examples](#examples)
+- [CSS reference](css.md)
+
+<a id="quick-start"></a>
+
+## Quick start
+
+This page writes a clock for the bottom-left corner of the screen from scratch: it shows the time and the date, and the person can choose its color and whether it shows seconds.
+
+<a id="quick-start-write"></a>
+
+### Write component.alc
+
+Make a folder `corner-clock`, and in it a UTF-8 text file `component.alc`:
+
+`corner-clock/component.alc`:
 
 ```svelte
-<meta format="2" name="Corner clock" author="you"/>
+<meta format="2" name="Corner clock" author="Your name" category="time"/>
 
 <settings>
   <toggle id="seconds" label="Show seconds" default="false"/>
-  <color id="ink" label="Colour" default="#FFFFFF"/>
+  <color id="ink" label="Color" default="#FFFFFF"/>
 </settings>
 
-<panel anchor="bottom-left" size="9">
-  <shadow blur="0.1" opacity="0.35"/>
-  <line>
-    <text weight="semibold" figures="tabular" color={settings.ink}>{time.text}</text>
-    {#if settings.seconds}
-      <text size="0.4" opacity="0.7" space="0.15">{string.format("%02d", time.second)}</text>
+<div anchor="bottom-left" size="9" style:color={Settings.ink}>
+  <p class="row">
+    <span class="time">{Time.text}</span>
+    {#if Settings.seconds}
+      <span class="seconds">{string.format("%02d", Time.second)}</span>
     {/if}
-    <text size="0.32" hang space="0.2">{time.ampm}</text>
-  </line>
-  <line gap="0.15"><text size="0.32">{time.date}</text></line>
-</panel>
+  </p>
+  <p class="date">{Time.date}</p>
+</div>
+
+<style>
+  .row { display: flex; align-items: baseline; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .seconds { margin-left: 0.15rem; font-size: 0.4em; opacity: 0.7; }
+  .date { margin-top: 0.15rem; font-size: 0.32em; }
+</style>
 ```
 
-`<meta format="2" name="..."/>` comes first; it may also say `author`, `pages`
-([Buttons](#buttons)), `category` and `preview` ([In the component library](#in-the-component-library)).
-Then, in any order, the sections below, then the markup. Comments are `<!-- ... -->`. The file is
-UTF-8, at most 512 KB.
+Part by part:
 
-| Section | What it is |
+- `<meta>` must come first. `format="2"` is the format version, `name` is what the component library calls the component, and `category="time"` lists it under Time and date.
+- `<settings>` declares two settings: a switch and a color. They appear on the component's page in the theme editor, and the markup reads them as `Settings.seconds` and `Settings.ink`.
+- The `<div>` at the top is a panel. `anchor="bottom-left"` puts it in the bottom-left corner of the screen, and `size="9"` makes its font size 9% of the screen's height. `style:color={Settings.ink}` makes the colour setting the words' colour, which everything in the panel inherits.
+- `<p>` is a paragraph and `<span>` words in it styled on their own. Expressions are in `{…}`: `Time.text` is the time as AnimeLogon's clock settings format it, and `Time.date` the date.
+- `{#if Settings.seconds}` … `{/if}` shows the seconds only while the switch is on.
+- `<style>` is the sheet, written as a web page's CSS. `rem` is the panel's font size and `em` the element's own, so the component scales with the screen and with the size the person gives it.
+
+<a id="quick-start-sandbox"></a>
+
+### Try it in a sandbox
+
+A sandbox is an AnimeLogon window that works on separate data: importing there needs no administrator approval and changes neither the themes in use nor the lock screen.
+
+1. Open PowerShell and run:
+
+   ```powershell
+   & "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test
+   ```
+
+   Where AnimeLogon is installed on another drive, use the path it is installed in.
+2. In Components, select Import… and choose `component.alc` in the `corner-clock` folder.
+3. In Themes, select Customize on a theme, then Add component under Components, and add Corner clock.
+4. The preview shows the component. Select it to change Show seconds and Color on the right, or drag the panel to move and resize it.
+
+AnimeLogon checks the whole file when it is imported. When the file has an error, the import says what is wrong and on which line.
+
+<a id="quick-start-check"></a>
+
+### Check and preview
+
+With a build of AnimeLogon from source, you can check and preview the component without the app:
+
+```powershell
+component_check corner-clock\component.alc
+skin_preview wallpaper.jpg out.png --skin corner-clock\component.alc --time 21:05:30 seconds=true
+```
+
+`component_check` checks the file as an import does; `skin_preview` draws the component over a picture and saves it as `out.png`. See [Developing and debugging](#tools).
+
+<a id="quick-start-pack"></a>
+
+### Pack it to share
+
+```powershell
+component_check --pack-component corner-clock corner-clock.alcomp
+```
+
+The `.alcomp` file is ready to share. Others install it by double-clicking it, or with Import… in Components. When a component is installed for real, Windows asks for administrator approval once: components are kept where only administrators can write, because the lock screen shows them before anyone signs in.
+
+<a id="quick-start-next"></a>
+
+### Next
+
+- Let the person fill in tasks on the Component data page: [Data](#data)
+- Add buttons to press: [Buttons, sliders and keys](#interaction)
+- Fetch the weather from the network: [Network and fetching](#network)
+- More complete components: [Examples](#examples)
+
+<a id="file"></a>
+
+## The file
+
+<a id="file-structure"></a>
+
+### Structure
+
+`component.alc` is a UTF-8 text file in three parts:
+
+1. `<meta …/>`, which must be the first element of the file, written once.
+2. Declarations: `<settings>`, `<feed>`, `<store>`, `<var>`, `<permissions>`, `<fetch>`, `<namespace>`, `<signal>` and the two kinds of `<script>`. They are written only at the top level of the file, in any order.
+3. Markup: one or more panels (`<div>`s at the top), what the component shows, and an optional `<style>` sheet.
+
+```svelte
+<meta format="2" name="Today" author="Your name" category="tasks"/>
+
+<settings>…</settings>
+<feed>…</feed>
+<permissions>…</permissions>
+<script lang="lua" context="service">…</script>
+
+<div anchor="top-left" size="4">…</div>
+```
+
+- Each declaration is written once; `<permissions>`, `<fetch>` and `<signal>` may be written more than once. A component has at most one background script and one interface script.
+- Comments are written `<!-- … -->`.
+- The file and the files it imports hold at most 512 KB together. The markup has at most 4096 nodes nested 32 deep, and at most 4096 expressions.
+
+<a id="file-meta"></a>
+
+### meta
+
+```svelte
+<meta format="2" name="Today" author="Your name" category="tasks" preview="assets/preview.png"/>
+```
+
+| Attribute | Description |
 |---|---|
-| `<settings>` | What each placement of the component can adjust in the theme editor, besides where its panels are and how large ([Where the person puts it](#where-the-person-puts-it)). |
-| `<feed>` | Data the person keeps for the component on the AnimeLogon app's Feed page, which the markup reads as `store.<id>` ([The Feed and the store](#the-feed-and-the-store)). |
-| `<network>` | Addresses its backend may reach ([The network](#the-network)). |
-| `<keys take="..." action="..."/>` | A key the component takes ([Keys](#keys)). |
-| `<channel .../>` | A push channel the component listens on or emits on ([Push channels](#push-channels)). |
-| `<sources>` | Data AnimeLogon fetches for it and keeps in its store, without a script ([Declared sources](#declared-sources)). |
-| `<reflection .../>` | The component's reflection, which the person may change for each placement ([Reflection](#reflection)). |
-| `<script lang="lua" context="service">` | Its backend ([The backend](#the-backend)). |
-| `<script lang="lua">` | Its frontend script ([The frontend script](#the-frontend-script)). |
-| `<actions allow="..."/>` | The actions its frontend script may ask for with `act` ([Actions from the script](#actions-from-the-script)). |
+| `format` | Required: `2`. |
+| `name` | Required. The component's name, 1 to 80 characters, shown in the component library and the theme editor. |
+| `author` | The author, at most 80 characters. |
+| `category` | The component library's category; the values are in [Publishing and theme packages](#packaging-library). Without one, the component is listed under Other. |
+| `preview` | An image in `assets/` shown in the component library in place of the component as it draws. See [Publishing and theme packages](#packaging-library). |
+| `pages` | The component's number of pages, 1 to 20, 1 by default. See [Buttons, sliders and keys](#interaction-pages). |
+| `paused` | What the component does when its frame rate in energy saver is Pause animation. See [Motion](#motion-paused). |
+
+<a id="file-values"></a>
+
+### Three kinds of attribute value
+
+Every attribute is of one of three kinds. A value of the wrong kind is refused at import, with the reason.
+
+| Kind | Written | Meaning | Used for |
+|---|---|---|---|
+| Literal | `every="30m"` | The value itself. A literal cannot hold `{}`. | `id`, `name`, `url`, `key`, `allow`, `description`, `file`, `type`, and most attributes of declarations |
+| Reference | `handler={Service.setTasks}` | Names something declared: a function, a setting, a Feed module or a built-in method. A name alone, never computed. | `action`, `handler`, `host`, `from` and the like |
+| Expression | `style:opacity={t.done and 0.5 or 1}` | Worked out each time the component is drawn. Markup only. | the markup's attributes, `style` and `style:` directives, an element's words |
+
+Besides:
+
+- **Event attributes** (`on:click` and the like) and `<keys action>` are written as a reference with arguments: `{Service.toggle(i)}`, `{turn(1)}`, `{Media.seek(-10)}`. What is called must be a reference; its arguments may be expressions.
+- **Text with references** is written only in a `<fetch>`'s `url` and a `<header value>`, such as `url="https://…?lat={Settings.where.lat}"`. The `{}` in it holds only a reference to `Settings`, `Feed` or `Secret`, never a computation.
+- **Declarations of permissions and other capabilities take literals and references only, never expressions.** That is every attribute in `<permissions>`, `<namespace>`, `<signal>`, `<fetch>`, `<feed>`, `<store>`, `<var>` and `<settings>`.
+
+Markup elements' attributes are written in four ways:
+
+| Written | Example |
+|---|---|
+| Text | `anchor="top-left"` |
+| Text with expressions in it | `src="assets/icons/{Settings.icon}.svg"` |
+| A whole expression | `opacity={Settings.opacity}` |
+| The name alone, meaning `true` | `hang` |
+
+An attribute whose value it cannot take (out of its range, say) or whose value is `nil` has its default.
+
+<a id="file-names"></a>
+
+### Names
+
+<a id="file-reserved"></a>
+
+#### Reserved names
+
+The global names AnimeLogon provides are reserved. Format 2's reserved names:
+
+- **Built-in objects:** `Time`, `Battery`, `Power`, `Media`, `Session`, `User`, `Settings`, `Component`, `System`, `Network`, `Keyboard`, `Wallpaper`, `Panel`, `Screen`, `Theme`, `Store`, `Feed`, `Private`, `Service`, `Notifications`, `Calendar`, `Focus`, `Fetch`, `Secret`, `Signals`, `Events`, `Instances`
+- **Built-in functions:** `every`, `after`, `fetch`, `ws`, `json`, `xml`, `rss`, `ics`, `picture`, `onChange`, `onInstances`, `onStop`
+
+Rules:
+
+- A script that sets a reserved name (to `nil` too) stops with an error on that line, such as "Store is a reserved name".
+- Every name not on the list is the author's, whatever its case: `Vector = {}`, say.
+- A `<var>` variable, a `<fetch>`'s `id` and a `<signal>`'s handler are never reserved names.
+- The list is fixed by the format version. When AnimeLogon adds a built-in object, it raises the format number, and the new name is reserved only in files that declare the new version. A file that says `format="2"` keeps its list of reserved names forever, so an AnimeLogon update never makes one of its variables clash with a new name.
+
+<a id="file-lookup"></a>
+
+#### Names in the markup
+
+A name in the markup is looked up in this order:
+
+1. A reserved name, which is a built-in object.
+2. Names a block defines: an `{#each}`'s item and position, a value `{@const}` names.
+3. The interface script's global variables and the variables in `<var>`.
+4. A `<fetch>`'s `id`, which is what it fetched.
+
+A `<fetch>`'s `id` is never also a `<var>` variable, a Feed module or a store key.
+
+<a id="file-camel-case"></a>
+
+#### camelCase
+
+The names AnimeLogon provides are all in camelCase:
+
+- Methods: `Media.pause()`, `System.setVolume(0.4)`, `Component.nextPage()`
+- Data fields: `Battery.secondsLeft`, `System.memoryUsed`, `Media.positionText`, `Focus.doNotDisturb`
+- Global functions: `onChange`, `onInstances`, `onStop`
+
+The exceptions: the markup's attributes and CSS properties are written as in HTML and CSS (`on:click`, `wheel-up`, `font-size`); JSON a `<fetch>` brings keeps its own field names (`temperature_2m`, say); and the functions of expressions keep their names (`round`, `clamp`, `string.format`).
+
+<a id="file-import"></a>
+
+### import
+
+`<import>` reads another `.alc` file in its place, for splitting long declarations or repeated markup out of `component.alc`:
+
+`component.alc`:
+
+```svelte
+<meta format="2" name="Lights" author="Your name" category="control"/>
+
+<import file="feed.alc"/>
+…
+```
+
+`feed.alc`:
+
+```svelte
+<feed>
+  <host id="ha" label="Home Assistant address" schemes="http https"/>
+  <secret id="token" label="Access token"/>
+</feed>
+```
+
+- `file` is a literal: an `.alc` file in the same folder as `component.alc`, named with lowercase letters, digits, `-` and `_`. It is never `component.alc` itself and never a path.
+- `<import>` may be written wherever an element may, in declarations and in the markup. One in a script, a comment or an expression is not an import.
+- The imported file holds whole elements. All the files share one context, as if they were one file.
+- Files never import one another in a loop, imports nest at most 8 deep, and all the files hold at most 512 KB together.
+- Errors name the file and the line, such as `feed.alc:12:`.
+- Every `.alc` file in the component's folder must be imported; the import refuses a component with an `.alc` file nothing imports.
+
+<a id="markup"></a>
+
+## Markup and styles
+
+The markup follows the declarations and describes what the component shows on the lock screen. It is written with HTML elements and styled with CSS: in an element's `style` attribute, or in the `<style>` sheet at the end of the file.
+
+```svelte
+<div anchor="bottom-left" size="9" class="clock">
+  <p class="row"><span class="time">{Time.text}</span><span class="ampm">{Time.ampm}</span></p>
+  <p class="date">{Time.date}</p>
+</div>
+
+<style>
+  .clock { filter: drop-shadow(0 0.03em 0.12em rgba(0, 0, 0, 0.35)); }
+  .row { display: flex; align-items: baseline; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .ampm { margin-left: 0.2rem; font-size: 0.32em; }
+  .date { margin-top: 0.15rem; font-size: 0.32em; }
+</style>
+```
+
+<a id="markup-panel"></a>
+
+### Panels
+
+Each `<div>` at the top of the markup is a panel. A panel is what the person drags and resizes in the theme editor, and nothing but `<div>` is written at the top of the markup. Only a panel takes these placing attributes:
+
+| Attribute | Value | Default | Description |
+|---|---|---|---|
+| `anchor` | `top-left` `top` `top-right` `left` `center` `right` `bottom-left` `bottom` `bottom-right` | `top` | Where on the screen the panel is placed. |
+| `size` | 1 to 50 | `10` | The panel's font size, in percent of the screen's height; see [Units](#markup-units). |
+| `margin` | 0 to 40 | `7` | Distance from the screen edges the anchor is next to, in percent of the screen's shorter side. |
+| `offset-x` | -50 to 50 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
+| `offset-y` | -50 to 50 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
+| `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
+| `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
+| `enter-duration` | 0 to 5 | `0.4` | Seconds the panel takes to come in. |
+| `resize` | `scale` `none` `free` | `scale` | How the person may resize the panel in the theme editor; see [Where the person puts it](#markup-placement). |
+| `width`, `height` | em | — | With `resize="free"`, the box the person resizes. |
+| `label` | 1 to 40 characters | — | The panel's name in the theme editor. Words, never an expression. |
+| `extend` | ids of ready-made groups | — | Draws the panel with the values of ready-made groups (shadow, reflection, backdrop, entrance, text effects); see [Settings](#settings-extend). |
+
+A panel is placed by its anchor, margin and offsets, which the person can change. So a panel takes no CSS that would move it: `position: absolute`, the offsets such as `top` and `left`, and `margin`. `position: relative` does not move it and may be written: it makes the panel the box its absolutely positioned elements are placed in.
+
+A panel is as wide as what it holds, by default. A panel wider than the room between its margins is drawn smaller as a whole.
+
+<a id="markup-elements"></a>
+
+### Elements
+
+| Element | Description |
+|---|---|
+| `<div>` | A block. A `<div>` at the top of the markup is a panel. |
+| `<p>` | A paragraph. Unlike in a browser, it has no margins above or below. |
+| `<span>` | Words within a line, to style them on their own. |
+| `<b>` `<strong>` `<i>` `<em>` `<s>` `<small>` `<br>` | Bold, italic, struck through, smaller words and a line break, styled as in a browser. |
+| `<img>` | An image or an animation; see [Images, graphics and charts](#graphics-image). |
+| `<svg>` | Vector graphics; see [Images, graphics and charts](#graphics-svg). |
+| `<chart>` | A line, area or bar chart; see [Images, graphics and charts](#graphics-chart). |
+| `<spectrum>` | An audio spectrum; see [Images, graphics and charts](#graphics-spectrum). |
+| `<button>` | Something to press, with no system button look; see [Buttons, sliders and keys](#interaction-button). |
+| `<input type="range">` | A slider to drag; see [Buttons, sliders and keys](#interaction-slider). |
+| `<sound>` | A sound, showing nothing; see [Buttons, sliders and keys](#interaction-sound). |
+
+Words may be written in any element, such as `<p>{Battery.percent or "--"}%</p>`. A literal `<` or `&` is written `&lt;` or `&amp;`. White space is treated as CSS's `white-space` says: by default, a run of white space is one space.
+
+<a id="markup-units"></a>
+
+### Units
+
+A panel's `size` is its font size, in percent of the screen's height: `size="10"` is a font size of 10% of the screen's height.
+
+| Unit | What it is |
+|---|---|
+| `rem` | The panel's font size. `font-size: 0.5rem` is 5% of the screen's height (with `size="10"`). |
+| `em` | The element's own font size. |
+| `px` | A sixteenth of a `rem`, as in a browser whose root font size is 16 pixels. |
+| `%` | Of the containing block, as in CSS. |
+| `vw` `vh` `vmin` `vmax` | 1% of the screen's width, height, shorter side and longer side. |
+
+A component written in `rem` and `em` grows and shrinks with the screen's resolution and the size the person gives it. A large clock's `size` is usually 8 to 14; a small component in a corner, 2 to 4.
+
+<a id="markup-styles"></a>
+
+### Styles
+
+Styles are written four ways, which may be mixed:
+
+| Written | What it does |
+|---|---|
+| `style="..."` | The element's own style. It may hold expressions: `style="width: {Battery.level * 100}%"`. |
+| `style:property={expression}` | Sets one property. Where the expression is `nil`, the property is not set: `style:color={Settings.ink}`. |
+| `class:name={condition}` | Gives the element the class while the condition holds: `class:low={Battery.percent < 20}`. |
+| `<style>` | The sheet, at the end of the file, one for the component. The sheet is static: it holds no expressions. |
+
+The sheet takes element, class and id selectors and `*`; descendant, `>`, `+` and `~` combinators; structural pseudo-classes such as `:first-child`, `:nth-child()` and `:not()`; `::before` and `::after`; and `@keyframes`. Specificity, inheritance and the cascade are as in CSS.
+
+Settings reach styles through expressions. A value used in more than one place is easier written as a CSS variable:
+
+```svelte
+<div anchor="top" style="--ink: {Settings.ink}; --shade: {Settings.shade}">
+  ...
+</div>
+
+<style>
+  p { color: var(--ink); }
+  .plate { background: rgba(0, 0, 0, var(--shade)); }
+</style>
+```
+
+The properties and values AnimeLogon takes, and what it does not, are in the [CSS reference](css.md).
+
+<a id="markup-text"></a>
+
+### Words
+
+The font, size, weight, colour, letter spacing and the rest of the words are CSS.
+
+```css
+.time { font-family: "Segoe UI Variable Display"; font-size: 2em; font-weight: 600; letter-spacing: -0.02em; }
+```
+
+- **Fonts.** The lock screen can use only fonts installed for all users. A font file imported into AnimeLogon is named by the SHA-256 of its contents (lowercase hexadecimal) instead of a family name. Without a font, or with one the computer does not have, Segoe UI Variable Display or Segoe UI is used.
+- **Icons.** `font-family: "Segoe Fluent Icons"` (Segoe MDL2 Assets on Windows 10), written as a character reference such as `&#xE95F;`, or as `"\u{E95F}"` in an expression.
+- **Line height.** A line's box is as tall as in a browser. For words whose box runs from the top of their capitals to their baseline, close to the letters, write `text-box: trim-both cap alphabetic`.
+- **Cutting short.** With `overflow: hidden`, `white-space: nowrap` and `text-overflow: ellipsis`, words wider than their box end in an ellipsis; `line-clamp: 3` shows three lines at most. `text-overflow: -al-marquee` scrolls them round in their box; see [Motion](#motion-marquee).
+- **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow.
+
+<a id="markup-shadow-backdrop"></a>
+
+### Shadows and backdrops
+
+Shadows and backdrops are CSS:
+
+| Effect | Written |
+|---|---|
+| A shadow of what a panel holds | `filter: drop-shadow(0 0.03em 0.12em rgba(0, 0, 0, 0.35))` on the panel, following the outlines of words and graphics. |
+| A box's shadow | `box-shadow`. |
+| A plate with round corners | `background`, `border-radius` and `padding`. |
+| A soft glow | A `::before` placed behind what the panel holds, its background a `radial-gradient()`. |
+
+For the person to adjust a shadow or a backdrop under Properties, declare the ready-made `<shadow/>` or `<backdrop/>` group in `<settings>` and name it in the panel's `extend`; see [Settings](#settings-ready-made).
+
+<a id="markup-layout"></a>
+
+### Layout
+
+Elements stand one under another by default. `display: flex` sets an element's children in a row or a column, with `gap`, `justify-content`, `align-items` and the rest as in CSS.
+
+An element with `position: absolute` is placed by `left`, `top` and the like from its nearest positioned ancestor, and may overlap others. `rotate`, `scale`, `translate` and `transform` move, scale and turn an element without moving anything else, about the point `transform-origin` says. In this dial, the marks and hands stand at the middle and turn about it:
+
+```svelte
+<div anchor="top-right" size="5" class="dial">
+  {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
+    <span class="mark" style:transform={"rotate(" .. a .. "deg) translateY(-1.4em)"}></span>
+  {/each}
+  <span class="hand hour" style:rotate={Time.hour % 12 * 30 + Time.minute / 2 .. "deg"}></span>
+  <span class="hand minute" style:rotate={Time.minute * 6 .. "deg"}></span>
+</div>
+
+<style>
+  .dial { position: relative; width: 4em; height: 4em; }
+  .mark, .hand { position: absolute; left: 2em; bottom: 2em; background: #FFFFFF; transform-origin: 50% 100%; }
+  .mark { width: 0.08em; height: 0.3em; margin-left: -0.04em; }
+  .hand.hour { width: 0.12em; height: 1.1em; margin-left: -0.06em; }
+  .hand.minute { width: 0.07em; height: 1.6em; margin-left: -0.035em; }
+</style>
+```
+
+The functions of `transform` apply right to left: `rotate(30deg) translateY(-1.4em)` moves the mark 1.4 em up, then turns it 30 degrees about the middle.
+
+<a id="markup-placement"></a>
+
+### Where the person puts it
+
+Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin and size. What they set wins over what the markup writes, an expression included.
+
+- The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
+- What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
+
+`resize` says how the person may resize a panel:
+
+| `resize` | In the theme editor |
+|---|---|
+| `scale` (the default) | Dragging a corner scales the whole panel. |
+| `none` | It can only be moved; its size stays as the markup writes it. |
+| `free` | As `scale`, and dragging an edge changes the box's width or height. The panel's `width` and `height` attributes are the box's size to begin with (em). |
+
+A panel whose box may change should place what it holds by the box rather than stretch it. What a panel holds can read its box in em as `Panel.width` and `Panel.height`, 0 for a panel without a box to resize.
+
+```svelte
+<div anchor="bottom" size="4" resize="free" width="8" height="1" class="bar">
+  <span class="fill" style:width={Panel.width - 0.4 .. "em"}></span>
+</div>
+
+<style>
+  .bar { display: flex; align-items: center; justify-content: center; border-radius: 0.2em; background: rgba(0, 0, 0, 0.3); }
+  .fill { height: 0.12em; border-radius: 0.06em; background: #FFFFFF; }
+</style>
+```
+
+<a id="markup-glass"></a>
+
+### Glass and blending
+
+`backdrop-filter: blur()` blurs what is under an element before its background is drawn: a translucent white background lightens it and a black one darkens it, as frosted glass.
+
+`mix-blend-mode` says how an element is laid over what is under it, with CSS's values. On a panel, the panel is blended with the wallpaper; on an element in a panel, the element is blended with what the panel drew before it, at most 8 a panel.
+
+Both act on the wallpaper and on panels drawn before. The app's live preview draws the wallpaper apart, so a preview shows no blur and no blending of a panel with the wallpaper.
+
+<a id="graphics"></a>
+
+## Images, graphics and charts
+
+<a id="graphics-image"></a>
+
+### img
+
+```svelte
+<img src="assets/sun.svg" style="height: 1.2em"/>
+```
+
+| Attribute | Description |
+|---|---|
+| `src` | Required. A file under `assets/`, such as `assets/sun.svg` or `assets/icons/rain.png`; or a picture from data, below. |
+| `segment`, `loop` | The part an animated image or a Lottie animation plays; see [Animated images and Lottie animations](#graphics-animated). |
+| `alt` | A description. Not shown. |
+
+An image's size and look are CSS:
+
+- Without a size, an image is 1em tall and as wide as its proportions make it. `width` and `height` set its box.
+- `object-fit` says how it fills the box: `contain` (all of it shown), `cover` (the whole box, cut at the sides) or `fill` (stretched).
+- `border-radius` rounds its corners; a square box with `object-fit: cover; border-radius: 50%` gives a round picture.
+- File names are letters, digits, `.`, `_` and `-`, folders joined by `/`.
+- PNG, JPEG, WebP, BMP, GIF and SVG are read. An SVG is drawn 512 pixels on its longer side; any image is kept at 2048 pixels on its longer side at most. WebP needs Windows' WebP Image Extension.
+
+**Pictures from data.** `src` may also be a value from data:
+
+| Value | What it is |
+|---|---|
+| `Media.cover` | The cover of what plays, when its app gives one. Needs `<media allow="cover">` in `<permissions>`. |
+| `User.picture` | The account picture of the person who locked the computer. Needs `<user allow="picture">`. |
+| A picture in the Store | One a backend made with `picture()`, or a `<fetch type="image">` fetched; see [Network and fetching](#network-picture). |
+
+The cover and the account picture are at most 512 pixels on their longer side. They come from the person's own session, so they are there only on their own lock screen, never on the start-up screen. Without a picture the value is `nil` and the image shows nothing, so give it something in its place:
+
+```svelte
+{#if Media.cover}
+  <img src={Media.cover} class="cover"/>
+{:else}
+  <span class="cover blank"></span>
+{/if}
+<img src={User.picture or "assets/person.svg"} class="picture"/>
+
+<style>
+  .cover { width: 2em; height: 2em; border-radius: 50%; object-fit: cover; }
+  .blank { display: inline-block; background: rgba(255, 255, 255, 0.15); }
+  .picture { width: 1.4em; height: 1.4em; border-radius: 0.25em; object-fit: cover; }
+</style>
+```
+
+<a id="graphics-animated"></a>
+
+### Animated images and Lottie animations
+
+Animated GIF, APNG and WebP images and Lottie animations (`.json`) play round and round on the lock screen.
+
+- They are turned into frames when the component is imported, at most 256 of them, made smaller if all of them together would pass 24 million pixels.
+- GIF, APNG and WebP frames each show for as long as the file says, as in a browser (a frame of 10 ms or less shows for 100 ms).
+- A Lottie animation is a `.json` file as Bodymovin, LottieFiles and other tools export it, without expressions, text layers or images outside the file (embed them as PNG or JPEG). `.lottie` files are not read: export plain JSON.
+- A Lottie animation is drawn at its own frame rate, at most 60 frames a second; its markers become parts it can play by name.
+
+`segment` chooses the part that plays:
+
+| Value | Plays |
+|---|---|
+| none, or `""` | All of it, round and round. |
+| A name: `"playing"` | The Lottie marker of that name; all of it if there is none. |
+| Frames: `"12-30"`, `"4"` | Those frames, counted from 0; one number is one frame, still. |
+| Seconds: `"0.5s-1.25s"`, `"2s"` | The frames showing between the two times; one time is the frame showing then. |
+
+For a Lottie animation, count in seconds or name its markers: its frames are the ones made at import, not the ones in the file.
+
+`loop="false"` plays the part once and holds its last frame. A part starts from its first frame when the image appears, and again whenever `segment` or `loop` gives another value, so one image can show states:
+
+```svelte
+<img src="assets/equalizer.json" segment={Media.state == "playing" and "playing" or "paused"}/>
+<img src="assets/bell.json" segment={Time.minute == 0 and "ring" or "rest"} loop="false"/>
+```
+
+The app's previews show an animation still, at the frame of its part that covers the most of its box.
+
+<a id="graphics-shape"></a>
+
+### Shapes with CSS
+
+Rectangles, circles and lines are elements with a background:
+
+| Shape | Written |
+|---|---|
+| Rectangle | `width`, `height` and `background`, with `border-radius` for round corners. |
+| Circle, ellipse | `border-radius: 50%`. |
+| Line | A very short element, such as `height: 0.05em`. |
+| Outline | `border`. |
+| Gradient | `background: linear-gradient(90deg, #FF0080, #00C0FF)`. |
+
+A `<span>` is inline by default: for a shape, write `display: inline-block`, or put it in a flex container.
+
+<a id="graphics-bar"></a>
+
+### Progress bars
+
+A progress bar is two elements: the track outside, and inside it one as wide as the progress.
+
+```svelte
+<span class="track"><span class="fill" style:width={(Media.progress or 0) * 100 .. "%"}></span></span>
+
+<style>
+  .track { display: inline-block; width: 6em; height: 0.08em; border-radius: 0.04em; background: rgba(255, 255, 255, 0.25); overflow: hidden; }
+  .fill { display: block; height: 100%; background: #FFFFFF; transition: width 0.3s; }
+</style>
+```
+
+For a bar the person drags, use a slider; see [Buttons, sliders and keys](#interaction-slider).
+
+<a id="graphics-svg"></a>
+
+### svg
+
+`<svg>` draws rings, arcs, paths and other vector graphics:
+
+```svelte
+<svg viewBox="0 0 24 24" class="ring">
+  <circle cx="12" cy="12" r="10" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="3"/>
+  <circle cx="12" cy="12" r="10" fill="none" stroke="#7CE38B" stroke-width="3" stroke-linecap="round"
+          pathLength="100" stroke-dasharray="{Battery.percent or 0} 100" transform="rotate(-90 12 12)"/>
+</svg>
+
+<style>
+  .ring { width: 2em; height: 2em; }
+</style>
+```
+
+- Elements: `<path>` `<circle>` `<ellipse>` `<rect>` `<line>` `<polyline>` `<polygon>` `<g>`, and `<linearGradient>`, `<radialGradient>` and `<stop>` in `<defs>`.
+- Attributes: the geometry (`d`, `cx`, `r`, `points` and the like), `fill`, `stroke`, `stroke-width`, `stroke-dasharray`, `stroke-linecap`, `stroke-linejoin`, `fill-opacity`, `stroke-opacity`, `pathLength`, `transform`, and `viewBox` on `<svg>`. Their values may be expressions.
+- Path data takes `M L H V C S Q T A Z`, absolute and relative.
+- An `<svg>` is sized by CSS's `width` and `height`; without them it is 1em tall and as wide as its `viewBox`'s proportions make it.
+- With `pathLength` set to 100, the first value of `stroke-dasharray` is the share of the outline drawn, in percent: a ring that fills.
+
+<a id="graphics-chart"></a>
+
+### chart
+
+`<chart>` draws a list of numbers in its box:
+
+```svelte
+<chart kind="area" values={System.cpuHistory} min="0" max="1" count="60" smooth="true" style="width: 5em; height: 1em"/>
+```
+
+| Attribute | Description |
+|---|---|
+| `values` | Required. A list from an expression (`values={System.cpuHistory}`), or numbers written out (`values="3 1 4 1 5"`). Anything in the list that is not a number, or a `-` written out, breaks the line there. At most the newest 512 values are drawn. |
+| `kind` | `line` (the default), `area` (the room under the line filled) or `bar`. |
+| `min`, `max` | The values at the bottom and at the top. Left out, the values' own smallest or largest. |
+| `count` | How many places the chart has. The values stand at the right, so a history still filling grows in from the right instead of stretching. |
+| `colors`, `angle` | A gradient: stops (such as `"#FF0080 0%, #00C0FF 100%"`) and its angle in degrees (0 up, 90, the default, to the right). |
+| `stroke-width` | The line's width in em, 0.06 by default; 0 draws only an area's fill. |
+| `smooth` | `true`: the line curves through the values. |
+| `dash` | Dashes in em, such as `"0.2 0.1"`. |
+| `fill-opacity` | An area's fill, as a share of the chart's opacity, 0.3 by default. |
+| `gap` | The share of each bar's place left empty, 0 to 0.95, 0.2 by default. |
+| `radius` | A bar's corners, in em. |
+
+Its box is sized by CSS's `width` and `height`, 4em by 1em by default. Without a gradient, a chart is drawn in CSS's `color` (inherited, the words' colour by default), at the element's `opacity`. Bars and areas stand on the bottom, or on zero when the range runs from below zero to above it.
+
+<a id="graphics-spectrum"></a>
+
+### spectrum
+
+`<spectrum>` shows the spectrum of the sound playing. Its box is sized by CSS's `width` and `height`: its height is the bands' greatest height, and one wider than the screen is drawn as wide as the screen. Without a gradient it is drawn in CSS's `color`.
+
+```svelte
+<spectrum bands="48" colors="#8FD3FF 0%, #F3A6FF 100%" style="display: block; width: 12em; height: 1em"/>
+```
+
+| Attribute | Value | Default | Description |
+|---|---|---|---|
+| `mode` | `bars` `line` `area` | `bars` | Bars, a line across the bands' tops, or the area under it. |
+| `direction` | `up` `down` `both` | `up` | Where the bands grow: up, down, or both ways from the middle. |
+| `bass` | `left` `right` `middle` | `left` | Where the low frequencies are: left, right, or in the middle (the high ones at both ends). |
+| `bands` | whole number, 4 to 128 | `64` | How many bands. |
+| `gap` | 0 to 0.95 | `0.35` | Space between bars, as a share of each band's width. |
+| `radius` | 0 to 0.5 | `0.5` | A bar's corners, as a share of its width. |
+| `stroke` | 0.005 to 1 | `0.06` | The line's width in em, for `line` and `area`. |
+| `floor` | 0 to 1 | `0.05` | The bands' height in silence, as a share of the box's height. |
+| `colors` | stops | — | A gradient's colours, 1 to 8. Left out, CSS's `color`. |
+| `flow` | 0 to 60 | `0` | Seconds the colours take to flow along the gradient and back. 0 holds them still. |
+| `gradient` | `horizontal` `vertical` `level` | `horizontal` | Which way the gradient runs: left to right, from the bands' foot to their top, or by each bar's height. |
+| `idle-opacity` | 0 to 1 | `1` | Opacity in silence, times the element's. 0 hides it in silence. |
+| `peak` | 0 to 1 | `0` | Opacity of the marks that linger above the bars. 0 shows none. |
+| `sensitivity` | 0.05 to 10 | `1` | How high quiet sound reaches. |
+| `smoothing` | 0 to 0.99 | `0.5` | How slowly the bands rise and fall. |
+| `low`, `high` | Hz | `40`, `16000` | The lowest and highest frequency shown. |
+
+**Stops** are written as comma-separated "colour position" pairs, such as `"#8FD3FF 0%, #F3A6FF 100%"`.
+
+<a id="expressions"></a>
+
+## Expressions and blocks
+
+<a id="expressions-expressions"></a>
+
+### Expressions
+
+A `{…}` in the markup is an expression, written as the expression part of Lua 5.4:
+
+- Values: numbers, strings, `true`, `false`, `nil`, tables `{1, 2, x = 3}`
+- Fields: `a.b`, `a[1]`
+- Operators: `+ - * / // % ^`, concatenation `..`, comparison `== ~= < <= > >=`, `and`, `or`, `not`, length `#`
+
+```svelte
+<p>{Battery.percent and Battery.percent .. "%" or "No battery"}</p>
+```
+
+**`nil`.** Data without a value is `nil`. `nil` in arithmetic or concatenation gives `nil`, and `nil` draws nothing: `{wx.current.temperature_2m .. "°"}` shows nothing until there is a temperature. Fall back with `or`: `{Battery.percent or "--"}%`.
+
+AnimeLogon evaluates expressions itself, with a bound on the work one evaluation may do.
+
+<a id="expressions-functions"></a>
+
+### Functions
+
+| Function | Description |
+|---|---|
+| `math.floor`, `math.ceil`, `math.abs`, `math.min`, `math.max`, `math.sqrt`, `math.sin`, `math.cos`, `math.atan` | As in Lua. |
+| `math.pi`, `math.huge` | Constants. |
+| `round(x)` | Rounds to a whole number. |
+| `clamp(x, lo, hi)` | Keeps `x` between `lo` and `hi`. |
+| `lerp(a, b, t)` | The value `t` of the way from `a` to `b`. |
+| `upper(s)`, `lower(s)` | Uppercase, lowercase. |
+| `sub(s, i, j)` | Part of a string. |
+| `len(s)` | A string's length. |
+| `string.format(fmt, …)` | Formatting, with `%d %i %x %X %f %F %e %E %g %G %s %%`. |
+| `tostring(x)`, `tonumber(x)` | To a string, to a number. |
+| `days(date)` | Days from today to a date written `YYYY-MM-DD`: 0 on the day, negative once it is past, `nil` for anything that is not a date. |
+| `tween(value, seconds)`, `spring(value, stiffness, damping)` | When an element's words are one such number, it counts its way to each new value; see [Motion](#motion-counting). For attributes and styles that ease, use CSS's `transition`. |
+
+`days()` goes well with a `<date>` setting and `Time.language` (the clock's language, such as `zh-CN`, `ja-JP` or `en-US`) in a countdown:
+
+```svelte
+{@const left = days(Settings.day)}
+<p>{left and left > 0 and (sub(Time.language, 1, 2) == "en" and left .. " days" or "还有 " .. left .. " 天") or ""}</p>
+```
+
+<a id="expressions-blocks"></a>
+
+### Blocks
+
+Blocks decide what is shown. A block may hold panels, elements or words.
+
+<a id="expressions-if"></a>
+
+#### if
+
+```svelte
+{#if Battery.percent and Battery.percent < 20}
+  <p style="color: #FF6060">{Battery.percent}%</p>
+{:else if Battery.percent}
+  <p>{Battery.percent}%</p>
+{:else}
+  <p style="opacity: 0.6">No battery</p>
+{/if}
+```
+
+<a id="expressions-each"></a>
+
+#### each
+
+`{#each list as item, position}` repeats what it holds for each item of a list, positions counted from 1. Its `{:else}` shows when the list is empty or missing.
+
+```svelte
+{#each Feed.tasks as task, i}
+  <p class:done={task.done}>{i}. {task.title}</p>
+{:else}
+  <p style="opacity: 0.6">Nothing to do today</p>
+{/each}
+```
+
+<a id="expressions-const"></a>
+
+#### const
+
+`{@const name = expression}` names a value for what follows it in the same block:
+
+```svelte
+{@const width = (Battery.level or 0) * 4}
+<span class="bar" style:width={width .. "em"}></span>
+```
+
+<a id="expressions-updates"></a>
+
+### When it is worked out again
+
+AnimeLogon works a component out again, and draws it, when what it reads changes:
+
+- Each minute; each second if it reads `Time.second`.
+- While music plays, if it reads where playback is.
+- When the battery, what plays, the volume, the brightness, the wallpaper's sound, the network, the keyboard, its Feed or its store changes.
+- When a reading of how busy the machine is (`System.cpu` and the rest) moves, at most each second. `System.uptime` is as of each evaluation.
+- When the cover, the account picture, notifications (looked at every few seconds), the calendar (each minute) or focus (every two seconds) change.
+
+How busy the machine is, the network and the keyboard are read only while a component on the screen reads them; the cover, the account picture, notifications, the calendar and focus only while a component of a theme in use reads them.
+
+<a id="motion"></a>
+
+## Motion
+
+Format 2 elements can move on their own. The lock screen draws them as they move, no faster than the components' frame rate; the app's previews show one moment, still.
+
+<a id="motion-enter"></a>
+
+### Entrance
+
+When the lock screen appears, each panel comes in as its `enter`, `enter-delay` and `enter-duration` say; see [Markup and styles](#markup-panel). Declare the ready-made `<animation/>` group in `<settings>` and name it in the panel's `extend`, and the person can change all three under Entrance in the theme editor; see [Settings](#settings-ready-made).
+
+<a id="motion-transition"></a>
+
+### Transitions
+
+CSS's `transition` eases a property to its new value when it changes, instead of jumping there. The value may change by an expression, or by a state such as `:hover` or `:active`:
+
+```svelte
+<span class="track"><span class="fill" style:width={(Battery.level or 0) * 100 .. "%"}></span></span>
+
+<style>
+  .fill { display: block; height: 100%; background: #FFFFFF; transition: width 0.8s ease-out; }
+</style>
+```
+
+- What can ease is in the [CSS reference](css.md): lengths, colours, opacity, transforms, shadows and more.
+- When the component first shows, it shows its values as they are, without easing to them.
+- A transition's duration, delay and timing function are as in CSS.
+
+<a id="motion-keyframes"></a>
+
+### Keyframes
+
+Write keyframes with `@keyframes` in `<style>`, and play them with `animation`:
+
+```svelte
+<span class="dot"></span>
+
+<style>
+  .dot { display: inline-block; width: 0.2em; height: 0.2em; border-radius: 50%; background: #FF6060;
+         animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 0% { opacity: 1 } 50% { opacity: 0.25 } 100% { opacity: 1 } }
+</style>
+```
+
+An animation's name, duration, timing function, delay, count, direction, fill mode and play state are as in CSS. It starts when the element is first drawn; `animation-play-state: paused` holds it at the frame it is on.
+
+<a id="motion-transitions"></a>
+
+### Appearing and disappearing
+
+An element a block shows or hides can play a transition as it does:
+
+- `transition:fade`: the same effect both ways.
+- `in:rise`, `out:zoom`: one effect coming in, another going out.
+- The effects are `fade`, `rise` (rising as it fades in, sinking as it fades out) and `zoom` (growing or shrinking as it fades).
+- Their duration and delay are written `transition:fade={{ duration = 0.5, delay = 0.1 }}`, 0.3 and 0 seconds by default.
+
+```svelte
+{#if Media.state == "playing"}
+  <p transition:rise>{Media.title}</p>
+{/if}
+```
+
+Transitions play only for changes after the component first shows; when the lock screen appears, panels come in by their entrance. An element going out keeps its place until it is gone.
+
+<a id="motion-counting"></a>
+
+### Counting
+
+When an element's words are a single number written as `tween(value, seconds)` or `spring(value, stiffness, damping)`, the number counts its way to each new value, with as many decimals as the value has:
+
+```svelte
+<p>{tween(Battery.percent, 1)}%</p>
+```
+
+`tween` takes 0.3 seconds by default, fast at first and slower at the end; `spring`'s stiffness and damping are 0.15 and 0.8 by default. The first value shows at once.
+
+<a id="motion-marquee"></a>
+
+### Scrolling words
+
+`text-overflow: -al-marquee` scrolls words wider than their box round in it, pausing where they begin; words that fit do not scroll. `-al-marquee-speed` says how fast, as a length a second.
+
+```css
+.title { max-width: 9rem; white-space: nowrap; overflow: hidden; text-overflow: -al-marquee; -al-marquee-speed: 2em; }
+```
+
+<a id="motion-paused"></a>
+
+### Energy saver
+
+Under Settings › Performance, the person may set the components' Frame rate in Energy saver to Pause animation. `<meta paused>` says what the component does then:
+
+| `paused` | When the components' frame rate in energy saver is Pause animation |
+|---|---|
+| `none` (the default) | It does not pause, and keeps the components' frame rate for the power source. For a clock and anything else that should keep up. |
+| `pause` | The whole component holds still. For a spectrum, a decoration, anything that can stop. |
+| `use-battery-fps` | It takes the components' frame rate On battery instead. |
+
+<a id="interaction"></a>
+
+## Buttons, sliders and keys
+
+<a id="interaction-button"></a>
+
+### button
+
+A `<button>` makes its box something to press on the lock screen. It holds words and inline elements, has no system button look, is `display: inline-block` by default, and looks as CSS says.
+
+```svelte
+<button on:click={Component.nextPage()}>{Component.page == 1 and Time.text or Time.dayname}</button>
+
+<style>
+  button { opacity: 0.8; transition: opacity 0.15s, scale 0.1s; }
+  button:hover { opacity: 1; }
+  button:active { scale: 0.92; }
+</style>
+```
+
+| Event | When |
+|---|---|
+| `on:click` | Pressed with the left mouse button, a pen or a finger, and let go over the button. |
+| `on:longpress` | Held down for 0.6 seconds. Letting go then does not also click it. |
+| `on:wheel-up`, `on:wheel-down` | The mouse wheel turns over the button. |
+
+A button has at least one event. Each is a call of:
+
+- a [built-in method](#interaction-methods), such as `{Media.toggle()}`;
+- a function of the interface script, such as `{turn(1)}`; see [The interface script](#frontend);
+- a function of the background script, such as `{Service.finish(i)}`; see [The background script](#backend-calls).
+
+The arguments are the values as the component shows them when it is pressed, and may be expressions. A button holds no buttons or sliders.
+
+**States.** In the sheet, `:hover` applies while the mouse is over the button, `:active` while it is held down, and `:state(pending)` while its call of the background script waits for an answer. The elements in a button can follow its state through descendant selectors, such as `button:active .icon { color: #FF6060; }`. With `transition`, a state's changes ease there and back.
+
+**Sound.** `sound="assets/click.m4a"` plays each time the button does what it does; see [Sounds](#interaction-sound).
+
+**Waking.** A press anywhere else wakes the lock screen, as it always has; the right and middle buttons currently do too. A pen or finger that swipes up from near the bottom edge wakes it even when it starts on a button. With the screen dark, the first press only lights it. A component that fills the screen with buttons should have one that wakes it (`{Screen.wake()}`). When the person turns off Settings › Components › Interactive lock screen content, every press wakes the lock screen.
+
+<a id="interaction-methods"></a>
+
+### Built-in methods
+
+| Method | What it does | Declaration it needs |
+|---|---|---|
+| `Screen.wake()` | Wakes the lock screen, as a key would. | — |
+| `Screen.displayOff()` | Turns the displays off. The next key, click or touch lights them again, without waking the lock screen. | — |
+| `Component.nextPage()`, `Component.previousPage()` | Turns this placement's page on or back, going round. | — |
+| `Component.setPage(n)` | Turns to page `n`. | — |
+| `System.setVolume(v)` | Sets the system volume to `v` (0 to 1), unmuting it. | `<system allow="volume">` |
+| `System.stepVolume(d)` | Turns the system volume up or down by `d` (-1 to 1), unmuting it. | `<system allow="volume">` |
+| `System.toggleMute()` | Mutes the sound, or unmutes it. | `<system allow="volume">` |
+| `System.setBrightness(v)`, `System.stepBrightness(d)` | Sets the built-in screen's brightness, or turns it up or down. | `<system allow="brightness">` |
+| `Media.play()`, `Media.pause()`, `Media.toggle()` | Plays, pauses, or switches between them. | `play`, `pause`, `toggle` in `<media allow>` |
+| `Media.next()`, `Media.previous()` | The next or previous track. | `next`, `previous` |
+| `Media.seek(s)` | Moves on `s` seconds, or back when negative (-3600 to 3600). | `seek` |
+| `Media.setProgress(v)`, `Media.stepProgress(d)` | Moves to `v` of the track (0 to 1), or on or back by `d`. | `progress` |
+| `Wallpaper.setVolume(v)`, `Wallpaper.stepVolume(d)`, `Wallpaper.toggleMute()` | Sets the theme's background music's volume, turns it up or down, or mutes it. | — |
+| `Theme.next()`, `Theme.previous()` | Shows the next or previous installed theme: the favorites first, then the rest as the theme library lists them, going round. | — |
+
+- A method that needs a declaration does not exist without it in `<permissions>`: in the markup it is refused at import, and called from a script it is an error on that line. See [Permissions and the install confirmation](#permissions).
+- The system volume is that of the output device the signed-in person uses (when nobody is signed in, the one used last). The brightness is the built-in screen's: on a computer without one, such as a desktop with monitors, the brightness methods do nothing and `System.brightness` is `nil`.
+- The media methods act on what `Media` shows: what plays through Windows' media controls in the session of the person who locked the computer. They work only on that person's lock screen, never on the sign-in screen at startup. The component shows what was asked at once, playing or paused or the new place in the track, until what plays answers a moment later.
+- The background music's volume is a share of what the theme and the settings give it, never louder. The music's level and the theme shown last as long as the lock screen is up: nothing is saved, and the next lock screen shows what the app says. `Theme.next()` and `Theme.previous()` pass over themes whose wallpaper a plug-in provides, and do nothing while one is shown.
+- From the interface script, each placement calls built-in methods at most 10 times a second.
+
+<a id="interaction-pages"></a>
+
+### Pages
+
+`<meta pages="3">` says how many pages the component has (1 to 20). Pages belong to each placement and start at 1 each time the lock screen comes up. The markup reads `Component.page` (the page, from 1) and `Component.pages` (how many) to show each:
+
+```svelte
+<meta format="2" name="Two pages" pages="2"/>
+
+<div anchor="top-right" size="4">
+  <button on:click={Component.nextPage()}>{Component.page == 1 and Time.text or Time.date}</button>
+</div>
+```
+
+For a state that should last from one lock screen to the next, use `<var>`; see [Data](#data-var).
+
+<a id="interaction-slider"></a>
+
+### Sliders
+
+An `<input type="range">` is a slider to drag. Pressed anywhere along it, or dragged, it sets the value its `bind:value` names to where the pointer is; the mouse wheel over it moves the value by `step`.
+
+```svelte
+<p class="volume">
+  <button class="icon" on:click={System.toggleMute()}>{System.mute and "\u{E74F}" or "\u{E767}"}</button>
+  <input type="range" bind:value={System.volume} class:muted={System.mute}>
+</p>
+
+<style>
+  .volume { display: flex; align-items: center; gap: 0.35em; }
+  .icon { font-family: "Segoe Fluent Icons"; font-size: 0.6em; }
+  input { width: 5em; height: 0.1em; background: rgba(255, 255, 255, 0.3); accent-color: #FFFFFF; }
+  input.muted { opacity: 0.4; }
+</style>
+```
+
+| `bind:value` | What it sets | Declaration it needs |
+|---|---|---|
+| `{System.volume}` | The system volume, unmuting it. | `<system allow="volume">` |
+| `{System.brightness}` | The built-in screen's brightness. | `<system allow="brightness">` |
+| `{Media.progress}` | Where the track is: dragged, it moves there once the drag rests. Empty for a track of no known length. | `<media allow="progress">` |
+| `{Wallpaper.volume}` | The theme's background music for as long as the lock screen is up, unmuting it. Empty when there is none. | — |
+| `{name}` | A variable of the interface script, from 0 to 1. | — |
+
+`step` is how far the wheel moves it, as a share of its length, 0.02 by default. A slider's look is CSS:
+
+- `width` and `height` are the track's length and thickness, and `background` its colour; without a background, the track is drawn in `color` at 25% opacity.
+- `accent-color` colours the part dragged and the knob, `color` by default. The knob is 2.5 times as wide as the track is thick.
+- With `appearance: none` a slider draws nothing and keeps only where it is dragged, for other elements to show it, such as one as wide as `System.volume` says.
+- The slider is empty while its value is not known. Turned with `rotate`, it is dragged along where it is drawn: `rotate: -90deg` stands it up, empty at the bottom.
+- However thin it is drawn, it can be pressed within a box at least 0.6 em tall.
+- The volume and media keys never wake the lock screen: Windows does what they say, and a component reading `System.volume` shows the change.
+
+<a id="interaction-keys"></a>
+
+### Keys
+
+Very few components should take a key, such as one that shows more when space is pressed. Nearly every component should use a button instead, which has none of the limits below.
+
+Keys are declared in `<permissions>`:
+
+```svelte
+<permissions>
+  <keys key="space" action={Component.nextPage()} description="Space shows the details"/>
+</permissions>
+```
+
+- `key` is one key: `a` to `z`, `0` to `9` (the row above the letters), `space`, `enter`, `tab`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1` to `f24`. Esc, F11 and Fn always wake the lock screen and cannot be taken; nor can the volume and media keys.
+- `action` is as a button's event: a built-in method, a function of the interface script, or `Service.name(…)`.
+- `description` says what it is for, and is shown on the install confirmation.
+- A component takes at most 8 keys, each once.
+
+**Each time the lock screen comes up, only one key press in all goes to a component.** After that every key wakes the lock screen as it always has, a key a component takes too. The press that went to the component is not typed into the password box. A key pressed with Ctrl, Alt or a Windows key held is always Windows'; with the screen dark, the first key only lights it. When components take the same key, it goes to the one placed first in the primary display's theme. AnimeLogon does not promise that a key reaches a component; with Interactive lock screen content off, no component takes any key.
+
+<a id="interaction-sound"></a>
+
+### Sounds
+
+A component can play short sounds: a click when a button is pressed, a chime on the hour, a reminder. They play only once the person turns on Component sounds under Settings › Sound (it is off by default), and never while the screen is off or once the lock screen is woken.
+
+- A button's `sound="assets/click.m4a"` plays each time the button does what it does.
+- `<sound src="assets/chime.m4a"/>`, in a panel or an element in it, plays as it comes into the component: inside an `{#if}`, each time the condition turns true. One already there when the lock screen comes up does not play. `volume` is 0 to 1, 1 by default, under the volume the person gives component sounds.
+
+```svelte
+<div anchor="bottom-left" size="7">
+  {#if Time.minute == 0}
+    <sound src="assets/chime.m4a" volume="0.8"/>
+  {/if}
+  <button on:click={Component.nextPage()} sound="assets/click.m4a">{Component.page == 1 and Time.text or Time.date}</button>
+</div>
+```
+
+- A sound is a `.wav`, `.mp3`, `.m4a`, `.aac`, `.flac` or `.wma` file in `assets/`, named outright, at most 10 seconds long. The import decodes it with Windows' own decoders and refuses one it cannot decode.
+- Sounds play over the background music, at most four at once; the same sound does not start again within 80 milliseconds of its start.
+
+<a id="settings"></a>
 
 ## Settings
 
-`<settings>` is laid out as the component's page in the theme editor is, so what the file nests is
-what the person sees:
+`<settings>` declares what the person can adjust for each placement of the component in the theme editor. It is laid out as the component's page is: what the file nests is what the page shows.
+
+Where a panel is and how large need no declaration; the theme editor always offers them. See [Markup and styles](#markup-placement).
+
+<a id="settings-structure"></a>
+
+### Structure
 
 | Written | On the component's page |
 |---|---|
-| straight in `<settings>` | the first card, Look |
-| in a `<toggle>` | under that switch, while it is on (or off, with `while="off"`) |
-| a `<group>` in `<settings>` | a card of its own, titled by its `label` |
-| a ready-made group in `<settings>` | a card of its own; `<animation/>` is the card How it comes in |
-| `<properties>` | the Properties card: each group and ready-made group in it is a row that opens to a page |
-| (always) | where each panel is and how large ([Where the person puts it](#where-the-person-puts-it)) |
+| straight in `<settings>` | the first card, Appearance |
+| in a `<toggle>` | under that switch, while it is on (or off, for those written `while="off"`) |
+| a `<group>` in `<settings>` | a card of its own, titled by the group's `label` |
+| a ready-made group in `<settings>` | a card of its own; `<animation/>` is the Entrance card |
+| in `<properties>` | the Properties card: each group and ready-made group in it is a row that opens to a page of its own |
 
 ```svelte
 <settings>
   <font id="font" label="Font"/>
-  <color id="color" label="Colour" default="#FFFFFF"/>
+  <color id="color" label="Color" default="#FFFFFF"/>
   <toggle id="shade" label="Shade" default="true">
-    <number id="strength" label="Strength" default="0.22" min="0" max="1" step="0.01"/>
+    <number id="strength" label="Opacity" default="0.22" min="0" max="1" step="0.01" unit="percent"/>
   </toggle>
 
-  <group id="content" label="Shows">
+  <group id="content" label="Content">
     <toggle id="date" label="Date" default="true"/>
   </group>
 
@@ -91,91 +1166,132 @@ what the person sees:
 
   <properties>
     <group id="date" label="Date" toggle={Settings.content.date}>
-      <color id="color" label="Colour" default={Settings.color}/>
-      <number id="size" label="Size" default="0.36" min="0.05" max="2" step="0.01"/>
+      <color id="color" label="Color" default={Settings.color}/>
+      <number id="size" label="Relative size" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
     </group>
     <shadow blur="0.08" opacity="0.3" y="0.02"/>
   </properties>
 </settings>
 
-<panel anchor="top" size="10" extend="animation shadow">
-  <backdrop opacity={Settings.shade and Settings.strength or 0}/>
-  <line><text font={Settings.font} color={Settings.color}>{Time.text}</text></line>
+<div anchor="top" size="10" extend="animation shadow" class="clock"
+     style="--shade: {Settings.shade and Settings.strength or 0}">
+  <p style:font-family={Settings.font ~= "" and Settings.font or nil} style:color={Settings.color}>{Time.text}</p>
   {#if Settings.content.date}
-    <line><text color={Settings.date.color} size={Settings.date.size}>{Time.date}</text></line>
+    <p style:color={Settings.date.color} style:font-size={Settings.date.size .. "em"}>{Time.date}</p>
   {/if}
-</panel>
+</div>
+
+<style>
+  .clock { padding: 0.3em 0.5em; border-radius: 0.35em; background: rgba(0, 0, 0, var(--shade)); }
+</style>
 ```
+
+Settings reach styles through expressions: `style:property={…}` sets one property, and `style="--name: {…}"` gives the sheet a CSS variable; see [Markup and styles](#markup-styles).
+
+<a id="settings-kinds"></a>
+
+### Kinds of setting
 
 | Element | Value in expressions | Attributes |
 |---|---|---|
-| `<number>` | a number | `min`, `max`, `step`; `unit` and `zero` (below) |
-| `<toggle>` | `true` or `false` | the settings shown under it, as children |
-| `<choice>` | the chosen `<option value>`; with `from` and none chosen, `nil` | `<option value="..." label="..."/>` children; `from` ([options from the store](#options-from-the-store)) |
+| `<number>` | a number | `min`, `max`, `step`; `unit`, `zero` (below) |
+| `<toggle>` | `true` or `false` | children: the settings shown under it |
+| `<choice>` | the chosen `<option>`'s `value`; with `from` and none chosen, `nil` | `<option value="…" label="…"/>` children; `from` (see [Options from the Component data page](#settings-options-from-feed)) |
 | `<color>` | `"#RRGGBB"` or `"#RRGGBBAA"` | |
-| `<colors>` | colour stops, as a spectrum's `colors` takes them: `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8 stops); the page shows a gradient editor | `default` is required |
+| `<colors>` | color stops, such as `"#8FD3FF 0%, #F3A6FF 100%"` (1 to 8); the page shows a gradient editor | `default` is required |
 | `<date>` | `"YYYY-MM-DD"`; the page shows a date picker | `default` is required |
-| `<text>` | a string, at most `max` characters (1 to 128) | `max` |
-| `<font>` | a font family name, `""` for the default; a font file imported in the app is named by its SHA-256 | |
-| `<place>` | a table `{lat, lon, id}` | `default` is required: `"31.23,121.47"` |
+| `<text>` | a string of at most `max` characters (1 to 128) | `max` |
+| `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
+| `<place>` | a table `{lat, lon, id}` | `default` is required, such as `"31.23,121.47"` |
 
-A `<number>` may say how the page shows it. `unit="percent"` shows a share from 0 to 1 as a whole
-percentage (0.35 as 35 %); `em`, `seconds`, `hz` (whole hertz), `degrees` and `times` follow the
-number; `weight` offers a font's named weights (Regular, Semibold...) for a number from 100 to 900;
-without one it is a plain number. `zero="none"` has the page say None at 0, for a value that
-turns something off there (`<number id="flow" unit="seconds" zero="none"/>`). Neither changes the
-value the markup reads.
+A `<number>` may say how the page shows it, without changing the value the markup reads:
 
-Every setting has `id` (a lowercase letter, then lowercase letters, digits and `_`, at most 32),
-`label`, an optional `detail`, and a `default`. Written out, the default is a value the setting can
-take. Written `default={Settings.<id>}` (or `{Settings.<group>.<id>}`), the setting follows that
-setting, of the same kind: until the person sets it, it has that setting's value, and putting it back
-makes it follow again. So a date's colour can follow the component's colour and still be set apart.
-Chains are fine; a loop is refused.
+| `unit` | The page shows |
+|---|---|
+| `percent` | a share from 0 to 1 as a whole percentage (0.35 as 35%) |
+| `em`, `seconds`, `hz` (whole hertz), `degrees`, `times` | the number followed by its unit |
+| `weight` | a font's named weights (Regular, Semibold…), for a value from 100 to 900 |
+| none | a plain number |
 
-A setting at the top level is read as `Settings.<id>`, and kept for the placement under `<id>`. A
-setting in a group is read as `Settings.<group>.<id>` and kept under `<group>.<id>`, so each group may
-have its own `color` or `size`. Top-level settings and groups share one set of names; groups hold
-settings, not other groups. A group's `id` is never `p` and a number (those name panels).
+`zero="none"` has the page say None at 0, for a setting whose 0 turns something off, such as `<number id="flow" unit="seconds" zero="none"/>`.
 
-- A `<toggle>` may hold settings, shown under it while it is on, or while it is off for those written
-  `while="off"`. They are read as any setting at their level is; a toggle in a toggle holds nothing.
-- `<group id="..." label="...">` holds settings. `toggle={Settings...}` names a switch the group's
-  row (or card) carries, which usually also decides in the markup whether the group's part is drawn.
-- `<properties>` is written once, straight in `<settings>`. It is a group like the others, the
-  Properties card; nothing requires it, but ready-made shadows, reflections and backdrops go in it by
-  convention, so every component has them in the same place. `component_check` notes one outside it.
+<a id="settings-common"></a>
 
-At most 256 settings, those in groups and ready-made groups included, and 32 groups.
+### What every setting has
 
-A setting belongs to one placement of the component, in one theme. What the component keeps for the
-person whichever theme or display it is placed in -- a list of tasks, a home town -- belongs in its
-Feed instead ([The Feed and the store](#the-feed-and-the-store)). One id is never both.
+Every setting has:
+
+- `id`: a lowercase letter, then lowercase letters, digits and `_`, at most 32 characters.
+- `label`: its name on the page.
+- `detail`: words that explain it, if needed.
+- `default`: its default value.
+
+`label` and `detail` are shown as written, whatever language the app is in: write them in your audience's language.
+
+**A default that follows another setting.** `default={Settings.color}` (or `{Settings.group.id}`) makes a setting follow another setting of the same kind: until the person sets it, it has that setting's value, and putting it back to its default makes it follow again. So a date's color can follow the component's color and still be set apart. Settings may follow in chains, but never in a loop.
+
+<a id="settings-keys"></a>
+
+### Keys and reading
+
+- A setting at the top level is read as `Settings.<id>` and kept for the placement under `<id>`.
+- A setting in a group is read as `Settings.<group>.<id>` and kept under `<group>.<id>`, so each group may have its own `color` or `size`.
+- Top-level settings and groups share one set of names; groups hold settings, never other groups. A group's `id` is never `p` and a number (those name panels).
+
+**Settings under a switch.** The settings in a `<toggle>` show while it is on; those written `while="off"` while it is off. They are read as any setting at their level is. A toggle in a toggle holds no settings.
+
+**Groups.** `<group id="…" label="…">` holds settings. `toggle={Settings…}` names the switch the group's row (or card) carries, which usually also decides in the markup whether that part is drawn.
+
+**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention ready-made shadows, reflections and backdrops go in it, so that every component offers them in the same place. `component_check` notes a ready-made group written outside it.
+
+At most 256 settings (those in groups and ready-made groups included) and 32 groups.
+
+**Settings and data.** A setting belongs to one placement in one theme. What should be the same whichever theme or screen the component is placed in, such as a list of tasks or a home town, belongs on the Component data page instead; see [Data](#data). One `id` is never both a setting and a Feed module.
+
+<a id="settings-options-from-feed"></a>
+
+### Options from the Component data page
+
+A `<choice>` may take further options from what is on the Component data page with `from`:
+
+- `from={Feed.<id>}`: a list of words, each an option;
+- `from={Feed.<id>.<field>}`: a list of records, each item's field an option.
+
+The theme editor offers them as the data is when it is opened, at most 64. With none chosen, the setting is `nil`. So the person can keep several lists on the Component data page, and each placement shows one:
+
+```svelte
+<settings>
+  <choice id="list" label="List shown" from={Feed.lists.name}/>
+</settings>
+<feed>
+  <list id="lists" label="Lists">
+    <text id="name" label="Name" required="true"/>
+  </list>
+</feed>
+```
+
+<a id="settings-ready-made"></a>
 
 ### Ready-made groups
 
-A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them:
-a panel that names one in `extend` is drawn with its values. Each is written as an empty element whose
-attributes are the defaults of its settings, written out or following a setting
-(`color={Settings.color}`); its `id` is its tag unless it says another, and its `label` the page's
-own name for it unless it gives one. Read its values as any group's: `Settings.shadow.opacity`,
-`Settings.backdrop.padding_x`.
+A ready-made group is a group whose settings AnimeLogon fixes, so that it knows how to draw with them: a panel that names it in `extend` is drawn with its values.
 
-| Element | Its settings, with their defaults | Drawn on a panel that extends it |
+Each is written as an empty element whose attributes are its settings' defaults, written out or following another setting (`color={Settings.color}`). Its `id` is its tag unless it gives another, and its `label` the page's own name for it unless it gives one. Its values are read as any group's: `Settings.shadow.opacity`, `Settings.backdrop.padding_x`.
+
+| Element | Its settings, with their defaults | On a panel that names it |
 |---|---|---|
-| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in when the lock screen appears: its `enter`, `enter-delay` and `enter-duration`. |
-| `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, as a `<shadow>` in it. |
-| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge ([Reflection](#reflection)). |
-| `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A soft glow or a plate behind the panel, as a `<backdrop>` in it; `blur` frosts what is under a plate. |
-| `<texteffects/>` | `outline` (0 to 0.5 em; 0), `outline-color` (`#000000`), `outline-opacity` (1), `glow` (0 to 1 em; 0), `glow-color` (`#FFFFFF`), `glow-opacity` (0.8) | An outline and a glow on every `<text>` of the panel, as its own attributes of those names; a text that writes one keeps its own. |
+| `<animation/>` | `effect` (`fade`, `rise`, `zoom` or `none`; `fade`), `delay` (0 to 5 seconds; 0), `duration` (0 to 3 seconds; 0.4) | How the panel comes in: its `enter`, `enter-delay` and `enter-duration`. |
+| `<shadow/>` | `opacity` (0.3), `blur` (0.1 em), `x` (0), `y` (0), `color` (`#000000`) | A shadow of all the panel draws, following the outlines of its words and graphics. |
+| `<reflection/>` | `edge` (`none`, `bottom`, `top`, `left` or `right`; `none`), `opacity` (0.4), `length` (0.6), `gap` (0.05 em), `angle` (0), `blur` (0 em) | The panel mirrored beyond one edge; see [Reflection](#settings-reflection). |
+| `<backdrop/>` | `opacity` (0), `shape` (`glow` or `plate`; `glow`), `color` (`#000000`), `radius` (0.35 em), `padding-x` (0.6 em), `padding-y` (0.4 em), `blur` (0 em) | A glow behind what the panel holds, or a plate round it; `blur` frosts what is under a plate. |
 
-The ranges are a panel's, a shadow's, a backdrop's and a text's own ([attributes.md](attributes.md)). Without
-`<animation/>` a component may write its own group for how it comes in and put the values into the
-panel's `enter`, `enter-delay` and `enter-duration`; any ready-made group can be replaced by a group of
-the component's own in the same way.
+A component may also write a group of its own instead and put its values into the panel's attributes or styles: in place of `<animation/>`, settings of its own for how it comes in, put into the panel's `enter`, `enter-delay` and `enter-duration`; in place of `<backdrop/>`, a plate's CSS written with the settings' values; see [Markup and styles](#markup-shadow-backdrop).
 
-**`extend`** is written on a `<panel>`, as words: the ids of ready-made groups, apart by spaces, each
-once, at most 8.
+<a id="settings-extend"></a>
+
+### extend
+
+`extend` is written on a panel (a `<div>` at the top): the ids of ready-made groups, apart by spaces, each once, at most 8.
 
 ```svelte
 <settings>
@@ -185,38 +1301,78 @@ once, at most 8.
   </properties>
 </settings>
 
-<panel anchor="bottom" size="8" extend="near far">...</panel>
+<div anchor="bottom" size="8" extend="near far">…</div>
 ```
 
-- It names groups by `id`, not by kind: with two shadows, each has an id and the panel names the one
-  it wants, or both.
-- Shadows add up in the order named, with the panel's own `<shadow>`s first (4 in all). A backdrop or
-  a reflection named takes the place of one the panel writes.
-- Text effects reach every `<text>` in the panel, in its lines and its buttons alike, but not bars,
-  spectra, images or shapes. A text that writes `outline`, `glow` or one of their colours or opacities
-  itself keeps what it writes.
+- It names groups by `id`, not by kind: with two shadows, each has an id, and the panel names the one it wants, or both.
+- Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
 - A panel comes in one way: it names at most one `<animation/>`.
-- Naming anything else -- a group of the component's own, whose meaning only it knows, or an id with
-  no ready-made group -- is refused where it is written. `component_check` notes a ready-made group no
-  panel names: AnimeLogon draws nothing with it.
+- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no panel names is drawn with by none, and `component_check` notes it.
 
-## The Feed and the store
+<a id="settings-reflection"></a>
 
-A component's **store** is its own data: one copy for the whole computer, the same on every person's
-lock screen and on the start-up screen, kept by AnimeLogon in the component's folder and taken away
-with it. The markup reads it as `store.<key>`; whenever it changes, even while the lock screen is up,
-the component is drawn again. A store holds numbers, strings, `true` and `false`, lists and tables,
-nested at most 16 deep, 1 MB in all.
+### Reflection
 
-The `<feed>` section declares what the person fills in on the AnimeLogon app's Feed page: a card for
-the component with one control for each module. What they write goes into the store under the
-module's `id`. Everyone who uses the computer sees and changes the same values, and they show on the
-start-up screen too, so a component decides with `session.state` what it shows before anybody signs
-in.
+A panel can stand on glass, mirrored beyond one edge of its box and fading away from it. Declare the ready-made `<reflection/>` in `<settings>` (in `<properties>`, as a rule) with its defaults, and name it in the panel's `extend`; the person can turn it on or off or change it for each placement under Properties in the theme editor.
+
+```svelte
+<settings>
+  <properties>
+    <reflection edge="bottom" opacity="0.45" length="0.7" gap="0.05" angle="-20"/>
+  </properties>
+</settings>
+
+<div anchor="bottom" size="6" extend="reflection">…</div>
+```
+
+| Setting | Default | Description |
+|---|---|---|
+| `edge` | `none` | The edge of the box the reflection appears beyond: `bottom`, `top`, `left` or `right` (the box around a plate backdrop, if there is one). `none` draws none. |
+| `opacity` | `0.4` | 0 to 1: its opacity right at the edge. |
+| `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
+| `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
+| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
+| `blur` | `0` | 0 to 0.5 em: softens it. |
+
+The reflection shows all the panel draws, its backdrop and shadows too, but not the blur of frosted glass. It is not part of the panel's box, so it neither moves the panel nor takes presses. Only panels that name it have one: to mirror only a spectrum, give the words above it a panel of their own without `extend`. A short, wide panel such as a spectrum reflects best.
+
+<a id="data"></a>
+
+## Data
+
+<a id="data-kinds"></a>
+
+### Kinds of data
+
+| Object | Declared in | Written by | Read by | One copy for |
+|---|---|---|---|---|
+| `Settings` | `<settings>` | the person alone, in the theme editor | the markup, the interface script, the background script | each placement |
+| `Feed` | `<feed>` | the person (on the Component data page), the interface script, the background script | the markup, the interface script, the background script | the whole computer |
+| `Store` | `<store>` | the interface script, the background script | the markup, the interface script, the background script | the whole computer |
+| variables in `<var>` | `<var>` | the interface script | the markup, the interface script | each placement, kept across lock screens |
+| `Private` | no declaration | the background script | the background script | the whole computer |
+| `Time`, `Battery` and the rest | — | nobody | everywhere | — |
+
+Which to use:
+
+- **Look and layout** (colors, fonts, which parts show) are settings, which can differ for each placement; see [Settings](#settings).
+- **What the person keeps** (tasks, a home town, a server's address) goes in the Feed, which the person fills in on the Component data page.
+- **What the component works out or fetches** (a count, what a sync brought, a list from the network) goes in the store.
+- **The interface's state** (the page shown, a filter) goes in `<var>`.
+- **What the background script keeps off the screen** (remote ids, a sync cursor) goes in `Private`.
+- What the system provides (the time, the battery, what plays and more) is in [Runtime data](#runtime-data).
+
+AnimeLogon keeps the Feed and the store in the component's folder, and they go when the component goes. They are the same on every person's lock screen and on the sign-in screen at startup; a component decides with `Session.state` what it shows before anybody signs in. Whenever they change, even while the lock screen is up, the component is drawn again.
+
+<a id="data-feed"></a>
+
+### Feed: data the person fills in
+
+`<feed>` declares what the person fills in for the component on the app's Component data page: a card for the component, with a control for each module. Everyone who uses the computer sees and changes the same data.
 
 ```svelte
 <feed>
-  <note text="Write today's tasks. More at https://example.com/help."/>
+  <note text="Write today's tasks."/>
   <list id="tasks" label="Tasks" max="100">
     <text id="title" label="Task" max="200" required="true"/>
     <toggle id="done" label="Done"/>
@@ -227,1186 +1383,1078 @@ in.
   </choice>
 </feed>
 
-{#each store.tasks as t}
-  <line><text strike={t.done}>{t.title}</text></line>
-{/each}
+<div anchor="top-left" size="4">
+  {#each Feed.tasks as t}
+    <p class:done={t.done}>{t.title}</p>
+  {/each}
+</div>
+
+<style>
+  .done { text-decoration: line-through; opacity: 0.5; }
+</style>
 ```
 
-| Module | Value in `store.<id>` | Attributes |
+| Module | Value of `Feed.<id>` | Attributes |
 |---|---|---|
-| `<list>` | a list of tables, one for each item, by its fields' ids | `max` items (1 to 1000, default 100); its fields as children: `<text>`, `<number>`, `<toggle>`, `<choice>`, `<date>`, `<time>`, `<place>` |
-| `<text>` | a string | `max` characters (1 to 16384, default 1000), `pattern`, `multiline="true"` for line breaks |
-| `<number>` | a number | `min`, `max`, `step` (the values from `min`, or from 0, in steps of it) |
+| `<list>` | a list of records, one for each item, by its fields' ids | `max` items (1 to 1000, 100 by default); its fields as children: `<text>`, `<number>`, `<toggle>`, `<choice>`, `<date>`, `<time>`, `<place>` |
+| `<text>` | a string | `max` characters (1 to 16384, 1000 by default), `pattern`, `multiline="true"` for line breaks |
+| `<number>` | a number | `min`, `max`, `step` (values from `min`, or from 0, in steps of it) |
 | `<toggle>` | `true` or `false` | |
-| `<choice>` | the chosen `<option value>` | `<option value="..." label="..."/>` children |
+| `<choice>` | the chosen `<option>`'s `value` | `<option value="…" label="…"/>` children |
 | `<date>` | `"YYYY-MM-DD"` | `min`, `max` as dates |
 | `<time>` | `"HH:MM"`, 00:00 to 23:59 | `min`, `max` as times |
 | `<place>` | a table `{lat, lon, name}`, `name` optional | |
-| `<status>` | a string the component's backend writes; the page shows it | |
-| `<note>` | no value: the author's words on the card; `http://` and `https://` addresses in `text` open in the person's browser | `text` (at most 1000 characters), `label` |
-| `<secret>` | none: kept apart from the store, never shown back; the backend sees `secret.<id>` as `true` once filled in ([The network](#the-network)) | `bind` (required): the addresses it may be sent to, an address pattern or `feed.<id>` of a `<host>`; `max` characters (1 to 4096), `pattern` |
-| `<host>` | `"scheme://host[:port]"`, the address of the person's own server | `schemes`: `http`, `https` or both (the default), apart by spaces |
+| `<status>` | a string a script writes; the page shows it | |
+| `<note>` | no value: the author's words on the card; `http://` and `https://` addresses in `text` open in the browser | `text` (at most 1000 characters), `label` |
+| `<host>` | `"scheme://host[:port]"`: the address of the person's own server | `schemes`: `http`, `https` or both (the default), apart by spaces |
+| `<secret>` | not in `Feed`: read as `Secret.<id>`; see [Tokens](#network-secret) | `max` characters (1 to 4096), `pattern` |
 
-Every module but a note has an `id` (as a setting's) and a `label`, and may have a `detail`.
-`required="true"` keeps it from being emptied: a list keeps an item, a text a character, a list's
-field is in every item. `readonly="true"` (not on a list's fields) means the component fills it in:
-the page shows it and does not change it. A `pattern` is a regular expression the whole text must
-match, as JavaScript reads it: characters, `.`, `[a-z]` and `[^...]`, `\d \w \s` and their opposites,
-`( )`, `(?: )`, `|`, `* + ?` and `{n,m}` (to 100); not back references or look-arounds. At most 32
-modules, 16 fields to a list.
+- Every module but a `<note>` has an `id` (as a setting's) and a `label`, and may have a `detail`.
+- `required="true"`: it cannot be emptied. A list keeps an item, a text a character, and a list's field has a value in every item.
+- `readonly="true"` (not on a list's fields): the component fills it in; the page shows it and does not change it.
+- `pattern` is a regular expression the whole text must match, read as JavaScript reads it: characters, `.`, `[a-z]` and `[^…]`, `\d \w \s` and their opposites, `( )`, `(?: )`, `|`, `* + ?` and `{n,m}` (up to 100); no back references or look-arounds.
+- At most 32 modules, and 16 fields to a list.
+- A `<host>` is written by the person alone; a `<secret>` by the person alone, on the Component data page.
+- A list's items may carry fields the list does not declare, such as a remote id a background script keeps; the page leaves them as they are.
 
-The page checks what is typed against these rules, and AnimeLogon checks every write again, whoever
-makes it. Not empty is all a value may be when nothing is written yet: the store starts empty, so
-`store.tasks` is `nil` until the person adds a task, and the markup falls back
-(`{#each store.tasks as t}...{:else}...{/each}`).
+The Component data page checks what the person types against these rules, and AnimeLogon checks every write again, wherever it comes from. The Feed has no defaults and starts empty: until the person adds a first task, `Feed.tasks` is `nil`, and the markup should fall back (`{#each Feed.tasks as t}…{:else}…{/each}`). Samples for the component library's preview are in [Publishing and theme packages](#packaging-samples).
 
-Changing the store from the lock screen -- ticking a task there -- takes a backend
-([The backend](#the-backend)). `<secret>` and `<host>` go with a backend that reaches the network
-([The network](#the-network)); a `<host>` is written by the person alone, never by the backend or a
-push channel, and a `<secret>` by nobody but the person on the Feed page. An item may carry fields
-its list does not declare; a backend keeps a remote id there, and the page leaves them as they are.
+<a id="data-store"></a>
 
-### Options from the store
+### Store: the component's own data
 
-A placement's `<choice>` may take further options from the store with `from`: `store.<key>` for a
-list of words, each an option, or `store.<key>.<field>` for a list of tables, each item's field an
-option. The theme editor offers them as the store is when it is opened; with none chosen the setting
-is `nil`. This lets one placement show one of several lists the person keeps on the Feed page:
+`<store>` declares the type and default of each key the component keeps for itself:
 
 ```svelte
-<settings>
-  <choice id="list" label="List shown" from="store.lists.name"/>
-</settings>
-<feed>
-  <list id="lists" label="Lists">
-    <text id="name" label="Name" required="true"/>
+<store>
+  <number id="ticked" default="0"/>
+  <text id="day" default="" max="10"/>
+  <toggle id="muted" default="false"/>
+  <list id="history" max="50">
+    <text id="title" max="200"/>
+    <number id="at"/>
   </list>
-</feed>
+  <record id="today">
+    <number id="high"/>
+    <number id="low"/>
+  </record>
+  <map id="temps" max="50">
+    <number/>
+  </map>
+</store>
 ```
 
-## The backend
+| Type | Value | Attributes |
+|---|---|---|
+| `<number>` | a number | `min`, `max`, `default` |
+| `<text>` | a string | `max` characters (at most 65536, 1000 by default), `default` |
+| `<toggle>` | `true` or `false` | `default` |
+| `<list>` | a list. Its children are each item's fields; with one child and no `id`, each item is a value of that type | `max` items (at most 10000, 100 by default); default items written `<item …/>` |
+| `<record>` | a record; its children are its fields | defaults on each field's `default` |
+| `<map>` | a table keyed by text (at most 128 characters), every value of one type, written as a list's items are | `max` items; starts empty |
 
-A component may have a backend: a Lua 5.4 script in `<script lang="lua" context="service">`. It
-keeps the component's store up to date and answers what the component's buttons ask of it. Most
-components need none; the Feed page and the store are enough to show data. Write one when the lock
-screen should change the data -- tick a task, count something -- or when the data is worked out
-rather than typed in.
+- Lists, records and maps nest in each other at most four deep. The whole store holds at most 1 MB, at most 64 keys, and at most 32 fields to a list or record.
+- A list's default items: `<item title="…" at="0"/>` for records, `<item value="…"/>` for values.
+- The defaults are there before any background script runs, so the markup shows them at the first lock screen.
+- A store key never shares an id with a Feed module.
+- When the component is updated, keys taken out of the declaration go, keys whose type changed go back to their defaults, and the rest stay as they are.
+- Data with no fixed shape does not go in the store: use `<fetch type="json">`; see [Network and fetching](#network-fetch).
+
+<a id="data-var"></a>
+
+### var: each placement's variables
 
 ```svelte
-<meta format="2" name="Today" author="you"/>
+<var>
+  <number id="page" default="1"/>
+  <text id="filter" default="" max="40"/>
+</var>
+```
+
+- Variables are read and set by their names alone: `{page}` in the markup, `page` and `page = page + 1` in the interface script.
+- A variable is the value itself, so arithmetic and the value's own methods work: `page + 1`, `filter:upper()`, `#filter`. A list is a table, and `items[#items + 1] = {…}` works.
+- Setting one is checked against its type and saved: `page = "two"` is an error on that line, such as "page holds a number".
+- Each placement has its own, kept from one lock screen to the next, on this computer only; a placement copied into another theme starts from the defaults.
+- The types are the store's; at most 16 variables, 16 KB in all for a placement.
+- `<var>` needs an interface script, and is refused without one. The background script does not see it.
+- A variable is never a reserved name or a `<fetch>`'s `id`. A `local page` in the interface script hides it, by Lua's own scoping.
+- A plain global variable, not in `<var>`, is read by the markup too, but is not checked, and is gone when the lock screen goes.
+
+<a id="data-private"></a>
+
+### Private: the background script's own data
+
+`Private` is the background script's alone. It needs no declaration and has any shape, within the store's size limit. It holds remote ids, sync cursors and the like that nothing shows.
+
+<a id="data-writes"></a>
+
+### Writing
+
+These writes are errors on their line, which stop the handler, with the reason in the log:
+
+- A write to a read-only object: "Settings is read-only: a component cannot change the person's settings".
+- A write to a key not declared: "Store has no key foo: declare it in `<store>` first".
+- A value of the wrong type: "Store.count holds a number, not text"; "Feed.mood is one of calm, busy".
+- A write to a `<host>`: "Feed.ha is filled in by the person alone, on the Component data page".
+- A write to a `<secret>`: "Secret.token is filled in by the person alone, on the Component data page".
+
+**One queue.** Writes to the Feed and the store from the interface script, the background script and the Component data page go into one queue and take effect in the order they arrive:
+
+- The last write to a key wins, replacing its whole value.
+- A write takes effect at once where it is made: read back in the same handler, it is the new value. The service then confirms it and tells the other placements, the background script and the markup.
+- A write larger than the size limits is refused by the service, the value goes back to what it was, and the log says so.
+- The interface script writes at most 10 times a second for each placement.
+- Changes inside a list or a record are checked as a whole when the handler finishes; one that does not match the declaration goes back to what it was, and the log says so.
+
+<a id="runtime-data"></a>
+
+## Runtime data
+
+The built-in objects give the system's live data. Components read them and never write them. A field without a value is `nil`, words that would be empty included.
+
+> The markup reads every object below. The interface script reads `Battery`, `Power`, `Media`, `System`, `Network`, `Keyboard`, `Wallpaper`, `User`, `Session` and `Settings`; for the time, it uses `os.date`. The background script reads only `Session`, and each placement's settings (`Instances`).
+
+<a id="runtime-data-time"></a>
+
+### Time
+
+| Field | Description |
+|---|---|
+| `hour`, `minute`, `second` | Hours, minutes, seconds, as numbers. |
+| `year`, `month`, `day` | Year, month, day, as numbers. |
+| `weekday` | The day of the week, 1 for Monday to 7 for Sunday. |
+| `text` | The time as AnimeLogon's clock settings format it (12- or 24-hour), without AM/PM. |
+| `ampm` | The AM/PM marker while the clock is 12-hour and shows it; otherwise `nil`. |
+| `date` | The date in the clock settings' date style. |
+| `long` | The regional format's long date. |
+| `dayname`, `monthname` | The name of the day, the name of the month. |
+| `language` | The clock's language, such as `zh-CN`, `ja-JP` or `en-US`, for words a component brings in several languages. |
+
+Fields of words are in the clock settings' language: Chinese, Japanese or English.
+
+<a id="runtime-data-battery"></a>
+
+### Battery and Power
+
+| Field | Description |
+|---|---|
+| `Battery.percent` | The charge, 0 to 100. `nil` without a battery. |
+| `Battery.level` | The charge, 0 to 1. |
+| `Battery.secondsLeft` | Seconds left on the battery, while discharging and Windows has an estimate. |
+| `Battery.saver` | Whether energy saver is on. |
+| `Battery.state` | `none`, `charging`, `discharging`, or `plugged` (on mains power and not charging: full, or held by a charge limit). |
+| `Battery.remaining`, `Battery.remainingLong` | Time left as words: `h:mm`, or written out in hours and minutes. |
+| `Battery.status` | Words saying it is charging or plugged in, while on mains power; `nil` on battery or without one. |
+| `Battery.glyph` | An icon character for the charge and whether it charges; draw it with `font="Segoe Fluent Icons"`. |
+| `Power.source` | `none` (Windows cannot tell), `battery`, or `mains` (plugged in, or a computer without a battery). |
+| `Power.status` | Words saying whether it runs on AC power or on battery; `nil` when Windows cannot tell. |
+
+<a id="runtime-data-media"></a>
+
+### Media
+
+What plays, from Windows' media controls in the session of the person who locked the computer. Needs `<media allow="read">` in `<permissions>`, and `cover` for the cover. It has values only on that person's own lock screen.
+
+| Field | Description |
+|---|---|
+| `state` | `none`, `playing`, `paused`. |
+| `title`, `artist`, `album`, `app` | The title, artist, album, and the app playing it. |
+| `position`, `duration` | Where it is and how long it is, in seconds. |
+| `progress` | How far it has played, 0 to 1. |
+| `positionText`, `durationText` | Where it is and how long it is as `m:ss` or `h:mm:ss`. |
+| `glyph` | A solid play or pause icon character. |
+| `status` | Words saying it is playing, paused or not playing. |
+| `cover` | The cover, for an `<img>`'s `src`, while its app gives one. |
+
+<a id="runtime-data-session"></a>
+
+### Session and User
+
+| Field | Description |
+|---|---|
+| `Session.state` | `locked`: a signed-in person has locked the computer; `startup`: the sign-in screen at startup, nobody signed in. |
+| `Session.user` | The account name of the person who locked the computer, while `locked`. |
+| `User.picture` | That person's account picture, for an `<img>`'s `src`. Needs `<user allow="picture">`. |
+
+<a id="runtime-data-system"></a>
+
+### System
+
+| Field | Description |
+|---|---|
+| `volume`, `mute`, `device` | The system volume (0 to 1), whether it is muted, and the output device's name as Windows shows it, while there is an output device. |
+| `brightness` | The built-in screen's brightness, 0 to 1. `nil` without a built-in screen. |
+| `cpu` | Processor time over the last second, 0 to 1. |
+| `memory`, `memoryUsed`, `memoryTotal` | Memory in use (0 to 1), and used and total in bytes. |
+| `disk`, `diskFree`, `diskTotal` | Space in use on the drive Windows is on (0 to 1), and free and total in bytes. |
+| `gpu` | The busiest engine of any graphics adapter, 0 to 1, as Task Manager counts it. `nil` where Windows keeps no such counts. |
+| `uptime` | Seconds since Windows started. |
+| `restart` | `true` while Windows waits for a restart to finish installing updates. |
+| `cpuHistory`, `memoryHistory`, `gpuHistory` | Lists of the last 60 readings, one a second, oldest first, kept since the lock screen came up, for a [chart](#graphics-chart). |
+
+<a id="runtime-data-network"></a>
+
+### Network and Keyboard
+
+| Field | Description |
+|---|---|
+| `Network.state` | `none`, `local` (a network, but not the internet), `internet`. |
+| `Network.kind` | What carries the connection to the internet: `none`, `wifi`, `ethernet`, `cellular`, `other`. |
+| `Network.name` | The Wi-Fi network's name, else the network's name as Windows shows it. |
+| `Network.signal` | The Wi-Fi signal, 0 to 1. |
+| `Keyboard.caps` | Whether Caps Lock is on. |
+| `Keyboard.language` | The input language the password box would take, such as `zh-CN` or `en-US`. |
+
+<a id="runtime-data-wallpaper"></a>
+
+### Wallpaper, Component and Panel
+
+| Field | Description |
+|---|---|
+| `Wallpaper.volume`, `Wallpaper.mute` | The theme's background music's volume (0 to 1, of what the theme and the settings give it) and whether it is muted, while the theme has background music. |
+| `Component.page`, `Component.pages` | This placement's page and how many there are; see [Buttons, sliders and keys](#interaction-pages). |
+| `Panel.width`, `Panel.height` | The width and height of the box of the panel it is in, in em; 0 where the panel is as large as what it holds. Read only inside a panel. |
+
+<a id="runtime-data-private-data"></a>
+
+### Notifications, Calendar and Focus
+
+The personal data of the person who locked the computer, with values only on that person's own lock screen, and only when declared in `<permissions>` (`<notifications allow="read">`, `<calendar allow="read">`, `<focus allow="read">`). Windows gives notifications and calendars only where Settings > Privacy & security > Notifications and > Calendar let apps read them; otherwise they have no value.
+
+| Field | Description |
+|---|---|
+| `Notifications.count` | How many notifications are in the notification center. |
+| `Notifications.latest` | The newest five, each `{app, title, text, minutesAgo}`: `title` is the first line, `text` the rest. |
+| `Calendar.title`, `Calendar.location` | The title and place of the next event within a week that has not ended. |
+| `Calendar.allDay` | Whether it is an all-day event. |
+| `Calendar.minutes` | Minutes until it starts, rounded up; 0 once it has. |
+| `Calendar.ongoing` | Whether it has started. |
+| `Calendar.time` | When it starts, in the clock's style; not for an all-day event. |
+| `Calendar.dayname`, `Calendar.today` | The name of the day it starts, and whether that is today. |
+| `Focus.active` | Whether a focus session runs. |
+| `Focus.doNotDisturb` | Whether Do not disturb is on. |
+
+<a id="runtime-data-component-data"></a>
+
+### The component's data
+
+| Name | Description |
+|---|---|
+| `Settings` | This placement's settings; see [Settings](#settings). |
+| `Feed`, `Store` | What the person fills in and the component's own data; see [Data](#data). |
+| a `<fetch>`'s `id`, `Fetch` | What it fetched and how fetching went; see [Network and fetching](#network-fetch). |
+| `Secret.<id>` | Whether a token is filled in; see [Tokens](#network-secret). |
+| `Service.ready` | `true` while the background script runs and takes calls. |
+
+<a id="frontend"></a>
+
+## The interface script
+
+An interface script is Lua 5.4 in `<script lang="lua">` (without `context`). It holds the state of the component's interface, such as which page shows, whether a part is open, or how far a little game has got; the markup reads its global variables by their names.
+
+Most components need none: `<meta pages>`, built-in methods, the Feed and the background script do most things. Write one when what the interface does next depends on more than one press.
+
+```svelte
+<meta format="2" name="Notes" author="Your name" category="text"/>
 
 <feed>
-  <list id="tasks" label="Tasks" max="100">
-    <text id="title" label="Task" max="200" required="true"/>
-    <toggle id="done" label="Done"/>
+  <list id="notes" label="Notes" max="20">
+    <text id="text" label="Note" max="200" required="true"/>
   </list>
 </feed>
 
-<script lang="lua" context="service">
-  local function count()
-    local left = 0
-    for _, t in ipairs(store.tasks or {}) do
-      if not t.done then left = left + 1 end
-    end
-    store.left = left
+<var>
+  <number id="page" default="1"/>
+</var>
+
+<permissions>
+  <keys key="space" action={toggle()} description="Space opens or closes the note"/>
+</permissions>
+
+<script lang="lua">
+  open = false                       -- a plain global: the markup reads it; gone when the lock screen goes
+  count = #(Feed.notes or {})
+
+  function turn(by)                  -- on:click={turn(1)} calls this
+    page = (page - 1 + by) % math.max(count, 1) + 1   -- page is a <var> variable: checked, and kept across lock screens
   end
 
-  function service.finish(i)              -- on:press={service.finish(i)} calls this
-    local t = store.tasks and store.tasks[i]
-    if not t then return nil, "gone" end
-    t.done = not t.done
-    count()
+  function toggle()
+    open = not open
+  end
+
+  onChange(function(object)          -- the Component data page or another placement changed the notes
+    if object == "Feed" then
+      count = #(Feed.notes or {})
+      page = 1
+    end
+  end)
+</script>
+
+<div anchor="top-right" size="4">
+  <p class="row">
+    <button on:click={turn(-1)}>‹</button>
+    <span>{page} / {count}</span>
+    <button on:click={turn(1)}>›</button>
+  </p>
+  {#if open and Feed.notes}
+    <p class="note" transition:fade>{Feed.notes[page] and Feed.notes[page].text}</p>
+  {/if}
+</div>
+
+<style>
+  .row { display: flex; gap: 0.3em; }
+  .note { max-width: 10em; line-clamp: 3; }
+</style>
+```
+
+<a id="frontend-where"></a>
+
+### Where it runs
+
+- Each placement's script runs in a Lua state of its own; the placements of one component on the screen share one isolated process, apart from the lock screen. That process has no access to files, other programs, the registry or the network.
+- The script starts as a screen with the component comes up (the sign-in screen at startup and a lock screen alike) and ends as it goes.
+- The markup is drawn at once, without waiting for the script. Until the script's first run ends, its global variables are `nil`. A `<var>` variable kept at the last lock screen has its kept value from the start; otherwise it has its default once the script has first run. Write the markup so that `nil` draws something sensible, such as `{@const p = page or 1}`.
+
+<a id="frontend-globals"></a>
+
+### What the markup reads
+
+The markup reads the script's global variables as they are at the end of each run: the script's first run, a handler finishing, or a handler waiting for the background script. Only the names the markup reads are sent, and only when they change.
+
+- A local (`local page = 1`) is invisible to the markup.
+- A global is a number, a string, `true` or `false`, or a table that is a list or a record. Anything else (a function, a table holding itself) reads as `nil` in the markup, and the log says so.
+- A global is never a reserved name; see [The file](#file-reserved).
+
+<a id="frontend-lua"></a>
+
+### The Lua it may use
+
+Lua 5.4 with `string` (without `string.dump`), `table`, `math`, `utf8`, `coroutine`, `os.time`, `os.date`, `os.clock`, `load` of text only, and `require "name"`, which runs `lib/name.lua` of the component's folder (names of lowercase letters, digits and `_`). There is no `io`, no other `os` function, no `debug` and no `package`, and no precompiled Lua.
+
+<a id="frontend-api"></a>
+
+### What it has
+
+| Name | Description |
+|---|---|
+| global variables, `<var>` variables | What the markup reads by name. `<var>` variables are checked against their types and kept across lock screens; see [Data](#data-var). |
+| `Feed`, `Store` | Reads and writes of declared keys; for the rules, see [Data](#data-writes). |
+| `Settings` | This placement's settings, read-only. |
+| `Session`, `Battery`, `Power`, `Media`, `System`, `Network`, `Keyboard`, `Wallpaper`, `User` | Read-only, as the markup reads them. `Media` and `User` need their declarations. See [Runtime data](#runtime-data). |
+| a `<fetch>`'s `id`, `Fetch` | What it fetched and how fetching went, read-only; see [Network and fetching](#network-fetch). |
+| `Secret.<id>` | A token object once filled in, otherwise `nil`. In the interface script, `:read()` gives the empty string `""`. |
+| `Service.name(…)` | Calls the background script; see [Calling the background script](#frontend-service). `Service.ready` is `true` while it runs. |
+| built-in methods | Such as `Media.pause()` and `Component.nextPage()`: only those declared, at most 10 a second for each placement. See [Built-in methods](#interaction-methods). |
+| `onChange(fn)` | `fn(object)` when data changes: `object` is `"Feed"`, `"Store"`, `"Session"`, `"Battery"`, `"Media"` and so on. |
+| `every(seconds, fn)`, `after(seconds, fn)` | `fn` every so many seconds, or once after so many; at least 1 second. |
+| `json`, `xml`, `rss`, `ics` | Decoders for text; see [Network and fetching](#network-decode). |
+| `print(…)` | A line in the log: `%ProgramData%\AnimeLogon\logs\frontends\<component id>.log`. |
+
+The script never runs once a frame. For motion, use CSS transitions and keyframes, and the markup's transitions and counting numbers; see [Motion](#motion).
+
+<a id="frontend-from-markup"></a>
+
+### Called from the markup
+
+- A button's `on:click={name(…)}` and its other events run the script's global function `name`, with the values as the component shows them when it is pressed.
+- `<keys action={name(…)}>` runs it when the declared key is pressed.
+- `<input type="range" bind:value={name}>` sets the variable `name` from 0 to 1 as it is dragged, and the slider follows at once.
+
+When a name the markup, a `<keys>` or a `<signal>` calls is not a function of the script, that call is not made, and the log says why.
+
+<a id="frontend-service"></a>
+
+### Calling the background script
+
+`Service.name(…)` calls the background script's `Service.name` function and waits for its answer: what that function returns, or `nil` and why on a failure: `unavailable`, `timeout`, `undefined`, `error`, or the function's own reason.
+
+- What the call changes in the Feed and the store is there before the answer arrives.
+- It is called from a handler or the script's first run, not from a coroutine of the script's own.
+
+<a id="frontend-signal"></a>
+
+### Notices from the background script
+
+The background script can tell the interface script of something that happened once, such as "synced" or "failed", with a signal. Declare the signal and its handler at the top of the file:
+
+```svelte
+<signal name="refresh" handler={onRefresh}/>
+
+<script lang="lua">
+  function onRefresh(value)
+    note = value.text
+  end
+</script>
+```
+
+- `handler` names a function of the interface script, which takes the signal's value.
+- The background script calls `Signals.refresh(value)` to send it to every placement of the component, or `Signals.refresh(value, instance)` to one. `value` may be any plain value.
+- A signal not declared does not exist. At most 20 a second. It needs both a background script and an interface script. At most 32 signals.
+- Keep what should last in the store or the Feed; a signal is only a notice.
+
+<a id="frontend-limits"></a>
+
+### Limits and failures
+
+- Each placement's script has 16 MB of memory; each run may take a few million Lua instructions, some hundredths of a second, and is stopped beyond that.
+- An error stops only the function it happens in, and is logged.
+- An interface script that crashes, cannot start or runs too long three times in a row is not started again until the component is updated; the markup still shows, and `<var>` keeps what was kept.
+- With Interactive lock screen content off, the scripts still run, but presses do nothing and no key is taken.
+- `component_check` refuses a script that does not compile, and notes variables the markup reads that the script does not seem to set.
+
+<a id="backend"></a>
+
+## The background script
+
+A background script is Lua 5.4 in `<script lang="lua" context="service">`. It draws nothing, and does what the markup and the interface script cannot:
+
+- fetch data from the network, or control devices in the local network; see [Network and fetching](#network);
+- read the tokens the person fills in on the Component data page;
+- answer other programs' calls and send them events; see [Talking to other programs](#namespace);
+- work data out once for every placement.
+
+To show what the person fills in, or to tick and count on the lock screen, no background script is needed: the markup reads the Feed itself, and the interface script writes the Feed and the store directly. To fetch from fixed addresses on a schedule, reach first for [`<fetch>`](#network-fetch), which needs no script.
+
+```svelte
+<meta format="2" name="Quote of the day" author="Your name" category="text"/>
+
+<permissions>
+  <http url="https://api.example.com/quotes/*" description="Fetches a random quote"/>
+</permissions>
+
+<store>
+  <text id="quote" default="" max="500"/>
+  <text id="by" default="" max="100"/>
+</store>
+
+<script lang="lua" context="service">
+  local function load()
+    local res, why = fetch("https://api.example.com/quotes/random")
+    if not (res and res.ok) then
+      print("no quote this time: " .. tostring(why or res.status))  -- the store keeps the last one
+      return nil, why or "failed"
+    end
+    local q = json.decode(res.body) or {}
+    Store.quote = q.text or ""
+    Store.by = q.author or ""
     return true
   end
 
-  on_change(count)                         -- the Feed page changed the tasks
-  count()
-</script>
-
-<panel anchor="top-left" size="4">
-  {#each store.tasks as t, i}
-    <line>
-      <button on:press={service.finish(i)} pressed:scale="0.97" pending:opacity="0.5">
-        <text strike={t.done}>{t.title}</text>
-      </button>
-    </line>
-  {/each}
-</panel>
-```
-
-**Where it runs.** One backend runs for each component, however many placements of it the screens
-show. It starts when a screen with the component comes up: on a lock screen, in the session of the
-person who locked the computer, as that person; on the start-up screen, where nobody is signed in,
-as the system. Either way it runs in an isolated process with no access to files, other programs,
-the registry or the network of its own (its requests go through AnimeLogon, [The network](#the-network)),
-and it never draws anything. It runs only while a lock screen or the
-start-up screen is up, never on the desktop, and ends a minute after the screen goes, unless the
-screen comes back first. A backend started for one screen is never used for another: when the start-up
-screen gives way to a person's lock screen, or the other way round, it ends and another starts. The
-start-up screen has a backend too, but it can never reach the network.
-
-**What it may use.** Lua 5.4 with `string` (without `string.dump`), `table`, `math`, `utf8`,
-`coroutine`, `os.time`, `os.date` and `os.clock`, `load` of text only, and `require "name"`, which
-runs `lib/name.lua` of the component's own folder (names of lowercase letters, digits and `_`). There
-is no `io`, no other `os` function, no `debug`, no `package`, and no precompiled Lua anywhere.
-
-| Name | What it is |
-|---|---|
-| `store`, `private` | The component's store, which the markup reads, and a block of its own nobody else reads or writes ([The Feed and the store](#the-feed-and-the-store)). Plain tables: change them, fields inside them too. When a function of the backend has run, what changed is written key by key, checked as every write is. A key the service does not keep (a value its Feed module does not take, a function, a table holding itself) is put back. |
-| `function service.name(args..., caller)` | A function the markup calls. What it returns is the answer; `return nil, "why"` is a failure. `caller` is the placement that called: `{id, theme, display, settings}`. |
-| `instances` | The placements on the screens, each `{id, theme, display, settings}`; `settings` as the markup reads them. |
-| `on_instances(fn)` | `fn(instances)` when the placements change: a theme changed, a display came or went. |
-| `on_change(fn)` | `fn(keys, from)` when the Feed page or a push channel changed the store while the backend runs; `from` is `"feed"` or `"push"`. |
-| `on_push`, `channels`, `emit` | Push channels ([Push channels](#push-channels)). |
-| `every(seconds, fn)`, `after(seconds, fn)` | `fn` every so many seconds, or once after so many; at least 1 second. |
-| `on_stop(fn)` | `fn()` as the backend ends. It has 5 seconds. |
-| `signal(name, value, placement)` | A one-time word to the frontend scripts, which hear it with `on_signal` ([The frontend script](#the-frontend-script)): to `placement` (one of `instances`, or its `id`), or to every placement without one. At most 20 a second; use the store for anything that should last. |
-| `session` | `state`: `"locked"` or `"startup"`; `user`, the account name of the person who locked the computer. |
-| `print(...)` | A line in the backend's log: `%LOCALAPPDATA%\AnimeLogon\backends\<id>.log` for a lock screen, `%ProgramData%\AnimeLogon\logs\backends\<id>.log` for the start-up screen; 256 KB each, then the older half is kept as `.old`. Errors and their place in the script go there too. |
-| `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
-| `fetch(url, options)`, `ws.connect(url, options)` | The network: [The network](#the-network). On the start-up screen always `nil, "offline"`. |
-| `secret` | `secret.<id>` is `true` for each `<secret>` the person has filled in, `nil` otherwise; never the value. |
-| `xml.decode`, `rss.decode`, `ics.decode` | XML, an RSS or Atom feed, an iCalendar file read into Lua values ([Decoding text](#decoding-text)). |
-| `picture(bytes, side)` | An image's bytes made into a picture the markup shows ([Pictures from the network](#pictures-from-the-network)). |
-
-The whole script runs once as the backend starts: set up there, then it waits for calls, timers and
-changes. Each of those runs as a coroutine of its own, so one that waits holds nothing else up.
-
-**Calls.** A button calls its backend with `on:press={service.name(...)}`, and the same for
-`on:longpress`, `on:wheel-up` and `on:wheel-down` ([Buttons](#buttons)); the arguments are their
-values as the component shows them when it is pressed. While the call is out, the button and what it
-holds take their `pending:` attributes, as they take `hover:` and `pressed:`. The answer arrives after
-what the call changed in the store, so the component already shows the new data when the button lets
-go of `pending:`. A call waits up to 3 seconds for a backend that is still starting and 10 seconds for
-its answer. It fails with `unavailable` when no backend runs (none is running, it stopped, or the
-person's session is not there to run it), with `timeout` when it takes too long, and with `undefined`
-when the backend has no such function. The markup reads `service.ready`, `true` while the backend is up.
-
-**Limits and failures.** A backend has 64 MB of memory and a share of the processor. Each run of it --
-the script as it starts, a call, a timer -- may take some tens of millions of Lua instructions, about a
-fraction of a second; one that takes more is stopped and its call answered `timeout`. An error stops
-only the function it happens in: it is logged, and a call it was answering fails with `error`. A
-backend that crashes, cannot start, or runs too long three times in a row is not started again until
-the component is updated; the component still shows its store meanwhile. Each of those failures is a
-line in its log, which the component library shows ([Troubleshooting on a computer](#troubleshooting-on-a-computer)).
-Try all of this on the desktop first with `component_dev` ([Developing with component_dev](#developing-with-component_dev)).
-
-`component_check` refuses a script that does not compile, giving its line in `component.alc`, and warns
-about functions the markup calls that the script does not seem to define. The import refuses it too.
-
-## The network
-
-A backend may fetch data from the internet or talk to a server in the local network, but only once
-somebody has signed in and locked the computer, only to the addresses the component lists in
-`<network>`, and only while the setting "Allow components to use the network" is on (it is by
-default). The requests leave from a separate AnimeLogon process in the person's session, with their
-proxy and VPN; the backend itself has no network. On the start-up screen, before anybody signs in,
-`fetch` and `ws.connect` always answer `nil, "offline"`.
-
-```svelte
-<network>
-  <allow url="https://api.open-meteo.com/v1/*" label="Reads the weather for the places you choose"/>
-  <allow url="https://*.example.com/feeds/*" label="Reads the example.com news feeds"/>
-  <allow url="http://192.168.1.20:8080/*" label="Your printer's status page"/>
-  <allow host="feed.ha" label="Your Home Assistant"/>
-</network>
-```
-
-**The list.** Each `<allow>` has a `label` that tells the person what the address is for: the install
-confirmation lists every address with it, those in the local network apart. At most 32 entries.
-
-- `url="scheme://host[:port][/path]"`: the scheme is `https`, `http` (for `fetch`) or `wss`, `ws` (for
-  `ws.connect`), always written. Without a port, the scheme's own (443 or 80); without a path, every
-  path. `*` in the path stands for any characters, `/` included. A request matches when its scheme,
-  host and port are the entry's and its path matches; its query is not looked at.
-- The host may start with `*.`: `*.example.com` covers every subdomain of `example.com` at any depth,
-  but not `example.com` itself, which is an entry of its own. What follows `*.` may not be a public
-  suffix, a name under which anybody can register one (the [Public Suffix List](https://publicsuffix.org)):
-  `*.com`, `*.co.uk`, `*.github.io` and `*.local` are refused. `*` stands only for the whole leftmost
-  label: `a*.example.com` and `api.*.example.com` are refused.
-- An IP address is written whole (`192.168.1.20`, `[fe80::1]`), never with a wildcard. A machine's
-  name (`nas`, `homeassistant.local`) is written whole too.
-- Entries with a private, loopback or link-local address, a name of one label, or a name under
-  `.local`, `.lan`, `.home.arpa`, `.internal` or `.localhost` are local-network entries. A request to an
-  internet entry whose name leads to such an address is refused.
-- `host="feed.<id>"` names a `<host>` module of the component's `<feed>`: the address the person
-  enters there (`http://192.168.1.10:8123`), with every path, over its scheme and the WebSocket scheme
-  beside it (`http` and `ws`, `https` and `wss`). Only the person writes it; a backend's or a push
-  channel's write of it is refused. Until it is filled in, it allows nothing.
-
-**fetch(url, options)** sends an HTTP request and waits for the answer, without holding up anything
-else the backend does. `options` may give `method` (`GET`, the default, `HEAD`, `POST`, `PUT`,
-`PATCH`, `DELETE`, `OPTIONS`), `headers` (a table of names and values), `body` (a string; not for `GET`
-or `HEAD`), `timeout` (1 to 8 seconds, the default 8, so that a call waiting on a request is
-answered within the 10 seconds a call has) and `binary` (`true`: the body comes back as the bytes it
-is, for `picture`). Headers that are AnimeLogon's to send (`Host`,
-`Content-Length`, `Connection` and the like) are refused.
-
-It answers `res`: `res.ok` (`true` for a status from 200 to 299), `res.status`, `res.headers` (by
-lowercase name), `res.body` (text: bytes that are not UTF-8 read as U+FFFD; with `binary`, the bytes
-as they came; at most 4 MB) and
-`res.url` (where it ended up). Redirects are followed, at most 5, and each one is checked against the
-list as the first address was. A request that gets no answer gives `nil, why, detail`:
-
-| why | When |
-|---|---|
-| `offline` | the start-up screen, the setting off, or the network process is not there |
-| `invalid` | the address or the options are not ones it takes |
-| `blocked` | the address, or a redirect, is not on the list, or leads from an internet entry into the local network |
-| `secret` | a `{secret.<id>}` that is not filled in, or would go where it may not |
-| `busy` | more than 4 requests of the component at once, or 60 in a minute |
-| `timeout` | no answer in time |
-| `too large` | an answer larger than 4 MB |
-| `failed` | the name, the connection, the server's certificate or the server failed |
-
-```lua
-local res, why = fetch("https://api.open-meteo.com/v1/forecast?latitude=31.2&longitude=121.5&current=temperature_2m")
-if res and res.ok then
-  store.temp = json.decode(res.body).current.temperature_2m
-else
-  print("no weather this time: " .. tostring(why or res.status))  -- the store keeps the last one
-end
-```
-
-**ws.connect(url, options)** opens a WebSocket (`wss://`, `ws://`; `options` may give `headers` and
-`timeout`) and waits until it is open. It answers a connection, or `nil, why, detail`:
-`c:send(text)` sends a text message, `c:onMessage(fn)` calls `fn(text)` for each text message that
-comes (binary ones are not passed on; at most 1 MB a message, 20 a second on average), `c:onClose(fn)`
-calls `fn(why)` when the server or the network closes it, and `c:close()` closes it. A backend has at
-most 8 open; they all close when it ends.
-
-**Secrets.** A personal token or a private link is a `<secret>` module of the `<feed>`: the person
-enters it on the Feed page, which never shows it again, and it is kept apart from the store,
-encrypted. Neither the markup nor the backend ever has its value: the backend sees `secret.<id>` as
-`true` once it is filled in, and writes `{secret.<id>}` where the value goes -- in the address, a
-header or the body of a request, or a message it sends on a socket. AnimeLogon's network process puts
-the value in, and only for addresses the secret's `bind` covers and the list allows; anywhere else the
-request fails with `secret`. The value is taken out again of whatever comes back: an answer that holds
-it reads `{secret.<id>}` instead. A secret's id is never a store key: when a run of the backend sets
-`store.<that id>`, nothing it wrote to the store in that run is kept, and its log says why.
-
-```svelte
-<feed>
-  <secret id="token" label="API token" bind="https://api.todoist.com/*"/>
-  <host id="ha" label="Home Assistant address" schemes="http https"/>
-  <secret id="ha_token" label="Home Assistant access token" bind="feed.ha"/>
-</feed>
-<network>
-  <allow url="https://api.todoist.com/*" label="Reads and closes your Todoist tasks"/>
-  <allow host="feed.ha" label="Your Home Assistant"/>
-</network>
-<script lang="lua" context="service">
-  if secret.token then
-    local res = fetch("https://api.todoist.com/rest/v2/tasks", { headers = { Authorization = "Bearer {secret.token}" } })
+  function Service.next()          -- on:click={Service.next()} calls this
+    return load()
   end
+
+  load()
+  every(3600, load)
 </script>
+
+<div anchor="bottom" size="3">
+  <button on:click={Service.next()}>{Store.quote ~= "" and Store.quote or "…"}</button>
+  <p class="by">{Store.by}</p>
+</div>
+
+<style>
+  button { max-width: 20em; line-clamp: 3; transition: opacity 0.2s; }
+  button:state(pending) { opacity: 0.5; }
+  .by { margin-top: 0.3em; font-size: 0.6em; opacity: 0.7; }
+</style>
 ```
 
-All of this is checked when the component is imported and by `component_check`: the list's rules,
-the public suffixes, that every `host` and `bind` names a `<host>` module, and that a component with
-secrets has a list. The backend's log gets a line for every request (the address as the script wrote
-it, with `{secret.<id>}`, never a value), what it answered and how long it took.
+<a id="backend-where"></a>
 
-## Declared sources
+### Where it runs
 
-Most data from the internet needs no script: declare where it comes from in `<sources>`, and
-AnimeLogon fetches it while a person's lock screen is up and keeps it in the store. The requests go
-the way a backend's `fetch` goes: to addresses on the `<network>` list, with secrets put in only where
-they are bound, and never on the start-up screen, which shows what was fetched last.
+- One background script runs for each component, however many placements of it the screens show.
+- It starts as a screen with the component comes up: on a lock screen, in the session of the person who locked the computer, as that person; on the sign-in screen at startup, where nobody is signed in, as the system.
+- Either way it runs in an isolated process with no access to files, other programs or the registry, and no network of its own (AnimeLogon makes its requests).
+- It runs only while a lock screen or the sign-in screen at startup is up, never on the desktop, and ends a minute after the screen goes, unless the screen comes back first.
+- A background script started for one screen is never used for another: when the sign-in screen at startup gives way to a person's lock screen, or the other way round, it ends and another starts.
+- On the sign-in screen at startup, the background script never reaches the network.
+
+<a id="backend-lua"></a>
+
+### The Lua it may use
+
+As the interface script's: Lua 5.4 with `string` (without `string.dump`), `table`, `math`, `utf8`, `coroutine`, `os.time`, `os.date`, `os.clock`, `load` of text only, and `require "name"` for `lib/name.lua`. There is no `io`, no other `os` function, no `debug` and no `package`.
+
+The whole script runs once as it starts, to set up; then it waits for calls, timers and changes. Each call, timer and change runs as a coroutine of its own, so a handler waiting on the network holds nothing else up.
+
+<a id="backend-api"></a>
+
+### What it has
+
+| Name | Description |
+|---|---|
+| `Store`, `Feed` | The component's data: reads and writes of declared keys; see [Data](#data-writes). |
+| `Private` | Data only the background script reads and writes, with no declaration. |
+| `function Service.name(…, caller)` | A function the markup, the interface script, keys and other programs call; see [Calls](#backend-calls). |
+| `Instances` | The placements on the screens, each `{id, theme, display, settings}`, `settings` as the markup reads them. |
+| `onInstances(fn)` | `fn(Instances)` when the placements change: a theme changed, a display came or went. |
+| `onChange(fn)` | `fn(object, keys, from)` when someone else changes the Feed or the store while the background script runs: `object` is `"Feed"` or `"Store"`, `keys` the keys that changed, and `from` is `"page"` (the Component data page) or `"screen"` (an interface script). |
+| `every(seconds, fn)`, `after(seconds, fn)` | `fn` every so many seconds, or once after so many; at least 1 second. |
+| `onStop(fn)` | `fn()` as the background script ends; it has 5 seconds. |
+| `Signals.<name>(value[, instance])` | A notice to the interface script; see [The interface script](#frontend-signal). |
+| `Events.<name>(text)` | An event to other programs; see [Talking to other programs](#namespace-events). |
+| `Session` | `state`: `"locked"` or `"startup"`; `user`: the account name of the person who locked the computer. |
+| `Secret.<id>` | A token the person filled in; `:read()` gives the value. See [Tokens](#network-secret). |
+| `fetch(url, options)`, `ws.connect(url, options)` | An HTTP request, a WebSocket; see [Network and fetching](#network-fetch-function). On the sign-in screen at startup, always `nil, "offline"`. |
+| a `<fetch>`'s `id`, `Fetch.<id>`, `Fetch.<id>.of(instance)` | What a `<fetch>` fetched and how it went; see [Network and fetching](#network-fetch). |
+| `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
+| `xml.decode`, `rss.decode`, `ics.decode` | XML, an RSS or Atom feed, an iCalendar file, read into Lua values; see [Decoding text](#network-decode). |
+| `picture(bytes, side)` | An image's bytes made into a picture the markup shows; see [Pictures from the network](#network-picture). |
+| `print(…)` | A line in the log; see [Logs](#backend-logs). |
+
+<a id="backend-calls"></a>
+
+### Calls
+
+A background script's `function Service.name(…)` is called from:
+
+- a button's events in the markup: `on:click={Service.name(…)}`, and `on:longpress`, `on:wheel-up`, `on:wheel-down`;
+- the interface script: `Service.name(…)`; see [The interface script](#frontend-service);
+- `<keys action={Service.name(…)}>`;
+- an `<action handler={Service.name}>` in `<namespace>`; see [Talking to other programs](#namespace).
+
+Rules:
+
+- The arguments are the values as the component shows them. The last argument, `caller`, is the placement that called: `{id, theme, display, settings}`.
+- What the function returns is the answer; `return nil, "why"` is a failure.
+- While the call is out, the button and what it holds take their `pending:` attributes. The answer arrives after what the call changed in the Feed and the store, so the component already shows the new data when the button lets go of `pending:`.
+- A call waits up to 3 seconds for a background script that is still starting, then up to 10 seconds for its answer.
+- It fails with `unavailable` (no background script runs, it stopped, or the person's session is not there), `timeout` (it took too long), `undefined` (there is no such function) or `error` (the function failed).
+- The markup reads `Service.ready`, `true` while the background script runs.
+- `component_check` notes functions the markup calls that the background script does not seem to define.
+
+<a id="backend-limits"></a>
+
+### Limits and failures
+
+- A background script has 64 MB of memory and a share of the processor.
+- Each run of it (the whole script as it starts, a call, a timer) may take some tens of millions of Lua instructions, a fraction of a second; one that takes more is stopped, and the call it was answering fails with `timeout`.
+- An error stops only the function it happens in and is logged; the call it was answering fails with `error`.
+- A background script that crashes, cannot start or runs too long three times in a row is not started again until the component is updated; the component still shows the data it has.
+
+Try it on the desktop first with `component_dev`; see [Developing and debugging](#tools-component-dev).
+
+<a id="backend-logs"></a>
+
+### Logs
+
+What `print` writes, errors with their place in the script, and every network request (its address, what it answered and how long it took) go to the background script's log:
+
+| Screen | Log file |
+|---|---|
+| Lock screen | `%LOCALAPPDATA%\AnimeLogon\backends\<component id>.log`, in the profile of the person who locked the computer |
+| Sign-in screen at startup | `%ProgramData%\AnimeLogon\logs\backends\<component id>.log` |
+
+Each log holds at most 256 KB; beyond that, the older half is kept as an `.old` file. The app's Components page shows these logs and the last crash under Troubleshooting in a component's details; see [Developing and debugging](#tools-troubleshooting).
+
+<a id="network"></a>
+
+## Network and fetching
+
+<a id="network-conditions"></a>
+
+### When a component may use the network
+
+A component reaches the network only while all of these hold:
+
+- Somebody has signed in and locked the computer. On the sign-in screen at startup there is never a network: `fetch` and `ws.connect` answer `nil, "offline"`, a `<fetch>` fetches nothing, and the component shows what was fetched last.
+- The address is one `<permissions>` declares.
+- Settings › Components › Allow components to use the network is on (it is by default).
+
+The requests leave from a separate AnimeLogon process in the person's session, with their proxy and VPN; the component's scripts have no network of their own.
+
+<a id="network-addresses"></a>
+
+### Declaring addresses
 
 ```svelte
-<meta format="2" name="Weather" author="you"/>
+<permissions>
+  <http url="https://api.open-meteo.com/v1/*" description="Fetches the weather for the place you choose"/>
+  <http url="https://*.example.com/feeds/*" description="Reads the example.com news feeds"/>
+  <http url="http://192.168.1.20:8080/*" description="Reads the printer's status page"/>
+  <http host={Feed.ha} description="Your Home Assistant"/>
+  <websocket url="wss://stream.example.com/*" description="Live scores"/>
+</permissions>
+```
+
+- `<http>` is for `fetch` and `<fetch>` (`https`, `http`); `<websocket>` for `ws.connect` (`wss`, `ws`).
+- Each needs a `description` (at most 200 characters) saying what it is for. The install confirmation lists every address with it, those in the local network apart. At most 32.
+- `url="scheme://host[:port][/path]"`: the scheme is always written. Without a port, the scheme's own (443 or 80); without a path, every path. `*` in the path stands for any characters, `/` included. A request is allowed when its scheme, host and port are the entry's and its path matches; its query is not looked at.
+- The host may start with `*.`: `*.example.com` covers every subdomain of `example.com` at any depth, but not `example.com` itself, which is an entry of its own. What follows `*.` may not be a public suffix, a name under which anybody can register one (the [Public Suffix List](https://publicsuffix.org)): `*.com`, `*.co.uk`, `*.github.io` and `*.local` are refused. `*` stands only for the whole leftmost label: `a*.example.com` and `api.*.example.com` are refused.
+- An IP address is written whole (`192.168.1.20`, `[fe80::1]`), never with a wildcard. A machine's name (`nas`, `homeassistant.local`) is written whole too.
+- Private, loopback and link-local addresses, names of one label, and names under `.local`, `.lan`, `.home.arpa`, `.internal` or `.localhost` are local-network addresses. A request to an internet entry whose name leads to such an address is refused.
+- `host={Feed.<id>}` names a `<host>` module of the Feed: it allows the address the person fills in on the Component data page (such as `http://192.168.1.10:8123`), with every path. Until it is filled in, it allows nothing. The person alone writes that address.
+
+The import and `component_check` check all of these rules.
+
+<a id="network-fetch"></a>
+
+### fetch: fetching without a script
+
+Most data from the network needs no script: declare where it comes from with `<fetch>`, and AnimeLogon fetches it on a schedule while a lock screen is up and keeps it.
+
+```svelte
+<meta format="2" name="Weather" author="Your name" category="weather"/>
 
 <settings>
   <place id="where" label="Place" default="31.23,121.47"/>
 </settings>
 
-<network>
-  <allow url="https://api.open-meteo.com/v1/*" label="Reads the weather for the places you choose"/>
-</network>
+<permissions>
+  <http url="https://api.open-meteo.com/v1/*" description="Fetches the weather for the place you choose"/>
+</permissions>
 
-<sources>
-  <http id="wx" every="30m"
-        url="https://api.open-meteo.com/v1/forecast?latitude={settings.where.lat}&amp;longitude={settings.where.lon}&amp;current=temperature_2m">
-    <number id="temp" json="current.temperature_2m"/>
-  </http>
-</sources>
+<fetch id="wx" type="json" every="30m"
+       url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;current=temperature_2m"/>
 
-<panel anchor="top-right" size="4">
-  <text>{store.wx and store.wx.temp and math.floor(store.wx.temp + 0.5) .. "°" or "--°"}</text>
-</panel>
+<div anchor="top-right" size="4">
+  <p>{wx and wx.current and round(wx.current.temperature_2m) .. "°" or "--°"}</p>
+</div>
 ```
 
-| Source | What it keeps in `store.<id>` |
+What it fetches is kept whole, and read by its `id` in the markup and both scripts, such as `wx.current.temperature_2m`. Scripts cannot set it.
+
+| Attribute | Description |
 |---|---|
-| `<http id url every>` | JSON. Each `<number>`, `<text>`, `<toggle>` or `<value>` child has an `id` and a `json` path into the answer, as JavaScript writes it (`current.temperature_2m`, `daily.time[0]`, items counted from 0), and keeps what it finds there under its `id`: a number (text that reads as one too), text (at most `max` characters, 1000 by default), `true` or `false`, or any value (a list cut to `max` items, 100 by default). At least one; at most 32. `<header name value>` children send headers (at most 8). |
-| `<rss id url every max>` | A feed: `title`, `link`, and `items`, at most `max` (20; at most 100), each `{title, link, date, summary, image}`, as `rss.decode` gives them with summaries cut to 300 characters. |
-| `<calendar id url every days max>` | An iCalendar file: `name`, and `events` from today's midnight for `days` days (7; at most 62), at most `max` (50; at most 200), each `{summary, location, start, finish, all_day}`, recurring events expanded. |
-| `<image-url id url every size>` | A picture: `picture` (for an `<image>`'s `src`), `width`, `height`; at most `size` pixels on its longer side (512; 16 to 1024). |
+| `id` | Required. The name its result is read by: a lowercase letter, then lowercase letters, digits and `_`, at most 32 characters; never a reserved name, a `<var>` variable, a Feed module or a store key. |
+| `type` | Required. `json`, `text`, `xml`, `rss`, `ics` or `image`; see the table below. |
+| `url` | Required. At most 512 characters, an address `<permissions>` declares; see [References in the address](#network-fetch-url). |
+| `every` | How often: a whole number and `s`, `m`, `h` or `d`, from 5 minutes to 7 days, `30m` by default. |
+| `max` | `text`: the most characters kept (1 to 65536, 65536 by default); `rss`: the most items (1 to 100, 20 by default); `ics`: the most events (1 to 200, 50 by default). |
+| `days` | `ics`: how many days of events from today's midnight (1 to 62, 7 by default). |
+| `size` | `image`: the most pixels on the picture's longer side (16 to 1024, 512 by default). |
 
-Each also keeps `updated`, when it last succeeded (`os.time()` seconds), `checked`, when it was last
-tried, and while the last try failed, `error`, why. A failure leaves the rest as it was: the lock
-screen goes on showing the last values. `every` is how often to fetch: a whole number and `s`, `m`,
-`h` or `d`, from `5m` to `7d`, `30m` when it is not given. It counts across lock screens: a source
-tried ten minutes ago is not fetched again when the screen comes up, and a failed one is tried again
-after two minutes.
+| `type` | Result |
+|---|---|
+| `json` | The value the JSON reads as. |
+| `text` | A string. |
+| `xml` | What `xml.decode` gives; see [Decoding text](#network-decode). |
+| `rss` | `{title, link, items}`, each item `{title, link, date, summary, image}`, summaries cut to 300 characters. |
+| `ics` | `{name, events}`, each event `{summary, location, start, finish, allDay}`, recurring events expanded. |
+| `image` | `{picture, width, height}`; `picture` is for an `<img>`'s `src`. |
 
-**Addresses.** `url` is an address on the `<network>` list, with its scheme and host written out. After
-the host it may take values, put in when it is fetched:
+- `<header name="…" value="…"/>` children send headers, at most 8. Headers AnimeLogon sends itself, such as `Host`, `Content-Length` and `Connection`, are refused.
+- A component has at most 16 `<fetch>`es.
+- The result must fit the store's limits (1 MB, nested 16 deep, 64 KB to a string), or the fetch counts as failed.
+- A component with `<fetch>`es and no script shows no Background script on the install confirmation. With a background script, both run in one background process, the `<fetch>`es first.
 
-- `{settings.<id>}`, `{settings.<id>.<field>}`: the placement's setting; a place as `.lat`, `.lon` or
-  `.id`. A source that names a setting is fetched once for each different value among the placements
-  on the screens, and each placement reads its own as `store.<id>` (two placements showing two cities
-  read two temperatures from the same `store.wx`). A backend sees them as `store.<id>[<key>]`, one
-  entry for each value; at most 16 are kept.
-- `{feed.<id>}`, `{feed.<id>.<field>}`: the value of a Feed module (a text, number, toggle, choice,
-  date or time; a place as `.lat`, `.lon` or `.name`). When the person changes it, the source is
-  fetched again at once.
-- `{secret.<id>}`: a `<secret>` module, put in by AnimeLogon's network process only where its `bind`
-  allows. A private calendar link that is itself the secret is written `url="{secret.<id>}"`.
+**How it went.** `Fetch.<id>.updated` is when it last succeeded and `Fetch.<id>.checked` when it was last tried (both `os.time()` seconds); while the last try failed, `Fetch.<id>.error` says why. A failure leaves the result as it was, and the lock screen goes on showing the last data.
 
-Values are percent-encoded in an address and go into a header's value as they are. A `<host>`
-module's address may start the url: `url="{feed.ha}/api/states/sun.sun"`, with
-`<allow host="feed.ha"/>` on the list. `component_check` and the import refuse a source whose address
-is not on the list, that names a setting or module the component does not have, or whose `json` path
-or `every` is not one, and a source `id` that is also a Feed module or a channel's `into`.
+**`every` counts across lock screens.** What was fetched ten minutes ago is not fetched again when the lock screen comes back; a failed fetch is tried again after two minutes.
 
-A component may have a backend script and sources together: one backend runs both, the sources
-first. A component with sources alone shows no "Background script" on the install confirmation; its
-addresses are listed as any backend's are.
+<a id="network-fetch-url"></a>
 
-## Decoding text
+#### References in the address
 
-The backend and the frontend script read fetched text with these, besides `json.decode`. Each gives
-`nil` and why for text it cannot read, never guesses, and reads at most 8 MB. None reads a DTD,
-expands an entity of its own, or fetches anything.
+After the host, `url` may hold references, filled in when it is fetched:
+
+- `{Settings.<id>}`, `{Settings.<id>.<field>}`: the placement's setting; a place as `.lat`, `.lon` or `.id`. A `<fetch>` that names a setting is fetched once for each different value among the placements on the screens, and each placement reads its own (two placements showing two cities read two temperatures). At most 16 are kept. The background script reads one placement's with `Fetch.<id>.of(instance)`.
+- `{Feed.<id>}`, `{Feed.<id>.<field>}`: a Feed module's value (a text, number, toggle, choice, date or time; a place as `.lat`, `.lon` or `.name`). When the person changes it, it is fetched again at once.
+- `{Secret.<id>}`: a token the person filled in, put in as it is by the background process. A private calendar link that is itself the token is written `url="{Secret.<id>}"`.
+
+Values put into an address are percent-encoded; values put into a header go in as they are. A `<host>` module's address may start the `url`: `url="{Feed.ha}/api/states/sun.sun"`, with `<http host={Feed.ha} …/>` declared.
+
+<a id="network-fetch-function"></a>
+
+### fetch(): requests from the background script
+
+`fetch(url, options)` sends an HTTP request and waits for the answer, without holding up anything else the background script does.
+
+```lua
+local res, why = fetch("https://api.open-meteo.com/v1/forecast?latitude=31.2&longitude=121.5&current=temperature_2m")
+if res and res.ok then
+  Store.temp = json.decode(res.body).current.temperature_2m
+else
+  print("no weather this time: " .. tostring(why or res.status))  -- the store keeps the last one
+end
+```
+
+| `options` | Description |
+|---|---|
+| `method` | `GET` (the default), `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS`. |
+| `headers` | A table of headers. Headers AnimeLogon sends itself are refused. |
+| `body` | A string; not for `GET` or `HEAD`. |
+| `timeout` | 1 to 8 seconds, 8 by default, so that a call waiting on a request is answered within its 10 seconds. |
+| `binary` | `true`: the body comes back as the bytes it is, for `picture`. |
+
+It answers `res`: `res.ok` (`true` for a status from 200 to 299), `res.status`, `res.headers` (by lowercase name), `res.body` (text, with bytes that are not UTF-8 read as U+FFFD; with `binary`, the bytes as they came; at most 4 MB) and `res.url` (where it ended up). At most 5 redirects are followed, each checked against the declared addresses.
+
+A request that gets no answer gives `nil, why, detail`:
+
+| `why` | When |
+|---|---|
+| `offline` | The sign-in screen at startup, Allow components to use the network off, or the network process is not there |
+| `invalid` | The address or the options are not ones it takes |
+| `blocked` | The address, or a redirect, is not declared, or leads from an internet entry into the local network |
+| `busy` | More than 4 requests of the component at once, or 60 in a minute |
+| `timeout` | No answer in time |
+| `too large` | An answer larger than 4 MB |
+| `failed` | The name, the connection, the server's certificate or the server failed |
+
+<a id="network-websocket"></a>
+
+### WebSocket
+
+`ws.connect(url, options)` opens a WebSocket (`wss://`, `ws://`; `options` may give `headers` and `timeout`) and waits until it is open. It answers a connection, or `nil, why, detail`:
+
+| Method | Description |
+|---|---|
+| `c:send(text)` | Sends a text message. |
+| `c:onMessage(fn)` | `fn(text)` for each text message that comes. Binary messages are not passed on; at most 1 MB a message, 20 a second on average. |
+| `c:onClose(fn)` | `fn(why)` when the server or the network closes it. |
+| `c:close()` | Closes it. |
+
+A background script has at most 8 open; they all close when it ends.
+
+<a id="network-secret"></a>
+
+### Tokens
+
+A personal token or a private link is a `<secret>` module of the Feed: the person fills it in on the Component data page, which never shows it again, and it is kept apart from the store, encrypted.
+
+```svelte
+<feed>
+  <host id="ha" label="Home Assistant address" schemes="http https"/>
+  <secret id="token" label="Access token"/>
+</feed>
+
+<permissions>
+  <http host={Feed.ha} description="Reads and switches the lights in your Home Assistant"/>
+</permissions>
+
+<script lang="lua" context="service">
+  if Secret.token then
+    local res = fetch(Feed.ha .. "/api/states", {
+      headers = { Authorization = "Bearer " .. Secret.token:read() },
+    })
+  end
+</script>
+```
+
+- `Secret.<id>` is a token object once the person fills it in, and `nil` until then. The interface script and the markup can tell from it whether it is filled in: `{Secret.token and "Connected" or "Fill in the access token"}`.
+- **`:read()` reads it.** In the background script it gives the value; in the interface script, the empty string `""`.
+- **`tostring` hides it.** `tostring(Secret.token)`, `print` of it, a log line or the markup showing it all give `<secret token>`. Only `:read()` gives the value.
+- A token object is not a string: call `:read()` to use it as one. The value it reads is a plain string, for `fetch` and `ws.connect`.
+- A `<fetch>`'s `url` and a `<header value>` may hold `{Secret.<id>}` too, put in by the background process.
+- The background script can send a token to any address `<permissions>` declares, so a component with tokens must declare its addresses. The install confirmation lists the tokens it uses.
+- Tokens are never exported, and go when the component goes.
+
+<a id="network-decode"></a>
+
+### Decoding text
+
+Besides `json.decode`, the background script and the interface script read text with these. Each gives `nil` and why for text it cannot read, never guesses, and reads at most 8 MB; none reads a DTD, expands an entity of its own or fetches anything.
 
 | Function | Gives |
 |---|---|
-| `xml.decode(text)` | The root element: `{name, attr = {name = value}, text, children = {elements...}}`. `text` is the element's own character data (CDATA included), `""` when it is only white space. Names keep their prefixes (`media:thumbnail`). UTF-8, or ISO 8859-1 and Windows-1252 when the document says so. At most 100000 elements, 64 deep. |
-| `rss.decode(text, {max})` | An RSS 0.9x, 1.0 or 2.0 feed, or an Atom feed: `{title, link, description, updated, items}`, each item `{title, link, id, date, summary, image}`, at most `max` (100; at most 1000) in the feed's order. Dates are `os.time()` seconds; titles and summaries are plain text, HTML taken out; `image` is the address of an enclosure, a thumbnail or the like. |
-| `ics.decode(text, {from, to, max})` | An iCalendar file: `{name, events}`, each event `{summary, location, description, uid, start, finish, all_day, recurring}` sorted by `start`. With `from` and `to` (`os.time()` seconds, at most a year apart) it gives each occurrence inside that window: recurring events expanded (`FREQ` from `DAILY` to `YEARLY`, with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `WKST`), with `RDATE` and `EXDATE`, and with changed and cancelled occurrences, at most `max` (200; at most 2000). Without them, each event once, as written. Times in a time zone the file defines are read in it; an all-day event starts at this computer's midnight of its day. A rule with other parts gives its first occurrence alone. |
+| `xml.decode(text)` | The root element: `{name, attr = {name = value}, text, children = {elements…}}`. `text` is the element's own character data (CDATA included), `""` when it is only white space. Names keep their prefixes (`media:thumbnail`). UTF-8, or ISO 8859-1 and Windows-1252 where the document says so. At most 100000 elements, 64 deep. |
+| `rss.decode(text, {max})` | An RSS 0.9x, 1.0 or 2.0 feed, or an Atom feed: `{title, link, description, updated, items}`, each item `{title, link, id, date, summary, image}`, in the feed's order, at most `max` (100 by default, at most 1000). Dates are `os.time()` seconds; titles and summaries are plain text, HTML taken out; `image` is the address of an enclosure, a thumbnail or the like. |
+| `ics.decode(text, {from, to, max})` | An iCalendar file: `{name, events}`, each event `{summary, location, description, uid, start, finish, allDay, recurring}`, sorted by `start`. With `from` and `to` (`os.time()` seconds, at most a year apart), each occurrence inside that window: recurring events expanded (`FREQ` from `DAILY` to `YEARLY`, with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`, `BYMONTHDAY`, `BYMONTH`, `WKST`), with `RDATE`, `EXDATE` and changed and cancelled occurrences, at most `max` (200 by default, at most 2000). Without them, each event once, as written. Times in a time zone the file defines are read in it; an all-day event starts at this computer's midnight of its day. |
 
 ```lua
 local res = fetch("https://example.com/news.xml")
 if res and res.ok then
   local feed, why = rss.decode(res.body, { max = 5 })
-  if feed then store.headlines = feed.items else print("no feed: " .. why) end
+  if feed then Store.headlines = feed.items else print("cannot read the feed: " .. why) end
 end
 ```
 
-## Pictures from the network
+<a id="network-picture"></a>
 
-A backend turns an image it fetched into a picture the markup shows. `picture(bytes, side)` decodes
-the bytes in the backend's own isolated process, as an imported image is decoded (PNG, JPEG, WebP,
-BMP, GIF's first frame; at most 24 million pixels before it is made smaller), and gives a value the
-store keeps, its width and height; or `nil` and why. `side` is the most pixels on the longer side,
-512 by default, from 16 to 1024. Fetch the bytes with `binary = true`:
+### Pictures from the network
+
+The background script can turn an image it fetched into a picture the markup shows. `picture(bytes, side)` decodes the bytes in the background script's own isolated process (PNG, JPEG, WebP, BMP, and a GIF's first frame; made smaller first beyond 24 million pixels) and gives a value the store keeps, with its width and height; or `nil` and why. `side` is the most pixels on the longer side, 16 to 1024, 512 by default. Fetch the bytes with `binary = true`:
 
 ```lua
 local res = fetch("https://example.com/cover.jpg", { binary = true })
 if res and res.ok then
-  store.cover = picture(res.body, 256)   -- the store keeps the last one if this fails
+  Store.cover = picture(res.body, 256)   -- the store keeps the last one if this fails
 end
 ```
 
 ```svelte
-{#if store.cover}
-  <image src={store.cover} size="2" width="2" fit="cover" radius="0.2"/>
+{#if Store.cover}
+  <img src={Store.cover} style="width: 2em; height: 2em; object-fit: cover; border-radius: 0.2em"/>
 {/if}
 ```
 
-Only the picture's pixels leave the backend; AnimeLogon keeps them beside the component's store, for
-every person's lock screen and the start-up screen, so the last picture shows there too. A component
-keeps at most 64 pictures, 16 million pixels in all; one the store no longer names is let go after two
-minutes. A run of the backend makes at most 24. An `<image-url>` source does all of this without a
-script.
+- A picture is a piece of text: declare the store key that holds one as a `<text>`, such as `<text id="cover"/>` (with no default, so that it is `nil` until there is a picture).
+- Only the picture's pixels leave the background process. AnimeLogon keeps them beside the component's data, for every person's lock screen and the sign-in screen at startup, so the last picture shows there too.
+- A component keeps at most 64 pictures, 16 million pixels in all; one the store no longer names goes after two minutes. One run makes at most 24.
+- A `<fetch type="image">` does all of this without a script.
 
-## Push channels
+<a id="namespace"></a>
 
-A push channel lets a program in a signed-in person's session -- a sync script, another app's
-plug-in, a scheduled task -- hand data to components, and hear back what happened on the lock
-screen. A channel is a name shared by every component that declares it: a lowercase letter, then
-lowercase letters, digits, `.`, `-` and `_`, at most 64 characters. Plain names such as `todo`,
-`todo.done`, `events` and `counter` let tools and components from different authors find each other.
+## Talking to other programs
+
+A sync script, another app's plug-in or a scheduled task can talk to components through `animelogon.exe` on the command line: call an action a component declares and get its answer, or hear the events it sends. A sync tool, say, hands tasks to a component on the lock screen, and hears when the person ticks one there.
+
+<a id="namespace-directions"></a>
+
+### Four directions
+
+| Direction | Written | Answered |
+|---|---|---|
+| Interface on the lock screen → background script | The background script defines `function Service.x(…)`; the markup or the interface script calls `Service.x(…)` | Yes |
+| Background script → interface on the lock screen | `<signal name="x" handler={fn}/>`; the background script calls `Signals.x(value)` | No, a notice |
+| Other program → background script | An `<action>` in `<namespace>`; `animelogon.exe call` | Yes, with text |
+| Background script → other program | An `<event>` in `<namespace>`; the background script calls `Events.x(text)` | No |
+
+The first two are inside the component; see [The background script](#backend-calls) and [The interface script](#frontend-signal). This page is about the other two.
+
+<a id="namespace-namespace"></a>
+
+### namespace
 
 ```svelte
-<channel listen="todo" into="tasks" label="Tasks a sync tool on this computer pushes"/>
-<channel emit="todo.done" label="A task pressed on the lock screen"/>
+<namespace name="you.today">
+  <action name="set-tasks" handler={Service.setTasks} description="A sync tool replaces the task list"/>
+  <event name="ticked" description="A task was ticked on the lock screen"/>
+</namespace>
 ```
 
-- `listen` with `into`: what is pushed on the channel goes straight into `store.<into>`, checked as
-  every write to the store is. Where `into` is a Feed module, only values the module takes are
-  kept; mark the module `readonly="true"` when the channel alone fills it. No script is needed.
-- `listen` without `into`: only the component's backend sees what is pushed (`on_push`).
-- `emit`: the component's backend sends events on the channel (`emit`).
-- `label` says what the channel carries. The confirmation before the component is installed lists
-  the channels.
+- `name`: parts joined by `.`, each a lowercase letter then lowercase letters, digits and `-`; at most 64 characters. Start it with your own name, such as `you.today`.
+- A component has at most one namespace, and it is the component's alone: the import refuses one that an installed component already has, and says which.
+- It holds at least one `<action>` or `<event>`, at most 16 of each. Each needs a `description`, shown on the install confirmation.
+- It needs a background script.
 
-A component declares at most 16 channels, listens on a name once and emits on it once. `into` is never
-a setting's id, two channels never go into one key, and `emit`, or `listen` without `into`, needs a
-backend script.
+<a id="namespace-actions"></a>
 
-### Pushing
+#### action
+
+An `<action>` is what other programs call:
+
+- `name`: a lowercase letter, then lowercase letters, digits and `-`, such as `set-tasks`.
+- `handler`: a function of the background script, written `handler={Service.<name>}`.
+- The handler takes a string (at most 64 KB) and returns a string as its answer, or `nil, "why"` for a failure.
+
+```lua
+-- A sync tool runs: animelogon.exe call you.today set-tasks "[{\"title\":\"Buy milk\"}]"
+function Service.setTasks(text)
+  local tasks, why = json.decode(text)
+  if not tasks then return nil, why end
+  Feed.tasks = tasks              -- checked against the list's fields: a wrong one stops here
+  return "ok"
+end
+```
+
+<a id="namespace-events"></a>
+
+#### event
+
+An `<event>` is what the component sends other programs:
+
+- `name`: a letter, then letters, digits and `_`, in camelCase (such as `taskDone`), because the background script calls it as `Events.<name>`.
+- The background script sends it with `Events.ticked(text)`; `text` is a string of at most 16 KB.
+- A component sends at most 10 events at once, then one a second.
+
+```lua
+onChange(function(object, keys, from)
+  if object == "Feed" and from == "screen" then
+    Events.ticked(json.encode(Feed.tasks))
+  end
+end)
+```
+
+<a id="namespace-cli"></a>
+
+### The command line
+
+Any program in a signed-in person's session can run these. What goes back and forth is always text.
+
+<a id="namespace-call"></a>
+
+#### call
 
 ```text
-animelogon.exe push <channel> <file.json | ->
+animelogon.exe call <namespace> <action> <text>
+animelogon.exe call <namespace> <action> -        (reads the text from standard input)
 ```
 
-Reads JSON (UTF-8, at most 1 MB; from standard input with `-`) and gives it to every installed
-component that listens on the channel. An array is a list and an object a table; `null` alone removes
-the key; `null` inside, and arrays and objects nested more than 15 deep, are refused, as is anything
-the store does not take (strings over 64 KB, keys over 128 characters, more than 10000 items). One
-person may push on one channel 10 times at once, then once a second.
+Hands the text to the action's handler, and prints the answer on standard output.
+
+- It works only while the component's background script runs: while somebody has locked the computer and the screen shows the component.
+- When the background script is not running, it returns at once with exit code `6`; nothing is queued. A program that wants to try again does so itself.
+- One person may call one namespace 10 times at once, then once a second.
 
 | Exit code | Meaning |
 |---|---|
-| `0` | Every component listening on the channel took it. |
-| `1` | The AnimeLogon service could not be reached (AnimeLogon is not installed or not running). |
-| `2` | The command line is not as `push` takes it. |
-| `3` | The file could not be read, or is not JSON that can be pushed. |
-| `4` | No installed component listens on the channel. |
-| `5` | Every component listening refused it: it does not match what they take. Each reason is written to standard error. |
-| `6` | Some components took it and others refused it. |
-| `7` | Too many pushes on the channel; try again in a few seconds. |
+| `0` | The handler answered, and the answer is printed. |
+| `1` | The AnimeLogon service could not be reached (it is not installed or not running), or the connection was lost. |
+| `2` | The command line is not as `call` takes it. |
+| `3` | The text could not be read, or is longer than 64 KB. |
+| `4` | No installed component has the namespace, or the namespace has no such action. |
+| `5` | The handler failed; its reason is printed. |
+| `6` | The component's background script is not running now; try again later. |
+| `7` | Too many calls; try again in a moment. |
+| `8` | The background script did not answer in time. |
 
-### Listening
+<a id="namespace-listen"></a>
+
+#### listen
 
 ```text
-animelogon.exe listen <channel> [--once]
+animelogon.exe listen <namespace> <event> [--once]
 ```
 
-Prints each event components emit on the channel as one line of JSON on standard output, in ASCII
-(other characters as `\u` escapes). Events wait for a listener: those emitted while nothing listens
-are printed, oldest first, when `listen` next runs. Each event is printed by one listener, and only to
-the person on whose lock screen it happened; an event from the start-up screen goes to anybody's.
-AnimeLogon keeps at most 256 events for a person, 16 KB each, and drops the oldest first. An event is
-taken away once it has been printed: one that could not be written stays for the next listener.
+Prints each event the component sends as one line of standard output: a JSON string, in ASCII, other characters as `\u` escapes.
 
-With `--once`, `listen` exits with `0` after the first event. Otherwise it runs until it is ended; when
-the service goes away (an update), it connects again for a minute and then exits with `1`. It exits
-with `1` too when the service cannot be reached at all, and with `2` for a command line it does not
-take.
+- Events wait for a listener: those sent while nothing listens are printed, oldest first, when `listen` next runs.
+- Each event is printed for one listener, and only to the person on whose lock screen it happened; an event from the sign-in screen at startup goes to anybody.
+- AnimeLogon keeps at most 256 events for a person, and drops the oldest first. An event is taken away once printed; one that could not be written stays for the next listener.
+- With `--once`, it exits with `0` after the first event. Otherwise it runs until it is ended; when the service goes away (an update, say) it connects again for a minute and then exits with `1`. It exits with `1` when the service cannot be reached, and with `2` for a command line it does not take.
 
-`animelogon.exe` is a Windows program, not a console program. PowerShell waits for it, and sets
-`$LASTEXITCODE`, when its output is piped:
+<a id="namespace-powershell"></a>
+
+#### From PowerShell
+
+`animelogon.exe` is a Windows program, not a console program. PowerShell waits for it, and sets `$LASTEXITCODE`, only when its output is piped:
 
 ```powershell
 $animelogon = "$env:ProgramFiles\AnimeLogon\animelogon.exe"
-& $animelogon push todo tasks.json | Out-Host
-& $animelogon listen todo.done | ForEach-Object { $_ | ConvertFrom-Json }
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)   # write standard input as UTF-8
+Get-Content tasks.json -Raw -Encoding UTF8 | & $animelogon call you.today set-tasks - | Out-Host
+& $animelogon listen you.today ticked | ForEach-Object { $_ | ConvertFrom-Json }
 ```
 
-In a batch file `cmd` waits for it; at a `cmd` prompt, use `start /wait`. Programs that start it with
-their own pipes, such as Node.js `child_process` or Python `subprocess`, need nothing more.
-[`examples/format2-pushed-todo`](../examples/format2-pushed-todo) has a PowerShell script that pushes
-the tasks of a Markdown file and ticks those pressed on the lock screen.
+Hand text with quotes in it, such as JSON, through standard input (`-`): Windows PowerShell 5.1 does not escape the double quotes in arguments it passes to other programs.
 
-### In the backend
+In a batch file `cmd` waits for it; at a `cmd` prompt, use `start /wait`. Programs that start it with pipes of their own, such as Node.js `child_process` or Python `subprocess`, need nothing more.
 
-| Name | What it is |
+<a id="namespace-security"></a>
+
+### Security
+
+Any program in a signed-in person's session can call any namespace and hear any event. AnimeLogon checks every write against the component's declarations, and a call from outside reaches only the handlers the component declares, never its data directly. The install confirmation lists each of a component's actions and events with their descriptions.
+
+<a id="permissions"></a>
+
+## Permissions and the install confirmation
+
+Everything a component does beyond showing things must be declared first. A capability that is not declared does not exist: used in the markup it is refused at import, and used in a script it is an error on that line. The person sees a summary of these declarations before installing the component.
+
+<a id="permissions-permissions"></a>
+
+### permissions
+
+```svelte
+<permissions>
+  <http url="https://api.open-meteo.com/v1/*" description="Fetches the weather for the place you choose"/>
+  <http host={Feed.ha} description="Your Home Assistant"/>
+  <websocket url="wss://stream.example.com/*" description="Live scores"/>
+  <keys key="space" action={turn(1)} description="Space turns to the next page"/>
+  <system allow="volume brightness" description="The bell turns the sound down"/>
+  <media allow="read cover pause" description="Shows what is playing, and pauses it"/>
+  <notifications allow="read" description="Shows how many notifications wait"/>
+  <calendar allow="read" description="Shows your next meeting"/>
+  <focus allow="read" description="Hides itself during a focus session"/>
+  <user allow="picture" description="Shows your account picture"/>
+</permissions>
+```
+
+- Every entry needs a `description` (at most 200 characters) saying what it is for. That is what the install confirmation shows.
+- `<permissions>` may be written more than once; the entries add up. Each kind of `allow` declaration (`<media>`, say) is written once.
+- Its attributes are literals and references only, never expressions.
+
+| Element | What it allows |
 |---|---|
-| `on_push("name", fn)` | `fn(value, name)` for each value pushed on a channel the component listens on, while the backend runs. A push that goes `into` the store reaches `on_change(keys, "push")` first. |
-| `channels` | The last value pushed on each channel the component listens on, by name (`channels.todo`, `channels["todo.done"]`): on a lock screen, what that person pushed since the computer started; on the start-up screen, the last anybody pushed. |
-| `emit("name", value)` | Sends an event on a channel the component emits on; `value` is data, or nothing. Events go out after what the same function wrote to the store, at most 16 from one run. |
+| `<http url>`, `<http host>` | Addresses `fetch` and `<fetch>` reach; see [Declaring addresses](#network-addresses). |
+| `<websocket url>`, `<websocket host>` | Addresses `ws.connect` reaches. |
+| `<keys key action>` | Taking a key; see [Keys](#interaction-keys). |
+| `<system allow>` | `volume`: `System.setVolume`, `stepVolume`, `toggleMute` and a slider on `System.volume`; `brightness`: `System.setBrightness`, `stepBrightness` and a slider on `System.brightness`. |
+| `<media allow>` | `read`: `Media`'s data but the cover; `cover`: `Media.cover`; control: `play`, `pause`, `toggle`, `next`, `previous`, `seek`, `progress` (`setProgress`, `stepProgress` and a slider on `Media.progress`). |
+| `<notifications allow="read">` | `Notifications`. |
+| `<calendar allow="read">` | `Calendar`. |
+| `<focus allow="read">` | `Focus`. |
+| `<user allow="picture">` | `User.picture`. |
 
-### What any program can do
+The words of `allow` are apart by spaces, each once.
 
-Any program running in a signed-in person's session can push on any channel and listen to any
-channel; a component shows on the lock screen whatever is pushed to it. AnimeLogon checks every value
-against the component's rules and limits, and a push reaches only the store key the component names,
-never its backend's private block. A program cannot use a push to take keys or passwords: the lock
-screen gives components at most one key press each time it comes up ([Keys](#keys)).
-## The frontend script
+**Private data.** `Media`, `User.picture`, `Notifications`, `Calendar` and `Focus` come from the session of the person who locked the computer. They must be declared even when only the markup reads them; undeclared, those objects are empty.
 
-A component may also have a frontend script: Lua 5.4 in `<script lang="lua">`, without `context`. It
-holds the state of the component's interface -- which page it shows, whether a part is open, a
-little game -- and the markup reads its globals by their bare names, as Svelte reads a component's
-variables. Very few components need one: `<meta pages>`, the actions buttons name, the store and the
-backend do most things. Write one when what the interface does next depends on more than one button
-can say.
+**Methods that need no declaration.** The methods of `Screen`, `Component`, `Wallpaper` and `Theme` need no declaration and are not on the install confirmation; see [Built-in methods](#interaction-methods).
 
-```svelte
-<meta format="2" name="Notes" author="you"/>
+<a id="permissions-other"></a>
 
-<script lang="lua">
-  page = 1                      -- the markup reads page, open and count by name
-  keep "page"                   -- the page it was on comes back at the next lock screen
-  open = false
-  count = #(store.notes or {})
+### Other declarations of capabilities
 
-  function turn(by)             -- on:press={turn(1)} runs this
-    page = (page - 1 + by) % math.max(count, 1) + 1
-  end
+These declarations extend what a component can do too, and are on the install confirmation:
 
-  on_key("space", function() open = not open end)
-  on_data(function(what) count = #(store.notes or {}) end)
-</script>
+- `<namespace>`: what other programs may call, and what events they hear; see [Talking to other programs](#namespace).
+- `<feed>`: data shared by everyone, tokens, and the person's own server; see [Data](#data-feed).
+- `<sound>` and a button's `sound`: playing sounds; see [Sounds](#interaction-sound).
+- The two kinds of `<script>`: the background script and the interface script.
 
-<panel anchor="top-right" size="4">
-  <line>
-    <button on:press={turn(-1)}><text>‹</text></button>
-    <text>{page} / {count}</text>
-    <button on:press={turn(1)}><text>›</text></button>
-  </line>
-  {#if open}<line transition:fade><text>{store.notes and store.notes[page]}</text></line>{/if}
-</panel>
-```
+<a id="permissions-confirmation"></a>
 
-**Where it runs.** Each placement's script runs in a Lua state of its own; the placements of one
-component on the screen share one isolated process, beside the lock screen, with no access to files,
-other programs, the registry or the network. It starts as a screen with the component comes up --
-the start-up screen and a lock screen alike -- and ends as it goes. The markup is drawn at once,
-before the script has said anything: until it does, its variables read as `nil`, except those it
-kept last time, which read as kept. Write the markup so that `nil` draws something sensible.
+### The install confirmation
 
-**What the markup reads.** Its globals, as they are at the end of each run of the script: the
-script's first run, a handler finishing, or a handler waiting for the backend. Only the names the
-markup reads are sent, and only when they changed. A local (`local page = 1`) is invisible to the
-markup. A global is a number, a string, `true` or `false`, or a table that is a list or a record;
-anything else (a function, a table holding itself) reads as `nil`, and the script's log says so. The
-markup's own names come first in what it reads, so a script may not set a global named after them --
-`store`, `settings`, `session`, `time`, `battery` and the rest of the data -- and the import refuses
-one that does.
+Before a component, or a theme that brings components, comes in, the app shows Review component permissions, listing what each component can do on the lock screen as its declarations say. Nothing is installed until the person selects Install. A component that declares none of this shows no such dialog. The component's details in the component library list the same Permissions.
 
-**What it may use.** The same Lua as the backend ([The backend](#the-backend)), `require` of its own
-`lib/` included, and:
-
-| Name | What it is |
+| Shown as | From |
 |---|---|
-| its globals | What the markup reads, by name. |
-| `keep "name"` | The global `name` is kept for the next lock screen: set at once to what it was when the screen last went, if anything was kept, and its value returned. At most 16 names, and 16 KB, for a placement. Kept for each placement (its theme and its place in it), on this computer only; a placement copied into another theme starts afresh. |
-| `store`, `settings`, `data`, `session` | Read-only: the component's store; this placement's settings; `data.battery`, `.power`, `.media`, `.system`, `.network`, `.keyboard`, `.wallpaper` and `.user`, each the same table the markup reads under that name; `session.state` and `session.user`. Writing to them is an error: the store changes through the backend. `data` holds only the parts the script names as `data.<part>` (all of them when it uses `data` any other way). There is no `data.time`: use `os.date`. |
-| `service.name(args...)` | Calls the backend and waits for the answer: what the backend returns, or `nil, "why"` (`unavailable`, `timeout`, `undefined`, `error`, or the backend's own reason). What the call changed in the store is there before the answer. Called from a handler or the script's first run, not from a coroutine of the script's own. `service.ready` is `true` while the backend is up. |
-| `act("name"[, n])` | Asks for an action, any a button may name ([Buttons](#buttons)); with `n` it is `name:n`, signed where the action is a step or a seek: `act("system.volume.set", 40)`, `act("media.seek", -10)`. Only the actions the component's `<actions>` allows are carried out ([Actions from the script](#actions-from-the-script)); at most 10 a second. |
-| `on_key("key", fn)` | `fn(key)` when the key is pressed and goes to this component: one key press in all each time the screen comes up, as with `<keys>` ([Keys](#keys)). The key is written out, as `<keys take>` names it. |
-| `on_signal("name", fn)` | `fn(value)` when the backend says `signal("name", value)`. |
-| `on_data(fn)` | `fn(what)` when the store (`"store"`) or the data the script reads (`"data"`) changed. |
-| `on_session(fn)` | `fn(session)` when who is at the screen changed. |
-| `every(seconds, fn)`, `after(seconds, fn)` | As the backend's: at least 1 second. The script never runs once a frame; for motion, use `tween`, `spring`, `<animate>` and transitions in the markup. |
-| `json`, `xml`, `rss`, `ics` | The backend's decoders ([Decoding text](#decoding-text)), for text the store holds. |
-| `print(...)` | A line in `%ProgramData%\AnimeLogon\logs\frontends\<id>.log`. |
+| What's playing | `<media allow="read">` |
+| Album cover | `<media allow="cover">` |
+| Account picture | `<user allow="picture">` |
+| Notifications | `<notifications allow="read">` |
+| Calendar | `<calendar allow="read">` |
+| Focus and Do not disturb | `<focus allow="read">` |
+| Media control | control words in `<media allow>` |
+| System volume | `<system allow="volume">` |
+| Screen brightness | `<system allow="brightness">` |
+| Keys | `<keys>`, each key with its description |
+| Sounds | `<sound>` or a button's `sound` |
+| Background script | `<script lang="lua" context="service">` |
+| Interface script | `<script lang="lua">` |
+| Internet access | Internet addresses: how many, then each with its description when expanded |
+| Local network access | Local-network addresses, expanded the same way |
+| Your own server | `host={Feed.<id>}` |
+| Shared component data | `<feed>` |
+| Access tokens | `<secret>`, listing the tokens it uses |
+| Called by other programs | `<action>`s in `<namespace>`, each with its description |
+| Events | `<event>`s in `<namespace>`, each with its description |
 
-**From the markup.** `on:press={name(args...)}` on a button runs the script's global function `name`
-with the arguments as the component shows them, and the same for `on:longpress`, `on:wheel-up` and
-`on:wheel-down` ([Buttons](#buttons)). A `<slider bind:value={name}/>` on one of the script's
-variables sets it from 0 to 1 as it is dragged; the slider follows at once ([Sliders](#sliders)).
+The confirmation is shown at every import, a new version of the same component's too. `component_check` prints the same list.
 
-### Actions from the script
+<a id="packaging"></a>
 
-A frontend script does what a button does only with the actions the component declares at the top of
-the file, in `<actions allow="..."/>`: each action as a button names it, without its number, apart by
-spaces. The script may ask for those however it works out the name, and for nothing else; an `act` of
-any other is not done, and its log says so. The AnimeLogon app lists what they do (the volume, the
-brightness, media control) before the component is installed, as it does for buttons.
+## Publishing and theme packages
 
-```svelte
-<actions allow="system.volume.set media.seek component.page.set"/>
+<a id="packaging-library"></a>
 
-<script lang="lua">
-  function quieter() act("system.volume.set", 20) end
-  function back(seconds) act("media.seek", -seconds) end
-  function open(page) act("component.page.set", page) end
-</script>
-```
+### In the component library
 
-`allow` is written out, once, and needs a frontend script. Each word is an action a button may name,
-with what follows `:` left out: `system.volume.set` covers `act("system.volume.set", 40)`,
-`system.volume.step` covers steps up and down, `wake` and `media.toggle` stand as they are.
-`component_check` warns about an `act("...")` the script writes out that `<actions>` does not allow.
-
-**Limits and failures.** Each placement's script has 16 MB of memory; each run of it a few million Lua
-instructions, a few hundredths of a second; one that takes more is stopped. An error stops only the
-function it happens in, and is logged. A frontend that crashes, cannot start, or runs too long three
-times in a row is not started again until the component is updated; its markup still shows, with what
-it kept. When the AnimeLogon app switches pressing off, the scripts still run but nothing is pressed,
-no key is taken and `act` does nothing.
-
-`component_check` refuses a script that does not compile and warns about variables the markup reads
-that the script does not seem to set, or declares local.
-
-## Markup
-
-Panels sit at the top. A panel holds lines, shadows, a backdrop, and inline elements; inline
-elements written straight in a panel, one after another, share one line. A line holds inline
-elements. Words go only inside `<text>`.
-
-| Element | Holds | Attributes |
-|---|---|---|
-| `<panel>` | lines, inline elements, `<shadow>`, `<backdrop>`, `<animate>` | as format 1's panel: `anchor`, `size`, `margin`, `offset-x`, `offset-y`, `align`, `opacity`, `enter`, `enter-delay`, `enter-duration`; and `layout`, `width`, `height`, `blend`, `resize`, `label` |
-| `<line>` | inline elements, `<animate>` | `gap`, `opacity`, and the [placing](#turning-and-placing) attributes |
-| `<text>` | words and `{expressions}`, `<animate>` | as format 1's text; and `strike`, `lines`, `overflow`, `scroll-speed`, `outline`, `outline-color`, `outline-opacity`, `glow`, `glow-color`, `glow-opacity` |
-| `<bar>` | `<animate>` | `value`, a number from 0 to 1 (required); as format 1's bar otherwise |
-| `<spectrum>` | | as format 1's spectrum |
-| `<image>` | `<animate>` | `src` (required), `size`, `width`, `radius`, `opacity`, `space`, `fit`, `mask`, `segment`, `loop`: see [Animated images](#animated-images) |
-| `<shape>` | `<animate>` | `kind`, `width`, `height`, `color`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `radius`, `start`, `sweep`, `thickness`, `space`, `d`, `viewbox`, `dash`, `colors`, `angle` |
-| `<chart/>` | | `values` (required), `kind`, `width`, `height`, `min`, `max`, `count`, `color`, `opacity`, `colors`, `angle`, `stroke-width`, `fill-opacity`, `gap`, `radius`, `smooth`, `dash`, `space`: see [Charts](#charts) |
-| `<shadow/>` | | as format 1's |
-| `<backdrop/>` | | as format 1's, and `blur` |
-| `<animate/>` | | `attribute`, `values` or `from` and `to`, `duration`, `delay`, `repeat`, `direction`, `easing`: see [Motion](#motion) |
-| `<button>` | inline elements | `action`, `longpress`, `wheel-up`, `wheel-down`; in a free panel the [placing](#turning-and-placing) attributes: see [Buttons](#buttons) |
-| `<slider/>` | | `bind:value` (required), `length`, `thickness`, `radius`, `color`, `opacity`, `track`, `track-opacity`, `space`, `thumb`, `step`, and the [placing](#turning-and-placing) attributes: see [Sliders](#sliders) |
-
-Inline elements (`<text>`, `<bar>`, `<spectrum>`, `<image>`, `<shape>`, `<chart>`) and lines also take the
-placing attributes `rotate`, `scale`, `dx`, `dy`, `origin`, `x` and `y`.
-
-Format 1's attributes keep their values, defaults and ranges ([attributes.md](attributes.md)), but
-format 2 has no `label`, `when`, `show` or `until`, and `<text>` has no `value`: the words are its
-contents, and blocks decide what is shown.
-
-**Images.** `src` names a file under `assets/`: `assets/sun.svg`, `assets/icons/rain.png`. Names are
-letters, digits, `.`, `_` and `-`, joined by `/`. `size` is its height in em (1 by default); it is
-as wide as its proportions make it, unless `width` says otherwise. `fit` says how it fills that
-box: `contain` (the default: all of it, as large as fits), `cover` (the whole box, cut at the
-sides) or `fill` (stretched). `radius` rounds its corners (em); `mask="ellipse"` cuts it to the
-ellipse inside the box instead, so a square box with `fit="cover" mask="ellipse"` gives a round
-cover picture. An SVG is drawn at 512 pixels on its longer side; any image is kept at 2048 at most.
-
-`src` may also be a picture from [data](#data): `src={media.cover}`, the cover of what plays, and
-`src={user.picture}`, the account picture of the person who locked the computer. Each is at most 512
-pixels on its longer side and takes `fit`, `mask` and `radius` as an asset does. While there is no
-such picture the value is `nil`, as any data without a value is, and the image draws nothing: give it
-a fallback with `{#if media.cover}` or `src={media.cover or "assets/note.svg"}`. Both come from the
-person's own session, so they are there only on their own lock screen: never on the start-up screen,
-and the cover only while something plays and its app gives one. A picture from data is a value, not
-a path, so it is never written out in the markup. A picture the component's backend or an
-`<image-url>` source made is a value of its store, `src={store.cover}`, shown on every screen
-([Pictures from the network](#pictures-from-the-network)).
+The app's Components page lists every installed component by category, with a preview of each. `<meta>` gives the category and the preview image:
 
 ```svelte
-{#if media.cover}
-  <image src={media.cover} size="2" width="2" fit="cover" mask="ellipse"/>
-{:else}
-  <shape kind="ellipse" width="2" height="2" opacity="0.15"/>
-{/if}
-<image src={user.picture} size="1.4" width="1.4" fit="cover" radius="0.25"/>
+<meta format="2" name="Today" author="Your name" category="tasks" preview="assets/preview.png"/>
 ```
 
-An animated GIF, APNG or WebP, or a Lottie animation (`.json`), plays: see
-[Animated images](#animated-images).
+`category` is one of these words:
 
-**Shapes.** `kind` is `rect` (the default), `ellipse`, `ring`, `arc`, `line` or `path`, drawn in a
-box `width` em wide and `height` em tall. `color` and `opacity` fill it, or `colors` (stops, as a
-spectrum's: `"#FF0080 0%, #00C0FF 100%"`) fill it with a gradient along `angle` degrees (0 up, 90,
-the default, to the right). `stroke`, `stroke-width` (em) and `stroke-opacity` outline a rectangle,
-an ellipse or a path; `dash` (em, `"0.2 0.1"`: dash, gap, ...) breaks the outline, or a ring's or an
-arc's line, into dashes. A `ring` or an `arc` runs from `start` degrees (0 at the top, clockwise)
-through `sweep` (360 is all the way round), `thickness` em wide; a ring also draws its whole track
-in `stroke` at `stroke-opacity`. A `line` is a bar `height` em thick.
-
-A `path` draws `d`, SVG path data (`M L H V C S Q T A Z`, absolute and relative), fitted inside its
-box with its proportions kept: from `viewbox` (`"0 0 24 24"`) when given, else from the path's own
-bounds.
-
-```svelte
-<shape kind="path" width="1" height="1" viewbox="0 0 24 24" color="#FFD000"
-       d="M12 2 L15 9 L22 9 L16.5 13.5 L18.5 21 L12 16.5 L5.5 21 L7.5 13.5 L2 9 L9 9 Z"/>
-```
-
-Images, shapes, charts and bars sit on the line centred on its words.
-
-### Animated images
-
-An animated GIF, APNG or WebP, or a Lottie animation, plays round and round on the lock screen.
-Each is turned into frames when the component is imported, at most 256 of them, made smaller if
-all of them together would pass 24 million pixels. GIF, APNG and WebP frames are drawn as a browser
-draws them, each for as long as the file says (a frame of 10 ms or less shows for 100 ms). WebP
-needs Windows' WebP Image Extension, as a still WebP does.
-
-A Lottie animation is a `.json` file as Bodymovin, LottieFiles and other tools export it, without
-expressions, text layers or images outside the file (embed them as PNG or JPEG). `.lottie` files are
-not read: export plain JSON. It is drawn at its own frame rate, at most 60 frames a second (30 when
-that keeps it sharper, fewer for one longer than 256 frames allow, down to 10 a second; what does not
-fit is left out), and as large as the component draws it on a 4K display, half again for a panel
-the person makes larger: an `<image size="1">` in a panel of `size="4"` is drawn 130 pixels tall.
-Its markers become parts the `<image>` can play by name.
-
-`segment` chooses the part that plays:
-
-| Value | Plays |
+| `category` | Category |
 |---|---|
-| none, or `""` | all of it, round and round with the lock screen's clock |
-| a name: `"playing"` | the Lottie marker of that name (a name it does not have plays all of it) |
-| frames: `"12-30"`, `"4"` | those frames, counted from 0 as the file has them; one number is one frame, still |
-| seconds: `"0.5s-1.25s"`, `"2s"` | the frames showing from the first time to the second; one time is the frame showing then |
+| `time` | Time and date |
+| `weather` | Weather |
+| `media` | Media and music |
+| `tasks` | Schedule and tasks |
+| `system` | System status |
+| `text` | Text and greetings |
+| `picture` | Pictures and decoration |
+| `control` | Controls |
 
-A value that reads as frames or seconds is never a name. For a Lottie animation, count in seconds
-or name its markers: its frames are the ones drawn at import, not the ones in the file.
+A component that gives no category, or a word this version does not know, is listed under Other. Where a component came from (built in, installed on its own, with a theme or a plug-in) and its permissions are worked out by AnimeLogon, not declared.
 
-`loop="false"` plays the part once and holds its last frame. A part starts from its first frame when
-the image appears, and again whenever `segment` (or `loop`) gives another value, so one image can
-show states:
+`preview` names an image in `assets/`, shown in place of the component as it draws: a screenshot of it on a lock screen, at 16:10 or wider. Without one, AnimeLogon draws the component on its own over the wallpaper in use, with made-up battery and music and with its Feed modules' samples; the component library never starts a background script.
 
-```svelte
-<image src="assets/equalizer.json" size="1.2"
-       segment={media.state == "playing" and "playing" or "paused"}/>
-<image src="assets/bell.json" segment={time.minute == 0 and "ring" or "rest"} loop="false"/>
-```
+<a id="packaging-samples"></a>
 
-Previews in the AnimeLogon app show an animated image still, at the frame of its part that covers
-the most of its box.
+### Samples
 
-### Charts
-
-A `<chart/>` draws a list of numbers in a box `width` em wide (4 by default) and `height` em tall
-(1): `kind="line"` (the default) through them, `kind="area"` with the room under the line filled,
-or `kind="bar"`, a bar each. `values` is a list from an expression (`values={system.cpu_history}`)
-or numbers written out (`values="3 1 4 1 5"`); anything in the list that is not a number, or a `-`
-written out, breaks a line there. At most 512 values are drawn, the newest.
-
-The chart runs from `min` at the bottom to `max` at the top; either left out is the values' own
-smallest or largest. Bars and areas stand on the bottom, or on zero when the range runs from below
-zero to above it. `count` gives the chart that many places, the values standing at the right, so a
-history that is still filling grows in from the right instead of stretching.
-
-`color` and `opacity` draw it, or `colors` and `angle` with a gradient across its box, as a shape's.
-A line is `stroke-width` em wide (0.06; 0 draws no line, only an area's fill), with round ends and
-joins, `dash` breaking it into dashes; `smooth="true"` curves it through the values. An area is filled
-at `fill-opacity` (0.3) of the chart's opacity. A bar leaves `gap` of its place empty (0.2, a share
-from 0 to 0.95), its corners rounded by `radius` em.
-
-```svelte
-<chart kind="area" values={system.cpu_history} min="0" max="1" count="60" width="5" smooth="true"/>
-```
-
-**Words.** Besides format 1's attributes, a `<text>` may be struck through (`strike`). With `max`
-(em) and `lines` (1 to 20) its words wrap onto that many lines at most, the last cut short with an
-ellipsis; the line after it is set from its last line. With `max` and `overflow="scroll"`, words
-wider than `max` scroll round in that room at `scroll-speed` em a second (2 by default), pausing
-where they begin. `outline` (em) draws an outline outside the letters in `outline-color` (black by
-default) at `outline-opacity`; `glow` (em) a soft glow around them in `glow-color` (white) at
-`glow-opacity` (0.8).
-
-## Turning and placing
-
-`rotate` (degrees, clockwise), `scale` and `dx`, `dy` (em) draw an element or a whole line moved and
-turned without moving anything else. It is moved first, then scaled and turned about its `origin`
-as it was laid out: one of `top-left`, `top`, `top-right`, `left`, `center` (the default), `right`,
-`bottom-left`, `bottom`, `bottom-right`, a point of its box. So `dy="-1.6" rotate="30"` puts a dial's
-tick 1.6 em out from its origin, 30 degrees round, and `origin="bottom" rotate={time.minute * 6}`
-turns a minute hand about its foot.
-
-A panel with `layout="free"` does not set its lines one under another: each line, and each inline
-element written straight in the panel, goes where its `x` and `y` (em from the panel's top left)
-say, its `origin` on that point, and they may overlap. The panel's box is `width` by `height` em from
-its top left, or with either missing what its parts cover; `anchor`, `margin` and the offsets place
-that box. Parts outside the box are drawn all the same.
-
-```svelte
-<panel anchor="top-right" size="5" layout="free" width="4" height="4">
-  {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
-    <shape x="2" y="2" width="0.08" height="0.3" dy="-1.6" rotate={a}/>
-  {/each}
-  <shape x="2" y="2" origin="bottom" width="0.12" height="1.1" rotate={time.hour % 12 * 30 + time.minute / 2}/>
-  <shape x="2" y="2" origin="bottom" width="0.07" height="1.6" rotate={time.minute * 6}/>
-</panel>
-```
-
-## Where the person puts it
-
-Whatever the settings offer, the person can move each panel on the theme page and set its
-`anchor`, `offset-x`, `offset-y`, `margin` and `size` there, as for a format 1 panel; what they set
-wins over what the markup writes, an expression included. The page names the panels in the order
-they are written, those in blocks too (a panel an `{#each}` repeats is moved as one), by their
-`label` where there is more than one: words, not an expression. What they set is kept by that order,
-so when revising a component people already use, add new panels after the existing ones.
-
-`resize` says how the person may resize a panel, as a word:
-
-| `resize` | On the theme page |
-|---|---|
-| `scale` (the default) | the corners scale the whole panel, its shape kept |
-| `none` | it moves but keeps the size the markup gives it |
-| `free` | as `scale`, and the sides change its `width` and `height` apart; only with `layout="free"` |
-
-A free panel that lets its box change places what it holds by the box rather than stretching it:
-anything inside a panel reads the panel's box, in em, as `panel.width` and `panel.height` (0 where
-the panel is as large as what it holds), so `x={panel.width - 0.5}` keeps a part half an em from the
-right edge however wide the person makes it.
-
-```svelte
-<panel anchor="bottom" size="4" layout="free" width="8" height="1" resize="free">
-  <backdrop shape="plate" opacity="0.3" padding-x="0" padding-y="0"/>
-  <shape x={panel.width / 2} y={panel.height / 2} width={panel.width - 0.4} height="0.12" radius="0.06"/>
-</panel>
-```
-
-## Buttons
-
-A `<button>` makes what it holds something to press on the lock screen. It sits where inline
-elements do, in a line or straight in a panel, and holds inline elements; in a free panel it is a
-line of its own, placed by its own `x` and `y`. Where what it holds is drawn is where it can be
-pressed.
-
-| Attribute | Done when |
-|---|---|
-| `action` | the button is pressed: pressed with the left mouse button, a pen or a finger, and let go over it |
-| `longpress` | it is held down for 0.6 seconds; letting go then does nothing more |
-| `wheel-up`, `wheel-down` | the mouse wheel turns over it |
-
-A button needs at least one of them, or a call of its component's backend in their place:
-`on:press={service.name(...)}`, `on:longpress`, `on:wheel-up` and `on:wheel-down`, each instead of the
-attribute of the same moment ([The backend](#the-backend)); with a frontend script, `on:press={name(...)}`
-runs one of its functions instead ([The frontend script](#the-frontend-script)). Each attribute names
-an action, as words:
-
-| Action | What it does |
-|---|---|
-| `wake` | wakes the lock screen, as a key would |
-| `component.page.next`, `component.page.previous` | turns this placement's page on, or back, going round |
-| `component.page.set:N` | turns to page N |
-| `system.volume.step:+N`, `system.volume.step:-N` | turns the volume up or down by N percent (1 to 100), unmuting it |
-| `system.volume.set:N` | sets the volume to N percent (0 to 100), unmuting it |
-| `system.mute.toggle` | mutes the sound, or unmutes it |
-| `system.brightness.step:+N`, `system.brightness.step:-N`, `system.brightness.set:N` | the built-in screen's brightness, as the volume |
-| `display.off` | turns the displays off; the next key, click or touch lights them again, without waking the screen |
-| `media.toggle`, `media.play`, `media.pause` | plays or pauses what is playing |
-| `media.next`, `media.previous` | skips to the next or previous track |
-| `media.seek:+N`, `media.seek:-N` | moves on or back N seconds (1 to 3600) in the track |
-| `media.progress.set:N`, `media.progress.step:+N`, `media.progress.step:-N` | moves to N percent of the track (0 to 100), or on or back by N percent |
-| `wallpaper.volume.step:+N`, `wallpaper.volume.step:-N`, `wallpaper.volume.set:N` | turns the theme's background music up or down by N percent, or sets it to N percent (0 to 100) of what the theme and the AnimeLogon app give it, unmuting it |
-| `wallpaper.mute.toggle` | mutes the background music, or unmutes it |
-| `theme.next`, `theme.previous` | shows the next or previous installed theme: the favourites first, then the rest as the library lists them, going round |
-
-The volume is that of the output device the signed-in person uses (when nobody is signed in, the
-one they used last). The brightness is the built-in screen's: a computer without one, such as a
-desktop with monitors, does nothing for those actions and `system.brightness` is `nil`.
-
-The media actions act on what `media` shows: what plays in the session of the person who locked
-the computer, through Windows' media controls. They work only on that person's lock screen, and
-only while the AnimeLogon app shows what is playing; on the start-up screen, where nobody is
-signed in, they do nothing. What the component shows changes at once to what was asked, playing or
-paused, the new place in the track, until what plays answers a moment later.
-
-The wallpaper and theme actions last as long as the lock screen is up: nothing is saved, and the
-next time it comes up it shows what the AnimeLogon app says. The music's level is a share of what
-the theme and the app give it, so it never plays louder than that. `theme.next` and
-`theme.previous` pass over themes whose wallpaper is a scene or a plugin, and do nothing while one
-is shown.
-
-The pages are this placement's own and start at 1 each time the screen comes up: `<meta pages="3">`
-says how many there are (1 to 20, 1 when not written), and the markup reads `component.page` and
-`component.pages` to show each.
-
-`sound="assets/click.m4a"` on a button plays that sound each time it does one of its actions
-([Sounds](#sounds)).
-
-A press anywhere else wakes the lock screen, as it always has; the right and middle buttons always
-do. A pen or finger that swipes up from near the bottom edge wakes it even when it starts on a
-button, and with the screen dark the first press only lights it. A component that fills the
-screen with buttons should have one that wakes it. The AnimeLogon app can switch pressing off
-altogether, and then every press wakes the screen.
-
-`hover:` and `pressed:` change attributes while the button is hovered by the mouse or held down,
-easing there and back; `pending:` while the button's call of the backend waits for its answer.
-Written on the button they change `opacity`, `scale`, `rotate`, `dx` or `dy` of everything it holds;
-written on an element in it, anything of that element that can ease.
-
-```svelte
-<meta format="2" name="Two pages" pages="2"/>
-
-<panel anchor="top-right" size="4">
-  <line>
-    <button action="component.page.next" hover:opacity="1" pressed:scale="0.92">
-      <text opacity="0.8">{component.page == 1 and time.text or time.dayname}</text>
-      <text font="Segoe Fluent Icons" size="0.5" space="0.3" opacity="0.6" hover:opacity="1">&#xE76C;</text>
-    </button>
-  </line>
-</panel>
-```
-
-## Sliders
-
-A `<slider/>` is a bar the person drags: pressed anywhere along it, or dragged, it sets the value
-its `bind:value` names to how far along the pointer is, and the mouse wheel over it moves the
-value by `step`. It is drawn as a `<bar>` filled to that value, with a round knob `thumb` em
-across at the end of what is filled (0, the default, for none), and sits where inline elements do;
-in a free panel it is placed by its own `x` and `y`. Turned with `rotate` it is dragged along
-where it is drawn: `rotate="-90"` stands it up, empty at the bottom.
-
-| `bind:value` | What it sets |
-|---|---|
-| `{system.volume}` | the volume, unmuting it |
-| `{system.brightness}` | the built-in screen's brightness |
-| `{media.progress}` | where the track is: dragged, it moves there once the drag rests; empty for a track of no known length |
-| `{wallpaper.volume}` | the theme's background music, for as long as the screen is up, unmuting it; empty when there is none |
-| `{name}` | with a frontend script, its variable `name`, from 0 to 1, written as the name alone ([The frontend script](#the-frontend-script)) |
-
-Its value is empty while it is not known. `step` is a share of its length, 0.02 when not written.
-`hover:` and `pressed:` change its own attributes that can ease, `thumb` and `thickness` among them.
-It is pressed within a box around its track at least 0.6 em tall, however thin it is drawn.
-
-The volume and media keys never wake the lock screen: Windows does what they say while it stays
-up, and a component reading `system.volume` shows the change.
-
-```svelte
-<meta format="2" name="Volume" author="..."/>
-
-<panel anchor="bottom-right" size="4" margin="6">
-  <backdrop shape="plate" opacity="0.3" blur="0.3"/>
-  <line>
-    <button action="system.mute.toggle" pressed:scale="0.9">
-      <text font="Segoe Fluent Icons" size="0.6" opacity="0.8">{system.mute and "\u{E74F}" or "\u{E767}"}</text>
-    </button>
-    <slider bind:value={system.volume} length="5" thickness="0.1" thumb="0.32" space="0.35"
-            opacity={system.mute and 0.4 or 1} hover:thumb="0.4"/>
-  </line>
-</panel>
-```
-
-## Sounds
-
-A component can play short sounds: a click when a button is pressed, a chime on the hour, a
-reminder. They are heard only where the AnimeLogon app lets components make sound (Sound, Component
-sounds, in its settings), which is off until the person switches it on, and never while the screen
-is off or once it has been woken.
-
-- `sound="assets/click.m4a"` on a `<button>` plays each time the button does one of its actions.
-- `<sound src="assets/chime.m4a"/>`, in a panel or a line, plays as it comes into the component:
-  inside an `{#if}` it plays each time the condition turns true. One already there when the screen
-  comes up does not play.
-
-A sound is a file in `assets/` ending `.wav`, `.mp3`, `.m4a`, `.aac`, `.flac` or `.wma`, named
-outright, 10 seconds long at most. The import decodes it with Windows' own decoders and refuses one
-it cannot decode. `volume` (on `<sound>`) is 0 to 1, 1 when not written, under the volume the person
-gives component sounds. Sounds play over the background music; at most four at once, and the same
-sound does not start again within 80 milliseconds of its start.
-
-```svelte
-<meta format="2" name="Chime" pages="2"/>
-
-<panel anchor="bottom-left" size="7" margin="6">
-  {#if time.minute == 0}
-    <sound src="assets/chime.m4a" volume="0.8"/>
-  {/if}
-  <line>
-    <button action="component.page.next" sound="assets/click.m4a">
-      <text>{component.page == 1 and time.text or time.date}</text>
-    </button>
-  </line>
-</panel>
-```
-
-## Keys
-
-This is for the rare component that shows more when a key is pressed. Nearly every component
-should leave the keyboard alone: a button does the same, without the limit below.
-
-`<keys take="space" action="component.page.next"/>`, at the top of the file, takes a key: pressed
-while the lock screen is up, it does the action, any a button may name, and the screen stays up.
-But only **one key press each time the lock screen comes up** goes to a component, whichever
-component takes it. After that every key wakes the screen as it always has, a key a component
-takes too. The press that went to the component is not typed into the password box. A key pressed
-with Ctrl, Alt or a Windows key held is always Windows', and with the screen dark the first press
-only lights it.
-
-`take` names one key: `a` to `z`, `0` to `9` (the row above the letters), `space`, `enter`, `tab`,
-`backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`,
-`right`, or `f1` to `f24`. Esc, F11 and Fn always wake the screen and cannot be taken, nor can the
-volume and media keys. A component takes at most 8 keys, each once. When components on the screen
-take the same key, it goes to the one placed first in the primary display's theme. AnimeLogon does
-not promise that a key reaches a component, and when the AnimeLogon app switches pressing off, no
-component takes any key. A frontend script takes keys with `on_key("space", fn)` instead, under the
-same rules and the same one press ([The frontend script](#the-frontend-script)).
-
-```svelte
-<meta format="2" name="Details on a key" pages="2"/>
-
-<keys take="space" action="component.page.next"/>
-
-<panel anchor="bottom-left" size="7" margin="6">
-  <line><text weight="semibold" figures="tabular">{time.text}</text></line>
-  {#if component.page == 2}
-    <line gap="0.15" transition:fade><text size="0.32">{time.date}</text></line>
-  {/if}
-</panel>
-```
-
-## Glass and blending
-
-A `<backdrop shape="plate" blur="0.3"/>` blurs what is under its plate (`blur` in em, up to 2), with
-its `color` at its `opacity` laid over the blur as a tint: white to brighten, black to darken. A
-panel's `blend` lays all it draws over what is under it as `normal` (the default), `multiply`,
-`screen` or `overlay`. Both see the wallpaper and the panels drawn before; the app's live preview,
-drawn apart from its wallpaper, shows a plate's tint without the blur and blends over nothing.
-
-## Reflection
-
-A panel can stand on glass: mirrored across one edge of its box, fading away from it. The component
-declares the ready-made `<reflection/>` in `<settings>` (in its `<properties>`, as a rule), with the
-defaults it comes with, and names it in the panel's `extend`; the person can turn it on, off or change
-any value for each placement under Properties in the theme editor.
-
-```svelte
-<settings>
-  <properties>
-    <reflection edge="bottom" opacity="0.45" length="0.7" gap="0.05" angle="-20"/>
-  </properties>
-</settings>
-
-<panel anchor="bottom" size="6" extend="reflection">...</panel>
-```
-
-| Setting | Default | What it is |
-|---|---|---|
-| `edge` | `none` | `bottom`, `top`, `left` or `right`: the edge of the panel's box the reflection appears beyond (the box around a plate backdrop, if it has one). `none` draws none. |
-| `opacity` | `0.4` | 0 to 1: how strong it is right at the edge. |
-| `length` | `0.6` | 0.1 to 1: how far it fades to nothing, as a share of the panel's size across that edge. It never shows more than the panel. |
-| `gap` | `0.05` | 0 to 1 em: how far beyond the edge it starts. |
-| `angle` | `0` | -75 to 75 degrees: folds it about the edge, in perspective. Positive folds it towards the viewer, like the other wall at a corner; negative lays it back, like a floor. |
-| `blur` | `0` | 0 to 0.5 em: softens it. |
-
-The reflection shows all that a panel draws, its backdrop and shadows too, but not the blur of glass;
-it is not part of the panel's box, so it does not move the panel or take presses. Only the panels
-that name it have one: give the words above a spectrum a panel of their own, without `extend`, if only
-the spectrum should be mirrored. A short, wide panel such as a spectrum reflects best.
-`format2-reflection` is an example.
-
-## Motion
-
-Format 2 elements can move on their own. The lock screen draws them as they move, no faster than
-its frame rate cap; the AnimeLogon app's previews show one moment.
-
-**Easing.** Wrap an attribute's whole value in `tween(value, seconds)` (0.3 by default) or
-`spring(value, stiffness, damping)` (0.15 and 0.8 by default) and each new value is reached smoothly
-rather than at once: `sweep={tween(battery.level * 360, 0.8)}`. A text whose words are one such
-number counts its way there, written with as many decimals as the value has:
-`<text>{tween(battery.percent, 1)}</text>`. Numbers and colours ease; the first value is drawn as it
-is.
-
-**Transitions.** An element, a line or a panel inside a block may come in and go out when the block
-shows or hides it: `transition:fade` both ways, or `in:rise`, `out:zoom` one way each, with `fade`,
-`rise` (up a little while it fades in, down while it fades out) or `zoom` (a little larger while it
-fades). Give the seconds as `transition:fade={{ duration = 0.5, delay = 0.1 }}` (0.3 and 0 by
-default). Transitions play for what changes after the screen first shows the component; a panel's
-`enter` is still how it comes in then. What goes out keeps its place until it is gone.
-
-```svelte
-{#if media.state == "playing"}
-  <line transition:rise><text>{media.title}</text></line>
-{/if}
-```
-
-**Keyframes.** An `<animate/>` inside an element plays one of its number or colour attributes
-through `values` (`"0; 1; 0.5"`, two to 64, evenly spaced in time) or from `from` to `to`, over
-`duration` seconds (1) after `delay` (0), `repeat` times (a whole number, or `forever`; 1 by
-default), each time forwards, or with `direction="alternate"` forwards then backwards. `easing` is
-`linear`, `ease` (the default), `ease-in`, `ease-out` or `ease-in-out`, applied between each pair of
-values. It starts when its element is first drawn; before its delay the attribute is its own, and
-after the last time the last value holds. A panel's `<animate>` plays the panel's own attributes.
-
-```svelte
-<shape kind="ellipse" width="0.2" height="0.2" color="#FF6060">
-  <animate attribute="opacity" values="1; 0.25; 1" duration="2.4" repeat="forever"/>
-</shape>
-```
-
-**Values.** Write an attribute as `name="text"`, `name="text {expression} text"`, `name={expression}`,
-or bare (`hang` is `hang="true"`). A value an attribute cannot take, or `nil`, leaves it at its
-default.
-
-## Blocks
-
-```svelte
-{#if battery.percent and battery.percent < 20}
-  <text color="#FF6060">{battery.percent}%</text>
-{:else if battery.percent}
-  <text>{battery.percent}%</text>
-{:else}
-  <text opacity="0.6">no battery</text>
-{/if}
-
-{#each {"Write", "Meet", "Shop"} as task, i}
-  <line><text strike={i == 1}>{i}. {task}</text></line>
-{:else}
-  <line><text>Nothing to do</text></line>
-{/each}
-
-{@const ring = (battery.level or 0) * 360}
-<shape kind="ring" sweep={ring}/>
-```
-
-`{#each list as item, index}` repeats its body for each item of a list (positions from 1); its
-`{:else}` shows when the list is empty or missing. `{@const name = expression}` names a value for
-what follows it in the same block. Blocks may hold panels, lines, inline elements, or words in a
-`<text>`.
-
-## Expressions
-
-The expression part of Lua 5.4: numbers, strings, `true`, `false`, `nil`, `a.b`, `a[1]`,
-`{1, 2, x = 3}`, `+ - * / // % ^`, `..`, `== ~= < <= > >=`, `and`, `or`, `not`, `#`. Functions:
-`math.floor`, `math.ceil`, `math.abs`, `math.min`, `math.max`, `math.sqrt`, `math.sin`, `math.cos`,
-`math.atan`, `math.pi`, `math.huge`, `round`, `clamp(x, lo, hi)`, `lerp(a, b, t)`, `upper`,
-`lower`, `sub(s, i, j)`, `len`, `string.format` (`%d %i %x %X %f %F %e %E %g %G %s %%`), `tostring`,
-`tonumber`, and around a whole attribute value `tween` and `spring` ([Motion](#motion)).
-
-`days(date)` counts the days from today to a date written `YYYY-MM-DD`, such as a `<date>` setting's
-value: 0 on the day, negative once it is past, `nil` for anything that is not a date. `Time.language`
-is the clock's language as a locale name (`zh-CN`, `ja-JP`, `en-US`), for words a component brings in
-several languages of its own. Together they make a countdown:
-`{days(Settings.day) > 0 and days(Settings.day) .. (sub(Time.language, 1, 2) == "en" and " days" or "天") or ""}`.
-
-A missing value is `nil`, and `nil` in arithmetic or concatenation gives `nil`, which draws
-nothing: `{w.temp .. "°"}` shows nothing until there is a temperature. Fall back with `or`:
-`{battery.percent or "--"}%`. AnimeLogon evaluates expressions itself, with a bound on the work one
-evaluation may do.
-
-## Data
-
-| Name | Fields |
-|---|---|
-| `time` | `hour`, `minute`, `second`, `year`, `month`, `day`, `weekday` (1 Monday to 7 Sunday); `text`, `ampm`, `date`, `long`, `dayname`, `monthname`: words in the clock's style and language, as format 1's `{time}`, `{ampm}`, `{date}`, `{date.long}`, `{weekday}` and `{month}` |
-| `battery` | `percent` (0 to 100), `level` (0 to 1), `seconds_left`, `saver`; `state`: `none`, `charging`, `discharging`, `plugged`; `remaining`, `remaining_long`, `status`, `glyph` as words |
-| `power` | `source`: `none`, `battery`, `mains`; `status` as words |
-| `media` | `state`: `none`, `playing`, `paused`; `title`, `artist`, `album`, `app`; `position` and `duration` in seconds, `progress` (0 to 1); `position_text`, `duration_text`, `glyph`, `status` as words; `cover`, the picture of what plays for an `<image>`'s `src`, while its app gives one ([Images](#markup)) |
-| `session` | `state`: `locked` while somebody signed in has locked the computer, `startup` on the screen nobody is signed in to; `user` while locked |
-| `user` | `picture`, the account picture of the person who locked the computer, for an `<image>`'s `src`, while locked and they have one ([Images](#markup)) |
-| `settings` | this placement's settings |
-| `component` | `page`, this placement's page from 1, and `pages` ([Buttons](#buttons)) |
-| `system` | `volume` (0 to 1), `mute`, and `device`, the output device's name as Windows shows it, while there is an output device; `brightness` (0 to 1) of the built-in screen ([Sliders](#sliders)); how busy the machine is: `cpu` (0 to 1, processor time over the last second), `memory` (0 to 1) with `memory_used` and `memory_total` in bytes, `disk` (0 to 1, the space in use on the drive Windows is on) with `disk_free` and `disk_total` in bytes, `gpu` (0 to 1, the busiest engine of any graphics adapter, as Task Manager counts it; empty where Windows keeps no such counts), `uptime` (seconds since Windows started) and `restart` (`true` while Windows waits for a restart to finish installing updates); `cpu_history`, `memory_history` and `gpu_history`, lists of the last 60 readings, one a second, oldest first, kept since the screen came up, for a [chart](#charts) |
-| `network` | `state`: `none`, `local` (a network, but not the internet), `internet`; `kind`, what carries the connection to the internet: `none`, `wifi`, `ethernet`, `cellular`, `other`; `name`, the Wi-Fi network's name, else the network's as Windows names it; `signal` (0 to 1) of a Wi-Fi connection |
-| `keyboard` | `caps`, whether Caps Lock is on; `language`, the input language the password box would take, as a locale name (`en-US`, `zh-CN`) |
-| `wallpaper` | `volume` (0 to 1, of what the theme and the AnimeLogon app give the music) and `mute` while the theme has background music to play ([Buttons](#buttons)) |
-| `panel` | inside a panel: `width` and `height` of its box in em, 0 where it is as large as what it holds ([Where the person puts it](#where-the-person-puts-it)) |
-| `store` | the component's own data: what the person fills in on the Feed page, by module id ([The Feed and the store](#the-feed-and-the-store)); one copy for the whole computer, the same on every person's lock screen and on the start-up screen |
-| `service` | `ready`, `true` while the component's backend is up to take calls ([The backend](#the-backend)) |
-| `notifications` | `count`, the notifications in the notification center of the person who locked the computer; `latest`, a list of the newest five, each `{app, title, text, minutes_ago}` (`title` is a notification's first line, `text` the rest); while locked |
-| `calendar` | the next event in that person's calendars that has not ended, within a week: `title`, `location`, `all_day`, `minutes` (until it starts, rounded up; 0 once it has), `ongoing`, `time` (when it starts, in the clock's style; not for an all-day event), `dayname`, `today`; while locked |
-| `focus` | `active`, while a focus session runs; `do_not_disturb`, while Do not disturb holds notifications back; while locked |
-
-Anything without a value is `nil`, words that would be empty included. A component is evaluated
-again when what it reads changes: each minute, each second if it reads `time.second`, while music
-plays if it reads where playback is, and when the battery, the music, the volume, the brightness,
-the wallpaper, the network, the keyboard or its store changes, or (for `system.cpu` and the rest of how busy the
-machine is) when the reading moves, at most each second. `system.uptime` is as of each evaluation:
-it moves each minute, or each second for a component that reads `time.second` too. The machine,
-network and keyboard are read only while a component on the screen reads them. The cover and the
-account picture change the component when they change; the person's session prepares them only while
-a component of a theme in use reads them. The same goes for notifications (looked at every few
-seconds), the calendar (every minute) and focus (every two seconds). Windows gives notifications and
-calendars only where Settings > Privacy & security > Notifications and > Calendar let apps read them;
-otherwise they have no value.
-
-## In the component library
-
-The AnimeLogon app lists every installed component on its Components page, by kind, with a picture
-of each. `<meta>` says which kind and which picture:
-
-```svelte
-<meta format="2" name="Today" author="you" category="tasks" preview="assets/preview.png"/>
-```
-
-`category` is one of these words: `time` (time and date), `weather`, `media` (media and music),
-`tasks` (schedule and tasks), `system` (system status), `text` (text and greetings), `picture`
-(pictures and decoration), `control` (controls). A component that says none, or a word this version
-does not know, is listed under Other. Where it came from -- built in, installed on its own, with a
-theme -- and what it can do are worked out by AnimeLogon, not said.
-
-`preview` names an image among the component's assets, shown in place of the component: a
-screenshot of it on a lock screen, at 16:10 or wider. Without one, AnimeLogon draws the component
-itself, on its own over the wallpaper in use, with made-up battery and music, and with its Feed
-modules' **samples** in place of its store -- the page does not start its backend. A module gives its
-sample as `sample`, and a list as `<item>`s whose attributes are its fields' samples:
+A Feed module gives its sample as `sample`, and a list as `<item>`s whose attributes are its fields' samples:
 
 ```svelte
 <feed>
@@ -1420,135 +2468,562 @@ sample as `sample`, and a list as `<item>`s whose attributes are its fields' sam
 </feed>
 ```
 
-A sample is written as the value it stands for: a toggle's `true` or `false`, a number, a place's
-`"lat,lon"` or `"lat,lon,name"`, any other module's text as it is. It must be a value the module takes,
-and a list gives at most 20 items. Samples are never written to the store and never shown on the lock
-screen.
+- A sample is written as the value it stands for: a toggle's `true` or `false`, a number, a place's `"lat,lon"` or `"lat,lon,name"`, any other module's text as it is.
+- A sample is a value the module takes. A list gives at most 20 items.
+- Samples are only for the previews of the component library and the theme editor: they are never written to the Feed and never shown on the lock screen.
 
-## Before it is installed
+<a id="packaging-alcomp"></a>
 
-Before a component comes in, and before a theme that brings components comes in, the AnimeLogon app
-lists what each of them can do beyond showing things, as worked out from the component itself, and
-nothing is installed unless the person goes on. A component that does none of these shows nothing:
-
-| Listed | When the component |
-|---|---|
-| What's playing | reads `media` |
-| Album cover | reads `media.cover` |
-| Account picture | reads `user.picture` |
-| Notifications | reads `notifications` |
-| Calendar | reads `calendar` |
-| Focus and Do not disturb | reads `focus` |
-| Media control | has a media action (on a button, a key or in `<actions>`) or a slider on `media.progress` |
-| System volume | has a `system.volume` or `system.mute` action (on a button, a key or in `<actions>`), or a slider on `system.volume` |
-| Screen brightness | has a `system.brightness` action (on a button, a key or in `<actions>`), or a slider on `system.brightness` |
-| Keys | takes keys with `<keys>` or a frontend script's `on_key`, each named |
-| Sounds | has a `<sound>` or a button's `sound` |
-| Background script | has a backend script ([The backend](#the-backend)) |
-| Pushed data | listens on push channels, each named ([Push channels](#push-channels)) |
-| Events | emits on push channels, each named |
-| Interface script | has a frontend script ([The frontend script](#the-frontend-script)) |
-| Internet access | lists addresses on the internet in `<network>`, each with its `label` (a backend's and declared sources' requests go only there) |
-| Local network access | lists addresses in the local network, apart, each with its `label` |
-| Your own server | names a `<host>` module in `<network>` |
-| Access tokens | has `<secret>` modules, each with where it may be sent |
-
-The confirmation is shown at every import, an update's too: an update that lists more addresses is
-confirmed like a new component.
-
-`component_check` prints the same list.
-
-## Checking and looking
-
-- `component_check component.alc` (or the folder's `.alcomp`) reads it as the importer does,
-  decodes every asset (saying how an animated image plays and which parts a Lottie animation
-  names), and says what it reads. A `segment` naming a part the image does not have is an error.
-- `skin_preview picture.png out.png --skin component.alc [--startup] [--data sample]
-  [--time 21:05:30] [--motion 0.5] [setting=value ...]` draws it over a picture, as on a lock screen
-  or, with `--startup`, on the start-up screen. Animated images show their poster, as the app's
-  previews do, unless `--motion` says how many seconds after the component came up to draw it.
-  `--store store.json` gives it a store, a JSON object (an array is a list, an object a table) as the
-  Feed page would have filled it.
-- `feed_cli read|write|remove <id> ...` reads and writes an installed component's store as the Feed
-  page does, through the AnimeLogon service and its checks (`feed_cli --sandbox <folder>` on a
-  sandbox's copy).
-- `animelogon.exe --sandbox <folder> push <channel> <file.json | ->` pushes to a sandbox's components
-  as the service would to installed ones ([Push channels](#push-channels)).
-
-### Developing with component_dev
-
-`component_dev <folder>` runs a component from its own folder on the desktop, without a lock screen
-and without installing it. Use it for any component with a backend, declared sources, a frontend
-script, Feed modules, push channels or a network list.
+### Packing an .alcomp
 
 ```powershell
-component_dev my-component                       # the folder that holds component.alc
-component_dev my-component --startup --wallpaper D:\pictures\sea.jpg --display 2560x1440 rows=4
-component_dev my-component --shot out.png --seconds 5   # no window: runs 5 seconds, writes the picture
+component_check --pack-component my-component my-component.alcomp
 ```
 
-- The window draws the component as the lock screen draws it, on a display of the given size (the
-  primary display's by default), over a dark, light or picture backdrop. Buttons hover, press, hold
-  and call the backend; sliders drag; the one key a component may take each time the screen comes up
-  goes to it. A press elsewhere, or any other key, would wake the lock screen: the log says so.
-- The backend, the frontend script and the requests run as on a lock screen: `backend.exe`,
-  `frontend.exe` and `fetcher.exe` in the same sandboxes, with the same network list and the same
-  `{secret.x}` substitution. They run from your account, on your desktop; AnimeLogon itself never runs
-  a component there.
-- Declared sources run in the backend as on a lock screen, a component with sources and no script
-  included; on the start-up screen nothing starts for them, as on a computer. A source that names a
-  setting keeps an entry for each value, and the picture shows the placement's own: change the setting
-  under **Settings** and the source is fetched for the new value.
-- Pictures the backend makes (`picture()`, an `<image-url>` source) are checked, kept and let go as
-  AnimeLogon keeps them -- at most 64, 16 million pixels in all, one the store no longer names after two
-  minutes -- in the tool's folder rather than the computer's, and the picture draws them from there.
-- Saving any file in the folder loads the component again and starts its scripts afresh; the store is
-  kept. A `component.alc` that does not read leaves the last good one on the screen and shows the
-  error. `component_check` checks each version as an import would.
-- The panel beside the picture switches between a lock screen and the start-up screen, a backend that
-  is down (calls answer `unavailable`, `service.ready` is false), and a computer without a network
-  (each request fails with `failed`; `network.*` says none). **Restart** brings the screen up again
-  and forgets the crash counts; **Empty store** empties the store and the private block, as for a
-  component just installed; **Sample data** writes the Feed modules' `sample` values.
-- **Store** shows both blocks and takes edits, as far as a backend could write them; a running backend
-  hears of an edit as a Feed change. **Feed** fills in each module as the Feed page does, with its
-  rules. **Push** pushes on the channels the component listens on and lists what its backend emits.
-  **Settings** sets the placement's settings; the backend hears of them in `on_instances`.
-- **Calls & requests** lists each call of the backend with its answer and how long it took, and each
-  request with its status and size (`binary` for `fetch(url, {binary = true})`), or the reason it
-  failed: `blocked` when the network list does not cover the address. A declared source's requests
-  are listed as `source <id>`, and each source with when it last succeeded, when it was last tried and
-  its error, for each of its entries. The line under the switches says how many pictures are kept.
-  **Log** has everything the scripts print and what the sandboxes and the screen say. Each line is
-  printed in the console too.
-- Actions the lock screen carries out for the machine (`system.volume.set:30`, `media.toggle`,
-  `wallpaper.mute.toggle`) change the sample data instead, so that what shows them moves; the rest
-  are only logged. `<sound>`s are not played.
-- The tool keeps the store, the pictures (`pictures\`), what the frontend keeps, the crash counts and
-  the secrets you enter in its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>`
-  (`--scratch <dir>` for another), never in AnimeLogon's data. Secrets there are encrypted for your
-  Windows account.
-- `--shot` runs without a window or panel for `--seconds` (3 by default), then writes the picture as
-  a PNG and ends: what the component shows once its scripts have started, for looking at it from a
-  script or an AI assistant.
+`component_check` checks the folder as an import would, then writes the `.alcomp` file. Without the development tools, share the component's folder instead, for others to import its `component.alc`.
 
-`component_dev` is built with the other tools and needs `backend.exe`, `frontend.exe`, `fetcher.exe`,
-`component_check.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder.
+A component is installed by:
 
-### Troubleshooting on a computer
+- double-clicking its `.alcomp` file;
+- Import… in Components, choosing the `.alcomp` file or the `component.alc` in the component's folder;
+- Add component in the theme editor.
 
-On an installed component, the component library in the AnimeLogon app shows **Troubleshooting** in
-a component's details when it has a backend or a frontend script: its last crash, with when, which
-script and why, and **View logs**, which shows each of its logs read-only, with **Copy**:
+The [install confirmation](#permissions-confirmation) comes first. Components are kept where only administrators can write, because the lock screen shows them before anyone signs in, so Windows asks for administrator approval once when one is installed for real. Importing in a sandbox window needs no approval; see [Developing and debugging](#tools-sandbox).
+
+<a id="packaging-updating"></a>
+
+### Revising a published component
+
+When revising a component people already use, keep their adjustments working:
+
+- **Keep settings' ids.** What the person and themes set is kept by `id`.
+- **Add new panels after the existing ones.** Where the person moved a panel and how large they made it is kept by the panels' order.
+- **Changes to the store's declaration reach the data kept.** Keys taken out go, and keys whose type changed go back to their defaults.
+- **A namespace is the component's alone.** Another component with the same namespace is refused.
+
+<a id="packaging-theme-package"></a>
+
+### Shipping components in theme packages
+
+A theme package (`.altheme`) can carry components, to be shared with the wallpaper. In its `theme.xml`, `<component>` places a component and `<set>` gives the placement's settings:
+
+`theme.xml`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<theme format="2" name="Evening" author="Your name">
+  <wallpaper ref="wallpaper.mp4" fit="fill"/>
+  <component id="clock" ref="clock">
+    <set key="p1.anchor" value="bottom-left"/>
+    <set key="time.weight" value="300"/>
+  </component>
+  <component id="today" ref="components/today.alcomp">
+    <set key="ink" value="#FFE0B0"/>
+  </component>
+</theme>
+```
+
+- `<component id ref visible?>`, at most 64 in a theme.
+  - `id` names this placement: a lowercase letter, then lowercase letters, digits and `-`, at most 16 characters, unique in the theme, and never `wallpaper` or `fit`. One component may be placed several times under different ids.
+  - `ref` is a built-in component (`clock`, `battery`, `media`, `countdown`, `spectrum`) or a file in the package, `components/<name>.alcomp`, where `<name>` is 1 to 32 characters of lowercase letters, digits, `_` and `-`, starting with a letter or digit. A theme that places a format 2 component says `format="2"`.
+  - `visible`: `true` (the default) or `false`.
+- `<set key value>`, at most 128 for a component. `key` is:
+  - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
+  - a panel's place and size: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
+
+  Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `component_check --builtin clock`.
+- In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.
+
+Pack the theme's folder into a theme package:
+
+```text
+evening\
+  theme.xml
+  wallpaper.mp4
+  components\
+    today.alcomp
+```
+
+```powershell
+component_check --pack evening Evening.altheme
+```
+
+An `.altheme` is a zip file whose entries are stored without compression. `component_check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
+
+<a id="tools"></a>
+
+## Developing and debugging
+
+<a id="tools-sandbox"></a>
+
+### The sandbox
+
+A sandbox is an AnimeLogon window that works on separate data (themes, components, settings), for testing: importing there needs no administrator approval, and the lock screen never uses it.
+
+```powershell
+& "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test
+```
+
+Import a component in the sandbox and place it in a theme to see it in the preview, change its settings and fill in its data on the Component data page. Give `--sandbox` and an `.alcomp` file together on the command line to import the package straight into the sandbox:
+
+```powershell
+& "$env:ProgramFiles\AnimeLogon\animelogon.exe" --sandbox D:\component-test D:\my-component.alcomp
+```
+
+The app's previews run no scripts and fetch nothing. To run a background script, an interface script or a `<fetch>`, use [component_dev](#tools-component-dev).
+
+<a id="tools-build"></a>
+
+### The development tools
+
+`component_check`, `skin_preview`, `component_dev` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
+
+```powershell
+git clone https://github.com/helloyork/AnimeLogon.git
+cd AnimeLogon
+cmake --preset x64
+cmake --build --preset x64-release --target component_check skin_preview component_dev
+```
+
+<a id="tools-component-check"></a>
+
+### component_check
+
+Checks a component as an import does, with the line of each error.
+
+```powershell
+component_check my-component\component.alc     # a component
+component_check my-component.alcomp            # a packed component
+component_check --pack-component my-component my-component.alcomp
+component_check --builtin clock                # a built-in component's component.alc, to start from
+component_check theme-folder                   # a theme package's folder
+component_check --pack theme-folder out.altheme
+```
+
+- It decodes every asset, and says how an animated image plays and which parts a Lottie animation names. A `segment` naming a part the image does not have is an error.
+- It prints the component's [install confirmation](#permissions-confirmation).
+- It notes things to look at: a ready-made group outside `<properties>`, a ready-made group no panel names, functions the markup calls that a script does not seem to define, and the like.
+
+<a id="tools-skin-preview"></a>
+
+### skin_preview
+
+Draws a component over a picture, as on a lock screen or the sign-in screen at startup:
+
+```powershell
+skin_preview wallpaper.jpg out.png --skin my-component\component.alc --time 21:05:30 seconds=true
+```
+
+| Option | Description |
+|---|---|
+| `--skin <component.alc>` | The component to draw. Without it, the built-in clock. |
+| `--startup` | As on the sign-in screen at startup, nobody signed in. |
+| `--data sample` | Sample battery and music. |
+| `--time 21:05:30`, `--date 2027-01-01`, `--hours 12`, `--locale ja-JP` | The clock's time, date, 12-hour clock and language. |
+| `--store store.json` | A JSON object as the component's data (an array is a list, an object a table), as the Component data page would have filled it. |
+| `--motion 0.5` | Draws the component 0.5 seconds after it appeared. Without it, animations show one frame, still, as in the app's previews. |
+| `setting=value` | The placement's settings, such as `seconds=true` or `time.weight=300`. |
+
+<a id="tools-component-dev"></a>
+
+### component_dev
+
+`component_dev` runs a component from its folder on the desktop, with no lock screen and without installing it. Develop any component with a background script, an interface script, `<fetch>`es, Feed modules, a namespace or network addresses with it.
+
+```powershell
+component_dev my-component                                  # the folder that holds component.alc
+component_dev my-component --startup --wallpaper D:\pictures\sea.jpg --display 2560x1440 rows=4
+component_dev my-component --shot out.png --seconds 5       # no window: runs 5 seconds, then saves the picture
+```
+
+- The window draws the component as the lock screen does, on a screen of the given size (the primary display's by default), over a dark, light or picture backdrop. Buttons hover, press, hold and call the background script; sliders drag; the one key a component may take each time the lock screen comes up goes to it. A press elsewhere or any other key would wake the lock screen, and the log says so.
+- The background script, the interface script and the requests run as on a lock screen: in the same sandboxed processes (`backend.exe`, `frontend.exe`, `fetcher.exe`), with the same address limits. They run from your account, on your desktop; AnimeLogon itself never runs a component there.
+- `<fetch>`es run in the background process as on a lock screen; run as the sign-in screen at startup, nothing is fetched. A `<fetch>` that names a setting keeps one result for each value, and the picture shows the placement's own; change the setting under **Settings** and it is fetched for the new value.
+- Pictures the background script makes are checked, kept and let go as AnimeLogon does, in the tool's own folder.
+- Saving any file in the folder loads the component again and starts its scripts afresh; the store is kept. A `component.alc` with an error leaves the last good one on the screen and shows the error. Each version is checked with `component_check` as an import would check it.
+- At the top of the panel, switch between **Lock screen** and **Start-up screen**, and make the background script stop (**Backend down**: calls answer `unavailable`, `Service.ready` is `false`) or the network go (**Network off**: every request fails with `failed`). **Restart** brings the screen up again and forgets the crash counts; **Empty store** empties the store and `Private`, as for a component just installed; **Sample data** writes the Feed modules' samples.
+- The tabs: **Log** has what the scripts print and what the sandboxes and the screen say; **Calls & requests** lists each call with its answer and how long it took, each request with its status and size or why it failed, and how each `<fetch>` went; **Store** shows and edits the store and `Private`; **Feed** fills in each module with the Component data page's rules; **Namespace** calls the component's actions and shows the events it sends; **Settings** sets the placement's settings, which the background script hears in `onInstances`. Each line is printed in the console too.
+- What the lock screen does to the machine (`System.setVolume(0.3)`, `Media.toggle()`, `Wallpaper.toggleMute()`) changes the sample data instead, so that what shows it moves; anything else is only logged. Sounds are not played.
+- The tool keeps the store, the pictures, `<var>` values, the crash counts and the tokens you fill in in its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>` (`--scratch <folder>` for another), never in AnimeLogon's data. Tokens there are encrypted for your Windows account.
+- `--shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant.
+
+`component_dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe`, `component_check.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder.
+
+<a id="tools-feed-cli"></a>
+
+### feed_cli
+
+`feed_cli read|write|remove <component id> …` reads and writes an installed component's Feed as the Component data page does, through the AnimeLogon service and its checks. `feed_cli --sandbox <folder>` works on a sandbox's components.
+
+<a id="tools-troubleshooting"></a>
+
+### Troubleshooting installed components
+
+For a component with a background script or an interface script, its details on the app's Components page show Troubleshooting: when it last crashed, which script and why, and View logs, which shows each log read-only, with Copy.
 
 | Log | File |
 |---|---|
-| Background script (lock screen) | `%LOCALAPPDATA%\AnimeLogon\backends\<id>.log`: your own lock screens only; another person's are in theirs |
-| Background script (sign-in screen at startup) | `%ProgramData%\AnimeLogon\logs\backends\<id>.log` |
-| Interface script | `%ProgramData%\AnimeLogon\logs\frontends\<id>.log` |
+| Background script (lock screen) | `%LOCALAPPDATA%\AnimeLogon\backends\<component id>.log`: your own lock screens only; another person's are in their profile |
+| Background script (sign-in screen at startup) | `%ProgramData%\AnimeLogon\logs\backends\<component id>.log` |
+| Interface script | `%ProgramData%\AnimeLogon\logs\frontends\<component id>.log` |
 
-A crash or timeout is a line of its own, `backend failure (2 in a row): a call was not answered within
-10 seconds` or `frontend failure: ...`; the details show the newest. When a script has failed three
-times in a row (`backend-health.ini`, `frontend-health.ini`) they say it will not start until the
-component is updated. A script's own `print` output never counts as a crash, unless it starts with
-the same words.
+A crash or timeout is a line of its own, such as `backend failure (2 in a row): a call was not answered within 10 seconds` or `frontend failure: …`; the details show the newest. Once a script has failed three times in a row, the details say it will not start until the component is updated. What a script prints itself never counts as a crash.
+
+<a id="examples"></a>
+
+## Examples
+
+Every component on this page passes the import's checks and can be copied as it is. The pictures are drawn by `skin_preview`.
+
+<a id="examples-dial"></a>
+
+### Dial: absolute placing and turning
+
+An analog clock whose hands turn with the time. The person can change its color, turn the second hand off, and adjust its shadow under Properties.
+
+`dial/component.alc`:
+
+```svelte
+<meta format="2" name="Dial" author="Your name" category="time"/>
+
+<settings>
+  <color id="ink" label="Color" default="#FFFFFF"/>
+  <toggle id="seconds" label="Second hand" default="true"/>
+  <properties>
+    <shadow blur="0.06" opacity="0.4"/>
+  </properties>
+</settings>
+
+<div anchor="top-right" size="5" extend="shadow" class="dial" style:color={Settings.ink}>
+  {#each {0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330} as a}
+    <span class="mark" style:transform={"rotate(" .. a .. "deg) translateY(-1.45em)"}></span>
+  {/each}
+  <span class="hand hour" style:rotate={Time.hour % 12 * 30 + Time.minute / 2 .. "deg"}></span>
+  <span class="hand minute" style:rotate={Time.minute * 6 .. "deg"}></span>
+  {#if Settings.seconds}
+    <span class="hand second" style:rotate={Time.second * 6 .. "deg"}></span>
+  {/if}
+</div>
+
+<style>
+  .dial { position: relative; width: 4em; height: 4em; }
+  .dial::before { content: ""; position: absolute; inset: 0.1em; border: 0.05em solid currentColor; border-radius: 50%; opacity: 0.5; }
+  .mark, .hand { position: absolute; left: 2em; bottom: 2em; background: currentColor; transform-origin: 50% 100%; }
+  .mark { width: 0.08em; height: 0.3em; margin-left: -0.04em; }
+  .hand.hour { width: 0.12em; height: 1.1em; margin-left: -0.06em; border-radius: 0.06em; }
+  .hand.minute { width: 0.07em; height: 1.6em; margin-left: -0.035em; border-radius: 0.035em; }
+  .hand.second { width: 0.03em; height: 1.7em; margin-left: -0.015em; background: #FF6060; }
+</style>
+```
+
+- The panel is a box 4 em square with `position: relative`; the marks and hands are placed absolutely with their foot at the middle, and `transform-origin: 50% 100%` turns them about it.
+- The marks come from `{#each}`: `rotate(…) translateY(-1.45em)` moves each out to the edge, then turns it about the middle.
+- The ring round the edge is a round border drawn by `::before`.
+- The shadow is the ready-made `<shadow/>` group, which the panel names in `extend="shadow"`.
+
+<a id="examples-water"></a>
+
+### Water: counting without a background script
+
+Each press adds a glass, and the count starts again each day. The interface script writes the store directly: one copy for the whole computer, pressed on anybody's lock screen, and on the sign-in screen at startup too. The install confirmation lists only Interface script.
+
+`water/component.alc`:
+
+```svelte
+<meta format="2" name="Water" author="Your name" category="tasks"/>
+
+<store>
+  <number id="glasses" default="0"/>
+  <text id="day" default="" max="10"/>
+</store>
+
+<script lang="lua">
+  function drink()
+    local today = os.date("%Y-%m-%d")
+    if Store.day ~= today then
+      Store.day = today
+      Store.glasses = 0
+    end
+    Store.glasses = Store.glasses + 1
+  end
+</script>
+
+<div anchor="bottom-right" size="3">
+  {@const today = string.format("%04d-%02d-%02d", Time.year, Time.month, Time.day)}
+  <button on:click={drink()}>{Store.day == today and Store.glasses or 0} / 8</button>
+</div>
+
+<style>
+  button { font-variant-numeric: tabular-nums; transition: scale 0.1s; }
+  button:active { scale: 0.95; }
+</style>
+```
+
+<a id="examples-today"></a>
+
+### Today: the Component data page, variables, fetching and a namespace
+
+Shows the time, the weather and the tasks the person writes on the Component data page; pressing a task ticks it, buttons or the space bar turn the page, and the bell pauses the music or turns the volume down. A sync tool on the computer can replace the task list from the command line, and hears when the person ticks a task on the lock screen.
+
+`today/component.alc`:
+
+```svelte
+<meta format="2" name="Today" author="Your name" category="tasks"/>
+
+<settings>
+  <color id="ink" label="Color" default="#FFFFFF"/>
+  <toggle id="seconds" label="Show seconds" default="false"/>
+  <place id="where" label="Place" default="31.23,121.47"/>
+</settings>
+
+<feed>
+  <list id="tasks" label="Tasks" max="100">
+    <text id="title" label="Task" max="200" required="true"/>
+    <toggle id="done" label="Done"/>
+    <item title="Hand in the report" done="true"/>
+    <item title="Call home"/>
+  </list>
+</feed>
+
+<store>
+  <number id="ticked" default="0"/>
+</store>
+
+<var>
+  <number id="page" default="1"/>
+</var>
+
+<permissions>
+  <http url="https://api.open-meteo.com/v1/*" description="Fetches the weather for the place you choose"/>
+  <media allow="read pause" description="The bell pauses what is playing"/>
+  <system allow="volume" description="The bell turns the sound down when nothing plays"/>
+  <keys key="space" action={turn(1)} description="Space turns to the next page of tasks"/>
+</permissions>
+
+<fetch id="wx" type="json" every="30m"
+       url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;current=temperature_2m"/>
+
+<namespace name="you.today">
+  <action name="set-tasks" handler={Service.setTasks} description="A sync tool on this computer replaces the task list"/>
+  <event name="ticked" description="A task was ticked on the lock screen"/>
+</namespace>
+
+<script lang="lua" context="service">
+  -- A sync tool runs: animelogon.exe call you.today set-tasks "[{\"title\":\"Buy milk\"}]"
+  function Service.setTasks(text)
+    local tasks, why = json.decode(text)
+    if not tasks then return nil, why end
+    Feed.tasks = tasks              -- checked against the list's fields: a wrong one stops here
+    return "ok"
+  end
+
+  -- A task was ticked on the lock screen: tell whoever listens (animelogon.exe listen you.today ticked)
+  onChange(function(object, keys, from)
+    if object == "Feed" and from == "screen" then
+      Events.ticked(json.encode(Feed.tasks))
+    end
+  end)
+</script>
+
+<script lang="lua">
+  function turn(by)
+    local pages = math.max(1, math.ceil(#(Feed.tasks or {}) / 5))
+    page = (page - 1 + by) % pages + 1
+  end
+
+  function tick(i)
+    local t = Feed.tasks and Feed.tasks[i]
+    if not t then return end
+    t.done = not t.done             -- written straight to the Feed: the Component data page shows it too
+    if t.done then Store.ticked = Store.ticked + 1 end
+  end
+
+  function hush()
+    if Media.state == "playing" then Media.pause() else System.setVolume(0.2) end
+  end
+</script>
+
+<div anchor="top-left" size="4" label="Today" class="today" style:color={Settings.ink}>
+  <p class="row">
+    <span class="time">{Time.text}</span>
+    {#if Settings.seconds}
+      <span class="seconds">{string.format("%02d", Time.second)}</span>
+    {/if}
+    <span class="temp">{wx and wx.current and round(wx.current.temperature_2m) .. "°" or "--°"}</span>
+  </p>
+  <p class="date">{Time.date}</p>
+  {@const p = page or 1}
+  {#each Feed.tasks as t, i}
+    {#if i > p * 5 - 5 and i <= p * 5}
+      <button class="task" class:done={t.done} on:click={tick(i)}>{i}. {t.title}</button>
+    {/if}
+  {:else}
+    <p class="task empty">Nothing to do today</p>
+  {/each}
+  <p class="row bar">
+    <button on:click={turn(-1)}>‹</button>
+    <span class="page">{p}</span>
+    <button on:click={turn(1)}>›</button>
+    <button class="hush" on:click={hush()}>&#xE74F;</button>
+    <span class="ticked">{Store.ticked} done</span>
+  </p>
+</div>
+
+<style>
+  .today { padding: 0.4em 0.6em; border-radius: 0.35em; background: rgba(0, 0, 0, 0.25); backdrop-filter: blur(0.15em); }
+  .row { display: flex; align-items: baseline; gap: 0.3em; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .seconds { font-size: 0.4em; opacity: 0.7; }
+  .temp { font-size: 0.45em; opacity: 0.8; }
+  .date { margin-top: 0.15rem; font-size: 0.35em; }
+  .task { display: block; margin-top: 0.1rem; font-size: 0.4em; transition: scale 0.1s; }
+  .task:active { scale: 0.97; }
+  .task.done { text-decoration: line-through; opacity: 0.5; }
+  .empty { opacity: 0.6; }
+  .bar { margin-top: 0.15rem; font-size: 0.35em; }
+  .page { opacity: 0.7; }
+  .hush { margin-left: 0.5em; font-family: "Segoe Fluent Icons"; }
+  .ticked { margin-left: 0.5em; font-size: 0.86em; opacity: 0.5; }
+</style>
+```
+
+- Ticking needs no background script: the interface script writes `Feed.tasks[i].done` directly, and the Component data page shows it too.
+- The page is kept in `<var>`'s `page`, read and set by its name; each placement has its own, and it is still there at the next lock screen. The markup's `{@const p = page or 1}` covers `page` being `nil` before the script first runs.
+- The weather comes from a `<fetch>`, with no script, fetched for each placement's own Place setting.
+- The background script does only what it must: answer calls from outside and send events out. A sync tool uses it like this:
+
+  ```powershell
+  $animelogon = "$env:ProgramFiles\AnimeLogon\animelogon.exe"
+  $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+  Get-Content tasks.json -Raw -Encoding UTF8 | & $animelogon call you.today set-tasks - | Out-Host
+  & $animelogon listen you.today ticked
+  ```
+
+  where `tasks.json` holds something like `[{"title":"Buy milk"},{"title":"Pay the bills","done":true}]`.
+
+<a id="examples-lights"></a>
+
+### Lights: your server, a token and import
+
+Lists the lights in Home Assistant, each switched on or off with a press. The person fills in the server's address and a long-lived access token on the Component data page.
+
+`lights/component.alc`:
+
+```svelte
+<meta format="2" name="Lights" author="Your name" category="control"/>
+
+<import file="feed.alc"/>
+
+<permissions>
+  <http host={Feed.ha} description="Reads and switches the lights in your Home Assistant"/>
+</permissions>
+
+<store>
+  <list id="lights" max="20">
+    <text id="entity" max="100"/>
+    <text id="name" max="100"/>
+    <toggle id="on"/>
+  </list>
+</store>
+
+<script lang="lua" context="service">
+  local function auth()
+    return "Bearer " .. Secret.token:read()
+  end
+
+  local function load()
+    if not Secret.token then Feed.status = "Fill in the access token" return end
+    local res, why = fetch(Feed.ha .. "/api/states", { headers = { Authorization = auth() } })
+    if not (res and res.ok) then
+      Feed.status = "Cannot reach Home Assistant: " .. tostring(why or res.status)
+      return
+    end
+    local lights = {}
+    for _, s in ipairs(json.decode(res.body) or {}) do
+      if s.entity_id:sub(1, 6) == "light." and #lights < 20 then
+        lights[#lights + 1] = { entity = s.entity_id, name = s.attributes.friendly_name or s.entity_id, on = s.state == "on" }
+      end
+    end
+    Store.lights = lights
+    Feed.status = "Updated " .. os.date("%H:%M")
+  end
+
+  function Service.switch(i)
+    local l = Store.lights[i]
+    if not l then return nil, "gone" end
+    local res, why = fetch(Feed.ha .. "/api/services/light/toggle", {
+      method = "POST",
+      headers = { Authorization = auth(), ["Content-Type"] = "application/json" },
+      body = json.encode({ entity_id = l.entity }),
+    })
+    if not (res and res.ok) then return nil, why or tostring(res.status) end
+    l.on = not l.on
+    return true
+  end
+
+  load()
+  every(60, load)
+</script>
+
+<div anchor="top-right" size="3">
+  {#each Store.lights as l, i}
+    <button class:off={not l.on} on:click={Service.switch(i)}>{l.name}</button>
+  {:else}
+    <p class="empty">{Service.ready and "No lights" or "Lights"}</p>
+  {/each}
+</div>
+
+<style>
+  button { display: block; margin-top: 0.1em; transition: opacity 0.2s, scale 0.1s; }
+  button.off { opacity: 0.5; }
+  button:active { scale: 0.97; }
+  button:state(pending) { opacity: 0.35; }
+  .empty { font-size: 0.5em; opacity: 0.6; }
+</style>
+```
+
+`lights/feed.alc`:
+
+```svelte
+<feed>
+  <note text="Fill in your Home Assistant address and a long-lived access token."/>
+  <host id="ha" label="Home Assistant address" schemes="http https"/>
+  <secret id="token" label="Access token"/>
+  <status id="status" label="Status"/>
+</feed>
+```
+
+- `<host>` lets the person fill in their own server's address, and `<http host={Feed.ha}>` allows it.
+- Only the background script reads the token's value, with `Secret.token:read()`; the markup and the interface script can only tell whether it is filled in.
+- The background script writes the `<status>`, which the Component data page shows on the card, so the person can see how the connection is.
+- While a button's call of the background script waits for an answer, `:state(pending)` fades it.
+- `<import>` reads `feed.alc` in its place.
+
+<a id="examples-more"></a>
+
+### More examples
+
+The `skills/animelogon-components/examples/` folder of the AnimeLogon repository has more format 2 components (`format2-*`), each of which passes the import's checks:
+
+| Example | Shows |
+|---|---|
+| `format2-dial` | A dial placed absolutely and turned, with a breathing dot |
+| `format2-pages` | Pages turned with a button |
+| `format2-volume` | Sliders for the system volume and brightness |
+| `format2-media` | Playing, pausing and seeking |
+| `format2-cover` | The album cover and the account picture cut to circles |
+| `format2-details` | More shown when space is pressed |
+| `format2-wallpaper` | Switching theme and setting the background music's volume |
+| `format2-chime` | A chime on the hour and a click on a button |
+| `format2-system` | The processor, memory and network, with a chart of the last minute |
+| `format2-reflection` | A spectrum with a reflection |
+| `format2-animated` | Lottie animation parts that follow whether music plays |
+| `format2-todo` | Tasks from the Component data page |
+| `format2-todo-backend` | Ticking handled by a background script |
+| `format2-pushed-todo` | Tasks synced through a namespace with a PowerShell script |
+| `format2-weather-sources` | The weather for each placement with `<fetch>` |
+| `format2-headlines` | A feed's headlines with `<fetch>` |
+| `format2-weather` | The weather from a background script, with an optional token |
+| `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key |
+
+The five built-in components are good references too: `component_check --builtin clock` (`battery`, `media`, `countdown`, `spectrum`) prints their `component.alc`.
