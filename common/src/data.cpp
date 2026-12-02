@@ -2,11 +2,34 @@
 
 #include "animelogon/i18n.h"
 
+#include <powrprof.h>
+
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace animelogon::data {
 namespace {
+
+// GUID_ENERGY_SAVER_STATUS, which Windows 11 24H2 brought in place of the battery saver's
+// GUID_POWER_SAVING_STATUS: 0 off, 1 standard, 2 high savings. Its energy saver does not raise the
+// legacy SystemStatusFlag, so it is read here as well.
+constexpr GUID kEnergySaverStatus = {0x550e8400, 0xe29b, 0x41d4, {0xa7, 0x16, 0x44, 0x66, 0x55, 0x44, 0x00, 0x00}};
+// What Windows last said of it: -1 until it has said anything.
+std::atomic<int> g_energySaver{-1};
+// The window told of each answer, and with which message.
+std::atomic<HWND> g_energySaverWindow{nullptr};
+std::atomic<UINT> g_energySaverMessage{0};
+
+ULONG CALLBACK EnergySaverChanged(PVOID, ULONG type, PVOID setting) {
+    const auto *s = static_cast<const POWERBROADCAST_SETTING *>(setting);
+    if (type == PBT_POWERSETTINGCHANGE && s && s->DataLength >= sizeof(DWORD)) {
+        g_energySaver.store((int)*reinterpret_cast<const DWORD *>(s->Data));
+        if (const HWND w = g_energySaverWindow.load()) PostMessageW(w, g_energySaverMessage.load(), 0, 0);
+    }
+    return ERROR_SUCCESS;
+}
 
 // Segoe Fluent Icons (Windows 11) and Segoe MDL2 Assets (Windows 10) share these code points.
 const wchar_t kBatteryGlyphs[] = {0xE850, 0xE851, 0xE852, 0xE853, 0xE854, 0xE855,
@@ -225,13 +248,30 @@ bool IsRemoved(wchar_t c) {
 
 }  // namespace
 
+void WatchEnergySaver(HWND tell, UINT message) {
+    if (tell) {
+        g_energySaverMessage.store(message);
+        g_energySaverWindow.store(tell);
+    }
+    static std::once_flag once;
+    std::call_once(once, [] {
+        // For as long as the process lives. Windows calls back with the state it is in now, then
+        // with each change; Windows before 11 24H2 accept the setting and never call back.
+        static DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS recipient{EnergySaverChanged, nullptr};
+        HPOWERNOTIFY handle = nullptr;
+        PowerSettingRegisterNotification(&kEnergySaverStatus, DEVICE_NOTIFY_CALLBACK, &recipient, &handle);
+    });
+}
+
 Battery ReadBattery() {
+    WatchEnergySaver();
     Battery b;
     SYSTEM_POWER_STATUS s{};
     if (!GetSystemPowerStatus(&s)) return b;
     // 128: there is no battery, so whatever ACLineStatus says, it runs on mains power.
     b.mains = s.ACLineStatus == 1 || s.BatteryFlag == 128;
-    b.saver = s.SystemStatusFlag == 1;
+    // Either level of Windows 11's energy saver, or the battery saver of earlier Windows.
+    b.saver = s.SystemStatusFlag == 1 || g_energySaver.load() > 0;
     if (s.BatteryFlag == 128 || s.BatteryFlag == 255) return b;
     if (s.BatteryLifePercent <= 100) b.percent = s.BatteryLifePercent;
     if (s.BatteryFlag & 8) b.state = BatteryState::Charging;
