@@ -269,6 +269,8 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
+  <string key="拾获本设备的人可通过这些方式联系您。留空的项不显示。">Whoever finds this device can reach you in these ways. Empty fields are not shown.</string>
+  <string key="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。">Shown above the contact details; when left empty, “If found, please contact” is shown, in the lock screen language.</string>
 </strings>
 
 <strings lang="ja">
@@ -344,6 +346,8 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
+  <string key="拾获本设备的人可通过这些方式联系您。留空的项不显示。">このデバイスを拾った人が、これらの方法で連絡できます。空欄の項目は表示されません。</string>
+  <string key="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。">連絡先の上に表示します。空欄の場合は「拾われた方はご連絡ください」と表示します。言語はロック画面の言語と同じです。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -419,6 +423,8 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
+  <string key="拾获本设备的人可通过这些方式联系您。留空的项不显示。">拾獲本裝置的人可透過這些方式聯絡您。留空的項目不顯示。</string>
+  <string key="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。">顯示在聯絡方式上方；留空時顯示「如拾獲本裝置，請與我聯絡」，語言與鎖定畫面語言相同。</string>
 </strings>
 
 <!-- Korean: only the words the component draws; a word missing here is read from English. -->

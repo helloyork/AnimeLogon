@@ -827,6 +827,15 @@
   <string key="文字到底板上下边缘的距离，相对于组件大小。">Space between the text and the plate's top and bottom edges, relative to the component's size.</string>
   <string key="模糊">Blur</string>
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="按日期显示一句诗词、名言或自己添加的句子，并注明出处。">Shows a line of poetry, a famous saying or a quote you added, by date, with its source.</string>
+  <string key="句子来源">Quote source</string>
+  <string key="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。">My quotes are added on the Component data page; until some are added, the built-in quotes are shown. With Alternate both, the built-in quotes and my quotes take turns every other day.</string>
+  <string key="内置句子">Built-in quotes</string>
+  <string key="我的句子">My quotes</string>
+  <string key="两者轮换">Alternate both</string>
+  <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">Add your own quotes. By default they alternate with the built-in quotes every other day; in the Daily quote settings you can show only your own.</string>
+  <string key="句子">Quote</string>
+  <string key="例如作者和作品名；留空时不显示。">For example the author and the title of the work; not shown when left empty.</string>
 </strings>
 
 <strings lang="ja">
@@ -889,6 +898,15 @@
   <string key="文字到底板上下边缘的距离，相对于组件大小。">テキストからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
   <string key="模糊">ぼかし</string>
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="按日期显示一句诗词、名言或自己添加的句子，并注明出处。">日付ごとに、詩や名言、自分で追加したフレーズを出典付きで表示します。</string>
+  <string key="句子来源">フレーズの取得元</string>
+  <string key="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。">「自分のフレーズ」は [コンポーネント データ] ページで追加します。追加するまでは内蔵のフレーズが表示されます。「交互に表示」では、内蔵のフレーズと自分のフレーズが 1 日おきに入れ替わります。</string>
+  <string key="内置句子">内蔵のフレーズ</string>
+  <string key="我的句子">自分のフレーズ</string>
+  <string key="两者轮换">交互に表示</string>
+  <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">自分のフレーズを追加します。既定では、内蔵のフレーズと 1 日おきに入れ替わって表示されます。「今日のひとこと」の設定で、自分のフレーズだけを表示するように変更することもできます。</string>
+  <string key="句子">フレーズ</string>
+  <string key="例如作者和作品名；留空时不显示。">作者や作品名など。空欄の場合は表示されません。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -951,4 +969,13 @@
   <string key="文字到底板上下边缘的距离，相对于组件大小。">文字到底板上下邊緣的距離，相對於元件大小。</string>
   <string key="模糊">模糊</string>
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="按日期显示一句诗词、名言或自己添加的句子，并注明出处。">按日期顯示一句詩詞、名言或自己新增的句子，並註明出處。</string>
+  <string key="句子来源">句子來源</string>
+  <string key="「我的句子」在「数据」页添加，尚未添加时显示内置句子；两者轮换时，内置句子与我的句子隔日交替显示。">「我的句子」在「資料」頁新增，尚未新增時顯示內建句子；兩者輪替時，內建句子與我的句子隔日交替顯示。</string>
+  <string key="内置句子">內建句子</string>
+  <string key="我的句子">我的句子</string>
+  <string key="两者轮换">兩者輪替</string>
+  <string key="添加自己的句子。默认与内置句子隔日交替显示；也可在「每日一句」的设置中改为只显示自己的句子。">新增自己的句子。預設與內建句子隔日交替顯示；也可在「每日一句」的設定中改為只顯示自己的句子。</string>
+  <string key="句子">句子</string>
+  <string key="例如作者和作品名；留空时不显示。">例如作者和作品名；留空時不顯示。</string>
 </strings>

@@ -1,4 +1,4 @@
-<meta format="2" lang="zh-CN" description="显示一则本机所有用户共用的便签，开机屏和每位用户的锁屏上均可看到。" name="便签" author="AnimeLogon" category="tasks"/>
+<meta format="2" lang="zh-CN" description="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。" name="便签" author="AnimeLogon" category="tasks"/>
 <!-- A note written on the Component data page (the Feed): the words, their own line breaks kept,
      wrapped within a width and cut short after so many lines, then, if written and switched on, who
      wrote it and when it was last changed. It is drawn on a sheet of paper (a soft colour, dark ink,
@@ -50,7 +50,7 @@
 
   <group id="content" label="显示内容">
     <toggle id="signature" label="署名" detail="显示在「数据」页填写的署名；未填写时不显示。" default="true"/>
-    <toggle id="updated" label="更新时间" detail="显示便签内容更改后首次在锁屏或开机屏上显示的时间。" default="false"/>
+    <toggle id="updated" label="更新时间" detail="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。" default="false"/>
   </group>
 
   <group id="layout" label="排版">
@@ -136,7 +136,7 @@
 <!-- The note, written on the Component data page: one copy for the whole computer. The samples are
      only for the component library's card and the theme editor's preview. -->
 <feed>
-  <note text="写给使用此电脑的每个人的便签，显示在开机屏和每位用户的锁屏上。"/>
+  <note text="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。"/>
   <text id="text" label="便签内容" multiline="true" max="500" sample="下午三点开会，&#10;晚饭不用等我。&#10;钥匙在门口的抽屉里。"/>
   <text id="from" label="署名" max="32" sample="小林"/>
 </feed>
@@ -259,3 +259,309 @@
   }
   .glass-plate::before { backdrop-filter: blur(var(--blur)); }
 </style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="样式">Style</string>
+  <string key="毛玻璃">Frosted glass</string>
+  <string key="纯文字">Plain text</string>
+  <string key="文字颜色">Text color</string>
+  <string key="模糊">Blur</string>
+  <string key="背景底板">Background plate</string>
+  <string key="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">Only with the plain text style: shows a translucent plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="宽度">Width</string>
+  <string key="最多行数">Maximum lines</string>
+  <string key="超出时最后一行以省略号截断。">The last line is cut short with an ellipsis when it overflows.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="行高">Line height</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="行距">Line spacing</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="圆角">Corner radius</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">Space between the text and the plate's left and right edges, relative to the component's size.</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">Space between the text and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="显示内容">Content</string>
+  <string key="排版">Layout</string>
+  <string key="卡片">Cards</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="便签">Note</string>
+  <string key="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。">Shows a note shared by all users of this computer, visible on the sign-in screen at startup and on each user's lock screen.</string>
+  <string key="毛玻璃和纯文字样式中的文字颜色。">The text color in the Frosted glass and Plain text styles.</string>
+  <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">The Paper and Frosted glass styles come with their own card and do not use the background plate.</string>
+  <string key="纸张">Paper</string>
+  <string key="纸张颜色">Paper color</string>
+  <string key="白色">White</string>
+  <string key="黄色">Yellow</string>
+  <string key="粉色">Pink</string>
+  <string key="蓝色">Blue</string>
+  <string key="纸张上所有文字的颜色。">The color of all the text on the paper.</string>
+  <string key="倾斜">Tilt</string>
+  <string key="将纸张略微倾斜放置。">Places the paper slightly tilted.</string>
+  <string key="胶带">Tape</string>
+  <string key="在纸张顶部显示一段胶带。">Shows a piece of tape at the top of the paper.</string>
+  <string key="卡片颜色">Card color</string>
+  <string key="卡片不透明度">Card opacity</string>
+  <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">Blurs the picture beneath the card; at 0 it is not blurred. Relative to the component's size.</string>
+  <string key="署名">Signature</string>
+  <string key="显示在「数据」页填写的署名；未填写时不显示。">Shows the signature written on the Component data page; not shown when none is written.</string>
+  <string key="更新时间">Update time</string>
+  <string key="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。">Shows when the note was first shown on the lock screen or the sign-in screen at startup after its content changed.</string>
+  <string key="自动时便签内容左对齐，署名右对齐。">With Auto, the note is left-aligned and the signature right-aligned.</string>
+  <string key="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。">The note's text wraps automatically within this width; in the Paper and Frosted glass styles it is also the card's width. Relative to the component's size.</string>
+  <string key="纸张样式中使用纸张的文字颜色。">In the Paper style, the paper's text color is used.</string>
+  <string key="各行之间的距离，相对于本段文字的字号。">The distance between lines, relative to this text's font size.</string>
+  <string key="与便签内容的距离，相对于组件大小。">The distance from the note's text, relative to the component's size.</string>
+  <string key="纸张和毛玻璃样式的卡片圆角，相对于组件大小。">The corner radius of the card in the Paper and Frosted glass styles, relative to the component's size.</string>
+  <string key="文字到卡片左右边缘的距离，相对于组件大小。">The distance from the text to the left and right edges of the card, relative to the component's size.</string>
+  <string key="文字到卡片上下边缘的距离，相对于组件大小。">The distance from the text to the top and bottom edges of the card, relative to the component's size.</string>
+  <string key="便签内容">Note text</string>
+  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">A note for everyone who uses this computer, shown on the sign-in screen at startup and on each user's lock screen.</string>
+  <string key="上午 {time}">{time} AM</string>
+  <string key="下午 {time}">{time} PM</string>
+  <string key="更新于 {time}">Updated {time}</string>
+  <string key="昨天更新">Updated yesterday</string>
+  <string key="{count} 天前更新" one="Updated {count} day ago">Updated {count} days ago</string>
+  <string key="—— {name}">— {name}</string>
+</strings>
+
+<strings lang="ja">
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="样式">スタイル</string>
+  <string key="毛玻璃">すりガラス</string>
+  <string key="纯文字">テキストのみ</string>
+  <string key="文字颜色">文字の色</string>
+  <string key="模糊">ぼかし</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">テキストのみのスタイルでのみ使用されます。コンポーネントの背後に半透明のプレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="宽度">幅</string>
+  <string key="最多行数">最大行数</string>
+  <string key="超出时最后一行以省略号截断。">超えた場合は、最後の行を省略記号で切り詰めます。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="行高">行の高さ</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="行距">行間</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="圆角">角の丸み</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">テキストからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">テキストからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="排版">レイアウト</string>
+  <string key="卡片">カード</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="便签">メモ</string>
+  <string key="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。">このコンピューターのすべてのユーザーで共有するメモを表示します。起動時のサインイン画面と、各ユーザーのロック画面に表示されます。</string>
+  <string key="毛玻璃和纯文字样式中的文字颜色。">すりガラスとテキストのみのスタイルでの文字色です。</string>
+  <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">紙とすりガラスのスタイルには専用のカードがあるため、背景プレートは使われません。</string>
+  <string key="纸张">紙</string>
+  <string key="纸张颜色">紙の色</string>
+  <string key="白色">白</string>
+  <string key="黄色">黄</string>
+  <string key="粉色">ピンク</string>
+  <string key="蓝色">青</string>
+  <string key="纸张上所有文字的颜色。">紙の上のすべての文字の色です。</string>
+  <string key="倾斜">傾き</string>
+  <string key="将纸张略微倾斜放置。">紙を少し傾けて配置します。</string>
+  <string key="胶带">テープ</string>
+  <string key="在纸张顶部显示一段胶带。">紙の上部にテープを表示します。</string>
+  <string key="卡片颜色">カードの色</string>
+  <string key="卡片不透明度">カードの不透明度</string>
+  <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">カードの下の画面をぼかします。0 にするとぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="署名">署名</string>
+  <string key="显示在「数据」页填写的署名；未填写时不显示。">[コンポーネント データ] ページで入力した署名を表示します。入力されていない場合は表示されません。</string>
+  <string key="更新时间">更新日時</string>
+  <string key="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。">メモの内容が変更された後、最初にロック画面または起動時のサインイン画面に表示された日時を表示します。</string>
+  <string key="自动时便签内容左对齐，署名右对齐。">自動の場合、メモの内容は左揃え、署名は右揃えになります。</string>
+  <string key="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。">メモの内容はこの幅で自動的に折り返されます。紙とすりガラスのスタイルでは、カードの幅にもなります。コンポーネントのサイズを基準とします。</string>
+  <string key="纸张样式中使用纸张的文字颜色。">紙のスタイルでは、紙の文字色が使われます。</string>
+  <string key="各行之间的距离，相对于本段文字的字号。">行どうしの間隔です。このテキストのフォント サイズを基準とします。</string>
+  <string key="与便签内容的距离，相对于组件大小。">メモの内容との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="纸张和毛玻璃样式的卡片圆角，相对于组件大小。">紙とすりガラスのスタイルのカードの角の丸みです。コンポーネントのサイズを基準とします。</string>
+  <string key="文字到卡片左右边缘的距离，相对于组件大小。">文字からカードの左右の端までの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="文字到卡片上下边缘的距离，相对于组件大小。">文字からカードの上下の端までの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="便签内容">メモの内容</string>
+  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">このコンピューターを使うすべての人に向けたメモです。起動時のサインイン画面と、各ユーザーのロック画面に表示されます。</string>
+  <string key="上午 {time}">午前 {time}</string>
+  <string key="下午 {time}">午後 {time}</string>
+  <string key="更新于 {time}">{time} に更新</string>
+  <string key="昨天更新">昨日更新</string>
+  <string key="{count} 天前更新">{count} 日前に更新</string>
+  <string key="—— {name}">—— {name}</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="样式">樣式</string>
+  <string key="毛玻璃">毛玻璃</string>
+  <string key="纯文字">純文字</string>
+  <string key="文字颜色">文字顏色</string>
+  <string key="模糊">模糊</string>
+  <string key="背景底板">背景底板</string>
+  <string key="仅用于纯文字样式：在组件下方显示半透明底板，提高在浅色壁纸上的可读性。">僅用於純文字樣式：在元件下方顯示半透明底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="宽度">寬度</string>
+  <string key="最多行数">最多行數</string>
+  <string key="超出时最后一行以省略号截断。">超出時最後一行以省略號截斷。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="行高">行高</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="行距">行距</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="圆角">圓角</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="文字到底板左右边缘的距离，相对于组件大小。">文字到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="文字到底板上下边缘的距离，相对于组件大小。">文字到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="排版">版面配置</string>
+  <string key="卡片">卡片</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="便签">便條</string>
+  <string key="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。">顯示一則本機所有使用者共用的便條，開機登入畫面和每位使用者的鎖定畫面上均可看到。</string>
+  <string key="毛玻璃和纯文字样式中的文字颜色。">毛玻璃和純文字樣式中的文字顏色。</string>
+  <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">紙張和毛玻璃樣式帶有自己的卡片，不使用背景底板。</string>
+  <string key="纸张">紙張</string>
+  <string key="纸张颜色">紙張顏色</string>
+  <string key="白色">白色</string>
+  <string key="黄色">黃色</string>
+  <string key="粉色">粉紅色</string>
+  <string key="蓝色">藍色</string>
+  <string key="纸张上所有文字的颜色。">紙張上所有文字的顏色。</string>
+  <string key="倾斜">傾斜</string>
+  <string key="将纸张略微倾斜放置。">將紙張略微傾斜放置。</string>
+  <string key="胶带">膠帶</string>
+  <string key="在纸张顶部显示一段胶带。">在紙張頂部顯示一段膠帶。</string>
+  <string key="卡片颜色">卡片顏色</string>
+  <string key="卡片不透明度">卡片不透明度</string>
+  <string key="模糊卡片下方的画面；为 0 时不模糊。相对于组件大小。">模糊卡片下方的畫面；為 0 時不模糊。相對於元件大小。</string>
+  <string key="署名">署名</string>
+  <string key="显示在「数据」页填写的署名；未填写时不显示。">顯示在「資料」頁填寫的署名；未填寫時不顯示。</string>
+  <string key="更新时间">更新時間</string>
+  <string key="显示便签内容更改后首次在锁屏或开机登录界面上显示的时间。">顯示便條內容更改後首次在鎖定畫面或開機登入畫面上顯示的時間。</string>
+  <string key="自动时便签内容左对齐，署名右对齐。">自動時便條內容靠左對齊，署名靠右對齊。</string>
+  <string key="便签内容在此宽度内自动换行；纸张和毛玻璃样式中也是卡片的宽度。相对于组件大小。">便條內容在此寬度內自動換行；紙張和毛玻璃樣式中也是卡片的寬度。相對於元件大小。</string>
+  <string key="纸张样式中使用纸张的文字颜色。">紙張樣式中使用紙張的文字顏色。</string>
+  <string key="各行之间的距离，相对于本段文字的字号。">各行之間的距離，相對於本段文字的字型大小。</string>
+  <string key="与便签内容的距离，相对于组件大小。">與便條內容的距離，相對於元件大小。</string>
+  <string key="纸张和毛玻璃样式的卡片圆角，相对于组件大小。">紙張和毛玻璃樣式的卡片圓角，相對於元件大小。</string>
+  <string key="文字到卡片左右边缘的距离，相对于组件大小。">文字到卡片左右邊緣的距離，相對於元件大小。</string>
+  <string key="文字到卡片上下边缘的距离，相对于组件大小。">文字到卡片上下邊緣的距離，相對於元件大小。</string>
+  <string key="便签内容">便條內容</string>
+  <string key="写给使用此电脑的每个人的便签，显示在开机登录界面和每位用户的锁屏上。">寫給使用此電腦的每個人的便條，顯示在開機登入畫面和每位使用者的鎖定畫面上。</string>
+  <string key="上午 {time}">上午 {time}</string>
+  <string key="下午 {time}">下午 {time}</string>
+  <string key="更新于 {time}">更新於 {time}</string>
+  <string key="昨天更新">昨天更新</string>
+  <string key="{count} 天前更新">{count} 天前更新</string>
+  <string key="—— {name}">—— {name}</string>
+</strings>
+
+<strings lang="ko">
+  <string key="上午 {time}">오전 {time}</string>
+  <string key="下午 {time}">오후 {time}</string>
+  <string key="更新于 {time}">{time}에 업데이트</string>
+  <string key="昨天更新">어제 업데이트</string>
+  <string key="{count} 天前更新">{count}일 전 업데이트</string>
+  <string key="—— {name}">— {name}</string>
+</strings>
