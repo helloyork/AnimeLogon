@@ -30,6 +30,7 @@
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
 
+#include "boxes.h"
 #include "format1_builtins.h"
 
 using namespace animelogon;
@@ -405,7 +406,9 @@ TEST(BuiltInsTakeTextEffects) {
 // Every built-in component, in each of the four languages its words come in, on a lock screen with the
 // sample data, on a lock screen with no data, and on the start-up screen with the sample data: it is
 // evaluated and drawn without fail, its panels land on the screen, and on a lock screen with the sample
-// data it shows something -- but for those that show nothing until the person fills them in.
+// data it shows something -- but for those that show nothing until the person fills them in. Then the
+// states some components have of their own, on a lock screen in each language: what they are set to
+// and what the data is, and whether they show something then or nothing.
 TEST(BuiltInsDrawInEveryLanguageAndState) {
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     const uint64_t utc = 134070000000000000ull;
@@ -413,44 +416,131 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
     const data::Snapshot sample = data::Sample(utc), none;
     // A contact card and a text with nothing written in them yet.
     const std::vector<std::wstring> empty = {L"contact", L"text"};
+    // The sample data with what plays paused, without a cover, or nothing playing.
+    data::Snapshot paused = sample, bare = sample, silent = sample;
+    paused.media.state = data::MediaState::Paused;
+    bare.cover = {};
+    silent.media = {};
+    silent.cover = {};
+    const struct Own {
+        const wchar_t *id;
+        const char *what;
+        skin::Values values;
+        const data::Snapshot *data;
+        bool shows;
+    } own[] = {
+        // The record: playing, paused, without a cover, with nothing playing (at rest, or not shown),
+        // in each of its looks, with the words under it, standing still.
+        {L"vinyl", "paused", {}, &paused, true},
+        {L"vinyl", "no cover", {}, &bare, true},
+        {L"vinyl", "nothing playing", {}, &silent, true},
+        {L"vinyl", "nothing playing, not shown", {{L"content.rest", L"false"}}, &silent, false},
+        {L"vinyl", "turntable", {{L"layout.look", L"turntable"}}, &sample, true},
+        {L"vinyl", "turntable, paused", {{L"layout.look", L"turntable"}}, &paused, true},
+        {L"vinyl", "sleeve", {{L"layout.look", L"sleeve"}}, &sample, true},
+        {L"vinyl", "sleeve, no cover", {{L"layout.look", L"sleeve"}}, &bare, true},
+        {L"vinyl", "sleeve, nothing playing", {{L"layout.look", L"sleeve"}}, &silent, true},
+        {L"vinyl", "words under it, centred", {{L"layout.direction", L"column"}, {L"layout.align", L"center"}}, &sample, true},
+        {L"vinyl", "no arm, no words, not turning", {{L"content.arm", L"false"}, {L"content.title", L"false"}, {L"content.artist", L"false"}, {L"spin.rpm", L"0"}}, &sample, true},
+        // The ring: its middle a plain circle, nothing, or the cover where there is none; its bars
+        // inward and both ways, the bass at the top.
+        {L"spectrum_ring", "a plain circle", {{L"content.center", L"circle"}}, &sample, true},
+        {L"spectrum_ring", "nothing in the middle", {{L"content.center", L"none"}}, &sample, true},
+        {L"spectrum_ring", "no cover", {}, &bare, true},
+        {L"spectrum_ring", "nothing playing", {}, &silent, true},
+        {L"spectrum_ring", "inward", {{L"direction", L"down"}}, &sample, true},
+        {L"spectrum_ring", "both ways, bass at the top", {{L"direction", L"both"}, {L"spectrum.bass", L"left"}}, &sample, true},
+        {L"spectrum_ring", "with a border, large", {{L"center.border", L"0.04"}, {L"spectrum.size", L"5"}}, &sample, true},
+    };
+    // The built-ins in the library, and those with states of their own.
+    std::vector<std::wstring> ids = BuiltInComponents();
+    for (const Own &o : own)
+        if (std::find(ids.begin(), ids.end(), o.id) == ids.end()) ids.push_back(o.id);
     Picture background;
     background.width = 960;
     background.height = 540;
     background.bgra.assign((size_t)960 * 540 * 4, 255);
     for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96;
     SkinPreview preview;
-    for (const std::wstring &id : BuiltInComponents()) {
+    // Drawn as `what` says, its panels on the screen; whether it shows anything.
+    auto draw = [&](const std::wstring &id, const std::shared_ptr<const alc::Instance> &instance, bool locked, const data::Snapshot *data,
+                    const wchar_t *locale, const char *what, bool *ink) {
+        const RegionalFormat format = StandardFormat(locale);
+        Picture out;
+        std::vector<SkinView::Bound> bounds;
+        const bool drawn = preview.Render(background, instance, locked, ClockStyle{}, format, when, &out, &bounds, false, data);
+        if (!drawn) std::printf("  %ls, %ls, %s: not drawn\n", id.c_str(), locale, what);
+        CHECK(drawn);
+        if (!drawn) return false;
+        for (const SkinView::Bound &bound : bounds) {
+            const D2D1_RECT_F &r = bound.rect;
+            const bool on = r.left >= -2.0f && r.top >= -2.0f && r.right <= 962.0f && r.bottom <= 542.0f;
+            if (!on) std::printf("  %ls, %ls, %s: %ls at %.0f,%.0f-%.0f,%.0f\n", id.c_str(), locale, what, bound.key.c_str(), r.left, r.top, r.right, r.bottom);
+            CHECK(on);
+        }
+        *ink = false;
+        for (size_t i = 0; i < out.bgra.size() && !*ink; i += 4) *ink = out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96;
+        return true;
+    };
+    for (const std::wstring &id : ids) {
         skin::Skin s;
         CHECK(BuiltInComponent(id, &s) && s.format2);
         if (!s.format2) continue;
         const auto instance = std::make_shared<const alc::Instance>(s.format2, skin::Values{});
         for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US"}) {
-            const RegionalFormat format = StandardFormat(locale);
             const struct {
                 const data::Snapshot *data;
                 bool locked;
                 const char *what;
             } states[] = {{&sample, true, "sample"}, {&none, true, "no data"}, {&sample, false, "start-up"}};
             for (const auto &state : states) {
-                Picture out;
-                std::vector<SkinView::Bound> bounds;
-                const bool drawn = preview.Render(background, instance, state.locked, ClockStyle{}, format, when, &out, &bounds, false, state.data);
-                if (!drawn) std::printf("  %ls, %ls, %s: not drawn\n", id.c_str(), locale, state.what);
-                CHECK(drawn);
-                if (!drawn) continue;
-                for (const SkinView::Bound &bound : bounds) {
-                    const D2D1_RECT_F &r = bound.rect;
-                    const bool on = r.left >= -2.0f && r.top >= -2.0f && r.right <= 962.0f && r.bottom <= 542.0f;
-                    if (!on) std::printf("  %ls, %ls, %s: %ls at %.0f,%.0f-%.0f,%.0f\n", id.c_str(), locale, state.what, bound.key.c_str(), r.left, r.top, r.right, r.bottom);
-                    CHECK(on);
-                }
-                if (state.data != &sample || !state.locked || std::find(empty.begin(), empty.end(), id) != empty.end()) continue;
                 bool ink = false;
-                for (size_t i = 0; i < out.bgra.size() && !ink; i += 4) ink = out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96;
+                if (!draw(id, instance, state.locked, state.data, locale, state.what, &ink)) continue;
+                if (state.data != &sample || !state.locked || std::find(empty.begin(), empty.end(), id) != empty.end()) continue;
                 if (!ink) std::printf("  %ls, %ls: nothing shown with the sample data\n", id.c_str(), locale);
                 CHECK(ink);
+            }
+            for (const Own &o : own) {
+                if (id != o.id) continue;
+                bool ink = false;
+                if (!draw(id, std::make_shared<const alc::Instance>(s.format2, o.values), true, o.data, locale, o.what, &ink)) continue;
+                if (ink != o.shows) std::printf("  %ls, %ls, %s: %s\n", id.c_str(), locale, o.what, ink ? "shows something" : "shows nothing");
+                CHECK(ink == o.shows);
             }
         }
     }
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The ring spectrum's middle: the cover while there is one, a plain circle as large as the inner
+// circle allows otherwise or when set so, and nothing when set so.
+TEST(TheRingSpectrumShowsTheCoverOrAPlainCircleInItsMiddle) {
+    skin::Skin ring;
+    CHECK(BuiltInComponent(L"spectrum_ring", &ring) && ring.format2);
+    if (!ring.format2) return;
+    const uint64_t utc = 134070000000000000ull;
+    data::Snapshot sample = data::Sample(utc), bare = sample;
+    bare.cover = {};
+    auto middle = [&](const skin::Values &values, const data::Snapshot &data, const skin::Box **circle) -> const skin::Box * {
+        alc::Moment m;
+        m.local = Day(2026, 11, 27);
+        m.data = &data;
+        m.format = StandardFormat(L"zh-CN");
+        m.locked = true;
+        static skin::Resolved drawn;
+        drawn = alc::Instance(ring.format2, values).Render(m);
+        *circle = nullptr;
+        for (const skin::Box *b : boxes::All(drawn, L"span"))
+            if (b->style.radius[0][0].pct == 50.0f) *circle = b;
+        return boxes::First(drawn, L"img");
+    };
+    const skin::Box *circle = nullptr;
+    // The cover, in a circle of 0.52 x 0.86 of the ring's 3em.
+    CHECK(middle({}, sample, &circle) != nullptr && circle != nullptr);
+    if (circle) CHECK(std::fabs(circle->style.width.rem - 3.0f * 0.52f * 0.86f) < 0.01f);
+    // Without a cover, the plain circle alone; set so, the same.
+    CHECK(middle({}, bare, &circle) == nullptr && circle != nullptr);
+    CHECK(middle({{L"content.center", L"circle"}}, sample, &circle) == nullptr && circle != nullptr);
+    // Nothing in the middle.
+    CHECK(middle({{L"content.center", L"none"}}, sample, &circle) == nullptr && circle == nullptr);
 }

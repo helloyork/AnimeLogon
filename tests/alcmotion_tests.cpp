@@ -1309,6 +1309,72 @@ TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
     CHECK(both.apartBuilds <= 7 && both.wholeBuilds >= 90 && away <= 3 * 400 && both.last == 0);
 }
 
+TEST(alcmotion_the_record_turns_as_the_panel_is_put_together) {
+    // The built-in record, drawn as large as on a 1080p display: playing for two seconds, paused for
+    // two, then playing again. Its label turns 33.3 times a minute while it plays and holds its angle
+    // while paused, taking up from there; its arm swings off the grooves as it pauses and back as it
+    // plays. Drawn both with what moves drawn apart and with the panel built again for each frame.
+    skin::Skin vinyl;
+    CHECK(BuiltInComponent(L"vinyl", &vinyl) && vinyl.format2);
+    if (!vinyl.format2) return;
+    // Where the energy saver pauses the components' animation, it holds still as a whole.
+    CHECK(vinyl.format2->paused == alc::Paused::Pause);
+    const uint64_t utc = 134070000000000000ull;
+    data::Snapshot paused = data::Sample(utc);
+    paused.media.state = data::MediaState::Paused;
+    // The label's angle and the arm's, as drawn last: the element that plays keyframes, and the one
+    // that turns without.
+    auto angles = [](Canvas &k, float *label, float *arm) {
+        *label = *arm = -1.0f;
+        const skin::Resolved &drawn = k.view.Drawn();
+        if (drawn.panels.empty() || !drawn.panels[0].root) return;
+        boxes::Find(*drawn.panels[0].root, [&](const skin::Box &b) {
+            if (b.kind == skin::Box::Kind::Element && b.style.rotate) (b.animations.empty() ? *arm : *label) = *b.style.rotate;
+            return false;
+        });
+    };
+    // The label's angle after `seconds` of playing: a turn in 60 / 33.3 seconds.
+    auto turned = [](double seconds) { return (float)std::fmod(seconds * 33.3 / 60.0 * 360.0, 360.0); };
+    auto about = [](float a, float b) { return std::fabs(a - b) < 1.0f; };
+    Both both;
+    both.name = "vinyl";
+    CHECK(both.Ready(false));
+    both.Set(vinyl.format2, {{L"p1.size", L"18"}}, AtSecond(30));
+    float label = 0, arm = 0;
+    both.At(0.0);
+    angles(both.apart, &label, &arm);
+    CHECK(about(label, 0.0f) && about(arm, 24.0f));
+    // Playing: the label turns, the panel laid out and painted once rather than for every frame.
+    for (int f = 1; f <= 120; ++f) both.At(f / 60.0);
+    angles(both.apart, &label, &arm);
+    if (!about(label, turned(2.0))) std::printf("  vinyl: the label at %.1f degrees after 2 s, not %.1f\n", label, turned(2.0));
+    CHECK(about(label, turned(2.0)) && about(arm, 24.0f) && both.apart.view.Animating());
+    both.Say("vinyl, playing");
+    CHECK(both.off == 0 && both.apartBuilds <= 2 && both.wholeBuilds >= 100 && both.layers > 0);
+    // Paused: the label stays where it was, the arm swings to just past the edge, built as the swing
+    // starts and as it ends; then there is nothing to draw.
+    const unsigned apart = both.apartBuilds, whole = both.wholeBuilds;
+    for (Canvas *k : {&both.apart, &both.whole}) k->view.SetData(paused);
+    both.Tick(AtSecond(30), 2.0);
+    for (int f = 0; f <= 60; ++f) both.At(2.0 + f / 60.0);
+    angles(both.apart, &label, &arm);
+    CHECK(about(label, turned(2.0)) && about(arm, 5.0f) && !both.apart.view.Animating());
+    both.Say("vinyl, pausing");
+    CHECK(both.off == 0 && both.apartBuilds - apart <= 4 && both.wholeBuilds - whole >= 40);
+    const std::vector<uint8_t> still = both.apart.Draw();
+    both.At(4.0);
+    CHECK(both.apart.Draw() == still);
+    // Playing again from 4 s: the label takes up from its angle, the arm swings back.
+    for (Canvas *k : {&both.apart, &both.whole}) k->view.SetData(data::Sample(utc));
+    both.Tick(AtSecond(30), 4.0);
+    for (int f = 0; f <= 60; ++f) both.At(4.0 + f / 60.0);
+    angles(both.apart, &label, &arm);
+    if (!about(label, turned(3.0))) std::printf("  vinyl: the label at %.1f degrees after 3 s of playing, not %.1f\n", label, turned(3.0));
+    CHECK(about(label, turned(3.0)) && about(arm, 24.0f) && both.apart.view.Animating());
+    both.Say("vinyl, playing again");
+    CHECK(both.off == 0);
+}
+
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {
     // Stripes one pixel wide: blurred, they average to grey.
     Picture background;
