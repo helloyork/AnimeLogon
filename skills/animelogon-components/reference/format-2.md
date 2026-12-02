@@ -982,6 +982,22 @@ When an element's words are a single number written as `tween(value, seconds)` o
 .title { max-width: 9rem; white-space: nowrap; overflow: hidden; text-overflow: -al-marquee; -al-marquee-speed: 2em; }
 ```
 
+<a id="motion-cost"></a>
+
+### What motion costs
+
+Motion that changes only `transform`, `translate`, `rotate`, `scale`, `transform-origin` and `opacity` costs least: the lock screen draws an element moving that way once, apart, and then only moves and fades it as it puts each frame together, without laying out and drawing the whole panel again. Transitions, keyframes and the effects for appearing and disappearing all work this way.
+
+In these cases the whole panel is laid out and drawn again for every frame of the motion:
+
+- The motion changes another property, such as a width, a colour or the words.
+- What moves is the panel's top-level `<div>`, an element in a line of words (an inline block, say), or an element in another element that moves.
+- The element that moves has a `filter` or `mix-blend-mode` of its own, or an element around it has an `opacity`, `filter`, `mix-blend-mode`, `overflow` clipping or `background-clip: text`.
+- The element that moves holds scrolling words, a spectrum, an animated image or a `backdrop-filter`.
+- What fades is an `<svg>`, a `<chart>`, a slider, or an `<img>` with a background, border or shadow.
+
+A flip clock's digits, for example: write them as block elements laid over each other with `position: absolute`, and flip them with `in:` and `out:`, or with keyframes that change only transforms and opacity.
+
 <a id="motion-paused"></a>
 
 ### Energy saver

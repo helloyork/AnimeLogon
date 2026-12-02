@@ -4,6 +4,8 @@
 // twice without changing, from an image kept of that, its reflection's too. Bars are laid out with
 // the text, as inline objects. A spectrum takes its room in the line the same way, but its bands move
 // with the sound, so they are drawn again every frame, into a second bitmap beside the text's.
+// Elements of a format 2 panel that move only by their transform and opacity are drawn apart from it
+// once and moved as the panel is put together each frame, rather than the panel being built again.
 #pragma once
 
 #include <windows.h>
@@ -82,6 +84,14 @@ public:
     // How many times the format 2 component has been evaluated, since this view was made (tests,
     // measurements).
     unsigned Evaluations() const { return evaluations_; }
+    // How many times a panel has been laid out and painted, in any slot, since this view was made
+    // (tests, measurements).
+    unsigned Builds() const { return builds_; }
+    // Whether an element of a format 2 panel that moves only by its transform, translate, rotate,
+    // scale, transform-origin and opacity -- easing, playing keyframes, coming in or going out -- is
+    // drawn apart from the panel and moved as the panel is put together each frame (the default), or
+    // the panel is laid out and painted again for each frame of the motion (tests, measurements).
+    void SetApart(bool apart);
 
     // What the output device is playing, for the spectra: once a frame on the logon screen. Each
     // spectrum's bands follow it as quickly as its smoothing allows. Until the first frame they
@@ -174,6 +184,9 @@ public:
     // The GPU memory the images kept of its panels at rest take (Built::composed, reflected), in
     // every slot, in bytes (tests, measurements).
     size_t ComposedBytes() const;
+    // The GPU memory its panels' elements drawn apart take besides the panels' own bitmaps
+    // (Built::Apart's above, Built::assembled), in every slot, in bytes (tests, measurements).
+    size_t ApartBytes() const;
 
 private:
     // A panel laid out for one display.
@@ -209,6 +222,12 @@ private:
             Microsoft::WRL::ComPtr<ID2D1Brush> brush;
             float width = 0.0f;  // the words'
             float speed = 0.0f;  // pixels a second
+            // Format 2 with HTML elements: draws the words `shift` pixels along their line from where
+            // they were laid out, painted as they are when still (colour, outline, shadows, decorations,
+            // backgrounds of their elements), in place of `brush`; with `keep`, the boxes they were laid
+            // out from, which the painting's inline elements are known by.
+            std::function<void(float shift)> paint;
+            std::shared_ptr<const void> keep;
         };
         std::vector<Ticker> tickers;
         // Animated images, drawn into `live` when their frame changes.
@@ -239,6 +258,28 @@ private:
         std::vector<Glass> glasses;
         // Where its buttons are (Regions).
         std::vector<Region> regions;
+        // Format 2 with HTML elements: the elements that were moving only by their transform and
+        // opacity when it was built (SetApart), each painted at rest, at full opacity, into a command
+        // list of its own in `text`'s pixels, and replayed as it is turned and faded now each time
+        // the panel is put together (Assemble), so that the panel is not built again while they move.
+        // `text` then holds what the panel paints before the first of them, and each one's `above`
+        // what it paints after it, up to the next.
+        struct Apart {
+            std::wstring key;  // the element's (skin::Live::key)
+            Microsoft::WRL::ComPtr<ID2D1CommandList> image;
+            Microsoft::WRL::ComPtr<ID2D1Bitmap1> above;  // null when nothing is painted there
+            D2D1_RECT_F rect{};                          // its border box, in the root's pixels
+            float em = 0.0f, width = 0.0f, height = 0.0f;  // what its lengths are of: the panel's em, the display
+            D2D1_MATRIX_3X2_F parent{};  // from its parent's pixels to `text`'s
+            D2D1_MATRIX_3X2_F undo{};    // from `text`'s pixels back to its own at rest
+        };
+        std::vector<Apart> apart;
+        std::set<std::wstring> apartKeys;
+        // `text` with each element drawn apart put in as it is now: a bitmap of its size, put
+        // together again when one of them has moved or faded since (`assembledAs`: each one's move
+        // from rest, six numbers, and its opacity).
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> assembled;
+        std::vector<float> assembledAs;
         // An image of what Composite draws of it, kept from one frame to the next while nothing in it
         // changes, so that its shadows' and its reflection's blurs are not worked out again each
         // frame; its bytes are counted against what all such images may take while any copy of it is
@@ -350,9 +391,26 @@ private:
     bool BuildFree(Built &built, size_t panel, UINT width, UINT height);
     // A panel of format 2 written with HTML elements: its boxes laid out and painted (boxview.cpp).
     bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height);
+    // The same, with the elements whose keys `apart` holds drawn apart (Built::Apart); false with
+    // `refused` set, and `built` left half made, when one of them cannot be.
+    bool BuildBoxes(Built &built, size_t panel, UINT width, UINT height, const std::set<std::wstring> &apart, bool *refused);
     // Its boxes as their motion has them at `now`: CSS transitions and animations, ways in and
-    // out, numbers counting (boxview.cpp). `gone` is set when a box has gone all the way out.
-    void AnimateBoxes(skin::Panel &panel, double now, bool *gone);
+    // out, numbers counting (boxview.cpp). `gone` is set when a box has gone all the way out;
+    // `moved` gets what moves in each element in motion, by its key (kMovesTurn and the rest).
+    void AnimateBoxes(skin::Panel &panel, double now, bool *gone, std::map<std::wstring, unsigned> *moved);
+    // What moves in an element: what is applied as its panel is put together -- its transform,
+    // translate, rotate, scale or transform-origin (turn; spin for rotate and transform, which can
+    // turn it off the pixel grid), its opacity (fade) -- or anything else (other: its layout, its
+    // colours, its words, a property it inherits; or it is a panel's top box).
+    static constexpr unsigned kMovesTurn = 1, kMovesOther = 2, kMovesFade = 4, kMovesSpin = 8;
+    // Whether CSS's `property` is one an element drawn apart can move by: kMovesTurn's or kMovesFade's.
+    static bool Composited(const std::wstring &property);
+    // Where each element drawn apart from a built panel is drawn now (Built::Apart): its move from
+    // where it was painted, in `text`'s pixels, as six numbers, then its opacity, from the box the
+    // panel as drawn has for it (boxview.cpp). False when one of them is not there.
+    bool Poses(const Built &b, const skin::Panel &panel, std::vector<float> *poses) const;
+    // Puts b.assembled together for `poses`, unless it already is; outside a BeginDraw.
+    void Assemble(Built &b, const std::vector<float> &poses);
     // The CSS transitions a new evaluation starts: each property a transition names whose value
     // differs from what was drawn (boxview.cpp).
     void StartTransitions(const skin::Resolved &next, double now);
@@ -449,6 +507,14 @@ private:
     // as skin_ for a component that has no motion (animated_ false).
     skin::Resolved drawn_;
     bool animated_ = false;
+    // What moves at the moment in each of drawn_'s panels, by element key (AnimateBoxes's `moved`);
+    // empty for a panel in which nothing moves.
+    std::vector<std::map<std::wstring, unsigned>> motion_;
+    // The elements a panel, by its place in drawn_, could not have drawn apart since it was last
+    // evaluated (BuildBoxes).
+    std::map<size_t, std::set<std::wstring>> refused_;
+    bool apart_ = true;  // SetApart
+    unsigned builds_ = 0;
     // An attribute easing toward its newest value, by element key and attribute.
     struct Eased {
         bool started = false, settled = true;

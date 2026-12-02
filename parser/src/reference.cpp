@@ -312,7 +312,8 @@ const std::map<std::wstring, std::wstring> kCssNotes = {
      L"elements it holds (not those placed with `position: absolute`), inside its border box, instead of its box. The words' colour "
      L"is painted over it, as in a browser: write `color: transparent` to see the background alone. It is painted as part of the "
      L"letters, so their `text-shadow` stays beneath it and an outline with `paint-order: stroke` outside it; a browser paints the "
-     L"shadow over it. Words that scroll (`-al-marquee`) are drawn without it."},
+     L"shadow over it. Words that scroll (`-al-marquee`) move through the background of the element they scroll in, and carry that of "
+     L"an inline element with them."},
     {L"-webkit-background-clip", L"The same as `background-clip`."},
     {L"mix-blend-mode", L"On a panel, lays it over the wallpaper; inside one, over what the panel drew beneath it, at most 8 a panel."},
     {L"backdrop-filter", L"`blur()`: what is under the box, the wallpaper included."},

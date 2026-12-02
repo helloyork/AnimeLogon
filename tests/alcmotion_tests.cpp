@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <string>
@@ -479,6 +481,65 @@ TEST(alcmotion_words_scroll_only_when_wider_than_their_room) {
     CHECK(!c.view.Animating());
 }
 
+TEST(alcmotion_scrolling_words_are_painted_as_still_ones) {
+    // The same words, cut off (still) and scrolling round: faded with the component and on their own,
+    // outlined, shadowed and underlined, one part filling its letters with a gradient and another on
+    // a background of its own.
+    const std::wstring words = L"<div anchor=\"center\" size=\"10\" style=\"opacity: 0.9\">"
+                               L"<p>A <span class=\"g\">title much</span> too <b>long</b> for its room</p></div>";
+    const std::wstring look = L" p { max-width: 4em; white-space: nowrap; overflow: hidden; color: #FF4040; opacity: 0.8;"
+                              L" -webkit-text-stroke: 0.03em #2040FF; text-shadow: 0.06em 0.06em 0 #00C000; text-decoration: underline }"
+                              L" .g { background: linear-gradient(90deg, #FFFF00, #FF00FF); background-clip: text; color: transparent }"
+                              L" b { background: #404040 }";
+    Canvas still, scrolled;
+    CHECK(still.Show(words + L"<style>" + look + L" p { text-overflow: clip }</style>"));
+    CHECK(scrolled.Show(words + L"<style>" + look + L" p { text-overflow: -al-marquee }</style>"));
+    still.clock = scrolled.clock = 0.2;  // the pause before they begin to scroll
+    const std::vector<uint8_t> a = still.Draw(), b = scrolled.Draw();
+    CHECK(scrolled.view.Animating() && !still.view.Animating());
+    CHECK(!a.empty() && a.size() == b.size());
+    if (a.empty() || a.size() != b.size()) return;
+    int most = 0;
+    for (size_t i = 0; i < a.size(); ++i) most = std::max(most, std::abs((int)a[i] - (int)b[i]));
+    if (most > 2) std::printf("  still and scrolling words differ by %d\n", most);
+    if (const char *dir = std::getenv("ANIMELOGON_DUMP")) {
+        std::vector<uint8_t> png;
+        std::wstring why;
+        if (image::EncodePng((int)Canvas::kWidth, (int)Canvas::kHeight, b.data(), b.size(), &png, &why))
+            std::ofstream(std::string(dir) + "/scrolled.png", std::ios::binary).write((const char *)png.data(), (std::streamsize)png.size());
+    }
+    CHECK(most <= 2);
+    // They begin where the room begins, though the panel centres its words, as CSS starts a line too
+    // long for its box; and in their own colours, not white: red letters, a blue outline, a green
+    // shadow, gradient letters.
+    const D2D1_RECT_F box = scrolled.BoundOf(L"p1");
+    const Spot inked = Where(b, [](int bl, int g, int r) { return std::max({bl, g, r}) > 64; });
+    CHECK(inked.count > 0 && inked.left <= box.left + 0.2f * Canvas::kHeight * 0.1f);
+    CHECK(Where(b, [](int bl, int g, int r) { return r > 150 && g < 110 && bl < 110; }).count > 0);
+    CHECK(Where(b, [](int bl, int g, int r) { return g > 100 && r < 60 && bl < 60; }).count > 0);
+    CHECK(Where(b, [](int bl, int g, int r) { return bl > 120 && r < 80 && g < 100; }).count > 0);
+    CHECK(Where(b, [](int bl, int g, int r) { return r > 150 && g > 150 && bl < 80; }).count > 0);
+
+    // Half a second into their scrolling, at two em a second, they have gone an em to the left, the
+    // backgrounds of their own parts with them: each pixel is the one an em to its right when still.
+    const D2D1_RECT_F room = scrolled.BoundOf(L"p1");
+    const int em = (int)std::lround(Canvas::kHeight * 0.1f);
+    scrolled.clock = 2.0;
+    const std::vector<uint8_t> c = scrolled.Draw();
+    CHECK(c.size() == a.size());
+    if (c.size() != a.size()) return;
+    int moved = 0, compared = 0;
+    for (int y = (int)room.top; y < (int)room.bottom; ++y)
+        for (int x = (int)room.left + 2; x + em < (int)room.right - 2; ++x)
+            for (int k = 0; k < 3; ++k) {
+                const size_t i = ((size_t)y * Canvas::kWidth + x) * 4 + k, j = ((size_t)y * Canvas::kWidth + x + em) * 4 + k;
+                moved = std::max(moved, std::abs((int)c[i] - (int)a[j]));
+                compared += a[j] > 32;
+            }
+    if (moved > 2) std::printf("  scrolled words differ from still ones moved by an em by %d\n", moved);
+    CHECK(compared > 0 && moved <= 2);
+}
+
 TEST(alcmotion_boxes_are_placed_and_turned) {
     Canvas c;
     // A 4 em square box: one square at its middle, a bar turned a quarter about its own bottom, and
@@ -841,6 +902,231 @@ static void DrawnFromItsImage(bool coverage) {
 TEST(alcmotion_a_panel_at_rest_is_drawn_from_its_image_as_it_was_drawn_afresh) {
     DrawnFromItsImage(false);
     DrawnFromItsImage(true);
+}
+
+namespace {
+
+// The same component drawn two ways at the same moments: with its elements that move only by their
+// transform and opacity drawn apart and moved as the panel is put together (SkinView::SetApart, the
+// default), and with the panel built again for every frame of the motion, as it was before.
+struct Both {
+    Canvas apart, whole;
+    // The most two pictures have differed by, in one byte, and where: how many bytes, inside what box
+    // (in pixels), and at which moment.
+    int most = 0, bytes = 0;
+    // Bytes that differ by more than an edge put less than a pixel elsewhere would: further than 24
+    // from the least and the most the other picture has within a pixel of them.
+    int off = 0;
+    int last = 0;  // the most the pictures drawn last differed by
+    double when = 0.0;
+    int left = INT_MAX, top = INT_MAX, right = -1, bottom = -1;
+    unsigned apartBuilds = 0, wholeBuilds = 0;  // during the moments compared
+    size_t layers = 0;                          // the most GPU memory the elements drawn apart took
+
+    bool Ready(bool coverage) {
+        apart.coverage = whole.coverage = coverage;
+        if (!apart.Ready() || !whole.Ready()) return false;
+        whole.view.SetApart(false);
+        return true;
+    }
+    void Set(std::shared_ptr<const alc::Component> c, const std::map<std::wstring, std::wstring> &values, const SYSTEMTIME &t) {
+        const data::Snapshot sample = data::Sample(134070000000000000ull);
+        for (Canvas *k : {&apart, &whole}) {
+            k->view.SetData(sample);
+            k->view.Set(std::make_shared<alc::Instance>(c, values), ClockStyle{}, kUs);
+            k->view.Tick(t, 134070000000000000ull);
+        }
+    }
+    // Both evaluated at `t`, `clock` seconds into their motion's time.
+    void Tick(const SYSTEMTIME &t, double clock) {
+        apart.clock = whole.clock = clock;
+        for (Canvas *k : {&apart, &whole}) k->view.Tick(t, 134070000000000000ull);
+    }
+    // Both drawn at `clock`, compared.
+    void At(double clock) {
+        apart.clock = whole.clock = clock;
+        const unsigned a0 = apart.view.Builds(), w0 = whole.view.Builds();
+        const std::vector<uint8_t> a = apart.Draw(), w = whole.Draw();
+        apartBuilds += apart.view.Builds() - a0;
+        wholeBuilds += whole.view.Builds() - w0;
+        layers = std::max(layers, apart.view.ApartBytes());
+        if (a.size() != w.size() || a.empty()) {
+            most = 256;
+            return;
+        }
+        const int before = most;
+        last = 0;
+        for (size_t i = 0; i < a.size(); ++i) {
+            const int d = std::abs((int)a[i] - (int)w[i]);
+            if (!d) continue;
+            ++bytes;
+            last = std::max(last, d);
+            if (d > most) most = d, when = clock;
+            const int x = (int)((i / 4) % Canvas::kWidth), y = (int)((i / 4) / Canvas::kWidth);
+            left = std::min(left, x), right = std::max(right, x), top = std::min(top, y), bottom = std::max(bottom, y);
+            if (d <= 2) continue;
+            int lo = 255, hi = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= (int)Canvas::kWidth || yy >= (int)Canvas::kHeight) continue;
+                    const int v = w[((size_t)yy * Canvas::kWidth + xx) * 4 + i % 4];
+                    lo = std::min(lo, v), hi = std::max(hi, v);
+                }
+            if (a[i] + 24 < lo || a[i] > hi + 24) ++off;
+        }
+        // With ANIMELOGON_DUMP set to a folder, the two pictures that differ most are written there.
+        const char *dir = std::getenv("ANIMELOGON_DUMP");
+        if (!dir || most == before) return;
+        for (const auto *pic : {&a, &w}) {
+            std::vector<uint8_t> png;
+            std::wstring why;
+            if (image::EncodePng((int)Canvas::kWidth, (int)Canvas::kHeight, pic->data(), pic->size(), &png, &why))
+                std::ofstream(std::string(dir) + "/" + name + (pic == &a ? ".apart.png" : ".whole.png"), std::ios::binary)
+                    .write((const char *)png.data(), (std::streamsize)png.size());
+        }
+    }
+    std::string name = "both";  // what the pictures dumped are called
+    void Say(const char *what) const {
+        std::printf("  %s: differ by %d at most (at %.3f s), %d byte(s) in %d,%d-%d,%d, %d not within a pixel; built %u time(s) apart, %u whole;"
+                    " %zu KB apart\n",
+                    what, most, when, bytes, bytes ? left : 0, bytes ? top : 0, bytes ? right : 0, bytes ? bottom : 0, off, apartBuilds, wholeBuilds,
+                    layers / 1024);
+    }
+};
+
+SYSTEMTIME AtSecond(int second) {
+    SYSTEMTIME t = Friday();
+    t.wSecond = (WORD)second;
+    return t;
+}
+
+}  // namespace
+
+TEST(alcmotion_what_moves_only_by_transform_and_opacity_is_moved_as_the_panel_is_put_together) {
+    skin::Skin analog;
+    CHECK(BuiltInComponent(L"clock_analog", &analog) && analog.format2);
+    if (!analog.format2) return;
+    // Its shadow, halo, plate and reflection off, then on.
+    const std::map<std::wstring, std::wstring> bare = {{L"shadow.opacity", L"0"}, {L"halo.opacity", L"0"}, {L"plate", L"false"}};
+    const std::map<std::wstring, std::wstring> dressed = {{L"plate", L"true"}, {L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-20"},
+                                                          {L"reflection.blur", L"0.05"}};
+    for (bool coverage : {false, true})
+        for (const std::wstring sweep : {L"tick", L"sweep"})
+            for (const auto *look : {&bare, &dressed}) {
+                Both both;
+                both.name = std::string("clock-") + (sweep == L"tick" ? "tick-" : "sweep-") + (look == &bare ? "bare-" : "dressed-") +
+                            (coverage ? "nothing" : "black");
+                CHECK(both.Ready(coverage));
+                std::map<std::wstring, std::wstring> values = *look;
+                values[L"content.seconds"] = L"true";
+                values[L"layout.sweep"] = sweep;
+                both.Set(analog.format2, values, AtSecond(30));
+                both.At(0.0);
+                // Three seconds, each with the hands easing (or sweeping) on to the next: drawn every
+                // sixtieth of a second, as the lock screen draws a moving component.
+                for (int s = 1; s <= 3; ++s) {
+                    both.Tick(AtSecond(30 + s), s);
+                    for (int f = 0; f < 60; ++f) both.At(s + f / 60.0);
+                }
+                char what[96];
+                snprintf(what, sizeof what, "clock_analog, %ls seconds, %s, %s", sweep.c_str(), look == &bare ? "bare" : "dressed",
+                         coverage ? "over nothing" : "over black");
+                both.Say(what);
+                // The hands are shapes, replayed through their turn as they would be drawn: the same
+                // but for a few pixels on the edges of a thin hand, a level or two off, now and then
+                // more from one run to the next as Direct2D cuts the turned shape into triangles.
+                CHECK(both.most <= 32 && both.off == 0 && both.bytes <= 2000);
+                // Laid out and painted when first drawn, then once a second for the evaluation and once
+                // more when the hands stop, rather than for every frame they move.
+                CHECK(both.apartBuilds <= 7 && both.wholeBuilds >= 50 && both.layers > 0);
+            }
+
+    // A card turning and fading round and round with keyframes, with words on it; and a number on a
+    // card going out and the next coming in as it changes ({#key}): rising, or growing.
+    const std::wstring dress =
+        L"<settings><toggle id=\"plate\" label=\"Plate\" default=\"false\"/><properties><shadow blur=\"0.05\" opacity=\"0.5\" y=\"0.03\"/>"
+        L"<shadow id=\"halo\" blur=\"0.3\" opacity=\"0.3\" y=\"0.05\"/><reflection/></properties></settings>"
+        L"<div anchor=\"center\" margin=\"0\" size=\"12\" extend=\"shadow halo reflection\" class=\"panel\">"
+        L"{#if Settings.plate}<span class=\"plate\"></span>{/if}";
+    const std::wstring sheet = L".panel { position: relative } .plate { position: absolute; z-index: -1; inset: -0.3em; background: #303848;"
+                               L" border-radius: 0.4em } .card { position: relative; width: 3em; height: 3em; background: #202430; border-radius: 0.2em }";
+    const auto spin = Compile(dress + L"<div class=\"card\"><div class=\"spin\"><p>12</p></div><span class=\"dot\"></span></div></div><style>" + sheet +
+                              L" .spin { position: absolute; left: 0.5em; top: 0.5em; width: 2em; height: 2em; border-radius: 0.3em;"
+                              L" background: linear-gradient(#FF8040, #4080FF); animation: spin 2s linear infinite }"
+                              L" .spin p { margin: 0; font-size: 0.8em; text-align: center; color: #FFFFFF }"
+                              L" .dot { position: absolute; left: 1.3em; top: 1.3em; width: 0.4em; height: 0.4em; border-radius: 50%; background: #FFFFFF }"
+                              L" @keyframes spin { from { rotate: 0deg; opacity: 1 } 50% { opacity: 0.4 } to { rotate: 360deg; opacity: 1 } }</style>");
+    const auto flip = Compile(dress + L"<div class=\"card\">{#key Battery.percent}<div class=\"d\" in:rise={{ duration = 0.4 }} out:zoom={{ duration = 0.4 }}>"
+                              L"{Battery.percent}</div>{/key}</div></div><style>" + sheet +
+                              L" .d { position: absolute; inset: 0; text-align: center; font-size: 1.2em; color: #FFFFFF;"
+                              L" text-shadow: 0 0.05em 0.1em #000000 }</style>");
+    CHECK(spin && flip);
+    if (!spin || !flip) return;
+    const std::map<std::wstring, std::wstring> plain = {{L"shadow.opacity", L"0"}, {L"halo.opacity", L"0"}};
+    const std::map<std::wstring, std::wstring> full = {{L"plate", L"true"}, {L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-20"},
+                                                       {L"reflection.blur", L"0.05"}};
+    for (const auto *look : {&plain, &full}) {
+        Both both;
+        both.name = look == &plain ? "keyframes-bare" : "keyframes-dressed";
+        CHECK(both.Ready(false));
+        both.Set(spin, *look, AtSecond(30));
+        for (int f = 0; f <= 150; ++f) both.At(f / 60.0);
+        both.Say(look == &plain ? "keyframes, bare" : "keyframes, dressed");
+        // The words on it turn about with it rather than being set on whole pixels at each frame:
+        // their edges may stand less than a pixel from where a redraw puts them. The rest is as drawn.
+        CHECK(both.off == 0 && both.apartBuilds == 1 && both.layers > 0);
+    }
+    for (const auto *look : {&plain, &full}) {
+        Both both;
+        both.name = look == &plain ? "key-bare" : "key-dressed";
+        CHECK(both.Ready(false));
+        both.Set(flip, *look, AtSecond(30));
+        for (Canvas *k : {&both.apart, &both.whole}) k->view.SetData(Battery(50));
+        both.Tick(AtSecond(30), 0.0);
+        both.At(0.0);
+        for (const int percent : {40, 30}) {
+            const double start = percent == 40 ? 1.0 : 2.0;
+            for (Canvas *k : {&both.apart, &both.whole}) k->view.SetData(Battery(percent));
+            both.Tick(AtSecond(30), start);
+            for (int f = 0; f < 60; ++f) both.At(start + f / 60.0);
+        }
+        both.Say(look == &plain ? "{#key} rise and zoom, bare" : "{#key} rise and zoom, dressed");
+        // Built when first drawn, then at each change and when it has settled: three times less than
+        // the frames it moves for. Once it has, it is drawn as it was.
+        CHECK(both.off == 0 && both.apartBuilds <= 5 && both.wholeBuilds >= 40 && both.layers > 0);
+        CHECK(both.last == 0);
+    }
+
+    // What cannot be drawn apart is built again for each frame, as before: an element in a group
+    // faded as a whole, in a filter, in a clip, among words in a line, holding scrolling words; one
+    // with a filter of its own, an SVG fading; and anything else moving in the panel, here a width.
+    const std::wstring turn = L" @keyframes turn { from { rotate: 0deg; opacity: 1 } to { rotate: 90deg; opacity: 0.5 } }"
+                              L" .t { width: 1em; height: 1em; background: #FF8040; animation: turn 1s linear infinite }"
+                              L" .tick { animation: turn 1s linear infinite }";
+    for (const std::wstring &body : {
+             std::wstring(L"<div style=\"opacity: 0.8\"><div class=\"t\"></div></div>"),
+             std::wstring(L"<div style=\"filter: blur(0.05em)\"><div class=\"t\"></div></div>"),
+             std::wstring(L"<div style=\"overflow: hidden; width: 1.2em; height: 1.2em\"><div class=\"t\"></div></div>"),
+             std::wstring(L"<p>a <span class=\"t\" style=\"display: inline-block\"></span> b</p>"),
+             std::wstring(L"<div class=\"tick\"><p style=\"max-width: 2em; white-space: nowrap; overflow: hidden; text-overflow: -al-marquee\">"
+                          L"words much too long for it</p></div>"),
+             std::wstring(L"<div class=\"t\" style=\"filter: brightness(1.5)\"></div>"),
+             std::wstring(L"<svg class=\"tick\" viewBox=\"0 0 10 10\" style=\"width: 1em; height: 1em\"><circle cx=\"4\" cy=\"5\" r=\"4\" fill=\"#FFFFFF\"/>"
+                          L"<circle cx=\"6\" cy=\"5\" r=\"4\" fill=\"#FF0000\"/></svg>"),
+             std::wstring(L"<div class=\"t\"></div><div class=\"w\" style=\"height: 0.5em; background: #FFFFFF; animation: grow 1s linear infinite\"></div>"),
+         }) {
+        const auto c = Compile(L"<div anchor=\"center\" margin=\"0\" size=\"20\">" + body + L"</div><style>" + turn +
+                               L" @keyframes grow { from { width: 1em } to { width: 2em } }</style>");
+        CHECK(c != nullptr);
+        if (!c) continue;
+        Both both;
+        CHECK(both.Ready(false));
+        both.Set(c, {}, AtSecond(30));
+        for (int f = 0; f <= 20; ++f) both.At(f / 60.0);
+        if (both.most || both.apartBuilds != both.wholeBuilds || both.layers) both.Say(ToUtf8(body).c_str());
+        CHECK(both.most == 0 && both.apartBuilds == both.wholeBuilds && both.layers == 0);
+    }
 }
 
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {

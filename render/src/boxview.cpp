@@ -46,6 +46,39 @@ struct Units {
     float Px(const Length &l, float basis = 0.0f) const { return l.Px(em, basis, width, height); }
 };
 
+// A box's transform about its origin (transform, translate, rotate, scale), from its place `rect` in
+// the root's pixels, as CSS applies them: the transform functions from the last to the first, then
+// scale, rotate and translate.
+D2D1_MATRIX_3X2_F BoxTransform(const D2D1_RECT_F &rect, const css::Style &s, const Units &u) {
+    if (s.transform.empty() && !s.translate && !s.rotate && !s.scale) return D2D1::IdentityMatrix();
+    const float w = rect.right - rect.left, h = rect.bottom - rect.top;
+    const float ox = rect.left + u.Px(s.originX, w), oy = rect.top + u.Px(s.originY, h);
+    D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Translation(-ox, -oy);
+    for (auto it = s.transform.rbegin(); it != s.transform.rend(); ++it) {
+        const css::TransformFunction &f = *it;
+        D2D1_MATRIX_3X2_F t = D2D1::IdentityMatrix();
+        switch (f.kind) {
+            case css::TransformFunction::Kind::Translate: t = D2D1::Matrix3x2F::Translation(u.Px(f.x, w), u.Px(f.y, h)); break;
+            case css::TransformFunction::Kind::Scale: t = D2D1::Matrix3x2F::Scale(f.a[0], f.a[1]); break;
+            case css::TransformFunction::Kind::Rotate: t = D2D1::Matrix3x2F::Rotation(f.a[0]); break;
+            case css::TransformFunction::Kind::Skew: t = D2D1::Matrix3x2F::Skew(f.a[0], f.a[1]); break;
+            case css::TransformFunction::Kind::Matrix: t = D2D1::Matrix3x2F(f.a[0], f.a[1], f.a[2], f.a[3], f.a[4], f.a[5]); break;
+        }
+        m = m * t;
+    }
+    if (s.scale) m = m * D2D1::Matrix3x2F::Scale(s.scale->first, s.scale->second);
+    if (s.rotate) m = m * D2D1::Matrix3x2F::Rotation(*s.rotate);
+    if (s.translate) m = m * D2D1::Matrix3x2F::Translation(u.Px(s.translate->first, w), u.Px(s.translate->second, h));
+    return m * D2D1::Matrix3x2F::Translation(ox, oy);
+}
+
+// Each element box `b` is or holds with a key, by its key.
+void Keyed(const skin::Box &b, std::map<std::wstring, const skin::Box *> *out) {
+    if (b.kind != skin::Box::Kind::Element) return;
+    if (!b.live.key.empty()) out->emplace(b.live.key, &b);
+    for (const skin::Box &c : b.children) Keyed(c, out);
+}
+
 // A font's metrics, per pixel of its size.
 struct Metrics {
     float ascent = 0.9f, descent = 0.25f, gap = 0.0f, cap = 0.7f, x = 0.5f;
@@ -108,6 +141,13 @@ struct Fill {
 struct Fills {
     std::vector<Fill> blocks;
     std::map<const skin::Box *, Fill> spans;
+    // The words are drawn where they lie rather than on whole pixels: those of an element drawn apart
+    // whose motion turns it, which a turned redraw would not put on whole pixels either.
+    bool unsnapped = false;
+    // How far, in the panel bitmap's pixels, the words are drawn from where they were laid out, which
+    // the backgrounds of their inline elements (`spans`) move with: words scrolling round in their
+    // room. Those of the elements around them (`blocks`) stay where their boxes are.
+    D2D1_POINT_2F shift{};
 };
 
 // The box an element's background colour is cut to: its bottom layer's, as CSS says, or with no
@@ -1008,6 +1048,14 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
         p.layout->SetInlineObject(object, {a.at, 1});
         object->Release();
     }
+    // Words on one line too long for it start where the line starts, whatever text-align says, as
+    // CSS has it: what does not fit goes past its end, and words scrolling round begin at their
+    // beginning.
+    if (nowrap && align != DWRITE_TEXT_ALIGNMENT_LEADING) {
+        DWRITE_TEXT_METRICS m{};
+        if (SUCCEEDED(p.layout->GetMetrics(&m)) && m.widthIncludingTrailingWhitespace > width + 0.5f)
+            p.layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
     // Words cut short: an ellipsis where they leave a block that clips them on their one line, cut
     // where the words before it and it fit; or past its last line (line-clamp).
     const bool clips = b.overflowX != css::Overflow::Visible;
@@ -1116,8 +1164,8 @@ public:
         if (!left) delete this;
         return left;
     }
-    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void *, BOOL *disabled) override {
-        *disabled = FALSE;
+    HRESULT STDMETHODCALLTYPE IsPixelSnappingDisabled(void *context, BOOL *disabled) override {
+        *disabled = context && static_cast<const Fills *>(context)->unsnapped;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetCurrentTransform(void *, DWRITE_MATRIX *m) override {
@@ -1173,10 +1221,10 @@ public:
         };
         if (ink && ink->strokeFirst) strokeIt();
         if (const Fills *fills = static_cast<const Fills *>(context)) {
-            for (const Fill &f : fills->blocks) Letters(f, x, y, mode, run);
+            for (const Fill &f : fills->blocks) Letters(f, x, y, mode, run, D2D1::Point2F());
             if (ink)
                 for (const skin::Box *box : ink->clips)
-                    if (const auto it = fills->spans.find(box); it != fills->spans.end()) Letters(it->second, x, y, mode, run);
+                    if (const auto it = fills->spans.find(box); it != fills->spans.end()) Letters(it->second, x, y, mode, run, fills->shift);
         }
         if (fill) dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, fill.Get(), mode);
         if (!(ink && ink->strokeFirst)) strokeIt();
@@ -1227,15 +1275,16 @@ public:
     ComPtr<ID2D1StrokeStyle> round_;
 
 private:
-    // Fills a glyph run with a background painted in the panel bitmap's pixels. An image brush puts
-    // the top left of the part of the image it takes at its own origin: moved back there, and through
-    // the inverse of the transform the run is drawn through, each pixel takes the background's own.
-    void Letters(const Fill &f, float x, float y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run) {
+    // Fills a glyph run with a background painted in the panel bitmap's pixels, moved by `shift` of
+    // them (Fills::shift). An image brush puts the top left of the part of the image it takes at its
+    // own origin: moved back there, and through the inverse of the transform the run is drawn through,
+    // each pixel takes the background's own.
+    void Letters(const Fill &f, float x, float y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run, D2D1_POINT_2F shift) {
         if (!f.image) return;
         D2D1::Matrix3x2F back;
         dc_->GetTransform(&back);
         if (!back.Invert()) return;
-        const D2D1_MATRIX_3X2_F place = D2D1::Matrix3x2F::Translation(f.area.left, f.area.top) * back;
+        const D2D1_MATRIX_3X2_F place = D2D1::Matrix3x2F::Translation(f.area.left + shift.x, f.area.top + shift.y) * back;
         ComPtr<ID2D1ImageBrush> brush;
         if (FAILED(dc_->CreateImageBrush(f.image.Get(), D2D1::ImageBrushProperties(f.area), D2D1::BrushProperties(1.0f, place), &brush))) return;
         dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, brush.Get(), mode);
@@ -1485,6 +1534,7 @@ public:
             D2D1_RECT_F box;
             ComPtr<IDWriteTextLayout> layout;
             float width, speed;
+            std::function<void(float)> paint;  // SkinView::Built::Ticker::paint
         };
         std::vector<Ticker> tickers;
         struct Glass {
@@ -1494,9 +1544,30 @@ public:
         std::vector<Glass> glasses;
     } found;
 
+    // An element painted apart from the panel (SkinView::Built::Apart): into a command list of its
+    // own, `image`, while what is painted after it goes into `above`, a bitmap of the panel's size
+    // that `fresh` makes, until the next. `clean` is false when it could not be, or when it held
+    // something that cannot move with it (a spectrum, scrolling words, an animated image, glass) or
+    // something painted from then on blends with what is under it.
+    struct Cut {
+        const skin::Box *box = nullptr;
+        ComPtr<ID2D1CommandList> image;
+        ComPtr<ID2D1Bitmap1> above;
+        bool used = false;  // anything painted into `above`
+        D2D1_MATRIX_3X2_F parent{};
+        D2D1_RECT_F rect{};
+        bool clean = true;
+        bool unsnapped = false;  // its words where they lie, not on whole pixels (Fills::unsnapped)
+    };
+    std::vector<Cut> cuts;
+    std::vector<size_t> cutOrder;  // the cuts, in the order they were painted
+    std::function<ComPtr<ID2D1Bitmap1>()> fresh;
+    int blendsCut = -1;  // blends_ when the first cut was painted
+
     void Paint(const Item &item, const D2D1_MATRIX_3X2_F &parent, float opacity) {
         const skin::Box *b = item.box;
         if (!b) {  // an anonymous block: its words
+            if (painted_) *painted_ = true;
             dc_->SetTransform(parent * base_);
             Words(item, opacity);
             for (const auto &a : item.atoms) Paint(*a, parent, opacity);
@@ -1512,20 +1583,11 @@ public:
             return;
         }
         if (!top_) top_ = b;
-        const D2D1_MATRIX_3X2_F world = Transform(item, s) * parent;
-        const float alpha = opacity * s.opacity;
-        const bool group = s.opacity < 1.0f && !Leaf(item);
-        auto own = [&] {
-            if (!s.filter.empty()) Filtered(s, [&] { Own(item, world, group ? 1.0f : alpha, group); });
-            else Own(item, world, group ? opacity : alpha, group);
-        };
-        // The top-level box's blend is the panel's, over the wallpaper (SkinView::Composite).
-        if (s.blend != css::BlendMode::Normal && b != top_ && open_ == 0 && blends_ < kMaxBlends) {
-            ++blends_;
-            Blended(s.blend, own);
-            return;
-        }
-        own();
+        if (pass_ != 1)
+            for (size_t i = 0; i < cuts.size(); ++i)
+                if (cuts[i].box == b && !cuts[i].image) return Apart(i, item, parent, opacity);
+        if (painted_) *painted_ = true;
+        Body(item, parent, opacity);
     }
 
     // Where an item is painted among its siblings: 0 positioned below the content (negative
@@ -1539,6 +1601,14 @@ public:
     // Which part of the panel Paint paints: 0 all of it; 1 the top box's own background and what it
     // holds below its content; 2 the rest.
     void Pass(int pass) { pass_ = pass; }
+
+    // Whether every cut was painted apart as it should be, and nothing from the first on blended
+    // with what was painted under it, which would now be in another layer.
+    bool CutsClean() const {
+        for (const Cut &c : cuts)
+            if (!c.image || !c.clean) return false;
+        return blendsCut < 0 || blends_ == blendsCut;
+    }
 
     // The items an item paints, in CSS's order: negative z-index first, then what is in the flow,
     // then what is positioned, by z-index.
@@ -1555,34 +1625,61 @@ public:
     }
 
 private:
+    // Paints the element of cuts[index] apart, then goes on into its `above`. Nothing is open around
+    // it (SkinView::BuildBoxes made sure), so the target can change under it.
+    void Apart(size_t index, const Item &item, const D2D1_MATRIX_3X2_F &parent, float opacity) {
+        Cut &c = cuts[index];
+        if (blendsCut < 0) blendsCut = blends_;
+        c.above = fresh ? fresh() : nullptr;
+        if (!c.above || FAILED(dc_->CreateCommandList(&c.image))) {
+            c.clean = false;
+            c.above.Reset();
+            c.image.Reset();
+            if (painted_) *painted_ = true;
+            return Body(item, parent, opacity);
+        }
+        const size_t found0 = found.spectra.size() + found.movies.size() + found.tickers.size() + found.glasses.size();
+        dc_->SetTarget(c.image.Get());
+        fills_.unsnapped = c.unsnapped;
+        Body(item, parent, opacity);
+        fills_.unsnapped = false;
+        dc_->SetTarget(c.above.Get());
+        dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+        const size_t found1 = found.spectra.size() + found.movies.size() + found.tickers.size() + found.glasses.size();
+        c.clean = SUCCEEDED(c.image->Close()) && found1 == found0;
+        c.parent = parent * base_;
+        c.rect = item.rect;
+        cutOrder.push_back(index);
+        painted_ = &c.used;
+    }
+
+    // The element and what it holds, through its transform, opacity, filters and blend.
+    void Body(const Item &item, const D2D1_MATRIX_3X2_F &parent, float opacity) {
+        const skin::Box *b = item.box;
+        const css::Style &s = b->style;
+        const D2D1_MATRIX_3X2_F world = Transform(item, s) * parent;
+        const float alpha = opacity * s.opacity;
+        const bool group = s.opacity < 1.0f && !Leaf(item);
+        auto own = [&] {
+            if (!s.filter.empty()) Filtered(s, [&] { Own(item, world, group ? 1.0f : alpha, group); });
+            else Own(item, world, group ? opacity : alpha, group);
+        };
+        // The top-level box's blend is the panel's, over the wallpaper (SkinView::Composite).
+        if (s.blend != css::BlendMode::Normal && b != top_ && open_ == 0 && blends_ < kMaxBlends) {
+            ++blends_;
+            Blended(s.blend, own);
+            return;
+        }
+        own();
+    }
+
+public:
     // A box without children of its own to fade together: its opacity can go on its colours.
     static bool Leaf(const Item &item) { return item.children.empty() && !item.paragraph && IsReplaced(*item.box); }
 
-    // The box's transform about its origin (transform, translate, rotate, scale), from its place
-    // in the root's pixels.
-    D2D1_MATRIX_3X2_F Transform(const Item &item, const css::Style &s) {
-        if (s.transform.empty() && !s.translate && !s.rotate && !s.scale) return D2D1::IdentityMatrix();
-        const float w = item.rect.right - item.rect.left, h = item.rect.bottom - item.rect.top;
-        const float ox = item.rect.left + u_.Px(s.originX, w), oy = item.rect.top + u_.Px(s.originY, h);
-        D2D1_MATRIX_3X2_F m = D2D1::Matrix3x2F::Translation(-ox, -oy);
-        // Applied from the last function to the first, then scale, rotate and translate.
-        for (auto it = s.transform.rbegin(); it != s.transform.rend(); ++it) {
-            const css::TransformFunction &f = *it;
-            D2D1_MATRIX_3X2_F t = D2D1::IdentityMatrix();
-            switch (f.kind) {
-                case css::TransformFunction::Kind::Translate: t = D2D1::Matrix3x2F::Translation(u_.Px(f.x, w), u_.Px(f.y, h)); break;
-                case css::TransformFunction::Kind::Scale: t = D2D1::Matrix3x2F::Scale(f.a[0], f.a[1]); break;
-                case css::TransformFunction::Kind::Rotate: t = D2D1::Matrix3x2F::Rotation(f.a[0]); break;
-                case css::TransformFunction::Kind::Skew: t = D2D1::Matrix3x2F::Skew(f.a[0], f.a[1]); break;
-                case css::TransformFunction::Kind::Matrix: t = D2D1::Matrix3x2F(f.a[0], f.a[1], f.a[2], f.a[3], f.a[4], f.a[5]); break;
-            }
-            m = m * t;
-        }
-        if (s.scale) m = m * D2D1::Matrix3x2F::Scale(s.scale->first, s.scale->second);
-        if (s.rotate) m = m * D2D1::Matrix3x2F::Rotation(*s.rotate);
-        if (s.translate) m = m * D2D1::Matrix3x2F::Translation(u_.Px(s.translate->first, w), u_.Px(s.translate->second, h));
-        return m * D2D1::Matrix3x2F::Translation(ox, oy);
-    }
+private:
+    // The box's transform about its origin, from its place in the root's pixels.
+    D2D1_MATRIX_3X2_F Transform(const Item &item, const css::Style &s) { return BoxTransform(item.rect, s, u_); }
 
     // Draws what `draw` draws through the box's filters.
     void Filtered(const css::Style &s, const std::function<void()> &draw) {
@@ -1612,6 +1709,8 @@ private:
         dc_->SetTransform(world * base_);
         if (group) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), s.opacity), nullptr);
         open_ += group;
+        const float faded = faded_;
+        if (group) faded_ *= s.opacity;
         const D2D1_RECT_F &r = item.rect;
         const float w = r.right - r.left, h = r.bottom - r.top;
         float radii[4][2];
@@ -1661,6 +1760,7 @@ private:
         fills_.blocks.resize(outer);
         if (clip) dc_->PopLayer(), --open_;
         if (group) dc_->PopLayer(), --open_;
+        faded_ = faded;
     }
 
     // The part of a box's background cut to its letters (background-clip: text), painted as it lies
@@ -2382,11 +2482,23 @@ private:
         dc_->DrawGeometry(geometry.Get(), stroke.Get(), s.strokeWidth, style.Get());
     }
 
-    // A paragraph's words: inline backgrounds, then the text, or its room when it scrolls.
+    // A paragraph's words: inline backgrounds, then the text. Words wider than their room that scroll
+    // round in it are drawn each frame (SkinView::Draw) with all the same painting, their inline
+    // backgrounds kept here in a command list to go round with them.
     void Words(const Item &item, float opacity) {
         const Paragraph &p = *item.paragraph;
         if (!p.layout) return;
         const D2D1_POINT_2F at = D2D1::Point2F(item.rect.left, item.rect.top - p.trimTop);
+        DWRITE_TEXT_METRICS m{};
+        if (p.marquee) p.layout->GetMetrics(&m);
+        const bool scrolls = p.marquee && m.widthIncludingTrailingWhitespace > item.rect.right - item.rect.left + 0.5f;
+        ComPtr<ID2D1Image> was;
+        ComPtr<ID2D1CommandList> behind;
+        if (scrolls) {
+            dc_->GetTarget(&was);
+            if (was && SUCCEEDED(dc_->CreateCommandList(&behind))) dc_->SetTarget(behind.Get());
+            else behind.Reset();
+        }
         for (const Paragraph::Span &span : p.spans) {
             const css::Style &s = span.box->style;
             if (s.backgroundColor.a <= 0 && s.Backgrounds().empty()) continue;
@@ -2416,20 +2528,46 @@ private:
                 if (Fill f = LetterFill(box, radii, opacity); f.image) fills_.spans[span.box] = std::move(f);
             }
         }
-        if (p.marquee) {
-            DWRITE_TEXT_METRICS m{};
-            p.layout->GetMetrics(&m);
-            const float room = item.rect.right - item.rect.left;
-            if (m.widthIncludingTrailingWhitespace > room + 0.5f) {
-                D2D1_MATRIX_3X2_F now;
-                dc_->GetTransform(&now);
-                const D2D1_POINT_2F a = Through(now, D2D1::Point2F(item.rect.left, item.rect.top));
-                const D2D1_POINT_2F b = Through(now, D2D1::Point2F(item.rect.right, item.rect.bottom));
-                found.tickers.push_back({D2D1::RectF(a.x, a.y - p.trimTop, b.x, b.y + p.trimBottom), p.layout, m.widthIncludingTrailingWhitespace,
-                                         std::max(1.0f, u_.Px(p.block->marqueeSpeed))});
-                fills_.spans.clear();
-                return;
+        if (scrolls) {
+            if (behind) {
+                dc_->SetTarget(was.Get());
+                if (FAILED(behind->Close())) behind.Reset();
             }
+            D2D1_MATRIX_3X2_F now;
+            dc_->GetTransform(&now);
+            const D2D1_POINT_2F a = Through(now, D2D1::Point2F(item.rect.left, item.rect.top));
+            const D2D1_POINT_2F b = Through(now, D2D1::Point2F(item.rect.right, item.rect.bottom));
+            Found::Ticker ticker{D2D1::RectF(a.x, a.y - p.trimTop, b.x, b.y + p.trimBottom), p.layout, m.widthIncludingTrailingWhitespace,
+                                 std::max(1.0f, u_.Px(p.block->marqueeSpeed))};
+            // Drawn `shift` along its line from where it was laid out: through the transform the still
+            // words would be drawn through, their inline backgrounds and what fills their letters with
+            // them, faded as they would be, by the groups around them too.
+            const auto fills = std::make_shared<Fills>(fills_);
+            const ComPtr<IDWriteTextRenderer> painter(painter_);
+            ID2D1DeviceContext *dc = dc_;
+            const float faded = faded_;
+            ticker.paint = [dc, layout = p.layout, painter, fills, behind, now, at, opacity, faded](float shift) {
+                const D2D1_POINT_2F moved = D2D1::Point2F(shift * now._11, shift * now._12);  // in the bitmap's pixels
+                fills->shift = moved;
+                auto fade = [&](float by) {
+                    dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), by),
+                                  nullptr);
+                };
+                if (faded < 1.0f) fade(faded);
+                if (behind) {
+                    dc->SetTransform(D2D1::Matrix3x2F::Translation(moved.x, moved.y));
+                    dc->DrawImage(behind.Get());
+                }
+                dc->SetTransform(now);
+                if (opacity < 1.0f) fade(opacity);
+                layout->Draw(fills.get(), painter.Get(), at.x + shift, at.y);
+                if (opacity < 1.0f) dc->PopLayer();
+                if (faded < 1.0f) dc->PopLayer();
+                dc->SetTransform(D2D1::IdentityMatrix());
+            };
+            found.tickers.push_back(std::move(ticker));
+            fills_.spans.clear();
+            return;
         }
         if (opacity < 1.0f) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity), nullptr);
         p.layout->Draw(&fills_, painter_, at.x, at.y);
@@ -2449,6 +2587,8 @@ private:
     int open_ = 0;                    // groups and clips pushed around what is being painted
     int blends_ = 0;                  // boxes blended so far
     static constexpr int kMaxBlends = 8;
+    bool *painted_ = nullptr;         // set when anything is painted into the cut's `above` being painted
+    float faded_ = 1.0f;              // the opacity of the groups open around what is being painted
     Fills fills_;                     // what fills the letters being painted (background-clip: text)
     Painter *painter_;
 };
@@ -2473,8 +2613,71 @@ float Spread(const css::Style &s, const Units &u) {
 }  // namespace
 
 bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
+    // While what moves in the panel moves only by its transform and opacity, the elements in motion
+    // are drawn apart, so that the panel is not built again for each frame of it; anything else
+    // moving, or an element that cannot be drawn apart, and the panel is built as a whole.
+    std::set<std::wstring> apart;
+    if (apart_ && index < motion_.size())
+        for (const auto &[key, moves] : motion_[index]) {
+            if (moves & kMovesOther) {
+                apart.clear();
+                break;
+            }
+            apart.insert(key);
+        }
+    // Refused once, the same elements are not tried again until the component is evaluated again:
+    // a panel that cannot have them apart is laid out once a frame, as before, not twice.
+    const auto tried = refused_.find(index);
+    if (!apart.empty() && tried != refused_.end() && tried->second == apart) apart.clear();
+    if (!apart.empty()) {
+        const skin::Panel source = built.source;
+        const auto words = built.words;
+        bool refused = false;
+        const bool made = BuildBoxes(built, index, width, height, apart, &refused);
+        if (!refused) return made;
+        refused_[index] = apart;
+        built = Built{};
+        built.source = source;
+        built.words = words;
+    }
+    bool refused = false;
+    return BuildBoxes(built, index, width, height, {}, &refused);
+}
+
+bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, const std::set<std::wstring> &apart, bool *refused) {
     const skin::Panel &panel = drawn_.panels[index];
-    const skin::Box &root = *panel.root;
+    // Elements drawn apart are painted at rest -- turned and moved as the panel stands without its
+    // motion (skin_), at full opacity -- from a copy of the panel's boxes; they are moved and faded
+    // as the panel is put together.
+    std::shared_ptr<const skin::Box> tree = panel.root;  // what it is laid out and painted from
+    std::map<std::wstring, const skin::Box *> still;
+    if (!apart.empty()) {
+        if (index >= skin_.panels.size() || !skin_.panels[index].root) return *refused = true, false;
+        Keyed(*skin_.panels[index].root, &still);
+        skin::Box rested = *panel.root;
+        size_t found = 0;
+        std::function<void(skin::Box &)> rest = [&](skin::Box &b) {
+            if (b.kind != skin::Box::Kind::Element) return;
+            if (apart.count(b.live.key)) {
+                const auto s = still.find(b.live.key);
+                if (s == still.end()) return;
+                ++found;
+                const css::Style &r = s->second->style;
+                b.style.transform = r.transform;
+                b.style.translate = r.translate;
+                b.style.rotate = r.rotate;
+                b.style.scale = r.scale;
+                b.style.originX = r.originX;
+                b.style.originY = r.originY;
+                b.style.opacity = 1.0f;
+            }
+            for (skin::Box &c : b.children) rest(c);
+        };
+        rest(rested);
+        if (found != apart.size()) return *refused = true, false;
+        tree = std::make_shared<const skin::Box>(std::move(rested));
+    }
+    const skin::Box &root = *tree;
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const float w = (float)width, h = (float)height;
     const float margin = panel.margin / 100.0f * std::min(w, h);
@@ -2506,6 +2709,49 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         if (wide <= between + 0.5f || between <= 0 || pass == 2) break;
         u.em *= between / wide;
     }
+    // Where each element to draw apart is: in the panel's flow, not among words in a line, not in
+    // another drawn apart, not in what the top box paints below its content (`under`), and with
+    // nothing around it that would hold what it holds in a layer of its own -- an opacity, a filter, a
+    // blend, a clip, a background cut to letters. It may not filter or blend itself either, nor fade
+    // while it paints several things each faded on its own -- an SVG's shapes, a chart, a range, an
+    // image over a background, border or shadow of its own -- which would look otherwise faded as a
+    // whole.
+    std::vector<const Item *> cuts;
+    if (!apart.empty()) {
+        bool ok = true;
+        auto around = [&](const Item &a) {
+            const css::Style &s = a.box->style;
+            return s.opacity >= 1.0f && s.filter.empty() && (&a == laid || s.blend == css::BlendMode::Normal) &&
+                   s.overflowX == css::Overflow::Visible && s.overflowY == css::Overflow::Visible && !Lettered(s);
+        };
+        auto single = [](const Item &a) {
+            const css::Style &s = a.box->style;
+            if (a.box->tag != L"img" || s.backgroundColor.a > 0.0f || !s.backgroundImage.empty() || !s.boxShadow.empty()) return false;
+            for (int i = 0; i < 4; ++i)
+                if (s.borderStyle[i] != css::BorderStyle::None && s.borderStyle[i] != css::BorderStyle::Hidden && !s.borderWidth[i].IsZero())
+                    return false;
+            return true;
+        };
+        std::function<void(const Item &, bool)> look = [&](const Item &it, bool clear) {
+            for (const auto &c : it.children) {
+                if (!c->box) continue;  // words, whose inline boxes are never drawn apart
+                const bool under = &it == laid && BoxPaint::Tier(*c) == 0;
+                const std::wstring &key = c->box->live.key;
+                if (!apart.count(key)) {
+                    look(*c, clear && !under && around(*c));
+                    continue;
+                }
+                const css::Style &s = c->box->style;
+                const auto moves = motion_[index].find(key);
+                const bool fades = (moves != motion_[index].end() && (moves->second & kMovesFade)) || still.at(key)->style.opacity < 1.0f;
+                if (!clear || under || !s.filter.empty() || s.blend != css::BlendMode::Normal || (BoxPaint::Leaf(*c) && !single(*c) && fades))
+                    ok = false;
+                cuts.push_back(c.get());  // and not what it holds: another drawn apart in it is not found
+            }
+        };
+        look(*laid, around(*laid));
+        if (!ok || cuts.size() != apart.size()) return *refused = true, false;
+    }
     // How far the painting reaches past the root's box, so the bitmap holds all of it.
     D2D1_RECT_F ink = laid->rect;
     std::function<void(const Item &)> reach = [&](const Item &it) {
@@ -2518,8 +2764,10 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
             const float rr = Spread(*it.paragraph->block, u);
             box = D2D1::RectF(box.left - rr, box.top - rr, box.right + rr, box.bottom + rr);
         }
-        // A transformed box may reach anywhere around it: allow for its turning.
-        if (it.box && (!it.box->style.transform.empty() || it.box->style.rotate || it.box->style.scale || it.box->style.translate)) {
+        // A transformed box may reach anywhere around it: allow for its turning, and for one drawn
+        // apart, for whatever turn its motion takes it through.
+        if (it.box && (!it.box->style.transform.empty() || it.box->style.rotate || it.box->style.scale || it.box->style.translate ||
+                       apart.count(it.box->live.key))) {
             const float d = std::hypot(box.right - box.left, box.bottom - box.top);
             box = D2D1::RectF(box.left - d, box.top - d, box.right + d, box.bottom + d);
         }
@@ -2551,6 +2799,17 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         return f ? f->frames.size() : 0;
     };
     BoxPaint paint(dc_.Get(), factory_.Get(), *layout, base, image, frames);
+    for (const Item *c : cuts) {
+        BoxPaint::Cut cut;
+        cut.box = c->box;
+        const auto moves = motion_[index].find(c->box->live.key);
+        cut.unsnapped = moves != motion_[index].end() && (moves->second & kMovesSpin);
+        paint.cuts.push_back(cut);
+    }
+    paint.fresh = [&]() -> ComPtr<ID2D1Bitmap1> {
+        ComPtr<ID2D1Bitmap1> bitmap;
+        return SUCCEEDED(dc_->CreateBitmap(size, nullptr, 0, &props, &bitmap)) ? bitmap : nullptr;
+    };
     // What lies below the top box's content -- a plate or a glow behind the words -- is a layer of
     // its own, under the ready-made shadows rather than casting them, as format 1's backdrop is.
     const bool split = std::any_of(laid->children.begin(), laid->children.end(), [](const auto &c) { return BoxPaint::Tier(*c) == 0; });
@@ -2565,6 +2824,29 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         const HRESULT hr = dc_->EndDraw();
         dc_->SetTarget(nullptr);
         if (FAILED(hr)) return false;
+    }
+    // Each element drawn apart, in the order it was painted, with how to move it from where it was
+    // painted to where it is drawn: back from its pose at rest, then on through the one it has.
+    if (!apart.empty()) {
+        if (!paint.CutsClean() || paint.cutOrder.size() != paint.cuts.size()) return *refused = true, false;
+        for (const size_t k : paint.cutOrder) {
+            const BoxPaint::Cut &c = paint.cuts[k];
+            Built::Apart a;
+            a.key = c.box->live.key;
+            a.image = c.image;
+            if (c.used) a.above = c.above;
+            a.rect = c.rect;
+            a.em = u.em;
+            a.width = w;
+            a.height = h;
+            a.parent = c.parent;
+            const D2D1_MATRIX_3X2_F there = BoxTransform(c.rect, c.box->style, u) * c.parent;
+            D2D1::Matrix3x2F undo = *D2D1::Matrix3x2F::ReinterpretBaseType(&there);
+            if (!undo.Invert()) return *refused = true, false;
+            a.undo = undo;
+            built.apart.push_back(std::move(a));
+        }
+        built.apartKeys = apart;
     }
 
     // Where the root's box goes: its side, middle or other side at the anchor's point.
@@ -2640,9 +2922,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         ticker.layout = t.layout;
         ticker.width = t.width;
         ticker.speed = t.speed;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        dc_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush);
-        ticker.brush = brush;
+        ticker.paint = t.paint;
+        ticker.keep = tree;
         built.tickers.push_back(std::move(ticker));
     }
     for (const auto &g : paint.found.glasses) {
@@ -2667,13 +2948,6 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
 // --- motion ---------------------------------------------------------------------------------------
 
 namespace {
-
-// Each element box `b` is or holds with a key, by its key.
-void Keyed(const skin::Box &b, std::map<std::wstring, const skin::Box *> *out) {
-    if (b.kind != skin::Box::Kind::Element) return;
-    if (!b.live.key.empty()) out->emplace(b.live.key, &b);
-    for (const skin::Box &c : b.children) Keyed(c, out);
-}
 
 bool Fills(css::Animation::Fill fill, bool forwards) {
     return fill == css::Animation::Fill::Both || fill == (forwards ? css::Animation::Fill::Forwards : css::Animation::Fill::Backwards);
@@ -2778,7 +3052,7 @@ void SkinView::StartTransitions(const skin::Resolved &next, double now) {
     }
 }
 
-void SkinView::AnimateBoxes(skin::Panel &panel, double now, bool *gone) {
+void SkinView::AnimateBoxes(skin::Panel &panel, double now, bool *gone, std::map<std::wstring, unsigned> *moved) {
     // Nothing to do for a panel none of whose boxes is in motion now: its boxes stay skin_'s.
     std::function<bool(const skin::Box &)> moving = [&](const skin::Box &b) {
         if (b.kind != skin::Box::Kind::Element) return false;
@@ -2841,8 +3115,10 @@ void SkinView::AnimateBoxes(skin::Panel &panel, double now, bool *gone) {
             // Its way in or out; the root's is the panel's, which comes in and goes out whole.
             double k = 1.0;
             skin::Enter kind = skin::Enter::None;
+            unsigned moves = 0;
             if (!top && Transit(b.live, now, &k, &kind, gone)) {
                 keep();
+                moves |= kMovesFade | (kind == skin::Enter::Fade ? 0u : kMovesTurn);
                 const float eased = 1.0f - (float)((1.0 - k) * (1.0 - k) * (1.0 - k));
                 b.style.opacity *= (float)(k * k * (3.0 - 2.0 * k));
                 if (kind == skin::Enter::Rise) {
@@ -2862,12 +3138,23 @@ void SkinView::AnimateBoxes(skin::Panel &panel, double now, bool *gone) {
                 skin::Box &c = b.children[i];
                 if (c.kind != skin::Box::Kind::Text || !c.counts || counting == b.live.motions.end() || key.empty()) continue;
                 double v = c.number;
-                EaseTo(key + L"|#" + std::to_wstring(i), *counting, now, &v, 1);
+                const std::wstring id = key + L"|#" + std::to_wstring(i);
+                EaseTo(id, *counting, now, &v, 1);
                 wchar_t written[64];
                 swprintf(written, 64, L"%.*f", c.decimals, v);
                 c.text = written;
                 if (c.text == L"-0") c.text = L"0";
+                if (!eased_[id].settled) moves |= kMovesOther;  // its words change
             }
+            // What moves in it: the top box's motion, and what changes its layout, its colours or its
+            // words, holds its panel to being built again.
+            for (const std::wstring &property : touched)
+                moves |= property == L"opacity"                            ? kMovesFade
+                         : property == L"rotate" || property == L"transform" ? kMovesTurn | kMovesSpin
+                         : Composited(property)                              ? kMovesTurn
+                                                                             : kMovesOther;
+            if (moves && top) moves |= kMovesOther;
+            if (moves && !key.empty()) (*moved)[key] |= moves;
             std::vector<std::wstring> passed;
             for (const std::wstring &property : touched)
                 if (css::IsInherited(property) && std::find(passed.begin(), passed.end(), property) == passed.end()) passed.push_back(property);
@@ -2942,6 +3229,28 @@ void SkinView::PruneBoxes(skin::Panel &panel, double now) {
     };
     skin::Box root = *panel.root;
     if (prune(root)) panel.root = std::make_shared<const skin::Box>(std::move(root));
+}
+
+bool SkinView::Poses(const Built &b, const skin::Panel &panel, std::vector<float> *poses) const {
+    poses->clear();
+    if (!panel.root) return false;
+    std::map<std::wstring, const skin::Box *> drawn;
+    Keyed(*panel.root, &drawn);
+    for (const Built::Apart &a : b.apart) {
+        const auto it = drawn.find(a.key);
+        if (it == drawn.end()) return false;
+        Units u;
+        u.em = a.em;
+        u.width = a.width;
+        u.height = a.height;
+        D2D1_MATRIX_3X2_F m = a.undo * BoxTransform(a.rect, it->second->style, u) * a.parent;
+        // Back at rest it is drawn exactly where it was painted, not a rounding error away.
+        if (std::fabs(m._11 - 1.0f) < 1e-4f && std::fabs(m._12) < 1e-4f && std::fabs(m._21) < 1e-4f && std::fabs(m._22 - 1.0f) < 1e-4f &&
+            std::fabs(m._31) < 1e-3f && std::fabs(m._32) < 1e-3f)
+            m = D2D1::IdentityMatrix();
+        poses->insert(poses->end(), {m._11, m._12, m._21, m._22, m._31, m._32, it->second->style.opacity});
+    }
+    return true;
 }
 
 }  // namespace animelogon

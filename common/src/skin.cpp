@@ -2394,7 +2394,11 @@ bool operator==(const Svg &a, const Svg &b) {
     return std::equal(a.viewBox, a.viewBox + 4, b.viewBox) && a.shapes == b.shapes && a.gradients == b.gradients;
 }
 
-bool operator==(const Box &a, const Box &b) {
+namespace {
+
+// `a` and `b` the same, the boxes `apart` keys compared but for how they are turned and faded, and so
+// the words and breaks straight in them, which carry their style (`within`).
+bool SameBox(const Box &a, const Box &b, const std::set<std::wstring> *apart, bool within = false) {
     if (a.kind != b.kind || a.tag != b.tag || a.text != b.text || a.fraction != b.fraction || a.button != b.button ||
         a.pointer != b.pointer || a.counts != b.counts || a.number != b.number || a.decimals != b.decimals || a.children.size() != b.children.size())
         return false;
@@ -2408,8 +2412,32 @@ bool operator==(const Box &a, const Box &b) {
             if (x.frames[k].offset != y.frames[k].offset || !(x.frames[k].timing == y.frames[k].timing) || x.frames[k].style != y.frames[k].style)
                 return false;
     }
-    return a.style == b.style && a.children == b.children;
+    if (!apart) return a.style == b.style && a.children == b.children;
+    const bool loose = a.kind == Box::Kind::Element ? apart->count(a.live.key) > 0 : within;
+    if (loose) {
+        css::Style x = a.style, y = b.style;
+        for (css::Style *s : {&x, &y}) {
+            s->transform.clear();
+            s->translate.reset();
+            s->rotate.reset();
+            s->scale.reset();
+            s->originX = s->originY = css::Length::Pct(50);
+            s->opacity = 1.0f;
+        }
+        if (x != y) return false;
+    } else if (a.style != b.style) {
+        return false;
+    }
+    for (size_t i = 0; i < a.children.size(); ++i)
+        if (!SameBox(a.children[i], b.children[i], apart, a.kind == Box::Kind::Element && loose)) return false;
+    return true;
 }
+
+}  // namespace
+
+bool operator==(const Box &a, const Box &b) { return SameBox(a, b, nullptr); }
+
+bool SameBoxesApart(const Box &a, const Box &b, const std::set<std::wstring> &apart) { return SameBox(a, b, &apart); }
 
 bool SamePanel(const Panel &a, const Panel &b) { return Same(a, b); }
 
