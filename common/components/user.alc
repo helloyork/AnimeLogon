@@ -1,0 +1,239 @@
+<meta format="2" name="用户卡" author="AnimeLogon" category="system"/>
+<!-- The person who locked the computer: their account picture in a circle, their account name, and a
+     line of greeting under it ("Welcome back", or the person's own words), the picture above the
+     words or beside them. Without an account picture, the circle holds the name's first letter on a
+     faint disc of the accent colour. A ring of the accent colour may go round the circle. The picture
+     and the name are the signed-in person's: on the sign-in screen at startup nobody is signed in,
+     so the card shows nothing there -- or, when that is switched on, a person's outline in the
+     circle and "Hello" in place of a name. The component's own words are in the clock's language --
+     Simplified and Traditional Chinese, Japanese, and English for any other.
+
+     The ring is the picture's box drawn larger by a border and the space inside it, both round.
+
+     AnimeLogon's own user card, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="头像描边、无头像时的圆形底色与首字母的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="greeting" label="问候语" detail="在用户名下方显示一行问候语。" default="true">
+      <text id="words" label="自定义问候语" detail="留空时显示「欢迎回来」。" default="" max="64"/>
+    </toggle>
+    <toggle id="ring" label="头像描边" detail="在头像外圈显示强调色描边。" default="false"/>
+    <toggle id="startup" label="登录界面显示通用问候" detail="开机后的登录界面无人登录，不显示帐户头像和名称；打开后在该界面显示通用头像和「你好」。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="direction" label="布局" default="column">
+      <option value="column" label="纵向"/>
+      <option value="row" label="横向"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="纵向布局时头像与各行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="avatar" label="头像">
+      <number id="size" label="大小" detail="头像的直径，相对于组件大小。" default="3.2" min="0.5" max="12" step="0.05" unit="em"/>
+      <number id="space" label="间距" detail="头像与文字之间的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="fill" label="底色不透明度" detail="无头像时圆形底色的不透明度。" default="0.22" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="ring" label="头像描边" toggle={Settings.content.ring}>
+      <number id="width" label="粗细" detail="相对于组件大小。" default="0.07" min="0.01" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="间距" detail="描边与头像之间的距离，相对于组件大小。" default="0.12" min="0" max="1" step="0.005" unit="em"/>
+      <color id="color" label="颜色" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="initial" label="首字母">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于头像的直径。" default="0.4" min="0.05" max="1" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="name" label="用户名">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="10" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="greeting" label="问候语" toggle={Settings.content.greeting}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.4" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="14" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.8" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.7" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <user allow="picture" description="显示当前用户的帐户头像"/>
+</permissions>
+
+<!-- The clock's language, as the component's words need it: the greeting, and what the sign-in
+     screen at startup says in place of a name. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+{@const words = hant and {"歡迎回來", "你好"}
+             or zh and {"欢迎回来", "你好"}
+             or ja and {"おかえりなさい", "こんにちは"}
+             or {"Welcome back", "Hello"}}
+
+<!-- Who: on a lock screen the account name; at startup, when switched on, nobody in particular. -->
+{@const locked = Session.state == "locked"}
+{@const name = locked and Session.user or nil}
+{@const title = locked and name or not locked and words[2] or nil}
+{@const greeting = locked and Settings.content.greeting and ((Settings.content.words or '') ~= '' and Settings.content.words or words[1]) or nil}
+{@const photo = locked and User.picture or nil}
+{@const initial = name and upper(sub(name, 1, 1)) or nil}
+{@const row = Settings.layout.direction == "row"}
+{@const align = row and "left" or (Settings.layout.align ~= "auto" and Settings.layout.align or "center")}
+{@const size = Settings.avatar.size}
+<!-- The ring round the picture, as a border and the space inside it. -->
+{@const ring = Settings.content.ring and ("padding: " .. Settings.ring.gap .. "rem; border: " .. Settings.ring.width .. "rem solid color-mix(in srgb, " .. Settings.ring.color .. " " .. Settings.ring.opacity * 100 .. "%, transparent)") or ""}
+
+{#if locked or Settings.content.startup}
+  <div anchor="center"
+     size="2.6"
+     offset-y="16"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:side={row}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; align-items: {row and 'center' or align == 'left' and 'flex-start' or align == 'right' and 'flex-end' or 'center'}; --space: {Settings.avatar.space}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <!-- The circle: the account picture; without one, the first letter of the name, or at startup a
+         person's outline, on a faint disc of the accent colour. -->
+    <div class="avatar" style={ring}>
+      {#if photo}
+        <img src={photo} class="picture" style="width: {size}rem; height: {size}rem"/>
+      {:else}
+        <div class="picture blank" style="width: {size}rem; height: {size}rem; background: color-mix(in srgb, {Settings.accent} {Settings.avatar.fill * 100}%, transparent)">
+          {#if initial}
+            <span class="text" style:font-family={Settings.initial.font ~= '' and ('"' .. Settings.initial.font .. '"') or nil}
+              style="font-weight: {Settings.initial.weight}; font-size: {size * Settings.initial.size}rem; color: {Settings.initial.color}; opacity: {Settings.initial.opacity}">{initial}</span>
+          {:else}
+            <span class="text glyph" style="font-size: {size * 0.46}rem; color: {Settings.initial.color}; opacity: {Settings.initial.opacity}">&#xE77B;</span>
+          {/if}
+        </div>
+      {/if}
+    </div>
+    {#if title or greeting}
+      <div class="words" style="align-items: {align == 'center' and 'center' or align == 'right' and 'flex-end' or 'flex-start'}">
+        {#if title}
+          <div class="row">
+            <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
+              style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; vertical-align: {Settings.name.rise}rem; font-variant-numeric: {Settings.name.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{title}</span>
+          </div>
+        {/if}
+        {#if greeting}
+          <div class="row" style="--gap: {title and Settings.greeting.gap or 0}rem">
+            <span class="text" class:capped={Settings.greeting.max > 0} style:max-width={Settings.greeting.max > 0 and (Settings.greeting.max .. 'rem') or nil} style:font-family={Settings.greeting.font ~= '' and ('"' .. Settings.greeting.font .. '"') or nil}
+              style="font-weight: {Settings.greeting.weight}; font-size: {Settings.greeting.size}rem; color: {Settings.greeting.color}; opacity: {Settings.greeting.opacity}; letter-spacing: {Settings.greeting.tracking}em; vertical-align: {Settings.greeting.rise}rem; font-style: {Settings.greeting.style}; text-transform: {Settings.greeting.case == 'upper' and 'uppercase' or Settings.greeting.case == 'lower' and 'lowercase' or 'none'}">{greeting}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* The circle above the words, all aligned as the words are (centred by default); or beside them,
+     in the middle of it top to bottom. */
+  .panel { display: flex; flex-direction: column; align-items: center; }
+  .panel.side { flex-direction: row; }
+  .words { display: flex; flex-direction: column; margin-top: var(--space); }
+  .side > .words { margin-top: 0; margin-left: var(--space); }
+  /* The picture fills its circle; the ring, when there is one, is the box round it. */
+  .avatar { display: flex; flex: none; border-radius: 50%; }
+  .picture { display: block; flex: none; border-radius: 50%; object-fit: cover; }
+  .blank { display: flex; align-items: center; justify-content: center; }
+  .glyph { font-family: "Segoe Fluent Icons"; }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past it, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
