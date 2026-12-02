@@ -49,6 +49,10 @@ public:
     // The account name a format 2 component reads as Session.user on a lock screen; none unless
     // given (authors' tools).
     void SetUser(const std::wstring &user) { user_ = user; }
+    // The variables of a format 2 component's interface script its markup reads, a table by name, as
+    // the script would have left them; none (nil) unless given, as in the app's previews, which run no
+    // scripts (authors' tools and tests, to draw what a script works out).
+    void SetScript(const expr::Value &variables) { script_ = variables; }
 
 private:
     bool Ready();
@@ -64,6 +68,7 @@ private:
     double motion_ = 0.0, shown_ = 0.0;
     bool moving_ = false;
     std::wstring user_;
+    expr::Value script_;
 };
 
 // A skin drawn again and again over nothing, for a preview that moves with the sound: its view

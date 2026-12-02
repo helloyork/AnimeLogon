@@ -5,7 +5,7 @@
 //              [--component clock|battery|media|countdown|spectrum] [--data sample|paused|charging|plugged|mains|idle]
 //              [--media "title|artist|position|duration|album"] [--audio <sound.wav>|silence [--at seconds]]
 //              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
-//              [--user name] [--cover none] [--battery percent] [--with key=value ...]
+//              [--vars vars.json] [--user name] [--cover none] [--battery percent] [--with key=value ...]
 //              [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the built-in clock. A built-in component also takes the keys
 // AnimeLogon 1.0 kept its values under (components.h, Migrated). A component.alc (format 2) is drawn as
@@ -27,8 +27,11 @@
 // --motion says how many seconds into the clock to draw what moves; a format 2 component's Lottie
 // animations are drawn into frames here, as its import draws them. --store gives a component.alc
 // its store, as a JSON object (an array is a list, an object a table), as the Feed page and its
-// backend would have filled it. --user names the account a component.alc reads as Session.user on a
-// lock screen (none otherwise, as in the app's previews); --cover none takes the sample's cover
+// backend would have filled it. --vars gives a component.alc's markup the variables of its
+// interface script, as a JSON object of them by name, as the script would have left them: this tool
+// runs no scripts, so without it they are all nil, as in the app's previews. --user names the
+// account a component.alc reads as Session.user on a lock screen (none otherwise, as in the app's
+// previews); --cover none takes the sample's cover
 // away, as from an app that gives none; --battery sets the battery's charge, in percent, as of
 // --data (the sample's, discharging, without it). --with changes one part of the data, the sample's
 // without --data, to draw a state it does not show: battery.state, .percent, .mains, .saver;
@@ -224,6 +227,7 @@ int wmain(int argc, wchar_t **argv) {
     bool pick = false;
     autocolor::Rules rules;
     std::shared_ptr<expr::Value> store;
+    expr::Value variables;  // the interface script's, with --vars
     std::wstring account;  // Session.user, with --user
     bool noCover = false;
     int charge = -1;  // --battery
@@ -266,6 +270,14 @@ int wmain(int argc, wchar_t **argv) {
             if (!json::Parse(FromUtf8(text), &j) || !j.IsObject() || !app::StoreValueOf(j, store.get()) ||
                 !componentdata::IsValue(*store, &why) || componentdata::Serialize(*store).empty()) {
                 std::fwprintf(stderr, L"%s: not a store: a JSON object of values within the limits %s\n", argv[i], why.c_str());
+                return 2;
+            }
+        } else if (arg == L"--vars" && more) {
+            std::ifstream in(argv[++i], std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            json::Value j;
+            if (!json::Parse(FromUtf8(text), &j) || !j.IsObject() || !app::StoreValueOf(j, &variables)) {
+                std::fwprintf(stderr, L"%s: not the variables of a script: a JSON object of them by name\n", argv[i]);
                 return 2;
             }
         } else if (arg == L"--skin" && more) {
@@ -412,6 +424,7 @@ int wmain(int argc, wchar_t **argv) {
     SkinPreview preview;
     if (moving) preview.SetMotion(motion);
     preview.SetUser(account);
+    preview.SetScript(variables);
     // A Lottie animation drawn here, for the author, as the import draws it in the sandboxed renderer.
     const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *why) {
         scene::LottieFrames f;
