@@ -1,0 +1,269 @@
+<meta format="2" name="状态栏" author="AnimeLogon" category="system"/>
+<!-- A row of small icons, as a phone's status bar has: from the left, a restart waiting to finish
+     installing updates, the notifications waiting (a bell and how many), Do not disturb, Caps Lock,
+     the input language (中, 繁, あ, EN, 한, or the language's code), the network (Wi-Fi with its
+     signal in four steps, wired, mobile, or not connected; without the internet, a warning on it),
+     the system volume, and the battery. The battery and the volume may have their percentage after
+     them. Each can be switched off, and an item that does not apply or cannot be read takes no room:
+     the battery on a machine without one, Caps Lock while it is off, Do not disturb while it is off,
+     notifications while there are none, the restart while none waits. When nothing is left, nothing.
+
+     Notifications and Do not disturb are the signed-in person's: only on their own lock screen, never
+     on the sign-in screen at startup. Everything else is the machine's and shows on both; the volume
+     on the sign-in screen is that of the output device used last.
+
+     Wi-Fi's signal is two icons, one over the other: the full fan faint underneath, the bars lit for
+     the signal on top, so that the unlit bars still show. Caps Lock is drawn rather than taken from
+     the icon font, which has no such icon on every version of Windows.
+
+     AnimeLogon's own status bar, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明胶囊形底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="restart" label="待重启" detail="Windows 需要重启以完成更新安装时显示。" default="true"/>
+    <toggle id="notifications" label="通知" detail="在锁屏界面上显示通知中心中的通知数量；没有通知时不显示，开机后的登录界面不显示。" default="true"/>
+    <toggle id="dnd" label="勿扰" detail="在锁屏界面上、勿扰模式开启时显示；开机后的登录界面不显示。" default="true"/>
+    <toggle id="caps" label="大写锁定" detail="大写锁定打开时显示。" default="true"/>
+    <toggle id="language" label="输入语言" detail="显示当前输入语言的缩写，例如「中」「EN」。" default="true"/>
+    <toggle id="network" label="网络" detail="显示网络连接类型与 Wi-Fi 信号强度；无 Internet 访问时显示警示标记，未连接时显示未连接图标。" default="true"/>
+    <toggle id="volume" label="音量" detail="显示系统音量；静音时显示静音图标。" default="true"/>
+    <toggle id="battery" label="电量" detail="仅在有电池的设备上显示。" default="true"/>
+    <toggle id="values" label="显示数值" detail="在音量和电量图标后显示百分比。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <number id="gap" label="图标间距" detail="相邻两项之间的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="glyph" label="图标">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Segoe Fluent Icons"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.9" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="track_opacity" label="轨道不透明度" detail="Wi-Fi 图标中未亮起的信号格的不透明度，相对于图标；为 0 时不显示。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="value" label="数值" toggle={Settings.content.values}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与图标的间距，相对于组件大小。" default="0.18" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="count" label="通知数量" toggle={Settings.content.notifications}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.value.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.value.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与铃铛图标的间距，相对于组件大小。" default="0.14" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="language" label="输入语言" toggle={Settings.content.language}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板，圆角不小于高度的一半时为胶囊形。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="1" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="图标到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="图标到底板上下边缘的距离，相对于组件大小。" default="0.36" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <notifications allow="read" description="显示通知中心中的通知数量"/>
+  <focus allow="read" description="勿扰模式开启时显示勿扰图标"/>
+</permissions>
+
+<!-- Which items show. The signed-in person's own items only on their own lock screen. -->
+{@const locked = Session.state == "locked"}
+{@const restart = Settings.content.restart and System.restart == true}
+{@const notes = Settings.content.notifications and locked and (Notifications.count or 0) > 0}
+{@const dnd = Settings.content.dnd and locked and Focus.doNotDisturb == true}
+{@const caps = Settings.content.caps and Keyboard.caps == true}
+{@const kl = Keyboard.language or ""}
+{@const language = Settings.content.language and kl ~= ""}
+{@const network = Settings.content.network and Network.state ~= nil}
+{@const volume = Settings.content.volume and System.volume ~= nil}
+{@const battery = Settings.content.battery and Battery.percent ~= nil and Battery.state ~= "none"}
+
+<!-- The input language as a short sign: Chinese (Traditional for Taiwan, Hong Kong and Macao, or a
+     Hant script), Japanese and Korean by their own scripts, English as EN, any other as its
+     language code in capitals. -->
+{@const kp = lower(sub(kl, 1, 2))}
+{@const kHant = kp == "zh" and (sub(kl, 4, 7) == "Hant" or sub(kl, 1, 5) == "zh-TW" or sub(kl, 1, 5) == "zh-HK" or sub(kl, 1, 5) == "zh-MO")}
+{@const sign = kp == "zh" and (kHant and "繁" or "中") or kp == "ja" and "あ" or kp == "ko" and "한" or upper(sub(kl, 3, 3) == "-" and sub(kl, 1, 2) or sub(kl, 1, 3))}
+
+<!-- The network's icon. Wi-Fi: the bars lit for its signal (one to four) over the full fan, with a
+     warning on both while it reaches no further than the local network. Wired and others: a monitor
+     with a plug, with a warning without the internet. Mobile: signal bars. None: a globe crossed out. -->
+{@const net = Network.state or "none"}
+{@const kind = Network.kind or "none"}
+{@const wifi = net ~= "none" and kind == "wifi"}
+{@const signal = Network.signal or 1}
+{@const step = signal < 0.25 and 1 or signal < 0.5 and 2 or signal < 0.75 and 3 or 4}
+{@const wifiLit = {"\u{E872}", "\u{E873}", "\u{E874}", "\u{E701}"}}
+{@const wifiWarned = {"\u{EB60}", "\u{EB61}", "\u{EB62}", "\u{EB63}"}}
+{@const netGlyph = net == "none" and "\u{F384}"
+                or wifi and (net == "local" and wifiWarned[step] or wifiLit[step])
+                or net == "local" and "\u{EB56}"
+                or kind == "cellular" and "\u{E870}"
+                or "\u{E839}"}
+{@const netTrack = wifi and (net == "local" and "\u{EB5F}" or "\u{E701}") or nil}
+
+<!-- The volume's icon: muted, or a speaker with none to three waves. -->
+{@const level = System.volume or 0}
+{@const volGlyph = System.mute and "\u{E74F}" or level == 0 and "\u{E992}" or level < 0.34 and "\u{E993}" or level < 0.67 and "\u{E994}" or "\u{E995}"}
+
+{#if restart or notes or dnd or caps or language or network or volume or battery}
+  <div anchor="top-right"
+     size="2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; gap: {Settings.layout.gap}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    {#if restart}
+      <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+        style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">&#xE777;</span>
+    {/if}
+    {#if notes}
+      <span class="item">
+        <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+          style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">&#xEA8F;</span>
+        <span class="text" style:font-family={Settings.count.font ~= '' and ('"' .. Settings.count.font .. '"') or nil}
+          style="font-weight: {Settings.count.weight}; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity}; letter-spacing: {Settings.count.tracking}em; top: {-Settings.count.rise}rem; font-variant-numeric: {Settings.count.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.count.style}; margin-left: {Settings.count.space}rem">{Notifications.count > 99 and "99+" or Notifications.count}</span>
+      </span>
+    {/if}
+    {#if dnd}
+      <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+        style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">&#xE708;</span>
+    {/if}
+    {#if caps}
+      <!-- Caps Lock: an outlined arrow over a bar, a square as large as an icon. -->
+      <svg viewBox="0 0 16 16" class="caps" style="width: {Settings.glyph.size}rem; height: {Settings.glyph.size}rem; opacity: {Settings.glyph.opacity}">
+        <path d="M8 1.4 L14.2 8.2 H10.8 V11.4 H5.2 V8.2 H1.8 Z" fill="none" stroke={Settings.glyph.color} stroke-width="1.2" stroke-linejoin="round"/>
+        <path d="M5.2 14.5 H10.8" fill="none" stroke={Settings.glyph.color} stroke-width="1.2" stroke-linecap="round"/>
+      </svg>
+    {/if}
+    {#if language}
+      <span class="text" style:font-family={Settings.language.font ~= '' and ('"' .. Settings.language.font .. '"') or nil}
+        style="font-weight: {Settings.language.weight}; font-size: {Settings.language.size}rem; color: {Settings.language.color}; opacity: {Settings.language.opacity}; letter-spacing: {Settings.language.tracking}em; top: {-Settings.language.rise}rem; font-style: {Settings.language.style}">{sign}</span>
+    {/if}
+    {#if network}
+      <span class="stack">
+        {#if netTrack and Settings.glyph.track_opacity > 0}
+          <span class="text glyph track" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+            style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity * Settings.glyph.track_opacity}">{netTrack}</span>
+        {/if}
+        <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+          style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">{netGlyph}</span>
+      </span>
+    {/if}
+    {#if volume}
+      <span class="item">
+        <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+          style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">{volGlyph}</span>
+        {#if Settings.content.values and not System.mute}
+          <span class="text" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+            style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}; margin-left: {Settings.value.space}rem">{round(level * 100)}%</span>
+        {/if}
+      </span>
+    {/if}
+    {#if battery}
+      <span class="item">
+        <span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+          style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">{Battery.glyph}</span>
+        {#if Settings.content.values}
+          <span class="text" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+            style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}; margin-left: {Settings.value.space}rem">{Battery.percent}%</span>
+        {/if}
+      </span>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* One row, every item in the middle of it top to bottom, the space between them a setting. */
+  .panel { display: flex; align-items: center; white-space: nowrap; }
+  /* An icon and the number after it. */
+  .item { display: flex; align-items: center; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; an icon font's capitals reach the top of its square, so an icon's box
+     is that square. A baseline offset moves the text from where the row puts it. */
+  .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
+  .caps { display: block; flex: none; }
+  /* Wi-Fi's two icons, the lit bars over the full fan. */
+  .stack { position: relative; display: flex; }
+  .stack > .track + .text { position: absolute; left: 0; top: 0; }
+
+  /* The shade: a soft glow fading out well past the icons, or a plate around them, a capsule while
+     its corners are at least half as round as it is tall. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

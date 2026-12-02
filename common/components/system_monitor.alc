@@ -1,0 +1,306 @@
+<meta format="2" name="系统监视" author="AnimeLogon" category="system"/>
+<!-- How busy the machine is: the processor, memory, the graphics processor and the Windows drive, each
+     as a bar with its name before it and its percentage after it, or as a small ring with the
+     percentage in its middle and the name under it. Memory may also say how much of it is used, as
+     "9.3 / 16 GB". A bar or ring at or above the high-usage level turns the high-usage colour. An item
+     Windows gives no reading for -- the graphics processor where Windows keeps no such counts --
+     takes no room; with none to show, nothing. The readings are the machine's, so they show on the
+     sign-in screen at startup as on a lock screen. The names are in the clock's language --
+     Simplified and Traditional Chinese, Japanese, and English for any other.
+
+     The readings move each second, and the component is drawn again each time; the bars and rings
+     move straight to each reading rather than easing there, so that it is drawn once a second and
+     not through an animation every second.
+
+     As bars, the names, the bars and the percentages are three columns, each item a row across them,
+     so that the bars start at one place whatever the names' widths in any language. A ring is an SVG
+     circle's outline: with pathLength="100", the first value of its stroke-dasharray is the share of
+     the outline drawn.
+
+     AnimeLogon's own system monitor, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="进度条和圆环已占用部分的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="cpu" label="CPU" default="true"/>
+    <toggle id="memory" label="内存" default="true"/>
+    <toggle id="gpu" label="GPU" detail="Windows 未提供 GPU 占用数据时不显示。" default="true"/>
+    <toggle id="disk" label="磁盘" detail="Windows 所在驱动器的已用空间。" default="true"/>
+    <toggle id="values" label="数值" detail="显示各项的占用百分比。" default="true"/>
+    <toggle id="usage" label="内存用量" detail="显示已用内存与内存总量，例如「9.3 / 16 GB」。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="look" label="样式" default="bars">
+      <option value="bars" label="条形"/>
+      <option value="rings" label="圆环"/>
+    </choice>
+  </group>
+
+  <group id="levels" label="占用状态">
+    <number id="high" label="高占用阈值" detail="占用达到此值时，进度条和圆环使用高占用颜色。" default="0.9" min="0.5" max="1" step="0.01" unit="percent"/>
+    <color id="high_color" label="高占用颜色" default="#FF6B6B"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="label" label="名称">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="value" label="数值" toggle={Settings.content.values}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="unit" label="百分号大小" detail="相对于数字的大小；为 0 时不显示百分号。" default="0.75" min="0" max="1" step="0.01" unit="times" zero="none"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="usage" label="内存用量" toggle={Settings.content.usage}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.value.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.value.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="条形样式中与百分比的间距；圆环样式中与名称的行距。相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+    </group>
+    <group id="bar" label="进度条">
+      <number id="length" label="长度" detail="条形样式中进度条的长度，相对于组件大小。" default="4.5" min="0.5" max="20" step="0.05" unit="em"/>
+      <number id="thickness" label="粗细" detail="相对于组件大小。" default="0.14" min="0.02" max="0.5" step="0.005" unit="em"/>
+      <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
+      <number id="opacity" label="不透明度" detail="已占用部分的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <color id="track" label="轨道颜色" detail="未占用部分。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" detail="为 0 时不显示轨道。" default="0.2" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="进度条与名称、数值之间的距离，相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="gap" label="行距" detail="相邻两行之间的距离，相对于组件大小。" default="0.5" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="ring" label="圆环">
+      <number id="diameter" label="直径" detail="圆环样式中每个圆环的直径，相对于组件大小。" default="2.4" min="1" max="10" step="0.05" unit="em"/>
+      <number id="thickness" label="粗细" detail="相对于组件大小。" default="0.16" min="0.02" max="1" step="0.01" unit="em"/>
+      <choice id="cap" label="端点" default="round">
+        <option value="round" label="圆头"/>
+        <option value="butt" label="平头"/>
+      </choice>
+      <number id="space" label="间距" detail="相邻两个圆环之间的距离，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+      <number id="gap" label="行距" detail="名称与圆环之间的距离，相对于组件大小。" default="0.32" min="-1" max="2" step="0.01" unit="em"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the names need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+{@const names = hant and {"CPU", "記憶體", "GPU", "磁碟"}
+             or zh and {"CPU", "内存", "GPU", "磁盘"}
+             or ja and {"CPU", "メモリ", "GPU", "ディスク"}
+             or {"CPU", "Memory", "GPU", "Disk"}}
+
+<!-- Memory in use and in all, in GB (2^30 bytes), with one decimal unless it is whole. -->
+{@const used = System.memoryUsed and System.memoryUsed / 1073741824 or nil}
+{@const total = System.memoryTotal and round(System.memoryTotal / 107374182.4) / 10 or nil}
+{@const usage = Settings.content.usage and used and total and total > 0 and (string.format("%.1f", used) .. " / " .. (total == math.floor(total) and string.format("%d", total) or string.format("%.1f", total)) .. " GB") or nil}
+
+<!-- The items shown, in order: each its name, its share (0 to 1), and for memory how much is used. -->
+{@const all = {
+  Settings.content.cpu and System.cpu and {name = names[1], share = System.cpu} or false,
+  Settings.content.memory and System.memory and {name = names[2], share = System.memory, usage = usage} or false,
+  Settings.content.gpu and System.gpu and {name = names[3], share = System.gpu} or false,
+  Settings.content.disk and System.disk and {name = names[4], share = System.disk} or false}}
+{@const any = all[1] or all[2] or all[3] or all[4]}
+{@const rings = Settings.layout.look == "rings"}
+<!-- A row is as tall as the taller of its name and its value from the top of the capitals to the
+     baseline, so that both stand in its middle. -->
+{@const row = math.max(Settings.label.size, Settings.content.values and Settings.value.size or 0) * 0.72}
+{@const stroke = Settings.ring.thickness / Settings.ring.diameter * 100}
+
+{#if any}
+  <div anchor="right"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --row: {row}rem; --gap: {Settings.bar.gap}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    {#if not rings}
+      <!-- Bars: the names, the bars and the values as three columns. -->
+      <div class="column">
+        {#each all as item}
+          {#if item}
+            <div class="cell">
+              <span class="text" style:font-family={Settings.label.font ~= '' and ('"' .. Settings.label.font .. '"') or nil}
+                style="font-weight: {Settings.label.weight}; font-size: {Settings.label.size}rem; color: {Settings.label.color}; opacity: {Settings.label.opacity}; letter-spacing: {Settings.label.tracking}em; top: {-Settings.label.rise}rem; font-style: {Settings.label.style}; text-transform: {Settings.label.case == 'upper' and 'uppercase' or Settings.label.case == 'lower' and 'lowercase' or 'none'}">{item.name}</span>
+            </div>
+          {/if}
+        {/each}
+      </div>
+      <div class="column" style="margin: 0 {(Settings.content.values or (usage and all[2])) and Settings.bar.space or 0}rem 0 {Settings.bar.space}rem">
+        {#each all as item}
+          {#if item}
+            <div class="cell">
+              <span class="bar" style="width: {Settings.bar.length}rem; height: max(1px, {Settings.bar.thickness}rem); border-radius: {Settings.bar.radius * Settings.bar.thickness}rem"
+              ><span class="track" style="background: {Settings.bar.track}; opacity: {Settings.bar.track_opacity}"></span
+              ><span class="fill" style="width: {item.share * 100}%; background: {item.share >= Settings.levels.high and Settings.levels.high_color or Settings.accent}; opacity: {Settings.bar.opacity}"></span></span>
+            </div>
+          {/if}
+        {/each}
+      </div>
+      {#if Settings.content.values}
+        <div class="column end">
+          {#each all as item}
+            {#if item}
+              <div class="cell">
+                <span class="text" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+                  style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+                  >{round(item.share * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+              </div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+      {#if usage and all[2]}
+        <!-- Memory in use: a fourth column, empty but in the other rows, so the percentages stay in line. -->
+        <div class="column" style="margin-left: {Settings.content.values and Settings.usage.space or 0}rem">
+          {#each all as item}
+            {#if item}
+              <div class="cell">
+                {#if item.usage}
+                  <span class="text" style:font-family={Settings.usage.font ~= '' and ('"' .. Settings.usage.font .. '"') or nil}
+                    style="font-weight: {Settings.usage.weight}; font-size: {Settings.usage.size}rem; color: {Settings.usage.color}; opacity: {Settings.usage.opacity}; letter-spacing: {Settings.usage.tracking}em; font-variant-numeric: {Settings.usage.figures == 'tabular' and 'tabular-nums' or 'normal'}">{item.usage}</span>
+                {/if}
+              </div>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    {:else}
+      <!-- Rings: one beside another, each its value in the middle and its name under it. -->
+      {#each all as item}
+        {#if item}
+          <div class="gauge" style="width: {Settings.ring.diameter}rem; --space: {Settings.ring.space}rem">
+            <div class="dial" style="width: {Settings.ring.diameter}rem; height: {Settings.ring.diameter}rem">
+              <svg viewBox="0 0 100 100" class="ring">
+                <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke={Settings.bar.track} stroke-opacity={Settings.bar.track_opacity} stroke-width={stroke}/>
+                <circle cx="50" cy="50" r={50 - stroke / 2} fill="none" stroke={item.share >= Settings.levels.high and Settings.levels.high_color or Settings.accent} stroke-opacity={Settings.bar.opacity} stroke-width={stroke}
+                        stroke-linecap={Settings.ring.cap} pathLength="100" stroke-dasharray="{item.share * 100} 100" transform="rotate(-90 50 50)"/>
+              </svg>
+              {#if Settings.content.values}
+                <div class="middle">
+                  <span class="text" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+                    style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+                    >{round(item.share * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+                </div>
+              {/if}
+            </div>
+            <div class="row" style="margin-top: {Settings.ring.gap}rem">
+              <span class="text" style:font-family={Settings.label.font ~= '' and ('"' .. Settings.label.font .. '"') or nil}
+                style="font-weight: {Settings.label.weight}; font-size: {Settings.label.size}rem; color: {Settings.label.color}; opacity: {Settings.label.opacity}; letter-spacing: {Settings.label.tracking}em; top: {-Settings.label.rise}rem; font-style: {Settings.label.style}; text-transform: {Settings.label.case == 'upper' and 'uppercase' or Settings.label.case == 'lower' and 'lowercase' or 'none'}">{item.name}</span>
+            </div>
+            {#if item.usage}
+              <div class="row" style="margin-top: {Settings.usage.space}rem">
+                <span class="text" style:font-family={Settings.usage.font ~= '' and ('"' .. Settings.usage.font .. '"') or nil}
+                  style="font-weight: {Settings.usage.weight}; font-size: {Settings.usage.size}rem; color: {Settings.usage.color}; opacity: {Settings.usage.opacity}; letter-spacing: {Settings.usage.tracking}em; font-variant-numeric: {Settings.usage.figures == 'tabular' and 'tabular-nums' or 'normal'}">{item.usage}</span>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {/each}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* Bars: three columns side by side; rings: one gauge beside another, their tops in line. */
+  .panel { display: flex; align-items: flex-start; }
+  .column { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap); }
+  .column.end { align-items: flex-end; }
+  /* One item's place in a column: as tall as its row, what it holds in the middle of it. */
+  .cell { display: flex; align-items: center; height: var(--row); white-space: nowrap; }
+  .bar { display: block; position: relative; overflow: hidden; flex: none; }
+  .bar > .track, .bar > .fill { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; }
+  .bar > .track { right: 0; }
+  .gauge { display: flex; flex-direction: column; align-items: center; }
+  .gauge + .gauge { margin-left: var(--space, 0); }
+  /* The ring fills its square; the value stands in its middle. */
+  .dial { position: relative; flex: none; }
+  .ring { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  .middle { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+  .row { white-space: nowrap; font-size: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. A baseline offset moves it from where the row puts it. */
+  .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
+  .unit { margin-left: 0.04em; }
+
+  /* The shade: a soft glow fading out well past it, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
