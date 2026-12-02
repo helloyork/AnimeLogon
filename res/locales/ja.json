@@ -1123,6 +1123,12 @@
   "picture.error.size": "画像のサイズが壁紙の上限を超えています。",
   "picture.error.too_large": "画像ファイルが 256 MB を超えているため、インポートできません。",
 
+  "place.coordinates": "座標 {lat}, {lon} を使用",
+  "place.credit": "地点データの提供元: {source}",
+  "place.none": "該当する都市が見つかりません",
+  "place.search": "都市を検索するか、緯度と経度を入力",
+  "place.zone": "タイム ゾーン: {zone}",
+
   "plugin_warning.ack": "これらのプラグインの入手元を信頼します",
   "plugin_warning.ack.one": "このプラグインの入手元を信頼します",
   "plugin_warning.author_none": "記載なし",
@@ -1193,6 +1199,8 @@
   "service.description": "AnimeLogon のロック画面を表示します。",
 
   "settings.about": "バージョン情報",
+  "settings.about.data": "データの提供元",
+  "settings.about.data.detail": "都市名、座標、タイム ゾーンは GeoNames のデータを CC BY 4.0 に基づいて使用しています。",
   "settings.about.home": "プロジェクトのホームページ",
   "settings.about.issues": "問題を報告",
   "settings.about.license": "MPL 2.0 ライセンス",

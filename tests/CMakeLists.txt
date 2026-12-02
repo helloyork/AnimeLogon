@@ -258,8 +258,9 @@ target_sources(animelogon_tests PRIVATE parser_tests.cpp alccli_tests.cpp)
 # The manifest.json packing writes into an .alcomp, which an import checks.
 target_sources(animelogon_tests PRIVATE manifest_tests.cpp)
 # The place list as it is committed (res/places), searched and asked for the place nearest a point, and
-# the values of <place> settings and Feed modules that come from it.
-target_sources(animelogon_tests PRIVATE places_tests.cpp)
+# the values of <place> settings and Feed modules that come from it; and the settings app's answers to
+# its page's place search.
+target_sources(animelogon_tests PRIVATE places_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/placesearch.cpp)
 target_compile_definitions(animelogon_tests PRIVATE "ANIMELOGON_PLACES_FILE=L\"${PROJECT_SOURCE_DIR}/res/places/places.bin\"")
 target_link_libraries(animelogon_tests PRIVATE animelogon_checker alc_project)
 

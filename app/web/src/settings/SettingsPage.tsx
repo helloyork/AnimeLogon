@@ -500,6 +500,10 @@ export function SettingsPage() {
           <Row title={t('settings.diagnostics')} description={t('settings.diagnostics.detail')}>
             {() => <Button size="sm" disabled={s.diagnosing} onClick={() => send('exportDiagnostics')}>{t('settings.diagnostics.export')}</Button>}
           </Row>
+          {/* Data AnimeLogon carries from others: the cities a component's place is searched among. */}
+          <Row title={t('settings.about.data')} description={t('settings.about.data.detail')}>
+            {() => <Button size="sm" onClick={() => openLink('geonames')}>GeoNames</Button>}
+          </Row>
           {/* Where the project is, where to say what is wrong, and the licences. */}
           <nav className="row links" aria-label={t('settings.about.links')}>
             <button type="button" className="link" onClick={() => openLink('home')}>{t('settings.about.home')}</button>

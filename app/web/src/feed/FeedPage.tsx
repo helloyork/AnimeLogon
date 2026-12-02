@@ -10,12 +10,13 @@
 // shows the component.
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Add16Regular, Delete16Regular, LockClosed16Regular, PuzzlePiece20Regular, ReOrderDotsVertical16Regular, Warning16Regular } from '@fluentui/react-icons';
-import { list, t, tn, type Key } from '../i18n';
+import { currentLang, list, t, tn, type Key } from '../i18n';
 import { calm } from '../motion';
 import { send, thumbUrl } from '../native';
 import { FEED_OTHER, favoritesFirst, getState, libraryTheme, setState, switchOn, themeOf, usedOn, useStore, writeFeed } from '../store';
 import type { FeedCard, FeedModule, FeedValue, ThemeEntry } from '../types';
 import { Button, cx, IconButton, InfoTip, Select, Switch } from '../ui/controls';
+import { PlaceCredit, placeNear, PlaceSearch, usePlaceNear, whereOf, type FoundPlace } from '../ui/places';
 
 type Fields = { [key: string]: FeedValue };
 const isFields = (v: FeedValue | undefined): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -283,8 +284,21 @@ function shown(m: FeedModule, v: FeedValue | undefined): string {
   if (v === undefined) return '';
   if (m.kind === 'toggle') return t(v ? 'feed.yes' : 'feed.no');
   if (m.kind === 'choice') return m.options?.find(o => o.value === v)?.label ?? String(v);
-  if (m.kind === 'place' && isFields(v)) return typeof v.name === 'string' && v.name ? v.name : `${v.lat}, ${v.lon}`;
+  if (m.kind === 'place' && isFields(v)) return placeName(v) || `${v.lat}, ${v.lon}`;
   return typeof v === 'object' ? '' : String(v);
+}
+
+// A place's names by language, as the search gave them (alcplaces.h); empty for none.
+const namesOf = (v: Fields | undefined): string[] =>
+  v && isFields(v.names) ? Object.values(v.names).filter((n): n is string => typeof n === 'string' && !!n) : [];
+// The name the person gave a place themselves, rather than one of its own names; empty for none.
+const ownName = (v: Fields | undefined) => (typeof v?.name === 'string' && !namesOf(v).includes(v.name) ? v.name : '');
+// A place's name as the page shows it: the person's own, else the place's in the interface language
+// (the name kept is the place's in the language it was chosen in, and the lock screen shows it in its own).
+function placeName(v: Fields | undefined): string {
+  const names = v && isFields(v.names) ? v.names : undefined;
+  const named = names?.[currentLang()] ?? names?.en;
+  return ownName(v) || (typeof named === 'string' && named) || (typeof v?.name === 'string' ? v.name : '');
 }
 
 // A note's words, with each web address in them a link that opens in the person's browser.
@@ -474,16 +488,31 @@ function WhenModule({ module: m, value, write, disabled }: { module: FeedModule;
   );
 }
 
+// A place: a city found by searching for it, or a latitude and a longitude typed (in the search box
+// or the fields under it), kept with the place's time zone and names (alcplaces.h); and the name the
+// component shows it by, which follows the lock screen's language unless the person writes their own.
 function PlaceModule({ module: m, value, write, disabled }: { module: FeedModule; value: Fields | undefined; write: (v: FeedValue | null) => void; disabled: boolean }) {
+  const { env } = useStore();
   const shownOf = (v: Fields | undefined) => ({
-    name: typeof v?.name === 'string' ? v.name : '',
+    name: placeName(v),
     lat: typeof v?.lat === 'number' ? numberText(v.lat) : '',
     lon: typeof v?.lon === 'number' ? numberText(v.lon) : '',
   });
   const [draft, setDraft] = useState(shownOf(value));
   const [problem, setProblem] = useState<string | null>(null);
   const key = JSON.stringify(value ?? null);
-  useEffect(() => { setDraft(shownOf(value)); setProblem(null); }, [key]);
+  useEffect(() => { setDraft(shownOf(value)); setProblem(null); }, [key, env.lang]);
+  const point = typeof value?.lat === 'number' && typeof value?.lon === 'number' ? { lat: value.lat, lon: value.lon } : null;
+  const here = usePlaceNear(point, env.lang);
+  // The place at `lat`,`lon` with its time zone and names, named `name` where the person gave a name
+  // of their own (one that is none of the place's names), else by its name in the interface language.
+  const place = async (lat: number, lon: number, name: string, found?: FoundPlace | null) => {
+    const near = found ?? (await placeNear(lat, lon));
+    const own = name && !namesOf(value).includes(name) && !(near && Object.values(near.names).includes(name)) ? name : '';
+    const named = own || near?.name || name;
+    setProblem(null);
+    write({ lat, lon, ...(named ? { name: named } : {}), ...(near ? { tz: near.tz, names: near.names } : {}) });
+  };
   const commit = () => {
     const was = shownOf(value);
     if (draft.name === was.name && draft.lat === was.lat && draft.lon === was.lon) return;
@@ -496,8 +525,9 @@ function PlaceModule({ module: m, value, write, disabled }: { module: FeedModule
     if (!draft.lat || !draft.lon || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180 ||
         draft.name.length > 128 || CONTROL.test(draft.name))
       return setProblem(t('feed.invalid.place'));
-    setProblem(null);
-    write({ lat, lon, ...(draft.name ? { name: draft.name } : {}) });
+    // A name the place had for the coordinates it had follows the place the new ones are at.
+    const moved = draft.lat !== was.lat || draft.lon !== was.lon;
+    place(lat, lon, moved && !ownName(value) && draft.name === was.name ? '' : draft.name);
   };
   const input = (field: 'name' | 'lat' | 'lon', label: Key) => (
     <label className={cx('field', field !== 'name' && 'num')}>
@@ -507,14 +537,19 @@ function PlaceModule({ module: m, value, write, disabled }: { module: FeedModule
         onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); }} />
     </label>
   );
+  const tz = typeof value?.tz === 'string' ? value.tz : here?.tz;
   return (
     <>
+      <PlaceSearch label={m.label} shown={here?.name ?? ''} size="md" disabled={disabled}
+        onPick={p => place(p.lat, p.lon, ownName(value), p)} onCoordinates={(lat, lon) => place(lat, lon, ownName(value))} />
       <div className="fplace">
         {input('name', 'feed.place.name')}
         {input('lat', 'feed.place.lat')}
         {input('lon', 'feed.place.lon')}
       </div>
       <Problem text={problem} />
+      {here && <p className="t-cap3 fwhere">{[here.name, whereOf(here), tz && t('place.zone', { zone: tz })].filter(Boolean).join(' · ')}</p>}
+      <PlaceCredit />
     </>
   );
 }

@@ -11,6 +11,7 @@ import type { Adjustment, Setting } from '../types';
 import { Add16Regular, Delete16Regular, Eyedropper16Regular, FolderOpen16Regular } from '@fluentui/react-icons';
 import { fontUrl } from '../native';
 import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { coordinatesOf, PlaceSearch, usePlaceNear, whereOf } from '../ui/places';
 import { cancelPick, startPick, useEyedropper } from './eyedropper';
 import { clamp, decimals, roundTo } from './geometry';
 import { useSummary } from './summary';
@@ -196,7 +197,7 @@ export function DateField({ id, label, detail, value, modified, write, onReset }
   );
 }
 
-// A line of words: a format 2 component's text or place setting. Written when the field is left;
+// A line of words: a format 2 component's text setting. Written when the field is left;
 // the native side refuses what the setting cannot take, and the field shows the value again.
 export function TextField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
   const [text, setText] = useState(value);
@@ -208,6 +209,21 @@ export function TextField({ id, label, detail, value, modified, write, onReset }
           onBlur={() => (text !== value ? write(text) : undefined)}
           onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       </label>
+    </Prop>
+  );
+}
+
+// A format 2 component's place setting, kept as "lat,lon": the city found by searching for it (or the
+// coordinates typed), shown by the name of the place at those coordinates in the interface language.
+export function PlaceField({ id, label, detail, value, modified, write, onReset }: Common & { value: string; write: (v: string) => void }) {
+  const { env } = useStore();
+  const here = usePlaceNear(coordinatesOf(value), env.lang);
+  const shown = here ? here.name : value;
+  const title = here ? [whereOf(here), here.tz, value].filter(Boolean).join(' · ') : value;
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={shown}>
+      <PlaceSearch id={id} label={label} shown={shown} title={title}
+        onPick={p => p.value !== value && write(p.value)} onCoordinates={(lat, lon) => write(`${lat},${lon}`)} />
     </Prop>
   );
 }
@@ -640,6 +656,8 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
       return <DateField {...common} value={s.value} write={write} />;
     case 'text':
       return <TextField {...common} value={s.value} write={write} />;
+    case 'place':
+      return <PlaceField {...common} value={s.value} write={write} />;
     default:
       return <ChoiceField {...common} options={s.options} value={s.value} write={write} />;
   }

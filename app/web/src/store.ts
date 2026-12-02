@@ -579,7 +579,7 @@ export function writeFeed(component: string, key: string, value: FeedValue | nul
 // everything again in it.
 export const setLanguage = (tag: string) => send('language', { tag });
 // The project's pages and the licences, by name (app/src/host.cpp opens them).
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'license' | 'notices') => send('link', { to });
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'license' | 'notices' | 'geonames') => send('link', { to });
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,
 // or with `wallpaper` one as the open theme's wallpaper.
 export function workshopFlow(wallpaper: boolean) {

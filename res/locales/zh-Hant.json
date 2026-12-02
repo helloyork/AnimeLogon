@@ -1123,6 +1123,12 @@
   "picture.error.size": "圖片的尺寸超出桌布的上限。",
   "picture.error.too_large": "圖片檔案超過 256 MB，無法匯入。",
 
+  "place.coordinates": "使用座標 {lat}, {lon}",
+  "place.credit": "地點資料來自 {source}",
+  "place.none": "找不到符合的城市",
+  "place.search": "搜尋城市，或輸入緯度和經度",
+  "place.zone": "時區：{zone}",
+
   "plugin_warning.ack": "我信任這些外掛程式的來源",
   "plugin_warning.ack.one": "我信任此外掛程式的來源",
   "plugin_warning.author_none": "未註明",
@@ -1193,6 +1199,8 @@
   "service.description": "顯示 AnimeLogon 鎖定畫面。",
 
   "settings.about": "關於",
+  "settings.about.data": "資料來源",
+  "settings.about.data.detail": "城市名稱、座標和時區來自 GeoNames，依據 CC BY 4.0 授權使用。",
   "settings.about.home": "專案首頁",
   "settings.about.issues": "回報問題",
   "settings.about.license": "MPL 2.0 授權",

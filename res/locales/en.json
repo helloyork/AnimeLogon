@@ -1123,6 +1123,12 @@
   "picture.error.size": "The picture is larger than a wallpaper can be.",
   "picture.error.too_large": "The picture file is larger than 256 MB and can't be imported.",
 
+  "place.coordinates": "Use coordinates {lat}, {lon}",
+  "place.credit": "Place data from {source}",
+  "place.none": "No matching cities",
+  "place.search": "Search for a city, or enter latitude and longitude",
+  "place.zone": "Time zone: {zone}",
+
   "plugin_warning.ack": "I trust where these plug-ins come from",
   "plugin_warning.ack.one": "I trust where this plug-in comes from",
   "plugin_warning.author_none": "not stated",
@@ -1193,6 +1199,8 @@
   "service.description": "Shows the AnimeLogon lock screen.",
 
   "settings.about": "About",
+  "settings.about.data": "Data sources",
+  "settings.about.data.detail": "City names, coordinates and time zones are from GeoNames, used under CC BY 4.0.",
   "settings.about.home": "Project page",
   "settings.about.issues": "Report a problem",
   "settings.about.license": "MPL 2.0 License",
