@@ -15,17 +15,20 @@
 <settings>
   <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
   <color id="color" label="颜色" default="#FFFFFF"/>
+  <!-- Each style's own settings are written in its option: the page shows them while it is chosen. -->
   <choice id="look" label="样式" detail="作用于标题。" default="solid">
     <option value="solid" label="常规"/>
-    <option value="outline" label="空心描边"/>
-    <option value="gradient" label="渐变"/>
-  </choice>
-  <number id="stroke" label="描边宽度" detail="用于空心描边样式；相对于标题的字号。" default="0.025" min="0.005" max="0.1" step="0.005" unit="em"/>
-  <colors id="gradient" label="渐变" detail="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#FFD6A5 0%, #FF8FAB 50%, #C6B9FF 100%"/>
-  <choice id="gradient_direction" label="渐变方向" detail="用于渐变样式。" default="right">
-    <option value="right" label="从左到右"/>
-    <option value="down" label="从上到下"/>
-    <option value="diagonal" label="从左上到右下"/>
+    <option value="outline" label="空心描边">
+      <number id="stroke" label="描边宽度" detail="用于空心描边样式；相对于标题的字号。" default="0.025" min="0.005" max="0.1" step="0.005" unit="em"/>
+    </option>
+    <option value="gradient" label="渐变">
+      <colors id="gradient" label="渐变" detail="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#FFD6A5 0%, #FF8FAB 50%, #C6B9FF 100%"/>
+      <choice id="gradient_direction" label="渐变方向" detail="用于渐变样式。" default="right">
+        <option value="right" label="从左到右"/>
+        <option value="down" label="从上到下"/>
+        <option value="diagonal" label="从左上到右下"/>
+      </choice>
+    </option>
   </choice>
   <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
     <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
@@ -45,13 +48,16 @@
       <option value="right" label="右对齐"/>
     </choice>
     <number id="max" label="最大宽度" detail="标题和副标题的最大宽度；为 0 时不限制。相对于组件大小。" default="12" min="0" max="30" step="0.1" unit="em" zero="none"/>
+    <!-- How fast words scroll and how far apart wrapped lines are: each in the option it is for. -->
     <choice id="overflow" label="超出最大宽度时" default="cut">
       <option value="cut" label="以省略号截断"/>
-      <option value="marquee" label="滚动显示"/>
-      <option value="wrap" label="自动换行"/>
+      <option value="marquee" label="滚动显示">
+        <number id="speed" label="滚动速度" detail="用于滚动显示：每秒移动的距离，相对于文字的字号。" default="1.5" min="0.2" max="10" step="0.1" unit="em"/>
+      </option>
+      <option value="wrap" label="自动换行">
+        <number id="leading" label="行高" detail="用于自动换行：各行之间的距离，相对于文字的字号。" default="1.25" min="0.8" max="3" step="0.05" unit="times"/>
+      </option>
     </choice>
-    <number id="speed" label="滚动速度" detail="用于滚动显示：每秒移动的距离，相对于文字的字号。" default="1.5" min="0.2" max="10" step="0.1" unit="em"/>
-    <number id="leading" label="行高" detail="用于自动换行：各行之间的距离，相对于文字的字号。" default="1.25" min="0.8" max="3" step="0.05" unit="times"/>
   </group>
 
   <animation/>
