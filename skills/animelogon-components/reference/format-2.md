@@ -96,6 +96,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 - [Network and fetching](#network)
 - [Talking to other programs](#namespace)
 - [Permissions and the install confirmation](#permissions)
+- [Translation](#translation)
 - [Publishing and theme packages](#packaging)
 - [Developing and debugging](#tools)
 - [Examples](#examples)
@@ -219,7 +220,7 @@ The `.alc\build\corner-clock.alcomp` file is ready to share. Others install it b
 `component.alc` is a UTF-8 text file in three parts:
 
 1. `<meta …/>`, which must be the first element of the file, written once.
-2. Declarations: `<settings>`, `<feed>`, `<store>`, `<var>`, `<permissions>`, `<fetch>`, `<namespace>`, `<signal>` and the two kinds of `<script>`. They are written only at the top level of the file, in any order.
+2. Declarations: `<settings>`, `<feed>`, `<store>`, `<var>`, `<permissions>`, `<fetch>`, `<namespace>`, `<signal>`, the two kinds of `<script>`, and `<strings>` translation tables. They are written only at the top level of the file, in any order.
 3. Markup: one or more panels (`<div>`s at the top), what the component shows, and an optional `<style>` sheet.
 
 ```svelte
@@ -233,7 +234,7 @@ The `.alc\build\corner-clock.alcomp` file is ready to share. Others install it b
 <div anchor="top-left" size="4">…</div>
 ```
 
-- Each declaration is written once; `<permissions>`, `<fetch>` and `<signal>` may be written more than once. A component has at most one background script and one interface script.
+- Each declaration is written once; `<permissions>`, `<fetch>` and `<signal>` may be written more than once, and `<strings>` once for each language. A component has at most one background script and one interface script.
 - Comments are written `<!-- … -->`.
 - The file and the files it imports hold at most 512 KB together. The markup has at most 4096 nodes nested 32 deep, and at most 4096 expressions.
 
@@ -242,13 +243,15 @@ The `.alc\build\corner-clock.alcomp` file is ready to share. Others install it b
 ### meta
 
 ```svelte
-<meta format="2" name="Today" author="Your name" category="tasks" preview="assets/preview.png"/>
+<meta format="2" lang="en" name="Today" description="Lists what is to be done today." author="Your name" category="tasks" preview="assets/preview.png"/>
 ```
 
 | Attribute | Description |
 |---|---|
 | `format` | Required: `2`. |
 | `name` | Required. The component's name, 1 to 80 characters, shown in the component library and the theme editor. |
+| `lang` | The language the file's words are written in, a BCP 47 language tag such as `zh-CN` or `en`. Required when the component has `<strings>`. See [Translation](#translation-meta). |
+| `description` | What the component is: plain text of 1 to 200 characters, on one line. Its card in the component library shows the first two lines; the details panel and the install confirmation show all of it. See [Translation](#translation-meta). |
 | `author` | The author, at most 80 characters. |
 | `category` | The component library's category; the values are in [Publishing and theme packages](#packaging-library). Without one, the component is listed under Other. |
 | `preview` | An image in `assets/` shown in the component library in place of the component as it draws. See [Publishing and theme packages](#packaging-library). |
@@ -294,14 +297,15 @@ An attribute whose value it cannot take (out of its range, say) or whose value i
 
 The global names AnimeLogon provides are reserved. Format 2's reserved names:
 
-- **Built-in objects:** `Time`, `Battery`, `Power`, `Media`, `Session`, `User`, `Settings`, `Component`, `System`, `Network`, `Keyboard`, `Wallpaper`, `Panel`, `Screen`, `Theme`, `Store`, `Feed`, `Private`, `Service`, `Notifications`, `Calendar`, `Focus`, `Fetch`, `Secret`, `Signals`, `Events`, `Instances`
-- **Built-in functions:** `every`, `after`, `fetch`, `ws`, `json`, `xml`, `rss`, `ics`, `picture`, `onChange`, `onInstances`, `onStop`
+- **Built-in objects:** `Time`, `Battery`, `Power`, `Media`, `Session`, `User`, `Settings`, `Component`, `System`, `Network`, `Keyboard`, `Wallpaper`, `Panel`, `Screen`, `Theme`, `Store`, `Feed`, `Private`, `Service`, `Notifications`, `Calendar`, `Focus`, `Fetch`, `Secret`, `Signals`, `Events`, `Instances`, `Locale`
+- **Built-in functions:** `every`, `after`, `fetch`, `ws`, `json`, `xml`, `rss`, `ics`, `picture`, `onChange`, `onInstances`, `onStop`, `t`
 
 Rules:
 
 - A script that sets a reserved name (to `nil` too) stops with an error on that line, such as "Store is a reserved name".
 - Every name not on the list is the author's, whatever its case: `Vector = {}`, say.
 - A `<var>` variable, a `<fetch>`'s `id` and a `<signal>`'s handler are never reserved names.
+- In the markup, `t` is the function only where it is called, so `{@const t = …}` and `{#each list as t}` may still name a value `t`. See [Translation](#translation-t).
 - The list is fixed by the format version. When AnimeLogon adds a built-in object, it raises the format number, and the new name is reserved only in files that declare the new version. A file that says `format="2"` keeps its list of reserved names forever, so an AnimeLogon update never makes one of its variables clash with a new name.
 
 <a id="file-lookup"></a>
@@ -356,6 +360,7 @@ The exceptions: the markup's attributes and CSS properties are written as in HTM
 - `file` is a literal: an `.alc` file in the same folder as `component.alc`, named with lowercase letters, digits, `-` and `_`. It is never `component.alc` itself and never a path.
 - `<import>` may be written wherever an element may, in declarations and in the markup. One in a script, a comment or an expression is not an import.
 - The imported file holds whole elements. All the files share one context, as if they were one file.
+- A `<strings>` table is imported whole: the `<import>` is at the top level, and the file it reads holds the whole `<strings lang="…">`. See [Translation](#translation-strings).
 - Files never import one another in a loop, imports nest at most 8 deep, and all the files hold at most 512 KB together.
 - Errors name the file and the line, such as `feed.alc:12:`.
 - Every `.alc` file in the component's folder must be imported; the import refuses a component with an `.alc` file nothing imports.
@@ -807,13 +812,14 @@ AnimeLogon evaluates expressions itself, with a bound on the work one evaluation
 | `string.format(fmt, …)` | Formatting, with `%d %i %x %X %f %F %e %E %g %G %s %%`. |
 | `tostring(x)`, `tonumber(x)` | To a string, to a number. |
 | `days(date)` | Days from today to a date written `YYYY-MM-DD`: 0 on the day, negative once it is past, `nil` for anything that is not a date. |
+| `t(key, args)` | The component's words in the lock screen language, `args` filling in placeholders; see [Translation](#translation-t). |
 | `tween(value, seconds)`, `spring(value, stiffness, damping)` | When an element's words are one such number, it counts its way to each new value; see [Motion](#motion-counting). For attributes and styles that ease, use CSS's `transition`. |
 
-`days()` goes well with a `<date>` setting and `Time.language` (the clock's language, such as `zh-CN`, `ja-JP` or `en-US`) in a countdown:
+`days()` goes well with a `<date>` setting and `t()` in a countdown, the component's [tables](#translation-plurals) giving each language's words and plural forms:
 
 ```svelte
 {@const left = days(Settings.day)}
-<p>{left and left > 0 and (sub(Time.language, 1, 2) == "en" and left .. " days" or "还有 " .. left .. " 天") or ""}</p>
+<p>{left and left > 0 and t("还有 {count} 天", {count = left}) or ""}</p>
 ```
 
 <a id="expressions-blocks"></a>
@@ -1629,9 +1635,9 @@ The built-in objects give the system's live data. Components read them and never
 | `date` | The date in the clock settings' date style. |
 | `long` | The regional format's long date. |
 | `dayname`, `monthname` | The name of the day, the name of the month. |
-| `language` | The clock's language, such as `zh-CN`, `ja-JP` or `en-US`, for words a component brings in several languages. |
+| `language` | The lock screen language, such as `zh-CN`, `ja-JP` or `en-US`; the same as `Locale.language`. A component's own words are shown with [t()](#translation-t). |
 
-Fields of words are in the clock settings' language: Chinese, Japanese or English.
+Fields of words are in the lock screen language: Chinese, Japanese or English.
 
 <a id="runtime-data-battery"></a>
 
@@ -2521,6 +2527,167 @@ Before a component, or a theme that brings components, comes in, the app shows R
 
 The confirmation is shown at every import, a new version of the same component's too. `parser` prints the same list.
 
+<a id="translation"></a>
+
+## Translation
+
+<a id="translation-two-languages"></a>
+
+### Two places, two languages
+
+A component's words show in two places, each looking them up in the same tables in its own language:
+
+| Words | Shown in | In which language |
+|---|---|---|
+| The name and the description; settings' `label`, `detail` and options; groups' names; the Component data page's modules; what permissions are for | The component library, the theme editor, the Component data page, the install confirmation | The settings app's language |
+| What the component draws (what `t()` gives) | The lock screen, previews in the settings app | The lock screen language |
+
+The lock screen language is Lock screen language in the Clock section of the settings app, Regional format by default. The time, the date and the components' words are all in it.
+
+An author writes one set of tables, which both places use.
+
+<a id="translation-meta"></a>
+
+### Name, description and the language written in
+
+```svelte
+<meta format="2" lang="zh-CN" name="问候" description="按一天中的时段问候。" author="Your name" category="text"/>
+```
+
+| Attribute | Description |
+|---|---|
+| `lang` | The language the file's words are written in, a BCP 47 language tag such as `zh-CN`, `en`, `ja` or `zh-Hant`. Required when the component has `<strings>`. |
+| `description` | What the component is, in a sentence or two: plain text of 1 to 200 characters, on one line, without spaces at either end. Its card in the component library shows the first two lines; the details panel and the install confirmation show all of it. |
+
+The name and the description are written in the component's own language, and translated through the tables as any other words are.
+
+<a id="translation-strings"></a>
+
+### strings
+
+`<strings>` is one language's table, at the top of the file beside `<settings>`:
+
+```svelte
+<strings lang="en">
+  <string key="问候">Greeting</string>
+  <string key="按一天中的时段问候。">Greets you for the time of day.</string>
+  <string key="早上好">Good morning</string>
+  <string key="还有 {count} 天" one="{count} day to go">{count} days to go</string>
+</strings>
+
+<strings lang="ja">
+  <string key="问候">あいさつ</string>
+  <string key="早上好">おはようございます</string>
+  <string key="还有 {count} 天">あと {count} 日</string>
+</strings>
+```
+
+- **The key is the words as written.** `label`, `detail`, `name` and `description` are written in the component's own language as usual; where a table has the same key, its words are shown instead, and otherwise the words as written.
+- Keys of your own (such as `greeting.title`) work the same way: write `label="greeting.title"` and give the component's own language a table too.
+- One table for each language (tags compared without regard to case). Keys are unique within a table. A key and its words are at most 1000 characters.
+- White space at either end of the words is dropped, and white space that breaks a line becomes one space, so long words may be written over several lines. Write `<` and `&` as `&lt;` and `&amp;`; a table holds nothing but `<string>`s.
+- `{name}` is a placeholder, filled in from `t()`'s arguments. A translation may use only the placeholders of the words it translates.
+- A table may be in a file of its own, imported whole with `<import>`, to hand to a translator:
+
+`greeting/component.alc`:
+
+```svelte
+<meta format="2" lang="zh-CN" name="问候"/>
+<import file="strings-ja.alc"/>
+
+<div><p>{t("问候")}</p></div>
+```
+
+`greeting/strings-ja.alc`:
+
+```svelte
+<strings lang="ja">
+  <string key="问候">あいさつ</string>
+</strings>
+```
+
+<a id="translation-plurals"></a>
+
+#### Plurals
+
+The words between the tags are the form `other`; the attributes `zero`, `one`, `two`, `few` and `many` give the other forms, chosen by the argument `count` under the language's CLDR rules:
+
+```svelte
+<strings lang="pl">
+  <string key="还有 {count} 天" one="Został {count} dzień" few="Zostały {count} dni" many="Zostało {count} dni">Zostało {count} dnia</string>
+</strings>
+```
+
+- Each attribute must be a form the language has: English has `one`, Japanese and Chinese none (the words between the tags alone), Polish and Russian `one`, `few` and `many`. `parser check` reports any other.
+- The rules come from the ICU that comes with Windows (Windows 10 1903 and later). Without it, the words between the tags are always used.
+- Where the component's own language needs plural forms too, give it a table holding just those strings.
+
+<a id="translation-choosing"></a>
+
+### Which table
+
+For the language to show (the app's language or the lock screen language), the words as written count as a table too, the table of `<meta lang>`. The tables are looked for in this order:
+
+1. A table of the same language and script: the same tag first (`en-GB`), then the language alone (`en`), then another region's. `zh-TW`, `zh-HK` and `zh-MO` are written in Traditional characters (`zh-Hant`); `zh-CN`, `zh-SG` and `zh` in Simplified (`zh-Hans`).
+2. Any table of the same language (Simplified where Traditional is asked for and there is none).
+3. The `en` table.
+4. The words as written.
+
+**One string at a time:** a string the chosen table lacks is looked for down the same list, ending with the words as written. Where the settings app comes to the words as written and AnimeLogon has words of its own for them (a common setting's name such as 「颜色」, Color), it shows AnimeLogon's.
+
+<a id="translation-t"></a>
+
+### t()
+
+```svelte
+<p>{t("早上好")}</p>
+<p>{t("还有 {count} 天", {count = left})}</p>
+```
+
+- `t(key, args)` gives `key`'s words in the lock screen language. `args` is a table that fills in the placeholders; its `count` chooses the plural form.
+- It works in expressions, in interface scripts and in background scripts.
+- The key may be worked out: `t(names[i])`. It is looked up in the component's own tables only.
+- Where no table has it, `t` gives the key itself, its placeholders filled in.
+- In an expression, `t(…)` is the function only where it is called, so `{@const t = …}` and `{#each list as t}` work as before. In a script, `t` is a reserved global function: `local t` is fine, and setting the global `t` is an error.
+- What it gives changes only with the language, so it costs no extra redrawing.
+
+<a id="translation-locale"></a>
+
+### Locale
+
+`Locale` gives the lock screen language and the region's ways, in the markup and in both scripts:
+
+| Field | Value |
+|---|---|
+| `Locale.language` | The lock screen language, such as `en-GB`; the same as `Time.language`. |
+| `Locale.resolved` | The language of the table `t()` chose; `<meta lang>` where it shows the words as written. Lay out by this rather than by `language`: a Japanese reader of a component without a Japanese table reads English. |
+| `Locale.region` | The region, such as `GB` or `CN`. |
+| `Locale.hour12` | Whether the clock shows 12 hours: as Time format says, and where it follows the regional format, as that does. |
+| `Locale.firstWeekday` | The day a week starts on, 1 for Monday to 7 for Sunday, as the language's regional format has it. |
+| `Locale.units` | `metric` or `us`, as the language's regional format measures. |
+
+```svelte
+{#if Locale.resolved == "ja"}
+  <p class="vertical">{t("早上好")}</p>
+{:else}
+  <p>{t("早上好")}</p>
+{/if}
+```
+
+Branches that only swap words become `t()`; branches that say things differently in each language (how each tells the time, say) test `Locale.resolved`.
+
+<a id="translation-checks"></a>
+
+### Checks
+
+`parser check`, and the import, check that:
+
+- `<meta lang>` and `<strings lang>` are BCP 47 language tags, and a component with `<strings>` has `<meta lang>`;
+- `<meta description>` is plain text of 1 to 200 characters;
+- each language has one table, a table's keys are unique, and no words are empty;
+- a translation's placeholders are among those of the words it translates;
+- plural attributes are CLDR forms the table's language has.
+
 <a id="packaging"></a>
 
 ## Publishing and theme packages
@@ -2547,6 +2714,8 @@ The app's Components page lists every installed component by category, with a pr
 | `text` | Text and greetings |
 | `picture` | Pictures and decoration |
 | `control` | Controls |
+
+The description in `<meta description>` shows on the component's card (its first two lines) and in the details panel, in the app's language from the component's own tables; see [Translation](#translation-meta).
 
 A component that gives no category, or a word this version does not know, is listed under Other. Where a component came from (built in, installed on its own, with a theme or a plug-in) and its permissions are worked out by AnimeLogon, not declared.
 
@@ -2591,6 +2760,49 @@ A component is installed by:
 - Add component in the theme editor.
 
 The [install confirmation](#permissions-confirmation) comes first. Components are kept where only administrators can write, because the lock screen shows them before anyone signs in, so Windows asks for administrator approval once when one is installed for real. Importing in a sandbox window needs no approval; see [Developing and debugging](#tools-sandbox).
+
+<a id="packaging-manifest"></a>
+
+### The manifest
+
+`parser pack` writes a `manifest.json` into the `.alcomp`, worked out from `component.alc`, for whatever shows packages without reading components, a store or a web page, to show the name, the description and the permissions. When the settings app exports a theme package, each `.alcomp` in it carries the same.
+
+`manifest.json`:
+
+```json
+{
+  "manifest": 1,
+  "format": 2,
+  "lang": "zh-CN",
+  "text": [
+    {"lang": "zh-CN", "name": "问候", "description": "按一天中的时段问候。"},
+    {"lang": "en", "name": "Greeting", "description": "Greets you for the time of day."},
+    {"lang": "ja", "name": "あいさつ", "description": "Greets you for the time of day."}
+  ],
+  "author": "Your name",
+  "category": "text",
+  "preview": "",
+  "permissions": [
+    {"id": "network", "of": ["https://api.met.no/*"]},
+    {"id": "backend", "of": []}
+  ],
+  "sha256": "…"
+}
+```
+
+| Field | What it holds |
+|---|---|
+| `manifest` | The version of the manifest's layout, now `1`. |
+| `format` | The component format, `2`. |
+| `lang` | `<meta lang>`; empty where it says none. |
+| `text` | The name and the description in each language: the language it is written in first, then each `<strings>` table's, in the order written. Each language's words are what a reader in that language sees: a string a table lacks is taken in [the order tables are chosen](#translation-choosing), so above the Japanese table has no description and the English one is given. |
+| `author`, `category`, `preview` | `<meta>`'s attributes of those names; empty where not given. |
+| `permissions` | What the [install confirmation](#permissions-confirmation) lists, in its order: `id` the line, `of` the addresses, keys or namespace calls it is about; the author's words for them are left out. |
+| `sha256` | The SHA-256 of `component.alc`, 64 lowercase hex digits. |
+
+- The manifest comes from packing; never write one by hand: `parser check` and `parser pack` report a component folder that holds a `manifest.json`.
+- An import still reads the whole component, and compares the manifest with it: a package without one, or with one that says anything else (its permissions too), is refused. So a manifest cannot misstate what a component may do.
+- Reading a manifest needs nothing of the component format. A later version may add fields, which a reader passes over; a manifest of a later `manifest` version needs a newer AnimeLogon.
 
 <a id="packaging-updating"></a>
 
