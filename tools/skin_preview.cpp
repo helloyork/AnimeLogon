@@ -14,21 +14,23 @@
 // format. Without --data there is no battery and nothing playing; with mains, a machine without a
 // battery, on mains power, playing nothing; with idle, the sample battery and nothing playing; with
 // charging and plugged, a battery on mains power, charging or full. --media says what is playing
-// instead of the sample: its title, artist, how far in and how long it is, in seconds, and its album
-// (the last four may be left out), playing unless --data paused. Spectra show a made-up sound unless
-// --audio gives a WAV file (PCM or float, any rate) and where in it, or silence. --pick chooses the
-// component's colours, shadow and shade from the background as a new theme made from it as a wallpaper does (autocolor.h), the
-// background filling the display, and says what it measured and chose: by AnimeLogon's own rules
-// (white), or one of the others it was weighed against -- dark words over a light picture, or neutral
-// shadows instead of tinted ones -- with --light and --busy moving the thresholds. Values given on the
-// command line win over the chosen ones. An animated image shows its poster (the frame that covers
-// the most) unless --motion says how many seconds into the clock to draw what moves; a format 2
-// component's Lottie animations are drawn into frames here, as its import draws them. --store gives
-// a component.alc its store, as a JSON object (an array is a list, an object a table), as the Feed
-// page and its backend would have filled it. --user names the account a component.alc reads as
-// Session.user on a lock screen (none otherwise, as in the app's previews); --cover none takes the
-// sample's cover away, as from an app that gives none; --battery sets the battery's charge, in
-// percent, as of --data (the sample's, discharging, without it).
+// instead of the sample: its title, artist, how far in and how long it is, in seconds, and its
+// album (the last four may be left out), playing unless --data paused. Spectra show a made-up sound
+// unless --audio gives a WAV file (PCM or float, any rate) and where in it, or silence. --pick
+// chooses the component's colours, shadow and shade from the background as a new theme made from it
+// as a wallpaper does (autocolor.h), the background filling the display, and says what it measured
+// and chose (a component given with --skin has no switches it can see; give a built-in with
+// --component, and switches as on or off): by AnimeLogon's own rules (white), or one of the others
+// it was weighed against -- dark words over a light picture, or neutral shadows instead of tinted
+// ones -- with --light and --busy moving the thresholds. Values given on the command line win over
+// the chosen ones. An animated image shows its poster (the frame that covers the most) unless
+// --motion says how many seconds into the clock to draw what moves; a format 2 component's Lottie
+// animations are drawn into frames here, as its import draws them. --store gives a component.alc
+// its store, as a JSON object (an array is a list, an object a table), as the Feed page and its
+// backend would have filled it. --user names the account a component.alc reads as Session.user on a
+// lock screen (none otherwise, as in the app's previews); --cover none takes the sample's cover
+// away, as from an app that gives none; --battery sets the battery's charge, in percent, as of
+// --data (the sample's, discharging, without it).
 #include <windows.h>
 
 #include <fcntl.h>
