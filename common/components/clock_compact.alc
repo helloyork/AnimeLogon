@@ -1,0 +1,235 @@
+<meta format="2" name="紧凑时钟" author="AnimeLogon" category="time"/>
+<!-- The time, the date and the day of the week on one line, small, for a corner: "21:08 · 12月1日 周一".
+     The time is as the clock settings say (12- or 24-hour, the AM/PM marker and its words); the
+     seconds may follow it. The date and the day of the week are short, in the component's own words
+     for the clock's language (Time.language): Simplified and Traditional Chinese and Japanese write
+     the month and day as numbers with the day of the week after them, English (and any other
+     language) writes "Tue, Dec 1". The AM/PM marker goes before the time in Chinese and Japanese and
+     after it in English, as each language writes it. What separates the time from the date is a
+     setting. It needs no data but the time, so the start-up screen shows the same.
+
+     AnimeLogon's own compact clock, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="date" label="日期" default="true"/>
+    <toggle id="weekday" label="星期" default="true"/>
+    <toggle id="seconds" label="秒" detail="显示秒时组件每秒重绘一次。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="separator" label="分隔符" detail="时间与日期之间的分隔符。" default="dot">
+      <option value="dot" label="间隔号「·」"/>
+      <option value="bar" label="竖线「|」"/>
+      <option value="space" label="空格"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="time" label="时间">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="ampm" label="上午/下午">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.time.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.time.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="间距" detail="与时间的间距，相对于组件大小。" default="0.15" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="separator" label="分隔符">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="分隔符两侧各留的距离，相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+    </group>
+    <group id="date" label="日期" toggle={Settings.content.date}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="weekday" label="星期" toggle={Settings.content.weekday}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.date.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.date.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与日期的间距，相对于组件大小。" default="0.25" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.7" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the date's and the day's words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- The time, with its seconds when they are switched on. Reading Time.second makes the component
+     worked out every second; the seconds are written two-figure after the clock's own minutes. -->
+{@const time = Time.text and (Time.text .. (Settings.content.seconds and string.format(":%02d", Time.second or 0) or ""))}
+{@const ampm = (Time.ampm or '') ~= '' and Time.ampm or nil}
+<!-- The date and the day of the week, short. Time.weekday is 1 for Monday to 7 for Sunday. -->
+{@const months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}}
+{@const date = Settings.content.date and Time.month and ((zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
+{@const names = hant and {"週一", "週二", "週三", "週四", "週五", "週六", "週日"}
+            or zh and {"周一", "周二", "周三", "周四", "周五", "周六", "周日"}
+            or ja and {"(月)", "(火)", "(水)", "(木)", "(金)", "(土)", "(日)"}
+            or {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}}
+{@const weekday = Settings.content.weekday and Time.weekday and names[Time.weekday] or nil}
+<!-- English puts the day of the week first, with a comma when the date follows. -->
+{@const english = not (zh or ja)}
+{@const sep = Settings.layout.separator == "dot" and "·" or Settings.layout.separator == "bar" and "|" or ""}
+
+<div anchor="top-left"
+     size="2.6"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  <div class="row">
+    {#if ampm and not english}
+      <span class="text" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+        style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {Settings.ampm.color}; opacity: {Settings.ampm.opacity}; letter-spacing: {Settings.ampm.tracking}em; vertical-align: {Settings.ampm.rise}rem; font-style: {Settings.ampm.style}; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}; margin-right: {Settings.ampm.space}rem">{ampm}</span>
+    {/if}
+    <span class="text" style:font-family={Settings.time.font ~= '' and ('"' .. Settings.time.font .. '"') or nil}
+      style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {Settings.time.color}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; vertical-align: {Settings.time.rise}rem; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}">{time}</span>
+    {#if ampm and english}
+      <span class="text" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+        style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {Settings.ampm.color}; opacity: {Settings.ampm.opacity}; letter-spacing: {Settings.ampm.tracking}em; vertical-align: {Settings.ampm.rise}rem; font-style: {Settings.ampm.style}; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.ampm.space}rem">{ampm}</span>
+    {/if}
+    {#if date or weekday}
+      <!-- The separator: a mark with room on both sides, or the room alone. -->
+      <span class="text" style:font-family={Settings.separator.font ~= '' and ('"' .. Settings.separator.font .. '"') or nil}
+        style="font-weight: {Settings.separator.weight}; font-size: {Settings.separator.size}rem; color: {Settings.separator.color}; opacity: {Settings.separator.opacity}; vertical-align: {Settings.separator.rise}rem; margin: 0 {Settings.separator.space}rem">{sep}</span>
+      {#if english and weekday}
+        <span class="text" class:capped={Settings.weekday.max > 0} style:max-width={Settings.weekday.max > 0 and (Settings.weekday.max .. 'rem') or nil} style:font-family={Settings.weekday.font ~= '' and ('"' .. Settings.weekday.font .. '"') or nil}
+          style="font-weight: {Settings.weekday.weight}; font-size: {Settings.weekday.size}rem; color: {Settings.weekday.color}; opacity: {Settings.weekday.opacity}; letter-spacing: {Settings.weekday.tracking}em; vertical-align: {Settings.weekday.rise}rem; font-style: {Settings.weekday.style}; text-transform: {Settings.weekday.case == 'upper' and 'uppercase' or Settings.weekday.case == 'lower' and 'lowercase' or 'none'}">{weekday .. (date and "," or "")}</span>
+      {/if}
+      {#if date}
+        <!-- After the day of the week (English), as far from it as the day of the week is from the
+             date where it follows. -->
+        <span class="text" class:capped={Settings.date.max > 0} style:max-width={Settings.date.max > 0 and (Settings.date.max .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+          style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}; --space: {english and weekday and Settings.weekday.space or 0}rem">{date}</span>
+      {/if}
+      {#if not english and weekday}
+        <span class="text" class:capped={Settings.weekday.max > 0} style:max-width={Settings.weekday.max > 0 and (Settings.weekday.max .. 'rem') or nil} style:font-family={Settings.weekday.font ~= '' and ('"' .. Settings.weekday.font .. '"') or nil}
+          style="font-weight: {Settings.weekday.weight}; font-size: {Settings.weekday.size}rem; color: {Settings.weekday.color}; opacity: {Settings.weekday.opacity}; letter-spacing: {Settings.weekday.tracking}em; vertical-align: {Settings.weekday.rise}rem; font-style: {Settings.weekday.style}; text-transform: {Settings.weekday.case == 'upper' and 'uppercase' or Settings.weekday.case == 'lower' and 'lowercase' or 'none'}; --space: {date and Settings.weekday.space or 0}rem">{weekday}</span>
+      {/if}
+    {/if}
+  </div>
+</div>
+
+<style>
+  /* The row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. */
+  .row { white-space: nowrap; font-size: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
