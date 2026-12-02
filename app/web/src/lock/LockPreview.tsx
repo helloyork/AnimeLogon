@@ -351,6 +351,18 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const live = plugin && motion();
   const [started, setStarted] = useState(!(video || scene));
   const [woke, setWoke] = useState(false);
+  // A plugin's program, woken, draws the sign-in screen from its next frames on. Until the first of
+  // them is up, the lock screen stays as it was, as the logon screen keeps its own windows until the
+  // program says it has taken the screen over (overlay.cpp holdFade): giving way at once showed the
+  // bare sketch for a moment before the program's wake played over it. After as long as the logon
+  // screen waits (plugins.h kHandoverMs), it gives way all the same.
+  const [handed, setHanded] = useState(false);
+  useEffect(() => {
+    if (!plugin || !woke || handed) return;
+    const timer = window.setTimeout(() => setHanded(true), 1500);
+    return () => clearTimeout(timer);
+  }, [plugin, woke, handed]);
+  const leaves = woke && (!plugin || handed);
   const [sound, setSound] = useState(soundOn);
   // The pointer over the frame as the program is to be told it, oldest first: "x,y,down" in
   // ten-thousandths of the frame, x -1 outside it. Each frame's request takes one (SceneFrames
@@ -458,7 +470,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   // Woken, everything over the sign-in screen leaves together as the theme's wake transition says,
   // the way the logon screen moves its windows: fading, growing as it fades, sliding up, or at once.
   const wake = calm() ? 'cut' : t.wake, leave = wake === 'cut' ? 0 : t.wakeSeconds;
-  const leaving: CSSProperties = !woke
+  const leaving: CSSProperties = !leaves
     ? {}
     : wake === 'slide'
       ? { transform: 'translateY(-100%)', transition: `transform ${leave}s ease-in-out` }
@@ -519,7 +531,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
             program as the lock screen's frames, which stop where they were. */}
         {plugin && woke && (
           <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion()} lock audio={sound} still={false}
-            query={() => `&phase=credential&mock=${mocks(frame.current)}${point()}`} />
+            query={() => `&phase=credential&mock=${mocks(frame.current)}${point()}`} onFrame={() => setHanded(true)} />
         )}
 
         <div className="lock-fill" style={leaving}>
