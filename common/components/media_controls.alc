@@ -141,7 +141,8 @@
 {#if here and (playing or Settings.content.idle == "dim")}
   <div anchor="bottom-left"
      size="2.4"
-     margin="10"
+     margin="4.5"
+     offset-y="-9.5"
      extend="animation texteffects shadow halo reflection"
      class:idle={dim}
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}

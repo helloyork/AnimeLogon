@@ -185,7 +185,8 @@
 {#if waiting > 0 or (here and Settings.content.empty)}
   <div anchor="top-right"
      size="2.2"
-     margin="9"
+     margin="4.5"
+     offset-y="5.5"
      style:text-align={align}
      extend="animation texteffects shadow halo reflection"
      class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
