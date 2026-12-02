@@ -1,4 +1,4 @@
-<meta format="2" lang="zh-CN" description="以柱形或曲线显示正在播放的声音的频谱。" name="音频频谱" author="AnimeLogon" category="media"/>
+<meta format="2" lang="zh-CN" description="以柱形或曲线显示正在播放的声音的频谱。" name="音频频谱" author="AnimeLogon" category="media" paused="pause"/>
 <!-- The sound the output device is playing, as a wide band of bars at the bottom of the screen: what
      plays in the signed-in person's session while their screen is locked, and the wallpaper's own
      sound track when it has one. At rest, while nothing is heard, the bars lie low.
