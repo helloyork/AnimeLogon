@@ -68,7 +68,7 @@
     <group id="center" label="中心">
       <number id="size" label="大小" detail="中心的直径，以内圆直径的比例计。" default="0.86" min="0.2" max="1" step="0.01" unit="percent"/>
       <color id="color" label="颜色" detail="纯色圆的颜色，以及显示封面但没有封面时的颜色。" default="#101218"/>
-      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="opacity" label="不透明度" detail="纯色圆的不透明度；封面始终不透明。" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
       <number id="border" label="边框宽度" detail="为 0 时不显示边框。相对于组件大小。" default="0" min="0" max="0.3" step="0.005" unit="em" zero="none"/>
       <color id="border_color" label="边框颜色" default="#FFFFFF"/>
       <number id="border_opacity" label="边框不透明度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
@@ -113,10 +113,11 @@
           low={Settings.spectrum.low}
           high={Settings.spectrum.high}
           style="width: {D}rem; opacity: {Settings.spectrum.opacity}"/>
-    <!-- The middle: the cover, or a plain circle, with its border if it has one. -->
+    <!-- The middle: the cover, or a plain circle (the colour at its opacity, under the cover too), with
+         its border if it has one. -->
     {#if center ~= "none"}
       <span class="middle"
-            style="width: {middle}rem; height: {middle}rem; opacity: {Settings.center.opacity}; background: {Settings.center.color}"
+            style="width: {middle}rem; height: {middle}rem; background: color-mix(in srgb, {Settings.center.color} {round(Settings.center.opacity * 100)}%, transparent)"
             style:border={Settings.center.border > 0 and (Settings.center.border .. 'rem solid color-mix(in srgb, ' .. Settings.center.border_color .. ' ' .. round(Settings.center.border_opacity * 100) .. '%, transparent)') or nil}>
         {#if cover}
           <img class="cover" src={cover}/>
