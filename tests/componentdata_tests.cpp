@@ -243,6 +243,10 @@ TEST(MetaSaysTheComponentsKindPreviewAndPause) {
     // The built-in ones, which cannot say it, have their kinds all the same.
     for (const ComponentEntry &e : ListComponents())
         if (e.builtIn) CHECK(IsComponentCategory(e.category) && e.installed == 0);
+    // The built-in spectrum moves only with the sound, so it holds still when energy saver pauses
+    // the components' animation, as the settings page says and as a format 1 spectrum always did.
+    skin::Skin spectrum;
+    CHECK(BuiltInComponent(L"spectrum", &spectrum) && spectrum.format2 && spectrum.format2->paused == alc::Paused::Pause);
 }
 
 TEST(FeedModulesGiveSamplesForTheLibrary) {
