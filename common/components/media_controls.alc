@@ -1,0 +1,233 @@
+<meta format="2" name="播放控制" author="AnimeLogon" category="media"/>
+<!-- Buttons for what plays in the signed-in person's session: previous, play or pause, and next, with
+     where it is on the left and how long it is on the right, a line above them to drag to another
+     place in the track, and the title above that if switched on. The play button shows what pressing
+     it does: pause while it plays, play while it is paused. The mouse wheel over it moves ten seconds
+     on or back. A track of no known length, such as a radio stream, has no line to drag and no times.
+
+     When nothing plays, nothing -- or, if set so, the buttons faded and not to be pressed, with the
+     words saying nothing plays. The buttons work only on the signed-in person's own lock screen, so on
+     the sign-in screen at startup nothing is shown at all.
+
+     With interactive lock screen content turned off in the settings, it is only a picture: it looks
+     as it does unpressed, and a press on it wakes the lock screen as anywhere else.
+
+     AnimeLogon's own media controls, written only with what any component may write, so that they
+     can be the start of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="进度条已播放部分和拖动点的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="title" label="标题" default="true"/>
+    <toggle id="time" label="播放时间" detail="在按钮两侧显示当前位置和总时长。" default="true"/>
+    <toggle id="progress" label="进度条" detail="可拖动以跳转到曲目中的其他位置。" default="true"/>
+    <choice id="idle" label="无播放内容时" detail="淡化显示时，按钮不可按下，标题处显示「未在播放」。" default="hide">
+      <option value="hide" label="隐藏"/>
+      <option value="dim" label="淡化显示"/>
+    </choice>
+    <number id="idle_opacity" label="淡化后的不透明度" detail="无播放内容且淡化显示时，组件的不透明度。" default="0.45" min="0.05" max="1" step="0.01" unit="percent"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <number id="width" label="宽度" detail="组件的宽度，相对于组件大小。" default="8.5" min="4" max="30" step="0.1" unit="em"/>
+    <choice id="align" label="文字对齐" detail="标题的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="title" label="标题" toggle={Settings.content.title}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="buttons" label="按钮">
+      <font id="font" label="图标字体" default="Segoe Fluent Icons"/>
+      <number id="size" label="播放/暂停大小" detail="相对于组件大小。" default="1" min="0.2" max="3" step="0.01" unit="times"/>
+      <number id="skip" label="上一首/下一首大小" detail="相对于组件大小。" default="0.66" min="0.2" max="3" step="0.01" unit="times"/>
+      <number id="space" label="间距" detail="按钮之间的距离，相对于组件大小。" default="0.75" min="0" max="3" step="0.01" unit="em"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" detail="指针悬停时为 100%。" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="hover" label="悬停背景不透明度" detail="指针悬停时按钮后方圆形背景的不透明度；为 0 时不显示。" default="0.15" min="0" max="1" step="0.01" unit="percent" zero="none"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="time" label="播放时间" toggle={Settings.content.time}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="bar" label="进度条" toggle={Settings.content.progress}>
+      <number id="thickness" label="粗细" detail="相对于组件大小；拖动点的直径为粗细的 2.5 倍。" default="0.07" min="0.02" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.45" min="-1" max="2" step="0.01" unit="em"/>
+      <color id="color" label="颜色" detail="已播放部分和拖动点。" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <color id="track" label="轨道颜色" detail="未播放部分。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" detail="为 0 时不显示轨道。" default="0.25" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <media allow="read previous toggle next seek progress" description="显示正在播放的标题和进度，并在锁屏界面上切换曲目、播放或暂停和调整播放进度"/>
+</permissions>
+
+<!-- Something plays or is paused in the signed-in person's session. Only their own lock screen has
+     anything to control. -->
+{@const playing = Media.state == "playing" or Media.state == "paused"}
+{@const here = Session.state == "locked"}
+{@const dim = not playing}
+<!-- A track of known length has a line to drag and times beside the buttons. -->
+{@const timed = playing and (Media.duration or 0) > 0}
+{@const times = Settings.content.time and (timed or dim)}
+
+{#if here and (playing or Settings.content.idle == "dim")}
+  <div anchor="bottom-left"
+     size="2.4"
+     margin="4.5"
+     offset-y="-9.5"
+     extend="animation texteffects shadow halo reflection"
+     class:idle={dim}
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="width: {Settings.layout.width}rem; opacity: {dim and Settings.opacity * Settings.content.idle_opacity or Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --rest: {Settings.buttons.opacity}; --hover: color-mix(in srgb, {Settings.buttons.color} {round(Settings.buttons.hover * 100)}%, transparent); --thick: max(1px, {Settings.bar.thickness}rem)">
+    {#if Settings.content.title}
+      <!-- The title, cut short where it is wider than the component; or that nothing plays. -->
+      <div class="row">
+        <span class="text capped" style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+          style="max-width: {Settings.layout.width}rem; font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {Settings.title.color}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{playing and (Media.title or Media.status) or Media.status}</span>
+      </div>
+    {/if}
+    {#if Settings.content.progress and (timed or dim)}
+      <!-- The line to drag: the part played and its point in the accent colour over the track. While
+           nothing plays it has no value, and shows only the track. -->
+      <div class="seek" style="--gap: {Settings.content.title and Settings.bar.gap or 0}rem">
+        <input type="range" bind:value={Media.progress}
+               style="background: color-mix(in srgb, {Settings.bar.track} {round(Settings.bar.track_opacity * 100)}%, transparent); accent-color: color-mix(in srgb, {Settings.bar.color} {round(Settings.bar.opacity * 100)}%, transparent)"/>
+      </div>
+    {/if}
+    <!-- Where it is, the three buttons in the middle, and how long it is. -->
+    <div class="controls" style="--gap: {(Settings.content.title or Settings.content.progress and (timed or dim)) and Settings.buttons.gap or 0}rem">
+      {#if times}
+        <span class="side start"><span class="text" style:font-family={Settings.time.font ~= '' and ('"' .. Settings.time.font .. '"') or nil} style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {Settings.time.color}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; vertical-align: {Settings.time.rise}rem; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}">{timed and Media.positionText or "--:--"}</span></span>
+      {/if}
+      <span class="buttons" style="gap: {Settings.buttons.space}rem; color: {Settings.buttons.color}" style:font-family={Settings.buttons.font ~= '' and ('"' .. Settings.buttons.font .. '"') or nil}>
+        <button class="skip" on:click={Media.previous()}><span class="glyph" style="font-size: {Settings.buttons.skip}rem">&#xF8AC;</span></button>
+        <button class="play" on:click={Media.toggle()} on:wheel-up={Media.seek(10)} on:wheel-down={Media.seek(-10)}><span class="glyph" style="font-size: {Settings.buttons.size}rem">{Media.state == "playing" and "\u{F8AE}" or "\u{F5B0}"}</span></button>
+        <button class="skip" on:click={Media.next()}><span class="glyph" style="font-size: {Settings.buttons.skip}rem">&#xF8AD;</span></button>
+      </span>
+      {#if times}
+        <span class="side end"><span class="text" style:font-family={Settings.time.font ~= '' and ('"' .. Settings.time.font .. '"') or nil} style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {Settings.time.color}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; vertical-align: {Settings.time.rise}rem; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}">{timed and Media.durationText or "--:--"}</span></span>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* The title is cut short with an ellipsis where it is wider than the component; what it clips
+     reaches a little past its box, so that letters reaching above their capitals, below the
+     baseline or past their advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The line to drag, as wide as the component. It stands in a box taller than itself, so that it
+     can grow while the pointer is over it without moving what is below. */
+  .seek { display: flex; align-items: center; height: calc(var(--thick) * 4); margin-top: var(--gap, 0); }
+  .seek > input { flex: 1; height: var(--thick); transition: height 0.15s; }
+  .seek > input:hover, .seek > input:active { height: calc(var(--thick) * 1.6); }
+
+  /* The buttons in the middle, the times at the two ends in equal room, so that the buttons stay in
+     the middle whatever the times say. */
+  .controls { display: flex; align-items: center; justify-content: center; margin-top: var(--gap, 0); }
+  .side { flex: 1; display: flex; font-size: 0; }
+  .side.end { justify-content: flex-end; }
+  .buttons { display: flex; align-items: center; flex: none; }
+  /* A button is a round box about its icon, lit faintly while the pointer is over it and pressed in
+     while held. The box reaches above and below the icon without making the row taller. */
+  button { display: flex; align-items: center; justify-content: center; padding: 0.22em; margin: -0.22em 0; border-radius: 50%;
+           background: transparent; opacity: var(--rest); transition: opacity 0.15s, background-color 0.15s, scale 0.1s; }
+  button:hover { opacity: 1; background: var(--hover); }
+  button:active { scale: 0.88; }
+  .glyph { display: block; line-height: 1; }
+  /* Faded while nothing plays: nothing to press, so a press wakes the lock screen. */
+  .idle { pointer-events: none; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
