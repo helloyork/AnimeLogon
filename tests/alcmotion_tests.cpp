@@ -1129,6 +1129,131 @@ TEST(alcmotion_what_moves_only_by_transform_and_opacity_is_moved_as_the_panel_is
     }
 }
 
+TEST(alcmotion_the_flip_clock_flips_as_the_panel_is_put_together) {
+    // The built-in flip clock from 09:59 to 10:00, when all four of its cards change: flipping, fading
+    // or changing at once, bare and with its shadows, plate and reflection; and with the seconds, from
+    // one second to the next. It is drawn as large as on a 1080p display.
+    skin::Skin clock;
+    CHECK(BuiltInComponent(L"clock_flip", &clock) && clock.format2);
+    if (!clock.format2) return;
+    auto at = [](WORD hour, WORD minute, WORD second) {
+        SYSTEMTIME t = Friday();
+        t.wHour = hour, t.wMinute = minute, t.wSecond = second;
+        return t;
+    };
+    const std::map<std::wstring, std::wstring> bare = {{L"p1.size", L"24"}, {L"shadow.opacity", L"0"}, {L"halo.opacity", L"0"}};
+    const std::map<std::wstring, std::wstring> dressed = {{L"p1.size", L"24"}, {L"plate", L"true"}, {L"reflection.edge", L"bottom"},
+                                                          {L"reflection.angle", L"-20"}, {L"reflection.blur", L"0.05"}};
+    const uint64_t utc = 134070000000000000ull;
+    // Shown first at `t`, as the lock screen first shows it: set at the clock's own time, then
+    // evaluated afresh at `t`, so that nothing eases from one to the other.
+    auto start = [&](Canvas &k, const std::map<std::wstring, std::wstring> &values, const SYSTEMTIME &t) {
+        k.view.SetData(data::Sample(utc));
+        k.view.Set(std::make_shared<alc::Instance>(clock.format2, values), ClockStyle{}, kUs);
+        k.view.Restart();
+        k.view.Tick(t, utc);
+    };
+    // strays(a, b): the bytes of `a` further than 24 from any `b` has within two pixels of them. A half
+    // card drawn apart is painted once at rest, folded over, with its words on whole pixels there,
+    // then turned as the panel is put together; drawn again for each frame, its words are put on whole
+    // pixels where they are: the two may stand a pixel or so apart while it turns. Seen almost edge on,
+    // a half card squashed to a row or two of pixels is sampled from its picture rather than drawn
+    // that thin, and that row may be lighter or darker: a few hundred bytes over a whole flip.
+    auto strays = [](const std::vector<uint8_t> &a, const std::vector<uint8_t> &b) {
+        int n = 0;
+        if (a.size() != b.size()) return (int)a.size() + 1;
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::abs((int)a[i] - (int)b[i]) <= 24) continue;
+            const int x = (int)((i / 4) % Canvas::kWidth), y = (int)((i / 4) / Canvas::kWidth);
+            int lo = 255, hi = 0;
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const int xx = x + dx, yy = y + dy;
+                    if (xx < 0 || yy < 0 || xx >= (int)Canvas::kWidth || yy >= (int)Canvas::kHeight) continue;
+                    const int v = b[((size_t)yy * Canvas::kWidth + xx) * 4 + i % 4];
+                    lo = std::min(lo, v), hi = std::max(hi, v);
+                }
+            n += a[i] + 24 < lo || a[i] > hi + 24;
+        }
+        return n;
+    };
+    const char *dump = std::getenv("ANIMELOGON_DUMP");
+    for (const std::wstring effect : {L"flip", L"fade", L"none"})
+        for (const auto *look : {&bare, &dressed}) {
+            Both both;
+            both.name = "clock_flip-" + ToUtf8(effect) + (look == &bare ? "-bare" : "-dressed");
+            CHECK(both.Ready(false));
+            std::map<std::wstring, std::wstring> values = *look;
+            values[L"change.effect"] = effect;
+            for (Canvas *k : {&both.apart, &both.whole}) start(*k, values, at(9, 59, 30));
+            both.At(0.0);
+            const std::vector<uint8_t> before = both.apart.Draw();
+            // Shown for the first time, it shows the time as it is, not flipping to it.
+            CHECK(!both.apart.view.Animating());
+            both.Tick(at(10, 0, 0), 1.0);
+            const bool moves = effect != L"none";
+            CHECK(both.apart.view.Animating() == moves);
+            std::vector<uint8_t> quarter;
+            int away = 0;
+            for (int f = 0; f < 60; ++f) {
+                both.At(1.0 + f / 60.0);
+                const std::vector<uint8_t> a = both.apart.Draw();
+                away += strays(a, both.whole.Draw());
+                if (f == 9) quarter = a;
+                // With ANIMELOGON_DUMP set, a frame every tenth of a second of the bare flip and fade.
+                if (dump && look == &bare && moves && f % 6 == 0) {
+                    std::vector<uint8_t> png;
+                    std::wstring why;
+                    char file[64];
+                    snprintf(file, sizeof file, "/%s-%02d.png", both.name.c_str(), f / 6);
+                    if (image::EncodePng((int)Canvas::kWidth, (int)Canvas::kHeight, a.data(), a.size(), &png, &why))
+                        std::ofstream(std::string(dump) + file, std::ios::binary).write((const char *)png.data(), (std::streamsize)png.size());
+                }
+            }
+            CHECK(!both.apart.view.Animating());
+            char what[96];
+            snprintf(what, sizeof what, "clock_flip, %ls, %s", effect.c_str(), look == &bare ? "bare" : "dressed");
+            both.Say(what);
+            if (away) std::printf("  %s: %d byte(s) further than two pixels from a redraw\n", both.name.c_str(), away);
+            // On its way the picture is neither the old time nor the new one; then it is the new one,
+            // as drawn when first shown at 10:00 but for rounding.
+            Canvas fresh;
+            CHECK(fresh.Ready());
+            start(fresh, values, at(10, 0, 0));
+            const std::vector<uint8_t> after = fresh.Draw(), settled = both.apart.Draw();
+            int most = 0;
+            for (size_t i = 0; i < after.size() && i < settled.size(); ++i) most = std::max(most, std::abs((int)after[i] - (int)settled[i]));
+            if (most) std::printf("  %s: settled differs from a fresh 10:00 by %d\n", both.name.c_str(), most);
+            CHECK(before != after && settled.size() == after.size() && most <= 2);
+            if (moves) CHECK(quarter != before && quarter != after);
+            // Laid out and painted as the change starts and as it ends, not for each frame of it; and
+            // drawn as a redraw would draw it, but for where its turning words fall on the pixels.
+            if (moves) CHECK(both.apartBuilds <= 4 && both.wholeBuilds >= 30 && both.layers > 0);
+            else CHECK(both.apartBuilds == both.wholeBuilds && both.apartBuilds <= 2 && both.layers == 0);
+            CHECK(away <= 400 && both.last == 0);
+        }
+
+    // The seconds, flipping each second for three seconds, over nothing as the lock screen draws:
+    // built as each flip starts and as it ends.
+    Both both;
+    CHECK(both.Ready(true));
+    std::map<std::wstring, std::wstring> values = bare;
+    values[L"content.seconds"] = L"true";
+    for (Canvas *k : {&both.apart, &both.whole}) start(*k, values, at(9, 59, 57));
+    both.At(0.0);
+    int away = 0;
+    for (int s = 1; s <= 3; ++s) {
+        both.Tick(at(s < 3 ? 9 : 10, s < 3 ? 59 : 0, (WORD)((57 + s) % 60)), s);
+        for (int f = 0; f < 60; ++f) {
+            both.At(s + f / 60.0);
+            away += strays(both.apart.Draw(), both.whole.Draw());
+        }
+    }
+    both.Say("clock_flip, seconds, over nothing");
+    if (away) std::printf("  clock_flip, seconds: %d byte(s) further than two pixels from a redraw\n", away);
+    CHECK(both.apartBuilds <= 7 && both.wholeBuilds >= 90 && away <= 3 * 400 && both.last == 0);
+}
+
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {
     // Stripes one pixel wide: blurred, they average to grey.
     Picture background;
