@@ -1,4 +1,4 @@
-<meta format="2" name="取景框" author="AnimeLogon" category="picture" paused="pause"/>
+<meta format="2" lang="zh-CN" description="在屏幕上绘制取景框，含角标、刻度、准星与录制指示。" name="取景框" author="AnimeLogon" category="picture" paused="pause"/>
 <!-- A camera viewfinder over the screen: four L-shaped corner marks round an area, or the corner marks
      with ruler ticks at the middle of each edge, or a bracket down each side. A small label of the
      person's own (such as "REC") may stand inside the top-left corner, after a red dot that slowly
@@ -181,3 +181,162 @@
   @keyframes rec { 0% { opacity: 1 } 50% { opacity: 0.15 } 100% { opacity: 1 } }
   .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
 </style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="在屏幕上绘制取景框，含角标、刻度、准星与录制指示。">Draws a viewfinder frame on the screen, with corner marks, ticks, a crosshair and a recording indicator.</string>
+  <string key="取景框">Viewfinder</string>
+  <string key="样式">Style</string>
+  <string key="角标">Corner marks</string>
+  <string key="角标与刻度">Corners and ticks</string>
+  <string key="方括号">Brackets</string>
+  <string key="颜色">Color</string>
+  <string key="线宽">Line width</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="角标长度">Corner length</string>
+  <string key="角标每条边的长度，相对于组件大小；不超过取景框短边的 45%。">The length of each arm of a corner mark, relative to the component's size; at most 45% of the viewfinder's shorter side.</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="标签">Label</string>
+  <string key="显示在左上角内侧的一行文字，如「REC」；留空时不显示。">A line of text inside the upper-left corner, such as “REC”; left empty, it is not shown.</string>
+  <string key="录制指示">Recording indicator</string>
+  <string key="在标签前显示慢速闪烁的红点。闪烁时组件持续重绘。">Shows a slowly blinking red dot before the label. While it blinks, the component is redrawn continuously.</string>
+  <string key="准星">Crosshair</string>
+  <string key="在取景框中心显示十字准星。">Shows a crosshair at the center of the viewfinder.</string>
+  <string key="线条">Lines</string>
+  <string key="不透明度">Opacity</string>
+  <string key="角标、刻度和方括号的不透明度。">The opacity of the corner marks, ticks and brackets.</string>
+  <string key="刻度长度">Tick length</string>
+  <string key="「角标与刻度」样式中刻度的长度，相对于组件大小；中间的刻度为其两倍。">The length of the ticks in the “Corners and ticks” style, relative to the component's size; the middle tick is twice as long.</string>
+  <string key="刻度间距">Tick spacing</string>
+  <string key="相邻刻度之间的距离，相对于组件大小。">Distance between adjacent ticks, relative to the component's size.</string>
+  <string key="大小">Size</string>
+  <string key="准星的总宽度，相对于组件大小。">The crosshair's overall width, relative to the component's size.</string>
+  <string key="中心间隙">Center gap</string>
+  <string key="十字中心留空的宽度，相对于组件大小；为 0 时不留空。">The width left open at the center of the cross, relative to the component's size; at 0 none is left open.</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="边距">Margin</string>
+  <string key="标签到取景框上边缘和左边缘的距离，相对于组件大小。">Distance from the label to the viewfinder's top and left edges, relative to the component's size.</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="红点的直径，相对于组件大小。">The diameter of the red dot, relative to the component's size.</string>
+  <string key="闪烁周期">Blink period</string>
+  <string key="亮起、变暗再亮起所用的时间。">The time taken to light up, dim and light up again.</string>
+  <string key="阴影">Shadow</string>
+</strings>
+
+<strings lang="ja">
+  <string key="在屏幕上绘制取景框，含角标、刻度、准星与录制指示。">画面にビューファインダーの枠を描画します。コーナー マーク、目盛り、十字線、録画インジケーターを備えます。</string>
+  <string key="取景框">ビューファインダー</string>
+  <string key="样式">スタイル</string>
+  <string key="角标">コーナー マーク</string>
+  <string key="角标与刻度">コーナーと目盛り</string>
+  <string key="方括号">角かっこ</string>
+  <string key="颜色">色</string>
+  <string key="线宽">線の太さ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="角标长度">コーナーの長さ</string>
+  <string key="角标每条边的长度，相对于组件大小；不超过取景框短边的 45%。">コーナー マークの各辺の長さです。コンポーネントのサイズを基準とします。ビューファインダーの短辺の 45% を超えません。</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="标签">ラベル</string>
+  <string key="显示在左上角内侧的一行文字，如「REC」；留空时不显示。">左上の内側に表示する 1 行のテキストです（例:「REC」）。空欄の場合は表示されません。</string>
+  <string key="录制指示">録画インジケーター</string>
+  <string key="在标签前显示慢速闪烁的红点。闪烁时组件持续重绘。">ラベルの前にゆっくり点滅する赤い点を表示します。点滅中、コンポーネントは継続的に再描画されます。</string>
+  <string key="准星">十字線</string>
+  <string key="在取景框中心显示十字准星。">ビューファインダーの中心に十字線を表示します。</string>
+  <string key="线条">線</string>
+  <string key="不透明度">不透明度</string>
+  <string key="角标、刻度和方括号的不透明度。">コーナー マーク、目盛り、角かっこの不透明度です。</string>
+  <string key="刻度长度">目盛りの長さ</string>
+  <string key="「角标与刻度」样式中刻度的长度，相对于组件大小；中间的刻度为其两倍。">「コーナーと目盛り」スタイルでの目盛りの長さです。コンポーネントのサイズを基準とします。中央の目盛りはその 2 倍の長さです。</string>
+  <string key="刻度间距">目盛りの間隔</string>
+  <string key="相邻刻度之间的距离，相对于组件大小。">隣り合う目盛りの間の距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="大小">サイズ</string>
+  <string key="准星的总宽度，相对于组件大小。">十字線全体の幅です。コンポーネントのサイズを基準とします。</string>
+  <string key="中心间隙">中心の隙間</string>
+  <string key="十字中心留空的宽度，相对于组件大小；为 0 时不留空。">十字の中心を空ける幅です。コンポーネントのサイズを基準とします。0 にすると空けません。</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="边距">余白</string>
+  <string key="标签到取景框上边缘和左边缘的距离，相对于组件大小。">ラベルからビューファインダーの上端と左端までの距離です。コンポーネントのサイズを基準とします。</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="红点的直径，相对于组件大小。">赤い点の直径です。コンポーネントのサイズを基準とします。</string>
+  <string key="闪烁周期">点滅の周期</string>
+  <string key="亮起、变暗再亮起所用的时间。">点灯し、暗くなり、再び点灯するまでの時間です。</string>
+  <string key="阴影">影</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="在屏幕上绘制取景框，含角标、刻度、准星与录制指示。">在螢幕上繪製觀景窗，含角標、刻度、準星與錄製指示。</string>
+  <string key="取景框">觀景窗</string>
+  <string key="样式">樣式</string>
+  <string key="角标">角標</string>
+  <string key="角标与刻度">角標與刻度</string>
+  <string key="方括号">方括號</string>
+  <string key="颜色">顏色</string>
+  <string key="线宽">線寬</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="角标长度">角標長度</string>
+  <string key="角标每条边的长度，相对于组件大小；不超过取景框短边的 45%。">角標每條邊的長度，相對於元件大小；不超過觀景窗短邊的 45%。</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="标签">標籤</string>
+  <string key="显示在左上角内侧的一行文字，如「REC」；留空时不显示。">顯示在左上角內側的一行文字，如「REC」；留空時不顯示。</string>
+  <string key="录制指示">錄製指示</string>
+  <string key="在标签前显示慢速闪烁的红点。闪烁时组件持续重绘。">在標籤前顯示慢速閃爍的紅點。閃爍時元件持續重繪。</string>
+  <string key="准星">準星</string>
+  <string key="在取景框中心显示十字准星。">在觀景窗中心顯示十字準星。</string>
+  <string key="线条">線條</string>
+  <string key="不透明度">不透明度</string>
+  <string key="角标、刻度和方括号的不透明度。">角標、刻度和方括號的不透明度。</string>
+  <string key="刻度长度">刻度長度</string>
+  <string key="「角标与刻度」样式中刻度的长度，相对于组件大小；中间的刻度为其两倍。">「角標與刻度」樣式中刻度的長度，相對於元件大小；中間的刻度為其兩倍。</string>
+  <string key="刻度间距">刻度間距</string>
+  <string key="相邻刻度之间的距离，相对于组件大小。">相鄰刻度之間的距離，相對於元件大小。</string>
+  <string key="大小">大小</string>
+  <string key="准星的总宽度，相对于组件大小。">準星的總寬度，相對於元件大小。</string>
+  <string key="中心间隙">中心間隙</string>
+  <string key="十字中心留空的宽度，相对于组件大小；为 0 时不留空。">十字中心留空的寬度，相對於元件大小；為 0 時不留空。</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="边距">邊距</string>
+  <string key="标签到取景框上边缘和左边缘的距离，相对于组件大小。">標籤到觀景窗上邊緣和左邊緣的距離，相對於元件大小。</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="红点的直径，相对于组件大小。">紅點的直徑，相對於元件大小。</string>
+  <string key="闪烁周期">閃爍週期</string>
+  <string key="亮起、变暗再亮起所用的时间。">亮起、變暗再亮起所用的時間。</string>
+  <string key="阴影">陰影</string>
+</strings>

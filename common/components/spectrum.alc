@@ -1,4 +1,4 @@
-<meta format="2" name="音频频谱" author="AnimeLogon" category="media"/>
+<meta format="2" lang="zh-CN" description="以柱形或曲线显示正在播放的声音的频谱。" name="音频频谱" author="AnimeLogon" category="media"/>
 <!-- The sound the output device is playing, as a wide band of bars at the bottom of the screen: what
      plays in the signed-in person's session while their screen is locked, and the wallpaper's own
      sound track when it has one. At rest, while nothing is heard, the bars lie low.
@@ -94,3 +94,183 @@
 <style>
   spectrum { display: block; }
 </style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="以柱形或曲线显示正在播放的声音的频谱。">Shows the spectrum of the sound that is playing, as bars or a line.</string>
+  <string key="音频频谱">Audio spectrum</string>
+  <string key="宽度">Width</string>
+  <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">As a multiple of the spectrum's height. Wider than the screen, it spans the screen's full width.</string>
+  <string key="样式">Style</string>
+  <string key="柱形">Bars</string>
+  <string key="曲线">Line</string>
+  <string key="填充曲线">Filled line</string>
+  <string key="方向">Direction</string>
+  <string key="频段自基线伸展的方向；双向时自中线向两侧伸展。">The direction the bands extend from the baseline; both ways, they extend from the center line.</string>
+  <string key="向上">Up</string>
+  <string key="向下">Down</string>
+  <string key="双向">Both ways</string>
+  <string key="频段数量">Number of bands</string>
+  <string key="颜色">Color</string>
+  <string key="渐变的各个颜色及其位置；只有一个颜色时为纯色。">The gradient's colors and their positions; a single color is a solid color.</string>
+  <string key="渐变方向">Gradient direction</string>
+  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。">Horizontal runs from left to right, vertical from the baseline to the tips; by height, each bar takes the color for its height.</string>
+  <string key="水平">Horizontal</string>
+  <string key="垂直">Vertical</string>
+  <string key="按高度">By height</string>
+  <string key="颜色流动">Color flow</string>
+  <string key="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。">Seconds for the colors to move along the gradient and back once; at 0 they stay still.</string>
+  <string key="灵敏度">Sensitivity</string>
+  <string key="数值越大，较轻的声音也会使频段升得越高。">Higher values make quieter sounds raise the bands further.</string>
+  <string key="平滑度">Smoothing</string>
+  <string key="数值越大，频段的升降越平缓。">Higher values make the bands rise and fall more gently.</string>
+  <string key="无声音时隐藏">Hide when silent</string>
+  <string key="没有声音播放时，频谱淡出。">The spectrum fades out while no sound is playing.</string>
+  <string key="无声音时的不透明度">Opacity while silent</string>
+  <string key="相对于不透明度；为 0 时，无声音时不显示频谱。">Relative to the opacity; at 0 the spectrum is hidden while nothing is heard.</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="频谱">Spectrum</string>
+  <string key="显示">Show</string>
+  <string key="低频位置">Bass position</string>
+  <string key="低频位于中间时，频谱左右对称。">With the bass in the middle, the spectrum is mirrored left and right.</string>
+  <string key="左侧">Left</string>
+  <string key="中间">Middle</string>
+  <string key="右侧">Right</string>
+  <string key="高度">Height</string>
+  <string key="频段可达到的最大高度，相对于组件大小。">The farthest the bands reach, relative to the component's size.</string>
+  <string key="间隔">Gap</string>
+  <string key="相邻柱形之间的间隔，以每个频段所占宽度的比例计。">The gap between neighboring bars, as a share of each band's width.</string>
+  <string key="圆角">Corner radius</string>
+  <string key="0 为直角，0.5 为半圆形端点。">0 gives square ends, 0.5 round ends.</string>
+  <string key="线宽">Line width</string>
+  <string key="曲线的粗细，相对于组件大小。">The line's thickness, relative to the component's size.</string>
+  <string key="最小高度">Minimum height</string>
+  <string key="无声音时各频段的高度，以频谱高度的比例计。">The bands' height while nothing is heard, as a share of the spectrum's height.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="峰值标记">Peak marks</string>
+  <string key="柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。">The opacity of the marks that pause above the bars, then fall; at 0 none are drawn.</string>
+  <string key="最低频率">Lowest frequency</string>
+  <string key="以赫兹计。">In hertz.</string>
+  <string key="最高频率">Highest frequency</string>
+</strings>
+
+<strings lang="ja">
+  <string key="以柱形或曲线显示正在播放的声音的频谱。">再生中の音声のスペクトラムを、バーまたは曲線で表示します。</string>
+  <string key="音频频谱">オーディオ スペクトラム</string>
+  <string key="宽度">幅</string>
+  <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">スペクトラムの高さに対する倍率です。画面の幅を超える場合は、画面の幅いっぱいに表示されます。</string>
+  <string key="样式">スタイル</string>
+  <string key="柱形">バー</string>
+  <string key="曲线">曲線</string>
+  <string key="填充曲线">塗りつぶし曲線</string>
+  <string key="方向">方向</string>
+  <string key="频段自基线伸展的方向；双向时自中线向两侧伸展。">帯域がベースラインから伸びる方向です。双方向では中心線から上下に伸びます。</string>
+  <string key="向上">上</string>
+  <string key="向下">下</string>
+  <string key="双向">双方向</string>
+  <string key="频段数量">帯域の数</string>
+  <string key="颜色">色</string>
+  <string key="渐变的各个颜色及其位置；只有一个颜色时为纯色。">グラデーションの各色とその位置です。色が 1 つの場合は単色になります。</string>
+  <string key="渐变方向">グラデーションの方向</string>
+  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。">水平は左から右へ、垂直はベースラインから先端へ変化します。高さ別では、各バーがその高さに対応する色になります。</string>
+  <string key="水平">水平</string>
+  <string key="垂直">垂直</string>
+  <string key="按高度">高さ別</string>
+  <string key="颜色流动">色の流れ</string>
+  <string key="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。">色がグラデーションの方向に沿って 1 往復する秒数です。0 にすると色は動きません。</string>
+  <string key="灵敏度">感度</string>
+  <string key="数值越大，较轻的声音也会使频段升得越高。">値を大きくすると、小さな音でも帯域が高く伸びます。</string>
+  <string key="平滑度">スムージング</string>
+  <string key="数值越大，频段的升降越平缓。">値を大きくすると、帯域の上下がなめらかになります。</string>
+  <string key="无声音时隐藏">無音時に非表示</string>
+  <string key="没有声音播放时，频谱淡出。">音が再生されていないときは、スペクトラムがフェードアウトします。</string>
+  <string key="无声音时的不透明度">無音時の不透明度</string>
+  <string key="相对于不透明度；为 0 时，无声音时不显示频谱。">不透明度に対する割合です。0 にすると、無音時はスペクトラムを表示しません。</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="频谱">スペクトラム</string>
+  <string key="显示">表示</string>
+  <string key="低频位置">低音域の位置</string>
+  <string key="低频位于中间时，频谱左右对称。">低音域を中央にすると、スペクトラムは左右対称になります。</string>
+  <string key="左侧">左</string>
+  <string key="中间">中央</string>
+  <string key="右侧">右</string>
+  <string key="高度">高さ</string>
+  <string key="频段可达到的最大高度，相对于组件大小。">帯域が伸びる最大の高さで、コンポーネントのサイズを基準とします。</string>
+  <string key="间隔">間隔</string>
+  <string key="相邻柱形之间的间隔，以每个频段所占宽度的比例计。">隣り合うバーの間隔で、各帯域の幅に対する割合です。</string>
+  <string key="圆角">角の丸み</string>
+  <string key="0 为直角，0.5 为半圆形端点。">0 で端が直角、0.5 で端が半円になります。</string>
+  <string key="线宽">線の太さ</string>
+  <string key="曲线的粗细，相对于组件大小。">曲線の太さで、コンポーネントのサイズを基準とします。</string>
+  <string key="最小高度">最小の高さ</string>
+  <string key="无声音时各频段的高度，以频谱高度的比例计。">無音時の各帯域の高さで、スペクトラムの高さに対する割合です。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="峰值标记">ピーク マーク</string>
+  <string key="柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。">バーの上で一時的にとどまってから落ちるマークの不透明度です。0 にすると表示されません。</string>
+  <string key="最低频率">最低周波数</string>
+  <string key="以赫兹计。">単位はヘルツです。</string>
+  <string key="最高频率">最高周波数</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="以柱形或曲线显示正在播放的声音的频谱。">以柱形或曲線顯示正在播放的聲音的頻譜。</string>
+  <string key="音频频谱">音訊頻譜</string>
+  <string key="宽度">寬度</string>
+  <string key="以频谱高度的倍数计；超出屏幕宽度时，与屏幕同宽。">以頻譜高度的倍數計算；超出螢幕寬度時，與螢幕同寬。</string>
+  <string key="样式">樣式</string>
+  <string key="柱形">柱形</string>
+  <string key="曲线">曲線</string>
+  <string key="填充曲线">填滿曲線</string>
+  <string key="方向">方向</string>
+  <string key="频段自基线伸展的方向；双向时自中线向两侧伸展。">頻段自基線延伸的方向；雙向時自中線向兩側延伸。</string>
+  <string key="向上">向上</string>
+  <string key="向下">向下</string>
+  <string key="双向">雙向</string>
+  <string key="频段数量">頻段數量</string>
+  <string key="颜色">顏色</string>
+  <string key="渐变的各个颜色及其位置；只有一个颜色时为纯色。">漸層的各個顏色及其位置；只有一個顏色時為純色。</string>
+  <string key="渐变方向">漸層方向</string>
+  <string key="水平自左向右；垂直自基线向顶端；按高度时每个柱形取其高度对应的颜色。">水平由左至右；垂直由基線至頂端；依高度時每個柱形取其高度對應的顏色。</string>
+  <string key="水平">水平</string>
+  <string key="垂直">垂直</string>
+  <string key="按高度">依高度</string>
+  <string key="颜色流动">顏色流動</string>
+  <string key="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。">顏色沿漸層方向往返一次所需的秒數；為 0 時不流動。</string>
+  <string key="灵敏度">靈敏度</string>
+  <string key="数值越大，较轻的声音也会使频段升得越高。">數值越大，較輕的聲音也會使頻段升得越高。</string>
+  <string key="平滑度">平滑度</string>
+  <string key="数值越大，频段的升降越平缓。">數值越大，頻段的升降越平緩。</string>
+  <string key="无声音时隐藏">無聲音時隱藏</string>
+  <string key="没有声音播放时，频谱淡出。">沒有聲音播放時，頻譜淡出。</string>
+  <string key="无声音时的不透明度">無聲音時的不透明度</string>
+  <string key="相对于不透明度；为 0 时，无声音时不显示频谱。">相對於不透明度；為 0 時，無聲音時不顯示頻譜。</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="频谱">頻譜</string>
+  <string key="显示">顯示</string>
+  <string key="低频位置">低頻位置</string>
+  <string key="低频位于中间时，频谱左右对称。">低頻位於中間時，頻譜左右對稱。</string>
+  <string key="左侧">左側</string>
+  <string key="中间">中間</string>
+  <string key="右侧">右側</string>
+  <string key="高度">高度</string>
+  <string key="频段可达到的最大高度，相对于组件大小。">頻段可達到的最大高度，相對於元件大小。</string>
+  <string key="间隔">間隔</string>
+  <string key="相邻柱形之间的间隔，以每个频段所占宽度的比例计。">相鄰柱形之間的間隔，以每個頻段所佔寬度的比例計算。</string>
+  <string key="圆角">圓角</string>
+  <string key="0 为直角，0.5 为半圆形端点。">0 為直角，0.5 為半圓形端點。</string>
+  <string key="线宽">線寬</string>
+  <string key="曲线的粗细，相对于组件大小。">曲線的粗細，相對於元件大小。</string>
+  <string key="最小高度">最小高度</string>
+  <string key="无声音时各频段的高度，以频谱高度的比例计。">無聲音時各頻段的高度，以頻譜高度的比例計算。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="峰值标记">峰值標記</string>
+  <string key="柱形上方短暂停留后回落的标记的不透明度；为 0 时不显示。">柱形上方短暫停留後回落的標記的不透明度；為 0 時不顯示。</string>
+  <string key="最低频率">最低頻率</string>
+  <string key="以赫兹计。">以赫茲計算。</string>
+  <string key="最高频率">最高頻率</string>
+</strings>

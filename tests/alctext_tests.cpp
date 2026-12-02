@@ -5,6 +5,8 @@
 
 #include <windows.h>
 
+#include <cstdio>
+#include <cwctype>
 #include <map>
 #include <memory>
 #include <string>
@@ -14,8 +16,10 @@
 #include "animelogon/alctext.h"
 #include "animelogon/backendruntime.h"
 #include "animelogon/capabilities.h"
+#include "animelogon/components.h"
 #include "animelogon/frontruntime.h"
 #include "animelogon/i18n.h"
+#include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "boxes.h"
 
@@ -571,3 +575,34 @@ TEST(ThePermissionsAreToldInTheSettingsAppsLanguage) {
     i18n::Use(before);
 }
 
+TEST(EveryBuiltInTextIsTranslatedIntoEachInterfaceLanguage) {
+    // Each word the settings app shows of a built-in component has an entry of its own in the
+    // component's English, Japanese and Traditional Chinese tables: not the English table standing in
+    // for another language, nor AnimeLogon's own label.* words, nor the Simplified Chinese as written.
+    // Texts without a letter (numbers, signs) need none.
+    const auto wordless = [](const std::wstring &text) {
+        for (wchar_t ch : text)
+            if (ch >= 128 || std::iswalpha(ch)) return false;
+        return true;
+    };
+    int missing = 0;
+    for (const std::wstring &id : BuiltInComponents()) {
+        skin::Skin s;
+        if (!BuiltInComponent(id, &s) || !s.format2) {
+            std::printf("  %ls: not a format 2 component\n", id.c_str());
+            CHECK(false);
+            continue;
+        }
+        const alc::Component &c = *s.format2;
+        for (const wchar_t *lang : {L"en", L"ja", L"zh-Hant"}) {
+            const std::vector<int> order = alc::TableOrder(c, lang);
+            for (const std::wstring &text : alc::Texts(c)) {
+                if (wordless(text)) continue;
+                alc::Found found;
+                if (alc::FindText(c, order, text, &found) && alc::SameLanguageTag(found.lang, lang)) continue;
+                if (++missing <= 40) std::printf("  %ls: no %ls for \"%s\"\n", id.c_str(), lang, ToUtf8(text).c_str());
+            }
+        }
+    }
+    CHECK(missing == 0);
+}

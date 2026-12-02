@@ -1,4 +1,4 @@
-<meta format="2" name="渐变遮罩" author="AnimeLogon" category="picture"/>
+<meta format="2" lang="zh-CN" description="在屏幕一侧叠加渐隐的色带，提高其上组件的可读性。" name="渐变遮罩" author="AnimeLogon" category="picture"/>
 <!-- A band of colour along one edge of the screen -- the bottom, the top, the left or the right --
      fading from the colour at that edge to nothing, to darken (or, in a light colour, lighten) the
      part of the wallpaper other components stand on. How far it reaches is a share of the screen's
@@ -77,3 +77,66 @@
       color-mix(in srgb, var(--c) 4.2%, transparent) 86.1%, color-mix(in srgb, var(--c) 2.1%, transparent) 91%,
       color-mix(in srgb, var(--c) 0.8%, transparent) 95.2%, color-mix(in srgb, var(--c) 0.2%, transparent) 98.2%, transparent 100%); }
 </style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="在屏幕一侧叠加渐隐的色带，提高其上组件的可读性。">Lays a fading band of color along a screen edge, for the legibility of components over it.</string>
+  <string key="渐变遮罩">Gradient overlay</string>
+  <string key="方向">Direction</string>
+  <string key="渐变带所在的屏幕边缘。">The screen edge the gradient band is on.</string>
+  <string key="底部">Bottom</string>
+  <string key="顶部">Top</string>
+  <string key="左侧">Left</string>
+  <string key="右侧">Right</string>
+  <string key="颜色">Color</string>
+  <string key="不透明度">Opacity</string>
+  <string key="屏幕边缘处的不透明度，向内逐渐变为完全透明。">The opacity at the screen edge, fading to fully transparent toward the inside.</string>
+  <string key="范围">Extent</string>
+  <string key="渐变带的宽度，以屏幕高度（顶部、底部）或屏幕宽度（左侧、右侧）的百分比计。">The width of the gradient band, in percent of the screen height (top, bottom) or the screen width (left, right).</string>
+  <string key="曲线">Line</string>
+  <string key="平滑曲线在渐变带的末端不留明显的边界。">A smooth curve leaves no visible edge where the band ends.</string>
+  <string key="平滑">Smooth</string>
+  <string key="线性">Linear</string>
+</strings>
+
+<strings lang="ja">
+  <string key="在屏幕一侧叠加渐隐的色带，提高其上组件的可读性。">画面の端に沿って薄れていく色の帯を重ね、その上のコンポーネントの読みやすさを高めます。</string>
+  <string key="渐变遮罩">グラデーション オーバーレイ</string>
+  <string key="方向">方向</string>
+  <string key="渐变带所在的屏幕边缘。">グラデーション帯を配置する画面の端です。</string>
+  <string key="底部">下</string>
+  <string key="顶部">上</string>
+  <string key="左侧">左</string>
+  <string key="右侧">右</string>
+  <string key="颜色">色</string>
+  <string key="不透明度">不透明度</string>
+  <string key="屏幕边缘处的不透明度，向内逐渐变为完全透明。">画面の端での不透明度です。内側に向かって徐々に完全な透明になります。</string>
+  <string key="范围">範囲</string>
+  <string key="渐变带的宽度，以屏幕高度（顶部、底部）或屏幕宽度（左侧、右侧）的百分比计。">グラデーション帯の幅です。画面の高さ (上、下) または画面の幅 (左、右) に対する割合 (%) で指定します。</string>
+  <string key="曲线">曲線</string>
+  <string key="平滑曲线在渐变带的末端不留明显的边界。">なめらかなカーブでは、帯の終端に目立つ境目が残りません。</string>
+  <string key="平滑">なめらか</string>
+  <string key="线性">線形</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="在屏幕一侧叠加渐隐的色带，提高其上组件的可读性。">在螢幕一側疊加漸隱的色帶，提高其上元件的可讀性。</string>
+  <string key="渐变遮罩">漸層遮罩</string>
+  <string key="方向">方向</string>
+  <string key="渐变带所在的屏幕边缘。">漸層帶所在的螢幕邊緣。</string>
+  <string key="底部">底部</string>
+  <string key="顶部">頂部</string>
+  <string key="左侧">左側</string>
+  <string key="右侧">右側</string>
+  <string key="颜色">顏色</string>
+  <string key="不透明度">不透明度</string>
+  <string key="屏幕边缘处的不透明度，向内逐渐变为完全透明。">螢幕邊緣處的不透明度，向內逐漸變為完全透明。</string>
+  <string key="范围">範圍</string>
+  <string key="渐变带的宽度，以屏幕高度（顶部、底部）或屏幕宽度（左侧、右侧）的百分比计。">漸層帶的寬度，以螢幕高度（頂部、底部）或螢幕寬度（左側、右側）的百分比計算。</string>
+  <string key="曲线">曲線</string>
+  <string key="平滑曲线在渐变带的末端不留明显的边界。">平滑曲線在漸層帶的末端不留明顯的邊界。</string>
+  <string key="平滑">平滑</string>
+  <string key="线性">線性</string>
+</strings>

@@ -1,4 +1,4 @@
-<meta format="2" name="下一个日程" author="AnimeLogon" category="tasks"/>
+<meta format="2" lang="zh-CN" description="显示已登录用户日历中的下一个日程及其开始时间。" name="下一个日程" author="AnimeLogon" category="tasks"/>
 <!-- The signed-in person's next event within a week, beside a bar of the accent colour: its title on
      one line, and under it when it starts and, if it has one, where. When it starts reads, in the
      clock's language (Simplified and Traditional Chinese, Japanese, and English for any other): in
@@ -79,7 +79,7 @@
       <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
       <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
       <color id="color" label="颜色" default={Settings.color}/>
-      <number id="opacity" label="不透明度" detail="「即将开始」「进行中」始终为 100%。" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="opacity" label="不透明度" detail="「即将开始」「进行中」的不透明度始终为 100%。" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
       <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
       <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
       <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
@@ -235,3 +235,270 @@
   }
   .glass::before { backdrop-filter: blur(var(--blur)); }
 </style>
+
+<!-- The words above in other languages: the settings app shows them in its own language, and t() draws
+     them in the lock screen's. A word missing from a table is shown as written. -->
+
+<strings lang="en">
+  <string key="显示已登录用户日历中的下一个日程及其开始时间。">Shows the next event in the signed-in user's calendar and when it starts.</string>
+  <string key="下一个日程">Next event</string>
+  <string key="字体">Font</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">Fonts installed for all users and imported font files are listed.</string>
+  <string key="颜色">Color</string>
+  <string key="强调色">Accent color</string>
+  <string key="竖条和「即将开始」「进行中」的颜色。">The color of the bar and of “Starting soon” and “Now”.</string>
+  <string key="背景底板">Background plate</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">Shows a translucent rounded plate behind the component for legibility on light wallpapers.</string>
+  <string key="浓度">Strength</string>
+  <string key="组件不透明度">Component opacity</string>
+  <string key="整个组件的不透明度。">The opacity of the whole component.</string>
+  <string key="显示内容">Content</string>
+  <string key="地点">Location</string>
+  <string key="显示在开始时间之后。">Shown after the start time.</string>
+  <string key="没有日程时显示提示">Show a message when there are no events</string>
+  <string key="近期没有日程时显示「近期没有日程」。">Shows “No upcoming events” when there are none soon.</string>
+  <string key="即将开始提示">Starting soon notice</string>
+  <string key="日程开始前的此段时间内，以强调色显示「即将开始」；为 0 时不提示。以分钟计。">In this many minutes before an event starts, “Starting soon” is shown in the accent color; at 0 it is not shown. In minutes.</string>
+  <string key="排版">Layout</string>
+  <string key="文字对齐">Text alignment</string>
+  <string key="右对齐时竖条位于文字右侧。">With right alignment, the bar is on the right of the text.</string>
+  <string key="自动">Auto</string>
+  <string key="左对齐">Left</string>
+  <string key="居中">Center</string>
+  <string key="右对齐">Right</string>
+  <string key="竖条">Bar</string>
+  <string key="显示">Show</string>
+  <string key="关闭后不显示竖条，也不占位。">When off, the bar is not shown and takes no space.</string>
+  <string key="粗细">Thickness</string>
+  <string key="相对于组件大小。">Relative to the component's size.</string>
+  <string key="圆角">Corner radius</string>
+  <string key="0 为直角，0.5 为半圆形端点。">0 gives square ends, 0.5 round ends.</string>
+  <string key="不透明度">Opacity</string>
+  <string key="间距">Gap</string>
+  <string key="竖条与文字之间的距离，相对于组件大小。">Space between the bar and the text, relative to the component's size.</string>
+  <string key="标题">Title</string>
+  <string key="字重">Weight</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">If the font doesn't have this weight, the closest one is used.</string>
+  <string key="相对大小">Relative size</string>
+  <string key="字距">Letter spacing</string>
+  <string key="相对于本段文字的字号。">Relative to this text's font size.</string>
+  <string key="基线偏移">Baseline shift</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">How far above the line's baseline it sits; negative values lower it. Relative to the component's size.</string>
+  <string key="最大宽度">Maximum width</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">Longer text is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="数字宽度">Figure width</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">Tabular figures keep their width as the number changes.</string>
+  <string key="比例">Proportional</string>
+  <string key="等宽">Tabular</string>
+  <string key="字形">Style</string>
+  <string key="常规">Regular</string>
+  <string key="斜体">Italic</string>
+  <string key="大小写">Case</string>
+  <string key="仅作用于拉丁字母。">Applies to Latin letters only.</string>
+  <string key="不转换">As written</string>
+  <string key="全部大写">Uppercase</string>
+  <string key="全部小写">Lowercase</string>
+  <string key="时间与地点">Time and location</string>
+  <string key="「即将开始」「进行中」的不透明度始终为 100%。">“Starting soon” and “Now” are always at 100% opacity.</string>
+  <string key="行距">Line spacing</string>
+  <string key="与上一行的距离，相对于组件大小。">Space from the previous line, relative to the component's size.</string>
+  <string key="地点超出时以省略号截断；为 0 时不限制。相对于组件大小。">A longer location is cut short with an ellipsis; 0 means no limit. Relative to the component's size.</string>
+  <string key="阴影">Shadow</string>
+  <string key="外围阴影">Ambient shadow</string>
+  <string key="形状">Shape</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">A soft glow fades out on all sides; a rounded rectangle is a plate with clean edges.</string>
+  <string key="柔光">Soft glow</string>
+  <string key="圆角矩形">Rounded rectangle</string>
+  <string key="水平内边距">Horizontal padding</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">Space between the content and the plate's left and right edges, relative to the component's size.</string>
+  <string key="垂直内边距">Vertical padding</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">Space between the content and the plate's top and bottom edges, relative to the component's size.</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
+  <string key="显示下一个日程的标题、开始时间和地点">Shows the title, start time and location of the next event</string>
+  <string key="明天">Tomorrow</string>
+  <string key="全天">All day</string>
+  <string key="进行中">Now</string>
+  <string key="即将开始">Starting soon</string>
+  <string key="近期没有日程">No upcoming events</string>
+  <string key="上午">AM</string>
+  <string key="下午">PM</string>
+  <string key="{count} 分钟后">In {count} min</string>
+  <string key="{count} 小时后" one="In {count} hour">In {count} hours</string>
+</strings>
+
+<strings lang="ja">
+  <string key="显示已登录用户日历中的下一个日程及其开始时间。">サインインしているユーザーのカレンダーにある次の予定と開始時刻を表示します。</string>
+  <string key="下一个日程">次の予定</string>
+  <string key="字体">フォント</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">すべてのユーザー用にインストールされたフォントと、インポートしたフォント ファイルが表示されます。</string>
+  <string key="颜色">色</string>
+  <string key="强调色">アクセント カラー</string>
+  <string key="竖条和「即将开始」「进行中」的颜色。">バーと「まもなく開始」「進行中」の色です。</string>
+  <string key="背景底板">背景プレート</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">コンポーネントの背後に半透明の角丸プレートを表示し、明るい壁紙での読みやすさを高めます。</string>
+  <string key="浓度">濃さ</string>
+  <string key="组件不透明度">コンポーネントの不透明度</string>
+  <string key="整个组件的不透明度。">コンポーネント全体の不透明度です。</string>
+  <string key="显示内容">表示内容</string>
+  <string key="地点">場所</string>
+  <string key="显示在开始时间之后。">開始時刻の後に表示されます。</string>
+  <string key="没有日程时显示提示">予定がないときにメッセージを表示</string>
+  <string key="近期没有日程时显示「近期没有日程」。">近日中に予定がないときに「近日の予定はありません」と表示します。</string>
+  <string key="即将开始提示">まもなく開始の表示</string>
+  <string key="日程开始前的此段时间内，以强调色显示「即将开始」；为 0 时不提示。以分钟计。">予定の開始前のこの時間内は、アクセント カラーで「まもなく開始」と表示します。0 にすると表示しません。単位は分です。</string>
+  <string key="排版">レイアウト</string>
+  <string key="文字对齐">文字の配置</string>
+  <string key="右对齐时竖条位于文字右侧。">右揃えのときは、バーがテキストの右側に表示されます。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">左揃え</string>
+  <string key="居中">中央</string>
+  <string key="右对齐">右揃え</string>
+  <string key="竖条">バー</string>
+  <string key="显示">表示</string>
+  <string key="关闭后不显示竖条，也不占位。">オフにすると、バーは表示されず、スペースも占めません。</string>
+  <string key="粗细">太さ</string>
+  <string key="相对于组件大小。">コンポーネントのサイズを基準とします。</string>
+  <string key="圆角">角の丸み</string>
+  <string key="0 为直角，0.5 为半圆形端点。">0 で端が直角、0.5 で端が半円になります。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="间距">間隔</string>
+  <string key="竖条与文字之间的距离，相对于组件大小。">バーとテキストの間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="标题">タイトル</string>
+  <string key="字重">太さ</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">選択した太さがフォントにない場合は、最も近い太さが使用されます。</string>
+  <string key="相对大小">相対サイズ</string>
+  <string key="字距">文字間隔</string>
+  <string key="相对于本段文字的字号。">このテキストのフォント サイズを基準とします。</string>
+  <string key="基线偏移">ベースライン シフト</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">行のベースラインから上へ移動する距離。負の値で下へ移動します。コンポーネントのサイズに対する比率です。</string>
+  <string key="最大宽度">最大幅</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた部分は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="数字宽度">数字の幅</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等幅数字は値が変わっても幅が変わりません。</string>
+  <string key="比例">プロポーショナル</string>
+  <string key="等宽">等幅</string>
+  <string key="字形">スタイル</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜体</string>
+  <string key="大小写">大文字/小文字</string>
+  <string key="仅作用于拉丁字母。">ラテン文字にのみ適用されます。</string>
+  <string key="不转换">変換しない</string>
+  <string key="全部大写">すべて大文字</string>
+  <string key="全部小写">すべて小文字</string>
+  <string key="时间与地点">時刻と場所</string>
+  <string key="「即将开始」「进行中」的不透明度始终为 100%。">「まもなく開始」と「進行中」の不透明度は常に 100% です。</string>
+  <string key="行距">行間</string>
+  <string key="与上一行的距离，相对于组件大小。">前の行との間隔です。コンポーネントのサイズを基準とします。</string>
+  <string key="地点超出时以省略号截断；为 0 时不限制。相对于组件大小。">超えた場所は省略記号で切り詰めます。0 で制限なし。コンポーネントのサイズに対する比率です。</string>
+  <string key="阴影">影</string>
+  <string key="外围阴影">外側の影</string>
+  <string key="形状">形状</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">ソフト グローは周囲に向かって薄れ、角丸四角形は輪郭のはっきりしたプレートです。</string>
+  <string key="柔光">ソフト グロー</string>
+  <string key="圆角矩形">角丸四角形</string>
+  <string key="水平内边距">左右の余白</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">コンテンツからプレートの左右端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="垂直内边距">上下の余白</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">コンテンツからプレートの上下端までの距離。コンポーネントのサイズに対する比率です。</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
+  <string key="显示下一个日程的标题、开始时间和地点">次の予定のタイトル、開始時刻、場所を表示します</string>
+  <string key="明天">明日</string>
+  <string key="全天">終日</string>
+  <string key="进行中">進行中</string>
+  <string key="即将开始">まもなく開始</string>
+  <string key="近期没有日程">近日の予定はありません</string>
+  <string key="上午">午前</string>
+  <string key="下午">午後</string>
+  <string key="{count} 分钟后">{count}分後</string>
+  <string key="{count} 小时后">{count}時間後</string>
+</strings>
+
+<strings lang="zh-Hant">
+  <string key="显示已登录用户日历中的下一个日程及其开始时间。">顯示已登入使用者行事曆中的下一個行程及其開始時間。</string>
+  <string key="下一个日程">下一個行程</string>
+  <string key="字体">字型</string>
+  <string key="列出为所有用户安装的字体和导入的字体文件。">列出為所有使用者安裝的字型和匯入的字型檔案。</string>
+  <string key="颜色">顏色</string>
+  <string key="强调色">強調色</string>
+  <string key="竖条和「即将开始」「进行中」的颜色。">豎條和「即將開始」「進行中」的顏色。</string>
+  <string key="背景底板">背景底板</string>
+  <string key="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。">在元件下方顯示半透明圓角底板，提高在淺色桌布上的可讀性。</string>
+  <string key="浓度">濃度</string>
+  <string key="组件不透明度">元件不透明度</string>
+  <string key="整个组件的不透明度。">整個元件的不透明度。</string>
+  <string key="显示内容">顯示內容</string>
+  <string key="地点">地點</string>
+  <string key="显示在开始时间之后。">顯示在開始時間之後。</string>
+  <string key="没有日程时显示提示">沒有行程時顯示提示</string>
+  <string key="近期没有日程时显示「近期没有日程」。">近期沒有行程時顯示「近期沒有行程」。</string>
+  <string key="即将开始提示">即將開始提示</string>
+  <string key="日程开始前的此段时间内，以强调色显示「即将开始」；为 0 时不提示。以分钟计。">行程開始前的此段時間內，以強調色顯示「即將開始」；為 0 時不提示。以分鐘計算。</string>
+  <string key="排版">版面配置</string>
+  <string key="文字对齐">文字對齊</string>
+  <string key="右对齐时竖条位于文字右侧。">靠右對齊時豎條位於文字右側。</string>
+  <string key="自动">自動</string>
+  <string key="左对齐">靠左對齊</string>
+  <string key="居中">置中</string>
+  <string key="右对齐">靠右對齊</string>
+  <string key="竖条">豎條</string>
+  <string key="显示">顯示</string>
+  <string key="关闭后不显示竖条，也不占位。">關閉後不顯示豎條，也不佔位。</string>
+  <string key="粗细">粗細</string>
+  <string key="相对于组件大小。">相對於元件大小。</string>
+  <string key="圆角">圓角</string>
+  <string key="0 为直角，0.5 为半圆形端点。">0 為直角，0.5 為半圓形端點。</string>
+  <string key="不透明度">不透明度</string>
+  <string key="间距">間距</string>
+  <string key="竖条与文字之间的距离，相对于组件大小。">豎條與文字之間的距離，相對於元件大小。</string>
+  <string key="标题">標題</string>
+  <string key="字重">粗細</string>
+  <string key="字体不含所选字重时，使用最接近的字重。">字型不含所選粗細時，使用最接近的粗細。</string>
+  <string key="相对大小">相對大小</string>
+  <string key="字距">字元間距</string>
+  <string key="相对于本段文字的字号。">相對於本段文字的字型大小。</string>
+  <string key="基线偏移">基線位移</string>
+  <string key="相对于本行基线上移的距离，负值下移；相对于组件大小。">相對於本行基線上移的距離，負值下移；相對於元件大小。</string>
+  <string key="最大宽度">最大寬度</string>
+  <string key="超出时以省略号截断；为 0 时不限制。相对于组件大小。">超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="数字宽度">數字寬度</string>
+  <string key="等宽数字在数值变化时宽度保持不变。">等寬數字在數值變化時寬度保持不變。</string>
+  <string key="比例">比例</string>
+  <string key="等宽">等寬</string>
+  <string key="字形">字型樣式</string>
+  <string key="常规">標準</string>
+  <string key="斜体">斜體</string>
+  <string key="大小写">大小寫</string>
+  <string key="仅作用于拉丁字母。">僅適用於拉丁字母。</string>
+  <string key="不转换">不轉換</string>
+  <string key="全部大写">全部大寫</string>
+  <string key="全部小写">全部小寫</string>
+  <string key="时间与地点">時間與地點</string>
+  <string key="「即将开始」「进行中」的不透明度始终为 100%。">「即將開始」「進行中」的不透明度一律為 100%。</string>
+  <string key="行距">行距</string>
+  <string key="与上一行的距离，相对于组件大小。">與上一行的距離，相對於元件大小。</string>
+  <string key="地点超出时以省略号截断；为 0 时不限制。相对于组件大小。">地點超出時以省略號截斷；為 0 時不限制。相對於元件大小。</string>
+  <string key="阴影">陰影</string>
+  <string key="外围阴影">外圍陰影</string>
+  <string key="形状">形狀</string>
+  <string key="柔光向四周渐隐；圆角矩形是边缘清晰的底板。">柔光向四周漸隱；圓角矩形是邊緣清晰的底板。</string>
+  <string key="柔光">柔光</string>
+  <string key="圆角矩形">圓角矩形</string>
+  <string key="水平内边距">水平內距</string>
+  <string key="内容到底板左右边缘的距离，相对于组件大小。">內容到底板左右邊緣的距離，相對於元件大小。</string>
+  <string key="垂直内边距">垂直內距</string>
+  <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+  <string key="显示下一个日程的标题、开始时间和地点">顯示下一個行程的標題、開始時間和地點</string>
+  <string key="明天">明天</string>
+  <string key="全天">全天</string>
+  <string key="进行中">進行中</string>
+  <string key="即将开始">即將開始</string>
+  <string key="近期没有日程">近期沒有行程</string>
+  <string key="上午">上午</string>
+  <string key="下午">下午</string>
+  <string key="{count} 分钟后">{count} 分鐘後</string>
+  <string key="{count} 小时后">{count} 小時後</string>
+</strings>
