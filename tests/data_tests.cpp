@@ -322,10 +322,12 @@ TEST(BuiltInComponentsComeWithTheProgram) {
     CHECK(BuiltInComponent(L"countdown", &countdown) && countdown.format2 && skin::SourcesOf(countdown).empty());
     CHECK(countdown.Find(L"target") && countdown.Find(L"target")->kind == skin::SettingKind::Date);
     CHECK(!IsBuiltInComponent(L"weather") && !IsComponentId(L"weather"));
-    // They come first in the list, before anything imported.
+    // They come first in the list, before anything imported, in the order the library lists them in.
     const auto list = ListComponents();
-    CHECK(list.size() >= 5 && list[1].id == L"battery" && list[1].builtIn && list[3].id == L"countdown" &&
-          list[4].id == L"spectrum" && list[4].builtIn);
+    const std::vector<std::wstring> order = BuiltInComponents();
+    bool first = list.size() >= order.size();
+    for (size_t i = 0; first && i < order.size(); ++i) first = list[i].id == order[i] && list[i].builtIn;
+    CHECK(first);
 }
 
 // Where the power comes from, and what the battery and media components show when there is no
