@@ -58,6 +58,9 @@ animelogon_add_executable(app WIN32 LOCALES
         src/library.cpp
         src/livespectrum.cpp
         src/lockscreen.cpp
+        src/locksession.cpp
+        ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
+        ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
         src/pictures.cpp
         src/callcli.cpp
         src/json.cpp
@@ -91,6 +94,11 @@ target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/s
 # A theme's preview loops a video and its sound, and reads decoded frames, as the logon screen does:
 # with the overlay's own header-only pieces of it (looping.h, soundloop.h, nv12.h).
 set_source_files_properties(src/themepreview.cpp PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
+# The lock-screen preview's components that take input run on the logon screen's own component layer
+# and press router (locksession.h), as component_dev runs them.
+set_source_files_properties(src/locksession.cpp ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
+                            ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+                            PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 add_dependencies(app app_web)
 # The agent reads Windows' media controls through C++/WinRT, which needs C++20's <coroutine>:
 # under C++17 it falls back to <experimental/coroutine>, which newer MSVC refuses to compile.

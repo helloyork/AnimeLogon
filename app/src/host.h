@@ -26,6 +26,7 @@
 #include "json.h"
 #include "library.h"
 #include "livespectrum.h"
+#include "locksession.h"
 #include "pictures.h"
 #include "feeddata.h"
 #include "steam_client.h"
@@ -293,6 +294,13 @@ private:
     // the battery now, and what is playing in this session if settings.ini's `media` allows it.
     // `ready` is false until what is playing has been read once (it is read on a thread of its own).
     animelogon::data::Snapshot LockData(bool *ready);
+    // The lock-screen preview's components that take input (locksession.h) for theme `id` at the size
+    // `query` names (w=, h=, and r= the theme's revision), made the first time the page asks for one
+    // of their frames or sends an input, and given the machine's data again every half second. Null
+    // when no component of the theme is shown, or the settings say components take no input.
+    LockSession *LockFor(const std::wstring &id, const std::wstring &query);
+    // An input in the lock-screen preview (`lockInput`), and its answer to the page.
+    void LockInput(const json::Value &m);
     // Where the displays are in a picture `width` x `height` when spanning; empty otherwise.
     std::vector<Screen> Wall(UINT width, UINT height) const { return app::Wall(library_.settings(), monitors_, width, height); }
     // The displays as they are now. In a sandbox, a made-up arrangement can stand in for them
@@ -380,6 +388,11 @@ private:
                      SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *headers);
     int sharedTokens_ = 0;
     PreviewMedia previewMedia_;
+    // LockFor's session, what it was made for, and when it was last asked for and last given data:
+    // let go when the preview closes, or once nothing has asked for it in a while.
+    std::unique_ptr<LockSession> lock_;
+    std::wstring lockKey_;
+    ULONGLONG lockUsed_ = 0, lockDataAt_ = 0;
     // The account picture the lock-screen preview shows (LockData), and the file it was read from.
     userpictures::Stamp accountStamp_;
     animelogon::data::Picture accountPicture_;

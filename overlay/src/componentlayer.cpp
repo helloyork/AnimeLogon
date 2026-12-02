@@ -237,6 +237,15 @@ bool ComponentLayer::Turn(size_t instance, const std::wstring &action) {
     return true;
 }
 
+bool ComponentLayer::Reach(size_t instance, size_t slot, D2D1_RECT_F *area) const {
+    return instance < views_.size() && views_[instance]->Reach(slot, area);
+}
+
+bool ComponentLayer::Moving(size_t instance) const {
+    return instance < views_.size() && rate_[instance] != animelogon::kFpsStill &&
+           (views_[instance]->Moving() || views_[instance]->Animating());
+}
+
 void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
     locked_ = locked;
     user_ = user;

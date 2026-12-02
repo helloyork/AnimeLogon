@@ -6,15 +6,40 @@
 // A plugin's theme is its program's preview (host.cpp PluginFrame): its characters come again over
 // the components; woken, it goes on to its sign-in screen over the sketch, clear of the sketch's
 // controls, and the pointer over it is the program's; its sound can be turned on.
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+// Before it is woken, the components that take input work as on the lock screen (app/src/locksession.h):
+// once they are in, each is shown live, its buttons pressed, hovered and dragged with the lock screen's
+// own rules, and only a press nothing takes -- or a key no component takes -- wakes it. What they ask
+// of the machine is only shown: a slider moves, the display goes dark until the next input, another
+// theme is shown for theme.next; nothing reaches the machine.
+import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
 import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
 import { calm } from '../motion';
-import { lockUrl, ORIGIN } from '../native';
+import { listen, lockUrl, ORIGIN, send } from '../native';
 import { motion } from '../preview';
 import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '../store';
 import { Button, cx } from '../ui/controls';
+
+// What an input came to (host.cpp LockInput), by the number it was sent with.
+interface Answer { wake: boolean; dark: boolean; took: boolean; theme: string }
+let asked = 0;
+const answers = new Map<number, (a: Answer) => void>();
+listen(m => {
+  if (m.type !== 'lockInput') return;
+  answers.get(m.seq)?.(m);
+  answers.delete(m.seq);
+});
+function lockInput(args: Record<string, unknown>): Promise<Answer> {
+  const seq = ++asked;
+  return new Promise(ok => {
+    answers.set(seq, ok);
+    send('lockInput', { seq, ...args });
+  });
+}
+// When the person last moved or pressed over the preview: the live components are asked for often
+// for a while after, so that what the pointer does shows at once.
+let lastInput = 0;
 
 // What Windows 11 shows once the lock screen has gone, drawn after its own layout at 1920 x 1080
 // and scaled with the display (sizes are in cqh of the frame): the wallpaper blurred and darkened
@@ -91,6 +116,8 @@ interface Entering {
   size: number;  // the panel's em, in percent of the display's height
   live: boolean; // it shows what is playing: drawn again every second
   audio: boolean; // it holds a spectrum: drawn moving with the sound (SpectrumFrames), its picture cut to the panel
+  instance: string;  // the placement it is a panel of
+  takes: boolean;    // its component takes input: shown live once in (LiveComponent)
   theme: string;
   query: string;  // what its pictures were asked for with
   url: string;
@@ -178,11 +205,12 @@ function useEntering(id: string, query: string, wall: boolean) {
 // A panel's picture: hidden and, for rise and zoom, set back until `go`; then it comes in after its
 // delay, over its duration, as SkinView draws it on the logon screen (opacity eased in and out, the
 // motion easing out: 0.35 em up, or from 90 % of its size). When the screen is woken it leaves with
-// the rest.
-function EnteringPart({ p, go, woke, leave }: { p: Entering; go: boolean; woke: boolean; leave: number }) {
+// the rest. `gone`: its component is shown live in its place (LiveComponent), and it is not drawn.
+function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; woke: boolean; leave: number; gone?: boolean }) {
   const still = calm() || p.enter === 'none';
   const away = p.enter === 'rise' ? `translateY(${(0.35 * p.size).toFixed(3)}cqh)` : p.enter === 'zoom' ? 'scale(.9)' : 'none';
   const [x0, y0, x1, y1] = p.box;
+  if (gone) return null;
   const style: CSSProperties = {
     opacity: go && !woke ? 1 : 0,
     transform: go || still ? 'none' : away,
@@ -202,6 +230,84 @@ function EnteringPart({ p, go, woke, leave }: { p: Entering; go: boolean; woke: 
       </div>
     );
   return <img className="lock-fill" src={p.url} style={style} alt="" />;
+}
+
+// What a component's long press did, as a live frame's response says it (host.cpp lock/<theme>/live/).
+function answerOf(r: Response): Answer | null {
+  const wake = r.headers.get('X-Live-Wake') === '1', dark = r.headers.get('X-Live-Dark') === '1';
+  const theme = r.headers.get('X-Live-Theme') || '';
+  return wake || dark || theme ? { wake, dark, took: false, theme } : null;
+}
+
+// A component that takes input, live: the native side draws it as it is each moment, with the pointer
+// over it as the person has it (app/src/locksession.h), cut to what it touches, and this lays each
+// picture where it is over the frame. It is asked for about sixty times a second while it moves on
+// its own or the person has just moved or pressed, and four times a second otherwise (a clock, what
+// plays); the answer is empty while nothing has changed. `onShown` once its first picture is up, for
+// its panels' still pictures to give way; `onAnswer` with what a long press did.
+function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
+  theme: string; instance: string; query: string; active: boolean;
+  onShown: (instance: string) => void; onAnswer: (a: Answer) => void;
+}) {
+  const img = useRef<HTMLImageElement>(null);
+  const callbacks = useRef({ active, onShown, onAnswer });
+  callbacks.current = { active, onShown, onAnswer };
+  useEffect(() => {
+    let alive = true, timer = 0, url = '', fails = 0, shown = false, placed = '';
+    const next = async () => {
+      if (!alive) return;
+      if (document.hidden || !callbacks.current.active) {
+        timer = window.setTimeout(next, 500);
+        return;
+      }
+      const started = performance.now();
+      let moving = false;
+      try {
+        const r = await fetch(`${ORIGIN}lock/${theme}/live/${instance}.bmp?${query}`, { cache: 'no-store' });
+        if (!alive) return;
+        moving = r.headers.get('X-Live-Moving') === '1';
+        const a = answerOf(r);
+        if (a) callbacks.current.onAnswer(a);
+        if (r.status === 200) {
+          const fresh = URL.createObjectURL(await r.blob());
+          const picture = new Image();
+          picture.src = fresh;
+          await picture.decode().catch(() => {});
+          if (!alive) return URL.revokeObjectURL(fresh);
+          const el = img.current, box = r.headers.get('X-Part-Box') || '0,0,0,0';
+          if (el) {
+            // Where it goes and what it shows change together, in the same paint.
+            if (box !== placed) {
+              placed = box;
+              const [x0, y0, x1, y1] = box.split(',').map(Number);
+              Object.assign(el.style, { left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%` });
+              el.style.display = x1 > x0 && y1 > y0 ? 'block' : 'none';
+            }
+            el.src = fresh;
+          }
+          const old = url;
+          url = fresh;
+          if (old) requestAnimationFrame(() => URL.revokeObjectURL(old));
+          if (!shown) {
+            shown = true;
+            callbacks.current.onShown(instance);
+          }
+          fails = 0;
+        } else if (r.status !== 204) ++fails;
+      } catch {
+        ++fails;
+      }
+      const soon = moving || performance.now() - lastInput < 1500;
+      if (alive && fails < 40) timer = window.setTimeout(next, fails ? 500 : Math.max(0, (soon ? 16 : 250) - (performance.now() - started)));
+    };
+    timer = window.setTimeout(next, 0);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [theme, instance, query]);
+  return <img ref={img} className="lock-live" alt="" draggable={false} />;
 }
 
 // A plugin's sound in its preview: off until it is turned on, then as it was left while the app is open.
@@ -280,17 +386,71 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   }, [parts, started, go]);
   const close = () => setState({ lock: null });
 
+  // The components that take input (none when the settings say components take none), and the
+  // session the native side keeps for them: the size and the theme's revision, not the clock's tick,
+  // so that what is hovered or on which page stays as the minutes turn.
+  const takers = s.lib?.settings.componentInput ? [...new Set((parts ?? []).filter(p => p.takes).map(p => p.instance))] : [];
+  const input = takers.length > 0;
+  const liveQuery = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}`;
+  // Once every panel is in, each of them is shown live; until its first live picture is up, its panels' own.
+  const [settled, setSettled] = useState(false);
+  const [shownLive, setShownLive] = useState<string[]>([]);
+  useEffect(() => {
+    if (!go || !parts || settled) return;
+    const last = calm() ? 0 : Math.max(0, ...parts.map(p => p.enter === 'none' ? p.delay : p.delay + p.duration));
+    const timer = window.setTimeout(() => setSettled(true), last * 1000 + 50);
+    return () => clearTimeout(timer);
+  }, [go, parts, settled]);
+  // The display "turned off" by a component: dark until the next press or key, which only lights it.
+  const [dark, setDark] = useState(false);
+  const state = useRef({ woke, dark, input, liveQuery });
+  state.current = { woke, dark, input, liveQuery };
+  const answer = (a: Answer) => {
+    if (state.current.woke) return;
+    if (a.theme) setState({ lock: { theme: a.theme, ratio } });
+    else if (a.wake) setWoke(true);
+    else if (a.dark) setDark(true);
+  };
+  const where = (e: { clientX: number; clientY: number }) => {
+    const r = frame.current?.getBoundingClientRect();
+    return r && r.width && r.height ? { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height } : { x: -1, y: -1 };
+  };
+  const deviceOf = (e: ReactPointerEvent) => e.pointerType === 'pen' ? 'pen' : e.pointerType === 'touch' ? 'touch' : 'mouse';
+  const inputs = (kind: string, args: Record<string, unknown>) => lockInput({ theme: id, query: state.current.liveQuery, kind, ...args });
+  // Moves go once a frame, the newest.
+  const moved = useRef<{ x: number; y: number; device: string } | null>(null);
+  const moving = useRef(0);
+  const sendMove = () => {
+    moving.current = 0;
+    const m = moved.current;
+    moved.current = null;
+    if (m && !state.current.woke) void inputs('move', m).then(answer);
+  };
+  const wakeNow = () => {
+    if (state.current.input) void inputs('cancel', {});
+    setWoke(true);
+  };
+
   useEffect(() => {
     root.current?.focus();
     if (!calm()) root.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'linear' });
     const key = (e: KeyboardEvent) => {
       e.stopPropagation();
       e.preventDefault();
-      if (e.key === 'Escape') close();
-      else setWoke(true);
+      if (e.key === 'Escape') return close();
+      if (e.repeat) return;  // a key held down is one press
+      if (state.current.dark) return setDark(false);
+      if (!state.current.input || state.current.woke) return setWoke(true);
+      // One key press a time the screen comes up may go to a component that takes it.
+      lastInput = performance.now();
+      void inputs('key', { vk: e.keyCode }).then(answer);
     };
     document.addEventListener('keydown', key, true);
-    return () => document.removeEventListener('keydown', key, true);
+    return () => {
+      document.removeEventListener('keydown', key, true);
+      cancelAnimationFrame(moving.current);
+      send('lockEnd');
+    };
   }, []);
 
   if (!t) return null;
@@ -307,12 +467,50 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         : { opacity: 0, transition: wake === 'cut' ? 'none' : `opacity ${leave}s linear` };
   return (
     // The press that wakes it is not the program's; once woken, every press is, as on the logon screen.
+    // Before that, a press goes to the components that take input, which say whether it wakes the
+    // screen: the primary button, a pen or a finger; any other button, or a second finger, wakes it.
     // Nothing in it is dragged away as a picture: a drag over its images would otherwise end the
     // pointer's events (a headpat is a drag).
-    <div ref={root} className="lock" role="dialog" aria-label={tr('lock.label')} tabIndex={-1}
-      onPointerDown={e => { if (woke) tell(e, true); setWoke(true); }}
-      onPointerMove={e => tell(e, woke && e.buttons !== 0)} onPointerUp={e => tell(e, false)}
-      onPointerCancel={e => tell(e, false)} onPointerLeave={() => say('-1,-1', false)} onDragStart={e => e.preventDefault()}>
+    <div ref={root} className={cx('lock', input && !woke && 'lock-input')} role="dialog" aria-label={tr('lock.label')} tabIndex={-1}
+      onPointerDown={e => {
+        if (woke) return tell(e, true);
+        if (dark) return setDark(false);  // a press at a dark display only lights it
+        if (!input || e.button !== 0 || !e.isPrimary) return wakeNow();
+        lastInput = performance.now();
+        root.current?.setPointerCapture?.(e.pointerId);  // a slider dragged off the frame goes on
+        void inputs('down', { ...where(e), device: deviceOf(e) }).then(answer);
+      }}
+      onPointerMove={e => {
+        tell(e, woke && e.buttons !== 0);
+        if (!input || woke || !e.isPrimary) return;
+        lastInput = performance.now();
+        moved.current = { ...where(e), device: deviceOf(e) };
+        if (!moving.current) moving.current = requestAnimationFrame(sendMove);
+      }}
+      onPointerUp={e => {
+        tell(e, false);
+        if (!input || woke || !e.isPrimary) return;
+        lastInput = performance.now();
+        if (moving.current) {
+          cancelAnimationFrame(moving.current);
+          sendMove();
+        }
+        void inputs('up', { ...where(e), device: deviceOf(e) }).then(answer);
+      }}
+      onPointerCancel={e => {
+        tell(e, false);
+        if (input && !woke) void inputs('cancel', {});
+      }}
+      onPointerLeave={e => {
+        say('-1,-1', false);
+        if (input && !woke && e.isPrimary) void inputs('leave', {});
+      }}
+      onWheel={e => {
+        if (!input || woke || dark || !e.deltaY) return;
+        lastInput = performance.now();
+        void inputs('wheel', { ...where(e), wheel: e.deltaY < 0 ? 1 : -1 }).then(answer);
+      }}
+      onDragStart={e => e.preventDefault()}>
       <div ref={frame} className="lock-frame" style={{ width: `min(100vw, ${(100 * aspect).toFixed(2)}vh)`, height: `min(100vh, ${(100 / aspect).toFixed(2)}vw)` }}>
         {slices.length > 1 ? <AfterWake still={lockUrl(id, 'still', query)} slices={slices} others={s.lib?.settings.otherDisplays ?? 'blur'} />
           : <SignIn still={lockUrl(id, 'still', query)} />}
@@ -335,9 +533,20 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
               style={fade(started, 0)} lock={plugin} audio={sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={plugin ? point : undefined} />
           )}
-          {parts?.map(p => <EnteringPart key={p.part} p={p} go={go} woke={false} leave={0} />)}
+          {/* A component shown live goes where its first panel is, so that it lies under and over the
+              other components as its panels do. */}
+          {parts?.map((p, k) => (
+            <Fragment key={p.part}>
+              <EnteringPart p={p} go={go} woke={false} leave={0} gone={shownLive.includes(p.instance)} />
+              {settled && input && p.takes && parts.findIndex(q => q.instance === p.instance) === k && (
+                <LiveComponent theme={id} instance={p.instance} query={liveQuery} active={!woke}
+                  onShown={i => setShownLive(l => l.includes(i) ? l : [...l, i])} onAnswer={answer} />
+              )}
+            </Fragment>
+          ))}
           {plugin && <canvas ref={characters} className="lock-characters" style={fade(started, 0)} />}
         </div>
+        {dark && <div className="lock-dark" />}
       </div>
       <div className="lock-hint">{woke ? tr('lock.hint.awake') : tr('lock.hint.wake')}</div>
       <div className="lock-actions">

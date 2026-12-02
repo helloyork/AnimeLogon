@@ -25,6 +25,7 @@
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
 #include "animelogon/alc.h"
+#include "animelogon/alcrender.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/i18n.h"
@@ -540,6 +541,11 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         spectra_.Idle();
+        // The lock-screen preview's live components, once nothing has asked for them in a while.
+        if (lock_ && GetTickCount64() - lockUsed_ > 30000) {
+            lock_.reset();
+            lockKey_.clear();
+        }
         // The logon screen moved on through the theme list: the library shows the theme it is at.
         if (paths::Sandbox().empty()) {
             WIN32_FILE_ATTRIBUTE_DATA a{};
@@ -1470,6 +1476,84 @@ data::Snapshot Host::LockData(bool *ready) {
     return s;
 }
 
+LockSession *Host::LockFor(const std::wstring &id, const std::wstring &query) {
+    if (!library_.Entry(id) || !library_.settings().components || !library_.settings().componentInput) return nullptr;
+    const UINT w = ParamSize(query, L"w", 960, 3840);
+    UINT h = ParamSize(query, L"h", 0, 3840);
+    const bool shaped = h == 0;
+    if (shaped) Shape(id, w, &h);
+    const std::wstring key = id + L"|" + std::to_wstring(w) + L"x" + std::to_wstring(h) + (shaped ? L"|wall|" : L"|one|") + Param(query, L"r");
+    const ULONGLONG now = GetTickCount64();
+    if (!lock_ || key != lockKey_) {
+        lock_.reset();
+        lockKey_.clear();
+        // Each visible placement of a component that takes input, with the values it takes, as the
+        // logon screen sets it up; the others stay pictures.
+        std::vector<LivePlacement> placements;
+        for (const theme::Instance &i : library_.Edited(id).components) {
+            skin::Skin skin;
+            if (!i.visible || !library_.LoadSkin(i.ref, &skin) || !skin.format2 || !TakesInput(*skin.format2)) continue;
+            skin::Values values;
+            for (const auto &[k, v] : i.sets)
+                if (skin::Accepts(skin, k, v)) values[k] = v;
+            LivePlacement placed;
+            placed.instance = i.id;
+            placed.component = i.ref;
+            placed.drawing = std::make_shared<const alc::Instance>(skin.format2, values,
+                                                                   skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder));
+            if (placed.drawing->reads().store && !skin.folder.empty()) placed.store = feedCache_.ForFolder(skin.folder);
+            placements.push_back(std::move(placed));
+        }
+        auto session = std::make_unique<LockSession>();
+        if (!session->Open(std::move(placements), w, h, shaped ? Wall(w, h) : std::vector<Screen>(), library_.settings().clock,
+                           UserFormat(), AccountName()))
+            return nullptr;
+        lock_ = std::move(session);
+        lockKey_ = key;
+        lockDataAt_ = 0;
+    }
+    lockUsed_ = now;
+    if (now - lockDataAt_ >= 500) {
+        lockDataAt_ = now;
+        lock_->SetData(LockData(nullptr));
+    }
+    return lock_.get();
+}
+
+void Host::LockInput(const json::Value &m) {
+    const std::wstring id = m[L"theme"].Str(), kind = m[L"kind"].Str();
+    LockSession *session = LockFor(id, m[L"query"].Str());
+    LockSession::Answer a;
+    if (!session) {
+        // Nothing takes input: a press or a key wakes the screen.
+        a.wake = kind == L"down" || kind == L"key";
+    } else if (kind == L"key") {
+        a = session->Key((unsigned)m[L"vk"].Num());
+    } else {
+        using Input = LockSession::Input;
+        const Input input = kind == L"down"    ? Input::Down
+                            : kind == L"up"    ? Input::Up
+                            : kind == L"wheel" ? Input::Wheel
+                            : kind == L"leave" ? Input::Leave
+                            : kind == L"cancel" ? Input::Cancel
+                                               : Input::Move;
+        const std::wstring device = m[L"device"].Str();
+        a = session->Pointer(input,
+                             device == L"pen" ? LockSession::Device::Pen : device == L"touch" ? LockSession::Device::Touch : LockSession::Device::Mouse,
+                             (float)(m[L"x"].Num() * session->width()), (float)(m[L"y"].Num() * session->height()), (int)m[L"wheel"].Num());
+    }
+    std::wstring next;
+    if (a.themeStep) {
+        std::vector<std::wstring> ids;
+        for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
+        next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
+    }
+    json::Writer w;
+    w.BeginObject().Member(L"type", L"lockInput").Member(L"seq", m[L"seq"].Num()).Member(L"wake", a.wake).Member(L"dark", a.dark);
+    w.Member(L"took", a.took).Member(L"theme", next).EndObject();
+    Send(w);
+}
+
 void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     ComPtr<ICoreWebView2WebResourceRequest> request;
     LPWSTR raw = nullptr;
@@ -1490,6 +1574,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     std::wstring sceneBounds;
     std::wstring sceneHeaders;  // a plugin's frame's own (PluginFrame)
     std::wstring partBox;  // X-Part-Box: where a lone panel is, in fractions of the picture
+    std::wstring liveHeaders;  // a live component's (lock/<theme>/live/...)
+    bool liveSame = false;     // and it is as it was last sent: 204
     Picture p;
     if (WebFile(path, &body, &type)) {
         // One of the page's own files. The page itself goes out in the language chosen, so that
@@ -1673,7 +1759,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         // `ready` is false until what is playing has been read, and the pictures would not yet
         // show it: the page asks again. A panel of a component that shows what is playing is
         // `live`: the page draws it again every second, as the logon screen moves its progress
-        // bar and follows a song starting, changing or stopping.
+        // bar and follows a song starting, changing or stopping. A panel of a component that takes
+        // input (locksession.h) `takes` it: once in, the page shows that component live instead
+        // (lock/<theme>/live/<instance>.bmp, below), and sends it the pointer and keys -- unless the
+        // settings say components take no input.
         const std::wstring id = path.substr(5, path.size() - 5 - 14);
         bool ready = false;
         LockData(&ready);
@@ -1690,6 +1779,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 const skin::Resolved r = skin::Resolve(skin, values);
                 const std::vector<data::Source> sources = skin::SourcesOf(skin);
                 const bool live = std::find(sources.begin(), sources.end(), data::Source::Media) != sources.end();
+                const bool takes = skin.format2 && TakesInput(*skin.format2);
                 for (size_t k = 0; k < r.panels.size(); ++k) {
                     const skin::Panel &panel = r.panels[k];
                     // A panel that holds a spectrum the page draws from frames that follow the sound
@@ -1701,7 +1791,8 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                                                                         : L"fade";
                     w.BeginObject().Member(L"part", i.id + L".p" + std::to_wstring(k + 1)).Member(L"enter", how);
                     w.Member(L"delay", (double)panel.enterDelay).Member(L"duration", (double)panel.enterDuration);
-                    w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio).EndObject();
+                    w.Member(L"size", (double)panel.size).Member(L"live", live).Member(L"audio", audio);
+                    w.Member(L"instance", i.id).Member(L"takes", takes).EndObject();
                 }
             }
         }
@@ -1734,6 +1825,36 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             }
         }
         type = L"image/png";
+    } else if (path.rfind(L"lock/", 0) == 0 && path.find(L"/live/") != std::wstring::npos && EndsWith(path, L".bmp")) {
+        // A component of the lock-screen preview that takes input, as it is this moment, cut to what it
+        // touches: lock/<theme>/live/<instance>.bmp, X-Part-Box saying where. 204 when it is as last
+        // sent. X-Live-Moving: it moves on its own, worth asking again soon. What a button held long
+        // enough did comes with it: X-Live-Wake, X-Live-Dark, X-Live-Theme (the theme to show).
+        const size_t at = path.find(L"/live/");
+        const std::wstring id = path.substr(5, at - 5), instance = path.substr(at + 6, path.size() - at - 6 - 4);
+        if (LockSession *session = !IsIconic(hwnd_) ? LockFor(id, query) : nullptr) {
+            const LockSession::Answer a = session->Tick();
+            if (a.wake) liveHeaders += L"\r\nX-Live-Wake: 1";
+            if (a.dark) liveHeaders += L"\r\nX-Live-Dark: 1";
+            if (a.themeStep) {
+                std::vector<std::wstring> ids;
+                for (const ThemeEntry &e : library_.themes()) ids.push_back(e.id);
+                const std::wstring next = StepTheme(library_.settings().favorites, ids, id, a.themeStep > 0);
+                if (!next.empty()) liveHeaders += L"\r\nX-Live-Theme: " + next;
+            }
+            RECT where{};
+            bool same = false, moving = false;
+            if (session->Frame(instance, &p, &where, &same, &moving)) {
+                liveHeaders += moving ? L"\r\nX-Live-Moving: 1" : L"\r\nX-Live-Moving: 0";
+                liveSame = same;
+                if (!same) {
+                    body = AlphaBmp(p.bgra.data(), p.width, p.height, RECT{0, 0, (LONG)p.width, (LONG)p.height});
+                    const double w = session->width(), h = session->height();
+                    partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
+                }
+            }
+        }
+        type = L"image/bmp";
     } else if (path.rfind(L"spectrum/", 0) == 0 && EndsWith(path, L".png") && !IsIconic(hwnd_)) {
         // One panel that holds a spectrum, as it is this moment (livespectrum.h), cut to what it can
         // touch: spectrum/<theme>/<instance>.p<n>.png. The theme page and the lock-screen preview
@@ -1800,12 +1921,12 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     const std::wstring headers = L"Content-Type: " + type + L"\r\nCache-Control: no-store"+
         (sceneBounds.empty() ? L"" : L"\r\nX-Scene-Bounds: "+sceneBounds) +
         (sceneHeaders.empty() ? L"" : L"\r\n" + sceneHeaders) +
-        (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox);
+        (partBox.empty() ? L"" : L"\r\nX-Part-Box: " + partBox) + liveHeaders;
     if (!body.empty()) stream.Attach(SHCreateMemStream(body.data(), (UINT)body.size()));
     else if (!streamed.empty())
         SHCreateStreamOnFileEx(streamed.c_str(), STGM_READ | STGM_SHARE_DENY_NONE, FILE_ATTRIBUTE_NORMAL, FALSE, nullptr, &stream);
     if (stream) env_->CreateWebResourceResponse(stream.Get(), 200, L"OK", headers.c_str(), &response);
-    else if (sceneHeaders == kSameFrame) env_->CreateWebResourceResponse(nullptr, 204, L"No Content", headers.c_str(), &response);
+    else if (sceneHeaders == kSameFrame || liveSame) env_->CreateWebResourceResponse(nullptr, 204, L"No Content", headers.c_str(), &response);
     else env_->CreateWebResourceResponse(nullptr, 404, L"Not Found", L"", &response);
     if (response) args->put_Response(response.Get());
 }
@@ -1824,6 +1945,13 @@ void Host::OnMessage(const json::Value &m) {
     const std::wstring op = m[L"op"].Str();
     if (op.rfind(L"steam", 0) == 0 && OnSteamMessage(op, m)) return;
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
+    if (op == L"lockInput") return LockInput(m);
+    if (op == L"lockEnd") {
+        // The lock-screen preview closed: its live components go.
+        lock_.reset();
+        lockKey_.clear();
+        return;
+    }
     const int seq = (int)m[L"seq"].Num();
     const int gesture = (int)m[L"gesture"].Num();
     const bool live = m[L"live"].Bool();
