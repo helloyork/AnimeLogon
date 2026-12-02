@@ -2570,6 +2570,9 @@ int wmain(int argc, wchar_t **argv) {
         return ok ? 0 : 1;
     }
     animelogon::log::Open(animelogon::paths::LogPath(L"overlay.log"));
+    // Windows tells energy saver's state shortly after asking: asked now, it is known by the time
+    // the first lock screen reads the battery for its frame rates.
+    animelogon::data::WatchEnergySaver();
     DeclareDpi();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const HRESULT mfStart = MFStartup(MF_VERSION, MFSTARTUP_LITE);
