@@ -95,7 +95,7 @@ target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/s
 # with the overlay's own header-only pieces of it (looping.h, soundloop.h, nv12.h).
 set_source_files_properties(src/themepreview.cpp PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 # The lock-screen preview's components that take input run on the logon screen's own component layer
-# and press router (locksession.h), as component_dev runs them.
+# and press router (locksession.h), as the parser's development session runs them.
 set_source_files_properties(src/locksession.cpp ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
                             ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
                             PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
