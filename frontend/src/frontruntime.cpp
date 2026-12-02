@@ -234,6 +234,8 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     OpenApi();
     // Locale and t(): the component's words in the lock screen's language, from its own tables.
     state_->Protected([&](lua_State *L) { luaenv::SetWords(L, decl_ ? &*decl_ : nullptr, start.locale); });
+    // Time.at and Time.offset: the time in other time zones, its words as the clock's.
+    state_->Protected([&](lua_State *L) { luaenv::SetTime(L, start.clock, start.locale); });
     // The overlay sends the store block as the script reads it, {Feed = ..., Store = ...}: each a
     // table of its own that a write reaches once it is checked (CheckWrite) and that goes to the
     // service at the end of the run (FlushWrites).

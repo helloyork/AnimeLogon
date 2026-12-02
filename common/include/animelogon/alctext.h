@@ -100,6 +100,11 @@ std::wstring PluralCategory(std::wstring_view language, double count);
 // The categories `language` has, other among them; empty without ICU.
 std::vector<std::wstring> PluralCategories(std::wstring_view language);
 
+// The Windows time zone id Windows' ICU gives an IANA time zone name ("Asia/Tokyo" -> "Tokyo
+// Standard Time"), as zones.h turns a component's zone into one; empty where it gives none, or
+// without ICU.
+std::wstring WindowsZoneOf(std::wstring_view iana);
+
 // --- Locale ----------------------------------------------------------------------------------------
 
 // What a component reads as Locale besides `resolved` (ResolvedLanguage): the lock screen's language

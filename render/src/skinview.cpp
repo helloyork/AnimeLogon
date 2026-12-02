@@ -828,6 +828,13 @@ D2D1_COLOR_F ColorAt(const std::vector<skin::Stop> &stops, float x) {
     return ColorOf(stops.back().color, 1.0f);
 }
 
+// A ring spectrum's circles in its box, as distances from its centre in pixels: the outer one as
+// large as the box's shorter side allows, the inner one `inner` of it.
+void RingOf(const D2D1_RECT_F &box, const skin::Spectrum &a, float *inner, float *outer) {
+    *outer = std::max(1.0f, std::min(box.right - box.left, box.bottom - box.top) / 2.0f);
+    *inner = *outer * std::clamp(a.inner, 0.0f, 0.95f);
+}
+
 // To 1 and back: x as it goes 0..1, then 1..0 as it goes 1..2, and so on.
 float Mirrored(float x) {
     x = std::fmod(x, 2.0f);
@@ -1994,7 +2001,9 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
         const float fade = t.live.fade;
         line.words = line.words || !Boxlike(t);
         if (t.spectrum) {
-            const float overhang = t.audio.mode == skin::Mode::Bars ? 0.0f : std::ceil(t.audio.stroke * px / 2.0f) + 1.0f;
+            const float overhang = t.audio.mode == skin::Mode::Bars || t.audio.mode == skin::Mode::Ring
+                                       ? 0.0f
+                                       : std::ceil(t.audio.stroke * px / 2.0f) + 1.0f;
             auto at = std::make_shared<D2D1_POINT_2F>(D2D1::Point2F(-kUnbounded, -kUnbounded));
             const float width = std::max(1.0f, t.length * px * spectra);
             ComPtr<IDWriteInlineObject> room;
@@ -2645,6 +2654,14 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
     if (a.gradient == skin::Gradient::Horizontal) {
         place.start = D2D1::Point2F(box.left, middle);
         place.end = D2D1::Point2F(box.right, middle);
+    } else if (a.mode == skin::Mode::Ring) {
+        // A ring's bars are drawn each in a frame of its own, standing up from the centre (DrawSpectrum):
+        // along them, from where they start to where they reach.
+        float inner = 0.0f, outer = 0.0f;
+        RingOf(box, a, &inner, &outer);
+        const float from = a.direction == skin::Direction::Down ? outer : a.direction == skin::Direction::Both ? (inner + outer) / 2.0f : inner;
+        place.start = D2D1::Point2F(0.0f, -from);
+        place.end = D2D1::Point2F(0.0f, a.direction == skin::Direction::Down ? -inner : -outer);
     } else if (a.direction == skin::Direction::Down) {
         place.start = D2D1::Point2F(box.left, box.top);
         place.end = D2D1::Point2F(box.left, box.bottom);
@@ -2656,7 +2673,8 @@ bool SkinView::Brushes(Built::Spectrum &place, const skin::Text &text) {
         place.end = D2D1::Point2F(box.left, box.top);
     }
     // Bars coloured by their height take one plain colour each, set as they are drawn.
-    place.linear = a.stops.size() > 1 && !(a.gradient == skin::Gradient::Level && a.mode == skin::Mode::Bars);
+    place.linear = a.stops.size() > 1 &&
+                   !(a.gradient == skin::Gradient::Level && (a.mode == skin::Mode::Bars || a.mode == skin::Mode::Ring));
     std::vector<D2D1_GRADIENT_STOP> stops;
     for (const skin::Stop &s : a.stops) stops.push_back({s.at, ColorOf(s.color, 1.0f)});
     auto make = [&](ComPtr<ID2D1Brush> *out) {
@@ -2730,6 +2748,73 @@ void SkinView::DrawSpectrum(const Built::Spectrum &place, const skin::Text &text
             solid->SetColor(ColorAt(a.stops, Mirrored(share + 2.0f * phase)));
         return brush;
     };
+
+    if (a.mode == skin::Mode::Ring) {
+        // Bars round a circle in the box, the first at the top and on clockwise: out from the inner
+        // circle (up), in from the outer one (down), or both ways from the circle between them. Each
+        // is drawn as a bar standing up from the centre in a frame of its own, turned to its place. A
+        // vertical gradient is laid along each bar in that frame (Brushes), so it turns with it; a
+        // horizontal one is turned back, so that it lies across the box as it does under bars in a row.
+        float inner = 0.0f, outer = 0.0f;
+        RingOf(box, a, &inner, &outer);
+        const float room = outer - inner;
+        const D2D1_POINT_2F centre = D2D1::Point2F((box.left + box.right) / 2.0f, (box.top + box.bottom) / 2.0f);
+        auto radial = [&](float share, float *nearest, float *farthest) {
+            const float h = share * room;
+            if (a.direction == skin::Direction::Down) *nearest = outer - h, *farthest = outer;
+            else if (a.direction == skin::Direction::Both) *nearest = (inner + outer - h) / 2.0f, *farthest = (inner + outer + h) / 2.0f;
+            else *nearest = inner, *farthest = inner + h;
+        };
+        const float turn = 360.0f / (float)n;  // degrees
+        // As wide as the room between neighbours on the inner circle leaves, so that none meet there.
+        const float chord = 2.0f * std::max(inner, 1.0f) * std::sin(3.14159265f / (float)n);
+        const float bar = std::max(1.0f, chord * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));
+        const float corner = std::clamp(text.radius, 0.0f, 0.5f) * bar;
+        const bool across = place.linear && a.gradient == skin::Gradient::Horizontal;
+        D2D1_MATRIX_3X2_F before;
+        dc_->GetTransform(&before);
+        // Turns the frame to the bar at `j`, and a gradient across the box back with it.
+        auto frame = [&](int j, ID2D1Brush *brush) {
+            const D2D1::Matrix3x2F m = D2D1::Matrix3x2F::Rotation(turn * (float)j) * D2D1::Matrix3x2F::Translation(centre.x, centre.y);
+            dc_->SetTransform(m * before);
+            if (!across) return;
+            D2D1::Matrix3x2F back = m;
+            if (back.Invert()) brush->SetTransform(back);
+        };
+        for (int j = 0; j < n; ++j) {
+            const float share = reach(levels, bandAt(j));
+            float nearest = 0.0f, farthest = 0.0f;
+            radial(share, &nearest, &farthest);
+            ID2D1Brush *brush = paint(place.fill.Get(), share);
+            frame(j, brush);
+            const float r = std::min(corner, (farthest - nearest) / 2.0f);
+            dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(-bar / 2.0f, -farthest, bar / 2.0f, -nearest), r, r), brush);
+        }
+        if (a.peak > 0.0f && place.peak) {
+            // A short mark just beyond each bar's highest recent reach, kept inside the ring.
+            place.peak->SetOpacity(alpha * std::clamp(a.peak, 0.0f, 1.0f));
+            const float mark = std::max(1.5f, std::min(bar * 0.45f, room * 0.05f)), lift = std::max(1.0f, mark * 0.8f);
+            const float r = std::min(corner, mark / 2.0f);
+            auto draw = [&](float from, ID2D1Brush *brush) {
+                from = std::clamp(from, inner, std::max(inner, outer - mark));
+                dc_->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(-bar / 2.0f, -(from + mark), bar / 2.0f, -from), r, r), brush);
+            };
+            for (int j = 0; j < n; ++j) {
+                const float share = reach(peaks, bandAt(j));
+                float nearest = 0.0f, farthest = 0.0f;
+                radial(share, &nearest, &farthest);
+                ID2D1Brush *brush = paint(place.peak.Get(), share);
+                frame(j, brush);
+                if (a.direction != skin::Direction::Down) draw(farthest + lift, brush);
+                if (a.direction != skin::Direction::Up) draw(nearest - lift - mark, brush);
+            }
+        }
+        dc_->SetTransform(before);
+        if (across)
+            for (ID2D1Brush *brush : {place.fill.Get(), place.peak.Get()})
+                if (brush) brush->SetTransform(D2D1::Matrix3x2F::Identity());
+        return;
+    }
 
     if (a.mode == skin::Mode::Bars) {
         const float bar = std::max(1.0f, slot * (1.0f - std::clamp(a.gap, 0.0f, 0.95f)));

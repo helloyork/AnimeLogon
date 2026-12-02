@@ -120,7 +120,7 @@ enum class Op : unsigned char {
 
 enum class Builtin {
     Floor, Ceil, Abs, Min, Max, Sqrt, Sin, Cos, Atan, Round, Clamp, Lerp,
-    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate,
+    Upper, Lower, Sub, Len, Format, ToString, ToNumber, Tween, Spring, Days, Translate, TimeAt,
 };
 
 struct Node {
@@ -169,7 +169,7 @@ const BuiltinInfo kBuiltins[] = {
     {L"string.format", Builtin::Format, 1, -1}, {L"tostring", Builtin::ToString, 1, 1},
     {L"tonumber", Builtin::ToNumber, 1, 1},  {L"tween", Builtin::Tween, 1, 2},
     {L"spring", Builtin::Spring, 1, 3},      {L"days", Builtin::Days, 1, 1},
-    {L"t", Builtin::Translate, 1, 2},
+    {L"t", Builtin::Translate, 1, 2},        {L"Time.at", Builtin::TimeAt, 1, 1},
 };
 
 const BuiltinInfo *FindBuiltin(const std::wstring &name) {
@@ -728,13 +728,14 @@ bool ContainsOp(const std::vector<Node> &nodes, int index, Op op, int skip) {
     return false;
 }
 
-bool ContainsDays(const std::vector<Node> &nodes, int index) {
+// Whether the expression from `index` calls the built-in function `builtin`.
+bool ContainsCall(const std::vector<Node> &nodes, int index, Builtin builtin) {
     if (index < 0) return false;
     const Node &node = nodes[index];
-    if (node.op == Op::Call && node.builtin == Builtin::Days) return true;
-    if (ContainsDays(nodes, node.a) || ContainsDays(nodes, node.b)) return true;
+    if (node.op == Op::Call && node.builtin == builtin) return true;
+    if (ContainsCall(nodes, node.a, builtin) || ContainsCall(nodes, node.b, builtin)) return true;
     for (int item : node.items)
-        if (ContainsDays(nodes, item)) return true;
+        if (ContainsCall(nodes, item, builtin)) return true;
     return false;
 }
 
@@ -821,9 +822,12 @@ bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring 
     } else {
         e.paths_ = CollectPaths(e.nodes_, root);
     }
-    // days() counts from today, which it reads from Time: what reads it changes with the day.
-    if (ContainsDays(e.nodes_, root) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.day") == e.paths_.end())
+    // days() counts from today, which it reads from Time: what reads it changes with the day. Time.at()
+    // reads the time, somewhere else.
+    if (ContainsCall(e.nodes_, root, Builtin::Days) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.day") == e.paths_.end())
         e.paths_.push_back(L"Time.day");
+    if (ContainsCall(e.nodes_, root, Builtin::TimeAt) && std::find(e.paths_.begin(), e.paths_.end(), L"Time.at") == e.paths_.end())
+        e.paths_.push_back(L"Time.at");
     // tween() and spring() wrap a whole attribute value.
     const Node &top = e.nodes_[root];
     const bool topMotion = mode == Mode::Value && top.op == Op::Call && (top.builtin == Builtin::Tween || top.builtin == Builtin::Spring);
@@ -1138,6 +1142,7 @@ private:
             case Builtin::Tween:
             case Builtin::Spring: return args[0];
             case Builtin::Translate: return scope_.Translate(args[0], args.size() > 1 ? args[1] : Value());
+            case Builtin::TimeAt: return scope_.TimeAt(args[0]);
         }
         return {};
     }
@@ -1154,6 +1159,8 @@ Value Scope::Translate(const Value &key, const Value &) const {
     if (key.type() != Value::Type::String && key.type() != Value::Type::Number) return {};
     return Value::String(ToText(key));
 }
+
+Value Scope::TimeAt(const Value &) const { return {}; }
 
 Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget, Watch *watch) {
     if (expression.root_ < 0 || expression.mode_ != Mode::Value) return {};

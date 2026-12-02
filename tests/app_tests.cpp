@@ -1092,6 +1092,40 @@ const json::Value *Offered(const json::Value &instance, const std::wstring &key)
 
 }  // namespace
 
+// A format 2 setting written in an option of a choice is told to the page with the choice it shows
+// under and the option it shows for; one in a switch with no option; the choice itself under nothing.
+// The built-in text and stacked clock components write theirs so.
+TEST(AppLibraryTellsThePageTheOptionASettingShowsFor) {
+    FakeStores s = Stores();
+    std::string text, stacked;
+    CHECK(BuiltInSource(L"text", &text) && BuiltInSource(L"clock_stacked", &stacked));
+    s.store.components[L"0a1a0a1a0a1a0a1a"] = text;
+    s.store.components[L"0b1b0b1b0b1b0b1b"] = stacked;
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"words\" ref=\"0a1a0a1a0a1a0a1a\"/><component id=\"time\" ref=\"0b1b0b1b0b1b0b1b\"/></theme>";
+    app::Library l(s);
+    l.Open(kThemeU);
+    json::Value v = Opened(l);
+    const json::Value *words = ById(v[L"instances"], L"id", L"words"), *time = ById(v[L"instances"], L"id", L"time");
+    CHECK(words && time);
+    if (!words || !time) return;
+    auto setting = [](const json::Value &instance, const wchar_t *id) { return ById(instance[L"settings"], L"id", id); };
+    auto under = [&](const json::Value &instance, const wchar_t *id, const wchar_t *parent, const wchar_t *option) {
+        const json::Value *s = setting(instance, id);
+        return s && (*s)[L"parent"].Str() == parent && (*s)[L"whileOption"].Str() == option && !(*s)[L"whileOff"].Bool();
+    };
+    CHECK(under(*words, L"stroke", L"look", L"outline"));
+    CHECK(under(*words, L"gradient", L"look", L"gradient") && under(*words, L"gradient_direction", L"look", L"gradient"));
+    CHECK(under(*words, L"layout.speed", L"layout.overflow", L"marquee") && under(*words, L"layout.leading", L"layout.overflow", L"wrap"));
+    CHECK(setting(*words, L"layout.speed") && (*setting(*words, L"layout.speed"))[L"groupId"].Str() == L"layout");
+    CHECK(setting(*words, L"look") && (*setting(*words, L"look"))[L"parent"].IsNull() && (*setting(*words, L"look"))[L"whileOption"].IsNull());
+    CHECK(setting(*words, L"plate_strength") && (*setting(*words, L"plate_strength"))[L"parent"].Str() == L"plate" &&
+          (*setting(*words, L"plate_strength"))[L"whileOption"].IsNull());
+    CHECK(under(*time, L"gradient", L"look", L"gradient") && under(*time, L"gradient_direction", L"look", L"gradient"));
+    // The outline's width serves two of the clock's styles, so it is under nothing.
+    CHECK(setting(*time, L"stroke") && (*setting(*time, L"stroke"))[L"parent"].IsNull());
+}
+
 // The clock's backdrop switch is a switch with a slider for how strong the backdrop is, which shows
 // while the switch is on and starts at the switch's own value; the backdrop's opacity is not offered
 // again among the parts. Turning the switch clears the slider's value, and undo brings it back.

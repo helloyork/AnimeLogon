@@ -252,11 +252,13 @@ export interface Setting {
   group?: string;     // a scene setting's group in the settings, as the scene names it
   shown?: boolean;    // false: another of the scene's settings hides it for now
   // A format 2 setting's place on the component's page: the group it is in (Instance.groups), the
-  // switch it shows under -- while that switch is on, or off with `whileOff` -- and the setting whose
-  // value it takes until set, by key and as that setting is called.
+  // switch it shows under -- while that switch is on, or off with `whileOff` -- or the choice it
+  // shows under while the option `whileOption` is chosen, and the setting whose value it takes until
+  // set, by key and as that setting is called.
   groupId?: string;
   parent?: string;
   whileOff?: boolean;
+  whileOption?: string;
   follows?: string;
   followsLabel?: string;
   // A format 2 number's unit as its component declares it, and whether it says None at 0.

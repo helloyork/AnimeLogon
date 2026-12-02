@@ -107,6 +107,10 @@ public:
     D2D1_COLOR_F decoration{};
     float thickness = 0.0f;  // 0: the font's
     float ascent = 0.0f;     // pixels, for an overline
+    // visibility: hidden, which words take from the element they are in (it is inherited): they keep
+    // their room in the line, and nothing of them -- letters, outline, shadows, decorations -- is
+    // drawn.
+    bool hidden = false;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void **out) override {
         if (id == __uuidof(IUnknown)) {
@@ -817,7 +821,9 @@ private:
         const css::Style &s = item->box->style;
         float ratio = s.aspectRatio;
         if (ratio <= 0) ratio = YGNodeStyleGetAspectRatio(node);
-        if (!(ratio > 0)) ratio = item->box->tag == L"spectrum" || item->box->tag == L"chart" ? 4.0f : 1.0f;
+        // A spectrum is a band four times as wide as it is tall, but a ring is round; a chart is a band.
+        const bool ring = item->box->item && item->box->item->spectrum && item->box->item->audio.mode == skin::Mode::Ring;
+        if (!(ratio > 0)) ratio = (item->box->tag == L"spectrum" && !ring) || item->box->tag == L"chart" ? 4.0f : 1.0f;
         float h = hm == YGMeasureModeExactly ? height : 0.0f;
         float w = wm == YGMeasureModeExactly ? width : 0.0f;
         if (wm != YGMeasureModeExactly && hm != YGMeasureModeExactly) h = item->em, w = h * ratio;
@@ -980,6 +986,7 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
         // Its ink: colour, outline, shadows; the decoration of the inline box it is in is set below.
         // An inline box's opacity fades its words, their outline and shadows with them.
         Ink *ink = new Ink;
+        ink->hidden = s.visibility != css::Visibility::Visible;
         ink->color = ColorF(s.color, r.opacity);
         const float strokeWidth = u_.Px(s.textStrokeWidth);
         if (strokeWidth > 0) {
@@ -1183,6 +1190,7 @@ public:
     HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *context, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run,
                                            const DWRITE_GLYPH_RUN_DESCRIPTION *, IUnknown *effect) override {
         const Ink *ink = effect ? static_cast<const Ink *>(effect) : nullptr;
+        if (ink && ink->hidden) return S_OK;
         const D2D1_COLOR_F color = ink ? ink->color : D2D1::ColorF(1, 1, 1, 1);
         ComPtr<ID2D1PathGeometry> outline;
         auto geometry = [&]() -> ID2D1PathGeometry * {
@@ -1292,6 +1300,7 @@ private:
 
     HRESULT Line(float x, float y, float width, float thickness, IUnknown *effect) {
         const Ink *ink = effect ? static_cast<const Ink *>(effect) : nullptr;
+        if (ink && ink->hidden) return S_OK;
         ComPtr<ID2D1SolidColorBrush> brush;
         if (FAILED(dc_->CreateSolidColorBrush(ink ? ink->decoration : D2D1::ColorF(1, 1, 1, 1), &brush))) return S_OK;
         const float t = ink && ink->thickness > 0 ? ink->thickness : thickness;
@@ -2501,7 +2510,8 @@ private:
         }
         for (const Paragraph::Span &span : p.spans) {
             const css::Style &s = span.box->style;
-            if (s.backgroundColor.a <= 0 && s.Backgrounds().empty()) continue;
+            // A hidden inline element paints no background behind its words, as it paints no words.
+            if (s.visibility != css::Visibility::Visible || (s.backgroundColor.a <= 0 && s.Backgrounds().empty())) continue;
             UINT32 count = 0;
             p.layout->HitTestTextRange(span.start, span.length, at.x, at.y, nullptr, 0, &count);
             std::vector<DWRITE_HIT_TEST_METRICS> hits(count);

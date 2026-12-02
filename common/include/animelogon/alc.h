@@ -50,8 +50,9 @@ constexpr size_t kMaxLabel = 80;
 // --- settings: what each placement of the component can adjust ------------------------------
 //
 // <settings> is laid out as the component's page in the theme editor is. A setting written straight
-// in it is on the first card; one written in a <toggle> shows under that switch; a <group> is a card
-// of its own, and in <properties> a row of the Properties card that opens to a page. A ready-made
+// in it is on the first card; one written in a <toggle> shows under that switch, and one written in
+// an <option> of a <choice> under that choice while the option is chosen; a <group> is a card of its
+// own, and in <properties> a row of the Properties card that opens to a page. A ready-made
 // group (Preset) is a group whose settings AnimeLogon fixes, so that a <panel> naming it in `extend`
 // can be drawn with them. A setting in a group is read as Settings.<group>.<id> and kept under
 // <group>.<id>.
@@ -80,8 +81,11 @@ struct Setting {
     // item's <field> an option (OptionsFrom). Empty for none.
     std::wstring from;
     std::wstring group;   // the id of the group it is in; empty at the top level
-    std::wstring parent;  // the key of the <toggle> it is written in; empty for none
+    std::wstring parent;  // the key of the <toggle> or the <choice> it is written in; empty for none
     bool whileOff = false;  // in a toggle: shown while the switch is off (while="off"), not on
+    // In a choice: the value of the <option> it is written in, shown while that option is chosen.
+    // Empty for one written in a toggle or nowhere.
+    std::wstring whileOption;
     // default={Settings...}: the key of the setting of the same kind whose value in effect it takes
     // while the placement keeps none of its own. Empty for a default written out.
     std::wstring follows;

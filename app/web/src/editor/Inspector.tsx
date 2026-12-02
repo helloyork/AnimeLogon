@@ -610,16 +610,17 @@ function SignInList() {
 
 /* --- a format 2 component's settings, laid out as its <settings> is --- */
 // The settings in the order written, each switch with those written in it under it while it is in
-// their state: on, or off for those written while="off".
+// their state -- on, or off for those written while="off" -- and each choice with those written in
+// the option chosen.
 function settingFields(inst: Instance, list: Setting[], viewKey?: (st: Setting) => string | undefined) {
   const out: ReactNode[] = [];
   for (const st of list) {
     if (st.parent) continue;
     out.push(<SettingField key={st.id} instId={inst.id} setting={st} viewKey={viewKey?.(st)} onReset={k => clearValues(inst.id, k)} />);
-    if (st.kind !== 'toggle') continue;
-    const on = st.value === 'on';
+    if (st.kind !== 'toggle' && st.kind !== 'choice') continue;
+    const shown = (c: Setting) => (st.kind === 'toggle' ? (st.value === 'on') !== !!c.whileOff : c.whileOption === st.value);
     for (const c of list)
-      if (c.parent === st.id && on !== !!c.whileOff)
+      if (c.parent === st.id && shown(c))
         out.push(<SettingField key={c.id} instId={inst.id} setting={c} sub viewKey={viewKey?.(c)} onReset={k => clearValues(inst.id, k)} />);
   }
   return out;

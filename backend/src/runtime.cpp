@@ -232,6 +232,8 @@ bool Runtime::Start(const Message &start) {
     OpenApi();
     // Locale and t(): the component's words in the lock screen's language, from its own tables.
     state_->Protected([&](lua_State *L) { luaenv::SetWords(L, decl_ ? &*decl_ : nullptr, start.locale); });
+    // Time.at and Time.offset: the time in other time zones, its words as the clock's.
+    state_->Protected([&](lua_State *L) { luaenv::SetTime(L, start.clock, start.locale); });
     SetBlock(Block::Store, store_);
     SetBlock(Block::Private, priv_);
     SetSecrets(secrets_);

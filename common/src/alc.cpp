@@ -2345,11 +2345,13 @@ private:
 
     // --- <settings>: the component's page in the theme editor, as a tree (alc.h) -----------
 
-    // Where a setting is written: in which group, whether in <properties>, under which switch.
+    // Where a setting is written: in which group, whether in <properties>, under which switch or
+    // which option of a choice.
     struct Place {
         std::wstring group;       // the group's id; empty at the top level
         bool properties = false;  // somewhere in <properties>
-        std::wstring parent;      // the key of the <toggle> it is written in
+        std::wstring parent;      // the key of the <toggle> or the <choice> it is written in
+        std::wstring option;      // in a choice: the value of the <option> it is written in
     };
     // What a setting or a group names elsewhere in <settings>, checked once it is all read: the
     // setting a default follows (default={Settings...}), the switch a group carries (toggle={...}).
@@ -2564,9 +2566,12 @@ private:
         if (s.detail.size() > 200 || HasControl(s.detail)) return Fail(eat, L"the detail of " + s.id + L" is too long");
         if (const std::wstring *w = e.Find(L"while")) {
             if (place.parent.empty()) return Fail(eat, L"while is for a setting written in a <toggle>: while=\"off\" shows it while the switch is off");
+            if (!place.option.empty())
+                return Fail(eat, L"while is for a setting written in a <toggle>; one written in an <option> shows while that option is chosen");
             if (*w != L"on" && *w != L"off") return Fail(eat, L"while is on or off");
             s.whileOff = *w == L"off";
         }
+        s.whileOption = place.option;
         const bool numeric = s.kind == SettingKind::Number;
         if (!numeric && s.kind != SettingKind::Text && (e.Find(L"min") || e.Find(L"max") || e.Find(L"step")))
             return Fail(eat, L"only a number or a text takes min, max or step");
@@ -2592,23 +2597,31 @@ private:
             if (!ParseNumber(Get(e, L"max"), &n) || n < 1 || n > 128 || n != std::floor(n)) return Fail(eat, L"a text's max is 1 to 128");
             s.length = static_cast<size_t>(n);
         }
-        // A choice holds its options; a toggle may hold the settings shown under it.
-        std::vector<const xml::Element *> under;
+        // A choice holds its options, each of which may hold the settings shown under the choice while
+        // it is chosen; a toggle may hold the settings shown under it. Settings written in either hold
+        // none of their own. `under` pairs each with the value of the option it is written in, empty
+        // for one written in a toggle.
+        std::vector<std::pair<std::wstring, const xml::Element *>> under;
+        const std::wstring in = place.option.empty() ? L"a toggle" : L"an <option>";
         for (const xml::Element &o : e.children) {
             const size_t oat = starts_[o.line - 1];
             if (s.kind == SettingKind::Toggle && o.name != L"option") {
-                if (!place.parent.empty()) return Fail(oat, L"a toggle in a toggle holds nothing");
-                under.push_back(&o);
+                if (!place.parent.empty()) return Fail(oat, L"a toggle in " + in + L" holds nothing");
+                under.emplace_back(L"", &o);
                 continue;
             }
             if (s.kind != SettingKind::Choice || o.name != L"option")
-                return Fail(oat, L"only a choice holds <option>s, and only a toggle holds settings");
+                return Fail(oat, L"only a choice holds <option>s, and only a toggle or an <option> holds settings");
             if (!OnlyAttributes(o, {L"value", L"label"})) return false;
             Option option{Get(o, L"value"), Get(o, L"label")};
             if (option.value.empty() || option.value.size() > 64 || HasControl(option.value) || option.label.empty() || option.label.size() > kMaxLabel)
                 return Fail(oat, L"an option needs a value and a label");
             if (std::any_of(s.options.begin(), s.options.end(), [&](const Option &x) { return x.value == option.value; }))
                 return Fail(oat, L"the option " + option.value + L" is written twice");
+            for (const xml::Element &u : o.children) {
+                if (!place.parent.empty()) return Fail(starts_[u.line - 1], L"the options of a choice in " + in + L" hold nothing");
+                under.emplace_back(option.value, &u);
+            }
             s.options.push_back(std::move(option));
         }
         if (s.kind == SettingKind::Choice && s.options.empty() && s.from.empty()) return Fail(eat, L"the choice " + s.id + L" needs options");
@@ -2635,11 +2648,13 @@ private:
         if (follows.empty() && !IsValue(s, s.fallback)) return Fail(eat, L"the default of " + s.id + L" is not a value it can take");
         const std::wstring key = s.id;
         if (!AddSetting(std::move(s), eat)) return false;
+        // Those written in it, in the order written, after it.
         Place inside = place;
         inside.parent = key;
-        for (const xml::Element *u : under) {
+        for (const auto &[option, u] : under) {
             if (u->name == L"group" || u->name == L"properties" || PresetOf(u->name) != Preset::None)
-                return Fail(starts_[u->line - 1], L"a toggle holds settings, not <" + u->name + L">");
+                return Fail(starts_[u->line - 1], (option.empty() ? L"a toggle" : L"an <option>") + std::wstring(L" holds settings, not <") + u->name + L">");
+            inside.option = option;
             if (!SettingOf(*u, inside)) return false;
         }
         return true;

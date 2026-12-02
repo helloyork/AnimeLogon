@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "animelogon/alctext.h"
+#include "animelogon/zones.h"
 #include "animelogon/backendhost.h"
 #include "animelogon/components.h"
 #include "animelogon/fronthost.h"
@@ -1250,6 +1251,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     animelogon::front::Screen::Options frontOptions;
     frontOptions.locale = animelogon::alc::LocaleValue(
         animelogon::alc::LocaleOf(animelogon::FormatFor(format, settings.clock.locale), settings.clock), nullptr);
+    frontOptions.clockFormat = animelogon::zones::ClockValue(animelogon::FormatFor(format, settings.clock.locale), settings.clock);
     frontOptions.keep = !opt.windowed;
     if (!opt.windowed) frontOptions.health = animelogon::paths::DataDir() + L"\\frontend-health.ini";
     frontOptions.log = [](const std::wstring &component, const std::wstring &line, bool notable) {

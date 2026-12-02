@@ -91,6 +91,9 @@ struct Message {
     // Start: what the script reads as Locale, the lock screen's language and its regional ways
     // (alc::LocaleValue without a component: the sandbox works out `resolved` itself); nil for none.
     expr::Value locale;
+    // Start: the clock's format and style (zones::ClockValue), which Time.at writes its words in; nil
+    // for the standard format of Locale's language.
+    expr::Value clock;
     // Event: the function; Key: the key; Bind: the variable; Signal: its name; Call: the backend's
     // function; Act: the action; Reply: why it failed; Failed, Log, Timeout: words.
     std::wstring text;

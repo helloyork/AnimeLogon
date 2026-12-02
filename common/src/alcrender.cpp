@@ -14,6 +14,7 @@
 #include "animelogon/alctext.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/secure.h"
+#include "animelogon/zones.h"
 
 namespace animelogon::alc {
 namespace {
@@ -37,7 +38,8 @@ int Weekday(int y, int m, int d) {
     return sunday0 == 0 ? 7 : sunday0;
 }
 
-Value TimeTable(const Moment &m) {
+// `instant` is the moment the clock's time is (zones::MomentOf).
+Value TimeTable(const Moment &m, uint64_t instant) {
     const SYSTEMTIME &t = m.local;
     expr::Table time;
     Put(time, L"hour", Value::Number(t.wHour));
@@ -57,6 +59,8 @@ Value TimeTable(const Moment &m) {
     // The clock's language as a locale name (zh-CN, ja-JP, en-US), for words a component brings in
     // several languages of its own.
     Put(time, L"language", Value::String(m.format.locale));
+    // This computer's offset from UTC, in minutes. Time.at(zone) is a function (Roots::TimeAt).
+    Put(time, L"offset", Value::Number(zones::OffsetOf(t, instant)));
     return TableOf(std::move(time));
 }
 
@@ -311,8 +315,8 @@ Value SessionTable(const Moment &m) {
 class Roots : public expr::Scope {
 public:
     Roots(const Moment &m, const Component &c, const Value &settings, const std::vector<std::pair<std::wstring, std::wstring>> &views)
-        : moment_(m), component_(c), order_(TableOrder(c, m.format.locale)) {
-        roots_[L"Time"] = TimeTable(m);
+        : moment_(m), component_(c), order_(TableOrder(c, m.format.locale)), instant_(zones::MomentOf(m.local, m.utc)) {
+        roots_[L"Time"] = TimeTable(m, instant_);
         roots_[L"Battery"] = BatteryTable(m);
         roots_[L"Power"] = PowerTable(m);
         roots_[L"Media"] = MediaTable(m);
@@ -382,6 +386,25 @@ public:
     // t(): the component's words in the clock's language, down the tables TableOrder gave for it.
     Value Translate(const Value &key, const Value &args) const override { return alc::Translate(component_, order_, key, args); }
 
+    // Time.at(zone): the time in a time zone at this moment, its words as Time's. One table for each
+    // zone an evaluation asks for, kept while it lasts, so that the same zone is the same table and
+    // the Tracker knows each as Time's (Zoned).
+    Value TimeAt(const Value &zone) const override {
+        if (zone.type() != Value::Type::String) return {};
+        const auto it = zoned_.find(zone.string());
+        if (it != zoned_.end()) return it->second;
+        if (zoned_.size() >= kMaxZones) return {};
+        Value v = zones::At(zone, instant_, moment_.local, moment_.format, moment_.style);
+        zoned_.emplace(zone.string(), v);
+        return v;
+    }
+    // Whether `t` is a table Time.at gave in this evaluation.
+    bool Zoned(const expr::Table *t) const {
+        for (const auto &[name, v] : zoned_)
+            if (v.table() == t) return true;
+        return false;
+    }
+
     // A root's table as this moment gives it; null for a name that is not one.
     const expr::Table *Table(std::wstring_view name) const {
         const auto it = roots_.find(name);
@@ -389,9 +412,14 @@ public:
     }
 
 private:
+    // The zones one evaluation may ask the time in; past them Time.at gives nil.
+    static constexpr size_t kMaxZones = 64;
+
     const Moment &moment_;
     const Component &component_;
     std::vector<int> order_;
+    uint64_t instant_;  // the moment the clock's time is (zones::MomentOf)
+    mutable std::map<std::wstring, Value, std::less<>> zoned_;
     mutable Value locale_;
     std::map<std::wstring, Value, std::less<>> roots_;
     const expr::Table *script_ = nullptr;
@@ -402,7 +430,7 @@ private:
 // The roots' tables are new for each evaluation, so a table is known as a root by its address.
 class Tracker : public expr::Watch {
 public:
-    explicit Tracker(const Roots &roots) {
+    explicit Tracker(const Roots &roots) : rootsOf_(roots) {
         for (const wchar_t *name : {L"Time", L"Battery", L"Power", L"Media", L"System", L"Network", L"Keyboard", L"User",
                                     L"Notifications", L"Calendar", L"Focus"})
             if (const expr::Table *t = roots.Table(name)) roots_.emplace_back(t, name);
@@ -423,10 +451,11 @@ public:
     const Reads &read() const { return read_; }
 
 private:
+    // The root a table is, by its address; a zone's time (Time.at) is Time's.
     const wchar_t *RootOf(const expr::Table *table) const {
         for (const auto &[t, name] : roots_)
             if (t == table) return name;
-        return nullptr;
+        return rootsOf_.Zoned(table) ? L"Time" : nullptr;
     }
 
     void Note(std::wstring_view root, std::wstring_view field, bool whole) {
@@ -463,6 +492,7 @@ private:
         }
     }
 
+    const Roots &rootsOf_;
     std::vector<std::pair<const expr::Table *, const wchar_t *>> roots_;
     Reads read_;
 };
@@ -493,6 +523,7 @@ public:
     Value Translate(const Value &key, const Value &args) const override {
         return parent_ ? parent_->Translate(key, args) : expr::Scope::Translate(key, args);
     }
+    Value TimeAt(const Value &zone) const override { return parent_ ? parent_->TimeAt(zone) : expr::Scope::TimeAt(zone); }
 
 private:
     const expr::Scope *parent_;

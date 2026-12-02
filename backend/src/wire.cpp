@@ -247,6 +247,7 @@ std::string Encode(const Message &m) {
     }
     w.Value(m.policy);
     w.Value(m.locale);
+    w.Value(m.clock);
     w.Bytes(m.bytes);
     return w.take();
 }
@@ -316,7 +317,7 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Text(&id) || !r.Text(&value)) return done(false);
         m.secrets[std::move(id)] = std::move(value);
     }
-    if (!r.Value(&m.policy) || !r.Value(&m.locale) || !r.Bytes(&m.bytes) || !r.End()) return done(false);
+    if (!r.Value(&m.policy) || !r.Value(&m.locale) || !r.Value(&m.clock) || !r.Bytes(&m.bytes) || !r.End()) return done(false);
 
     *out = std::move(m);
     return true;
