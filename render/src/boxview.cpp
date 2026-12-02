@@ -16,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <utility>
 
 #include "animelogon/files.h"
 #include "animelogon/log.h"
@@ -66,6 +67,9 @@ public:
         D2D1_COLOR_F color;
     };
     std::vector<Shade> shadows;  // first on top, as CSS lists them
+    // The inline elements around the words whose background fills their letters (background-clip:
+    // text), outermost first: Fills::spans has what each paints.
+    std::vector<const skin::Box *> clips;
     bool overline = false;
     D2D1_COLOR_F decoration{};
     float thickness = 0.0f;  // 0: the font's
@@ -90,6 +94,37 @@ public:
 private:
     std::atomic<ULONG> refs_{1};
 };
+
+// A background that fills letters (background-clip: text): what it paints, in the panel bitmap's
+// pixels, and the part of the bitmap it may cover, beyond which it is empty.
+struct Fill {
+    ComPtr<ID2D1Image> image;
+    D2D1_RECT_F area{};
+};
+
+// The backgrounds the letters being drawn are filled with, outermost first: those of the elements
+// being painted, which fill every word inside them, and those of the paragraph's inline elements,
+// which fill the words of their own span (Ink::clips). The Painter's drawing context.
+struct Fills {
+    std::vector<Fill> blocks;
+    std::map<const skin::Box *, Fill> spans;
+};
+
+// The box an element's background colour is cut to: its bottom layer's, as CSS says, or with no
+// picture or gradient the first box background-clip names.
+css::BoxEdge ColorClip(const css::Style &s, const std::vector<css::BackgroundLayer> &layers) {
+    if (!layers.empty()) return layers.back().clip;
+    return s.backgroundClip.empty() ? css::BoxEdge::Border : s.backgroundClip.front();
+}
+
+// Whether any of an element's background fills its letters rather than its box.
+bool Lettered(const css::Style &s) {
+    if (s.backgroundColor.a <= 0 && s.backgroundImage.empty()) return false;
+    const std::vector<css::BackgroundLayer> layers = s.Backgrounds();
+    if (s.backgroundColor.a > 0 && ColorClip(s, layers) == css::BoxEdge::Text) return true;
+    return std::any_of(layers.begin(), layers.end(),
+                       [](const css::BackgroundLayer &l) { return l.clip == css::BoxEdge::Text && l.image.kind != css::Image::Kind::None; });
+}
 
 // An inline box in a paragraph (inline-block, img, svg, button ...): DirectWrite lays it out as a
 // character of its size; where it lands is noted for painting it there.
@@ -916,6 +951,10 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
             ink->shadows.push_back({u_.Px(sh.x), u_.Px(sh.y), u_.Px(sh.blur), ColorF(sh.currentColor ? s.color : sh.color, r.opacity)});
         ink->ascent = MetricsOf(s).ascent * px;
         ink->decoration = ColorF(s.color, r.opacity);
+        // The inline elements whose background fills these words' letters (spans open outermost first).
+        for (const Paragraph::Span &span : p.spans)
+            if (span.start <= r.start && r.start + r.length <= span.start + span.length && Lettered(span.box->style))
+                ink->clips.push_back(span.box);
         p.layout->SetDrawingEffect(ink, range);
         ink->Release();
     }
@@ -1090,7 +1129,10 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run,
+    // `context` is the Fills the letters take (null for none): backgrounds painted as part of their
+    // fill, over their shadows and under their colour, inside their outline unless paint-order puts
+    // the outline first.
+    HRESULT STDMETHODCALLTYPE DrawGlyphRun(void *context, FLOAT x, FLOAT y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run,
                                            const DWRITE_GLYPH_RUN_DESCRIPTION *, IUnknown *effect) override {
         const Ink *ink = effect ? static_cast<const Ink *>(effect) : nullptr;
         const D2D1_COLOR_F color = ink ? ink->color : D2D1::ColorF(1, 1, 1, 1);
@@ -1130,6 +1172,12 @@ public:
             dc_->SetTransform(before);
         };
         if (ink && ink->strokeFirst) strokeIt();
+        if (const Fills *fills = static_cast<const Fills *>(context)) {
+            for (const Fill &f : fills->blocks) Letters(f, x, y, mode, run);
+            if (ink)
+                for (const skin::Box *box : ink->clips)
+                    if (const auto it = fills->spans.find(box); it != fills->spans.end()) Letters(it->second, x, y, mode, run);
+        }
         if (fill) dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, fill.Get(), mode);
         if (!(ink && ink->strokeFirst)) strokeIt();
         if (ink && ink->overline) {
@@ -1179,6 +1227,20 @@ public:
     ComPtr<ID2D1StrokeStyle> round_;
 
 private:
+    // Fills a glyph run with a background painted in the panel bitmap's pixels. An image brush puts
+    // the top left of the part of the image it takes at its own origin: moved back there, and through
+    // the inverse of the transform the run is drawn through, each pixel takes the background's own.
+    void Letters(const Fill &f, float x, float y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run) {
+        if (!f.image) return;
+        D2D1::Matrix3x2F back;
+        dc_->GetTransform(&back);
+        if (!back.Invert()) return;
+        const D2D1_MATRIX_3X2_F place = D2D1::Matrix3x2F::Translation(f.area.left, f.area.top) * back;
+        ComPtr<ID2D1ImageBrush> brush;
+        if (FAILED(dc_->CreateImageBrush(f.image.Get(), D2D1::ImageBrushProperties(f.area), D2D1::BrushProperties(1.0f, place), &brush))) return;
+        dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, brush.Get(), mode);
+    }
+
     HRESULT Line(float x, float y, float width, float thickness, IUnknown *effect) {
         const Ink *ink = effect ? static_cast<const Ink *>(effect) : nullptr;
         ComPtr<ID2D1SolidColorBrush> brush;
@@ -1442,6 +1504,13 @@ public:
             return;
         }
         const css::Style &s = b->style;
+        // A background cut to letters fills those of the elements in the flow alone, as CSS says.
+        if (s.position == css::Position::Absolute && !fills_.blocks.empty()) {
+            std::vector<Fill> outer = std::exchange(fills_.blocks, {});
+            Paint(item, parent, opacity);
+            fills_.blocks = std::move(outer);
+            return;
+        }
         if (!top_) top_ = b;
         const D2D1_MATRIX_3X2_F world = Transform(item, s) * parent;
         const float alpha = opacity * s.opacity;
@@ -1558,6 +1627,11 @@ private:
             Shadows(item, radii, opacity, true);
             Border(item, radii, opacity);
         }
+        // What of its background is cut to letters fills those of all it holds, from here to the end
+        // of it: made in every pass, as the top box's words are painted apart from its own background.
+        const size_t outer = fills_.blocks.size();
+        if (visible && Lettered(s))
+            if (Fill f = LetterFill(item, radii, opacity); f.image) fills_.blocks.push_back(std::move(f));
         if (own && !s.backdropFilter.empty()) Glass(item, world, radii);
         // A <button>, or an element with pointer events of its own (skin::Box::pointer): pressed and
         // hovered where it is drawn.
@@ -1584,8 +1658,35 @@ private:
             Paint(*c, world, group ? 1.0f : opacity);
         }
         dc_->SetTransform(world * base_);
+        fills_.blocks.resize(outer);
         if (clip) dc_->PopLayer(), --open_;
         if (group) dc_->PopLayer(), --open_;
+    }
+
+    // The part of a box's background cut to its letters (background-clip: text), painted as it lies
+    // in the box but cut to its border box instead, into an image in the panel bitmap's pixels that
+    // its letters are filled with (Painter::Letters). The box is in the current transform's space.
+    Fill LetterFill(const Item &item, const float radii[4][2], float opacity) {
+        Fill f;
+        ComPtr<ID2D1Image> target;
+        ComPtr<ID2D1CommandList> list;
+        dc_->GetTarget(&target);
+        if (!target || FAILED(dc_->CreateCommandList(&list))) return f;
+        dc_->SetTarget(list.Get());
+        Background(item, radii, opacity, true);
+        dc_->SetTarget(target.Get());
+        if (FAILED(list->Close())) return f;
+        D2D1_MATRIX_3X2_F all;
+        dc_->GetTransform(&all);
+        const D2D1_RECT_F &r = item.rect;
+        const D2D1_POINT_2F p[4] = {Through(all, D2D1::Point2F(r.left, r.top)), Through(all, D2D1::Point2F(r.right, r.top)),
+                                    Through(all, D2D1::Point2F(r.right, r.bottom)), Through(all, D2D1::Point2F(r.left, r.bottom))};
+        D2D1_RECT_F at = D2D1::RectF(p[0].x, p[0].y, p[0].x, p[0].y);
+        for (const auto &q : p) at = D2D1::RectF(std::min(at.left, q.x), std::min(at.top, q.y), std::max(at.right, q.x), std::max(at.bottom, q.y));
+        // A pixel more all round, empty, so that nothing beyond the box takes its edge's colour.
+        f.area = D2D1::RectF(std::floor(at.left) - 1.0f, std::floor(at.top) - 1.0f, std::ceil(at.right) + 1.0f, std::ceil(at.bottom) + 1.0f);
+        f.image = list;
+        return f;
     }
 
     // Draws what `draw` draws laid over what the panel has painted under it by `mode`
@@ -1862,11 +1963,13 @@ private:
         dc_->PopLayer();
     }
 
-    void Background(const Item &item, const float radii[4][2], float opacity) {
+    // Its background colour and layers, each cut to the box its background-clip names; `letters`:
+    // those cut to its letters instead, alone and cut to its border box (LetterFill).
+    void Background(const Item &item, const float radii[4][2], float opacity, bool letters = false) {
         const css::Style &s = item.box->style;
         const D2D1_RECT_F &r = item.rect;
         auto boxOf = [&](css::BoxEdge edge, float out[4][2]) {
-            if (edge == css::BoxEdge::Border) {
+            if (edge == css::BoxEdge::Border || edge == css::BoxEdge::Text) {
                 std::copy(&radii[0][0], &radii[0][0] + 8, &out[0][0]);
                 return r;
             }
@@ -1876,17 +1979,18 @@ private:
             return D2D1::RectF(r.left + edges[3], r.top + edges[0], r.right - edges[1], r.bottom - edges[2]);
         };
         const std::vector<css::BackgroundLayer> layers = s.Backgrounds();
-        // The colour under every layer, cut to the last layer's clip box.
-        if (s.backgroundColor.a > 0) {
+        // The colour under every layer, cut to the bottom layer's clip box.
+        const css::BoxEdge colorClip = ColorClip(s, layers);
+        if (s.backgroundColor.a > 0 && (colorClip == css::BoxEdge::Text) == letters) {
             float rr[4][2];
-            const D2D1_RECT_F box = boxOf(layers.empty() ? css::BoxEdge::Border : layers.back().clip, rr);
+            const D2D1_RECT_F box = boxOf(colorClip, rr);
             const ComPtr<ID2D1Geometry> shape = Rounded(factory_, box, rr);
             const ComPtr<ID2D1Brush> brush = Solid(ColorF(s.backgroundColor, opacity));
             if (shape && brush) dc_->FillGeometry(shape.Get(), brush.Get());
         }
         for (auto it = layers.rbegin(); it != layers.rend(); ++it) {
             const css::BackgroundLayer &l = *it;
-            if (l.image.kind == css::Image::Kind::None) continue;
+            if (l.image.kind == css::Image::Kind::None || (l.clip == css::BoxEdge::Text) != letters) continue;
             float rr[4][2], ro[4][2];
             const D2D1_RECT_F clip = boxOf(l.clip, rr);
             const D2D1_RECT_F origin = boxOf(l.origin, ro);
@@ -2291,13 +2395,25 @@ private:
             std::vector<DWRITE_HIT_TEST_METRICS> hits(count);
             if (!count || FAILED(p.layout->HitTestTextRange(span.start, span.length, at.x, at.y, hits.data(), count, &count))) continue;
             float radii[4][2];
-            const ComPtr<ID2D1Brush> brush = Solid(ColorF(s.backgroundColor, opacity));
+            // Its colour behind each line's part of it, unless the colour is cut to its letters.
+            const ComPtr<ID2D1Brush> brush =
+                ColorClip(s, s.Backgrounds()) == css::BoxEdge::Text ? nullptr : Solid(ColorF(s.backgroundColor, opacity));
+            const float pt = u_.Px(s.padding[0]), pr = u_.Px(s.padding[1]), pb = u_.Px(s.padding[2]), pl = u_.Px(s.padding[3]);
+            D2D1_RECT_F all = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
             for (const auto &h : hits) {
-                const float pt = u_.Px(s.padding[0]), pr = u_.Px(s.padding[1]), pb = u_.Px(s.padding[2]), pl = u_.Px(s.padding[3]);
                 const D2D1_RECT_F r = D2D1::RectF(h.left - pl, h.top - pt, h.left + h.width + pr, h.top + h.height + pb);
+                all = D2D1::RectF(std::min(all.left, r.left), std::min(all.top, r.top), std::max(all.right, r.right), std::max(all.bottom, r.bottom));
                 Radii(s, u_, r.right - r.left, r.bottom - r.top, radii);
                 const ComPtr<ID2D1Geometry> shape = Rounded(factory_, r, radii);
                 if (shape && brush) dc_->FillGeometry(shape.Get(), brush.Get());
+            }
+            // What is cut to its letters fills them, laid out over all its lines as over one box.
+            if (Lettered(s)) {
+                Item box;
+                box.box = span.box;
+                box.rect = all;
+                Radii(s, u_, all.right - all.left, all.bottom - all.top, radii);
+                if (Fill f = LetterFill(box, radii, opacity); f.image) fills_.spans[span.box] = std::move(f);
             }
         }
         if (p.marquee) {
@@ -2311,12 +2427,14 @@ private:
                 const D2D1_POINT_2F b = Through(now, D2D1::Point2F(item.rect.right, item.rect.bottom));
                 found.tickers.push_back({D2D1::RectF(a.x, a.y - p.trimTop, b.x, b.y + p.trimBottom), p.layout, m.widthIncludingTrailingWhitespace,
                                          std::max(1.0f, u_.Px(p.block->marqueeSpeed))});
+                fills_.spans.clear();
                 return;
             }
         }
         if (opacity < 1.0f) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity), nullptr);
-        p.layout->Draw(nullptr, painter_, at.x, at.y);
+        p.layout->Draw(&fills_, painter_, at.x, at.y);
         if (opacity < 1.0f) dc_->PopLayer();
+        fills_.spans.clear();
     }
 
     ID2D1DeviceContext *dc_;
@@ -2331,6 +2449,7 @@ private:
     int open_ = 0;                    // groups and clips pushed around what is being painted
     int blends_ = 0;                  // boxes blended so far
     static constexpr int kMaxBlends = 8;
+    Fills fills_;                     // what fills the letters being painted (background-clip: text)
     Painter *painter_;
 };
 

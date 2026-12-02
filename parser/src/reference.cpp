@@ -279,7 +279,7 @@ const wchar_t *CssSection(const std::wstring &p) {
         any({L"color", L"letter-spacing", L"word-spacing", L"line-height", L"white-space", L"word-break", L"overflow-wrap",
              L"paint-order", L"line-clamp", L"-webkit-line-clamp", L"vertical-align", L"-al-marquee-speed"}))
         return L"Words";
-    if (starts(L"background")) return L"Backgrounds";
+    if (starts(L"background") || p == L"-webkit-background-clip") return L"Backgrounds";
     if (any({L"box-shadow", L"opacity", L"filter", L"backdrop-filter", L"mix-blend-mode", L"isolation"})) return L"Effects";
     if (any({L"transform", L"translate", L"rotate", L"scale", L"transform-origin"})) return L"Transforms";
     if (starts(L"transition") || starts(L"animation")) return L"Motion";
@@ -307,6 +307,13 @@ const std::map<std::wstring, std::wstring> kCssNotes = {
     {L"text-box", L"`trim-both cap alphabetic` sets a box from the top of its capitals to its baseline, as the built-in components do. Without it a line's box is as tall as in a browser."},
     {L"line-clamp", L"At most this many lines, the last cut short with an ellipsis."},
     {L"-webkit-text-stroke", L"An outline round the letters; with `paint-order: stroke` only its outer half shows."},
+    {L"background-clip",
+     L"`border-box` `padding-box` `content-box` `text`. With `text` the background fills the letters of the element's words and of the "
+     L"elements it holds (not those placed with `position: absolute`), inside its border box, instead of its box. The words' colour "
+     L"is painted over it, as in a browser: write `color: transparent` to see the background alone. It is painted as part of the "
+     L"letters, so their `text-shadow` stays beneath it and an outline with `paint-order: stroke` outside it; a browser paints the "
+     L"shadow over it. Words that scroll (`-al-marquee`) are drawn without it."},
+    {L"-webkit-background-clip", L"The same as `background-clip`."},
     {L"mix-blend-mode", L"On a panel, lays it over the wallpaper; inside one, over what the panel drew beneath it, at most 8 a panel."},
     {L"backdrop-filter", L"`blur()`: what is under the box, the wallpaper included."},
     {L"filter", L"`blur()` `brightness()` `contrast()` `grayscale()` `hue-rotate()` `invert()` `opacity()` `saturate()` `sepia()` `drop-shadow()`."},

@@ -487,6 +487,7 @@ The font, size, weight, colour, letter spacing and the rest of the words are CSS
 - **Line height.** A line's box is as tall as in a browser. For words whose box runs from the top of their capitals to their baseline, close to the letters, write `text-box: trim-both cap alphabetic`.
 - **Cutting short.** With `overflow: hidden`, `white-space: nowrap` and `text-overflow: ellipsis`, words wider than their box end in an ellipsis; `line-clamp: 3` shows three lines at most. `text-overflow: -al-marquee` scrolls them round in their box; see [Motion](#motion-marquee).
 - **Outline and glow.** `-webkit-text-stroke` draws an outline round the letters, and with `paint-order: stroke` only its outer half shows; `text-shadow` draws a glow or a shadow.
+- **Gradient letters.** `background-clip: text` has the background fill the letters rather than the element's box; with `color: transparent` as well, only the background shows, as in `background: linear-gradient(90deg, #FFD6A5, #FF8FAB); background-clip: text; color: transparent`. A glow or a shadow stays beneath the background, and an outline with `paint-order: stroke` outside the letters; see [CSS reference](css.md).
 
 <a id="markup-shadow-backdrop"></a>
 

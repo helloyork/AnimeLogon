@@ -687,11 +687,13 @@ bool RepeatOf(Values &v, std::pair<bool, bool> *out) {
     return true;
 }
 
-bool BoxEdgeOf(Values &v, BoxEdge *out) {
+// border-box, padding-box or content-box; `text` too where the box cuts the background
+// (background-clip), which only cuts.
+bool BoxEdgeOf(Values &v, BoxEdge *out, bool text = false) {
     if (v.Keyword(L"border-box")) return *out = BoxEdge::Border, true;
     if (v.Keyword(L"padding-box")) return *out = BoxEdge::Padding, true;
     if (v.Keyword(L"content-box")) return *out = BoxEdge::Content, true;
-    if (v.Keyword(L"text")) return v.Fail(L"background-clip: text is not supported");
+    if (v.Keyword(L"text")) return text ? (*out = BoxEdge::Text, true) : v.Fail(L"text is a value of background-clip, not of background-origin");
     return false;
 }
 
@@ -1562,7 +1564,10 @@ std::vector<Property> Make() {
         },
         Copy<std::vector<std::pair<Length, Length>>, &Style::backgroundPosition>);
     add(L"background-repeat", false, false, [](Style &s, Values &v) { return ListOf(v, &s.backgroundRepeat, [&](std::pair<bool, bool> *out) { return RepeatOf(v, out); }); }, Copy<std::vector<std::pair<bool, bool>>, &Style::backgroundRepeat>);
-    add(L"background-clip", false, false, [](Style &s, Values &v) { return ListOf(v, &s.backgroundClip, [&](BoxEdge *out) { return BoxEdgeOf(v, out); }); }, Copy<std::vector<BoxEdge>, &Style::backgroundClip>);
+    auto clip = [](Style &s, Values &v) { return ListOf(v, &s.backgroundClip, [&](BoxEdge *out) { return BoxEdgeOf(v, out, true); }); };
+    add(L"background-clip", false, false, clip, Copy<std::vector<BoxEdge>, &Style::backgroundClip>);
+    // The name browsers took background-clip: text under first, which gradient text is often written with.
+    add(L"-webkit-background-clip", false, false, clip, Copy<std::vector<BoxEdge>, &Style::backgroundClip>);
     add(L"background-origin", false, false, [](Style &s, Values &v) { return ListOf(v, &s.backgroundOrigin, [&](BoxEdge *out) { return BoxEdgeOf(v, out); }); }, Copy<std::vector<BoxEdge>, &Style::backgroundOrigin>);
     add(L"background", false, true,
         [](Style &s, Values &v) {
@@ -1583,6 +1588,8 @@ std::vector<Property> Make() {
                 std::pair<bool, bool> repeat{true, true};
                 BoxEdge boxes[2] = {BoxEdge::Padding, BoxEdge::Border};
                 int nboxes = 0;
+                // `text` is the clip alone; a box written with it is the origin.
+                bool text = false;
                 bool hi = false, hp = false, hr = false, hc = false;
                 while (!v.AtEnd()) {
                     const Token *t = v.Peek();
@@ -1604,7 +1611,11 @@ std::vector<Property> Make() {
                     }
                     if (!v.why().empty()) return false;
                     v.Seek(save);
-                    if (nboxes < 2 && BoxEdgeOf(v, &boxes[nboxes])) {
+                    if (!text && nboxes < 2 && v.Keyword(L"text")) {
+                        text = true;
+                        continue;
+                    }
+                    if (nboxes < (text ? 1 : 2) && BoxEdgeOf(v, &boxes[nboxes])) {
                         ++nboxes;
                         continue;
                     }
@@ -1632,7 +1643,7 @@ std::vector<Property> Make() {
                 b.backgroundPosition.push_back(position);
                 b.backgroundRepeat.push_back(repeat);
                 b.backgroundOrigin.push_back(nboxes > 0 ? boxes[0] : BoxEdge::Padding);
-                b.backgroundClip.push_back(nboxes > 1 ? boxes[1] : nboxes == 1 ? boxes[0] : BoxEdge::Border);
+                b.backgroundClip.push_back(text ? BoxEdge::Text : nboxes > 1 ? boxes[1] : nboxes == 1 ? boxes[0] : BoxEdge::Border);
                 more = v.Comma();
                 if (more && colored) return v.Fail(L"background: the colour goes in the last layer");
             }
@@ -2066,6 +2077,7 @@ const struct {
     {L"font-kerning", L"font-kerning is not supported"},
     {L"text-rendering", L"text-rendering is not supported"},
     {L"-webkit-font-smoothing", L"font smoothing is not supported"},
+    {L"-webkit-text-fill-color", L"-webkit-text-fill-color is not supported: use color (color: transparent shows a background-clip: text background alone)"},
     {L"image-rendering", L"image-rendering is not supported"},
     {L"filter-function", L"filter-function is not a property"},
     {L"text-align-last", L"text-align-last is not supported"},

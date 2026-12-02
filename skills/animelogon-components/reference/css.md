@@ -175,8 +175,9 @@ What a format 2 component's markup may be styled with: in an element's `style` a
 
 | Property | Inherited | Eases | Notes |
 |---|---|---|---|
+| `-webkit-background-clip` | no | no | The same as `background-clip`. |
 | `background` | no | yes |  |
-| `background-clip` | no | no |  |
+| `background-clip` | no | no | `border-box` `padding-box` `content-box` `text`. With `text` the background fills the letters of the element's words and of the elements it holds (not those placed with `position: absolute`), inside its border box, instead of its box. The words' colour is painted over it, as in a browser: write `color: transparent` to see the background alone. It is painted as part of the letters, so their `text-shadow` stays beneath it and an outline with `paint-order: stroke` outside it; a browser paints the shadow over it. Words that scroll (`-al-marquee`) are drawn without it. |
 | `background-color` | no | yes |  |
 | `background-image` | no | no |  |
 | `background-origin` | no | no |  |
@@ -304,6 +305,7 @@ Written in a component, each of these is refused on its line with what to write 
 | `font-kerning` | font-kerning is not supported |
 | `text-rendering` | text-rendering is not supported |
 | `-webkit-font-smoothing` | font smoothing is not supported |
+| `-webkit-text-fill-color` | -webkit-text-fill-color is not supported: use color (color: transparent shows a background-clip: text background alone) |
 | `image-rendering` | image-rendering is not supported |
 | `filter-function` | filter-function is not a property |
 | `text-align-last` | text-align-last is not supported |
