@@ -177,7 +177,7 @@ What a format 2 component's markup may be styled with: in an element's `style` a
 |---|---|---|---|
 | `-webkit-background-clip` | no | no | The same as `background-clip`. |
 | `background` | no | yes |  |
-| `background-clip` | no | no | `border-box` `padding-box` `content-box` `text`. With `text` the background fills the letters of the element's words and of the elements it holds (not those placed with `position: absolute`), inside its border box, instead of its box. The words' colour is painted over it, as in a browser: write `color: transparent` to see the background alone. It is painted as part of the letters, so their `text-shadow` stays beneath it and an outline with `paint-order: stroke` outside it; a browser paints the shadow over it. Words that scroll (`-al-marquee`) are drawn without it. |
+| `background-clip` | no | no | `border-box` `padding-box` `content-box` `text`. With `text` the background fills the letters of the element's words and of the elements it holds (not those placed with `position: absolute`), inside its border box, instead of its box. The words' colour is painted over it, as in a browser: write `color: transparent` to see the background alone. It is painted as part of the letters, so their `text-shadow` stays beneath it and an outline with `paint-order: stroke` outside it; a browser paints the shadow over it. Words that scroll (`-al-marquee`) move through the background of the element they scroll in, and carry that of an inline element with them. |
 | `background-color` | no | yes |  |
 | `background-image` | no | no |  |
 | `background-origin` | no | no |  |

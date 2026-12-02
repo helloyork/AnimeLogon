@@ -222,6 +222,12 @@ private:
             Microsoft::WRL::ComPtr<ID2D1Brush> brush;
             float width = 0.0f;  // the words'
             float speed = 0.0f;  // pixels a second
+            // Format 2 with HTML elements: draws the words `shift` pixels along their line from where
+            // they were laid out, painted as they are when still (colour, outline, shadows, decorations,
+            // backgrounds of their elements), in place of `brush`; with `keep`, the boxes they were laid
+            // out from, which the painting's inline elements are known by.
+            std::function<void(float shift)> paint;
+            std::shared_ptr<const void> keep;
         };
         std::vector<Ticker> tickers;
         // Animated images, drawn into `live` when their frame changes.

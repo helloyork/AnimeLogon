@@ -481,6 +481,65 @@ TEST(alcmotion_words_scroll_only_when_wider_than_their_room) {
     CHECK(!c.view.Animating());
 }
 
+TEST(alcmotion_scrolling_words_are_painted_as_still_ones) {
+    // The same words, cut off (still) and scrolling round: faded with the component and on their own,
+    // outlined, shadowed and underlined, one part filling its letters with a gradient and another on
+    // a background of its own.
+    const std::wstring words = L"<div anchor=\"center\" size=\"10\" style=\"opacity: 0.9\">"
+                               L"<p>A <span class=\"g\">title much</span> too <b>long</b> for its room</p></div>";
+    const std::wstring look = L" p { max-width: 4em; white-space: nowrap; overflow: hidden; color: #FF4040; opacity: 0.8;"
+                              L" -webkit-text-stroke: 0.03em #2040FF; text-shadow: 0.06em 0.06em 0 #00C000; text-decoration: underline }"
+                              L" .g { background: linear-gradient(90deg, #FFFF00, #FF00FF); background-clip: text; color: transparent }"
+                              L" b { background: #404040 }";
+    Canvas still, scrolled;
+    CHECK(still.Show(words + L"<style>" + look + L" p { text-overflow: clip }</style>"));
+    CHECK(scrolled.Show(words + L"<style>" + look + L" p { text-overflow: -al-marquee }</style>"));
+    still.clock = scrolled.clock = 0.2;  // the pause before they begin to scroll
+    const std::vector<uint8_t> a = still.Draw(), b = scrolled.Draw();
+    CHECK(scrolled.view.Animating() && !still.view.Animating());
+    CHECK(!a.empty() && a.size() == b.size());
+    if (a.empty() || a.size() != b.size()) return;
+    int most = 0;
+    for (size_t i = 0; i < a.size(); ++i) most = std::max(most, std::abs((int)a[i] - (int)b[i]));
+    if (most > 2) std::printf("  still and scrolling words differ by %d\n", most);
+    if (const char *dir = std::getenv("ANIMELOGON_DUMP")) {
+        std::vector<uint8_t> png;
+        std::wstring why;
+        if (image::EncodePng((int)Canvas::kWidth, (int)Canvas::kHeight, b.data(), b.size(), &png, &why))
+            std::ofstream(std::string(dir) + "/scrolled.png", std::ios::binary).write((const char *)png.data(), (std::streamsize)png.size());
+    }
+    CHECK(most <= 2);
+    // They begin where the room begins, though the panel centres its words, as CSS starts a line too
+    // long for its box; and in their own colours, not white: red letters, a blue outline, a green
+    // shadow, gradient letters.
+    const D2D1_RECT_F box = scrolled.BoundOf(L"p1");
+    const Spot inked = Where(b, [](int bl, int g, int r) { return std::max({bl, g, r}) > 64; });
+    CHECK(inked.count > 0 && inked.left <= box.left + 0.2f * Canvas::kHeight * 0.1f);
+    CHECK(Where(b, [](int bl, int g, int r) { return r > 150 && g < 110 && bl < 110; }).count > 0);
+    CHECK(Where(b, [](int bl, int g, int r) { return g > 100 && r < 60 && bl < 60; }).count > 0);
+    CHECK(Where(b, [](int bl, int g, int r) { return bl > 120 && r < 80 && g < 100; }).count > 0);
+    CHECK(Where(b, [](int bl, int g, int r) { return r > 150 && g > 150 && bl < 80; }).count > 0);
+
+    // Half a second into their scrolling, at two em a second, they have gone an em to the left, the
+    // backgrounds of their own parts with them: each pixel is the one an em to its right when still.
+    const D2D1_RECT_F room = scrolled.BoundOf(L"p1");
+    const int em = (int)std::lround(Canvas::kHeight * 0.1f);
+    scrolled.clock = 2.0;
+    const std::vector<uint8_t> c = scrolled.Draw();
+    CHECK(c.size() == a.size());
+    if (c.size() != a.size()) return;
+    int moved = 0, compared = 0;
+    for (int y = (int)room.top; y < (int)room.bottom; ++y)
+        for (int x = (int)room.left + 2; x + em < (int)room.right - 2; ++x)
+            for (int k = 0; k < 3; ++k) {
+                const size_t i = ((size_t)y * Canvas::kWidth + x) * 4 + k, j = ((size_t)y * Canvas::kWidth + x + em) * 4 + k;
+                moved = std::max(moved, std::abs((int)c[i] - (int)a[j]));
+                compared += a[j] > 32;
+            }
+    if (moved > 2) std::printf("  scrolled words differ from still ones moved by an em by %d\n", moved);
+    CHECK(compared > 0 && moved <= 2);
+}
+
 TEST(alcmotion_boxes_are_placed_and_turned) {
     Canvas c;
     // A 4 em square box: one square at its middle, a bar turned a quarter about its own bottom, and

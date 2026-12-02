@@ -144,6 +144,10 @@ struct Fills {
     // The words are drawn where they lie rather than on whole pixels: those of an element drawn apart
     // whose motion turns it, which a turned redraw would not put on whole pixels either.
     bool unsnapped = false;
+    // How far, in the panel bitmap's pixels, the words are drawn from where they were laid out, which
+    // the backgrounds of their inline elements (`spans`) move with: words scrolling round in their
+    // room. Those of the elements around them (`blocks`) stay where their boxes are.
+    D2D1_POINT_2F shift{};
 };
 
 // The box an element's background colour is cut to: its bottom layer's, as CSS says, or with no
@@ -1044,6 +1048,14 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
         p.layout->SetInlineObject(object, {a.at, 1});
         object->Release();
     }
+    // Words on one line too long for it start where the line starts, whatever text-align says, as
+    // CSS has it: what does not fit goes past its end, and words scrolling round begin at their
+    // beginning.
+    if (nowrap && align != DWRITE_TEXT_ALIGNMENT_LEADING) {
+        DWRITE_TEXT_METRICS m{};
+        if (SUCCEEDED(p.layout->GetMetrics(&m)) && m.widthIncludingTrailingWhitespace > width + 0.5f)
+            p.layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+    }
     // Words cut short: an ellipsis where they leave a block that clips them on their one line, cut
     // where the words before it and it fit; or past its last line (line-clamp).
     const bool clips = b.overflowX != css::Overflow::Visible;
@@ -1209,10 +1221,10 @@ public:
         };
         if (ink && ink->strokeFirst) strokeIt();
         if (const Fills *fills = static_cast<const Fills *>(context)) {
-            for (const Fill &f : fills->blocks) Letters(f, x, y, mode, run);
+            for (const Fill &f : fills->blocks) Letters(f, x, y, mode, run, D2D1::Point2F());
             if (ink)
                 for (const skin::Box *box : ink->clips)
-                    if (const auto it = fills->spans.find(box); it != fills->spans.end()) Letters(it->second, x, y, mode, run);
+                    if (const auto it = fills->spans.find(box); it != fills->spans.end()) Letters(it->second, x, y, mode, run, fills->shift);
         }
         if (fill) dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, fill.Get(), mode);
         if (!(ink && ink->strokeFirst)) strokeIt();
@@ -1263,15 +1275,16 @@ public:
     ComPtr<ID2D1StrokeStyle> round_;
 
 private:
-    // Fills a glyph run with a background painted in the panel bitmap's pixels. An image brush puts
-    // the top left of the part of the image it takes at its own origin: moved back there, and through
-    // the inverse of the transform the run is drawn through, each pixel takes the background's own.
-    void Letters(const Fill &f, float x, float y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run) {
+    // Fills a glyph run with a background painted in the panel bitmap's pixels, moved by `shift` of
+    // them (Fills::shift). An image brush puts the top left of the part of the image it takes at its
+    // own origin: moved back there, and through the inverse of the transform the run is drawn through,
+    // each pixel takes the background's own.
+    void Letters(const Fill &f, float x, float y, DWRITE_MEASURING_MODE mode, const DWRITE_GLYPH_RUN *run, D2D1_POINT_2F shift) {
         if (!f.image) return;
         D2D1::Matrix3x2F back;
         dc_->GetTransform(&back);
         if (!back.Invert()) return;
-        const D2D1_MATRIX_3X2_F place = D2D1::Matrix3x2F::Translation(f.area.left, f.area.top) * back;
+        const D2D1_MATRIX_3X2_F place = D2D1::Matrix3x2F::Translation(f.area.left + shift.x, f.area.top + shift.y) * back;
         ComPtr<ID2D1ImageBrush> brush;
         if (FAILED(dc_->CreateImageBrush(f.image.Get(), D2D1::ImageBrushProperties(f.area), D2D1::BrushProperties(1.0f, place), &brush))) return;
         dc_->DrawGlyphRun(D2D1::Point2F(x, y), run, brush.Get(), mode);
@@ -1521,6 +1534,7 @@ public:
             D2D1_RECT_F box;
             ComPtr<IDWriteTextLayout> layout;
             float width, speed;
+            std::function<void(float)> paint;  // SkinView::Built::Ticker::paint
         };
         std::vector<Ticker> tickers;
         struct Glass {
@@ -1695,6 +1709,8 @@ private:
         dc_->SetTransform(world * base_);
         if (group) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), s.opacity), nullptr);
         open_ += group;
+        const float faded = faded_;
+        if (group) faded_ *= s.opacity;
         const D2D1_RECT_F &r = item.rect;
         const float w = r.right - r.left, h = r.bottom - r.top;
         float radii[4][2];
@@ -1744,6 +1760,7 @@ private:
         fills_.blocks.resize(outer);
         if (clip) dc_->PopLayer(), --open_;
         if (group) dc_->PopLayer(), --open_;
+        faded_ = faded;
     }
 
     // The part of a box's background cut to its letters (background-clip: text), painted as it lies
@@ -2465,11 +2482,23 @@ private:
         dc_->DrawGeometry(geometry.Get(), stroke.Get(), s.strokeWidth, style.Get());
     }
 
-    // A paragraph's words: inline backgrounds, then the text, or its room when it scrolls.
+    // A paragraph's words: inline backgrounds, then the text. Words wider than their room that scroll
+    // round in it are drawn each frame (SkinView::Draw) with all the same painting, their inline
+    // backgrounds kept here in a command list to go round with them.
     void Words(const Item &item, float opacity) {
         const Paragraph &p = *item.paragraph;
         if (!p.layout) return;
         const D2D1_POINT_2F at = D2D1::Point2F(item.rect.left, item.rect.top - p.trimTop);
+        DWRITE_TEXT_METRICS m{};
+        if (p.marquee) p.layout->GetMetrics(&m);
+        const bool scrolls = p.marquee && m.widthIncludingTrailingWhitespace > item.rect.right - item.rect.left + 0.5f;
+        ComPtr<ID2D1Image> was;
+        ComPtr<ID2D1CommandList> behind;
+        if (scrolls) {
+            dc_->GetTarget(&was);
+            if (was && SUCCEEDED(dc_->CreateCommandList(&behind))) dc_->SetTarget(behind.Get());
+            else behind.Reset();
+        }
         for (const Paragraph::Span &span : p.spans) {
             const css::Style &s = span.box->style;
             if (s.backgroundColor.a <= 0 && s.Backgrounds().empty()) continue;
@@ -2499,20 +2528,46 @@ private:
                 if (Fill f = LetterFill(box, radii, opacity); f.image) fills_.spans[span.box] = std::move(f);
             }
         }
-        if (p.marquee) {
-            DWRITE_TEXT_METRICS m{};
-            p.layout->GetMetrics(&m);
-            const float room = item.rect.right - item.rect.left;
-            if (m.widthIncludingTrailingWhitespace > room + 0.5f) {
-                D2D1_MATRIX_3X2_F now;
-                dc_->GetTransform(&now);
-                const D2D1_POINT_2F a = Through(now, D2D1::Point2F(item.rect.left, item.rect.top));
-                const D2D1_POINT_2F b = Through(now, D2D1::Point2F(item.rect.right, item.rect.bottom));
-                found.tickers.push_back({D2D1::RectF(a.x, a.y - p.trimTop, b.x, b.y + p.trimBottom), p.layout, m.widthIncludingTrailingWhitespace,
-                                         std::max(1.0f, u_.Px(p.block->marqueeSpeed))});
-                fills_.spans.clear();
-                return;
+        if (scrolls) {
+            if (behind) {
+                dc_->SetTarget(was.Get());
+                if (FAILED(behind->Close())) behind.Reset();
             }
+            D2D1_MATRIX_3X2_F now;
+            dc_->GetTransform(&now);
+            const D2D1_POINT_2F a = Through(now, D2D1::Point2F(item.rect.left, item.rect.top));
+            const D2D1_POINT_2F b = Through(now, D2D1::Point2F(item.rect.right, item.rect.bottom));
+            Found::Ticker ticker{D2D1::RectF(a.x, a.y - p.trimTop, b.x, b.y + p.trimBottom), p.layout, m.widthIncludingTrailingWhitespace,
+                                 std::max(1.0f, u_.Px(p.block->marqueeSpeed))};
+            // Drawn `shift` along its line from where it was laid out: through the transform the still
+            // words would be drawn through, their inline backgrounds and what fills their letters with
+            // them, faded as they would be, by the groups around them too.
+            const auto fills = std::make_shared<Fills>(fills_);
+            const ComPtr<IDWriteTextRenderer> painter(painter_);
+            ID2D1DeviceContext *dc = dc_;
+            const float faded = faded_;
+            ticker.paint = [dc, layout = p.layout, painter, fills, behind, now, at, opacity, faded](float shift) {
+                const D2D1_POINT_2F moved = D2D1::Point2F(shift * now._11, shift * now._12);  // in the bitmap's pixels
+                fills->shift = moved;
+                auto fade = [&](float by) {
+                    dc->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), by),
+                                  nullptr);
+                };
+                if (faded < 1.0f) fade(faded);
+                if (behind) {
+                    dc->SetTransform(D2D1::Matrix3x2F::Translation(moved.x, moved.y));
+                    dc->DrawImage(behind.Get());
+                }
+                dc->SetTransform(now);
+                if (opacity < 1.0f) fade(opacity);
+                layout->Draw(fills.get(), painter.Get(), at.x + shift, at.y);
+                if (opacity < 1.0f) dc->PopLayer();
+                if (faded < 1.0f) dc->PopLayer();
+                dc->SetTransform(D2D1::IdentityMatrix());
+            };
+            found.tickers.push_back(std::move(ticker));
+            fills_.spans.clear();
+            return;
         }
         if (opacity < 1.0f) dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity), nullptr);
         p.layout->Draw(&fills_, painter_, at.x, at.y);
@@ -2533,6 +2588,7 @@ private:
     int blends_ = 0;                  // boxes blended so far
     static constexpr int kMaxBlends = 8;
     bool *painted_ = nullptr;         // set when anything is painted into the cut's `above` being painted
+    float faded_ = 1.0f;              // the opacity of the groups open around what is being painted
     Fills fills_;                     // what fills the letters being painted (background-clip: text)
     Painter *painter_;
 };
@@ -2593,12 +2649,12 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     // Elements drawn apart are painted at rest -- turned and moved as the panel stands without its
     // motion (skin_), at full opacity -- from a copy of the panel's boxes; they are moved and faded
     // as the panel is put together.
-    skin::Box rested;
+    std::shared_ptr<const skin::Box> tree = panel.root;  // what it is laid out and painted from
     std::map<std::wstring, const skin::Box *> still;
     if (!apart.empty()) {
         if (index >= skin_.panels.size() || !skin_.panels[index].root) return *refused = true, false;
         Keyed(*skin_.panels[index].root, &still);
-        rested = *panel.root;
+        skin::Box rested = *panel.root;
         size_t found = 0;
         std::function<void(skin::Box &)> rest = [&](skin::Box &b) {
             if (b.kind != skin::Box::Kind::Element) return;
@@ -2619,8 +2675,9 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         };
         rest(rested);
         if (found != apart.size()) return *refused = true, false;
+        tree = std::make_shared<const skin::Box>(std::move(rested));
     }
-    const skin::Box &root = apart.empty() ? *panel.root : rested;
+    const skin::Box &root = *tree;
     const int column = panel.anchor % 3, row = panel.anchor / 3;
     const float w = (float)width, h = (float)height;
     const float margin = panel.margin / 100.0f * std::min(w, h);
@@ -2865,9 +2922,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         ticker.layout = t.layout;
         ticker.width = t.width;
         ticker.speed = t.speed;
-        ComPtr<ID2D1SolidColorBrush> brush;
-        dc_->CreateSolidColorBrush(D2D1::ColorF(1, 1, 1, 1), &brush);
-        ticker.brush = brush;
+        ticker.paint = t.paint;
+        ticker.keep = tree;
         built.tickers.push_back(std::move(ticker));
     }
     for (const auto &g : paint.found.glasses) {

@@ -3452,8 +3452,13 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
             const double into = std::fmod(now, cycle);
             const float offset = into < pause ? 0.0f : (float)((into - pause) * t.speed);
             dc_->PushAxisAlignedClip(t.box, D2D1_ANTIALIAS_MODE_ALIASED);
-            dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset, t.box.top), t.layout.Get(), t.brush.Get());
-            dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset + t.width + gap, t.box.top), t.layout.Get(), t.brush.Get());
+            if (t.paint) {
+                t.paint(-offset);
+                t.paint(-offset + t.width + gap);
+            } else {
+                dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset, t.box.top), t.layout.Get(), t.brush.Get());
+                dc_->DrawTextLayout(D2D1::Point2F(t.box.left - offset + t.width + gap, t.box.top), t.layout.Get(), t.brush.Get());
+            }
             dc_->PopAxisAlignedClip();
         }
         for (Built::Movie &m : s.panels[i].movies) {
