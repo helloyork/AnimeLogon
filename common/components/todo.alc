@@ -1,0 +1,387 @@
+<meta format="2" lang="zh-CN" description="显示本机共用的待办事项，可在锁屏上勾选完成，并显示剩余项数。" name="待办" author="AnimeLogon" category="tasks"/>
+<!-- A list of things to do, written on the Component data page (the Feed): a heading and how many are
+     still open, then each task after a round box, finished ones struck through and faded, and how
+     soon each open one is due. Pressing a task on the lock screen ticks it, or unticks it: the press
+     goes to the background script, which changes the list and answers once the change is made, as
+     every write from a lock screen does; with interactive lock screen content off, a press does
+     nothing. The list may also be cleared of finished tasks each day.
+
+     The list is one for the whole computer: the same on the sign-in screen at startup as on every
+     person's lock screen, and ticked from any of them. With no tasks, nothing is shown -- or, if
+     switched on, the heading and a line saying there are none. The Feed's sample tasks are only for
+     the component library's card and the theme editor's preview.
+
+     An expression has no loops, so what needs the open tasks counted -- how many there are, and,
+     with finished ones hidden, which place a task has among them and how many are left past the
+     most rows -- is worked out by the interface script. Until it has run, and in the settings app's
+     previews, where no script runs, the count is left out and a task's place is its place in the
+     list.
+
+     The words it draws are in the lock screen language, from its tables.
+
+     AnimeLogon's own to-do list, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="勾选框以及「今天到期」和逾期提示的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="heading" label="标题" detail="显示在列表上方的一行文字。" default="true">
+      <text id="heading_text" label="标题文字" detail="留空时显示「待办」，语言与锁屏语言相同。" default="" max="32"/>
+    </toggle>
+    <toggle id="count" label="剩余项数" detail="显示尚未完成的待办数量；全部完成时显示「全部完成」。" default="true"/>
+    <toggle id="done" label="已完成项" detail="以删除线和较低的不透明度显示已完成的待办；关闭后不显示。" default="true"/>
+    <toggle id="due" label="到期日" detail="在未完成的待办后显示距到期日的天数。" default="true"/>
+    <toggle id="empty" label="没有待办时显示提示" detail="没有待办时显示标题和「没有待办」。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="右对齐时勾选框位于文字右侧。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <number id="rows" label="最多显示条数" detail="超出时在列表末尾显示其余项数。" default="8" min="1" max="20" step="1"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="heading" label="标题" toggle={Settings.content.heading}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.62" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.04" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="count" label="剩余项数" toggle={Settings.content.count}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小；列表末尾的其余项数也使用此大小。" default="0.62" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与标题的间距，相对于组件大小。" default="0.4" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="task" label="待办事项">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.8" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.5" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="11" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="box" label="勾选框">
+      <font id="font" label="字体" default="Segoe Fluent Icons"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.8" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="勾选框与文字之间的距离，相对于组件大小。" default="0.42" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="due" label="到期日" toggle={Settings.content.due}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="「今天到期」和逾期提示使用强调色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" detail="「今天到期」和逾期提示的不透明度始终为 100%。" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与待办事项的间距，相对于组件大小。" default="0.5" min="0" max="2" step="0.01" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="finished" label="已完成项" toggle={Settings.content.done}>
+      <number id="opacity" label="不透明度" detail="已完成的待办及其勾选框的不透明度。" default="0.45" min="0" max="1" step="0.01" unit="percent"/>
+      <toggle id="strike" label="删除线" detail="在已完成的待办上显示删除线。" default="true"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The list, written on the Component data page: one copy for the whole computer. The samples are
+     only for the component library's card and the theme editor's preview. -->
+<feed>
+  <note text="写下要做的事。在锁屏上点按待办可将其标记为已完成，再次点按可取消。"/>
+  <list id="tasks" label="待办" max="50">
+    <text id="title" label="事项" max="200" required="true"/>
+    <toggle id="done" label="已完成"/>
+    <date id="due" label="到期日"/>
+    <item title="提交周报" done="true"/>
+    <item title="买牛奶和面包"/>
+    <item title="给家里打电话"/>
+  </list>
+  <toggle id="clear_done" label="每天清除已完成的待办" detail="开启后，前一天或更早完成的待办会在锁屏或开机屏显示时删除。"/>
+</feed>
+
+<!-- The background script: it ticks a task when the lock screen asks, dates finished tasks and clears
+     the old ones. It runs only while a lock screen or the sign-in screen at startup is up. -->
+<script lang="lua" context="service">
+  -- Today's date, written as the Feed writes dates, so that two of them compare as text.
+  local function today()
+    return os.date("%Y-%m-%d")
+  end
+
+  -- Each finished task carries the day it was first seen finished, in a field of its own (done_on)
+  -- that the Component data page keeps as it is, so that clearing removes only what was finished on
+  -- an earlier day. A task ticked on the Component data page is dated when a screen first shows it,
+  -- as no background script runs on the desktop. With daily clearing on, tasks finished before today
+  -- go. The list is written back only when something changed.
+  local function tidy()
+    local tasks = Feed.tasks
+    if not tasks then return end
+    local day, kept, changed = today(), {}, false
+    for _, task in ipairs(tasks) do
+      if task.done and not task.done_on then
+        task.done_on, changed = day, true
+      elseif not task.done and task.done_on then
+        task.done_on, changed = nil, true
+      end
+      if Feed.clear_done and task.done and task.done_on < day then
+        changed = true
+      else
+        kept[#kept + 1] = task
+      end
+    end
+    if changed then Feed.tasks = kept end
+  end
+
+  -- A press on task i: ticks it, or unticks it. `title` is the task as the screen showed it; should
+  -- the list have changed since, the task of that title is found instead. What changes reaches the
+  -- screen before this answer does.
+  function Service.toggle(i, title)
+    local tasks = Feed.tasks or {}
+    local task = tasks[i]
+    if not task or task.title ~= title then
+      task = nil
+      for _, t in ipairs(tasks) do
+        if t.title == title then
+          task = t
+          break
+        end
+      end
+    end
+    if not task then return nil, "gone" end
+    task.done = not task.done
+    task.done_on = task.done and today() or nil
+    return task.done
+  end
+
+  -- As the screen comes up, then each minute (so that, past midnight, yesterday's finished tasks go)
+  -- and whenever the list is changed elsewhere.
+  tidy()
+  every(60, tidy)
+  onChange(function(object)
+    if object == "Feed" then tidy() end
+  end)
+</script>
+
+<!-- The interface script: what the markup cannot count itself. -->
+<script lang="lua">
+  -- left: how many tasks are still open. rank[i]: task i's place among the open ones (0 for a
+  -- finished one), for when finished tasks are hidden. Worked out as the screen comes up and
+  -- whenever the list changes.
+  local function tally()
+    local open, places = 0, {}
+    for i, task in ipairs(Feed.tasks or {}) do
+      if task.done then
+        places[i] = 0
+      else
+        open = open + 1
+        places[i] = open
+      end
+    end
+    left = open
+    rank = places
+  end
+
+  tally()
+  onChange(function(object)
+    if object == "Feed" then tally() end
+  end)
+</script>
+
+{@const tasks = Feed.tasks or {}}
+{@const heading = (Settings.content.heading_text or "") ~= "" and Settings.content.heading_text or t("待办")}
+<!-- How many are open, once the interface script has counted them: or that all are done. -->
+{@const counted = Settings.content.count and left and #tasks > 0}
+<!-- How many the list would show, and how many of those are past the most rows: with finished tasks
+     hidden, that needs the open ones counted. -->
+{@const shown = Settings.content.done and #tasks or left}
+{@const rest = shown and shown - Settings.layout.rows or 0}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "left"}
+
+{#if #tasks > 0 or Settings.content.empty}
+  <div anchor="top-left"
+     size="2.4"
+     margin="10"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:flip={align == 'right'}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --justify: {align == 'center' and 'center' or 'flex-start'}; --box-space: {Settings.box.space}rem; --due-space: {Settings.due.space}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    {#if Settings.content.heading or counted}
+      <!-- The heading, then how many are open. -->
+      <div class="row">
+        {#if Settings.content.heading}
+          <span class="text" class:capped={Settings.heading.max > 0} style:max-width={Settings.heading.max > 0 and (Settings.heading.max .. 'rem') or nil} style:font-family={Settings.heading.font ~= '' and ('"' .. Settings.heading.font .. '"') or nil}
+            style="font-weight: {Settings.heading.weight}; font-size: {Settings.heading.size}rem; color: {Settings.heading.color}; opacity: {Settings.heading.opacity}; letter-spacing: {Settings.heading.tracking}em; vertical-align: {Settings.heading.rise}rem; font-style: {Settings.heading.style}; text-transform: {Settings.heading.case == 'upper' and 'uppercase' or Settings.heading.case == 'lower' and 'lowercase' or 'none'}">{heading}</span>
+        {/if}
+        {#if counted}
+          <span class="text" style:font-family={Settings.count.font ~= '' and ('"' .. Settings.count.font .. '"') or nil}
+            style="font-weight: {Settings.count.weight}; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity}; letter-spacing: {Settings.count.tracking}em; vertical-align: {Settings.count.rise}rem; font-variant-numeric: {Settings.count.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.count.style}; --space: {Settings.content.heading and Settings.count.space or 0}rem">{left > 0 and t("还剩 {count} 项", {count = left}) or t("全部完成")}</span>
+        {/if}
+      </div>
+    {/if}
+    {#each tasks as task, i}
+      <!-- Its place among the tasks shown: its place in the list, or, with finished tasks hidden,
+           among the open ones as the interface script counted them (its place in the list until
+           it has). -->
+      {@const at = (Settings.content.done or not rank) and i or rank[i] or i}
+      {#if (Settings.content.done or not task.done) and at <= Settings.layout.rows}
+        <!-- Days until it is due, for an open task with a date: today and past it are said in the
+             accent colour. -->
+        {@const d = Settings.content.due and not task.done and days(task.due or "")}
+        {@const due = d and (d == 0 and t("今天到期") or d == 1 and t("明天到期") or d > 1 and t("{count} 天后到期", {count = d}) or t("逾期 {count} 天", {count = -d}))}
+        {@const urgent = d and d <= 0}
+        {@const fade = task.done and Settings.finished.opacity or 1}
+        <!-- The box: a ring while open, a disc with its tick cut out once done (U+EA3A, U+EC61: the
+             same in Segoe Fluent Icons and in Windows 10's Segoe MDL2 Assets). -->
+        <button class="task" on:click={Service.toggle(i, task.title)} style="--gap: {Settings.task.gap}rem">
+          <span class="box" style:font-family={Settings.box.font ~= '' and ('"' .. Settings.box.font .. '"') or nil}
+            style="font-size: {Settings.box.size}rem; color: {Settings.box.color}; opacity: {Settings.box.opacity * fade}">{task.done and "\u{EC61}" or "\u{EA3A}"}</span>
+          <span class="text" class:capped={Settings.task.max > 0} class:struck={task.done and Settings.finished.strike} style:max-width={Settings.task.max > 0 and (Settings.task.max .. 'rem') or nil} style:font-family={Settings.task.font ~= '' and ('"' .. Settings.task.font .. '"') or nil}
+            style="font-weight: {Settings.task.weight}; font-size: {Settings.task.size}rem; color: {Settings.task.color}; opacity: {Settings.task.opacity * fade}; letter-spacing: {Settings.task.tracking}em; vertical-align: {Settings.task.rise}rem; font-variant-numeric: {Settings.task.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.task.style}; text-transform: {Settings.task.case == 'upper' and 'uppercase' or Settings.task.case == 'lower' and 'lowercase' or 'none'}">{task.title}</span>
+          {#if due}
+            <span class="text due" style:font-family={Settings.due.font ~= '' and ('"' .. Settings.due.font .. '"') or nil}
+              style="font-weight: {urgent and math.max(Settings.due.weight, 600) or Settings.due.weight}; font-size: {Settings.due.size}rem; color: {urgent and Settings.accent or Settings.due.color}; opacity: {urgent and 1 or Settings.due.opacity}; letter-spacing: {Settings.due.tracking}em; font-variant-numeric: {Settings.due.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.due.style}">{due}</span>
+          {/if}
+        </button>
+      {/if}
+    {:else}
+      <!-- No tasks, and the hint switched on: where the first task would be, as light as the count. -->
+      <div class="row" style="--gap: {Settings.content.heading and Settings.task.gap or 0}rem">
+        <span class="text" style:font-family={Settings.task.font ~= '' and ('"' .. Settings.task.font .. '"') or nil}
+          style="font-weight: {Settings.task.weight}; font-size: {Settings.task.size}rem; color: {Settings.task.color}; opacity: {Settings.task.opacity * 0.6}; letter-spacing: {Settings.task.tracking}em; font-style: {Settings.task.style}">{t("没有待办")}</span>
+      </div>
+    {/each}
+    {#if rest > 0}
+      <!-- The rest, past the most rows. -->
+      <div class="row" style="--gap: {Settings.task.gap}rem">
+        <span class="text" style:font-family={Settings.count.font ~= '' and ('"' .. Settings.count.font .. '"') or nil}
+          style="font-weight: {Settings.count.weight}; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity}; letter-spacing: {Settings.count.tracking}em; font-variant-numeric: {Settings.count.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.count.style}">{t("另有 {count} 项", {count = rest})}</span>
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .panel > :first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  .struck { text-decoration: line-through; }
+
+  /* A task: its box, its words and when it is due, in a line. The words stand on one baseline (each
+     text's box ends at its baseline); the box stands in the middle of the words' capitals. Set right,
+     the box is on the right. Pressed, it gives a little; while its background script has not
+     answered, it fades. */
+  .task { display: flex; align-items: flex-end; justify-content: var(--justify); margin-top: var(--gap, 0); background: transparent;
+          transition: opacity 0.2s, scale 0.1s; }
+  .task:active { scale: 0.97; }
+  .task:state(pending) { opacity: 0.5; }
+  .box { display: block; align-self: center; flex: none; margin-right: var(--box-space); line-height: 1; transition: scale 0.15s; }
+  .task:hover .box { scale: 1.12; }
+  .due { flex: none; margin-left: var(--due-space); }
+  .flip .task { flex-direction: row-reverse; }
+  .flip .box { margin-right: 0; margin-left: var(--box-space); }
+  .flip .due { margin-left: 0; margin-right: var(--due-space); }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
