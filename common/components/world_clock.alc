@@ -1,0 +1,276 @@
+<meta format="2" lang="zh-CN" description="显示二至四个城市的当地时间，以及与本地的时差和昼夜。" name="世界时钟" author="AnimeLogon" category="time"/>
+<!-- The time in two to four cities of the person's choosing: each city's name, its time as the clock
+     settings write it (12- or 24-hour, AM/PM included), how far ahead of or behind this computer it
+     is ("+1 小时", with the day where it differs: "明天，+3 小时"), and a sun from 6:00 to 18:00 there,
+     a moon otherwise. The cities stand one under another, the times on the right, or side by side.
+
+     Each city is a place setting: the settings app searches for it by name, and its value carries the
+     city's time zone (IANA, such as "America/New_York") and its name in each language; the name shown
+     is the lock screen language's. Time.at(zone) works out the time there with Windows' time zone
+     data, daylight saving included, and its offset from UTC, against this computer's (Time.offset).
+     Its fields are read straight from Time.at(...) each time, so that the component is worked out once
+     a minute; a value holding Time.at(...) whole would count as reading its seconds too. A city whose
+     zone Windows does not know shows its name alone. It needs nothing but the clock, so the sign-in
+     screen at startup shows the same.
+
+     AnimeLogon's own world clock, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <place id="city1" label="城市 1" detail="输入城市名称搜索，或输入纬度和经度。" default="40.71,-74.01"/>
+  <place id="city2" label="城市 2" detail="输入城市名称搜索，或输入纬度和经度。" default="51.51,-0.13"/>
+  <toggle id="third" label="城市 3" default="true">
+    <place id="city3" label="城市" detail="输入城市名称搜索，或输入纬度和经度。" default="35.68,139.69"/>
+  </toggle>
+  <toggle id="fourth" label="城市 4" default="true">
+    <place id="city4" label="城市" detail="输入城市名称搜索，或输入纬度和经度。" default="-33.87,151.21"/>
+  </toggle>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="difference" label="时差" detail="显示与本地时间相差的小时数，日期不同时一并显示「明天」或「昨天」。" default="true"/>
+    <toggle id="daynight" label="昼夜图标" detail="当地 6:00 至 18:00 显示太阳，其余时间显示月亮。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="direction" label="布局" detail="纵向时各城市上下排列、时间靠右；横向时各城市左右排列。" default="column">
+      <option value="column" label="纵向"/>
+      <option value="row" label="横向">
+        <choice id="align" label="文字对齐" detail="每个城市内各行文字的对齐方式；自动时居中。" default="auto">
+          <option value="auto" label="自动"/>
+          <option value="left" label="左对齐"/>
+          <option value="center" label="居中"/>
+          <option value="right" label="右对齐"/>
+        </choice>
+      </option>
+    </choice>
+    <number id="spacing" label="城市间距" detail="相邻两个城市之间的距离，相对于组件大小。" default="0.7" min="0" max="5" step="0.01" unit="em"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="name" label="城市名称">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.6" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="6" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="time" label="时间">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="横向布局时与城市名称的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="ampm" label="上午/下午">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.time.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.4" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.time.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="与时间的间距，相对于组件大小。" default="0.15" min="0" max="2" step="0.01" unit="em"/>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="difference" label="时差" toggle={Settings.content.difference}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.44" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.24" min="-1" max="2" step="0.01" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="icon" label="昼夜图标" toggle={Settings.content.daynight}>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="size" label="大小" detail="相对于组件大小。" default="0.52" min="0.1" max="2" step="0.01" unit="em"/>
+      <number id="stroke" label="线条粗细" detail="相对于图标大小。" default="0.09" min="0.02" max="0.3" step="0.005" unit="times"/>
+      <number id="space" label="间距" detail="与城市名称的间距，相对于组件大小。" default="0.2" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The cities shown, in order; a switched-off one is false and is passed over. -->
+{@const cities = {Settings.city1, Settings.city2, Settings.third and Settings.city3 or false, Settings.fourth and Settings.city4 or false}}
+{@const row = Settings.layout.direction == "row"}
+{@const align = row and Settings.layout.align ~= "auto" and Settings.layout.align or "center"}
+<!-- Chinese and Japanese put AM or PM before the time, other languages after it. -->
+{@const lang = lower(sub(Time.language or "", 1, 2))}
+{@const marker = (lang == "zh" or lang == "ja") and "before" or "after"}
+
+<div anchor="right"
+     size="2.4"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:row={row}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; gap: {Settings.layout.spacing}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  {#each cities as c}
+    {#if c}
+      <!-- The time there and its offset from UTC against this computer's, in minutes; the day there
+           against this computer's (-1 the day before, 1 the day after). Each field read on its own. -->
+      {@const hour = c.tz and Time.at(c.tz).hour}
+      {@const minutes = c.tz and Time.at(c.tz).offset and Time.at(c.tz).offset - (Time.offset or 0)}
+      {@const day = c.tz and Time.at(c.tz).day or 0}
+      {@const ampm = c.tz and (Time.at(c.tz).ampm or "") ~= "" and Time.at(c.tz).ampm or nil}
+      <!-- The difference: whole hours, or hours and minutes for a zone half or three quarters of an hour
+           apart; the day named where it differs. -->
+      {@const apart = minutes and math.abs(minutes)}
+      {@const sign = minutes and (minutes < 0 and "−" or "+")}
+      {@const hours = apart and apart // 60}
+      {@const rest = apart and apart % 60}
+      {@const difference = minutes and (minutes == 0 and t("与本地相同")
+                           or rest == 0 and t("{sign}{hours} 小时", {sign = sign, hours = hours, count = hours})
+                           or t("{sign}{hours} 小时 {minutes} 分", {sign = sign, hours = hours, minutes = rest, count = hours}))}
+      {@const dayWord = day == 1 and t("明天") or day == -1 and t("昨天") or day == 2 and t("后天") or day == -2 and t("前天") or nil}
+      {@const sub = difference and (dayWord and t("{day}，{difference}", {day = dayWord, difference = difference}) or difference)}
+      <div class="city" class:across={row} style:align-items={row and (align == "left" and "flex-start" or align == "right" and "flex-end" or "center") or nil}
+           style:text-align={row and align or nil}>
+        <div class="label" style:align-items={row and (align == "left" and "flex-start" or align == "right" and "flex-end" or "center") or nil}>
+          <div class="line">
+            {#if Settings.content.daynight and hour}
+              <!-- A sun from 6:00 to 18:00 there, a moon otherwise, drawn in lines. -->
+              <svg viewBox="0 0 24 24" class="icon"
+                   style="width: {Settings.icon.size}rem; height: {Settings.icon.size}rem; margin-right: {Settings.icon.space}rem; opacity: {Settings.icon.opacity}">
+                <g fill="none" stroke={Settings.icon.color} stroke-width={Settings.icon.stroke * 24} stroke-linecap="round" stroke-linejoin="round">
+                  {#if hour >= 6 and hour < 18}
+                    <circle cx="12" cy="12" r="4.6"/>
+                    <path d="M12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M4.8 19.2l1.7-1.7M17.5 6.5l1.7-1.7"/>
+                  {:else}
+                    <path d="M20.4 14.6A8.8 8.8 0 1 1 9.4 3.6a7 7 0 0 0 11 11z"/>
+                  {/if}
+                </g>
+              </svg>
+            {/if}
+            <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
+              style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{c.name}</span>
+          </div>
+          {#if Settings.content.difference and sub and not row}
+            <div class="line" style="margin-top: {Settings.difference.gap}rem">
+              <span class="text" style:font-family={Settings.difference.font ~= '' and ('"' .. Settings.difference.font .. '"') or nil}
+                style="font-weight: {Settings.difference.weight}; font-size: {Settings.difference.size}rem; color: {Settings.difference.color}; opacity: {Settings.difference.opacity}; letter-spacing: {Settings.difference.tracking}em; font-variant-numeric: {Settings.difference.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.difference.style}">{sub}</span>
+            </div>
+          {/if}
+        </div>
+        {#if c.tz and Time.at(c.tz).text}
+          <!-- The time, with AM or PM where the clock shows it, on the right of the label, or under it. -->
+          <div class="line clock" style:margin-top={row and (Settings.time.gap .. 'rem') or nil}>
+            {#if ampm and marker == "before"}
+              <span class="text" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+                style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {Settings.ampm.color}; opacity: {Settings.ampm.opacity}; margin-right: {Settings.ampm.space}rem; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}">{ampm}</span>
+            {/if}
+            <span class="text" style:font-family={Settings.time.font ~= '' and ('"' .. Settings.time.font .. '"') or nil}
+              style="font-weight: {Settings.time.weight}; font-size: {Settings.time.size}rem; color: {Settings.time.color}; opacity: {Settings.time.opacity}; letter-spacing: {Settings.time.tracking}em; font-variant-numeric: {Settings.time.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.time.style}">{Time.at(c.tz).text}</span>
+            {#if ampm and marker == "after"}
+              <span class="text" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+                style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {Settings.ampm.color}; opacity: {Settings.ampm.opacity}; margin-left: {Settings.ampm.space}rem; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}">{ampm}</span>
+            {/if}
+          </div>
+        {/if}
+        {#if Settings.content.difference and sub and row}
+          <div class="line" style="margin-top: {Settings.difference.gap}rem">
+            <span class="text" style:font-family={Settings.difference.font ~= '' and ('"' .. Settings.difference.font .. '"') or nil}
+              style="font-weight: {Settings.difference.weight}; font-size: {Settings.difference.size}rem; color: {Settings.difference.color}; opacity: {Settings.difference.opacity}; letter-spacing: {Settings.difference.tracking}em; font-variant-numeric: {Settings.difference.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.difference.style}">{sub}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  {/each}
+</div>
+
+<style>
+  /* The cities one under another, each as wide as the widest, or side by side. */
+  .panel { display: flex; flex-direction: column; }
+  .panel.row { flex-direction: row; align-items: flex-start; }
+  /* A city one under another: its name and the difference on the left, its time on the right, at the
+     middle of the two; side by side: its name, its time and the difference one under another. */
+  .city { display: flex; align-items: center; justify-content: space-between; column-gap: 1rem; }
+  .city.across { flex-direction: column; justify-content: flex-start; }
+  .label { display: flex; flex-direction: column; }
+  /* A line's parts side by side, at the middle of each other. */
+  .line { display: flex; align-items: center; white-space: nowrap; }
+  .clock { align-items: baseline; }
+  .icon { display: block; flex: none; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the cities, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
