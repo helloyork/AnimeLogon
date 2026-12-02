@@ -111,6 +111,33 @@ bool ReadProject(std::string_view text, const std::wstring &dir, Item *item, boo
     return true;
 }
 
+bool ReadWebProject(std::string_view text, const std::wstring &dir, Item *item) {
+    if (text.size() >= 3 && (unsigned char)text[0] == 0xEF && (unsigned char)text[1] == 0xBB && (unsigned char)text[2] == 0xBF)
+        text.remove_prefix(3);
+    json::Value v;
+    if (!json::Parse(FromUtf8(text), &v) || !v.IsObject() || Lower(v[L"type"].Str()) != L"web") return false;
+    std::wstring page = v[L"file"].Str().empty() ? L"index.html" : v[L"file"].Str();
+    std::replace(page.begin(), page.end(), L'\\', L'/');
+    // A path inside the directory: no drive, no way up, no empty or dot names.
+    size_t start = 0;
+    for (;;) {
+        const size_t slash = page.find(L'/', start);
+        const std::wstring name = page.substr(start, slash == std::wstring::npos ? std::wstring::npos : slash - start);
+        if (!PlainName(name)) return false;
+        if (slash == std::wstring::npos) break;
+        start = slash + 1;
+    }
+    const std::wstring preview = v[L"preview"].Str();
+    item->dir = dir;
+    item->web = true;
+    item->page = page;
+    item->video.clear();
+    item->preview = PlainName(preview) && HasExtension(preview, kPictureExtensions) ? preview : L"";
+    item->title = OneLine(v[L"title"].Str());
+    if (item->title.empty()) item->title = dir;
+    return true;
+}
+
 Found Scan(const std::vector<Folder> &folders) {
     Found found;
     found.folders = folders;
@@ -127,8 +154,24 @@ Found Scan(const std::vector<Folder> &folders) {
             if (!secure::ReadFileBytes(at + L"\\project.json", &bytes, kMaxProjectBytes)) continue;
             Item item;
             bool project = false;
-            if (!ReadProject(std::string_view((const char *)bytes.data(), bytes.size()), dir, &item, &project)) {
-                if (project) ++found.others;
+            const std::string_view text((const char *)bytes.data(), bytes.size());
+            if (!ReadProject(text, dir, &item, &project)) {
+                Item web;
+                if (project && ReadWebProject(text, dir, &web)) {
+                    // Wallpaper Engine shows a project whose files are still downloading.
+                    std::wstring page = web.page;
+                    std::replace(page.begin(), page.end(), L'/', L'\\');
+                    uint64_t ignored = 0;
+                    const bool there = FileSize(at + L"\\" + page, &ignored);
+                    if (!web.preview.empty() && !FileSize(at + L"\\" + web.preview, &ignored)) web.preview.clear();
+                    if (there) {
+                        web.folder = f;
+                        web.id = std::to_wstring(f) + L"/" + dir;
+                        found.webs.push_back(std::move(web));
+                    }
+                } else if (project) {
+                    ++found.others;
+                }
                 continue;
             }
             // Wallpaper Engine shows a project whose file is still downloading; it cannot be imported yet.
@@ -141,10 +184,12 @@ Found Scan(const std::vector<Folder> &folders) {
         } while (FindNextFileW(find, &fd));
         FindClose(find);
     }
-    std::stable_sort(found.videos.begin(), found.videos.end(), [](const Item &a, const Item &b) {
+    const auto byTitle = [](const Item &a, const Item &b) {
         return CompareStringEx(LOCALE_NAME_USER_DEFAULT, NORM_IGNORECASE | SORT_DIGITSASNUMBERS, a.title.c_str(), -1,
                                b.title.c_str(), -1, nullptr, nullptr, 0) == CSTR_LESS_THAN;
-    });
+    };
+    std::stable_sort(found.videos.begin(), found.videos.end(), byTitle);
+    std::stable_sort(found.webs.begin(), found.webs.end(), byTitle);
     return found;
 }
 

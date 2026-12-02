@@ -384,6 +384,7 @@
   "export.error.too_large": "此主題的影片桌布加上聲音太大，無法匯出。",
   "export.error.too_many": "此主題的調整項目太多，超出主題檔案的上限，無法匯出。",
   "export.error.wallpaper": "此主題的桌布已不存在或無法讀取，無法匯出。",
+  "export.error.web": "此主題的桌布是網頁桌布，這個版本的 AnimeLogon 尚不支援匯出含網頁桌布的主題。",
   "export.error.write": "無法寫入 {path}。",
 
   "feed.add": "新增項目",
@@ -1109,6 +1110,7 @@
   "package.error.picture": "主題套件中的桌布圖片無法使用：{why}",
   "package.error.scene": "場景套件有誤：{why}",
   "package.error.scene_wallpaper": "此主題的桌布是場景，這個版本的 AnimeLogon 尚不支援匯入場景桌布。",
+  "package.error.web_wallpaper": "此主題的桌布是網頁桌布，這個版本的 AnimeLogon 尚不支援從主題包匯入網頁桌布。",
   "package.error.theme_xml": "主題套件中的 theme.xml 有誤：{why}",
   "package.error.unused_component": "主題套件中有元件檔案 {name}，但 theme.xml 並未使用。",
   "package.error.unused_font": "主題套件中有字型檔案 {name}，但 theme.xml 並未使用。",
@@ -1586,6 +1588,7 @@
   "wallpaper.meta.still": " · 靜止畫面",
   "wallpaper.meta.legacy": " · 舊版場景，不再播放動畫",
   "wallpaper.meta.video": "影片 · {size} · {fps} fps · {length}",
+  "wallpaper.meta.web": "網頁 · {size}",
   "wallpaper.missing": "桌布遺失",
   "wallpaper.none": "無桌布",
 
@@ -1623,6 +1626,14 @@
   "we.summary.wallpaper.none": "選擇一個影片作為此主題的桌布。",
   "we.title": "從 Wallpaper Engine 匯入",
   "we.title.wallpaper": "從 Wallpaper Engine 選擇桌布",
+  "web_import.codecs": "其中有 {n} 個影片或音訊檔案使用 H.264、HEVC 或 AAC 編碼，網頁桌布無法播放，頁面會在沒有它們的情況下顯示。",
+  "web_import.error": "網頁桌布無法匯入：{why}",
+  "web_import.no_page": "資料夾中沒有頁面 {page}。",
+  "web_import.no_still": "頁面 15 秒內沒有繪出內容，靜止畫面改用桌布的預覽圖。",
+  "web_import.not_web": "這是 {type} 類型的桌布，不是網頁桌布。",
+  "web_import.pack": "資料夾無法封裝：{why}",
+  "web_import.project": "無法讀取 project.json。",
+  "web_import.unsupported": "這個版本的 AnimeLogon 尚不支援匯入網頁桌布。",
 
   "weight.100": "極細",
   "weight.200": "特細",

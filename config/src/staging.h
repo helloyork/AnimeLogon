@@ -23,6 +23,9 @@ struct Result {
     // A plugin's (Plugin): its id, which is its wallpaper's, its version, and who it says made it
     // (empty when it does not say).
     std::wstring plugin, version, author;
+    // Something the person should know about what was staged, which did not stop it: one sentence,
+    // or empty.
+    std::wstring warning;
 };
 
 using Progress = std::function<void(double)>;
@@ -33,9 +36,19 @@ using Progress = std::function<void(double)>;
 // the scene code is built and tested as before.
 inline constexpr bool kTakesScenes = false;
 
+// Whether the importer takes web wallpapers (webimport.h): Wallpaper Engine's of type "web", folders
+// with a page, and theme packages whose wallpaper is one. While this is false all of them are turned
+// away with a message, and the settings app counts Wallpaper Engine's web wallpapers among those it
+// cannot import. The web wallpaper code is built and tested as before (WebForTests).
+inline constexpr bool kTakesWeb = false;
+
 // A new, empty import directory, %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits>, by its real
-// path (junctions on the way followed); empty if it cannot be made.
-std::wstring NewImportDir();
+// path (junctions on the way followed); empty if it cannot be made. `onInstallDrive`, for a web
+// wallpaper, which may be as large as webpak::kMaxBytes: <drive>:\AnimeLogon\Import\<12 hex digits>
+// instead when the library is on a drive of its own (library::Elsewhere) and the installer made that
+// Import\ there, where each user may make folders that only they can open; otherwise the same as
+// without it.
+std::wstring NewImportDir(bool onInstallDrive = false);
 
 // From now on, videos are converted in a child process of this program at below-normal priority
 // (transcode::RunApart), so that an import does not take the machine from the person: the settings

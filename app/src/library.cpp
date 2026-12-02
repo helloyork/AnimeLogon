@@ -1554,6 +1554,7 @@ std::wstring Library::WallpaperMeta(const std::wstring &ref) const {
     const std::wstring size = Format(L"%d×%d", w->width, w->height);
     if (w->kind == WallpaperKind::Image) return Tr("wallpaper.meta.image", {{L"size", size}});
     if (w->kind == WallpaperKind::Plugin) return Tr("wallpaper.meta.plugin", {{L"version", w->pluginVersion}});
+    if (w->kind == WallpaperKind::Web) return Tr("wallpaper.meta.web", {{L"size", size}});
     if (w->kind == WallpaperKind::Scene)
         return Tr("wallpaper.meta.scene", {{L"size", size}}) +
                (w->sceneLegacy ? Tr("wallpaper.meta.legacy") : w->sceneFps == 0 ? Tr("wallpaper.meta.still") : L"") +
@@ -1574,6 +1575,7 @@ static const wchar_t *WallpaperKindName(const Library &library, const std::wstri
             return w.kind == WallpaperKind::Scene    ? L"scene"
                    : w.kind == WallpaperKind::Image  ? L"image"
                    : w.kind == WallpaperKind::Plugin ? L"plugin"
+                   : w.kind == WallpaperKind::Web    ? L"web"
                                                      : L"video";
     return L"missing";
 }

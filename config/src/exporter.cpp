@@ -125,6 +125,9 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         WallpaperInfo w;
         if (!store.LoadWallpaper(t.wallpaper, &w, &why))
             return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": " + why);
+        // How a theme package carries a web wallpaper is still to be settled.
+        if (w.kind == WallpaperKind::Web)
+            return Fail(error, animelogon::i18n::Tr("export.error.web"), L"wallpaper " + t.wallpaper + L" is a web wallpaper");
         if (w.kind == WallpaperKind::Scene && !w.sceneLegacy) {
             namespace sg = scenegraph;
             sg::Document stored, d; std::vector<uint8_t> xml;

@@ -15,7 +15,10 @@
 //
 // What a staged directory holds, and nothing else (no links, no other names):
 //   --commit-wallpaper  wallpaper.ini, then video.mp4 and, when wallpaper.ini says it has
-//                       sound, audio.wav; or image.bmp.
+//                       sound, audio.wav; or image.bmp. A web wallpaper: web.pak, whose index is
+//                       checked (webpak::ReadIndex) and must hold the page wallpaper.ini names,
+//                       settings.xml, read (websettings::Parse) and written afresh, and still.bmp of
+//                       the size wallpaper.ini declares; its file count and length are the index's.
 //   --commit-component  component.xml
 //   --commit-theme      theme.xml in installed form; each ref names a built-in or an entry
 //                       already in the stores.
@@ -27,7 +30,8 @@
 //   --commit-package    theme.xml in package form (theme.h);
 //                       wallpaper\, staged as for --commit-wallpaper, exactly when theme.xml
 //                       names a wallpaper file, and of the kind its name says (wallpaper.mp4 a
-//                       video; .png, .jpg or .webp an image);
+//                       video; .png, .jpg or .webp an image; .alscene a scene; .alweb a web
+//                       wallpaper);
 //                       components\<name>.xml for each components/<name>.xml theme.xml names;
 //                       music\, staged as for --commit-file, exactly when theme.xml names a
 //                       music file (music.wav, .mp3, .m4a or .flac);
@@ -88,9 +92,10 @@ const Target &Disk();
 // `dataPath`, a path in the library (library::Dir()) such as WallpaperDir(id), moved under t.Root().
 std::wstring In(const Target &t, const std::wstring &dataPath);
 
-// The settings app's work directory, %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits>, on a
-// fixed drive. The elevated side may run as another account, so it checks the shape rather
-// than the profile.
+// The settings app's work directory, %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits> (or, for a
+// web wallpaper, <drive>:\AnimeLogon\Import\<12 hex digits> beside a library on that drive:
+// staging::NewImportDir), on a fixed drive. The elevated side may run as another account, so it
+// checks the shape rather than the profile.
 bool IsImportDir(const std::wstring &dir);
 
 // Each returns a commit::Code: kOk, kFailed, or kBadArgs for an id or directory of the wrong

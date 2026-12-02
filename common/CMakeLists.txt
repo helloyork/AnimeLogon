@@ -45,6 +45,7 @@ add_library(animelogon_common STATIC
     src/rotation.cpp
     src/sandbox.cpp
     src/webpak.cpp
+    src/websettings.cpp
     src/sessiondata.cpp
     src/scenegraph.cpp
     src/texture.cpp

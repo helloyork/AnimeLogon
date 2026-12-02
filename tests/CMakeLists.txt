@@ -54,7 +54,7 @@ foreach(entry IN ITEMS VS Box Gauss Up)
 endforeach()
 target_sources(animelogon_tests PRIVATE scenegraph_tests.cpp)
 target_sources(animelogon_tests PRIVATE scene_runtime_tests.cpp)
-target_sources(animelogon_tests PRIVATE web_tests.cpp)
+target_sources(animelogon_tests PRIVATE web_tests.cpp websettings_tests.cpp webimport_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_web_host)
 add_dependencies(animelogon_tests web)
 # Scene textures: the file format, and the encoder the sandboxed renderer runs at import, on WARP.
@@ -151,6 +151,7 @@ target_sources(animelogon_tests PRIVATE config_tests.cpp
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp

@@ -1,0 +1,468 @@
+// Web wallpapers brought in (webimport.h) and installed (store.h): project.json read into settings,
+// the video and sound web.exe cannot play counted, the staging checked again on the elevated side,
+// the import directory on the install drive, and a folder imported end to end -- and, where the run
+// names a folder of them (ANIMELOGON_WEB_IMPORT_FROM), Wallpaper Engine's own, each one installed and
+// read back.
+#include "check.h"
+#include "containers.h"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/i18n.h"
+#include "animelogon/image.h"
+#include "animelogon/library.h"
+#include "animelogon/paths.h"
+#include "animelogon/secure.h"
+#include "animelogon/sha256.h"
+#include "animelogon/text.h"
+#include "animelogon/theme.h"
+#include "animelogon/wallpaper.h"
+#include "animelogon/webhost.h"
+#include "animelogon/webpak.h"
+#include "animelogon/websettings.h"
+
+#include "commit.h"
+#include "scratch.h"
+#include "staging.h"
+#include "store.h"
+#include "webimport.h"
+
+using namespace animelogon;
+namespace ws = animelogon::websettings;
+
+namespace {
+
+std::wstring ScratchIn(std::wstring base) {
+    wchar_t longer[32768];
+    const DWORD n = GetLongPathNameW(base.c_str(), longer, ARRAYSIZE(longer));
+    if (n && n < ARRAYSIZE(longer)) base = longer;
+    while (!base.empty() && base.back() == L'\\') base.pop_back();
+    const std::wstring dir = base + L"\\animelogon-web-" + RandomHex(6);
+    paths::CreateDirectories(dir);
+    return dir;
+}
+
+std::wstring Scratch() {
+    wchar_t temp[MAX_PATH + 1];
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    return ScratchIn(temp);
+}
+
+// An import directory in the shape the elevated commands accept, under `root`.
+std::wstring ImportDir(const std::wstring &root) {
+    const std::wstring dir = root + L"\\AnimeLogon\\import\\" + RandomHex(6);
+    paths::CreateDirectories(dir);
+    return dir;
+}
+
+bool Put(const std::wstring &path, const void *bytes, size_t size) {
+    paths::CreateDirectories(path.substr(0, path.find_last_of(L'\\')));
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, bytes, (DWORD)size, &wrote, nullptr) && wrote == size;
+    CloseHandle(h);
+    return ok;
+}
+bool Put(const std::wstring &path, const std::string &text) { return Put(path, text.data(), text.size()); }
+bool Put(const std::wstring &path, const std::vector<uint8_t> &bytes) { return Put(path, bytes.data(), bytes.size()); }
+
+std::vector<uint8_t> Get(const std::wstring &path) {
+    std::vector<uint8_t> bytes;
+    secure::ReadFileBytes(path, &bytes, (size_t)1 << 30);
+    return bytes;
+}
+std::string Text(const std::vector<uint8_t> &bytes) { return std::string(bytes.begin(), bytes.end()); }
+
+// A canonical bitmap of one colour.
+std::vector<uint8_t> Flat(int width, int height, uint8_t b, uint8_t g, uint8_t r) {
+    std::vector<uint8_t> px((size_t)width * height * 4);
+    for (size_t i = 0; i < px.size(); i += 4) px[i] = b, px[i + 1] = g, px[i + 2] = r, px[i + 3] = 255;
+    return bitmap::Build(width, height, px.data(), px.size());
+}
+
+// The pixel at the middle of a canonical bitmap, B G R.
+bool Middle(const std::vector<uint8_t> &bmp, uint8_t *b, uint8_t *g, uint8_t *r) {
+    int width = 0, height = 0;
+    if (!bitmap::ReadSize(bmp.data(), bmp.size(), bmp.size(), &width, &height)) return false;
+    const size_t at = bitmap::kHeaderBytes + ((size_t)(height / 2) * width + width / 2) * 4;
+    *b = bmp[at], *g = bmp[at + 1], *r = bmp[at + 2];
+    return true;
+}
+
+// An MP4 box.
+std::string Box(const char *type, const std::string &payload) {
+    const uint32_t size = (uint32_t)(8 + payload.size());
+    std::string out;
+    for (int shift = 24; shift >= 0; shift -= 8) out += (char)(size >> shift);
+    return out + std::string(type, 4) + payload;
+}
+// An MP4 with one track whose sample entry is `codec`.
+std::string Mp4With(const char *codec) {
+    const std::string entry = Box(codec, std::string(16, '\0'));
+    const std::string stsd = Box("stsd", std::string("\0\0\0\0\0\0\0\1", 8) + entry);
+    return Box("ftyp", "isom\0\0\0\0") + Box("moov", Box("trak", Box("mdia", Box("minf", Box("stbl", stsd))))) + Box("mdat", "xxxx");
+}
+
+// A web wallpaper staged by hand as the importer stages one: `folder` packed, `settings`, a still
+// of width x height, and wallpaper.ini naming `page`; and theme.xml naming it as `ref`.
+void StageByHand(const std::wstring &dir, const std::wstring &folder, const std::string &settings, int width, int height,
+                 const std::wstring &page = L"index.html", const std::wstring &ref = L"wallpaper.alweb") {
+    const std::wstring w = dir + L"\\wallpaper";
+    paths::CreateDirectories(w);
+    DeleteFileW((w + L"\\web.pak").c_str());
+    webpak::Index index;
+    std::wstring why;
+    CHECK(webpak::Pack(folder, w + L"\\web.pak", &index, &why));
+    CHECK(Put(w + L"\\settings.xml", settings));
+    CHECK(Put(w + L"\\still.bmp", Flat(width, height, 10, 20, 30)));
+    WallpaperInfo info;
+    info.kind = WallpaperKind::Web;
+    info.name = L"By hand";
+    info.width = width;
+    info.height = height;
+    info.webEntry = page;
+    info.webFiles = 999;      // not what the pack holds: the elevated side counts for itself
+    info.webBytes = 1000000;  // nor this
+    info.webOrigin = kWebFromFolder;
+    CHECK(Put(w + L"\\wallpaper.ini", ToUtf8(SerializeWallpaperInfo(info))));
+    theme::Theme t;
+    t.name = L"By hand";
+    t.wallpaper = ref;
+    CHECK(Put(dir + L"\\theme.xml", theme::Normalize(t)));
+}
+
+const char kSettings[] =
+    "<web-settings format=\"1\"><toggle id=\"on\" name=\"on\" label=\"On\" default=\"true\"/>"
+    "<color id=\"tint\" name=\"tint\" label=\"Tint\" default=\"#0000FF\" when=\"on\"/></web-settings>";
+
+const char kProject[] = R"({
+ "title": "Arona <3",
+ "file": "web\\index.html",
+ "preview": "preview.gif",
+ "type": "Web",
+ "workshopid": "2959252463",
+ "general": {
+  "localization": {
+   "en-us": {"ui_speed": "<b>Speed</b> of&nbsp;things", "ui_mode": "Mode", "ui_one": "One"},
+   "zh-chs": {"ui_speed": "速度", "ui_one": "一"}
+  },
+  "properties": {
+   "schemecolor": {"order": 0, "text": "ui_browse_properties_scheme_color", "type": "color", "value": "0.67 0.278 0.737"},
+   "speed": {"order": 2, "text": "ui_speed", "type": "slider", "min": 0, "max": 10, "fraction": true, "value": 2.5,
+             "condition": "showClock.value == true"},
+   "showClock": {"order": 1, "text": "Show <i>clock</i>", "type": "bool", "value": true},
+   "grp": {"order": 3, "text": "Look | 外观", "type": "group"},
+   "Mode": {"order": 4, "text": "ui_mode", "type": "combo", "value": "2", "condition": "Mode.value == 1",
+            "options": [{"label": "ui_one", "value": 1}, {"label": "Two", "value": 2}, {"label": "Again", "value": 2}]},
+   "sep": {"order": 5, "text": " ", "type": "text"},
+   "about": {"order": 6, "text": "<hr>About &amp; more", "type": "text"},
+   "imgDir": {"order": 7, "type": "directory", "mode": "fetchall"},
+   "bg": {"order": 8, "text": "Background", "type": "file", "fileType": "video", "condition": "imgDir.value != ''"},
+   "name": {"order": 9, "text": "Name", "type": "textinput", "value": null},
+   "emptygroup": {"order": 10, "text": "Nothing", "type": "group"},
+   "bad-name": {"order": 11, "text": "x", "type": "bool", "value": true},
+   "untyped": {"order": 12, "text": "x"}
+  }
+ }
+})";
+
+}  // namespace
+
+TEST(WebProjectJsonBecomesSettings) {
+    staging::WebProject p;
+    std::wstring type, why;
+    CHECK(staging::ReadWebProject(kProject, &p, &type, &why));
+    if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    CHECK(p.title == L"Arona <3" && p.page == L"web/index.html" && p.preview == L"preview.gif" && p.wallpaperEngine);
+    const ws::Document &d = p.settings;
+    CHECK(d.settings.size() == 7 && d.groups.size() == 1);
+    if (d.settings.size() != 7 || d.groups.size() != 1) return;
+    const ws::Setting &color = d.settings[0], &clock = d.settings[1], &speed = d.settings[2], &mode = d.settings[3],
+                      &about = d.settings[4], &bg = d.settings[5], &name = d.settings[6];
+    CHECK(color.kind == ws::Kind::Color && color.id == L"schemecolor" && color.fallback == L"#AB47BC" &&
+          color.label.In(i18n::Lang::En) == L"Scheme color" && color.label.In(i18n::Lang::ZhHans) == L"方案颜色");
+    CHECK(clock.kind == ws::Kind::Toggle && clock.id == L"showclock" && clock.name == L"showClock" && clock.fallback == L"true" &&
+          clock.label.In(i18n::Lang::Ja) == L"Show clock");
+    CHECK(speed.kind == ws::Kind::Number && speed.precision == 2 && speed.step == 0.01 && speed.fallback == L"2.5" &&
+          speed.when == L"showclock == true" && speed.label.In(i18n::Lang::En) == L"Speed of things" &&
+          speed.label.In(i18n::Lang::ZhHans) == L"速度" && speed.label.In(i18n::Lang::ZhHant) == L"Speed of things");
+    // The repeated option goes; a condition on itself is not understood, so it is always shown.
+    CHECK(mode.kind == ws::Kind::Choice && mode.numeric && mode.options.size() == 2 && mode.fallback == L"2" && mode.when.empty() &&
+          mode.options[0].label.In(i18n::Lang::ZhHans) == L"一" && mode.group == 0);
+    CHECK(about.kind == ws::Kind::Note && about.label.In(i18n::Lang::En) == L"About & more" && about.group == 0);
+    // A condition on a property there is no setting for (a directory) is not understood either.
+    CHECK(bg.kind == ws::Kind::File && bg.accept == L"video" && bg.when.empty() && bg.group == 0);
+    CHECK(name.kind == ws::Kind::Text && name.fallback.empty() && name.group == 0);
+    CHECK(d.groups[0].label.In(i18n::Lang::En) == L"Look | 外观");
+    // Written, it reads back as the elevated side reads it.
+    ws::Document again;
+    CHECK(ws::Parse(ws::Write(d), &again, &why) && ws::Write(again) == ws::Write(d));
+
+    CHECK(!staging::ReadWebProject(R"({"type": "video", "file": "a.mp4"})", &p, &type, &why) && type == L"video");
+    CHECK(!staging::ReadWebProject(R"({"type": "web", "file": "../index.html"})", &p, &type, &why) && type.empty());
+    CHECK(!staging::ReadWebProject("{\"type\": ", &p, &type, &why));
+    CHECK(staging::ReadWebProject("\xEF\xBB\xBF{}", &p, &type, &why) && p.page == L"index.html" && !p.wallpaperEngine &&
+          p.settings.settings.empty());
+}
+
+TEST(WebImportCountsVideoAndSoundItCannotPlay) {
+    const std::wstring root = Scratch();
+    CHECK(Put(root + L"\\a.mp4", Mp4With("avc1")));
+    CHECK(Put(root + L"\\b\\c.MP4", Mp4With("vp09")));
+    CHECK(Put(root + L"\\d.m4a", Mp4With("mp4a")));
+    CHECK(Put(root + L"\\e.aac", std::string("\xFF\xF1xxxx", 6)));
+    CHECK(Put(root + L"\\f.webm", std::string("webm")));
+    CHECK(Put(root + L"\\g.mp4", Mp4With("hvc1").substr(0, 30)));  // cut short: read as far as it goes
+    const std::vector<std::string> paths = {"a.mp4", "b/c.MP4", "d.m4a", "e.aac", "f.webm", "g.mp4", "missing.mp4"};
+    CHECK(staging::UnplayableMedia(root, paths) == 3);
+    secure::RemoveTree(root);
+}
+
+TEST(CommitWebWallpaperChecksThePackAndWritesItsSettingsAfresh) {
+    const std::wstring root = Scratch(), folder = root + L"\\page", dir = ImportDir(root);
+    CHECK(Put(folder + L"\\index.html", "<!doctype html><script src=js/app.js></script>"));
+    CHECK(Put(folder + L"\\js\\app.js", "document.body.style.background = 'red';"));
+    CHECK(Put(folder + L"\\img\\a.png", std::string(1000, 'p')));
+    StageByHand(dir, folder, kSettings, 4, 3);
+    scratch::PlainTarget t(root + L"\\store");
+    store::PackageResult r;
+    CHECK(store::CommitPackage(t, dir, &r) == commit::kOk);
+    const std::wstring installed = store::In(t, WallpaperDir(r.wallpaperId));
+    const std::vector<uint8_t> pak = Get(dir + L"\\wallpaper\\web.pak");
+    CHECK(!r.wallpaperId.empty() && Get(installed + L"\\web.pak") == pak);
+    CHECK(Get(installed + L"\\still.bmp") == Flat(4, 3, 10, 20, 30));
+    // settings.xml is the canonical form of what was staged; wallpaper.ini counts the pack itself.
+    ws::Document d;
+    std::wstring why;
+    CHECK(ws::Parse(kSettings, &d, &why) && Text(Get(installed + L"\\settings.xml")) == ws::Write(d));
+    WallpaperInfo info;
+    CHECK(ParseWallpaperInfo(FromUtf8(Text(Get(installed + L"\\wallpaper.ini"))), &info, &why));
+    CHECK(info.kind == WallpaperKind::Web && info.webFiles == 3 && info.webBytes == pak.size() && info.webEntry == L"index.html" &&
+          info.sha256 == Sha256Of(pak.data(), pak.size()) && info.webOrigin == kWebFromFolder);
+    const scratch::ScratchStore disk(t);
+    WallpaperInfo loaded;
+    CHECK(disk.LoadWallpaper(r.wallpaperId, &loaded, &why) && loaded.kind == WallpaperKind::Web &&
+          loaded.imagePath == installed + L"\\still.bmp" && loaded.webPakPath == installed + L"\\web.pak");
+    theme::Theme th;
+    CHECK(disk.LoadTheme(r.themeId, &th, &why) && th.wallpaper == r.wallpaperId);
+    // The same pack again is the wallpaper already installed.
+    store::PackageResult again;
+    CHECK(store::CommitPackage(t, dir, &again) == commit::kOk && again.wallpaperReused && again.wallpaperId == r.wallpaperId);
+    // As a wallpaper alone: the same files staged in an import directory of their own.
+    const std::wstring alone = ImportDir(root);
+    for (const wchar_t *name : {L"wallpaper.ini", L"web.pak", L"settings.xml", L"still.bmp"})
+        CHECK(CopyFileW((dir + L"\\wallpaper\\" + name).c_str(), (alone + L"\\" + name).c_str(), TRUE));
+    CHECK(store::CommitWallpaper(t, NewWallpaperId(), alone) == commit::kOk);
+
+    // What the elevated side refuses.
+    auto refused = [&]() { return store::CommitPackage(t, dir) == commit::kFailed; };
+    CHECK(Put(dir + L"\\wallpaper\\extra.txt", "x"));
+    CHECK(refused());
+    DeleteFileW((dir + L"\\wallpaper\\extra.txt").c_str());
+    StageByHand(dir, folder, kSettings, 4, 3, L"missing.html");
+    CHECK(refused());
+    StageByHand(dir, folder, kSettings, 4, 3, L"js/app.js");  // not a page
+    CHECK(refused());
+    StageByHand(dir, folder, "<web-settings format=\"1\"><toggle id=\"x\"/></web-settings>", 4, 3);
+    CHECK(refused());
+    StageByHand(dir, folder, kSettings, 4, 3, L"index.html", L"wallpaper.alscene");
+    CHECK(refused());
+    StageByHand(dir, folder, kSettings, 4, 3);
+    CHECK(Put(dir + L"\\wallpaper\\still.bmp", Flat(5, 3, 0, 0, 0)));  // not the size wallpaper.ini says
+    CHECK(refused());
+    StageByHand(dir, folder, kSettings, 4, 3);
+    std::vector<uint8_t> longer = pak;
+    longer.push_back(0);
+    CHECK(Put(dir + L"\\wallpaper\\web.pak", longer));
+    CHECK(refused());
+    // And nothing of what it refused was written.
+    size_t wallpapers = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW((store::In(t, WallpapersDir()) + L"\\*").c_str(), &fd);
+    if (find != INVALID_HANDLE_VALUE) {
+        do wallpapers += IsWallpaperId(fd.cFileName);
+        while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    CHECK(wallpapers == 2);
+    secure::RemoveTree(root);
+}
+
+TEST(WebImportIsTurnedAwayWhileItIsNotTaken) {
+    if constexpr (!staging::kTakesWeb) {
+        const std::wstring root = Scratch();
+        CHECK(Put(root + L"\\page\\index.html", "<!doctype html>"));
+        std::atomic<bool> cancel{false};
+        const staging::Result r = staging::Web(root + L"\\page", false, ImportDir(root), cancel, nullptr);
+        CHECK(!r.ok && !r.error.empty());
+        secure::RemoveTree(root);
+    }
+}
+
+TEST(WebImportDirIsOnTheInstallDrive) {
+    const std::wstring root = Scratch(), install = root + L"\\AnimeLogon";
+    CHECK(paths::CreateDirectories(install + L"\\Library"));
+    library::UseForTests(install + L"\\Library");
+    // No Import\ beside the library (an install from before there was one): the profile.
+    const std::wstring before = staging::NewImportDir(true);
+    CHECK(!before.empty() && before.find(root) == std::wstring::npos && store::IsImportDir(before));
+    CHECK(paths::CreateDirectories(install + L"\\Import"));
+    const std::wstring there = staging::NewImportDir(true), other = staging::NewImportDir(false);
+    library::UseForTests(L"");
+    CHECK(there.rfind(install + L"\\Import\\", 0) == 0 && store::IsImportDir(there));
+    CHECK(!other.empty() && other.find(root) == std::wstring::npos);
+    // And nothing but a web wallpaper goes there; a library in %ProgramData% keeps every import in the profile.
+    const std::wstring plain = staging::NewImportDir(true);
+    CHECK(plain.find(root) == std::wstring::npos);
+    for (const std::wstring &d : {before, other, plain}) secure::RemoveTree(d);
+    secure::RemoveTree(root);
+}
+
+// A folder of one's own, end to end: staged with web.exe drawing it where it can (its tint, given as a
+// property, paints the page), the preview standing in where it cannot, then installed.
+TEST(WebImportStagesAThemeThatInstalls) {
+    const std::wstring program = web::Program();
+    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
+    const bool canDraw = GetFileAttributesW(runtime.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (canDraw) CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+    else std::printf("  (no CEF runtime beside web.exe: the still is the preview)\n");
+    const std::wstring root = Scratch(), folder = root + L"\\Tinted page", dir = ImportDir(root);
+    CHECK(Put(folder + L"\\project.json", R"({"title": "Tinted", "type": "web", "file": "index.html", "preview": "preview.png",
+ "general": {"properties": {"tint": {"order": 0, "text": "Tint", "type": "color", "value": "0 0 1"},
+                            "speed": {"order": 1, "text": "Speed", "type": "slider", "min": 0, "max": 5, "value": 1}}}})"));
+    CHECK(Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%}</style></head><body><script>
+window.wallpaperPropertyListener = { applyUserProperties: function (p) {
+  if (p.tint) { var c = p.tint.value.split(' ').map(function (v) { return Math.round(v * 255); });
+                document.body.style.background = 'rgb(' + c.join(',') + ')'; } } };
+</script></body></html>)"));
+    const std::vector<uint8_t> red = [] {
+        std::vector<uint8_t> px(8 * 8 * 4);
+        for (size_t i = 0; i < px.size(); i += 4) px[i] = 0, px[i + 1] = 0, px[i + 2] = 255, px[i + 3] = 255;
+        std::vector<uint8_t> png;
+        image::EncodePng(8, 8, px.data(), px.size(), &png, nullptr);
+        return png;
+    }();
+    CHECK(Put(folder + L"\\preview.png", red));
+    std::atomic<bool> cancel{false};
+    const ULONGLONG start = GetTickCount64();
+    const staging::Result r = staging::WebForTests(folder, false, dir, cancel, nullptr);
+    std::printf("  staged in %llu ms%s%ls\n", GetTickCount64() - start, r.warning.empty() ? "" : ": ", r.warning.c_str());
+    CHECK(r.ok && r.name == L"Tinted");
+    if (!r.ok) {
+        std::printf("  %ls\n", r.error.c_str());
+        secure::RemoveTree(root);
+        return;
+    }
+    // Drawn, the page is the blue its tint says; otherwise the red preview stands in, and the person is told.
+    uint8_t b = 0, g = 0, rr = 0;
+    CHECK(Middle(Get(dir + L"\\wallpaper\\still.bmp"), &b, &g, &rr));
+    if (r.warning.empty()) CHECK(b > 240 && g < 16 && rr < 16);
+    else CHECK(b < 16 && g < 16 && rr > 240 && r.warning == i18n::Tr("web_import.no_still"));
+    if (canDraw && !r.warning.empty()) std::printf("  web.exe did not draw the page (a machine without a graphics card?)\n");
+    if (!(b > 240 && g < 16 && rr < 16) && !(b < 16 && g < 16 && rr > 240)) std::printf("  the still shows %u,%u,%u (B,G,R)\n", b, g, rr);
+    WallpaperInfo info;
+    std::wstring why;
+    CHECK(ParseWallpaperInfo(FromUtf8(Text(Get(dir + L"\\wallpaper\\wallpaper.ini"))), &info, &why) && info.kind == WallpaperKind::Web &&
+          info.webOrigin == kWebFromFolder && info.webFiles == 3 && info.name == L"Tinted" && info.sourceName == L"Tinted page");
+    ws::Document d;
+    CHECK(ws::Parse(Text(Get(dir + L"\\wallpaper\\settings.xml")), &d, &why) && d.settings.size() == 2 && d.Find(L"tint") &&
+          d.Find(L"tint")->fallback == L"#0000FF");
+    scratch::PlainTarget t(root + L"\\store");
+    store::PackageResult installed;
+    CHECK(store::CommitPackage(t, dir, &installed) == commit::kOk && !installed.wallpaperId.empty());
+    secure::RemoveTree(root);
+}
+
+// Wallpaper Engine's web wallpapers, each brought in and installed, and read back: the pack holds
+// every file of the folder byte for byte, the installed files are those staged, and settings.xml
+// reads as it was written. Only where the run names a folder of them (a Steam library's
+// ...\workshop\content\431960), as ANIMELOGON_WEB_IMPORT_FROM; ANIMELOGON_WEB_IMPORT_SCRATCH says
+// where the copies go (they can be as large as the wallpapers).
+TEST(WallpaperEnginesWebWallpapersImportAndReadBack) {
+    wchar_t from[MAX_PATH]{}, base[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_FROM", from, MAX_PATH)) {
+        std::printf("  skipped: ANIMELOGON_WEB_IMPORT_FROM names no folder of Wallpaper Engine's wallpapers\n");
+        return;
+    }
+    if (!GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_SCRATCH", base, MAX_PATH)) GetTempPathW(MAX_PATH, base);
+    const std::wstring program = web::Program();
+    LetContainersRead(program.substr(0, program.find_last_of(L'\\')));
+    const std::wstring root = ScratchIn(base);
+    scratch::PlainTarget t(root + L"\\store");
+    int imported = 0, drawn = 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW((std::wstring(from) + L"\\*").c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return;
+    do {
+        const std::wstring folder = std::wstring(from) + L"\\" + fd.cFileName;
+        std::vector<uint8_t> project;
+        staging::WebProject p;
+        std::wstring type, why;
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || !secure::ReadFileBytes(folder + L"\\project.json", &project, 1 << 20) ||
+            !staging::ReadWebProject(std::string_view((const char *)project.data(), project.size()), &p, &type, &why))
+            continue;
+        const std::wstring dir = ImportDir(root);
+        std::atomic<bool> cancel{false};
+        const ULONGLONG start = GetTickCount64();
+        const staging::Result r = staging::WebForTests(folder, true, dir, cancel, nullptr);
+        const ULONGLONG took = GetTickCount64() - start;
+        CHECK(r.ok);
+        if (!r.ok) {
+            std::printf("  %ls: %ls\n", fd.cFileName, r.error.c_str());
+            continue;
+        }
+        store::PackageResult installed;
+        CHECK(store::CommitPackage(t, dir, &installed) == commit::kOk);
+        const std::wstring at = store::In(t, WallpaperDir(installed.wallpaperId));
+        WallpaperInfo info;
+        CHECK(ParseWallpaperInfo(FromUtf8(Text(Get(at + L"\\wallpaper.ini"))), &info, &why));
+        // The pack: what was staged, its hash in wallpaper.ini, and every file of the folder in it as it is.
+        const std::vector<uint8_t> pak = Get(at + L"\\web.pak");
+        CHECK(pak == Get(dir + L"\\wallpaper\\web.pak") && info.sha256 == Sha256Of(pak.data(), pak.size()) && info.webBytes == pak.size());
+        HANDLE h = CreateFileW((at + L"\\web.pak").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        webpak::Index index;
+        CHECK(h != INVALID_HANDLE_VALUE && webpak::ReadIndex(h, &index, &why) && index.entries.size() == info.webFiles &&
+              webpak::Find(index, ToUtf8(info.webEntry)));
+        size_t same = 0;
+        for (const webpak::Entry &e : index.entries) {
+            std::wstring native = FromUtf8(e.path);
+            std::replace(native.begin(), native.end(), L'/', L'\\');
+            const std::vector<uint8_t> original = Get(folder + L"\\" + native);
+            same += original.size() == e.size && (e.size == 0 || !memcmp(original.data(), pak.data() + e.offset, (size_t)e.size));
+        }
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+        CHECK(same == index.entries.size());
+        // settings.xml as staged, and as it reads.
+        ws::Document d;
+        const std::string settings = Text(Get(at + L"\\settings.xml"));
+        CHECK(settings == Text(Get(dir + L"\\wallpaper\\settings.xml")) && ws::Parse(settings, &d, &why) && ws::Write(d) == settings);
+        int width = 0, height = 0;
+        const std::vector<uint8_t> still = Get(at + L"\\still.bmp");
+        CHECK(bitmap::ReadSize(still.data(), still.size(), still.size(), &width, &height) && width == info.width && height == info.height);
+        ++imported;
+        drawn += r.warning.find(i18n::Tr("web_import.no_still")) == std::wstring::npos;
+        // Names and warnings as UTF-8: the C runtime's %ls stops at the first character its locale lacks.
+        std::printf("  %-12ls %5u files %8.1f MB, %3zu settings, %dx%d %s, %5.1f s  %s%s\n", fd.cFileName, info.webFiles,
+                    info.webBytes / 1048576.0, d.settings.size(), width, height,
+                    r.warning.find(i18n::Tr("web_import.no_still")) == std::wstring::npos ? "drawn" : "NOT drawn", took / 1000.0,
+                    ToUtf8(info.name).c_str(), r.warning.empty() ? "" : ToUtf8(L" -- " + r.warning).c_str());
+        // The stills, to look at, where the run asks for them (ANIMELOGON_WEB_IMPORT_STILLS).
+        wchar_t keep[MAX_PATH]{};
+        if (GetEnvironmentVariableW(L"ANIMELOGON_WEB_IMPORT_STILLS", keep, MAX_PATH) && paths::CreateDirectories(keep))
+            CHECK(Put(std::wstring(keep) + L"\\" + fd.cFileName + L".bmp", still));
+        secure::RemoveTree(dir);
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    std::printf("  %d web wallpaper(s) imported, %d drawn\n", imported, drawn);
+    CHECK(imported > 0);
+    secure::RemoveTree(root);
+}

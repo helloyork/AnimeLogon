@@ -104,6 +104,8 @@ private:
         long long updated = 0, fileTime = 0;
         // A plugin (.alplugin) to install rather than a theme to import.
         bool plugin = false;
+        // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`.
+        bool web = false, wallpaperEngine = false;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
