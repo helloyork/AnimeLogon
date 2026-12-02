@@ -174,6 +174,7 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 | 组件或主题包文件夹中的 `.alc\` | alc 的工作文件夹：`dev\` 与 `shot\`（会话的 store、崩溃计数、为开发填写的令牌，按你的帐户加密）、`app\`（`alc app` 使用的设置程序沙盒）和 `build\`（打好的包）。可以整个删除；`alc new` 会把它写进 `.gitignore`。 |
 | `%LOCALAPPDATA%\AnimeLogon\dev\WebView2\` | `alc dev` 旁边面板的浏览器数据。 |
 | `components\<组件 id>\pictures\`（在上面的组件文件夹里） | 组件从网络获取的图片，已转为普通位图，`<16 位十六进制>.bmp`。只有 SYSTEM 能读；由服务写入，组件数据不再引用时删除，不会导出，随组件一起删除。 |
+| `components\<内置组件 id>\`（在上面的组件文件夹里） | 内置组件保存的数据（`store.data`、`private.data`、`keep.data`、`pictures\`），与已导入组件保存的数据相同；不含 `component.alc`，内置组件属于程序本身。首次写入数据时创建，不会导出，卸载 AnimeLogon 时删除。 |
 
 ## 从源码构建
 

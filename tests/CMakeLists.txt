@@ -10,6 +10,8 @@ target_sources(animelogon_tests PRIVATE css_tests.cpp)
 target_sources(animelogon_tests PRIVATE alchtml_tests.cpp)
 # Their own data: the store, its strict form, the Feed's modules and the write path the service takes.
 target_sources(animelogon_tests PRIVATE componentdata_tests.cpp)
+# The built-in components' own data and scripts, through the same paths as an imported component's.
+target_sources(animelogon_tests PRIVATE builtin_data_tests.cpp)
 # Their backends: the trimmed Lua, the script's API, the messages, and backend.exe in its sandbox.
 target_sources(animelogon_tests PRIVATE backend_tests.cpp)
 # Their declared sources, the decoders (xml, rss, ics) and the pictures backends make.
@@ -186,6 +188,7 @@ target_link_libraries(animelogon_tests PRIVATE d3d11)
 # offers, against stores in memory.
 target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/library.cpp
+                                        ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
 # Finding Wallpaper Engine's video wallpapers, in folders the test lays out as Steam does.
 target_sources(animelogon_tests PRIVATE workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop.cpp)

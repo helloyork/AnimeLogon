@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <list>
 #include <map>
 #include <mutex>
 
@@ -45,10 +46,38 @@ const wchar_t *const kBuiltInOrder[] = {kClockComponent,
                                         L"hud", L"gradient",
                                         L"volume", L"brightness"};
 
+// The built-in components the tests add (AddBuiltInForTests): their ids and sources, and the files made
+// of them, at addresses that do not move while they are there.
+std::list<std::pair<std::wstring, std::string>> &TestSources() {
+    static std::list<std::pair<std::wstring, std::string>> sources;
+    return sources;
+}
+std::list<BuiltInFile> &TestFiles() {
+    static std::list<BuiltInFile> files;
+    return files;
+}
+
+// The built-in components as read, by id: each is read once.
+std::mutex g_parsedLock;
+std::map<std::wstring, std::shared_ptr<const alc::Component>> g_parsed;
+
 const BuiltInFile *BuiltInAlc(const std::wstring &id) {
     for (const BuiltInFile &f : kBuiltInFiles)
         if (id == f.id) return &f;
+    for (const BuiltInFile &f : TestFiles())
+        if (id == f.id) return &f;
     return nullptr;
+}
+
+// The built-in components' ids, in the library's order, then those the tests add.
+std::vector<std::wstring> &BuiltInIds() {
+    static std::vector<std::wstring> ids = [] {
+        std::vector<std::wstring> out;
+        for (const wchar_t *id : kBuiltInOrder)
+            if (BuiltInAlc(id)) out.push_back(id);
+        return out;
+    }();
+    return ids;
 }
 
 bool IsHexId(const std::wstring &id) {
@@ -95,15 +124,7 @@ bool IsBuiltInComponent(const std::wstring &id) {
     return false;
 }
 
-const std::vector<std::wstring> &BuiltInComponents() {
-    static const std::vector<std::wstring> ids = [] {
-        std::vector<std::wstring> out;
-        for (const wchar_t *id : kBuiltInOrder)
-            if (BuiltInAlc(id)) out.push_back(id);
-        return out;
-    }();
-    return ids;
-}
+const std::vector<std::wstring> &BuiltInComponents() { return BuiltInIds(); }
 
 bool BuiltInSource(const std::wstring &id, std::string *utf8) {
     const BuiltInFile *f = BuiltInAlc(id);
@@ -112,20 +133,44 @@ bool BuiltInSource(const std::wstring &id, std::string *utf8) {
     return true;
 }
 
+bool AddBuiltInForTests(const std::wstring &id, std::string source) {
+    if (id.empty() || IsComponentId(id)) return false;
+    TestSources().emplace_back(id, std::move(source));
+    const auto &[name, text] = TestSources().back();
+    TestFiles().push_back({name.c_str(), (const unsigned char *)text.data(), text.size()});
+    BuiltInIds().push_back(id);
+    return true;
+}
+
+void RemoveBuiltInForTests(const std::wstring &id) {
+    auto &sources = TestSources();
+    if (std::none_of(sources.begin(), sources.end(), [&](const auto &s) { return s.first == id; })) return;
+    auto &ids = BuiltInIds();
+    ids.erase(std::remove(ids.begin(), ids.end(), id), ids.end());
+    TestFiles().remove_if([&](const BuiltInFile &f) { return id == f.id; });
+    TestSources().remove_if([&](const auto &s) { return s.first == id; });
+    std::lock_guard<std::mutex> hold(g_parsedLock);
+    g_parsed.erase(id);
+}
+
 bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
     const BuiltInFile *alc = BuiltInAlc(id);
     if (!alc) return false;
-    static std::map<std::wstring, skin::Skin> parsed;
-    static std::mutex lock;
-    std::lock_guard<std::mutex> hold(lock);
-    auto it = parsed.find(id);
-    if (it == parsed.end()) {
-        // It has no folder: no assets, and nothing it imports.
-        auto c = std::make_shared<alc::Component>();
-        if (!alc::Parse(std::string_view((const char *)alc->bytes, alc->size), c.get(), nullptr)) return false;
-        it = parsed.emplace(id, skin::FromFormat2(std::move(c), L"")).first;
+    std::shared_ptr<const alc::Component> c;
+    {
+        std::lock_guard<std::mutex> hold(g_parsedLock);
+        auto it = g_parsed.find(id);
+        if (it == g_parsed.end()) {
+            // It imports nothing.
+            auto read = std::make_shared<alc::Component>();
+            if (!alc::Parse(std::string_view((const char *)alc->bytes, alc->size), read.get(), nullptr)) return false;
+            it = g_parsed.emplace(id, std::move(read)).first;
+        }
+        c = it->second;
     }
-    *component = it->second;
+    // Its folder is its data folder in the library, which holds no assets: where the settings app's
+    // previews find its store (skin::UsePreviewStores), as they find an imported component's.
+    *component = skin::FromFormat2(std::move(c), ComponentDir(id));
     return true;
 }
 
@@ -290,6 +335,40 @@ std::wstring ComponentsDir() { return library::Dir() + L"\\components"; }
 std::wstring ComponentDir(const std::wstring &id) { return ComponentsDir() + L"\\" + id; }
 std::wstring ComponentFilePath(const std::wstring &id) { return ComponentDir(id) + L"\\component.xml"; }
 std::wstring ComponentAlcPath(const std::wstring &id) { return ComponentDir(id) + L"\\component.alc"; }
+
+bool ComponentSource(const std::wstring &id, bool trusted, std::string *expanded, alc::Component *parsed, std::wstring *why) {
+    alc::Component c;
+    std::wstring reason;
+    std::string builtIn;
+    if (BuiltInSource(id, &builtIn)) {
+        if (!alc::Parse(builtIn, &c, &reason, {}, expanded)) {
+            if (why) *why = L"component.alc " + reason;
+            return false;
+        }
+    } else {
+        if (!IsHexId(id)) {
+            if (why) *why = L"not a component id";
+            return false;
+        }
+        const std::wstring path = ComponentAlcPath(id);
+        std::vector<uint8_t> bytes;
+        if (trusted && !secure::IsTrusted(path, &reason)) {
+            if (why) *why = L"component.alc " + reason;
+            return false;
+        }
+        if (!secure::ReadFileBytes(path, &bytes, alc::kMaxBytes)) {
+            if (why) *why = L"component.alc could not be read";
+            return false;
+        }
+        if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &reason, alc::ImportsFrom(ComponentDir(id), trusted),
+                        expanded)) {
+            if (why) *why = L"component.alc " + reason;
+            return false;
+        }
+    }
+    if (parsed) *parsed = std::move(c);
+    return true;
+}
 
 bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why) {
     if (BuiltInComponent(id, component)) return true;

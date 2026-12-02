@@ -13,7 +13,9 @@
 // The AnimeLogon service is the only writer: it takes each write -- whose it is, the Feed page's, the
 // backend's or a frontend script's, and the keys it sets or removes -- checks it against the limits and
 // the component's Feed modules (Apply), and keeps each block in the component's folder in the
-// library, readable by SYSTEM alone (StorePath, PrivatePath), so it goes when the component goes. The
+// library, readable by SYSTEM alone (StorePath, PrivatePath), so it goes when the component goes. A
+// built-in component's data goes the same ways into a folder of its own (components.h ComponentDir),
+// made when it is first written (MakeDataFolder). The
 // lock screen reads the store file itself; the settings app reads and writes through the service's
 // pipe (kPipeName), which signed-in people may open, the service answering each request.
 //
@@ -101,6 +103,13 @@ std::wstring PrivatePath(const std::wstring &component);
 // SYSTEM alone may read or change a block's file; it is made by the service, which is SYSTEM.
 constexpr const wchar_t *kFileSddl = L"O:SYD:P(A;;FA;;;SY)";
 
+// The folder `component`'s data is kept in (ComponentDir), made when it is not there yet: a built-in
+// component, which has no folder of files, gets one in the library under its id when its data is first
+// written -- administrators' and SYSTEM's to change, as an imported component's folder is
+// (secure::kDirSddl), or a plain folder when not `systemOnly`. An imported component's folder is made
+// when it is installed: one that is not there is not made again (ERROR_PATH_NOT_FOUND).
+DWORD MakeDataFolder(const std::wstring &component, bool systemOnly);
+
 // The block kept in `file`: an empty block when there is no file. False, with `why`, when the file
 // is there but could not be read, is not administrators' (secure::IsTrusted), or is not a block.
 bool ReadBlock(const std::wstring &file, expr::Value *out, std::wstring *why = nullptr);
@@ -158,10 +167,11 @@ constexpr size_t kMaxMessage = kMaxBlockBytes + 64 * 1024;
 //   "ALCD" 'L'            the components that have a store: count, ids
 //   "ALCD" 'S' id module  a Feed write of a secret: module id, then 0 and its value | 1 to empty it
 //   "ALCD" 'Q' id         which of the component's secrets are filled in
-// id is the component's 16 hex digits, as a length and UTF-8. An answer is 'K' and what was asked
-// for (R and W: the store block as it is now; S and Q: count, the ids of the secrets filled in), or
-// 'E' and why it was refused, in UTF-8. Writes through the pipe are the Feed's: the service takes
-// the backend's and the frontend scripts' from them, not from here. No request reads a secret's value.
+// id is the component's id (16 hex digits, or a built-in component's word), as a length and UTF-8.
+// An answer is 'K' and what was asked for (R and W: the store block as it is now; S and Q: count, the
+// ids of the secrets filled in), or 'E' and why it was refused, in UTF-8. Writes through the pipe are
+// the Feed's: the service takes the backend's and the frontend scripts' from them, not from here. No
+// request reads a secret's value.
 struct Request {
     enum class Op { Read, Write, List, Secret, Secrets } op = Op::Read;
     std::wstring component;
@@ -179,7 +189,7 @@ std::string EncodeAnswer(const Request::Op op, const Answer &answer);
 bool DecodeAnswer(std::string_view bytes, Request::Op op, Answer *out, std::wstring *why = nullptr);
 
 // The answer the service gives `request`. `systemOnly` as for WriteBlock. The components that have a
-// store are those of components\ with a store file.
+// store are those of components\ with a store file, built-in ones included.
 Answer Serve(const Request &request, bool systemOnly);
 
 // --- pictures -------------------------------------------------------------------------------

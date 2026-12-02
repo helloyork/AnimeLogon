@@ -12,6 +12,7 @@
 
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
+#include "animelogon/paths.h"
 #include "animelogon/secure.h"
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
@@ -436,9 +437,9 @@ DWORD WriteBlock(const std::wstring &file, const Value &block, bool systemOnly) 
 
 namespace {
 
-// The installed format 2 component `id`, as its component.alc reads.
+// The installed or built-in format 2 component `id`, as its component.alc reads.
 bool ComponentOf(const std::wstring &id, alc::Component *out, std::wstring *why) {
-    if (IsBuiltInComponent(id) || !IsComponentId(id)) return Refuse(why, L"there is no such component");
+    if (!IsComponentId(id)) return Refuse(why, L"there is no such component");
     skin::Skin s;
     std::wstring reason;
     if (!LoadComponent(id, &s, &reason)) return Refuse(why, L"the component cannot be read: " + reason);
@@ -467,11 +468,21 @@ bool Commit(const std::wstring &component, const Write &write, bool systemOnly, 
     std::vector<std::wstring> changed;
     if (!Apply(c, current, write, &next, &changed, why)) return false;
     if (!changed.empty()) {
-        const DWORD e = WriteBlock(file, next, systemOnly);
+        DWORD e = MakeDataFolder(component, systemOnly);
+        if (e == ERROR_SUCCESS) e = WriteBlock(file, next, systemOnly);
         if (e != ERROR_SUCCESS) return Refuse(why, Format(L"the data could not be kept (%lu)", e));
     }
     if (after) *after = std::move(next);
     return true;
+}
+
+DWORD MakeDataFolder(const std::wstring &component, bool systemOnly) {
+    const std::wstring dir = ComponentDir(component);
+    const DWORD attributes = GetFileAttributesW(dir.c_str());
+    if (attributes != INVALID_FILE_ATTRIBUTES) return attributes & FILE_ATTRIBUTE_DIRECTORY ? ERROR_SUCCESS : ERROR_DIRECTORY;
+    if (!IsBuiltInComponent(component)) return ERROR_PATH_NOT_FOUND;
+    if (systemOnly) return secure::SecureDirectory(dir);
+    return paths::CreateDirectories(dir) ? ERROR_SUCCESS : GetLastError();
 }
 
 // --- secrets --------------------------------------------------------------------------------
@@ -555,6 +566,7 @@ DWORD WriteSecrets(const std::wstring &component, const Secrets &secrets, bool s
     const bool ok = Protect(plain, &blob);
     SecureZeroMemory(plain.data(), plain.size());
     if (!ok) return GetLastError() ? GetLastError() : ERROR_ENCRYPTION_FAILED;
+    if (const DWORD made = MakeDataFolder(component, systemOnly); made != ERROR_SUCCESS) return made;
     if (systemOnly) return secure::WriteBytes(file, blob.data(), blob.size(), kFileSddl);
     HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return GetLastError();
@@ -648,7 +660,7 @@ bool DecodeRequest(std::string_view bytes, Request *out, std::wstring *why) {
     } else if (op == 'R' || op == 'W' || op == 'S' || op == 'Q') {
         q.op = op == 'R' ? Request::Op::Read : op == 'W' ? Request::Op::Write : op == 'S' ? Request::Op::Secret : Request::Op::Secrets;
         if (!r.Text(&q.component, 64)) return Refuse(why, r.why());
-        if (!IsComponentId(q.component) || IsBuiltInComponent(q.component)) return Refuse(why, L"the request names no component");
+        if (!IsComponentId(q.component)) return Refuse(why, L"the request names no component");
         if (op == 'S') {
             Change c;
             char remove;
@@ -765,8 +777,7 @@ Answer Serve(const Request &request, bool systemOnly) {
         if (find == INVALID_HANDLE_VALUE) break;
         do {
             const std::wstring id = fd.cFileName;
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
-                !IsComponentId(id) || IsBuiltInComponent(id))
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !IsComponentId(id))
                 continue;
             if (GetFileAttributesW(StorePath(id).c_str()) != INVALID_FILE_ATTRIBUTES) a.components.push_back(id);
         } while (FindNextFileW(find, &fd) && a.components.size() < 100000);
@@ -929,6 +940,8 @@ bool KeepInto(const std::wstring &dir, const std::string &bytes, uint64_t id, bo
 }  // namespace
 
 bool KeepPicture(const std::wstring &component, const std::string &bytes, uint64_t id, bool systemOnly, std::wstring *why) {
+    if (const DWORD made = MakeDataFolder(component, systemOnly); made != ERROR_SUCCESS)
+        return Refuse(why, Format(L"the picture could not be kept (%lu)", made));
     return KeepInto(PicturesDir(component), bytes, id, systemOnly, [&] {
         Value store, priv;
         ReadBlock(StorePath(component), &store);

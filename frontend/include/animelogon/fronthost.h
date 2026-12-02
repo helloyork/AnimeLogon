@@ -71,10 +71,12 @@ struct Limits {
 
 // --- the script ---------------------------------------------------------------------------------
 
-// The frontend script of `component`, installed in `directory`, as the screen starts it: its text,
-// the file's line it starts on, its lib\ modules (administrators' files when `trusted`) and the hash
-// its crashes are counted against in the health file (a changed script or module starts afresh).
-// `problem` says why it cannot be started, if it cannot.
+// The frontend script of `component` (as parsed: `parsed`), installed in `directory`, as the screen
+// starts it: its text, the file's line it starts on, its lib\ modules (administrators' files when
+// `trusted`) and the hash its crashes are counted against in the health file (a changed script or
+// module starts afresh). A built-in component's comes from its source as built in (components.h
+// BuiltInSource), which imports nothing and has no modules. `problem` says why it cannot be started,
+// if it cannot.
 struct Script {
     std::string source;
     std::string alc;  // component.alc as installed, the files it imports in place
@@ -84,7 +86,7 @@ struct Script {
     std::wstring hash;
     std::wstring problem;
 };
-Script ReadScript(const alc::Component &component, const std::wstring &directory, bool trusted);
+Script ReadScript(const alc::Component &parsed, const std::wstring &component, const std::wstring &directory, bool trusted);
 
 // --- one frontend process ---------------------------------------------------------------------
 
@@ -137,7 +139,7 @@ private:
 struct Placement {
     size_t view = 0;              // the overlay's index for it (ComponentLayer)
     std::wstring component;       // the component's id
-    std::wstring directory;       // where it is installed
+    std::wstring directory;       // where it is installed; for a built-in component, its data folder
     std::wstring instance, theme; // its id within its theme, and the theme
     std::shared_ptr<const alc::Instance> format2;
     std::map<std::wstring, std::wstring> values;  // its settings as settings.ini keeps them

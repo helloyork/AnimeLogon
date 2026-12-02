@@ -249,7 +249,8 @@ int BuiltinCommand(const Options &o) {
         } else {
             for (const Result &r : results) {
                 PrintResult(r);
-                if (r.ok() && !BuiltInIsClean(r)) Print(r.path + L": a built-in component has nothing to note but what it reads");
+                if (r.ok() && !BuiltInIsClean(r))
+                    Print(r.path + L": a built-in component has nothing to note but what it reads, its data and its scripts");
             }
         }
         return clean ? protocol::kExitOk : protocol::kExitRefused;

@@ -917,7 +917,23 @@ std::vector<Result> CheckBuiltIns() {
         result.kind = Kind::Component;
         result.format = 2;
         const Files files = {{"component.alc", std::vector<uint8_t>(source.begin(), source.end())}};
-        CheckFormat2Files(files, &result.report, &result.summary);
+        std::shared_ptr<alc::Component> parsed;
+        CheckFormat2Files(files, &result.report, &result.summary, &parsed);
+        // A built-in component works without the network for now: AnimeLogon would have to ask before a
+        // networked one is first added to a theme, as it asks before such a component is installed, and
+        // it does not yet.
+        if (parsed) {
+            std::wstring what;
+            if (!parsed->network.empty()) what = L"<http> or <websocket> addresses in <permissions>";
+            else if (!parsed->sources.empty()) what = L"a <fetch>";
+            for (const alc::FeedModule &m : parsed->feed)
+                if (what.empty() && (m.kind == alc::ModuleKind::Secret || m.kind == alc::ModuleKind::Host))
+                    what = L"a Feed <" + std::wstring(m.kind == alc::ModuleKind::Secret ? L"secret" : L"host") + L"> (" + m.id + L")";
+            if (!what.empty())
+                result.report.Error(L"component.alc", L"a built-in component may not use the network yet, and this one declares " + what +
+                                                          L": AnimeLogon does not yet ask before a networked built-in component is added to a "
+                                                          L"theme, as it asks before such a component is installed");
+        }
         results.push_back(std::move(result));
     }
     return results;
@@ -925,9 +941,14 @@ std::vector<Result> CheckBuiltIns() {
 
 bool BuiltInIsClean(const Result &result) {
     // What the install confirmation would list is said of any component that reads the person's data,
-    // which a built-in one may need to (what is playing); anything else is to be fixed.
-    for (const Diagnostic &d : result.report.items())
-        if (d.severity != Severity::Note || d.message.rfind(L"the install confirmation lists", 0) != 0) return false;
+    // which a built-in one may need to (what is playing), and of one with data on the Feed page or
+    // scripts, which a built-in one may have as any other; anything else is to be fixed.
+    static const wchar_t *const kSaid[] = {L"the install confirmation lists", L"its data on the Feed page:", L"it has a backend:",
+                                           L"it has a frontend script:", L"its frontend script may call "};
+    for (const Diagnostic &d : result.report.items()) {
+        if (d.severity != Severity::Note) return false;
+        if (std::none_of(std::begin(kSaid), std::end(kSaid), [&](const wchar_t *said) { return d.message.rfind(said, 0) == 0; })) return false;
+    }
     return true;
 }
 

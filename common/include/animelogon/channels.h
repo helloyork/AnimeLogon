@@ -133,8 +133,9 @@ int ExitCodeOf(const CallAnswer &answer);
 
 // --- installed components' namespaces ----------------------------------------------------------
 
-// The installed format 2 components and their namespaces, read again only when a component.alc
-// changes (by its last write time and size). Not thread-safe: the service keeps one under a lock.
+// The installed format 2 components and the built-in ones, and their namespaces; an installed one is
+// read again only when its component.alc changes (by its last write time and size), a built-in one
+// once. Not thread-safe: the service keeps one under a lock.
 class Directory {
 public:
     struct Entry {
@@ -142,7 +143,7 @@ public:
         alc::Namespace space;
     };
     // Reads components\ again: entries whose component.alc changed are parsed again, and those
-    // gone are dropped.
+    // gone are dropped. The built-in components are read from their sources as built in.
     void Refresh();
     // The component whose namespace `space` is, or null.
     const Entry *Owner(const std::wstring &space) const;
