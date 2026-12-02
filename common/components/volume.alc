@@ -1,0 +1,236 @@
+<meta format="2" name="音量" author="AnimeLogon" category="control"/>
+<!-- The system volume as a slider: a speaker before it, with no to three waves for how loud it is or
+     crossed out while the sound is muted, and the percentage after it. Dragging the slider, or
+     pressing anywhere along it, sets the volume (and unmutes the sound); the mouse wheel over the
+     slider or over the speaker turns it up or down a step at a time; pressing the speaker mutes the
+     sound or unmutes it. While muted, the slider and the percentage are faint. The output device's
+     name may follow under the slider. When the theme has background music, a second slider may set
+     its volume for as long as the lock screen is up, a note before it, "Background music" under it
+     with the device's name switched on. Without an output device, nothing. The volume is the
+     machine's (on the sign-in screen at startup, that of the output device used last), so it shows
+     there as on a lock screen. With Interactive lock screen content turned off in AnimeLogon's
+     settings, it is only a picture and every press wakes the lock screen.
+
+     The percentage keeps the room "100%" takes, an invisible copy of it under the number, so that
+     the slider stays where it is while its value changes. The slider has no transition: it follows
+     the volume as it is dragged.
+
+     AnimeLogon's own volume control, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="滑块已填充部分与圆钮的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="values" label="百分比" detail="在滑块后显示音量百分比。" default="true"/>
+    <toggle id="device" label="设备名称" detail="在滑块下方显示输出设备的名称；背景音乐滑块下方显示「背景音乐」。" default="false"/>
+    <toggle id="music" label="背景音乐" detail="主题带有背景音乐时显示第二个滑块，调节本次锁屏期间背景音乐的音量。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <number id="length" label="滑块长度" detail="相对于组件大小。" default="6" min="1" max="30" step="0.1" unit="em"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="glyph" label="图标">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default="Segoe Fluent Icons"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="4" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="图标与滑块之间的距离，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="slider" label="滑块">
+      <number id="thickness" label="粗细" detail="轨道的粗细；圆钮的直径为粗细的 2.5 倍。相对于组件大小。" default="0.18" min="0.02" max="0.5" step="0.005" unit="em"/>
+      <color id="track" label="轨道颜色" detail="未填充部分。" default={Settings.color}/>
+      <number id="track_opacity" label="轨道不透明度" default="0.25" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="gap" label="行距" detail="音量滑块与背景音乐滑块之间的距离，相对于组件大小。" default="0.75" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="value" label="百分比" toggle={Settings.content.values}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="unit" label="百分号大小" detail="相对于数字的大小；为 0 时不显示百分号。" default="0.75" min="0" max="1" step="0.01" unit="times" zero="none"/>
+      <number id="space" label="前间距" detail="与滑块的间距，相对于组件大小。" default="0.55" min="0" max="3" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="device" label="设备名称" toggle={Settings.content.device}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与滑块的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default={Settings.layout.length} min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <system allow="volume" description="在锁屏界面上调节系统音量和静音"/>
+</permissions>
+
+<!-- The clock's language, for the words under the background music's slider. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+{@const musicWords = hant and "背景音樂" or zh and "背景音乐" or ja and "BGM" or "Background music"}
+
+<!-- The speaker: crossed out while muted, otherwise with no to three waves for how loud it is. -->
+{@const level = System.volume or 0}
+{@const glyph = System.mute and "\u{E74F}" or level == 0 and "\u{E992}" or level < 0.34 and "\u{E993}" or level < 0.67 and "\u{E994}" or "\u{E995}"}
+<!-- The background music's line, only when switched on and the theme has music playing. -->
+{@const music = Settings.content.music and Wallpaper.volume ~= nil}
+{@const device = Settings.content.device and (System.device or '') ~= ''}
+<!-- Where the words under a slider start: past the icon and the space after it. -->
+{@const indent = Settings.glyph.size + Settings.glyph.space}
+
+{#if System.volume}
+  <div anchor="bottom-right"
+     size="2"
+     margin="18"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: left; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <div class="line">
+      <button class="icon" style="margin-right: {Settings.glyph.space}rem"
+              on:click={System.toggleMute()} on:wheel-up={System.stepVolume(0.02)} on:wheel-down={System.stepVolume(-0.02)}
+        ><span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+          style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">{glyph}</span></button>
+      <input type="range" bind:value={System.volume} step="0.02" class:muted={System.mute}
+        style="width: {Settings.layout.length}rem; height: max(1px, {Settings.slider.thickness}rem); border-radius: {Settings.slider.thickness / 2}rem; background: color-mix(in srgb, {Settings.slider.track} {Settings.slider.track_opacity * 100}%, transparent); accent-color: {Settings.accent}">
+      {#if Settings.content.values}
+        <span class="figure" class:muted={System.mute} style="margin-left: {Settings.value.space}rem">
+          <span class="text ghost" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+            style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; letter-spacing: {Settings.value.tracking}em; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+            >100{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+          <span class="text now" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+            style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+            >{round(System.volume * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+        </span>
+      {/if}
+    </div>
+    {#if device}
+      <div class="row" style="margin-left: {indent}rem; --gap: {Settings.device.gap}rem">
+        <span class="text" class:capped={Settings.device.max > 0} style:max-width={Settings.device.max > 0 and (Settings.device.max .. 'rem') or nil} style:font-family={Settings.device.font ~= '' and ('"' .. Settings.device.font .. '"') or nil}
+          style="font-weight: {Settings.device.weight}; font-size: {Settings.device.size}rem; color: {Settings.device.color}; opacity: {Settings.device.opacity}; letter-spacing: {Settings.device.tracking}em; font-style: {Settings.device.style}; text-transform: {Settings.device.case == 'upper' and 'uppercase' or Settings.device.case == 'lower' and 'lowercase' or 'none'}">{System.device}</span>
+      </div>
+    {/if}
+    {#if music}
+      <!-- The background music: a note, its own slider and percentage, and its name under it. -->
+      <div class="line" style="margin-top: {Settings.slider.gap}rem">
+        <button class="icon" class:muted={Wallpaper.mute} style="margin-right: {Settings.glyph.space}rem"
+                on:click={Wallpaper.toggleMute()} on:wheel-up={Wallpaper.stepVolume(0.02)} on:wheel-down={Wallpaper.stepVolume(-0.02)}
+          ><span class="text glyph" style:font-family={Settings.glyph.font ~= '' and ('"' .. Settings.glyph.font .. '"') or nil}
+            style="font-size: {Settings.glyph.size}rem; color: {Settings.glyph.color}; opacity: {Settings.glyph.opacity}">&#xE8D6;</span></button>
+        <input type="range" bind:value={Wallpaper.volume} step="0.02" class:muted={Wallpaper.mute}
+          style="width: {Settings.layout.length}rem; height: max(1px, {Settings.slider.thickness}rem); border-radius: {Settings.slider.thickness / 2}rem; background: color-mix(in srgb, {Settings.slider.track} {Settings.slider.track_opacity * 100}%, transparent); accent-color: {Settings.accent}">
+        {#if Settings.content.values}
+          <span class="figure" class:muted={Wallpaper.mute} style="margin-left: {Settings.value.space}rem">
+            <span class="text ghost" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+              style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; letter-spacing: {Settings.value.tracking}em; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+              >100{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+            <span class="text now" style:font-family={Settings.value.font ~= '' and ('"' .. Settings.value.font .. '"') or nil}
+              style="font-weight: {Settings.value.weight}; font-size: {Settings.value.size}rem; color: {Settings.value.color}; opacity: {Settings.value.opacity}; letter-spacing: {Settings.value.tracking}em; top: {-Settings.value.rise}rem; font-variant-numeric: {Settings.value.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.value.style}"
+              >{round(Wallpaper.volume * 100)}{#if Settings.value.unit > 0}<span class="unit" style="font-size: {Settings.value.unit}em">%</span>{/if}</span>
+          </span>
+        {/if}
+      </div>
+      {#if Settings.content.device}
+        <div class="row" style="margin-left: {indent}rem; --gap: {Settings.device.gap}rem">
+          <span class="text" class:capped={Settings.device.max > 0} style:max-width={Settings.device.max > 0 and (Settings.device.max .. 'rem') or nil} style:font-family={Settings.device.font ~= '' and ('"' .. Settings.device.font .. '"') or nil}
+            style="font-weight: {Settings.device.weight}; font-size: {Settings.device.size}rem; color: {Settings.device.color}; opacity: {Settings.device.opacity}; letter-spacing: {Settings.device.tracking}em; font-style: {Settings.device.style}; text-transform: {Settings.device.case == 'upper' and 'uppercase' or Settings.device.case == 'lower' and 'lowercase' or 'none'}">{musicWords}</span>
+        </div>
+      {/if}
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* Each slider's line: the icon, the slider and the percentage, in the middle of it top to bottom. */
+  .line { display: flex; align-items: center; white-space: nowrap; }
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; an icon font's capitals reach the top of its square, so an icon's box
+     is that square. A baseline offset moves it from where the line puts it. */
+  .text { display: inline-block; position: relative; white-space: pre; text-box: trim-both cap alphabetic; }
+  .unit { margin-left: 0.04em; }
+  /* The speaker presses in a little while held. */
+  .icon { display: flex; flex: none; font-size: 0; transition: scale 0.1s, opacity 0.2s; }
+  .icon:active { scale: 0.88; }
+  input { flex: none; transition: opacity 0.2s; }
+  /* The percentage takes the room of an invisible "100%", the number over it from the left. */
+  .figure { position: relative; display: flex; flex: none; transition: opacity 0.2s; }
+  .ghost { opacity: 0; }
+  .now { position: absolute; left: 0; top: 0; }
+  /* Muted: the slider, its percentage and the music's note are faint. */
+  .muted { opacity: 0.4; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past it, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
