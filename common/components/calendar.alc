@@ -1,0 +1,282 @@
+<meta format="2" name="月历" author="AnimeLogon" category="time"/>
+<!-- This month as a grid: the month and year above, the days of the week across the top, and the
+     dates in rows of seven, today on a round dot of the accent colour. Dates of the months before and
+     after fill the first and last rows, fainter, unless switched off; weekends may take a colour of
+     their own, and an ISO week number may lead each row. A week starts on Monday or Sunday; by
+     default as the clock's language does (Simplified Chinese on Monday; Traditional Chinese,
+     Japanese and English on Sunday). The title and the days of the week are the component's own
+     words, in the clock's language (Time.language), so the grid is the same whatever date style the
+     clock settings choose. It needs no data but the date, so the start-up screen shows the same.
+
+     The grid is worked out from today alone: the first of the month falls (Time.weekday - Time.day)
+     days of the week after Monday, the month has 28 to 31 days by the Gregorian rule for leap years,
+     and a row's week number is that of its Thursday, counted with days() from the first of January.
+     The grid has as many rows as the month needs, four to six.
+
+     AnimeLogon's own month calendar, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="今天的圆形背景颜色；打开周末着色时也是周末的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="title" label="标题" detail="显示年份和月份。" default="true"/>
+    <toggle id="header" label="星期" detail="在日期上方显示星期。" default="true"/>
+    <toggle id="others" label="其他月份的日期" detail="在首行和末行显示上月和下月的日期。" default="true"/>
+    <toggle id="weeks" label="周数" detail="在每行前显示 ISO 周数。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="标题的对齐方式；自动时随组件位置。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <choice id="start" label="一周的第一天" detail="自动时按时钟语言：简体中文从星期一开始，繁体中文、日文和英文从星期日开始。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="monday" label="星期一"/>
+      <option value="sunday" label="星期日"/>
+    </choice>
+    <toggle id="weekend" label="周末着色" detail="星期六和星期日使用「属性 › 周末」中的颜色。" default="false"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="title" label="标题" toggle={Settings.content.title}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.86" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="inset" label="缩进" detail="标题与日期网格边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="header" label="星期" toggle={Settings.content.header}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.5" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.55" min="-1" max="3" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="date" label="日期">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.64" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="other" label="其他月份不透明度" detail="上月和下月日期的不透明度，相对于本月日期。" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="gap" label="行距" detail="第一行日期与上一行的距离，相对于组件大小。" default="0.3" min="-1" max="3" step="0.01" unit="em"/>
+      <number id="column" label="列宽" detail="每一列的宽度，相对于组件大小。" default="1.4" min="0.5" max="5" step="0.01" unit="em"/>
+      <number id="row" label="行高" detail="每一行日期的高度，相对于组件大小。" default="1.2" min="0.5" max="5" step="0.01" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="today" label="今天">
+      <color id="color" label="背景颜色" detail="今天的圆形背景。" default={Settings.accent}/>
+      <number id="opacity" label="背景不透明度" detail="为 0 时不显示圆形背景。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="size" label="直径" detail="圆形背景的直径，相对于组件大小。" default="1.06" min="0.2" max="5" step="0.01" unit="em"/>
+      <color id="ink" label="文字颜色" default="#101218"/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+    </group>
+    <group id="weekend" label="周末" toggle={Settings.layout.weekend}>
+      <color id="color" label="颜色" detail="星期六和星期日的日期与星期的颜色。" default={Settings.accent}/>
+      <number id="opacity" label="不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="weeks" label="周数" toggle={Settings.content.weeks}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.46" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.5" min="0" max="1" step="0.01" unit="percent"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.4" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the title's and the days' words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- Today. Time.weekday is 1 for Monday to 7 for Sunday. -->
+{@const y = Time.year or 2000}
+{@const m = Time.month or 1}
+{@const d = Time.day or 1}
+{@const leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0}
+{@const lastLeap = ((y - 1) % 4 == 0 and (y - 1) % 100 ~= 0) or (y - 1) % 400 == 0}
+{@const lengths = {31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}}
+{@const dim = lengths[m]}
+{@const before = m == 1 and 31 or lengths[m - 1]}
+<!-- The first day of the week: 1 Monday, 7 Sunday. A column's day of the week is counted on from it. -->
+{@const start = Settings.layout.start == "monday" and 1 or Settings.layout.start == "sunday" and 7 or (zh and not hant) and 1 or 7}
+<!-- The day of the week of the first of the month, and how many cells come before it. -->
+{@const first = ((Time.weekday or 1) - d) % 7 + 1}
+{@const lead = (first - start) % 7}
+{@const rows = math.ceil((lead + dim) / 7)}
+<!-- Day of the year of today, from days() to the first of January (0 on that day, negative after). -->
+{@const doy = 1 - (days(string.format("%04d-01-01", y)) or 0)}
+{@const diy = leap and 366 or 365}
+{@const lastDiy = lastLeap and 366 or 365}
+<!-- The column of each row's Thursday, whose week is the row's ISO week. -->
+{@const thursday = (4 - start) % 7}
+{@const heads = zh and {"一", "二", "三", "四", "五", "六", "日"}
+             or ja and {"月", "火", "水", "木", "金", "土", "日"}
+             or {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}}
+{@const months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}}
+{@const title = (zh or ja) and (y .. "年" .. m .. "月") or (months[m] .. " " .. y)}
+{@const tint = Settings.layout.weekend}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or nil}
+
+<div anchor="left"
+     size="2.2"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style:text-align={align}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --column: {Settings.date.column}rem; --row: {Settings.date.row}rem; --dot: {Settings.today.size}rem; --other: {Settings.date.other}; --weekend: {Settings.weekend.color}">
+  {#if Settings.content.title}
+    <div class="line" style="padding: 0 {Settings.title.inset}rem">
+      <span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+        style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {Settings.title.color}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{title}</span>
+    </div>
+  {/if}
+  {#if Settings.content.header}
+    <!-- The days of the week, each over its column. -->
+    <div class="week heads" style:margin-top={Settings.content.title and (Settings.header.gap .. 'rem') or nil} style:font-family={Settings.header.font ~= '' and ('"' .. Settings.header.font .. '"') or nil}
+         style="font-weight: {Settings.header.weight}; font-size: {Settings.header.size}rem; color: {Settings.header.color}; letter-spacing: {Settings.header.tracking}em; font-style: {Settings.header.style}; text-transform: {Settings.header.case == 'upper' and 'uppercase' or Settings.header.case == 'lower' and 'lowercase' or 'none'}">
+      {#if Settings.content.weeks}<span class="cell"></span>{/if}
+      {#each {0, 1, 2, 3, 4, 5, 6} as c}
+        {@const w = (start - 1 + c) % 7 + 1}
+        <span class="cell" class:weekend={tint and w >= 6} style="opacity: {Settings.header.opacity * (tint and w >= 6 and Settings.weekend.opacity or 1)}"><span class="text">{heads[w]}</span></span>
+      {/each}
+    </div>
+  {/if}
+  <!-- The dates: n counts from the first of this month, below 1 in the month before and past its
+       length in the month after. -->
+  <div class="dates" style:margin-top={(Settings.content.title or Settings.content.header) and (Settings.date.gap .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+       style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}">
+    {#each {0, 1, 2, 3, 4, 5} as r}
+      {#if r < rows}
+        <div class="week">
+          {#if Settings.content.weeks}
+            <!-- The row's Thursday, as a day of this year: before 1 it is in last year, past the
+                 year's length in next year. -->
+            {@const t = doy + (r * 7 + thursday - lead + 1) - d}
+            {@const td = t < 1 and t + lastDiy or t > diy and t - diy or t}
+            <span class="cell" style:font-family={Settings.weeks.font ~= '' and ('"' .. Settings.weeks.font .. '"') or nil}
+                  style="font-weight: {Settings.weeks.weight}; font-size: {Settings.weeks.size}rem; color: {Settings.weeks.color}; opacity: {Settings.weeks.opacity}; font-variant-numeric: {Settings.weeks.figures == 'tabular' and 'tabular-nums' or 'normal'}"><span class="text">{(td - 1) // 7 + 1}</span></span>
+          {/if}
+          {#each {0, 1, 2, 3, 4, 5, 6} as c}
+            {@const n = r * 7 + c - lead + 1}
+            {@const w = (start - 1 + c) % 7 + 1}
+            {@const other = n < 1 or n > dim}
+            <span class="cell" class:weekend={tint and w >= 6} style="opacity: {Settings.date.opacity * (tint and w >= 6 and Settings.weekend.opacity or 1)}">
+              {#if not other or Settings.content.others}
+                <span class="day" class:other={other}
+                      style:background={n == d and ('color-mix(in srgb, ' .. Settings.today.color .. ' ' .. round(Settings.today.opacity * 100) .. '%, transparent)') or nil}
+                      style:color={n == d and Settings.today.ink or nil}
+                      style:font-weight={n == d and Settings.today.weight or nil}><span class="text">{n < 1 and before + n or n > dim and n - dim or n}</span></span>
+              {/if}
+            </span>
+          {/each}
+        </div>
+      {/if}
+    {/each}
+  </div>
+</div>
+
+<style>
+  /* A line of words has none of its own, so nothing of its own sets how tall it is. */
+  .line { white-space: nowrap; font-size: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is, so that it stands in the middle of its cell. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* A week is a row of seven cells of one width, each holding its words in the middle. */
+  .week { display: flex; }
+  .dates .week { height: var(--row); }
+  .cell { display: flex; align-items: center; justify-content: center; width: var(--column); flex: none; }
+  .cell.weekend { color: var(--weekend); }
+  /* Each date stands on a round dot as large as today's, which only today fills. */
+  .day { display: flex; align-items: center; justify-content: center; width: var(--dot); height: var(--dot); border-radius: 50%; }
+  .day.other { opacity: var(--other); }
+
+  /* The shade: a soft glow fading out well past the calendar, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
