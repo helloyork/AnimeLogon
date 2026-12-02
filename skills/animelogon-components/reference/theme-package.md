@@ -105,13 +105,13 @@ evening\
     3f1c…e9.ttf            optional: a font file named by the SHA-256 of its bytes
   components\
     weekday.xml
-    greeting.alcomp   a format 2 component: component_check --pack-component greeting greeting.alcomp
+    greeting.alcomp   a format 2 component: parser pack greeting greeting.alcomp
 ```
 
 Then pack it, by one of:
 
-- `component_check --pack evening Evening.altheme`, from a build of AnimeLogon. It checks the
-  folder first and writes a package AnimeLogon accepts.
+- `parser pack evening Evening.altheme`, from a build of AnimeLogon. It checks the folder first
+  and writes a package AnimeLogon accepts.
 - In Command Prompt, from inside the folder, name every file (not the `components` folder itself,
   which would add a folder entry):
 
@@ -121,7 +121,7 @@ Then pack it, by one of:
 
 - In 7-Zip: archive format zip, compression level **Store**, then rename the file to `.altheme`.
 
-`component_check Evening.altheme` checks a finished package as AnimeLogon's importer does, except
+`parser check Evening.altheme` checks a finished package as AnimeLogon's importer does, except
 that it does not decode the wallpaper; it also reports `<set>` values the components do not take.
 
 ## Importing and exporting
@@ -135,7 +135,7 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the
   components it uses go with it. Font files do not: the values still name them, so share a font
   file alongside the package for others to import, or put it in `fonts/` yourself and pack the
-  package with `component_check --pack`. A theme published to the Steam Workshop from AnimeLogon
+  package with `parser pack`. A theme published to the Steam Workshop from AnimeLogon
   (planned) carries its font files.
 - `certutil -hashfile <font file> SHA256` prints a font file's SHA-256 (in Command Prompt; make it
   lowercase and remove the spaces).

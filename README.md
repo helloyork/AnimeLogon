@@ -116,8 +116,8 @@ assistants such as Claude Code. Copy the folder into the assistant's skills fold
 Code, `%USERPROFILE%\.claude\skills\`) and the assistant can write, check and package components
 in the format. The folder is also a reference for writing components by hand.
 
-A build from source includes three developer tools: `component_check` checks components and theme
-packages with AnimeLogon's own reader and packs `.altheme` files; `skin_preview` draws a component
+A build from source includes three developer tools: `parser` checks components and theme packages
+with AnimeLogon's own readers and packs `.alcomp` and `.altheme` files; `skin_preview` draws a component
 over a picture; and `component_dev` develops a format 2 component without a lock screen. It draws
 the component on the desktop as the lock screen draws it, runs its background script, interface
 script and network requests in the same isolated processes as the lock screen, loads it again when
@@ -293,7 +293,7 @@ used when a scene is imported to turn its pictures into textures for the graphic
 to check that a component's scripts compile. See
 [SOURCE.md](vendor/lua/SOURCE.md).
 
-`vendor/psl` contains the Public Suffix List (MPL 2.0). The settings app, `component_check` and the
+`vendor/psl` contains the Public Suffix List (MPL 2.0). The settings app, `parser` and the
 network process `fetcher.exe` use it to refuse a component's network entry whose wildcard would cover a
 public suffix, such as `*.com`. See [SOURCE.md](vendor/psl/SOURCE.md).
 

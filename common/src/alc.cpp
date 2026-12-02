@@ -4249,6 +4249,11 @@ private:
 
 }  // namespace
 
+std::vector<std::wstring> MarkupElements() { return {std::begin(kHtml), std::end(kHtml)}; }
+std::vector<std::wstring> PanelAttributes() { return {std::begin(kPanelAttributes), std::end(kPanelAttributes)}; }
+std::vector<std::wstring> PointerElements() { return {std::begin(kPointerTags), std::end(kPointerTags)}; }
+std::vector<std::wstring> PointerEvents() { return {std::begin(kPointerEvents), std::end(kPointerEvents)}; }
+
 bool IsImportName(const std::wstring &name) {
     if (name.size() < 5 || name.size() > 64 || name.compare(name.size() - 4, 4, L".alc") != 0 || name == L"component.alc") return false;
     for (size_t i = 0; i + 4 < name.size(); ++i) {

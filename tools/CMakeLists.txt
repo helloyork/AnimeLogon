@@ -32,23 +32,17 @@ add_executable(feed_cli feed_cli.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp ${PR
 target_include_directories(feed_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
 target_link_libraries(feed_cli PRIVATE animelogon_common)
 
-# Components and theme packages checked by AnimeLogon's own readers, packages packed, and the
-# component attribute reference written (skills/animelogon-components).
-# Reads a font file's family as the settings app does (config/src/fonts.cpp).
-add_executable(component_check component_check.cpp ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp)
-target_include_directories(component_check PRIVATE ${PROJECT_SOURCE_DIR}/config/src)
-target_link_libraries(component_check PRIVATE animelogon_common animelogon_render animelogon_lottie animelogon_lua)
-# The component skill's examples are what AnimeLogon accepts, and its attribute reference is the one
-# the reader gives.
+# The component skill's examples are what AnimeLogon accepts, its references are the ones the readers
+# give, and the built-in components written in format 2 (common/components/*.alc) read with nothing
+# to note: each checked by the parser (parser/), which is built whether or not the tests are.
 set(component_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-components)
 file(GLOB component_examples CONFIGURE_DEPENDS ${component_skill}/examples/*.xml)
-add_test(NAME component_examples COMMAND component_check ${component_examples} ${component_skill}/examples/theme)
-file(GLOB format2_examples CONFIGURE_DEPENDS ${component_skill}/examples/*/component.alc)
-add_test(NAME component_format2_examples COMMAND component_check ${format2_examples})
-add_test(NAME component_reference COMMAND component_check --check-reference ${component_skill}/reference/attributes.md)
-add_test(NAME component_css_reference COMMAND component_check --check-css-reference ${component_skill}/reference/css.md)
-# The built-in components written in format 2 (common/components/*.alc) read with nothing to note.
-add_test(NAME component_builtins COMMAND component_check --check-builtins)
+add_test(NAME component_examples COMMAND parser check ${component_examples} ${component_skill}/examples/theme)
+file(GLOB format2_examples CONFIGURE_DEPENDS LIST_DIRECTORIES true ${component_skill}/examples/format2-*)
+add_test(NAME component_format2_examples COMMAND parser check ${format2_examples})
+add_test(NAME component_reference COMMAND parser reference --check ${component_skill}/reference/attributes.md)
+add_test(NAME component_css_reference COMMAND parser reference --css --check ${component_skill}/reference/css.md)
+add_test(NAME component_builtins COMMAND parser builtin --check)
 
 # Plugins checked by AnimeLogon's own reader, their file lists written and plugin folders packed
 # (skills/animelogon-plugins). The skill's example manifest is one AnimeLogon accepts.
@@ -119,7 +113,7 @@ animelogon_add_executable(component_dev WIN32 LOCALES
 set_target_properties(component_dev PROPERTIES WIN32_EXECUTABLE OFF)
 target_include_directories(component_dev PRIVATE ${PROJECT_SOURCE_DIR}/overlay/src ${PROJECT_SOURCE_DIR}/app/src)
 target_link_options(component_dev PRIVATE /DELAYLOAD:WebView2Loader.dll)
-add_dependencies(component_dev backend frontend fetcher component_check)
+add_dependencies(component_dev backend frontend fetcher parser)
 add_custom_command(TARGET component_dev POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:webview2::loader> $<TARGET_FILE_DIR:component_dev>)
 

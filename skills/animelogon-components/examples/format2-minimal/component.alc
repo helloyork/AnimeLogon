@@ -1,0 +1,16 @@
+<meta format="2" name="Hello" author="AnimeLogon" category="text"/>
+
+<!-- The smallest component worth starting from: words of the person's own, in a colour they pick,
+     at the top left of the lock screen. -->
+<settings>
+  <text id="words" label="Words" default="Hello" max="60"/>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<div anchor="top-left" size="5" class="hello" style:color={Settings.ink}>
+  <p>{Settings.words}</p>
+</div>
+
+<style>
+  .hello { font-weight: 600; filter: drop-shadow(0 0.03em 0.12em rgba(0, 0, 0, 0.35)); }
+</style>

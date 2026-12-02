@@ -67,7 +67,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 
 - **AnimeLogon.** Its app can import and preview components in a sandbox without touching the themes in use; see [Developing and debugging](#tools-sandbox).
 - **A text editor.** `component.alc` is a UTF-8 text file.
-- **The development tools (optional).** Building AnimeLogon from source also builds `component_check` (checking and packing), `skin_preview` (drawing a component over a picture) and `component_dev` (running a component with scripts on the desktop). See [Developing and debugging](#tools).
+- **The development tools (optional).** Building AnimeLogon from source also builds `parser` (checking and packing), `skin_preview` (drawing a component over a picture) and `component_dev` (running a component with scripts on the desktop). See [Developing and debugging](#tools).
 
 <a id="index-start"></a>
 
@@ -176,18 +176,18 @@ AnimeLogon checks the whole file when it is imported. When the file has an error
 With a build of AnimeLogon from source, you can check and preview the component without the app:
 
 ```powershell
-component_check corner-clock\component.alc
+parser check corner-clock\component.alc
 skin_preview wallpaper.jpg out.png --skin corner-clock\component.alc --time 21:05:30 seconds=true
 ```
 
-`component_check` checks the file as an import does; `skin_preview` draws the component over a picture and saves it as `out.png`. See [Developing and debugging](#tools).
+`parser` checks the file as an import does; `skin_preview` draws the component over a picture and saves it as `out.png`. See [Developing and debugging](#tools).
 
 <a id="quick-start-pack"></a>
 
 ### Pack it to share
 
 ```powershell
-component_check --pack-component corner-clock corner-clock.alcomp
+parser pack corner-clock corner-clock.alcomp
 ```
 
 The `.alcomp` file is ready to share. Others install it by double-clicking it, or with Import… in Components. When a component is installed for real, Windows asks for administrator approval once: components are kept where only administrators can write, because the lock screen shows them before anyone signs in.
@@ -1301,7 +1301,7 @@ Every setting has:
 
 **Groups.** `<group id="…" label="…">` holds settings. `toggle={Settings…}` names the switch the group's row (or card) carries, which usually also decides in the markup whether that part is drawn.
 
-**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention ready-made shadows, reflections and backdrops go in it, so that every component offers them in the same place. `component_check` notes a ready-made group written outside it.
+**Properties.** `<properties>` is written at most once, straight in `<settings>`: it is the Properties card. Nothing requires it, but by convention ready-made shadows, reflections and backdrops go in it, so that every component offers them in the same place. `parser` notes a ready-made group written outside it.
 
 At most 256 settings (those in groups and ready-made groups included) and 32 groups.
 
@@ -1366,7 +1366,7 @@ A component may also write a group of its own instead and put its values into th
 - It names groups by `id`, not by kind: with two shadows, each has an id, and the panel names the one it wants, or both.
 - Shadows add up in the order named, 4 at most. They are apart from any `filter` or `box-shadow` in the sheet.
 - A panel comes in one way: it names at most one `<animation/>`.
-- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no panel names is drawn with by none, and `component_check` notes it.
+- Naming anything else (a group of the component's own, or an id with no ready-made group) is an error where it is written. A ready-made group no panel names is drawn with by none, and `parser` notes it.
 
 <a id="settings-reflection"></a>
 
@@ -1861,7 +1861,7 @@ The background script can tell the interface script of something that happened o
 - An error stops only the function it happens in, and is logged.
 - An interface script that crashes, cannot start or runs too long three times in a row is not started again until the component is updated; the markup still shows, and `<var>` keeps what was kept.
 - With Interactive lock screen content off, the scripts still run, but presses do nothing and no key is taken.
-- `component_check` refuses a script that does not compile, and notes variables the markup reads that the script does not seem to set.
+- `parser` refuses a script that does not compile, and notes variables the markup reads that the script does not seem to set.
 
 <a id="backend"></a>
 
@@ -1984,7 +1984,7 @@ Rules:
 - A call waits up to 3 seconds for a background script that is still starting, then up to 10 seconds for its answer.
 - It fails with `unavailable` (no background script runs, it stopped, or the person's session is not there), `timeout` (it took too long), `undefined` (there is no such function) or `error` (the function failed).
 - The markup reads `Service.ready`, `true` while the background script runs.
-- `component_check` notes functions the markup calls that the background script does not seem to define.
+- `parser` notes functions the markup calls that the background script does not seem to define.
 
 <a id="backend-limits"></a>
 
@@ -2048,7 +2048,7 @@ The requests leave from a separate AnimeLogon process in the person's session, w
 - Private, loopback and link-local addresses, names of one label, and names under `.local`, `.lan`, `.home.arpa`, `.internal` or `.localhost` are local-network addresses. A request to an internet entry whose name leads to such an address is refused.
 - `host={Feed.<id>}` names a `<host>` module of the Feed: it allows the address the person fills in on the Component data page (such as `http://192.168.1.10:8123`), with every path. Until it is filled in, it allows nothing. The person alone writes that address.
 
-The import and `component_check` check all of these rules.
+The import and `parser` check all of these rules.
 
 <a id="network-fetch"></a>
 
@@ -2477,7 +2477,7 @@ Before a component, or a theme that brings components, comes in, the app shows R
 | Called by other programs | `<action>`s in `<namespace>`, each with its description |
 | Events | `<event>`s in `<namespace>`, each with its description |
 
-The confirmation is shown at every import, a new version of the same component's too. `component_check` prints the same list.
+The confirmation is shown at every import, a new version of the same component's too. `parser` prints the same list.
 
 <a id="packaging"></a>
 
@@ -2537,10 +2537,10 @@ A Feed module gives its sample as `sample`, and a list as `<item>`s whose attrib
 ### Packing an .alcomp
 
 ```powershell
-component_check --pack-component my-component my-component.alcomp
+parser pack my-component my-component.alcomp
 ```
 
-`component_check` checks the folder as an import would, then writes the `.alcomp` file. Without the development tools, share the component's folder instead, for others to import its `component.alc`.
+`parser` checks the folder as an import would, then writes the `.alcomp` file. Without the development tools, share the component's folder instead, for others to import its `component.alc`.
 
 A component is installed by:
 
@@ -2591,7 +2591,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
   - a panel's place and size: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
-  Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `component_check --builtin clock`.
+  Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.
 
 Pack the theme's folder into a theme package:
@@ -2605,10 +2605,10 @@ evening\
 ```
 
 ```powershell
-component_check --pack evening Evening.altheme
+parser pack evening Evening.altheme
 ```
 
-An `.altheme` is a zip file whose entries are stored without compression. `component_check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
+An `.altheme` is a zip file whose entries are stored without compression. `parser check Evening.altheme` checks a finished package as the import does, and reports `<set>` values its components do not take.
 
 <a id="tools"></a>
 
@@ -2636,30 +2636,34 @@ The app's previews run no scripts and fetch nothing. To run a background script,
 
 ### The development tools
 
-`component_check`, `skin_preview`, `component_dev` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
+`parser`, `skin_preview`, `component_dev` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
 
 ```powershell
 git clone https://github.com/helloyork/AnimeLogon.git
 cd AnimeLogon
 cmake --preset x64
-cmake --build --preset x64-release --target component_check skin_preview component_dev
+cmake --build --preset x64-release --target parser skin_preview component_dev
 ```
 
-<a id="tools-component-check"></a>
+<a id="tools-parser"></a>
 
-### component_check
+### parser
 
-Checks a component as an import does, with the line of each error.
+The parser: AnimeLogon's own readers, checking components and theme packages as an import does, with the file and line of each error.
 
 ```powershell
-component_check my-component\component.alc     # a component
-component_check my-component.alcomp            # a packed component
-component_check --pack-component my-component my-component.alcomp
-component_check --builtin clock                # a built-in component's component.alc, to start from
-component_check theme-folder                   # a theme package's folder
-component_check --pack theme-folder out.altheme
+parser check my-component                     # a component's folder (or its component.alc)
+parser check my-component.alcomp              # a packed component
+parser pack my-component my-component.alcomp  # checked, then packed
+parser check theme-folder                     # a theme package's folder
+parser pack theme-folder out.altheme
+parser builtin clock                          # a built-in component's component.alc, to start from
+parser templates                              # the templates a new project can start from
+parser template clock my-clock                # the clock template, written into the folder my-clock
 ```
 
+- What begins with a dot in a folder (`.alc\`, `.git\`, `.gitignore` and the like) is neither checked nor packed, and the same folder always packs into the same bytes.
+- Every command takes `--json`, for editors and scripts to read what it says.
 - It decodes every asset, and says how an animated image plays and which parts a Lottie animation names. A `segment` naming a part the image does not have is an error.
 - It prints the component's [install confirmation](#permissions-confirmation).
 - It notes things to look at: a ready-made group outside `<properties>`, a ready-made group no panel names, functions the markup calls that a script does not seem to define, and the like.
@@ -2700,14 +2704,14 @@ component_dev my-component --shot out.png --seconds 5       # no window: runs 5 
 - The background script, the interface script and the requests run as on a lock screen: in the same sandboxed processes (`backend.exe`, `frontend.exe`, `fetcher.exe`), with the same address limits. They run from your account, on your desktop; AnimeLogon itself never runs a component there.
 - `<fetch>`es run in the background process as on a lock screen; run as the sign-in screen at startup, nothing is fetched. A `<fetch>` that names a setting keeps one result for each value, and the picture shows the placement's own; change the setting under **Settings** and it is fetched for the new value.
 - Pictures the background script makes are checked, kept and let go as AnimeLogon does, in the tool's own folder.
-- Saving any file in the folder loads the component again and starts its scripts afresh; the store is kept. A `component.alc` with an error leaves the last good one on the screen and shows the error. Each version is checked with `component_check` as an import would check it.
+- Saving any file in the folder loads the component again and starts its scripts afresh; the store is kept. A `component.alc` with an error leaves the last good one on the screen and shows the error. Each version is checked with `parser` as an import would check it.
 - At the top of the panel, switch between **Lock screen** and **Start-up screen**, and make the background script stop (**Backend down**: calls answer `unavailable`, `Service.ready` is `false`) or the network go (**Network off**: every request fails with `failed`). **Restart** brings the screen up again and forgets the crash counts; **Empty store** empties the store and `Private`, as for a component just installed; **Sample data** writes the Feed modules' samples.
 - The tabs: **Log** has what the scripts print and what the sandboxes and the screen say; **Calls & requests** lists each call with its answer and how long it took, each request with its status and size or why it failed, and how each `<fetch>` went; **Store** shows and edits the store and `Private`; **Feed** fills in each module with the Component data page's rules; **Namespace** calls the component's actions and shows the events it sends; **Settings** sets the placement's settings, which the background script hears in `onInstances`. Each line is printed in the console too.
 - What the lock screen does to the machine (`System.setVolume(0.3)`, `Media.toggle()`, `Wallpaper.toggleMute()`) changes the sample data instead, so that what shows it moves; anything else is only logged. Sounds are not played.
 - The tool keeps the store, the pictures, `<var>` values, the crash counts and the tokens you fill in in its own folder, `%LOCALAPPDATA%\AnimeLogonDev\<folder name>-<hash>` (`--scratch <folder>` for another), never in AnimeLogon's data. Tokens there are encrypted for your Windows account.
 - `--shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant.
 
-`component_dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe`, `component_check.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder.
+`component_dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe`, `parser.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder.
 
 <a id="tools-feed-cli"></a>
 
@@ -3086,4 +3090,4 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-weather` | The weather from a background script, with an optional token |
 | `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key |
 
-The five built-in components are good references too: `component_check --builtin clock` (`battery`, `media`, `countdown`, `spectrum`) prints their `component.alc`.
+The five built-in components are good references too: `parser builtin clock` (`battery`, `media`, `countdown`, `spectrum`) prints their `component.alc`.

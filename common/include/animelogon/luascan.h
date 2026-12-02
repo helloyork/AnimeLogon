@@ -1,6 +1,6 @@
 // Reading a format 2 component's Lua script without running it: just enough of Lua's lexical rules
 // -- names, strings, long brackets, comments -- to find what the script says in so many words. Used
-// for component_check's warnings (variables the markup reads that the script never seems to set,
+// for the parser's warnings (variables the markup reads that the script never seems to set,
 // methods it calls that <permissions> does not declare), and to refuse a frontend script that sets
 // one of the names the markup reads as AnimeLogon's own data.
 //

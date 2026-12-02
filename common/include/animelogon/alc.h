@@ -776,6 +776,13 @@ const std::vector<std::wstring> &DataRoots();
 // in the markup name its item so; every other name, whatever its case, is the author's.
 const std::vector<std::wstring> &ReservedNames();
 bool IsReserved(std::wstring_view name);
+// For an editor (the parser's schema): the elements markup written with HTML elements may hold, as
+// HTML and SVG name them; the attributes a panel (a top-level <div>) takes of its own; the elements
+// that take pointer events, and those events.
+std::vector<std::wstring> MarkupElements();
+std::vector<std::wstring> PanelAttributes();
+std::vector<std::wstring> PointerElements();
+std::vector<std::wstring> PointerEvents();
 // A store block (componentdata.h) as the markup and the scripts read it: `feed`, the keys the
 // component's Feed modules fill (by module id), and `store`, the keys its <store> declares and those
 // its sources keep. A declared key the block does not hold, or holds as something its entry no longer

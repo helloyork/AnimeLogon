@@ -1,4 +1,4 @@
-// What the import and component_check ask of a format 2 component's scripts before it is installed:
+// What the import and the parser (parser/) ask of a format 2 component's scripts before it is installed:
 // that its backend script, its frontend script and its lib\ modules compile as Lua 5.4 text. None of
 // them runs here.
 #pragma once
