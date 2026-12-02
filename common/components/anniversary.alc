@@ -1,0 +1,296 @@
+<meta format="2" name="纪念日" author="AnimeLogon" category="time"/>
+<!-- A day that matters to the person, counted in days under a title of their own ("在一起"): either
+     the days since it ("第 1024 天", the day itself the first unless set otherwise), or the days to
+     its next anniversary ("还有 12 天"), and on the anniversary itself that it is today and which
+     anniversary it is ("第 3 周年"). A day that is still ahead counts down to itself in both ways
+     ("还有 12 天开始"). The 29th of February has its anniversary on the 28th in other years. The
+     words around the number are in the clock's language (Time.language): Simplified and Traditional
+     Chinese, Japanese, and English for any other. A date that is not one draws nothing. It needs no
+     data but the date, so the start-up screen shows the same.
+
+     days() gives the days from today to a date written YYYY-MM-DD, negative once it is past. The next
+     anniversary is this year's month and day if they are still to come, otherwise next year's.
+
+     AnimeLogon's own anniversary, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <date id="day" label="日期" detail="纪念日的日期。" default="2024-01-01"/>
+  <text id="title" label="标题" detail="显示在天数上方，例如「在一起」；留空时不显示。" default="" max="32"/>
+  <choice id="mode" label="计数方式" detail="已过天数：自该日期起累计的天数；周年倒数：距下一个周年纪念日的天数。" default="since">
+    <option value="since" label="已过天数"/>
+    <option value="yearly" label="周年倒数"/>
+  </choice>
+  <toggle id="first" label="起始日计为第 1 天" detail="仅用于已过天数：打开时该日期当天为第 1 天，关闭时为第 0 天。" default="true"/>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="words" label="前缀与单位" detail="在天数前后显示「第」「还有」和「天」。" default="true"/>
+    <toggle id="years" label="周年" detail="周年倒数时，在纪念日当天显示第几周年。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="heading" label="标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="prefix" label="前缀「第」「还有」">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="number" label="天数">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="-0.01" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与前缀的间距，相对于组件大小。" default="0.12" min="0" max="2" step="0.01" unit="em"/>
+      <number id="gap" label="行距" detail="与标题的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="unit" label="单位「天」">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与天数的间距，相对于组件大小。" default="0.12" min="0" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="today" label="当日文字「就是今天」">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.6" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="years" label="周年" toggle={Settings.content.years}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.36" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.3" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.04" opacity="0.45" y="0.02"/>
+    <shadow id="halo" label="外围阴影" blur="0.25" opacity="0.2" y="0.04"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.4" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the words around the number need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- Days from today to the date: nil for one that is not a date, negative once it is past. -->
+{@const since = days(Settings.day)}
+<!-- The next anniversary: this year's month and day if still to come, otherwise next year's, the
+     29th of February on the 28th in a year without one; and a date still ahead is its own next. -->
+{@const y = Time.year or 2000}
+{@const born = tonumber(sub(Settings.day, 1, 4))}
+{@const md = sub(Settings.day, 6, 10)}
+{@const leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0}
+{@const leapNext = ((y + 1) % 4 == 0 and (y + 1) % 100 ~= 0) or (y + 1) % 400 == 0}
+{@const thisYear = days(string.format("%04d-", y) .. ((md == "02-29" and not leap) and "02-28" or md))}
+{@const nextYear = days(string.format("%04d-", y + 1) .. ((md == "02-29" and not leapNext) and "02-28" or md))}
+{@const ahead = since and since > 0}
+{@const upcoming = ahead and since or thisYear and thisYear >= 0 and thisYear or nextYear}
+{@const years = born and (ahead and 0 or thisYear and thisYear >= 0 and y - born or y + 1 - born)}
+<!-- What the big number is, and the words around it. -->
+{@const yearly = Settings.mode == "yearly"}
+{@const n = since and (yearly and upcoming or ahead and since or -since + (Settings.first and 1 or 0))}
+{@const today = yearly and n == 0}
+{@const counting = ahead or yearly}
+{@const prefix = not counting and (zh and "第" or ja and "" or "Day")
+              or (hant and "還有" or zh and "还有" or ja and "あと" or (ahead and "Starts in" or ""))}
+{@const unit = not counting and (zh and "天" or ja and "日目" or "")
+            or ahead and (hant and "天開始" or zh and "天开始" or ja and "日で開始" or (n == 1 and "day" or "days"))
+            or (zh and "天" or ja and "日" or (n == 1 and "day" or "days"))}
+<!-- On the anniversary, which one: "第 3 周年", "3周年", "3rd anniversary". -->
+{@const ordinal = years and ((years % 100 >= 11 and years % 100 <= 13) and "th" or years % 10 == 1 and "st" or years % 10 == 2 and "nd" or years % 10 == 3 and "rd" or "th")}
+{@const which = years and years >= 1 and (hant and ("第 " .. years .. " 週年") or zh and ("第 " .. years .. " 周年") or ja and (years .. "周年") or (years .. ordinal .. " anniversary"))}
+
+{#if n}
+  <div anchor="right"
+     size="4"
+     margin="4.5"
+     style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
+     extend="animation texteffects shadow halo reflection"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    {#if (Settings.title or '') ~= ''}
+      <div class="row">
+        <span class="text" class:capped={Settings.heading.max > 0} style:max-width={Settings.heading.max > 0 and (Settings.heading.max .. 'rem') or nil} style:font-family={Settings.heading.font ~= '' and ('"' .. Settings.heading.font .. '"') or nil}
+          style="font-weight: {Settings.heading.weight}; font-size: {Settings.heading.size}rem; color: {Settings.heading.color}; opacity: {Settings.heading.opacity}; letter-spacing: {Settings.heading.tracking}em; vertical-align: {Settings.heading.rise}rem; font-variant-numeric: {Settings.heading.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.heading.style}; text-transform: {Settings.heading.case == 'upper' and 'uppercase' or Settings.heading.case == 'lower' and 'lowercase' or 'none'}">{Settings.title}</span>
+      </div>
+    {/if}
+    {#if today}
+      <!-- The anniversary itself: that it is today, and which one it is under it. -->
+      <div class="row" style="--gap: {Settings.number.gap}rem">
+        <span class="text" class:capped={Settings.today.max > 0} style:max-width={Settings.today.max > 0 and (Settings.today.max .. 'rem') or nil} style:font-family={Settings.today.font ~= '' and ('"' .. Settings.today.font .. '"') or nil}
+          style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {Settings.today.color}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{zh and "就是今天" or ja and "今日" or "Today"}</span>
+      </div>
+      {#if Settings.content.years and which}
+        <div class="row" style="--gap: {Settings.years.gap}rem">
+          <span class="text" style:font-family={Settings.years.font ~= '' and ('"' .. Settings.years.font .. '"') or nil}
+            style="font-weight: {Settings.years.weight}; font-size: {Settings.years.size}rem; color: {Settings.years.color}; opacity: {Settings.years.opacity}; letter-spacing: {Settings.years.tracking}em; vertical-align: {Settings.years.rise}rem; font-variant-numeric: {Settings.years.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.years.style}; text-transform: {Settings.years.case == 'upper' and 'uppercase' or Settings.years.case == 'lower' and 'lowercase' or 'none'}">{which}</span>
+        </div>
+      {/if}
+    {:else}
+      <div class="row" style="--gap: {Settings.number.gap}rem">
+        {#if Settings.content.words and prefix ~= ''}
+          <span class="text" style:font-family={Settings.prefix.font ~= '' and ('"' .. Settings.prefix.font .. '"') or nil}
+            style="font-weight: {Settings.prefix.weight}; font-size: {Settings.prefix.size}rem; color: {Settings.prefix.color}; opacity: {Settings.prefix.opacity}; letter-spacing: {Settings.prefix.tracking}em; vertical-align: {Settings.prefix.rise}rem; font-style: {Settings.prefix.style}; text-transform: {Settings.prefix.case == 'upper' and 'uppercase' or Settings.prefix.case == 'lower' and 'lowercase' or 'none'}">{prefix}</span>
+        {/if}
+        <span class="text" style:font-family={Settings.number.font ~= '' and ('"' .. Settings.number.font .. '"') or nil}
+          style="font-weight: {Settings.number.weight}; font-size: {Settings.number.size}rem; color: {Settings.number.color}; opacity: {Settings.number.opacity}; letter-spacing: {Settings.number.tracking}em; vertical-align: {Settings.number.rise}rem; font-variant-numeric: {Settings.number.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.number.style}; --space: {Settings.number.space}rem">{n}</span>
+        {#if Settings.content.words and unit ~= ''}
+          <span class="text" style:font-family={Settings.unit.font ~= '' and ('"' .. Settings.unit.font .. '"') or nil}
+            style="font-weight: {Settings.unit.weight}; font-size: {Settings.unit.size}rem; color: {Settings.unit.color}; opacity: {Settings.unit.opacity}; letter-spacing: {Settings.unit.tracking}em; vertical-align: {Settings.unit.rise}rem; font-style: {Settings.unit.style}; text-transform: {Settings.unit.case == 'upper' and 'uppercase' or Settings.unit.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.unit.space}rem">{unit}</span>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is; the space before it is a setting. */
+  .text { display: inline-block; margin-left: var(--space, 0); white-space: pre; text-box: trim-both cap alphabetic; }
+  .row > .text:first-child { margin-left: 0; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
