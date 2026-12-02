@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
 #include "animelogon/components.h"
 #include "animelogon/log.h"
@@ -116,12 +117,9 @@ void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap) {
 }
 
 expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values, std::wstring_view language) {
-    auto t = std::make_shared<expr::Table>();
-    for (const alc::Setting &s : component.settings) {
-        const auto it = values.find(s.id);
-        t->fields[s.id] = alc::ValueOf(s, it == values.end() ? nullptr : &it->second, language);
-    }
-    return expr::Value::Of(std::move(t));
+    // The very table the markup's Settings is (alcrender.cpp, Roots): groups as tables, defaults that
+    // follow another setting followed, places named.
+    return alc::NamedPlaces(component, alc::SettingsTable(component, values), language);
 }
 
 // --- how a component's backend has fared --------------------------------------------------------

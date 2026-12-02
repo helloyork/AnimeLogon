@@ -14,6 +14,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
+#include "animelogon/backendhost.h"
 #include "animelogon/backendruntime.h"
 #include "animelogon/backendwire.h"
 #include "animelogon/capabilities.h"
@@ -501,6 +502,29 @@ TEST(FrontendScriptsReadTheirDataAndWriteTheStore) {
           reserved.Shown(L"kind").string() == L"table");
 }
 
+// A placement's settings reach its script as its markup reads them (backend::SettingsOf, what the
+// screen gives it): a group as a table of its settings, and a default that follows another setting
+// with that setting's value.
+TEST(FrontendScriptsReadSettingsAsTheMarkupDoes) {
+    const auto c = Parse(kMeta + L"<settings><color id=\"color\" label=\"Colour\" default=\"#FFFFFF\"/>"
+                                 L"<color id=\"accent\" label=\"Accent\" default={Settings.color}/>"
+                                 L"<group id=\"layout\" label=\"Layout\"><number id=\"rows\" label=\"Rows\" default=\"3\" min=\"1\" max=\"9\"/>"
+                                 L"<color id=\"ink\" label=\"Ink\" default={Settings.accent}/></group></settings>\n"
+                                 L"<script lang=\"lua\">\n</script>"
+                                 L"<div><p><span>{Settings.layout.rows} {Settings.layout.ink} {Settings.accent}</span></p></div>");
+    CHECK(c != nullptr);
+    if (!c) return;
+    const std::map<std::wstring, std::wstring> values = {{L"color", L"#102030"}, {L"layout.rows", L"7"}};
+    Bench b;
+    CHECK(b.Start("rows = Settings.layout.rows\nink = Settings.layout.ink\naccent = Settings.accent\nflat = Settings['layout.rows']\n",
+                  {L"rows", L"ink", L"accent", L"flat"}, {}, {}, backend::SettingsOf(*c, values)));
+    CHECK(b.Shown(L"rows").number() == 7 && b.Shown(L"ink").string() == L"#102030" && b.Shown(L"accent").string() == L"#102030");
+    CHECK(b.Shown(L"flat").nil());
+    // The markup reads the same.
+    const alc::Instance instance(c, values);
+    CHECK(boxes::Words(instance.Render(alc::Moment{})) == L"7 #102030 #102030");
+}
+
 TEST(FrontendScriptsCallAnimeLogonsMethods) {
     // Each method is the action it stands for, sent to the overlay, which carries it out.
     Bench b;
@@ -729,7 +753,10 @@ TEST(FrontendRunsSandboxedForTheScreen) {
     const std::wstring dir = Scratch(L"screen");
     CreateDirectoryW((dir + L"\\lib").c_str(), nullptr);
     WriteText(dir + L"\\lib\\pages.lua", "return { after = function(p, n) return p % n + 1 end }");
-    const std::string alc = ToUtf8(kMeta + L"<settings><number id=\"rows\" label=\"Rows\" default=\"6\" min=\"1\" max=\"20\"/></settings>\n"
+    const std::string alc = ToUtf8(kMeta + L"<settings><number id=\"rows\" label=\"Rows\" default=\"6\" min=\"1\" max=\"20\"/>"
+                                           L"<color id=\"color\" label=\"Colour\" default=\"#FFFFFF\"/>"
+                                           L"<group id=\"layout\" label=\"Layout\"><number id=\"gap\" label=\"Gap\" default=\"1\" min=\"0\" max=\"9\"/>"
+                                           L"<color id=\"ink\" label=\"Ink\" default={Settings.color}/></group></settings>\n"
                                            L"<permissions><system allow=\"volume\" description=\"Turns it up\"/>"
                                            L"<media allow=\"seek\" description=\"Skips back\"/>"
                                            L"<keys key=\"space\" action={toggle()} description=\"Opens it\"/></permissions>\n"
@@ -737,6 +764,7 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"<script lang=\"lua\">\n"
                                            L"local pages = require 'pages'\n"
                                            L"open = false\nwhy = nil\nrows = Settings.rows\n"
+                                           L"gap = Settings.layout.gap\nink = Settings.layout.ink\n"
                                            L"zone = Time.at('Asia/Tokyo') and Time.at('Asia/Tokyo').offset\n"
                                            L"india = Time.at('India Standard Time') and Time.at('India Standard Time').offset\n"
                                            L"function turn() page = pages.after(page, 3) end\n"
@@ -746,20 +774,21 @@ TEST(FrontendRunsSandboxedForTheScreen) {
                                            L"function back() local m = Media m.seek(-5) end\n"
                                            L"function toggle() open = not open end\n"
                                            L"</script>\n"
-                                           L"<div><p><button on:click={turn()}><span>{page} {open} {why} {rows} {zone} {india}</span></button></p></div>");
+                                           L"<div><p><button on:click={turn()}><span>{page} {open} {why} {rows} {zone} {india} {gap} {ink}</span></button></p></div>");
     WriteText(dir + L"\\component.alc", alc);
     std::wstring why;
     auto c = std::make_shared<alc::Component>();
     CHECK(alc::Parse(alc, c.get(), &why));
     if (!c->frontend) return;
-    auto instance = std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{{L"rows", L"4"}});
+    const std::map<std::wstring, std::wstring> values = {{L"rows", L"4"}, {L"color", L"#102030"}, {L"layout.gap", L"3"}};
+    auto instance = std::make_shared<alc::Instance>(c, values);
     std::vector<std::wstring> lines;
     front::Screen::Options o;
     o.trusted = false;
     o.keepDir = dir;
     o.health = dir + L"\\health.ini";
     o.log = [&](const std::wstring &, const std::wstring &line, bool) { lines.push_back(line); };
-    const front::Placement placement{4, L"c1", dir, L"i1", L"t1", instance, {{L"rows", L"4"}}};
+    const front::Placement placement{4, L"c1", dir, L"i1", L"t1", instance, values};
     auto pump = [&](front::Screen &screen, const std::function<bool(const front::Out &)> &done, double seconds) {
         const ULONGLONG until = GetTickCount64() + (ULONGLONG)(seconds * 1000);
         front::Out all;
@@ -789,6 +818,9 @@ TEST(FrontendRunsSandboxedForTheScreen) {
             }
         CHECK(started);
         CHECK(var(screen, L"rows").number() == 4);
+        // Settings as the markup reads them: a group's in its table, a default that follows another
+        // setting with that setting's value.
+        CHECK(var(screen, L"gap").number() == 3 && var(screen, L"ink").string() == L"#102030");
         // Windows' time zones and its ICU are there inside the sandbox.
         CHECK(var(screen, L"zone").number() == 540 && var(screen, L"india").number() == 330);
         CHECK(var(screen, L"page").number() == 1);

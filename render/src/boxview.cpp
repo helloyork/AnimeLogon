@@ -240,6 +240,18 @@ struct Paragraph {
     float laidFor = -1.0f;  // the width `layout` was made for
     float trimTop = 0.0f, trimBottom = 0.0f;
     bool marquee = false;   // its words scroll round when wider than its block
+    // Where `layout` cut the words short (text-overflow: ellipsis, line-clamp): the characters of
+    // `text` it holds, an ellipsis after them; npos while it holds them all.
+    size_t kept = std::wstring::npos;
+
+    // The part of the characters [start, start + length) that `layout` holds -- the part that reaches
+    // where the words were cut takes the ellipsis after it too; false where it holds none of them.
+    bool Kept(UINT32 start, UINT32 length, DWRITE_TEXT_RANGE *range) const {
+        if (kept == std::wstring::npos) return *range = {start, length}, true;
+        if (start >= kept) return false;
+        *range = {start, start + length >= kept ? (UINT32)kept + 1 - start : length};
+        return true;
+    }
 };
 
 struct Item {
@@ -260,6 +272,7 @@ struct Item {
     float border[4]{}, padding[4]{};  // top, right, bottom, left
     float baseline = -1.0f;           // an inline box's, from its top; -1 for none
     float em = 16.0f;                 // a replaced element's font size, which it measures itself by
+    bool dropped = false;             // an inline box past where its paragraph's words were cut short: not painted
     ~Item() {
         if (node) YGNodeFree(node);
     }
@@ -541,10 +554,13 @@ private:
         if (!p.layout) return;
         const float originX = item.rect.left, originY = item.rect.top - p.trimTop;
         for (const Paragraph::Placed &a : p.atoms) {
+            Item &atom = *a.item;
+            // Past where the words were cut short it is not there.
+            atom.dropped = p.kept != std::wstring::npos && a.at >= p.kept;
+            if (atom.dropped) continue;
             DWRITE_HIT_TEST_METRICS hit{};
             FLOAT px = 0, py = 0;
             if (FAILED(p.layout->HitTestTextPosition(a.at, FALSE, &px, &py, &hit))) continue;
-            Item &atom = *a.item;
             // The atom stands where DirectWrite put its character: its top is the line's top plus
             // whatever its baseline leaves above. DirectWrite holds its margin box: laid out alone, its
             // own offset is its margin, and for one positioned relatively its insets too.
@@ -574,9 +590,10 @@ public:
     static D2D1_RECT_F SpanRect(const Paragraph &p, const Paragraph::Span &span) {
         D2D1_RECT_F box = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
         UINT32 count = 0;
-        p.layout->HitTestTextRange(span.start, span.length, 0, 0, nullptr, 0, &count);
+        DWRITE_TEXT_RANGE range{};
+        if (p.Kept(span.start, span.length, &range)) p.layout->HitTestTextRange(range.startPosition, range.length, 0, 0, nullptr, 0, &count);
         std::vector<DWRITE_HIT_TEST_METRICS> hits(count);
-        if (count && SUCCEEDED(p.layout->HitTestTextRange(span.start, span.length, 0, 0, hits.data(), count, &count)))
+        if (count && SUCCEEDED(p.layout->HitTestTextRange(range.startPosition, range.length, 0, 0, hits.data(), count, &count)))
             for (const auto &h : hits)
                 box = D2D1::RectF(std::min(box.left, h.left), std::min(box.top, h.top), std::max(box.right, h.left + h.width),
                                   std::max(box.bottom, h.top + h.height));
@@ -588,6 +605,9 @@ public:
     // Words that do not fit in a block that cuts them short with an ellipsis are laid out again as
     // their first `cut` characters and the ellipsis.
     void Lay(Paragraph &p, float width, size_t cut = std::wstring::npos);
+    // text-box-trim of the paragraph as laid out: what of its first line's room above and its last
+    // line's room below the words is left off (Paragraph::trimTop, trimBottom).
+    void Trim(Paragraph &p);
 
 private:
     // --- the tree ---
@@ -935,17 +955,11 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
         const float content = (bm.ascent + bm.descent) * size;
         format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeight, (lineHeight - content) / 2.0f + bm.ascent * size);
     }
-    // Cut short: the characters that fit, then the ellipsis, in the style of the last of them.
+    // Cut short: the characters that fit, then the ellipsis, in the style of the last of them
+    // (Paragraph::Kept gives the ellipsis to the run, span or decoration that reaches the cut).
     const bool cutting = cut != std::wstring::npos && cut <= p.text.size();
     const std::wstring text = cutting ? p.text.substr(0, cut) + L"\u2026" : p.text;
-    auto clamp = [&](UINT32 start, UINT32 length, DWRITE_TEXT_RANGE *range) {
-        if (!cutting) return *range = {start, length}, true;
-        if (start >= cut) return false;
-        UINT32 end = std::min<UINT32>(start + length, (UINT32)cut);
-        if (start + length >= cut) end = (UINT32)cut + 1;  // takes the ellipsis
-        *range = {start, end - start};
-        return true;
-    };
+    p.kept = cutting ? cut : std::wstring::npos;
     if (FAILED(write_->CreateTextLayout(text.c_str(), (UINT32)text.size(), format.Get(), width, kHuge, &p.layout))) {
         p.layout.Reset();
         return;
@@ -955,7 +969,7 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
     for (const Paragraph::Run &r : p.runs) {
         const css::Style &s = *r.style;
         DWRITE_TEXT_RANGE range{};
-        if (!clamp(r.start, r.length, &range)) continue;
+        if (!p.Kept(r.start, r.length, &range)) continue;
         const SkinView::Font f = Family(s);
         const float px = FontPx(s);
         p.layout->SetFontCollection(f.collection.Get(), range);
@@ -1008,11 +1022,11 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
     // Decorations belong to the inline box that has them, and are drawn across all it holds.
     for (const Paragraph::Span &span : p.spans) {
         const css::Style &s = span.box->style;
-        if (!s.underline && !s.lineThrough && !s.overline) continue;
-        const DWRITE_TEXT_RANGE range{span.start, span.length};
+        DWRITE_TEXT_RANGE range{};
+        if ((!s.underline && !s.lineThrough && !s.overline) || !p.Kept(span.start, span.length, &range)) continue;
         if (s.underline) p.layout->SetUnderline(TRUE, range);
         if (s.lineThrough) p.layout->SetStrikethrough(TRUE, range);
-        for (UINT32 i = span.start; i < span.start + span.length; ++i) {
+        for (UINT32 i = range.startPosition; i < range.startPosition + range.length; ++i) {
             IUnknown *effect = nullptr;
             if (FAILED(p.layout->GetDrawingEffect(i, &effect, nullptr)) || !effect) continue;
             Ink *ink = static_cast<Ink *>(effect);
@@ -1025,6 +1039,8 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
     if (b.underline) p.layout->SetUnderline(TRUE, {0, (UINT32)text.size()});
     if (b.lineThrough) p.layout->SetStrikethrough(TRUE, {0, (UINT32)text.size()});
     for (const Paragraph::Placed &a : p.atoms) {
+        // One past where the words were cut is not laid out (its character there is the ellipsis).
+        if (cutting && a.at >= cut) continue;
         Item &atom = *a.item;
         const float w = YGNodeLayoutGetWidth(atom.node), h = YGNodeLayoutGetHeight(atom.node);
         const css::Style &as = atom.box->style;
@@ -1063,29 +1079,32 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
         if (SUCCEEDED(p.layout->GetMetrics(&m)) && m.widthIncludingTrailingWhitespace > width + 0.5f)
             p.layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
     }
+    // The ellipsis's width in the style `s` of the words it would follow (the block's where null).
+    auto ellipsis = [&](const css::Style *s) {
+        float sign = size;
+        ComPtr<IDWriteTextLayout> alone;
+        if (SUCCEEDED(write_->CreateTextLayout(L"\u2026", 1, format.Get(), kHuge, kHuge, &alone))) {
+            if (s) {
+                const SkinView::Font f = Family(*s);
+                alone->SetFontCollection(f.collection.Get(), {0, 1});
+                alone->SetFontFamilyName(f.family.c_str(), {0, 1});
+                alone->SetFontSize(FontPx(*s), {0, 1});
+                alone->SetFontWeight((DWRITE_FONT_WEIGHT)s->fontWeight, {0, 1});
+            }
+            DWRITE_TEXT_METRICS am{};
+            alone->GetMetrics(&am);
+            sign = am.widthIncludingTrailingWhitespace;
+        }
+        return sign;
+    };
     // Words cut short: an ellipsis where they leave a block that clips them on their one line, cut
-    // where the words before it and it fit; or past its last line (line-clamp).
+    // where the words before it and it fit; or past its last line (line-clamp, below).
     const bool clips = b.overflowX != css::Overflow::Visible;
     if (!cutting && clips && b.textOverflow == css::TextOverflow::Ellipsis && nowrap && p.atoms.empty() && b.lineClamp <= 0) {
         DWRITE_TEXT_METRICS m{};
         p.layout->GetMetrics(&m);
         if (m.widthIncludingTrailingWhitespace > width + 0.5f) {
-            // The ellipsis's width in the style of the words it would follow.
-            float sign = size;
-            ComPtr<IDWriteTextLayout> alone;
-            if (SUCCEEDED(write_->CreateTextLayout(L"\u2026", 1, format.Get(), kHuge, kHuge, &alone))) {
-                if (!p.runs.empty()) {
-                    const css::Style &s = *p.runs.back().style;
-                    const SkinView::Font f = Family(s);
-                    alone->SetFontCollection(f.collection.Get(), {0, 1});
-                    alone->SetFontFamilyName(f.family.c_str(), {0, 1});
-                    alone->SetFontSize(FontPx(s), {0, 1});
-                    alone->SetFontWeight((DWRITE_FONT_WEIGHT)s.fontWeight, {0, 1});
-                }
-                DWRITE_TEXT_METRICS am{};
-                alone->GetMetrics(&am);
-                sign = am.widthIncludingTrailingWhitespace;
-            }
+            const float sign = ellipsis(p.runs.empty() ? nullptr : p.runs.back().style);
             BOOL trailing = FALSE, inside = FALSE;
             DWRITE_HIT_TEST_METRICS hit{};
             size_t at = 0;
@@ -1098,26 +1117,87 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
             return Lay(p, width, at);
         }
     }
-    if (b.lineClamp > 0) {
+    // At most line-clamp lines, cut as browsers cut -webkit-line-clamp: the lines past the last are
+    // left out, and the last ends in an ellipsis after as many of its characters as fit on it beside
+    // the ellipsis, the spaces before it dropped. Laid out again as those characters and the
+    // ellipsis (Lay's cut): the lines before the last hold the same words, so they wrap as they did.
+    if (!cutting && b.lineClamp > 0) {
         UINT32 count = 0;
         p.layout->GetLineMetrics(nullptr, 0, &count);
         if (count > (UINT32)b.lineClamp) {
             std::vector<DWRITE_LINE_METRICS> lines(count);
             p.layout->GetLineMetrics(lines.data(), count, &count);
+            const UINT32 last = (UINT32)b.lineClamp - 1;
+            UINT32 start = 0;
+            float top = 0.0f;
+            for (UINT32 i = 0; i < last; ++i) {
+                start += lines[i].length;
+                top += lines[i].height;
+            }
+            const UINT32 end = start + lines[last].length - std::min(lines[last].length, lines[last].trailingWhitespaceLength);
+            // The ellipsis in the style of the last character of the line, spaced as its letters are.
+            const css::Style *after = nullptr;
+            for (const Paragraph::Run &r : p.runs)
+                if (end > r.start && end - 1 < r.start + r.length) after = r.style;
+            float sign = ellipsis(after);
+            if (after && after->letterSpacing.kind == Length::Kind::Value) sign += u_.Px(after->letterSpacing);
+            // How wide the line's words are: all of them fit beside the ellipsis, or those before the
+            // point the ellipsis would have to start at (the character under it does not fit).
+            float left = FLT_MAX, right = -FLT_MAX;
+            UINT32 found = 0;
+            if (end > start) p.layout->HitTestTextRange(start, end - start, 0, 0, nullptr, 0, &found);
+            std::vector<DWRITE_HIT_TEST_METRICS> hits(found);
+            if (found && SUCCEEDED(p.layout->HitTestTextRange(start, end - start, 0, 0, hits.data(), found, &found)))
+                for (UINT32 i = 0; i < found; ++i) {
+                    left = std::min(left, hits[i].left);
+                    right = std::max(right, hits[i].left + hits[i].width);
+                }
+            size_t at = end;
+            if (left <= right && right - left + sign > width + 0.5f) {
+                BOOL trailing = FALSE, inside = FALSE;
+                DWRITE_HIT_TEST_METRICS hit{};
+                if (SUCCEEDED(p.layout->HitTestPoint(left + std::max(0.0f, width - sign), top + lines[last].height / 2.0f, &trailing, &inside, &hit)))
+                    at = std::clamp<size_t>(hit.textPosition, start, end);
+            }
+            while (at > 0 && p.text[at - 1] == L' ') --at;
+            // The characters and the ellipsis may take a little more room together than measured
+            // apart (kerning, a font of its own for the ellipsis): one character fewer until the
+            // ellipsis stays on the last line.
+            for (int tries = 0; tries < 8; ++tries) {
+                Lay(p, width, at);
+                UINT32 laid = 0;
+                if (p.layout) p.layout->GetLineMetrics(nullptr, 0, &laid);
+                if (!p.layout || laid <= (UINT32)b.lineClamp) return;
+                if (at == 0) break;
+                --at;
+                if (at > 0 && IS_SURROGATE_PAIR(p.text[at - 1], p.text[at])) --at;
+                while (at > 0 && p.text[at - 1] == L' ') --at;
+            }
+            // Still more lines (nothing that fits with the ellipsis, or a font that keeps it apart):
+            // what is past the last line is not drawn.
+            p.layout->GetLineMetrics(nullptr, 0, &count);
+            lines.resize(count);
+            p.layout->GetLineMetrics(lines.data(), count, &count);
             float h = 0;
-            for (int i = 0; i < b.lineClamp; ++i) h += lines[i].height;
+            for (UINT32 i = 0; i < (UINT32)b.lineClamp && i < count; ++i) h += lines[i].height;
             p.layout->SetMaxHeight(h + 0.5f);
-        }
-        ComPtr<IDWriteInlineObject> sign;
-        if (SUCCEEDED(write_->CreateEllipsisTrimmingSign(format.Get(), &sign))) {
             const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-            p.layout->SetTrimming(&trimming, sign.Get());
+            p.layout->SetTrimming(&trimming, nullptr);
+            Trim(p);
+            return;
         }
     }
+    Trim(p);
+}
+
+void Layout::Trim(Paragraph &p) {
+    const css::Style &b = *p.block;
+    const Metrics bm = MetricsOf(b);
+    const float size = FontPx(b);
     // text-box-trim: the first line from the top of its capitals (or as the edge says), the last
     // to its baseline.
     p.trimTop = p.trimBottom = 0.0f;
-    if (b.textBoxTrim != css::TextBoxTrim::None) {
+    if (p.layout && b.textBoxTrim != css::TextBoxTrim::None) {
         UINT32 count = 0;
         p.layout->GetLineMetrics(nullptr, 0, &count);
         if (count) {
@@ -1579,7 +1659,8 @@ public:
             if (painted_) *painted_ = true;
             dc_->SetTransform(parent * base_);
             Words(item, opacity);
-            for (const auto &a : item.atoms) Paint(*a, parent, opacity);
+            for (const auto &a : item.atoms)
+                if (!a->dropped) Paint(*a, parent, opacity);
             for (const auto &f : item.floating) Paint(*f.item, parent, opacity);
             return;
         }
@@ -2511,11 +2592,14 @@ private:
         for (const Paragraph::Span &span : p.spans) {
             const css::Style &s = span.box->style;
             // A hidden inline element paints no background behind its words, as it paints no words.
-            if (s.visibility != css::Visibility::Visible || (s.backgroundColor.a <= 0 && s.Backgrounds().empty())) continue;
+            DWRITE_TEXT_RANGE range{};
+            if (s.visibility != css::Visibility::Visible || (s.backgroundColor.a <= 0 && s.Backgrounds().empty()) ||
+                !p.Kept(span.start, span.length, &range))
+                continue;
             UINT32 count = 0;
-            p.layout->HitTestTextRange(span.start, span.length, at.x, at.y, nullptr, 0, &count);
+            p.layout->HitTestTextRange(range.startPosition, range.length, at.x, at.y, nullptr, 0, &count);
             std::vector<DWRITE_HIT_TEST_METRICS> hits(count);
-            if (!count || FAILED(p.layout->HitTestTextRange(span.start, span.length, at.x, at.y, hits.data(), count, &count))) continue;
+            if (!count || FAILED(p.layout->HitTestTextRange(range.startPosition, range.length, at.x, at.y, hits.data(), count, &count))) continue;
             float radii[4][2];
             // Its colour behind each line's part of it, unless the colour is cut to its letters.
             const ComPtr<ID2D1Brush> brush =
@@ -2784,7 +2868,8 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
         ink = D2D1::RectF(std::min(ink.left, box.left - r), std::min(ink.top, box.top - r), std::max(ink.right, box.right + r),
                           std::max(ink.bottom, box.bottom + r));
         for (const auto &c : it.children) reach(*c);
-        for (const auto &a : it.atoms) reach(*a);
+        for (const auto &a : it.atoms)
+            if (!a->dropped) reach(*a);
         for (const auto &f : it.floating) reach(*f.item);
     };
     reach(*laid);

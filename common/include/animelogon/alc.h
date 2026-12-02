@@ -499,7 +499,7 @@ constexpr int kDefaultPictureSide = 512;
 
 // Whether the source's address or headers name a placement's setting.
 bool UsesSettings(const Source &source);
-// Which of the source's fetches a placement whose settings read `settings` (ValueOf, a table) uses:
+// Which of the source's fetches a placement whose settings read `settings` (a table, SettingsTable) uses:
 // 16 hex digits of a hash of what its settings put into the address and headers; empty when the
 // source names no setting, and keeps a single entry under its id itself.
 std::wstring SourceKey(const Source &source, const expr::Value &settings);
