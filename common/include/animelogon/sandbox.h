@@ -8,6 +8,11 @@
 //
 // Whose token it is decides whose sandbox it is: the overlay and the service start children from
 // SYSTEM's, the settings app and the signed-in person's agent from that person's.
+//
+// A child that is several processes (web.exe, which is Chromium's) is given a larger job: the
+// processes it starts are in the same container, desktop and job, and the memory limit can hold
+// the whole job rather than each process. What happens in the job -- a process ending with a
+// crash, a limit reached -- is reported to the parent (Process::Events).
 #pragma once
 
 #include <windows.h>
@@ -32,7 +37,12 @@ struct Options {
     std::wstring arguments;        // after the quoted program on the command line
     std::vector<HANDLE> inherit;   // inheritable handles the child gets; it gets no others
     unsigned long long memory = 0; // the job's memory limit in bytes; 0: none
+    int processes = 1;             // how many processes the job may hold at once
+    bool memoryForWholeJob = false;  // `memory` holds all the job's processes together, not each
     int cpuPercent = 0;            // the most of the whole processor it may use, 1..100; 0: no cap
+    // Directories the container may write in (and read). It is given them alone, for as long as it
+    // runs; the parent removes them afterwards.
+    std::vector<std::wstring> writable;
     std::vector<std::wstring> capabilities;  // SIDs as SDDL strings; empty: none
     // The AppContainer profile is named <profile>.<pid>.<serial> and deleted again; the window
     // station and desktop are named the same way after their prefixes.
@@ -40,6 +50,14 @@ struct Options {
     std::wstring displayName = L"AnimeLogon", description = L"Isolated AnimeLogon process";
     std::wstring stationPrefix = L"AnimeLogonSandbox", desktopPrefix = L"Sandbox";
     DWORD priorityClass = 0;       // a creation flag such as BELOW_NORMAL_PRIORITY_CLASS; 0: normal
+};
+
+// What the job has reported since it started.
+struct JobEvents {
+    int crashed = 0;          // processes that ended with an exception code (a crash, a failed CHECK)
+    DWORD crashCode = 0;      // the last such exit code
+    int processLimit = 0;     // a process could not start: the job holds as many as it may
+    int memoryLimit = 0;      // memory refused: the limit was reached
 };
 
 class Process {
@@ -61,9 +79,12 @@ public:
     bool Running() const;
     // Its exit code once it has ended; STILL_ACTIVE while it runs or never ran.
     DWORD ExitCode() const;
+    // What the job has reported so far (non-blocking).
+    JobEvents Events();
 
 private:
-    HANDLE process_ = nullptr, job_ = nullptr;
+    HANDLE process_ = nullptr, job_ = nullptr, port_ = nullptr;
+    JobEvents events_;
     DWORD id_ = 0;
     HDESK desktop_ = nullptr;
     HWINSTA station_ = nullptr;
