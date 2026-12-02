@@ -3,6 +3,7 @@
 #include "animelogon/components.h"
 #include "animelogon/plugin.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/websettings.h"
 #include "animelogon/secure.h"
 
 namespace animelogon {
@@ -98,6 +99,18 @@ ResolvedTheme Themed(const Settings &s, std::wstring id, const ThemeStore &store
             r.wallpaperValues = scenegraph::Changed(doc,overrides.wallpaperValues,&rejected);
             for (const auto &key : rejected)
                 Report(problems,L"theme."+id+L".wallpaper."+key+L": invalid scene value -- dropped");
+        }
+    }
+    if (r.wallpaper && r.wallpaper->kind == WallpaperKind::Web) {
+        std::vector<uint8_t> bytes;
+        websettings::Document doc;
+        if (secure::ReadFileBytes(r.wallpaper->webSettingsPath, &bytes, websettings::kMaxBytes) &&
+            websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &doc, &why)) {
+            // As a scene's: what differs from the page's own defaults, which it is given anyway.
+            std::vector<std::wstring> rejected;
+            r.wallpaperValues = websettings::Changed(doc, overrides.wallpaperValues, &rejected);
+            for (const auto &key : rejected)
+                Report(problems, L"theme." + id + L".wallpaper." + key + L": invalid web wallpaper value -- dropped");
         }
     }
     // A plugin's values go as they are: whatever starts it checks them against its plugin.xml, which

@@ -44,9 +44,10 @@
 // An installed theme lives in %ProgramData%\AnimeLogon\themes\<id>\theme.xml, written only by
 // the settings app's elevated helper, and its refs name ids: a wallpaper id, "default" or
 // "none"; a component id; a library file id for the music. In a theme package (.altheme) the refs
-// name the package's files instead: wallpaper.mp4, .png, .jpg or .webp, components/<name>.xml and
-// music.wav, .mp3, .m4a or .flac; built-in ids ("default", "none", "clock", "video") mean the same
-// in both. ToInstalled and ToPackage rewrite them.
+// name the package's files instead: wallpaper.mp4, .png, .jpg or .webp (or wallpaper.alscene, a
+// scene, or wallpaper.alweb, a web wallpaper), components/<name>.xml and music.wav, .mp3, .m4a or
+// .flac; built-in ids ("default", "none", "clock", "video") mean the same in both. ToInstalled and
+// ToPackage rewrite them.
 //
 // What the person changes is never written into theme.xml: it is kept as overrides in
 // settings.ini (settings.h) and applied over the theme by Edited, and by ResolveTheme
@@ -107,7 +108,7 @@ std::string Normalize(const Theme &theme);
 bool IsInstanceId(const std::wstring &id);
 // A setting id or an adjustment key, by shape alone.
 bool IsSetKey(const std::wstring &key);
-bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .jpg, .webp
+bool IsPackageWallpaperRef(const std::wstring &ref);  // wallpaper.mp4, .png, .jpg, .webp, .alscene, .alweb
 // components/<name>.xml, or components/<name>.alcomp for a format 2 component; name
 // [a-z0-9][a-z0-9_-]{0,31}.
 bool IsPackageComponentRef(const std::wstring &ref);

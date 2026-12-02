@@ -79,6 +79,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/store.cpp
         ${config_src}/staging.cpp
         ${config_src}/sceneimport.cpp
+        ${config_src}/webimport.cpp
         ${config_src}/exporter.cpp
         ${config_src}/remux.cpp
         ${config_src}/transcode.cpp
@@ -88,7 +89,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/devices.cpp
         ${config_src}/fonts.cpp
     DESCRIPTION "AnimeLogon"
-    LIBS animelogon_render animelogon_scene_preview animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
+    LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
          dwmapi delayimp windowsapp shcore dxgi)
 # steam/src for the app id the Steam helper is started with (appid.h), the only file of it used here.
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)
@@ -101,6 +102,8 @@ set_source_files_properties(src/locksession.cpp ${PROJECT_SOURCE_DIR}/overlay/sr
                             ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
                             PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 add_dependencies(app app_web)
+# A web wallpaper is drawn once on import, by web.exe in its sandbox, for its still (webimport.h).
+add_dependencies(app web)
 # The agent reads Windows' media controls through C++/WinRT, which needs C++20's <coroutine>:
 # under C++17 it falls back to <experimental/coroutine>, which newer MSVC refuses to compile.
 set_target_properties(app PROPERTIES CXX_STANDARD 20)

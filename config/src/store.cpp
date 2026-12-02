@@ -22,6 +22,8 @@
 #include "animelogon/scenegraph.h"
 #include "animelogon/texture.h"
 #include "animelogon/package.h"
+#include "animelogon/webpak.h"
+#include "animelogon/websettings.h"
 
 #include "commit.h"
 #include "fonts.h"
@@ -39,6 +41,9 @@ constexpr const wchar_t *kInfoName = L"wallpaper.ini";
 constexpr const wchar_t *kVideoName = L"video.mp4";
 constexpr const wchar_t *kAudioName = L"audio.wav";
 constexpr const wchar_t *kImageName = L"image.bmp";
+constexpr const wchar_t *kWebPakName = L"web.pak";
+constexpr const wchar_t *kWebSettingsName = L"settings.xml";
+constexpr const wchar_t *kStillName = L"still.bmp";
 constexpr const wchar_t *kComponentName = L"component.xml";
 constexpr const wchar_t *kThemeName = L"theme.xml";
 constexpr const wchar_t *kWallpaperDirName = L"wallpaper";
@@ -190,7 +195,54 @@ struct StagedWallpaper {
     Handle video, audio, image;
     std::string sceneXml;
     std::vector<std::pair<std::wstring, Handle>> sceneFiles;
+    Handle pak, still;        // a web wallpaper's web.pak and still.bmp
+    std::string settingsXml;  // and its settings.xml, written afresh
 };
+
+// A web wallpaper: wallpaper.ini, web.pak, settings.xml and still.bmp, and nothing else. The pack's
+// index is checked here as the logon screen checks it before handing the pack to web.exe, and the
+// page wallpaper.ini names must be in it; how many files it holds and how long it is are taken from
+// the index, never from the staging. The pages themselves are not read: only web.exe reads them,
+// inside its sandbox.
+bool ReadStagedWeb(const std::wstring &dir, WallpaperInfo *info, StagedWallpaper *w, Sha256 *hash, std::wstring *why) {
+    if (!HoldsExactly(dir, {kInfoName, kWebPakName, kWebSettingsName, kStillName}, {}, why)) return false;
+    w->pak = OpenSource(dir + L"\\" + kWebPakName, why);
+    if (!w->pak) return false;
+    webpak::Index index;
+    std::wstring reason;
+    if (!webpak::ReadIndex(w->pak.get(), &index, &reason)) return Fail(why, reason);
+    const webpak::Entry *page = webpak::Find(index, ToUtf8(info->webEntry));
+    const std::wstring ext = info->webEntry.substr(info->webEntry.find_last_of(L'.') + 1);
+    if (!page || !(EqualsNoCase(ext, L"html") || EqualsNoCase(ext, L"htm"))) return Fail(why, L"web.pak holds no page " + info->webEntry);
+    info->webEntry = FromUtf8(page->path);
+    info->webFiles = (uint32_t)index.entries.size();
+    info->webBytes = index.bytes;
+    // Reading the index moved the handle's position (a positioned ReadFile on a synchronous handle
+    // does): the whole pack is hashed, and later copied, from its start.
+    if (!Rewind(w->pak.get()) || !hash->UpdateFromHandle(w->pak.get()) || !Rewind(w->pak.get()))
+        return Fail(why, L"web.pak cannot be read");
+
+    std::vector<uint8_t> bytes;
+    {
+        Handle settings = OpenSource(dir + L"\\" + kWebSettingsName, why);
+        if (!settings) return false;
+        if (!secure::ReadHandleBytes(settings.get(), &bytes, websettings::kMaxBytes)) return Fail(why, L"settings.xml cannot be read");
+    }
+    websettings::Document d;
+    if (!websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &d, &reason))
+        return Fail(why, L"settings.xml " + reason);
+    w->settingsXml = websettings::Write(d);
+
+    w->still = OpenSource(dir + L"\\" + kStillName, why);
+    if (!w->still) return false;
+    uint8_t head[bitmap::kHeaderBytes];
+    int width = 0, height = 0;
+    if (!ReadHead(w->still.get(), head, sizeof(head)) || !bitmap::ReadSize(head, sizeof(head), SizeOf(w->still.get()), &width, &height))
+        return Fail(why, L"still.bmp is not a canonical bitmap");
+    if (width != info->width || height != info->height)
+        return Fail(why, Format(L"still.bmp is %dx%d but wallpaper.ini says %dx%d", width, height, info->width, info->height));
+    return true;
+}
 
 bool ReadStagedScene(const std::wstring &dir, const WallpaperInfo &info, StagedWallpaper *w, Sha256 *hash, std::wstring *why) {
     namespace sg = scenegraph;
@@ -274,6 +326,8 @@ bool ReadStagedWallpaper(const std::wstring &dir, StagedWallpaper *w, std::wstri
     Sha256 hash;
     if (info.kind == WallpaperKind::Scene) {
         if (!ReadStagedScene(dir, info, w, &hash, why)) return false;
+    } else if (info.kind == WallpaperKind::Web) {
+        if (!ReadStagedWeb(dir, &info, w, &hash, why)) return false;
     } else if (info.kind == WallpaperKind::Image) {
         if (!HoldsExactly(dir, {kInfoName, kImageName}, {}, why)) return false;
         w->image = OpenSource(dir + L"\\" + kImageName, why);
@@ -704,6 +758,8 @@ bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *
         }
     } else if (w.kind == WallpaperKind::Plugin) {
         payload.push_back(WallpaperDir(id) + L"\\" + plugin::kManifestName);
+    } else if (w.kind == WallpaperKind::Web) {
+        payload = {WallpaperWebPakPath(id), WallpaperWebSettingsPath(id), WallpaperStillPath(id)};
     } else if (w.kind == WallpaperKind::Image) payload.push_back(WallpaperImagePath(id));
     else payload.push_back(WallpaperVideoPath(id));
     if (w.hasAudio) payload.push_back(WallpaperAudioPath(id));
@@ -791,6 +847,11 @@ bool WriteWallpaper(const Target &t, const std::wstring &id, StagedWallpaper &w,
             if (e != ERROR_SUCCESS) break;
         }
         if (e == ERROR_SUCCESS) e = t.WriteBytes(dir + L"\\scene.xml", w.sceneXml.data(), w.sceneXml.size());
+    }
+    if (w.info.kind == WallpaperKind::Web) {
+        e = t.CopyInto(w.pak.get(), In(t, WallpaperWebPakPath(id)));
+        if (e == ERROR_SUCCESS) e = t.WriteBytes(In(t, WallpaperWebSettingsPath(id)), w.settingsXml.data(), w.settingsXml.size());
+        if (e == ERROR_SUCCESS) e = t.CopyInto(w.still.get(), In(t, WallpaperStillPath(id)));
     }
     if (w.image) e = t.CopyInto(w.image.get(), In(t, WallpaperImagePath(id)));
     if (e == ERROR_SUCCESS && w.video) e = t.CopyInto(w.video.get(), In(t, WallpaperVideoPath(id)));
@@ -1335,7 +1396,8 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     if (hasWallpaper) {
         if (!ReadStagedWallpaper(dir + L"\\" + kWallpaperDirName, &w, &why)) return Refused(L"package: refused", why);
         const bool video = th.wallpaper == L"wallpaper.mp4";
-        if (video != (w.info.kind == WallpaperKind::Video) || (th.wallpaper == L"wallpaper.alscene") != (w.info.kind == WallpaperKind::Scene))
+        if (video != (w.info.kind == WallpaperKind::Video) || (th.wallpaper == L"wallpaper.alscene") != (w.info.kind == WallpaperKind::Scene) ||
+            (th.wallpaper == L"wallpaper.alweb") != (w.info.kind == WallpaperKind::Web))
             return Refused(L"package: refused", L"theme.xml names " + th.wallpaper + L" but a different kind is staged");
     }
     // Each component with what the installed ones are compared by: format 1's normalised text, which

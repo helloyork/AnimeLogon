@@ -570,6 +570,10 @@ std::wstring Wallpaper(const std::wstring &ref, const std::vector<WallpaperInfo>
     case WallpaperKind::Plugin:
         text += L"plugin, version " + w->pluginVersion + Format(L", contract %d", w->pluginContract);
         break;
+    case WallpaperKind::Web:
+        text += Format(L"web page %s, %u files, still %dx%d, from %s", w->webEntry.c_str(), w->webFiles, w->width, w->height,
+                       w->webOrigin.c_str());
+        break;
     }
     if (w->bytes) text += L", " + Size(w->bytes);
     return text;

@@ -42,6 +42,10 @@ Wallpaper WallpaperOf(const ResolvedTheme &theme, const animelogon::ThemeStore &
     } else if (info.kind == animelogon::WallpaperKind::Image) {
         w.source = Source::Image;
         w.path = info.imagePath;
+    } else if (info.kind == animelogon::WallpaperKind::Web) {
+        // A web wallpaper is shown as its still picture: the logon screen does not run pages yet.
+        w.source = Source::Image;
+        w.path = info.imagePath;
     } else if (info.kind == animelogon::WallpaperKind::Plugin) {
         // The still is what shows until the engine draws, and wherever it does not: the sign-in
         // background, the other displays after a wake, a lock whose engine failed.

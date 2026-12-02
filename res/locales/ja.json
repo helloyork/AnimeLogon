@@ -384,6 +384,7 @@
   "export.error.too_large": "このテーマの動画の壁紙はサウンドを含めるとサイズが大きすぎるため、エクスポートできません。",
   "export.error.too_many": "このテーマの調整項目がテーマ ファイルの上限を超えているため、エクスポートできません。",
   "export.error.wallpaper": "このテーマの壁紙が存在しないか読み取れないため、エクスポートできません。",
+  "export.error.web": "このテーマの壁紙は Web 壁紙です。このバージョンの AnimeLogon は、Web 壁紙を使うテーマのエクスポートにまだ対応していません。",
   "export.error.write": "{path} に書き込めませんでした。",
 
   "feed.add": "項目を追加",
@@ -1109,6 +1110,7 @@
   "package.error.picture": "テーマ パッケージ内の壁紙の画像を使用できません: {why}",
   "package.error.scene": "シーン パッケージが無効です: {why}",
   "package.error.scene_wallpaper": "このテーマの壁紙はシーンです。このバージョンの AnimeLogon は、シーン壁紙のインポートにまだ対応していません。",
+  "package.error.web_wallpaper": "このテーマの壁紙は Web 壁紙です。このバージョンの AnimeLogon は、テーマパッケージからの Web 壁紙のインポートにまだ対応していません。",
   "package.error.theme_xml": "テーマ パッケージ内の theme.xml が無効です: {why}",
   "package.error.unused_component": "テーマ パッケージにコンポーネント ファイル {name} がありますが、theme.xml で使用されていません。",
   "package.error.unused_font": "テーマ パッケージにフォント ファイル {name} がありますが、theme.xml で使用されていません。",
@@ -1586,6 +1588,7 @@
   "wallpaper.meta.still": " · 静止画",
   "wallpaper.meta.legacy": " · 旧形式のシーン、アニメーションは再生されません",
   "wallpaper.meta.video": "動画 · {size} · {fps} fps · {length}",
+  "wallpaper.meta.web": "Web ページ · {size}",
   "wallpaper.missing": "壁紙が見つかりません",
   "wallpaper.none": "壁紙なし",
 
@@ -1623,6 +1626,14 @@
   "we.summary.wallpaper.none": "このテーマの壁紙として使用する動画を選んでください。",
   "we.title": "Wallpaper Engine からインポート",
   "we.title.wallpaper": "Wallpaper Engine から壁紙を選択",
+  "web_import.codecs": "動画・音声ファイルのうち {n} 個は H.264、HEVC、AAC のいずれかを使っており、Web 壁紙では再生できません。ページはそれらなしで表示されます。",
+  "web_import.error": "Web 壁紙をインポートできません: {why}",
+  "web_import.no_page": "フォルダーにページ {page} がありません。",
+  "web_import.no_still": "ページが 15 秒以内に何も描画しなかったため、静止画には壁紙のプレビュー画像を使います。",
+  "web_import.not_web": "これは {type} の壁紙で、Web 壁紙ではありません。",
+  "web_import.pack": "フォルダーをまとめられません: {why}",
+  "web_import.project": "project.json を読み取れません。",
+  "web_import.unsupported": "このバージョンの AnimeLogon は、Web 壁紙のインポートにまだ対応していません。",
 
   "weight.100": "極細",
   "weight.200": "超細",

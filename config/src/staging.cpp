@@ -24,6 +24,7 @@
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/library.h"
 #include "animelogon/sha256.h"
 #include "animelogon/log.h"
 #include "animelogon/package.h"
@@ -328,7 +329,28 @@ std::vector<animelogon::Picture> WallpaperFrames(const std::wstring &imageOrVide
 
 void ConvertVideosApart() { g_apart = true; }
 
-std::wstring NewImportDir() {
+std::wstring NewImportDir(bool onInstallDrive) {
+    if (onInstallDrive && library::Elsewhere()) {
+        // <drive>:\AnimeLogon\Import, beside the library in <drive>:\AnimeLogon\Library. Only the
+        // installer makes it, in a directory only administrators may change, so it is never a link
+        // someone else put there; what is made in it here is this user's alone (CREATOR OWNER). Where
+        // there is none, or this user may not make a folder in it, the import goes to the profile.
+        const std::wstring library = library::Dir();
+        const std::wstring base = library.substr(0, library.find_last_of(L'\\')) + L"\\Import";
+        const DWORD attributes = GetFileAttributesW(base.c_str());
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
+            !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            for (int attempt = 0; attempt < 8; ++attempt) {
+                const std::wstring dir = base + L"\\" + RandomHex(6);
+                if (CreateDirectoryW(dir.c_str(), nullptr)) {
+                    const std::wstring real = RealPath(dir);
+                    return real.empty() ? dir : real;
+                }
+                if (GetLastError() != ERROR_ALREADY_EXISTS) break;
+            }
+            ALOG(L"import: %s cannot be written into (%lu); importing in the profile instead", base.c_str(), GetLastError());
+        }
+    }
     const std::wstring base = paths::UserDataDir();
     if (base.size() <= wcslen(L"\\AnimeLogon")) return L"";
     for (int attempt = 0; attempt < 8; ++attempt) {
@@ -515,6 +537,9 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     }
     if (!kTakesScenes && t.wallpaper == L"wallpaper.alscene")
         return Error(animelogon::i18n::Tr("package.error.scene_wallpaper"));
+    // A web wallpaper in a theme package: not before the settings app takes web wallpapers, and not
+    // yet in any case, as how a package carries one is still to be settled.
+    if (t.wallpaper == L"wallpaper.alweb") return Error(animelogon::i18n::Tr("package.error.web_wallpaper"));
     if (!title.empty()) {
         const std::wstring name = ThemeName(title);
         if (!name.empty()) t.name = name;
