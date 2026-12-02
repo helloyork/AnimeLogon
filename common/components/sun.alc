@@ -1,0 +1,304 @@
+<meta format="2" lang="zh-CN" description="在弧线上显示太阳的当前位置，以及所选地点的日出和日落时间。" name="日出日落" author="AnimeLogon" category="weather"/>
+<!-- The sun over a place of the person's choosing (Beijing as it comes): an arc from sunrise on the
+     left to sunset on the right with the sun on it where it is now, the part of the day gone by in the
+     accent colour, and at night the sun faint under the horizon, going back from the west to the east.
+     Under the arc, the times of sunrise and sunset there, as the clock settings write times (12- or
+     24-hour); if switched on, how long the day is, and the place's name above the arc. Where the sun
+     does not set or does not rise that day, it says so (polar day, polar night) in place of the times.
+
+     The times are worked out with NOAA's sunrise equations from the place's date, latitude and
+     longitude: the Sun's declination and the equation of time at the place's noon, then the hour angle
+     at which its centre is 0.833 degrees under the horizon (refraction and the Sun's radius). They are
+     in the place's own time zone, from its place value (Time.at(zone).offset), so that a place in
+     another zone shows its own times; within a minute or so of published times between the polar
+     circles. Only Time.at(zone)'s hours and minutes are read, so the component is worked out once a
+     minute. It needs nothing but the clock, so the sign-in screen at startup shows the same.
+
+     AnimeLogon's own sunrise and sunset, written only with what any component may write, so that it
+     can be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <place id="place" label="地点" detail="输入城市名称搜索，或输入纬度和经度。日出和日落时间按该地的时区显示。" default="39.90,116.40"/>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="太阳以及弧线上已过去部分的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="times" label="日出和日落时间" detail="显示在弧线两端下方。" default="true"/>
+    <toggle id="length" label="白昼时长" detail="显示日出至日落的时长。" default="false"/>
+    <toggle id="place" label="地点名称" detail="显示在弧线上方。" default="false"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="地点名称与白昼时长的对齐方式；自动时居中。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="arc" label="弧线">
+      <number id="width" label="宽度" detail="弧线的宽度，相对于组件大小。" default="6" min="2" max="20" step="0.05" unit="em"/>
+      <color id="color" label="轨道颜色" detail="弧线上未到部分与地平线的颜色。" default={Settings.color}/>
+      <number id="opacity" label="轨道不透明度" default="0.35" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="stroke" label="粗细" detail="相对于弧线宽度。" default="0.011" min="0.002" max="0.05" step="0.001" unit="times"/>
+      <choice id="dash" label="轨道线型" default="dotted">
+        <option value="solid" label="实线"/>
+        <option value="dotted" label="点线"/>
+      </choice>
+      <number id="gap" label="间距" detail="弧线与下方文字的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
+    </group>
+    <group id="sun" label="太阳">
+      <color id="color" label="颜色" default={Settings.accent}/>
+      <number id="size" label="大小" detail="相对于弧线宽度。" default="0.05" min="0.01" max="0.2" step="0.005" unit="times"/>
+      <number id="glow" label="光晕不透明度" detail="为 0 时不显示光晕。" default="0.25" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="night" label="夜间不透明度" detail="太阳在地平线以下时的不透明度。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <group id="times" label="日出和日落时间" toggle={Settings.content.times}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="captions" label="说明文字">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="「日出」「日落」、白昼时长及极昼、极夜的大小，相对于组件大小。" default="0.4" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.2" min="-1" max="2" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="name" label="地点名称" toggle={Settings.content.place}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.48" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与弧线的距离，相对于组件大小。" default="0.2" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+{@const p = Settings.place}
+<!-- The place's zone: its offset from UTC now, in minutes; its date against this computer's (-1 the day
+     before, 1 the day after); the time of day there, in minutes. Without a zone Windows knows, this
+     computer's. Each field is read on its own: a value holding Time.at(...) whole would count as reading
+     its seconds too. -->
+{@const known = p.tz and Time.at(p.tz).offset and true or false}
+{@const offset = known and Time.at(p.tz).offset or Time.offset or 0}
+{@const shift = known and Time.at(p.tz).day or 0}
+{@const now = known and (Time.at(p.tz).hour * 60 + Time.at(p.tz).minute) or ((Time.hour or 0) * 60 + (Time.minute or 0))}
+<!-- The Julian day number of the place's date, from this computer's date by the usual civil-calendar sum. -->
+{@const y = Time.year or 2000}
+{@const a = (14 - (Time.month or 1)) // 12}
+{@const yy = y + 4800 - a}
+{@const mm = (Time.month or 1) + 12 * a - 3}
+{@const jdn = (Time.day or 1) + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045 + shift}
+<!-- NOAA's equations at the place's noon: Julian centuries from J2000, the Sun's mean longitude and
+     anomaly, the Earth's eccentricity, the Sun's apparent longitude, the obliquity of the ecliptic,
+     then the declination and the equation of time (minutes). In degrees but where a function takes
+     radians (r). -->
+{@const r = math.pi / 180}
+{@const c = (jdn - p.lon / 360 - 2451545) / 36525}
+{@const l0 = (280.46646 + c * (36000.76983 + c * 0.0003032)) % 360}
+{@const m = 357.52911 + c * (35999.05029 - 0.0001537 * c)}
+{@const e = 0.016708634 - c * (0.000042037 + 0.0000001267 * c)}
+{@const center = math.sin(m * r) * (1.914602 - c * (0.004817 + 0.000014 * c)) + math.sin(2 * m * r) * (0.019993 - 0.000101 * c) + math.sin(3 * m * r) * 0.000289}
+{@const omega = 125.04 - 1934.136 * c}
+{@const lambda = l0 + center - 0.00569 - 0.00478 * math.sin(omega * r)}
+{@const obliquity = 23 + (26 + (21.448 - c * (46.815 + c * (0.00059 - c * 0.001813))) / 60) / 60 + 0.00256 * math.cos(omega * r)}
+{@const sinDecl = math.sin(obliquity * r) * math.sin(lambda * r)}
+{@const cosDecl = math.sqrt(1 - sinDecl * sinDecl)}
+{@const v = (math.sin(obliquity * r / 2) / math.cos(obliquity * r / 2)) ^ 2}
+{@const eot = 4 / r * (v * math.sin(2 * l0 * r) - 2 * e * math.sin(m * r) + 4 * e * v * math.sin(m * r) * math.cos(2 * l0 * r)
+                       - 0.5 * v * v * math.sin(4 * l0 * r) - 1.25 * e * e * math.sin(2 * m * r))}
+<!-- The hour angle of sunrise and sunset: its cosine past 1 means the sun stays down all day, under -1
+     that it stays up. acos(x) is atan(sqrt(1 - x^2), x). -->
+{@const cosLat = math.cos(p.lat * r)}
+{@const cosH = (math.cos(90.833 * r) - math.sin(p.lat * r) * sinDecl) / math.max(1e-9, cosLat * cosDecl)}
+{@const polar = cosH > 1 and "night" or cosH < -1 and "day" or nil}
+{@const hours = not polar and math.atan(math.sqrt(1 - cosH * cosH), cosH) / r or 0}
+<!-- Noon, sunrise and sunset there, in minutes from the place's midnight. -->
+{@const noon = 720 - 4 * p.lon - eot + offset}
+{@const rise = noon - 4 * hours}
+{@const set = noon + 4 * hours}
+<!-- Where the sun is: by day the share of the day gone (f), by night the share of the night (g); with
+     the sun up or down all day, by the time from midnight to midnight around noon. -->
+{@const up = polar == "day" or not polar and now >= rise and now <= set}
+{@const f = polar and ((now - noon + 720) % 1440) / 1440 or clamp((now - rise) / math.max(1, set - rise), 0, 1)}
+{@const g = polar and f or clamp(((now - set) % 1440) / math.max(1, 1440 - (set - rise)), 0, 1)}
+<!-- The arc, in the drawing's units (200 wide): a circle's arc from (16, 62) to (184, 62) whose top is
+     at 8 -- radius 92.33, centre (100, 100.33), half its angle 65.53 degrees -- and the night's shallow
+     arc under the horizon down to 78, radius 228.5 about (100, -150.5), half its angle 21.57 degrees,
+     gone through from the right. -->
+{@const dayAngle = (-65.53 + 131.06 * f) * r}
+{@const nightAngle = (21.57 - 43.14 * g) * r}
+{@const sunX = up and 100 + 92.33 * math.sin(dayAngle) or 100 + 228.5 * math.sin(nightAngle)}
+{@const sunY = up and 100.33 - 92.33 * math.cos(dayAngle) or -150.5 + 228.5 * math.cos(nightAngle)}
+<!-- Sunrise and sunset to the minute, written as the clock writes times; Chinese and Japanese put AM or
+     PM before the time, English after it, each language's table says where. -->
+{@const riseAt = round(rise) % 1440}
+{@const setAt = round(set) % 1440}
+{@const riseText = Locale.hour12 and t(riseAt < 720 and "上午 {time}" or "下午 {time}", {time = string.format("%d:%02d", (riseAt // 60 + 11) % 12 + 1, riseAt % 60)}) or string.format("%d:%02d", riseAt // 60, riseAt % 60)}
+{@const setText = Locale.hour12 and t(setAt < 720 and "上午 {time}" or "下午 {time}", {time = string.format("%d:%02d", (setAt // 60 + 11) % 12 + 1, setAt % 60)}) or string.format("%d:%02d", setAt // 60, setAt % 60)}
+{@const daylight = round(set - rise)}
+{@const length = Settings.content.length and not polar
+                 and (daylight % 60 == 0 and t("白昼 {hours} 小时", {hours = daylight // 60, count = daylight // 60})
+                      or t("白昼 {hours} 小时 {minutes} 分", {hours = daylight // 60, minutes = daylight % 60, count = daylight // 60}))
+                 or nil}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "center"}
+{@const side = align == "left" and "flex-start" or align == "right" and "flex-end" or "center"}
+{@const stroke = Settings.arc.stroke * 200}
+{@const dot = Settings.sun.size * 100}
+
+<div anchor="right"
+     size="3"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; width: {Settings.arc.width}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  {#if Settings.content.place and p.name}
+    <div class="line" style="justify-content: {side}; margin-bottom: {Settings.name.gap}rem">
+      <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
+        style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{p.name}</span>
+    </div>
+  {/if}
+  <svg viewBox="0 0 200 86" class="arc" style="width: {Settings.arc.width}rem; height: {Settings.arc.width * 0.43}rem">
+    <!-- The horizon, the day's arc, and the part of it gone by. -->
+    <line x1="2" y1="62" x2="198" y2="62" stroke={Settings.arc.color} stroke-opacity={Settings.arc.opacity} stroke-width={stroke} stroke-linecap="round"/>
+    <path d="M 16 62 A 92.33 92.33 0 0 1 184 62" fill="none" stroke={Settings.arc.color} stroke-opacity={Settings.arc.opacity} stroke-width={stroke}
+          stroke-linecap="round" pathLength="100" stroke-dasharray={Settings.arc.dash == "dotted" and "0.01 2.2" or nil}/>
+    {#if up and f > 0}
+      <path d="M 16 62 A 92.33 92.33 0 0 1 184 62" fill="none" stroke={Settings.accent} stroke-width={stroke * 1.4} stroke-linecap="round"
+            pathLength="100" stroke-dasharray={string.format("%.3f 100", f * 100)}/>
+    {/if}
+    <!-- The sun, with a glow about it, faint under the horizon. -->
+    <g opacity={up and 1 or Settings.sun.night}>
+      {#if Settings.sun.glow > 0}
+        <circle cx={sunX} cy={sunY} r={dot * 1.9} fill={Settings.sun.color} fill-opacity={Settings.sun.glow}/>
+      {/if}
+      <circle cx={sunX} cy={sunY} r={dot} fill={Settings.sun.color}/>
+    </g>
+  </svg>
+  {#if polar}
+    <!-- No sunrise or sunset that day. -->
+    <div class="line" style="justify-content: center; margin-top: {Settings.arc.gap}rem">
+      <span class="text" style:font-family={Settings.times.font ~= '' and ('"' .. Settings.times.font .. '"') or nil}
+        style="font-weight: {Settings.times.weight}; font-size: {Settings.times.size}rem; color: {Settings.times.color}; opacity: {Settings.times.opacity}; letter-spacing: {Settings.times.tracking}em; font-style: {Settings.times.style}">{polar == "day" and t("极昼") or t("极夜")}</span>
+    </div>
+  {:else if Settings.content.times}
+    <!-- Sunrise under the arc's left end, sunset under its right, each under its word. -->
+    <div class="ends" style="margin-top: {Settings.arc.gap}rem">
+      <div class="end">
+        <span class="text" style:font-family={Settings.captions.font ~= '' and ('"' .. Settings.captions.font .. '"') or nil}
+          style="font-weight: {Settings.captions.weight}; font-size: {Settings.captions.size}rem; color: {Settings.captions.color}; opacity: {Settings.captions.opacity}; letter-spacing: {Settings.captions.tracking}em; font-style: {Settings.captions.style}; text-transform: {Settings.captions.case == 'upper' and 'uppercase' or Settings.captions.case == 'lower' and 'lowercase' or 'none'}">{t("日出")}</span>
+        <span class="text" style:font-family={Settings.times.font ~= '' and ('"' .. Settings.times.font .. '"') or nil}
+          style="margin-top: {Settings.captions.gap}rem; font-weight: {Settings.times.weight}; font-size: {Settings.times.size}rem; color: {Settings.times.color}; opacity: {Settings.times.opacity}; letter-spacing: {Settings.times.tracking}em; font-variant-numeric: {Settings.times.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.times.style}">{riseText}</span>
+      </div>
+      <div class="end right">
+        <span class="text" style:font-family={Settings.captions.font ~= '' and ('"' .. Settings.captions.font .. '"') or nil}
+          style="font-weight: {Settings.captions.weight}; font-size: {Settings.captions.size}rem; color: {Settings.captions.color}; opacity: {Settings.captions.opacity}; letter-spacing: {Settings.captions.tracking}em; font-style: {Settings.captions.style}; text-transform: {Settings.captions.case == 'upper' and 'uppercase' or Settings.captions.case == 'lower' and 'lowercase' or 'none'}">{t("日落")}</span>
+        <span class="text" style:font-family={Settings.times.font ~= '' and ('"' .. Settings.times.font .. '"') or nil}
+          style="margin-top: {Settings.captions.gap}rem; font-weight: {Settings.times.weight}; font-size: {Settings.times.size}rem; color: {Settings.times.color}; opacity: {Settings.times.opacity}; letter-spacing: {Settings.times.tracking}em; font-variant-numeric: {Settings.times.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.times.style}">{setText}</span>
+      </div>
+    </div>
+  {/if}
+  {#if length}
+    <div class="line" style="justify-content: {side}; margin-top: {Settings.captions.gap}rem">
+      <span class="text" style:font-family={Settings.captions.font ~= '' and ('"' .. Settings.captions.font .. '"') or nil}
+        style="font-weight: {Settings.captions.weight}; font-size: {Settings.captions.size}rem; color: {Settings.captions.color}; opacity: {Settings.captions.opacity}; letter-spacing: {Settings.captions.tracking}em; font-style: {Settings.captions.style}; text-transform: {Settings.captions.case == 'upper' and 'uppercase' or Settings.captions.case == 'lower' and 'lowercase' or 'none'}">{length}</span>
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* The place's name, the arc and the times under it, one under another, as wide as the arc. */
+  .panel { display: flex; flex-direction: column; }
+  .arc { display: block; flex: none; }
+  .line { display: flex; white-space: nowrap; }
+  /* Sunrise on the left, sunset on the right, each its word over its time. */
+  .ends { display: flex; justify-content: space-between; white-space: nowrap; }
+  .end { display: flex; flex-direction: column; align-items: flex-start; }
+  .end.right { align-items: flex-end; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the arc, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

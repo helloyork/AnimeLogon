@@ -1,0 +1,452 @@
+<meta format="2" lang="zh-CN" description="显示当天的农历日期、二十四节气与传统节日，可附带干支纪年。" name="农历" author="AnimeLogon" category="time"/>
+<!-- Today in the Chinese lunar calendar: the lunar month and day ("农历十月十二"), and under it the
+     year's stem, branch and animal ("乙巳蛇年") and the solar term -- its name on the day it falls
+     ("今日小雪"), otherwise the next one and the days to it ("距小雪还有 3 天"). On the traditional
+     festivals (the Spring Festival, the Lantern Festival, the Dragon Boat Festival, Qixi, the
+     Mid-Autumn Festival, the Double Ninth, Laba and New Year's Eve) the festival's name follows the
+     date, on a label of the accent colour. Every word comes from the tables at the end in the lock
+     screen language, so each language writes the date its own way: Japanese 旧暦十月十二日, English
+     "Lunar 10/12".
+
+     The date is worked out by the interface script below, which runs on the sign-in screen at startup
+     and on the lock screen alike, when the screen comes up and again each minute, and keeps what it
+     worked out in the placement's variable `today`: so the next screen shows it at once. The markup
+     shows `today` only for the day it was worked out for; one kept from an earlier day shows nothing
+     until the script has worked out today, a moment after the screen comes up. Before the script has
+     ever run -- always so in the settings app's previews and the component library, which do not run
+     scripts -- the markup shows a sample day instead, so that its look can be seen there. Outside the
+     tables (before 31 January 1900 or after 28 January 2101) nothing is shown.
+
+     The lunar months come from a table of each year's months (from 1901, as .NET's Chinese lunisolar
+     calendar has them, where the Hong Kong Observatory's tables differ -- 2057, 2089 and 2097 -- as
+     the Observatory has them). The solar terms are the days the Sun's apparent longitude reaches each
+     multiple of 15 degrees, in China Standard Time (UTC+8), worked out with VSOP87; from 1929 they
+     agree with the Observatory's tables, before then those follow the almanacs of the time and differ
+     by a day for a few terms that fall close to midnight. The year's stem and branch change with the
+     lunar new year.
+
+     AnimeLogon's own lunar calendar, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="节日标签的背景颜色，以及节气当天节气名称的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="festival" label="传统节日" detail="在春节、元宵节、端午节、七夕节、中秋节、重阳节、腊八节和除夕当天，于日期后显示节日名称。" default="true">
+      <toggle id="highlight" label="突出显示节日" detail="节日名称显示在强调色标签中。" default="true"/>
+    </toggle>
+    <toggle id="term" label="节气" detail="在节气当天显示该节气。" default="true"/>
+    <toggle id="next" label="下一个节气" detail="在其他日期显示下一个节气及剩余天数。" default="true"/>
+    <toggle id="year" label="干支纪年" detail="显示农历年的干支与生肖，例如「乙巳蛇年」；以春节为一年之始。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="多行文字的对齐方式；自动时左对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="date" label="农历日期">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="festival" label="节日" toggle={Settings.content.festival}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.5" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="ink" label="标签文字颜色" detail="突出显示时节日名称的颜色。" default="#101218"/>
+      <color id="color" label="文字颜色" detail="不突出显示时节日名称的颜色。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="space" label="前间距" detail="与日期的间距，相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+      <number id="radius" label="标签圆角" detail="相对于组件大小。" default="0.2" min="0" max="1" step="0.01" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="info" label="节气与纪年">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.56" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" detail="节气当天的节气名称始终不透明。" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.42" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="0" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- What the script worked out for today, kept for the placement from one screen to the next: the
+     Gregorian date it is for (YYYY-MM-DD); the lunar year, month and day, whether the month is a leap
+     month and whether the day is the last of the year; the solar term of the day (1 Minor Cold .. 24
+     the Winter Solstice; 0 none), and the next one with the days to it. Outside the tables it holds
+     the date alone. -->
+<var>
+  <record id="today">
+    <text id="date" max="10"/>
+    <number id="year"/>
+    <number id="month"/>
+    <number id="day"/>
+    <toggle id="leap"/>
+    <toggle id="eve"/>
+    <number id="term"/>
+    <number id="next"/>
+    <number id="days"/>
+  </record>
+</var>
+
+<script lang="lua">
+  -- Each lunar year from 1900 to 2100: bit k is set where its (k+1)-th month, counted with the leap
+  -- month where it falls, has 30 days rather than 29; bits 13 to 16 are the month the leap month
+  -- follows (0: none); from bit 17, the day of the Gregorian year its first day falls on (0: 1 January).
+  local YEARS = {
+    0x3D16D2, 0x620752, 0x4C0EA5, 0x38B64A, 0x5C064B, 0x440A9B, 0x309556, 0x56056A,  -- 1900
+    0x400B59, 0x2A5752, 0x500752, 0x3ADB25, 0x600B25, 0x480A4B, 0x32B4AB, 0x5802AD,  -- 1908
+    0x42056B, 0x2C4B69, 0x520DA9, 0x3EFD92, 0x640E92, 0x4C0D25, 0x36BA4D, 0x5C0A56,  -- 1916
+    0x4602B6, 0x2E95B5, 0x5606D4, 0x400EA9, 0x2C5E92, 0x500E92, 0x3ACD26, 0x5E052B,  -- 1924
+    0x480A57, 0x32B2B6, 0x580B5A, 0x4406D4, 0x2E6EC9, 0x520749, 0x3CF693, 0x620A93,  -- 1932
+    0x4C052B, 0x34CA5B, 0x5A0AAD, 0x46056A, 0x309B55, 0x560BA4, 0x400B49, 0x2A5A93,  -- 1940
+    0x500A95, 0x38F52D, 0x5E0536, 0x480AAD, 0x34B5AA, 0x5805B2, 0x420DA5, 0x2E7D4A,  -- 1948
+    0x540D4A, 0x3D0A95, 0x600A97, 0x4C0556, 0x36CAB5, 0x5A0AD5, 0x4606D2, 0x308EA5,  -- 1956
+    0x560EA5, 0x40064A, 0x286C97, 0x4E0A9B, 0x3AF55A, 0x5E056A, 0x480B69, 0x34B752,  -- 1964
+    0x5A0B52, 0x420B25, 0x2C964B, 0x520A4B, 0x3D14AB, 0x6002AD, 0x4A056D, 0x36CB69,  -- 1972
+    0x5C0DA9, 0x460D92, 0x309D25, 0x560D25, 0x415A4D, 0x640A56, 0x4E02B6, 0x38C5B5,  -- 1980
+    0x5E06D5, 0x480EA9, 0x34BE92, 0x5A0E92, 0x440D26, 0x2C6A56, 0x500A57, 0x3D14D6,  -- 1988
+    0x62035A, 0x4A06D5, 0x36B6C9, 0x5C0749, 0x460693, 0x2E952B, 0x54052B, 0x3E0A5B,  -- 1996
+    0x2A555A, 0x4E056A, 0x38FB55, 0x600BA4, 0x4A0B49, 0x32BA93, 0x580A95, 0x42052D,  -- 2004
+    0x2C8AAD, 0x500AB5, 0x3D35AA, 0x6205D2, 0x4C0DA5, 0x36DD4A, 0x5C0D4A, 0x460C95,  -- 2012
+    0x30952E, 0x540556, 0x3E0AB5, 0x2A55B2, 0x5006D2, 0x38CEA5, 0x5E0725, 0x48064B,  -- 2020
+    0x32AC97, 0x560CAB, 0x42055A, 0x2C6AD6, 0x520B69, 0x3D7752, 0x620B52, 0x4C0B25,  -- 2028
+    0x36DA4B, 0x5A0A4B, 0x4404AB, 0x2EA55B, 0x5405AD, 0x3E0B6A, 0x2A5B52, 0x500D92,  -- 2036
+    0x3AFD25, 0x5E0D25, 0x480A55, 0x32B4AD, 0x5804B6, 0x4005B5, 0x2C6DAA, 0x520EC9,  -- 2044
+    0x3F1E92, 0x620E92, 0x4C0D26, 0x36CA56, 0x5A0A57, 0x440556, 0x2E86D5, 0x540755,  -- 2052
+    0x400749, 0x286E93, 0x4E0693, 0x38F52B, 0x5E052B, 0x460A5B, 0x32B55A, 0x58056A,  -- 2060
+    0x420B65, 0x2C974A, 0x520B4A, 0x3D1A95, 0x620A95, 0x4A052D, 0x34CAAD, 0x5A0AB5,  -- 2068
+    0x4605AA, 0x2E8BA5, 0x540DA5, 0x400D4A, 0x2A7C95, 0x4E0C96, 0x38F94E, 0x5E0556,  -- 2076
+    0x480AB5, 0x32B5B2, 0x5806D2, 0x420EA5, 0x2E8E4A, 0x50068B, 0x3B0C97, 0x6004AB,  -- 2084
+    0x4A055B, 0x34CAD6, 0x5A0B6A, 0x460752, 0x309725, 0x540B45, 0x3E0A8B, 0x28549B,  -- 2092
+    0x4E04AB,  -- 2100
+  }
+
+  -- Each Gregorian year from 1900 to 2101: its 24 solar terms from Minor Cold to the Winter Solstice,
+  -- two to a month, each a digit: how many days after TERM_BASE's day of its month it falls on.
+  local TERM_BASE = {4, 19, 3, 18, 4, 19, 4, 19, 4, 20, 4, 20, 6, 22, 6, 22, 6, 22, 7, 22, 6, 21, 6, 21}
+  local TERMS = {
+    "211122112122112121222211", "221122122222212222222221", "222122222232222222222222", "222233223232223232222222",  -- 1900
+    "322222112122112121222211", "221122122222212222222221", "222122222222222222222222", "222233223232223232222222",  -- 1904
+    "322222112122112121222211", "221122122222212222222221", "222122222222222222222222", "222233223232223232222222",  -- 1908
+    "322222112122112121222111", "211122122222212221222221", "221122122222222222222222", "222223222232222232222222",  -- 1912
+    "222222112122112121122111", "211122122122212221222221", "221122122222222222222221", "222223222232222232222222",  -- 1916
+    "222222112122112121122111", "211122112122212221222211", "221122122222222222222221", "222122222232222232222222",  -- 1920
+    "222222112122112121122111", "211122112122212221222211", "221122122222212222222221", "222122222232222232222222",  -- 1924
+    "222222112122112121111111", "211122112122112121222211", "221122122222212222222221", "222122222232222222222222",  -- 1928
+    "222222112121112121111111", "211122112122112121222211", "221122122222212222222221", "222122222222222222222222",  -- 1932
+    "222222112121112121111111", "211122112122112121222211", "221122122222212222222221", "222122222222222222222222",  -- 1936
+    "222222112121112121111111", "211122112122112121222211", "221122122222212222222221", "222122222222222222222222",  -- 1940
+    "222222111121112121111111", "211122112122112121122111", "211122122222212221222221", "221122122222222222222222",  -- 1944
+    "222212111121111121111111", "111122112122112121122111", "211122112122212221222221", "221122122222222222222222",  -- 1948
+    "222212111121111121111111", "111122112122112121122111", "211122112122212221222211", "221122122222212222222221",  -- 1952
+    "222211111121111121111111", "111122112122112121122111", "211122112122112121222211", "221122122222212222222221",  -- 1956
+    "222111111121111111111111", "111122112121112121111111", "211122112122112121222211", "221122122222212222222221",  -- 1960
+    "222111111121111111111111", "111122112121112121111111", "211122112122112121222211", "221122122222212222222221",  -- 1964
+    "222111111111111111111111", "111122112121112121111111", "211122112122112121222211", "221122122222212222222221",  -- 1968
+    "222111111111111111111111", "111122111121112121111111", "211122112122112121222211", "221122122222212221222221",  -- 1972
+    "222111011111111111111111", "111122111121111121111111", "211122112122112121122211", "221122122122212221222221",  -- 1976
+    "222111011111111111111111", "111122111121111121111111", "211122112122112121122111", "211122112122212221222221",  -- 1980
+    "221111011111101111111111", "111112111121111121111111", "111122112122112121122111", "211122112122112221222211",  -- 1984
+    "221111011111101111111110", "111111111121111111111111", "111122112121112121122111", "211122112122112121222211",  -- 1988
+    "221111011111101111111110", "111011111121111111111111", "111122112121112121111111", "211122112122112121222211",  -- 1992
+    "221111011111101111111110", "111011111111111111111111", "111122112121112121111111", "211122112122112121222211",  -- 1996
+    "221111011111101111111110", "111011111111111111111111", "111122112121112121111111", "211122112122112121222211",  -- 2000
+    "221111011111101111111110", "111011111111111111111111", "111122111121111121111111", "211122112122112121222211",  -- 2004
+    "221111011111101110111110", "111011011111111111111111", "111122111121111121111111", "211122112122112121122211",  -- 2008
+    "221111011011101110111110", "111011011111101111111111", "111122111121111121111111", "211122112122112121122111",  -- 2012
+    "211111001011101110111110", "110011011111101111111111", "111112111121111121111111", "111122112121112121122111",  -- 2016
+    "211111001011001010111110", "110011011111101111111110", "111111111121111111111111", "111122112121112121122111",  -- 2020
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122112121112121111111",  -- 2024
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122112121112121111111",  -- 2028
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122111121111121111111",  -- 2032
+    "211111001011001010111100", "110011011111101111111110", "111011111111111111111111", "111122111121111121111111",  -- 2036
+    "211111001011001010111100", "110011011011101110111110", "111011011111111111111111", "111122111121111121111111",  -- 2040
+    "211111001011001010011100", "110011001011101110111110", "111011011111101111111111", "111122111121111121111111",  -- 2044
+    "211111001010001010011000", "100011001011001010111110", "110011011111101111111111", "111111111121111111111111",  -- 2048
+    "111111001010001010011000", "100011001011001010111110", "110011011111101111111111", "111111111111111111111111",  -- 2052
+    "111111001010001010011000", "100011001011001010111100", "110011011111101111111110", "111111111111111111111111",  -- 2056
+    "111111001010001010000000", "100011001011001010111100", "110011011111101111111110", "111011111111111111111111",  -- 2060
+    "111111001010001010000000", "100011001011001010111100", "110011011111101111111110", "111011111111111111111111",  -- 2064
+    "111111000010000010000000", "100011001011001010111100", "110011011011101110111110", "111011111111111111111111",  -- 2068
+    "111111000010000010000000", "100011001011001010011100", "110011011011101110111110", "111011011111101111111111",  -- 2072
+    "111111000010000010000000", "100011001011001010011100", "110011001011001110111110", "111011011111101111111111",  -- 2076
+    "111111000010000010000000", "100011001010001010011000", "110011001011001010111110", "110011011111101111111111",  -- 2080
+    "111100000010000000000000", "000011001010001010011000", "100011001011001010111110", "110011011111101111111111",  -- 2084
+    "111100000000000000000000", "000011001010001010011000", "100011001011001010111100", "110011011111101111111110",  -- 2088
+    "111100000000000000000000", "000011001010001010000000", "100011001011001010111100", "110011011111101111111110",  -- 2092
+    "111000000000000000000000", "000011001010000010000000", "100011001011001010111100", "110011011111101111111110",  -- 2096
+    "111011111111111111111111", "111122111121111121111111",  -- 2100
+  }
+
+  -- The day number of a Gregorian date (its Julian day number), to count the days between two dates.
+  local function dayNumber(y, m, d)
+    local a = (14 - m) // 12
+    local yy, mm = y + 4800 - a, m + 12 * a - 3
+    return d + (153 * mm + 2) // 5 + 365 * yy + yy // 4 - yy // 100 + yy // 400 - 32045
+  end
+
+  -- The lunar date of the Gregorian date y-m-d: {year, month, day, leap, length (of the month), last
+  -- (the last day of the year)}, or nil outside the table. A date before the lunar new year of its
+  -- Gregorian year is in the lunar year before.
+  function lunarDate(y, m, d)
+    local today = dayNumber(y, m, d)
+    for year = y, y - 1, -1 do
+      local code = YEARS[year - 1899]
+      if code then
+        local offset = today - dayNumber(year, 1, 1) - (code >> 17)
+        if offset >= 0 then
+          local leap = (code >> 13) & 15
+          local count = leap > 0 and 13 or 12
+          for k = 0, count - 1 do
+            local length = 29 + ((code >> k) & 1)
+            if offset < length then
+              -- The months up to the leap one keep their place; the leap month is numbered as the month it
+              -- follows, and those after it one less than their place.
+              local month = (leap > 0 and k >= leap) and k or k + 1
+              return {year = year, month = month, day = offset + 1, leap = leap > 0 and k == leap, length = length,
+                      last = k == count - 1 and offset == length - 1}
+            end
+            offset = offset - length
+          end
+          return nil
+        end
+      end
+    end
+    return nil
+  end
+
+  -- The day of the month solar term i (1 Minor Cold .. 24 the Winter Solstice) falls on in Gregorian year
+  -- y, in month (i + 1) // 2; nil outside the table.
+  local function termDay(y, i)
+    local row = TERMS[y - 1899]
+    return row and TERM_BASE[i] + tonumber(row:sub(i, i)) or nil
+  end
+
+  -- The solar term of the Gregorian date y-m-d (0 for none), and the next one after it with the days to it.
+  -- Each month has two terms, so the next one is this month's second or next month's first.
+  function solarTerm(y, m, d)
+    local today = dayNumber(y, m, d)
+    local term, following, wait = 0, nil, nil
+    for step = 0, 2 do
+      local year, month = y, m + (step == 2 and 1 or 0)
+      if month > 12 then year, month = y + 1, 1 end
+      local i = (month - 1) * 2 + (step == 2 and 1 or step + 1)
+      local day = termDay(year, i)
+      if day then
+        local at = dayNumber(year, month, day)
+        if at == today then
+          term = i
+        elseif at > today and not following then
+          following, wait = i, at - today
+        end
+      end
+    end
+    return term, following, wait
+  end
+
+  -- Works out today, once a day: when the screen comes up (whatever was kept), and again the first minute
+  -- after midnight.
+  local worked
+  local function refresh()
+    local now = os.date("*t")
+    local date = string.format("%04d-%02d-%02d", now.year, now.month, now.day)
+    if worked == date then return end
+    worked = date
+    local lunar = lunarDate(now.year, now.month, now.day)
+    if not lunar then
+      today = {date = date}
+      return
+    end
+    local term, following, wait = solarTerm(now.year, now.month, now.day)
+    today = {date = date, year = lunar.year, month = lunar.month, day = lunar.day, leap = lunar.leap, eve = lunar.last,
+             term = term, next = following, days = wait}
+  end
+
+  refresh()
+  every(60, refresh)
+</script>
+
+<!-- Today's date as the script writes it, to tell what it worked out for today from a day kept since an
+     earlier screen. -->
+{@const now = string.format("%04d-%02d-%02d", Time.year or 0, Time.month or 0, Time.day or 0)}
+<!-- What the script worked out; before it has ever run, a sample day: the thirteenth of the tenth month
+     of 乙巳, nine days before Minor Snow. -->
+{@const l = today or {date = now, year = 2025, month = 10, day = 13, leap = false, eve = false, term = 0, next = 22, days = 9}}
+{@const shown = l.date == now and (l.year or 0) > 0}
+<!-- The words, from the tables at the end: the months (the eleventh and twelfth by their names, 冬月 and
+     腊月), the days, the 24 solar terms from Minor Cold, the heavenly stems, the earthly branches and
+     their animals. -->
+{@const months = {"正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "冬月", "腊月"}}
+{@const days = {"初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+                "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+                "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"}}
+{@const terms = {"小寒", "大寒", "立春", "雨水", "惊蛰", "春分", "清明", "谷雨", "立夏", "小满", "芒种", "夏至",
+                 "小暑", "大暑", "立秋", "处暑", "白露", "秋分", "寒露", "霜降", "立冬", "小雪", "大雪", "冬至"}}
+{@const stems = {"甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸"}}
+{@const branches = {"子", "丑", "寅", "卯", "辰", "巳", "午", "未", "申", "酉", "戌", "亥"}}
+{@const animals = {"鼠", "牛", "虎", "兔", "龙", "蛇", "马", "羊", "猴", "鸡", "狗", "猪"}}
+<!-- The date: the month (a leap month marked as such) and the day, which each language's table orders
+     and writes its own way. -->
+{@const month = t(months[l.month or 1])}
+{@const date = t("农历{month}{day}", {month = l.leap and t("闰{month}", {month = month}) or month, day = t(days[l.day or 1])})}
+<!-- The festival of the day: New Year's Eve on the last day of the year, the rest on their lunar dates,
+     never in a leap month. -->
+{@const festival = Settings.content.festival and (l.eve and "除夕" or not l.leap and (l.month == 1 and l.day == 1 and "春节"
+                   or l.month == 1 and l.day == 15 and "元宵节" or l.month == 5 and l.day == 5 and "端午节"
+                   or l.month == 7 and l.day == 7 and "七夕节" or l.month == 8 and l.day == 15 and "中秋节"
+                   or l.month == 9 and l.day == 9 and "重阳节" or l.month == 12 and l.day == 8 and "腊八节")) or nil}
+<!-- The year's stem and branch, 甲子 being 4 (as 1984): its animal is its branch's. -->
+{@const cycle = (l.year or 4) - 4}
+{@const year = Settings.content.year and t("{ganzhi}{animal}年", {ganzhi = stems[cycle % 10 + 1] .. branches[cycle % 12 + 1], animal = t(animals[cycle % 12 + 1])}) or nil}
+<!-- The solar term: its name on its day; otherwise the next one, tomorrow or in so many days. -->
+{@const onTerm = Settings.content.term and (l.term or 0) > 0}
+{@const term = onTerm and t("今日{term}", {term = t(terms[l.term])})
+               or Settings.content.next and (l.term or 0) == 0 and l.next and l.days
+                  and (l.days == 1 and t("明日{term}", {term = t(terms[l.next])}) or t("距{term}还有 {count} 天", {term = t(terms[l.next]), count = l.days}))
+               or nil}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "left"}
+
+{#if shown}
+<div anchor="top-left"
+     size="2.4"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style:align-items={align == "center" and "center" or align == "right" and "flex-end" or "flex-start"}
+     style="opacity: {Settings.opacity}; text-align: {align}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  <div class="line">
+    <span class="text" class:capped={Settings.date.max > 0} style:max-width={Settings.date.max > 0 and (Settings.date.max .. 'rem') or nil} style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+      style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{date}</span>
+    {#if festival}
+      <!-- On a label of the accent colour, or as words of its own colour. -->
+      <span class="festival" class:label={Settings.content.highlight} style:font-family={Settings.festival.font ~= '' and ('"' .. Settings.festival.font .. '"') or nil}
+        style:background={Settings.content.highlight and Settings.accent or nil}
+        style="font-weight: {Settings.festival.weight}; font-size: {Settings.festival.size}rem; color: {Settings.content.highlight and Settings.festival.ink or Settings.festival.color}; opacity: {Settings.festival.opacity}; letter-spacing: {Settings.festival.tracking}em; margin-left: {Settings.festival.space}rem; border-radius: {Settings.festival.radius}rem; font-style: {Settings.festival.style}; text-transform: {Settings.festival.case == 'upper' and 'uppercase' or Settings.festival.case == 'lower' and 'lowercase' or 'none'}"><span class="text">{t(festival)}</span></span>
+    {/if}
+  </div>
+  {#if year or term}
+    <div class="line" style:font-family={Settings.info.font ~= '' and ('"' .. Settings.info.font .. '"') or nil}
+         style="margin-top: {Settings.info.gap}rem; font-weight: {Settings.info.weight}; letter-spacing: {Settings.info.tracking}em; font-variant-numeric: {Settings.info.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.info.style}; text-transform: {Settings.info.case == 'upper' and 'uppercase' or Settings.info.case == 'lower' and 'lowercase' or 'none'}">
+      <!-- The year, a dot, and the term: on its day in the accent colour, never faint. -->
+      {#if year}
+        <span class="text" class:capped={Settings.info.max > 0} style:max-width={Settings.info.max > 0 and (Settings.info.max .. 'rem') or nil}
+          style="font-size: {Settings.info.size}rem; color: {Settings.info.color}; opacity: {Settings.info.opacity}; vertical-align: {Settings.info.rise}rem">{year .. (term and " · " or "")}</span>
+      {/if}
+      {#if term}
+        <span class="text" style="font-size: {Settings.info.size}rem; color: {onTerm and Settings.accent or Settings.info.color}; opacity: {onTerm and 1 or Settings.info.opacity}; vertical-align: {Settings.info.rise}rem">{term}</span>
+      {/if}
+    </div>
+  {/if}
+</div>
+{/if}
+
+<style>
+  /* The date above what goes with it, each line as wide as its words, set by the alignment. */
+  .panel { display: flex; flex-direction: column; }
+  /* A line's parts side by side, in the middle of each other. */
+  .line { display: flex; align-items: center; white-space: nowrap; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+  /* The festival: as words, or on a label a little larger than them. */
+  .festival { display: inline-block; flex: none; }
+  .festival.label { padding: 0.32em 0.5em; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

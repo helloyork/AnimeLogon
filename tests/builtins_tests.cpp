@@ -26,9 +26,14 @@
 #include "animelogon/data.h"
 #include "animelogon/image.h"
 #include <fstream>
+#include <regex>
+#include "animelogon/luaenv.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/text.h"
+#include "animelogon/zones.h"
+#include "lauxlib.h"
+#include "lua.h"
 
 #include "boxes.h"
 #include "format1_builtins.h"
@@ -130,6 +135,29 @@ void Report(const Apartness &a, const char *what) {
 }
 
 // Whether anything is drawn: a picture of the component over the grey differs from the grey.
+// A table of named values, as a frontend script's variables or a record among them reach the markup.
+expr::Value Record(std::initializer_list<std::pair<const wchar_t *, expr::Value>> fields) {
+    auto t = std::make_shared<expr::Table>();
+    for (const auto &[name, value] : fields) t->fields[name] = value;
+    return expr::Value::Of(t);
+}
+
+// What the lunar component's script keeps for a day (its variable `today`): the Gregorian date it is
+// for, the lunar date, whether its month is a leap month and the day the last of the year, the solar
+// term of the day (0 none), the next one and the days to it.
+expr::Value LunarToday(const wchar_t *date, int year, int month, int day, bool leap, bool eve, int term, int next, int days) {
+    using expr::Value;
+    return Record({{L"today", Record({{L"date", Value::String(date)}, {L"year", Value::Number(year)}, {L"month", Value::Number(month)},
+                                      {L"day", Value::Number(day)}, {L"leap", Value::Boolean(leap)}, {L"eve", Value::Boolean(eve)},
+                                      {L"term", Value::Number(term)}, {L"next", Value::Number(next)}, {L"days", Value::Number(days)}})}});
+}
+
+SYSTEMTIME At(WORD year, WORD month, WORD day, WORD hour, WORD minute) {
+    SYSTEMTIME t = Day(year, month, day);
+    t.wHour = hour, t.wMinute = minute;
+    return t;
+}
+
 bool Draws(const std::wstring &id, const skin::Values &values, const SYSTEMTIME &when, const RegionalFormat &format) {
     skin::Skin s;
     if (!BuiltInComponent(id, &s)) return false;
@@ -590,6 +618,71 @@ TEST(BuiltInsDrawInEveryLanguageAndState) {
                 CHECK(on && ink);
             }
     }
+    // The states of their own the lunar calendar, the world clock and sunrise and sunset come in, each
+    // in the five lock screen languages with the sample data, the first of each on the start-up screen
+    // too: drawn, on the screen, and showing something -- but the lunar calendar with a day kept from an
+    // earlier screen, which shows nothing until its script has worked out today. What they compute is
+    // tested on its own below.
+    const struct {
+        const wchar_t *id;
+        const char *what;
+        SYSTEMTIME when;
+        skin::Values values;
+        expr::Value variables;  // the interface script's, as it left them
+        bool shows;
+    } states[] = {
+        {L"lunar", "a sample day, before its script has run", Day(2026, 12, 2), {}, {}, true},
+        {L"lunar", "the Spring Festival", Day(2026, 2, 17), {}, LunarToday(L"2026-02-17", 2026, 1, 1, false, false, 0, 4, 1), true},
+        {L"lunar", "New Year's Eve, the 29th", Day(2026, 2, 16), {}, LunarToday(L"2026-02-16", 2025, 12, 29, false, true, 0, 4, 2), true},
+        {L"lunar", "a leap month", Day(2025, 7, 25), {}, LunarToday(L"2025-07-25", 2025, 6, 1, true, false, 0, 15, 13), true},
+        {L"lunar", "a solar term's day", Day(2026, 11, 22), {}, LunarToday(L"2026-11-22", 2026, 10, 14, false, false, 22, 23, 15), true},
+        {L"lunar", "the Mid-Autumn Festival, not highlighted", Day(2026, 9, 25), {{L"content.highlight", L"false"}},
+         LunarToday(L"2026-09-25", 2026, 8, 15, false, false, 0, 18, 13), true},
+        {L"lunar", "the date alone", Day(2026, 12, 2), {{L"content.year", L"false"}, {L"content.next", L"false"}},
+         LunarToday(L"2026-12-02", 2026, 10, 24, false, false, 0, 23, 5), true},
+        {L"lunar", "a day kept from an earlier screen", Day(2026, 12, 2), {}, LunarToday(L"2026-12-01", 2026, 10, 23, false, false, 0, 23, 6), false},
+        {L"world_clock", "four cities", Day(2026, 12, 2), {}, {}, true},
+        {L"world_clock", "half-hour zones, side by side", Day(2026, 12, 2),
+         {{L"city1", L"28.61,77.21"}, {L"city2", L"27.70,85.32"}, {L"layout.direction", L"row"}}, {}, true},
+        {L"world_clock", "two cities as daylight saving starts in New York", At(2026, 3, 8, 9, 0), {{L"third", L"false"}, {L"fourth", L"false"}}, {}, true},
+        {L"world_clock", "around midnight, without the difference or the icons", At(2026, 12, 31, 23, 59),
+         {{L"content.difference", L"false"}, {L"content.daynight", L"false"}}, {}, true},
+        {L"sun", "Beijing", Day(2026, 12, 2), {}, {}, true},
+        {L"sun", "with the place and the day's length", At(2026, 6, 21, 9, 0), {{L"content.place", L"true"}, {L"content.length", L"true"}}, {}, true},
+        {L"sun", "polar day in Tromso", Day(2026, 6, 21), {{L"place", L"69.65,18.96"}}, {}, true},
+        {L"sun", "polar night in Tromso", Day(2026, 12, 21), {{L"place", L"69.65,18.96"}}, {}, true},
+    };
+    std::wstring last;
+    for (const auto &state : states) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(state.id, &s) && s.format2);
+        if (!s.format2) continue;
+        const bool first = last != state.id;
+        last = state.id;
+        const auto instance = std::make_shared<const alc::Instance>(s.format2, state.values);
+        preview.SetScript(state.variables);
+        for (const wchar_t *locale : {L"zh-CN", L"zh-TW", L"ja-JP", L"en-US", L"ko-KR"})
+            for (const bool locked : {true, false}) {
+                if (!locked && !first) continue;
+                Picture out;
+                std::vector<SkinView::Bound> bounds;
+                const bool drawn = preview.Render(background, instance, locked, ClockStyle{}, StandardFormat(locale), state.when, &out, &bounds, false, &sample);
+                if (!drawn) std::printf("  %ls, %s, %ls: not drawn\n", state.id, state.what, locale);
+                CHECK(drawn);
+                if (!drawn) continue;
+                for (const SkinView::Bound &bound : bounds) {
+                    const D2D1_RECT_F &r = bound.rect;
+                    const bool on = r.left >= -2.0f && r.top >= -2.0f && r.right <= 962.0f && r.bottom <= 542.0f;
+                    if (!on) std::printf("  %ls, %s, %ls: %ls at %.0f,%.0f-%.0f,%.0f\n", state.id, state.what, locale, bound.key.c_str(), r.left, r.top, r.right, r.bottom);
+                    CHECK(on);
+                }
+                bool ink = false;
+                for (size_t i = 0; i < out.bgra.size() && !ink; i += 4) ink = out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96;
+                if (ink != state.shows) std::printf("  %ls, %s, %ls: %s\n", state.id, state.what, locale, ink ? "shown" : "nothing shown");
+                CHECK(ink == state.shows);
+            }
+    }
+    preview.SetScript({});
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
@@ -624,4 +717,355 @@ TEST(TheRingSpectrumShowsTheCoverOrAPlainCircleInItsMiddle) {
     CHECK(middle({{L"content.center", L"circle"}}, sample, &circle) == nullptr && circle != nullptr);
     // Nothing in the middle.
     CHECK(middle({{L"content.center", L"none"}}, sample, &circle) == nullptr && circle == nullptr);
+}
+
+namespace {
+
+// The lunar component's interface script, run once in a Lua state of its own as the screen starts it
+// (its every() and after() do nothing here), for its functions lunarDate and solarTerm.
+class LunarScript {
+public:
+    LunarScript() {
+        skin::Skin s;
+        if (!state_.ok() || !BuiltInComponent(L"lunar", &s) || !s.format2 || !s.format2->frontend) return;
+        std::string error;
+        ok_ = Run("function every() end function after() end function onChange() end", "stubs", 1, &error) &&
+              Run(ToUtf8(s.format2->frontend->source), "lunar.alc", s.format2->frontend->line, &error);
+        if (!ok_) std::printf("  lunar.alc: %s\n", error.c_str());
+    }
+    bool ok() const { return ok_; }
+    // What a chunk returns, as text.
+    std::string Value(const std::string &chunk) {
+        std::string error;
+        if (!state_.Load(chunk, "test", 1, &error)) return "compile: " + error;
+        if (lua_pcall(state_.L(), 0, 1, 0) != LUA_OK) {
+            const std::string out = std::string("error: ") + (lua_tostring(state_.L(), -1) ? lua_tostring(state_.L(), -1) : "?");
+            lua_pop(state_.L(), 1);
+            return out;
+        }
+        size_t n = 0;
+        const char *text = luaL_tolstring(state_.L(), -1, &n);
+        std::string out(text, n);
+        lua_pop(state_.L(), 2);
+        return out;
+    }
+    // lunarDate(y, m, d) as "year month day", then " leap" for a leap month and " last" for the last day
+    // of the year; "nil" outside the table.
+    std::string Date(int y, int m, int d) {
+        char chunk[256];
+        snprintf(chunk, sizeof chunk,
+                 "local l = lunarDate(%d, %d, %d) if not l then return 'nil' end "
+                 "return string.format('%%d %%d %%d', l.year, l.month, l.day) .. (l.leap and ' leap' or '') .. (l.last and ' last' or '')",
+                 y, m, d);
+        return Value(chunk);
+    }
+    // solarTerm(y, m, d) as "term next days": the day's term (0 none), the next one and the days to it.
+    std::string Term(int y, int m, int d) {
+        char chunk[160];
+        snprintf(chunk, sizeof chunk, "local a, b, c = solarTerm(%d, %d, %d) return string.format('%%d %%d %%d', a, b or 0, c or 0)", y, m, d);
+        return Value(chunk);
+    }
+
+private:
+    bool Run(const std::string &source, const std::string &chunk, int line, std::string *error) {
+        if (!state_.Load(source, chunk, line, error)) return false;
+        if (lua_pcall(state_.L(), 0, 0, 0) == LUA_OK) return true;
+        *error = lua_tostring(state_.L(), -1) ? lua_tostring(state_.L(), -1) : "?";
+        lua_pop(state_.L(), 1);
+        return false;
+    }
+    luaenv::State state_;
+    bool ok_ = false;
+};
+
+// The numbers of every "h:mm" in `words`, as minutes from midnight, in order.
+std::vector<int> Times(const std::wstring &words) {
+    std::vector<int> out;
+    const std::wregex time(L"(\\d{1,2}):(\\d{2})");
+    for (std::wsregex_iterator i(words.begin(), words.end(), time), end; i != end; ++i)
+        out.push_back(std::stoi((*i)[1].str()) * 60 + std::stoi((*i)[2].str()));
+    return out;
+}
+
+// The moment y-m-d h:m UTC, as FILETIME ticks, and this computer's clock then.
+uint64_t Utc(int y, int mo, int d, int h, int mi) {
+    SYSTEMTIME t{};
+    t.wYear = (WORD)y, t.wMonth = (WORD)mo, t.wDay = (WORD)d, t.wHour = (WORD)h, t.wMinute = (WORD)mi;
+    FILETIME f{};
+    SystemTimeToFileTime(&t, &f);
+    return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime;
+}
+alc::Moment Here(uint64_t utc) {
+    const FILETIME f{(DWORD)(utc & 0xFFFFFFFFu), (DWORD)(utc >> 32)};
+    SYSTEMTIME u{};
+    DYNAMIC_TIME_ZONE_INFORMATION d{};
+    GetDynamicTimeZoneInformation(&d);
+    FileTimeToSystemTime(&f, &u);
+    alc::Moment m;
+    SystemTimeToTzSpecificLocalTimeEx(&d, &u, &m.local);
+    m.utc = utc;
+    m.format = StandardFormat(L"zh-CN");
+    m.style.hours = ClockHours::H24;
+    m.locked = true;
+    return m;
+}
+
+// The words a built-in component draws with `values` at `m`, and with its script's `variables`.
+std::wstring BuiltInWords(const std::wstring &id, const skin::Values &values, alc::Moment m, const expr::Value &variables = {}) {
+    skin::Skin s;
+    if (!BuiltInComponent(id, &s) || !s.format2) return L"(no component)";
+    m.script = &variables;
+    return boxes::Words(alc::Instance(s.format2, values).Render(m));
+}
+
+}  // namespace
+
+// The lunar date of a Gregorian date, and its solar term, as the Hong Kong Observatory's Gregorian-lunar
+// calendar conversion tables (www.hko.gov.hk, T<year>c.txt) give them, on days picked from many years:
+// Spring Festivals, leap months, months of 29 and 30 days, New Year's Eves, solar terms falling within
+// minutes of midnight, the months .NET's calendar puts a day apart from the Observatory's (2057, 2089,
+// 2097) and those the Observatory dates by Beijing's own time before 1929 (1914, 1916, 1920). Then every
+// day the tables cover, one after the other: each day follows from the one before, every Gregorian year
+// has its 24 solar terms, and outside the tables there is no date.
+TEST(LunarDatesAreTheHongKongObservatorysTables) {
+    LunarScript lunar;
+    CHECK(lunar.ok());
+    if (!lunar.ok()) return;
+    const struct {
+        int y, m, d;
+        const char *lunar;  // year month day, " leap", " last"
+        int term;           // the day's solar term, 0 none
+    } days[] = {
+        {1901, 1, 1, "1900 11 11", 0},          // 十一
+        {1901, 1, 20, "1900 12 1", 0},          // 十二月
+        {1901, 2, 19, "1901 1 1", 4},           // 正月, 雨水
+        {1911, 7, 26, "1911 6 1 leap", 0},      // 閏六月
+        {1911, 8, 24, "1911 7 1", 16},          // 七月, 處暑
+        {1911, 5, 7, "1911 4 9", 9},            // 初九, 立夏 (0.6 minutes after midnight)
+        {1912, 1, 7, "1911 11 19", 1},          // 十九, 小寒
+        {1914, 11, 17, "1914 10 1", 0},         // 十月 (by Beijing's time; the new moon is 00:02 UTC+8 on the 18th)
+        {1914, 11, 18, "1914 10 2", 0},
+        {1914, 6, 23, "1914 5 1 leap", 0},      // 閏五月
+        {1916, 2, 2, "1915 12 29 last", 0},     // 廿九, New Year's Eve
+        {1916, 2, 3, "1916 1 1", 0},            // 正月
+        {1917, 3, 23, "1917 2 1 leap", 0},      // 閏二月
+        {1917, 5, 21, "1917 4 1", 10},          // 四月, 小滿
+        {1920, 11, 10, "1920 10 1", 0},         // 十月
+        {1920, 2, 20, "1920 1 1", 4},           // 正月, 雨水
+        {1923, 2, 16, "1923 1 1", 0},           // 正月
+        {1923, 2, 19, "1923 1 4", 4},           // 初四, 雨水 (23:59.9)
+        {1951, 12, 23, "1951 11 25", 24},       // 廿五, 冬至 (00:00.1)
+        {1951, 12, 28, "1951 12 1", 0},         // 十二月
+        {1979, 1, 21, "1978 12 23", 2},         // 廿三, 大寒 (00:00.0)
+        {1979, 1, 28, "1979 1 1", 0},           // 正月
+        {1984, 2, 2, "1984 1 1", 0},            // 正月
+        {1984, 11, 23, "1984 10 1 leap", 0},    // 閏十月
+        {1984, 12, 22, "1984 11 1", 24},        // 十一月, 冬至
+        {2008, 5, 21, "2008 4 17", 10},         // 十七, 小滿
+        {2014, 3, 6, "2014 2 6", 5},            // 初六, 驚蟄
+        {2021, 12, 21, "2021 11 18", 24},       // 十八, 冬至 (23:59.3)
+        {2025, 7, 25, "2025 6 1 leap", 0},      // 閏六月
+        {2025, 8, 23, "2025 7 1", 16},          // 七月, 處暑
+        {2026, 2, 16, "2025 12 29 last", 0},    // 廿九, New Year's Eve
+        {2026, 2, 17, "2026 1 1", 0},           // 正月
+        {2026, 2, 18, "2026 1 2", 4},           // 初二, 雨水 (23:52)
+        {2026, 4, 5, "2026 2 18", 7},           // 十八, 清明
+        {2026, 12, 2, "2026 10 24", 0},         // 廿四
+        {2026, 12, 7, "2026 10 29", 23},        // 廿九, 大雪
+        {2026, 12, 22, "2026 11 14", 24},       // 十四, 冬至
+        {2033, 12, 21, "2033 11 30", 24},       // 三十, 冬至
+        {2033, 12, 22, "2033 11 1 leap", 0},    // 閏十一月
+        {2051, 2, 11, "2051 1 1", 0},           // 正月
+        {2051, 3, 20, "2051 2 8", 6},           // 初八, 春分 (23:58.9)
+        {2057, 9, 27, "2057 8 29", 0},          // the eighth month has 29 days ...
+        {2057, 9, 28, "2057 9 1", 0},           // ... and the ninth starts on the 28th (.NET: 29th)
+        {2057, 1, 5, "2056 12 1", 1},           // 十二月, 小寒
+        {2084, 3, 19, "2084 2 13", 6},          // 十三, 春分
+        {2084, 2, 6, "2084 1 1", 0},            // 正月
+        {2089, 9, 3, "2089 7 29", 0},           // the seventh month has 29 days ...
+        {2089, 9, 4, "2089 8 1", 0},            // ... and the eighth starts on the 4th (.NET: 5th)
+        {2097, 8, 7, "2097 7 1", 0},            // 七月 (.NET: the 8th)
+        {2097, 2, 12, "2097 1 1", 0},           // 正月
+        {2097, 1, 4, "2096 11 21", 1},          // 廿一, 小寒
+        {2100, 12, 30, "2100 11 30", 0},        // 三十
+        {2100, 12, 31, "2100 12 1", 0},         // 十二月
+    };
+    for (const auto &day : days) {
+        const std::string date = lunar.Date(day.y, day.m, day.d);
+        const std::string term = lunar.Term(day.y, day.m, day.d);
+        const bool right = date == day.lunar && std::stoi(term) == day.term;
+        if (!right) std::printf("  %04d-%02d-%02d: %s, term %s; the Observatory: %s, term %d\n", day.y, day.m, day.d, date.c_str(), term.c_str(), day.lunar, day.term);
+        CHECK(right);
+    }
+    // The next term and the days to it: this month's second, then next month's first, into the next year.
+    CHECK(lunar.Term(2026, 12, 2) == "0 23 5");
+    CHECK(lunar.Term(2026, 12, 7) == "23 24 15");
+    CHECK(lunar.Term(2026, 12, 25) == "0 1 11");
+    CHECK(lunar.Term(2026, 2, 17) == "0 4 1");
+    // The ends of the tables: lunar 1900 from 31 January 1900, lunar 2100 to 28 January 2101.
+    CHECK(lunar.Date(1900, 1, 30) == "nil");
+    CHECK(lunar.Date(1900, 1, 31) == "1900 1 1");
+    CHECK(lunar.Date(2101, 1, 28) == "2100 12 29 last");
+    CHECK(lunar.Date(2101, 1, 29) == "nil");
+    // Every day in between follows from the one before: the next day of its month, or the first of the
+    // month after (a leap month after the month it repeats, the first month after the last day of the
+    // year); 2,486 months in all; and each Gregorian year from 1900 to 2100 has 24 days of solar terms.
+    const std::string walk = lunar.Value(R"(
+        local function after(y, m, d)
+          local leap = (y % 4 == 0 and y % 100 ~= 0) or y % 400 == 0
+          local length = ({31, leap and 29 or 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31})[m]
+          if d < length then return y, m, d + 1 elseif m < 12 then return y, m + 1, 1 else return y + 1, 1, 1 end
+        end
+        -- 1900's Minor Cold and Major Cold fall before its lunar new year, where the walk starts.
+        local y, m, d = 1900, 1, 31
+        local before, months, wrong, terms, short = lunarDate(y, m, d), 1, 0, 2, 0
+        while true do
+          y, m, d = after(y, m, d)
+          if m == 1 and d == 1 then
+            if terms ~= 24 then short = short + 1 end
+            terms = 0
+          end
+          if y <= 2100 and solarTerm(y, m, d) > 0 then terms = terms + 1 end
+          local l = lunarDate(y, m, d)
+          if not l then break end
+          local fine
+          if l.day == 1 then
+            months = months + 1
+            fine = before.day == 29 or before.day == 30
+            if l.leap then fine = fine and l.month == before.month and not before.leap and l.year == before.year
+            elseif l.month == 1 then fine = fine and before.last and l.year == before.year + 1
+            else fine = fine and l.month == before.month + 1 and l.year == before.year and not before.last end
+          else
+            fine = l.year == before.year and l.month == before.month and l.leap == before.leap and l.day == before.day + 1
+          end
+          if not fine then wrong = wrong + 1 end
+          before = l
+        end
+        return string.format('%04d-%02d-%02d %d %d %d', y, m, d, months, wrong, short))");
+    if (walk != "2101-01-29 2486 0 0") std::printf("  walked: %s\n", walk.c_str());
+    CHECK(walk == "2101-01-29 2486 0 0");
+}
+
+// What the lunar component shows of what its script worked out: the date in words, the festival, the
+// year and the solar term; a sample day before its script has run (as in the settings app's previews);
+// nothing for a day kept from an earlier screen, or outside the tables.
+TEST(LunarComponentShowsWhatItsScriptWorkedOut) {
+    alc::Moment m;
+    m.format = StandardFormat(L"zh-CN");
+    m.locked = true;
+    // Each part of a line is a flex item, so a row of its own here: "a|b".
+    auto shows = [&](const SYSTEMTIME &day, const skin::Values &values, const expr::Value &variables, const std::wstring &expected) {
+        m.local = day;
+        const std::wstring words = BuiltInWords(L"lunar", values, m, variables);
+        if (words != expected) std::printf("  \"%s\", not \"%s\"\n", ToUtf8(words).c_str(), ToUtf8(expected).c_str());
+        return words == expected;
+    };
+    CHECK(shows(Day(2026, 2, 16), {}, LunarToday(L"2026-02-16", 2025, 12, 29, false, true, 0, 4, 2), L"农历腊月廿九|除夕|乙巳蛇年 ·|距雨水还有 2 天"));
+    CHECK(shows(Day(2025, 7, 25), {}, LunarToday(L"2025-07-25", 2025, 6, 1, true, false, 0, 15, 13), L"农历闰六月初一|乙巳蛇年 ·|距立秋还有 13 天"));
+    CHECK(shows(Day(2026, 11, 22), {}, LunarToday(L"2026-11-22", 2026, 10, 14, false, false, 22, 23, 15), L"农历十月十四|丙午马年 ·|今日小雪"));
+    CHECK(shows(Day(2026, 2, 17), {{L"content.year", L"false"}}, LunarToday(L"2026-02-17", 2026, 1, 1, false, false, 0, 4, 1), L"农历正月初一|春节|明日雨水"));
+    CHECK(shows(Day(2026, 2, 17), {{L"content.festival", L"false"}, {L"content.year", L"false"}, {L"content.next", L"false"}},
+                LunarToday(L"2026-02-17", 2026, 1, 1, false, false, 0, 4, 1), L"农历正月初一"));
+    // Before its script has run: the sample day. A day kept from yesterday, and a day outside the tables
+    // (the date alone): nothing.
+    CHECK(shows(Day(2026, 12, 2), {}, {}, L"农历十月十三|乙巳蛇年 ·|距小雪还有 9 天"));
+    CHECK(shows(Day(2026, 12, 2), {}, LunarToday(L"2026-12-01", 2026, 10, 23, false, false, 0, 23, 6), L""));
+    CHECK(shows(Day(2026, 12, 2), {}, Record({{L"today", Record({{L"date", expr::Value::String(L"2026-12-02")}})}}), L""));
+}
+
+// The world clock: each city's name in the lock screen language, its time, and how far ahead of or behind
+// this computer it is, with the day where it differs -- in whole hours, or hours and minutes for India
+// (UTC+5:30) and Nepal (UTC+5:45) -- and New York an hour nearer once daylight saving starts there.
+// Whatever this computer's own time zone, the differences are worked out from its offset then.
+TEST(WorldClockShowsEachCitysTimeAndHowFarApart) {
+    const skin::Values cities = {{L"city1", L"28.61,77.21"}, {L"city2", L"27.70,85.32"}, {L"city3", L"40.71,-74.01"}, {L"city4", L"35.68,139.69"}};
+    // The difference as the component words it in Simplified Chinese, from a zone's offset then.
+    auto apart = [](int zone, int here, int dayApart) {
+        const int minutes = zone - here;
+        std::wstring words;
+        if (minutes == 0) words = L"与本地相同";
+        else {
+            const int hours = std::abs(minutes) / 60, rest = std::abs(minutes) % 60;
+            words = std::wstring(minutes < 0 ? L"−" : L"+") + std::to_wstring(hours) + L" 小时" + (rest ? L" " + std::to_wstring(rest) + L" 分" : L"");
+        }
+        const wchar_t *day = dayApart == 1 ? L"明天" : dayApart == -1 ? L"昨天" : dayApart == 2 ? L"后天" : dayApart == -2 ? L"前天" : nullptr;
+        return day ? std::wstring(day) + L"，" + words : words;
+    };
+    // New York the day before daylight saving starts (UTC-5) and the day after (UTC-4).
+    for (const auto &[utc, york] : {std::pair{Utc(2026, 3, 7, 12, 0), -300}, std::pair{Utc(2026, 3, 9, 12, 0), -240}}) {
+        const alc::Moment m = Here(utc);
+        const int here = zones::LocalOffset(utc);
+        const std::wstring words = BuiltInWords(L"world_clock", cities, m);
+        struct {
+            const wchar_t *name;
+            const wchar_t *zone;
+            int offset;
+        } expected[] = {{L"德里", L"Asia/Kolkata", 330}, {L"加德满都", L"Asia/Kathmandu", 345}, {L"纽约", L"America/New_York", york}, {L"东京", L"Asia/Tokyo", 540}};
+        for (const auto &city : expected) {
+            SYSTEMTIME there{};
+            int offset = 0;
+            CHECK(zones::TimeIn(city.zone, utc, &there, &offset) && offset == city.offset);
+            int dayApart = 0;
+            {
+                auto dayOf = [](const SYSTEMTIME &t) { return (int)t.wYear * 400 + (int)t.wMonth * 32 + (int)t.wDay; };
+                dayApart = dayOf(there) > dayOf(m.local) ? 1 : dayOf(there) < dayOf(m.local) ? -1 : 0;
+            }
+            wchar_t time[16];
+            swprintf(time, 16, L"%d:%02d", there.wHour, there.wMinute);
+            const std::wstring line = std::wstring(city.name) + L"|" + apart(city.offset, here, dayApart) + L"|" + time;
+            if (words.find(line) == std::wstring::npos) std::printf("  no \"%s\" in \"%s\"\n", ToUtf8(line).c_str(), ToUtf8(words).c_str());
+            CHECK(words.find(line) != std::wstring::npos);
+        }
+    }
+    // Two cities as they come, as one under another; a switched-off city is not shown.
+    const std::wstring two = BuiltInWords(L"world_clock", {{L"third", L"false"}, {L"fourth", L"false"}}, Here(Utc(2026, 12, 2, 12, 0)));
+    CHECK(two.find(L"纽约") != std::wstring::npos && two.find(L"伦敦") != std::wstring::npos && two.find(L"东京") == std::wstring::npos);
+}
+
+// The lunar calendar, the world clock and sunrise and sunset read the time to the minute, never its
+// seconds (Time.at(...) read field by field), so they are worked out once a minute.
+TEST(TimeComponentsAreWorkedOutOnceAMinute) {
+    const alc::Moment m = Here(Utc(2026, 12, 2, 12, 0));
+    for (const wchar_t *id : {L"lunar", L"world_clock", L"sun"}) {
+        skin::Skin s;
+        CHECK(BuiltInComponent(id, &s) && s.format2);
+        if (!s.format2) continue;
+        alc::Reads read;
+        alc::Instance(s.format2, {{L"content.length", L"true"}, {L"content.place", L"true"}}).Render(m, &read);
+        if (read.seconds) std::printf("  %ls reads the seconds\n", id);
+        CHECK(!read.seconds);
+    }
+}
+
+// Sunrise and sunset where each place is, within two minutes of the times timeanddate.com publishes for
+// 2026 (in the place's own time, daylight saving included), and polar day and night in Tromsø.
+TEST(SunriseAndSunsetAreWithinTwoMinutesOfPublishedTimes) {
+    const struct {
+        const wchar_t *place;
+        uint64_t utc;  // about noon there, that day
+        int rise, set; // minutes from midnight there; -1 polar
+        const wchar_t *polar;
+    } days[] = {
+        {L"39.91,116.40", Utc(2026, 12, 2, 4, 0), 7 * 60 + 17, 16 * 60 + 49, nullptr},  // Beijing
+        {L"39.91,116.40", Utc(2026, 12, 22, 4, 0), 7 * 60 + 32, 16 * 60 + 52, nullptr},
+        {L"51.51,-0.13", Utc(2026, 6, 21, 12, 0), 4 * 60 + 43, 21 * 60 + 21, nullptr},  // London, BST
+        {L"40.71,-74.01", Utc(2026, 3, 7, 17, 0), 6 * 60 + 20, 17 * 60 + 54, nullptr},  // New York, EST
+        {L"40.71,-74.01", Utc(2026, 3, 9, 16, 0), 7 * 60 + 17, 18 * 60 + 56, nullptr},  // and EDT
+        {L"-33.87,151.21", Utc(2026, 12, 21, 1, 0), 5 * 60 + 40, 20 * 60 + 5, nullptr}, // Sydney, AEDT
+        {L"69.65,18.96", Utc(2026, 6, 21, 11, 0), -1, -1, L"极昼"},                       // Tromsø
+        {L"69.65,18.96", Utc(2026, 12, 21, 11, 0), -1, -1, L"极夜"},
+        {L"69.65,18.96", Utc(2026, 12, 2, 11, 0), -1, -1, L"极夜"},
+    };
+    for (const auto &day : days) {
+        const std::wstring words = BuiltInWords(L"sun", {{L"place", day.place}}, Here(day.utc));
+        if (day.polar) {
+            if (words.find(day.polar) == std::wstring::npos) std::printf("  %ls: \"%s\"\n", day.place, ToUtf8(words).c_str());
+            CHECK(words.find(day.polar) != std::wstring::npos && Times(words).empty());
+            continue;
+        }
+        const std::vector<int> times = Times(words);
+        const bool within = times.size() == 2 && std::abs(times[0] - day.rise) <= 2 && std::abs(times[1] - day.set) <= 2;
+        if (!within) std::printf("  %ls: \"%s\", published %d:%02d and %d:%02d\n", day.place, ToUtf8(words).c_str(), day.rise / 60, day.rise % 60, day.set / 60, day.set % 60);
+        CHECK(within);
+    }
 }

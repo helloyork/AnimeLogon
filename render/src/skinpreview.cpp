@@ -200,6 +200,7 @@ bool SkinPreview::Render(const Picture &background, const std::shared_ptr<const 
             v.SetSession(locked, locked ? user_ : L"");
             v.Set(instance, style, format);
             if (store) v.SetStore(*store);
+            v.SetScript(script_);
         },
         now, out, bounds, transparent, data, audio);
 }
