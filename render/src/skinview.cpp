@@ -1369,11 +1369,15 @@ void SkinView::Carry(skin::Resolved *next, double now) {
 }
 
 bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
-    const alc::Reads &reads = instance_->reads();
+    // Each second while the last evaluation read what changes each second: the seconds, uptime, or
+    // where playback is while something plays. Anything that could make it read them -- a setting,
+    // the data it read, the session, the store, the minute -- evaluates it again first.
+    const alc::Reads &reads = evaluated_ ? read_ : instance_->reads();
     const bool sameMinute = now.wMinute == evaluatedAt_.wMinute && now.wHour == evaluatedAt_.wHour &&
                             now.wDay == evaluatedAt_.wDay && now.wMonth == evaluatedAt_.wMonth &&
                             now.wYear == evaluatedAt_.wYear;
-    const bool everySecond = reads.seconds || (reads.playback && data_.media.state == data::MediaState::Playing);
+    const bool everySecond =
+        reads.seconds || reads.uptime || (reads.playback && data_.media.state == data::MediaState::Playing);
     if (evaluated_ && (everySecond ? sameMinute && now.wSecond == evaluatedAt_.wSecond : sameMinute) &&
         dataEvaluated_ == dataVersion_ && sessionEvaluated_ == sessionVersion_ && storeEvaluated_ == storeVersion_)
         return false;
@@ -1402,7 +1406,8 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     moment.ready = ready_;
     moment.pending = pending_;
     moment.script = &script_;
-    skin::Resolved drawn = instance_->Render(moment);
+    skin::Resolved drawn = instance_->Render(moment, &read_);
+    ++evaluations_;
     // A sound plays as it comes in: one there the first time is part of how the component starts.
     std::set<std::wstring> sounds;
     for (const skin::Sound &sound : drawn.sounds) {
@@ -1642,18 +1647,17 @@ void SkinView::SetScript(const expr::Value &variables) {
     if (instance_ && instance_->reads().script) ++storeVersion_;
 }
 
-unsigned SkinView::PartsRead() const {
-    // A format 1 component never reads the machine, the network, the keyboard or a picture.
-    if (!instance_)
-        return ~(unsigned)(data::kMachinePart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart | data::kPicturePart |
-                           data::kNotificationsPart | data::kCalendarPart | data::kFocusPart);
-    const alc::Reads &r = instance_->reads();
+namespace {
+
+// The parts of a snapshot (data::Part bits) that `r` reads.
+unsigned PartsOf(const alc::Reads &r) {
     // wallpaper.* is not told apart from the rest: it changes only when a component acts on it.
     unsigned parts = data::kWallpaperPart;
     if (r.battery) parts |= data::kBatteryPart;
     if (r.media) parts |= data::kMediaPart;
     if (r.system) parts |= data::kSystemPart;
     if (r.machine) parts |= data::kMachinePart;
+    if (r.restart || r.uptime) parts |= data::kBootPart;
     if (r.network) parts |= data::kNetworkPart;
     if (r.keyboard) parts |= data::kKeyboardPart;
     if (r.cover) parts |= data::kCoverPart;
@@ -1662,6 +1666,19 @@ unsigned SkinView::PartsRead() const {
     if (r.calendar) parts |= data::kCalendarPart;
     if (r.focus) parts |= data::kFocusPart;
     return parts;
+}
+
+}  // namespace
+
+unsigned SkinView::PartsRead() const {
+    // A format 1 component never reads the machine, the network, the keyboard or a picture.
+    if (!instance_)
+        return ~(unsigned)(data::kMachinePart | data::kBootPart | data::kNetworkPart | data::kKeyboardPart | data::kCoverPart |
+                           data::kPicturePart | data::kNotificationsPart | data::kCalendarPart | data::kFocusPart);
+    // Only what it can read, which is where its <permissions> say it may (ReadsOf), and of that what
+    // the last evaluation did read.
+    const unsigned can = PartsOf(instance_->reads());
+    return evaluated_ ? can & PartsOf(read_) : can;
 }
 
 spectrum::Shape SkinView::ShapeOf(const skin::Text &text) {
@@ -2984,7 +3001,7 @@ bool SkinView::Stale(const Built &b, size_t i) const {
     return !skin::SamePanel(x, y);
 }
 
-void SkinView::Composite(ID2D1Bitmap1 *target, const Built &b, size_t i, float opacity) {
+void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity) {
     const skin::Panel &panel = drawn_.panels[i];
     // On its way in: faded (smoothly), and for rise and zoom also moved, easing out so that it
     // settles rather than stops.
@@ -3025,31 +3042,19 @@ void SkinView::Composite(ID2D1Bitmap1 *target, const Built &b, size_t i, float o
         dc_->BeginDraw();
         return copied ? copy : nullptr;
     };
-    // Everything the panel draws, in the target's pixels before it is moved.
+    // Everything the panel draws, in the target's pixels before it is moved: from the image of it
+    // made at rest while it is moved by whole pixels at most, which keeps its pixels as they are;
+    // drawn afresh when it is scaled, so that it stays sharp.
+    const bool whole = move._11 == 1.0f && move._22 == 1.0f && move._12 == 0.0f && move._21 == 0.0f && move._31 == std::round(move._31) &&
+                       move._32 == std::round(move._32);
+    const bool kept = b.composed.bitmap && whole;
     auto paint = [&]() {
-        if (b.backdrop && b.plate) dc_->FillRoundedRectangle(b.plateArea, b.backdrop.Get());  // over glass, its tint
-        else if (b.backdrop) dc_->FillEllipse(b.backdropArea, b.backdrop.Get());
-        if (b.under) dc_->DrawImage(b.under.Get(), b.at);
-        // The text and the spectra each have shadow effects of their own.
-        for (size_t layer = 0; layer < 2; ++layer) {
-            ID2D1Bitmap1 *image = layer ? b.live.Get() : b.text.Get();
-            if (!image) continue;
-            for (size_t n = 0; n < panel.shadows.size() && n < kShadows && layer * kShadows + n < shadows_.size(); ++n) {
-                const skin::Shadow &sh = panel.shadows[n];
-                ID2D1Effect *effect = shadows_[layer * kShadows + n].Get();
-                const D2D1_COLOR_F c = ColorOf(sh.color, sh.opacity);
-                effect->SetInput(0, image);
-                effect->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, std::max(0.5f, sh.blur * b.px));
-                effect->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(c.r, c.g, c.b, c.a));
-                dc_->DrawImage(effect, D2D1::Point2F(b.at.x + std::round(sh.x * b.px), b.at.y + std::round(sh.y * b.px)));
-            }
-        }
-        dc_->DrawImage(b.text.Get(), b.at);
-        if (b.live) dc_->DrawImage(b.live.Get(), b.at);
+        if (kept) dc_->DrawImage(b.composed.bitmap.Get(), b.composed.at);
+        else PaintPanel(b, panel);
     };
 
     // Its reflection, under it and under its glass.
-    if (panel.reflection.edge != skin::Edge::None) Reflect(target, b, panel, move, shown, paint);
+    if (panel.reflection.edge != skin::Edge::None) Reflect(target, b, panel, move, shown, kept, paint);
 
     // Format 2 boxes with a backdrop-filter: what is under each, through its filters, cut to its
     // corners, under the panel's ink.
@@ -3136,9 +3141,102 @@ void SkinView::Composite(ID2D1Bitmap1 *target, const Built &b, size_t i, float o
     dc_->SetTransform(D2D1::IdentityMatrix());
 }
 
-void SkinView::Reflect(ID2D1Bitmap1 *target, const Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown,
+void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {
+    if (b.backdrop && b.plate) dc_->FillRoundedRectangle(b.plateArea, b.backdrop.Get());  // over glass, its tint
+    else if (b.backdrop) dc_->FillEllipse(b.backdropArea, b.backdrop.Get());
+    if (b.under) dc_->DrawImage(b.under.Get(), b.at);
+    // The text and the spectra each have shadow effects of their own.
+    for (size_t layer = 0; layer < 2; ++layer) {
+        ID2D1Bitmap1 *image = layer ? b.live.Get() : b.text.Get();
+        if (!image) continue;
+        for (size_t n = 0; n < panel.shadows.size() && n < kShadows && layer * kShadows + n < shadows_.size(); ++n) {
+            const skin::Shadow &sh = panel.shadows[n];
+            ID2D1Effect *effect = shadows_[layer * kShadows + n].Get();
+            const D2D1_COLOR_F c = ColorOf(sh.color, sh.opacity);
+            effect->SetInput(0, image);
+            effect->SetValue(D2D1_SHADOW_PROP_BLUR_STANDARD_DEVIATION, std::max(0.5f, sh.blur * b.px));
+            effect->SetValue(D2D1_SHADOW_PROP_COLOR, D2D1::Vector4F(c.r, c.g, c.b, c.a));
+            dc_->DrawImage(effect, D2D1::Point2F(b.at.x + std::round(sh.x * b.px), b.at.y + std::round(sh.y * b.px)));
+        }
+    }
+    dc_->DrawImage(b.text.Get(), b.at);
+    if (b.live) dc_->DrawImage(b.live.Get(), b.at);
+}
+
+namespace {
+
+bool SameShadows(const std::vector<skin::Shadow> &a, const std::vector<skin::Shadow> &b) {
+    return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const skin::Shadow &x, const skin::Shadow &y) {
+        return x.blur == y.blur && x.opacity == y.opacity && x.x == y.x && x.y == y.y && x.color == y.color;
+    });
+}
+
+// How much GPU memory the images kept of panels at rest (SkinView::Built::Kept) may take in this
+// process, every component's together: past it, a panel is drawn afresh each frame as it was before
+// it had one. Room for every built-in component at size 6 on a 4K display; a theme of many large
+// components does not double what its panels take.
+constexpr size_t kKeptBytes = 128u << 20;
+std::atomic<size_t> g_kept{0};
+
+}  // namespace
+
+bool SkinView::KeepImage(Built::Kept *kept, D2D1_POINT_2F at, UINT32 width, UINT32 height, const std::function<void()> &paint) {
+    *kept = Built::Kept{};
+    const size_t bytes = (size_t)width * height * 4;
+    if (!width || !height || width > 16384 || height > 16384 || g_kept + bytes > kKeptBytes) return false;
+    const D2D1_BITMAP_PROPERTIES1 props =
+        D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    ComPtr<ID2D1Bitmap1> image;
+    if (FAILED(dc_->CreateBitmap(D2D1::SizeU(width, height), nullptr, 0, &props, &image))) return false;
+    dc_->SetTarget(image.Get());
+    dc_->BeginDraw();
+    dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    dc_->SetTransform(D2D1::Matrix3x2F::Translation(-at.x, -at.y));
+    paint();
+    dc_->SetTransform(D2D1::IdentityMatrix());
+    const HRESULT hr = dc_->EndDraw();
+    dc_->SetTarget(nullptr);
+    if (FAILED(hr)) return false;
+    kept->bitmap = image;
+    kept->at = at;
+    g_kept += bytes;
+    kept->held = std::shared_ptr<void>(nullptr, [bytes](void *) { g_kept -= bytes; });
+    return true;
+}
+
+void SkinView::Compose(Built &b, const skin::Panel &panel) {
+    if (b.composed.bitmap && SameShadows(b.composedShadows, panel.shadows)) return;
+    b.reflected = Built::Kept{};  // made from the image this replaces
+    // On whole pixels of the target, all it can touch.
+    const D2D1_RECT_F area = AreaOf(b, panel);
+    const float left = std::floor(area.left), top = std::floor(area.top);
+    const float width = std::ceil(area.right) - left, height = std::ceil(area.bottom) - top;
+    if (width < 1.0f || height < 1.0f || width > 16384.0f || height > 16384.0f) return;
+    if (KeepImage(&b.composed, D2D1::Point2F(left, top), (UINT32)width, (UINT32)height, [&] { PaintPanel(b, panel); }))
+        b.composedShadows = panel.shadows;
+}
+
+size_t SkinView::ComposedBytes() const {
+    size_t bytes = 0;
+    for (const Slot &s : slots_)
+        for (const Built &b : s.panels)
+            for (const Built::Kept *k : {&b.composed, &b.reflected})
+                if (k->bitmap) bytes += (size_t)k->bitmap->GetPixelSize().width * k->bitmap->GetPixelSize().height * 4;
+    return bytes;
+}
+
+void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
                        const std::function<void()> &paint) {
     const skin::Reflection &r = panel.reflection;
+    // Kept once it is as visible two frames running, so that a fade does not make an image each frame.
+    keep = keep && shown == b.lastShown;
+    b.lastShown = shown;
+    if (keep && b.reflected.bitmap && b.reflectedAs == r && b.reflectedShown == shown) {
+        dc_->SetTransform(move);
+        dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        return;
+    }
     Mirror m;
     if (b.bounds.empty() || !MirrorOf(r, MirroredBox(b.bounds.front().rect, b.plate, b.plateArea.rect), AreaOf(b, panel), b.px, &m))
         return;
@@ -3200,6 +3298,34 @@ void SkinView::Reflect(ID2D1Bitmap1 *target, const Built &b, const skin::Panel &
             ComPtr<ID2D1Image> soft;
             blur->GetOutput(&soft);
             image = soft;
+        }
+    }
+    // Kept from now on: drawn as it would be onto the target, onto an image of its own on the same
+    // whole pixels, which is drawn instead.
+    if (keep) {
+        D2D1_RECT_F bounds{};
+        dc_->SetTransform(m.out);
+        dc_->GetImageWorldBounds(image.Get(), &bounds);
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        const float left = std::floor(bounds.left), top = std::floor(bounds.top);
+        const float width = std::ceil(bounds.right) - left, height = std::ceil(bounds.bottom) - top;
+        dc_->EndDraw();
+        const bool made = width >= 1.0f && height >= 1.0f && width <= 16384.0f && height <= 16384.0f &&
+                          KeepImage(&b.reflected, D2D1::Point2F(left, top), (UINT32)width, (UINT32)height, [&] {
+                              D2D1_MATRIX_3X2_F there;
+                              dc_->GetTransform(&there);
+                              dc_->SetTransform(m.out * there);
+                              dc_->DrawImage(image.Get(), D2D1_INTERPOLATION_MODE_LINEAR);
+                          });
+        dc_->SetTarget(target);
+        dc_->BeginDraw();
+        if (made) {
+            b.reflectedAs = r;
+            b.reflectedShown = shown;
+            dc_->SetTransform(move);
+            dc_->DrawImage(b.reflected.bitmap.Get(), b.reflected.at);
+            dc_->SetTransform(D2D1::IdentityMatrix());
+            return;
         }
     }
     dc_->SetTransform(m.out * move);
@@ -3266,6 +3392,13 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         }
         dc_->SetTransform(D2D1::IdentityMatrix());
         if (FAILED(dc_->EndDraw())) ALOG(L"skin: could not draw the moving parts of panel %zu", i);
+    }
+    // A panel drawn a second time without having been built again, and without moving parts, is drawn
+    // from an image of it from now on (Built::composed).
+    for (size_t i = 0; i < s.panels.size() && i < drawn_.panels.size(); ++i) {
+        Built &b = s.panels[i];
+        if (b.draws < 2) ++b.draws;
+        if (b.text && !b.live && b.draws >= 2) Compose(b, drawn_.panels[i]);
     }
     dc_->SetTarget(target);
     dc_->BeginDraw();

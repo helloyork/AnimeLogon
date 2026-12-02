@@ -325,9 +325,10 @@ unsigned Differences(const Snapshot &a, const Snapshot &b) {
     if (w.volume != v.volume || w.mute != v.mute) parts |= kWallpaperPart;
     const Machine &c = a.machine, &d = b.machine;
     if (c.cpu != d.cpu || c.memory != d.memory || c.memoryUsed != d.memoryUsed || c.memoryTotal != d.memoryTotal ||
-        c.disk != d.disk || c.diskFree != d.diskFree || c.diskTotal != d.diskTotal || c.gpu != d.gpu || c.bootAt != d.bootAt ||
-        c.restart != d.restart || c.cpuHistory != d.cpuHistory || c.memoryHistory != d.memoryHistory || c.gpuHistory != d.gpuHistory)
+        c.disk != d.disk || c.diskFree != d.diskFree || c.diskTotal != d.diskTotal || c.gpu != d.gpu ||
+        c.cpuHistory != d.cpuHistory || c.memoryHistory != d.memoryHistory || c.gpuHistory != d.gpuHistory)
         parts |= kMachinePart;
+    if (c.bootAt != d.bootAt || c.restart != d.restart) parts |= kBootPart;
     const Network &e = a.network, &f = b.network;
     if (e.state != f.state || e.kind != f.kind || e.name != f.name || e.signal != f.signal) parts |= kNetworkPart;
     if (a.keyboard.caps != b.keyboard.caps || a.keyboard.language != b.keyboard.language) parts |= kKeyboardPart;

@@ -109,6 +109,7 @@ struct Budget {
 };
 
 struct Node;
+class Watch;
 
 class Expression {
 public:
@@ -135,8 +136,8 @@ public:
 
 private:
     friend bool Compile(std::wstring_view, Mode, Expression *, std::wstring *);
-    friend Value Evaluate(const Expression &, const Scope &, Budget *);
-    friend bool Arguments(const Expression &, const Scope &, std::vector<Value> *, Budget *);
+    friend Value Evaluate(const Expression &, const Scope &, Budget *, Watch *);
+    friend bool Arguments(const Expression &, const Scope &, std::vector<Value> *, Budget *, Watch *);
 
     std::wstring source_;
     Mode mode_ = Mode::Value;
@@ -156,11 +157,24 @@ constexpr int kMaxDepth = 64;        // nesting
 // Reads `source` as one expression. On failure `error` says what, at which character.
 bool Compile(std::wstring_view source, Mode mode, Expression *out, std::wstring *error);
 
-// Value mode: the expression's value; nil when it has none or the budget ran out.
-Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget = nullptr);
+// Told what an evaluation reads of the tables it reaches, so that the caller learns what the value
+// depended on (alc::Instance::Render). A field read by a name written in the expression (t.name,
+// t["name"]) is that field; a table used in any other way -- as a value, through a computed key, by
+// # or a function, compared, passed on to a name -- may be read whole.
+class Watch {
+public:
+    virtual ~Watch() = default;
+    virtual void Field(const Table *table, std::wstring_view name) = 0;
+    virtual void Whole(const Table *table) = 0;
+};
+
+// Value mode: the expression's value; nil when it has none or the budget ran out. `watch`, if given,
+// is told what it reads.
+Value Evaluate(const Expression &expression, const Scope &scope, Budget *budget = nullptr, Watch *watch = nullptr);
 
 // Action mode: the arguments of the call, evaluated now. False when the budget ran out.
-bool Arguments(const Expression &expression, const Scope &scope, std::vector<Value> *out, Budget *budget = nullptr);
+bool Arguments(const Expression &expression, const Scope &scope, std::vector<Value> *out, Budget *budget = nullptr,
+               Watch *watch = nullptr);
 
 // Whether `name` is a name an expression may use for a local ({#each ... as name}), that is a Lua
 // name and not one of its keywords.

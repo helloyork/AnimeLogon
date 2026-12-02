@@ -1820,7 +1820,7 @@ std::vector<data::Source> SourcesOf(const Skin &skin) {
         if (reads.battery) found.insert(data::Source::Battery);
         if (reads.media) found.insert(data::Source::Media);
         if (reads.audio) found.insert(data::Source::Audio);
-        if (reads.machine) found.insert(data::Source::Machine);
+        if (reads.machine || reads.restart || reads.uptime) found.insert(data::Source::Machine);
         if (reads.network) found.insert(data::Source::Network);
         if (reads.keyboard) found.insert(data::Source::Keyboard);
         return {found.begin(), found.end()};

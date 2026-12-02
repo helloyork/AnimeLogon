@@ -17,6 +17,7 @@
 
 #include "animelogon/alcrender.h"
 #include "animelogon/componentimages.h"
+#include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/skinpreview.h"
 #include "animelogon/skinview.h"
@@ -84,6 +85,9 @@ public:
     static constexpr UINT kWidth = 640, kHeight = 360;
     double clock = 0.0;
     SkinView view;
+    // Premultiplied, cleared to nothing: as the lock screen draws components over what it shows
+    // with their coverage; otherwise opaque, cleared to black. Set before the first Ready.
+    bool coverage = false;
 
     bool Ready() {
         if (target_) return true;
@@ -109,7 +113,7 @@ public:
         ComPtr<IDXGISurface> surface;
         const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
             D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, coverage ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
         if (FAILED(device_->CreateTexture2D(&desc, nullptr, &texture_)) || FAILED(texture_.As(&surface)) ||
             FAILED(view.context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &target_)))
             return false;
@@ -141,7 +145,7 @@ public:
         ID2D1DeviceContext *dc = view.context();
         dc->SetTarget(target_.Get());
         dc->BeginDraw();
-        dc->Clear(D2D1::ColorF(0, 0, 0, 1));
+        dc->Clear(D2D1::ColorF(0, 0, 0, coverage ? 0.0f : 1.0f));
         dc->EndDraw();
         dc->SetTarget(nullptr);
         if (!view.Draw(target_.Get(), kWidth, kHeight, 0)) return out;
@@ -346,6 +350,73 @@ TEST(alcmotion_transitions_bring_elements_in_and_take_them_out) {
     c.clock = 6.5;
     c.Draw();
     CHECK(boxes::Words(c.view.Drawn()) == L"stays");
+}
+
+TEST(alcmotion_a_key_block_makes_what_it_holds_new) {
+    // Read as Svelte writes it.
+    CHECK(Compile(L"<div><p>{#key Battery.percent}<span>a</span>{/key}</p></div>") != nullptr);
+    CHECK(Compile(L"{#key Settings.n}<div>a</div>{/key}<settings><number id=\"n\" label=\"N\"/></settings>") != nullptr);
+    CHECK(Fails(L"<div>{#key}<p>a</p>{/key}</div>", L"names the value"));
+    CHECK(Fails(L"<div>{#key Battery.percent}<p>a</p></div>", L"{/key}"));
+    CHECK(Fails(L"<div>{#key Battery.percent}<p>a</p>{:else}<p>b</p>{/key}</div>", L"does not belong in {#key}"));
+    CHECK(Fails(L"<div>{#if true}{#key 1}<p>a</p>{/if}</div>", L"{/key} is expected before {/if}"));
+    CHECK(Fails(L"<div>{#key Clock.x}<p>a</p>{/key}</div>", L"Clock"));
+    // Its value is part of the keys of what it holds: another value, other elements; the same value,
+    // the same ones; outside it, the same elements whatever it is.
+    const std::wstring keyed = L"<div><p>{#key Battery.percent}<span>{Battery.percent}</span>{/key}<b>x</b></p></div>";
+    auto keyOf = [&](int percent, const wchar_t *tag) {
+        const data::Snapshot s = Battery(percent);
+        const skin::Resolved r = Render(keyed, &s);
+        const skin::Box *b = boxes::First(r, tag);
+        return b ? b->live.key : std::wstring();
+    };
+    CHECK(!keyOf(50, L"span").empty() && keyOf(50, L"span") == keyOf(50, L"span") && keyOf(50, L"span") != keyOf(40, L"span"));
+    CHECK(!keyOf(50, L"b").empty() && keyOf(50, L"b") == keyOf(40, L"b"));
+
+    // On the screen: when the value changes, what was there goes out as its out: says while what is
+    // there comes in as its in: says.
+    Canvas c;
+    CHECK(c.Show(L"<div anchor=\"center\" size=\"10\"><p>{#key Battery.percent}<span in:fade={{ duration = 1 }} out:fade={{ duration = 1 }}>"
+                 L"{Battery.percent}</span>{/key}</p></div>",
+                 50));
+    c.Draw();
+    CHECK(!c.view.Animating() && boxes::All(c.view.Drawn(), L"span").size() == 1);
+    c.clock = 1.0;
+    c.SetBattery(40);
+    c.clock = 1.5;
+    c.Draw();
+    std::vector<const skin::Box *> spans = boxes::All(c.view.Drawn(), L"span");
+    CHECK(spans.size() == 2 && c.view.Animating());
+    if (spans.size() == 2) {
+        const skin::Box *going = spans[0]->live.leaving >= 0.0 ? spans[0] : spans[1];
+        const skin::Box *coming = going == spans[0] ? spans[1] : spans[0];
+        CHECK(going->live.leaving == 1.0 && coming->live.leaving < 0.0);
+        CHECK(boxes::TextOf(*going) == L"50" && boxes::TextOf(*coming) == L"40");
+        CHECK(going->style.opacity > 0.0f && going->style.opacity < 1.0f && coming->style.opacity > 0.0f && coming->style.opacity < 1.0f);
+    }
+    c.clock = 2.5;
+    c.Draw();
+    CHECK(boxes::All(c.view.Drawn(), L"span").size() == 1 && boxes::Words(c.view.Drawn()) == L"40" && !c.view.Animating());
+    // The same value again: nothing new.
+    c.SetBattery(40);
+    c.Draw();
+    CHECK(!c.view.Animating());
+
+    // A CSS animation in it starts again.
+    c.clock = 20.0;
+    CHECK(c.Show(L"<div anchor=\"center\" size=\"20\">{#key Battery.percent}<div class=\"b\"></div>{/key}</div>"
+                 L"<style>.b { width: 2em; height: 2em; background: #FF0000; animation: pulse 2s linear forwards }"
+                 L" @keyframes pulse { from { opacity: 0 } to { opacity: 1 } }</style>",
+                 50));
+    c.Draw();
+    c.clock = 21.0;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 8.0f));
+    c.clock = 23.0;
+    CHECK(Canvas::Reddest(c.Draw()) == 255);
+    c.SetBattery(40);
+    CHECK(Canvas::Reddest(c.Draw()) < 8);
+    c.clock = 24.0;
+    CHECK(Near((float)Canvas::Reddest(c.Draw()), 128.0f, 8.0f));
 }
 
 TEST(alcmotion_keyframes_play) {
@@ -553,6 +624,217 @@ TEST(alcmotion_a_background_cut_to_letters_fills_them) {
     const Picture faded = draw(panel(L"<div style=\"opacity: 0.5\"><p style=\"" + gradient + L"background-clip: text; color: transparent\">HH</p><p>.</p></div>"));
     const Spot dim = Where(faded.bgra, [](int, int g, int r) { return (r > 90 && r < 160 && g < 60) || (g > 90 && g < 160 && r < 60); });
     CHECK(dim.count > 100 && Where(faded.bgra, reddish).count == 0);
+}
+
+TEST(alcmotion_an_evaluation_says_what_it_read) {
+    auto read = [](const std::wstring &markup, const std::map<std::wstring, std::wstring> &values = {}, const data::Snapshot *data = nullptr) {
+        alc::Reads r;
+        const auto c = Compile(markup);
+        CHECK(c != nullptr);
+        if (c) alc::Instance(c, values).Render(At(data), &r);
+        return r;
+    };
+    const std::wstring toggle = L"<settings><toggle id=\"sec\" label=\"S\" default=\"false\"/></settings>";
+    // A branch not taken reads nothing, nor the right side of an `and` that is false.
+    CHECK(!read(toggle + L"<div><p>{Time.hour}{#if Settings.sec}{Time.second}{/if}</p></div>").seconds);
+    CHECK(read(toggle + L"<div><p>{Time.hour}{#if Settings.sec}{Time.second}{/if}</p></div>", {{L"sec", L"true"}}).seconds);
+    CHECK(!read(toggle + L"<div><p>{Settings.sec and Time.second or 0}</p></div>").seconds);
+    CHECK(read(toggle + L"<div><p>{Settings.sec and Time.second or 0}</p></div>", {{L"sec", L"true"}}).seconds);
+    // A field by its written name is that field; Time any other way is all of it.
+    CHECK(!read(L"<div><p>{Time[\"hour\"]} {days(\"2030-01-01\")}</p></div>").seconds);
+    CHECK(read(L"<div><p>{#each Time as x}{x}{/each}</p></div>").seconds);
+    CHECK(read(L"<div><p>{@const t = Time}{t.hour}</p></div>").seconds);
+    CHECK(read(L"<div><p>{@const k = 'hour'}{Time[k]}</p></div>").seconds);
+    CHECK(read(L"<div><p>{len(Time)}</p></div>").seconds);
+    // System's parts apart: the restart and uptime are not the counters.
+    alc::Reads r = read(L"<div><p>{System.restart}</p></div>");
+    CHECK(r.restart && !r.uptime && !r.machine && !r.system);
+    r = read(L"<div><p>{System.uptime}</p></div>");
+    CHECK(r.uptime && !r.restart && !r.machine);
+    r = read(L"<div><p>{System.cpu} {System.volume}</p></div>");
+    CHECK(r.machine && r.system && !r.restart && !r.uptime);
+    r = read(L"<div><p>{@const s = System}{s.cpu}</p></div>");
+    CHECK(r.machine && r.system && r.restart && r.uptime);
+    // The data a branch reads, only where it is taken.
+    data::Snapshot full = Battery(50);
+    r = read(L"<div><p>{Battery.percent}{#if Battery.percent < 20} {Network.name}{/if}</p></div>", {}, &full);
+    CHECK(r.battery && !r.network);
+    data::Snapshot low = Battery(10);
+    CHECK(read(L"<div><p>{Battery.percent}{#if Battery.percent < 20} {Network.name}{/if}</p></div>", {}, &low).network);
+    // What plays: where playback is, and a picture from it, whatever the src is made of.
+    const std::wstring media = L"<permissions><media allow=\"read cover\" description=\"What plays\"/></permissions>";
+    r = read(media + L"<div><p>{Media.title}</p></div>");
+    CHECK(r.media && !r.playback && !r.cover);
+    CHECK(read(media + L"<div><p>{Media.positionText}</p></div>").playback);
+    CHECK(read(media + L"<div><p><img src={Media.cover}/></p></div>").cover);
+    // What the source says of the rest: the store, the pointer.
+    CHECK(read(L"<div><p>{Store.x}</p></div>").store);
+    // The restart and when Windows started are a part of the data apart from the counters.
+    data::Snapshot a, b;
+    b.machine.restart = true;
+    b.machine.bootAt = 5;
+    CHECK(data::Differences(a, b) == data::kBootPart);
+    b = a;
+    b.machine.cpu = 0.5f;
+    CHECK(data::Differences(a, b) == data::kMachinePart);
+}
+
+TEST(alcmotion_evaluates_again_for_what_it_last_read) {
+    Canvas canvas;
+    CHECK(canvas.Ready());
+    if (!canvas.Ready()) return;
+    SkinView &view = canvas.view;
+    auto at = [](WORD minute, WORD second) {
+        SYSTEMTIME t = Friday();
+        t.wMinute = minute, t.wSecond = second;
+        return t;
+    };
+    auto set = [&](const std::shared_ptr<const alc::Component> &c, const std::map<std::wstring, std::wstring> &values, const data::Snapshot &data) {
+        view.SetData(data);
+        view.Set(std::make_shared<alc::Instance>(c, values), ClockStyle{}, kUs);
+        view.Tick(at(5, 30), 1);
+    };
+    // How many times a tick at that time evaluates it.
+    auto tick = [&](WORD minute, WORD second) {
+        const unsigned before = view.Evaluations();
+        view.Tick(at(minute, second), 1);
+        return view.Evaluations() - before;
+    };
+    // The seconds read only under a setting: each minute while it is off, each second while it is on,
+    // and the other way each time the placement's setting changes.
+    const auto clock = Compile(L"<settings><toggle id=\"sec\" label=\"S\" default=\"false\"/></settings>"
+                               L"<div><p>{Time.hour}:{Time.minute}{#if Settings.sec}:{Time.second}{/if}</p></div>");
+    CHECK(clock != nullptr);
+    if (!clock) return;
+    set(clock, {}, {});
+    CHECK(tick(5, 31) == 0 && tick(5, 32) == 0 && tick(6, 0) == 1 && tick(6, 1) == 0);
+    set(clock, {{L"sec", L"true"}}, {});
+    CHECK(tick(5, 31) == 1 && tick(5, 32) == 1 && tick(5, 32) == 0);
+    set(clock, {{L"sec", L"false"}}, {});
+    CHECK(tick(5, 31) == 0);
+    // Read under a branch the data takes: as the battery runs low it starts, as it fills it stops.
+    const auto low = Compile(L"<div><p>{Battery.percent}{#if Battery.percent < 20} {Time.second}{/if}</p></div>");
+    CHECK(low != nullptr);
+    if (!low) return;
+    set(low, {}, Battery(50));
+    CHECK(tick(5, 31) == 0);
+    view.SetData(Battery(10));
+    CHECK(tick(5, 31) == 1 && tick(5, 32) == 1);
+    view.SetData(Battery(50));
+    CHECK(tick(5, 32) == 1 && tick(5, 33) == 0);
+    // Whether a restart waits is not followed by the counters' changes, nor does it run them.
+    const auto restart = Compile(L"<div><p>{System.restart and 'restart' or 'fine'}</p></div>");
+    CHECK(restart != nullptr);
+    if (!restart) return;
+    CHECK(alc::ReadsOf(*restart).restart && !alc::ReadsOf(*restart).machine);
+    data::Snapshot m;
+    m.machine.bootAt = 1;
+    m.machine.cpu = 0.2f;
+    set(restart, {}, m);
+    CHECK((view.PartsRead() & data::kMachinePart) == 0 && (view.PartsRead() & data::kBootPart) != 0);
+    m.machine.cpu = 0.6f;
+    m.machine.cpuHistory = {0.2f, 0.6f};
+    view.SetData(m);
+    CHECK(tick(5, 31) == 0);
+    m.machine.restart = true;
+    view.SetData(m);
+    CHECK(tick(5, 31) == 1);
+    // Uptime counts on each second; the counters' changes do not evaluate it either.
+    const auto uptime = Compile(L"<div><p>{System.uptime}</p></div>");
+    CHECK(uptime != nullptr);
+    if (!uptime) return;
+    set(uptime, {}, m);
+    CHECK(tick(5, 31) == 1);
+    m.machine.cpu = 0.9f;
+    view.SetData(m);
+    CHECK(tick(5, 31) == 0);
+    // Time iterated, or kept whole under a name: all of it, the seconds too.
+    for (const wchar_t *whole : {L"<div><p>{#each Time as x}{x}{/each}.</p></div>", L"<div><p>{@const t = Time}{t.minute}</p></div>"}) {
+        const auto c = Compile(whole);
+        CHECK(c != nullptr);
+        if (!c) continue;
+        set(c, {}, {});
+        CHECK(tick(5, 31) == 1 && tick(5, 32) == 1);
+    }
+    // Where playback is, while something plays: each second, the title alone each minute.
+    const std::wstring media = L"<permissions><media allow=\"read\" description=\"What plays\"/></permissions>";
+    data::Snapshot playing;
+    playing.media.state = data::MediaState::Playing;
+    playing.media.title = L"Song";
+    playing.media.duration = 200.0;
+    for (const auto &[markup, each] : {std::pair<std::wstring, unsigned>{media + L"<div><p>{Media.title}</p></div>", 0u},
+                                       std::pair<std::wstring, unsigned>{media + L"<div><p>{Media.title} {Media.positionText}</p></div>", 1u}}) {
+        const auto c = Compile(markup);
+        CHECK(c != nullptr);
+        if (!c) continue;
+        set(c, {}, playing);
+        CHECK(tick(5, 31) == each);
+    }
+}
+
+// Each built-in, and a few of its states, drawn afresh and from its image, compared: on a target
+// over black, or with `coverage` over nothing.
+static void DrawnFromItsImage(bool coverage) {
+    Canvas canvas;
+    canvas.coverage = coverage;
+    CHECK(canvas.Ready());
+    if (!canvas.Ready()) return;
+    const uint64_t utc = 134070000000000000ull;
+    const data::Snapshot sample = data::Sample(utc);
+    // The first time a panel is drawn, afresh; the second and third, from the image made of it then.
+    // `entrance` draws it on its way in, the same moment each time.
+    int ink = 0;  // the brightest byte of the last picture drawn afresh
+    auto compare = [&](const std::wstring &id, const std::map<std::wstring, std::wstring> &values, float entrance = -1.0f) {
+        skin::Skin s;
+        if (!BuiltInComponent(id, &s) || !s.format2) return false;
+        canvas.view.SetData(sample);
+        canvas.view.Set(std::make_shared<alc::Instance>(s.format2, values), ClockStyle{}, kUs);
+        canvas.view.Tick(Friday(), utc);
+        canvas.view.SetEntrance(entrance);
+        const std::vector<uint8_t> fresh = canvas.Draw(), kept = canvas.Draw(), again = canvas.Draw();
+        ink = 0;
+        for (size_t i = 0; i < fresh.size(); i += 4) ink = std::max({ink, (int)fresh[i], (int)fresh[i + 1], (int)fresh[i + 2]});
+        int most = 0, differ = 0;
+        for (size_t i = 0; i < fresh.size() && i < kept.size(); ++i) {
+            const int d = std::max(std::abs((int)fresh[i] - (int)kept[i]), std::abs((int)fresh[i] - (int)again[i]));
+            most = std::max(most, d);
+            differ += d != 0;
+        }
+        if (most) std::printf("  %ls: %d byte(s) differ, by %d at most\n", id.c_str(), differ, most);
+        canvas.view.SetEntrance(-1.0f);
+        return !fresh.empty() && fresh.size() == kept.size() && most == 0;
+    };
+    size_t composed = 0;
+    for (const std::wstring &id : BuiltInComponents()) {
+        CHECK(compare(id, {}));
+        composed += canvas.view.ComposedBytes() > 0;
+    }
+    CHECK(composed + 1 >= BuiltInComponents().size());  // all but the spectrum, which moves
+    // A reflection, glass under the panel, on its way in.
+    CHECK(compare(L"clock_analog", {{L"reflection.edge", L"bottom"}, {L"reflection.angle", L"-20"}, {L"reflection.blur", L"0.05"}}));
+    CHECK(compare(L"clock_analog", {{L"dial.face", L"glass"}}));
+    int seen = 0;  // the moments on the way in that showed anything, and less than all of it
+    int whole = 0;
+    CHECK(compare(L"clock", {}) && (whole = ink) > 0);
+    for (float t : {0.1f, 0.2f, 0.3f, 0.45f, 0.6f, 0.8f}) {
+        CHECK(compare(L"clock", {}, t));
+        seen += ink > 0 && ink < whole;
+    }
+    CHECK(seen > 0);
+    // Built again, it is drawn afresh first; the image goes with what it was made of.
+    skin::Skin clock;
+    CHECK(BuiltInComponent(L"clock", &clock));
+    canvas.view.Set(std::make_shared<alc::Instance>(clock.format2, std::map<std::wstring, std::wstring>{}), ClockStyle{}, kUs);
+    canvas.view.Tick(Friday(), utc);
+    canvas.Draw();
+    CHECK(canvas.view.ComposedBytes() == 0);
+    canvas.Draw();
+    CHECK(canvas.view.ComposedBytes() > 0);
+}
+
+TEST(alcmotion_a_panel_at_rest_is_drawn_from_its_image_as_it_was_drawn_afresh) {
+    DrawnFromItsImage(false);
+    DrawnFromItsImage(true);
 }
 
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {

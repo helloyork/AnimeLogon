@@ -14,7 +14,7 @@
 //
 // The markup is elements with attributes, text inside <text>, `{expression}` wherever a value
 // goes, and blocks: {#if c}...{:else if c}...{:else}...{/if}, {#each list as item, i}...{:else}...
-// {/each} and {@const name = expression}. Attributes are written name="text", name="text {expr}",
+// {/each}, {#key value}...{/key} and {@const name = expression}. Attributes are written name="text", name="text {expr}",
 // name={expr} or bare (true); directives are on:event={handler}, bind:value={...},
 // hover:/pressed:/pending:attribute="...", and transition:/in:/out:name={params}. Expressions are
 // expr.h's.
@@ -266,13 +266,13 @@ struct Directive {
 };
 
 struct Node {
-    enum class Kind { Element, Text, If, Each, Const } kind = Kind::Element;
+    enum class Kind { Element, Text, If, Each, Const, Key } kind = Kind::Element;
     int line = 0;
     // Element
     std::wstring name;
     std::vector<Attribute> attributes;
     std::vector<Directive> directives;
-    std::vector<Node> children;  // Element, Each (the body)
+    std::vector<Node> children;  // Element, Each and Key (the body)
     // Text: the words, with expressions between them (texts has one more than expressions)
     std::vector<std::wstring> texts;
     std::vector<int> expressions;
@@ -282,6 +282,9 @@ struct Node {
     std::vector<Node> otherwise;
     // Each: the list, and the names its body sees each item and its position (from 1) by.
     // Const: `item` is the name and `expression` its value.
+    // Key ({#key value}...{/key}): `expression` is the value; when it changes, what the body holds is
+    // new -- what was there goes out with its out: transitions, what is there comes in with its in:,
+    // and its CSS animations start again -- as Svelte's {#key} does.
     int expression = -1;
     std::wstring item, index;
 

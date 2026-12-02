@@ -5,8 +5,9 @@
 //
 // A thread of its own reads them, so the render thread never waits on a performance counter, the
 // network list's COM objects or the WLAN service. It runs only while a component on the screen reads
-// them, and reads only what is wanted: processor, memory and graphics each second, the drive and
-// the restart each half minute, the network every two seconds.
+// them, and reads only what is wanted: processor, memory and graphics each second and the drive each
+// half minute (the counters); when Windows started once and the restart each half minute, without
+// the counters; the network every two seconds.
 #pragma once
 
 #include <windows.h>
@@ -24,8 +25,9 @@ public:
     MachineFeed &operator=(const MachineFeed &) = delete;
     ~MachineFeed() { Stop(); }
 
-    // Starts the thread if it is not running and adds to what it reads; never takes away.
-    void Want(bool machine, bool network);
+    // Starts the thread if it is not running and adds to what it reads; never takes away. `machine`:
+    // the counters; `network`; `boot`: when Windows started and whether a restart waits.
+    void Want(bool machine, bool network, bool boot = false);
     void Stop();
 
     // What components read now. True, setting both, when either changed since the last call.
@@ -37,7 +39,7 @@ private:
     std::thread thread_;
     HANDLE wake_ = nullptr;  // auto reset: stop, or something more is wanted
     std::atomic<bool> stop_{false};
-    std::atomic<bool> wantMachine_{false}, wantNetwork_{false};
+    std::atomic<bool> wantMachine_{false}, wantNetwork_{false}, wantBoot_{false};
 
     std::mutex lock_;
     animelogon::data::Machine machine_;

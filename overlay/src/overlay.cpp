@@ -1319,12 +1319,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
                     system->Start();
                     feed.SetSystem(system.get());
                 }
-                if (it->second != kNone && c.format2 && (c.format2->reads().machine || c.format2->reads().network)) {
+                // What runs follows all a component can read, not what its last evaluation did: a
+                // counter switched on only when a branch first reads it would show nothing for its
+                // first second, and its history would start over each time.
+                const bool boot = c.format2 && (c.format2->reads().restart || c.format2->reads().uptime);
+                if (it->second != kNone && c.format2 && (c.format2->reads().machine || c.format2->reads().network || boot)) {
                     if (!machine) {
                         machine = std::make_unique<MachineFeed>();
                         feed.SetMachine(machine.get());
                     }
-                    machine->Want(c.format2->reads().machine, c.format2->reads().network);
+                    machine->Want(c.format2->reads().machine, c.format2->reads().network, boot);
                 }
                 if (it->second != kNone && c.format2 && c.format2->reads().keyboard) feed.ReadKeyboard();
                 if (it->second != kNone && c.format2 && c.format2->reads().store) stores.Want(c.component);
