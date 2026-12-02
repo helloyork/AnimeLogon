@@ -1,0 +1,350 @@
+<meta format="2" lang="zh-CN" description="以旋转的黑胶唱片显示正在播放的媒体，唱片中心显示封面。" name="黑胶唱片" author="AnimeLogon" category="media" paused="pause"/>
+<!-- What plays in the signed-in person's session, as a vinyl record: a black disc with fine grooves,
+     the cover as the label in its middle (a plain label with a few printed lines where there is no
+     cover), and a tone arm over it; beside it (or under it), if switched on, the title and the artist.
+     While something plays the label turns, about 33 1/3 times a minute, and the arm rests on the
+     outer grooves; paused, the label stops where it is and the arm lifts just off the edge; with
+     nothing playing the arm lies back on its rest. The look is a setting: the record alone with its
+     arm, the record on a turntable's deck, or the record half out of its sleeve, which shows the
+     cover (the record slides out while it plays and back in when it stops; a sleeve has no arm).
+     With nothing playing, as on the sign-in screen at startup, where nothing ever plays, it shows
+     the record at rest with a plain label, or nothing if that is switched off.
+
+     How it turns, with only what moves cheaply: the grooves are rings, which look the same at any
+     angle, so the disc itself stands still, and only the label turns: a CSS animation of its rotate
+     alone, paused rather than taken away when the music pauses, so that it holds the angle it has.
+     The arm swings by a transition of its rotate alone. Neither is inside anything clipped, faded or
+     filtered, so the lock screen moves them as it puts each frame together, without laying out and
+     drawing the panel again. Where the energy saver pauses the components' animation, the whole
+     component holds still (paused="pause").
+
+     The arm and its base are drawn with SVG in a box 1.22 records wide and one record high, one unit
+     a hundredth of the record's diameter: the record's middle at 50,50, the arm's pivot at 110,14.
+     At 0 degrees the arm lies straight down beside the record; turned 24 degrees clockwise its
+     needle reaches 0.84 of the record's radius, turned 5 a little way past its edge.
+
+     AnimeLogon's own record, written only with what any component may write, so that it can be the
+     start of one of your own. Its size and where it is are the panel's, which the theme page always
+     offers; everything else is a setting. Each text's font and colour follow the component's until
+     set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="无封面时唱片标签的颜色，以及唱机样式中播放指示灯的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="title" label="标题" default="true"/>
+    <toggle id="artist" label="艺术家" default="true"/>
+    <toggle id="arm" label="唱臂" detail="播放时唱臂落在唱片上，暂停时抬起，无播放内容时回到支架；封套样式不显示唱臂。" default="true"/>
+    <toggle id="rest" label="无播放内容时显示唱片" detail="没有正在播放的媒体时显示静止的唱片；关闭时不显示组件。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="look" label="样式" default="record">
+      <option value="record" label="唱片"/>
+      <option value="turntable" label="唱机">
+        <color id="deck" label="底座颜色" default="#1B1D22"/>
+        <number id="deck_opacity" label="底座不透明度" default="0.92" min="0" max="1" step="0.01" unit="percent"/>
+      </option>
+      <option value="sleeve" label="封套"/>
+    </choice>
+    <choice id="direction" label="布局" detail="文字位于唱片右侧或下方。" default="row">
+      <option value="row" label="横向"/>
+      <option value="column" label="纵向"/>
+    </choice>
+    <choice id="align" label="文字对齐" detail="纵向布局时各行文字的对齐方式。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <group id="spin" label="旋转">
+    <number id="rpm" label="转速" detail="播放时唱片每分钟旋转的圈数；为 0 时不旋转。" default="33.3" min="0" max="78" step="0.1" zero="none"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="record" label="唱片">
+      <number id="size" label="直径" detail="相对于组件大小。" default="2.8" min="1" max="12" step="0.05" unit="em"/>
+      <color id="color" label="颜色" default="#141518"/>
+      <number id="grooves" label="纹路" detail="唱片上同心细纹的明显程度；为 0 时不显示。" default="1" min="0" max="2" step="0.05" unit="times" zero="none"/>
+      <number id="sheen" label="反光" detail="唱片表面反光的不透明度；为 0 时不显示。" default="0.5" min="0" max="1" step="0.01" unit="percent" zero="none"/>
+      <number id="label" label="标签直径" detail="中心标签的直径，以唱片直径的比例计；有封面时标签显示封面。" default="0.4" min="0.2" max="0.7" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="唱片与文字之间的距离，相对于组件大小。" default="0.3" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="arm" label="唱臂" toggle={Settings.content.arm}>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.9" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="thickness" label="粗细" detail="相对于默认粗细。" default="1" min="0.5" max="2" step="0.05" unit="times"/>
+    </group>
+    <group id="title" label="标题" toggle={Settings.content.title}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.37" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="4.4" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="artist" label="艺术家" toggle={Settings.content.artist}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.27" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.13" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="4.4" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.03" opacity="0.45" y="0.015"/>
+    <shadow id="halo" label="外围阴影" blur="0.2" opacity="0.22" y="0.05"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.22" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.22" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.22" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <media allow="read cover" description="显示正在播放的封面、标题和艺术家"/>
+</permissions>
+
+<!-- What plays: playing, paused (its title is still there), or nothing. -->
+{@const state = Media.state or "none"}
+{@const playing = state == "playing"}
+{@const known = (Media.title or '') ~= ''}
+{@const look = Settings.layout.look}
+{@const column = Settings.layout.direction == "column"}
+{@const align = column and (Settings.layout.align ~= "auto" and Settings.layout.align or "left") or "left"}
+<!-- The record's diameter in rem, and the player's box and the record's place in it, in records: the
+     record alone leaves room on its right for the arm; a turntable's deck is a little larger all
+     round; a sleeve is a record wide, the record coming out of its right side. -->
+{@const D = Settings.record.size}
+{@const armed = Settings.content.arm and look ~= "sleeve"}
+{@const W = look == "turntable" and 1.44 or look == "sleeve" and 1.62 or (armed and 1.22 or 1)}
+{@const H = look == "turntable" and 1.2 or 1}
+{@const X = look == "turntable" and 0.1 or look == "sleeve" and 0.62 or 0}
+{@const Y = look == "turntable" and 0.1 or 0}
+<!-- The arm's angle: on the grooves while it plays, just off the edge while paused, on its rest
+     otherwise. Out of its sleeve, the record slides back in a little while paused, further with
+     nothing playing. -->
+{@const angle = playing and 24 or known and 5 or 0}
+{@const slide = look == "sleeve" and (playing and 0 or known and -0.18 or -0.34) or 0}
+{@const spins = playing and Settings.spin.rpm > 0}
+<!-- The record's colours: its own, the light edge of each groove, and the thin lines between tracks;
+     the grooves stronger or fainter as set. -->
+{@const rc = Settings.record.color}
+{@const g = Settings.record.grooves}
+{@const ac = Settings.arm.color}
+{@const ao = Settings.arm.opacity}
+{@const k = Settings.arm.thickness}
+{@const cover = look ~= "sleeve" and Media.cover or nil}
+
+{#if known or Settings.content.rest}
+  <div anchor="bottom-left"
+     size="6"
+     margin="4.5"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:column={column}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --d: {D}rem; --space: {Settings.record.space}rem; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+    <div class="player" style="width: {W * D}rem; height: {H * D}rem">
+      <!-- A turntable: its deck, the platter's rim round the record, and a light that shows it plays. -->
+      {#if look == "turntable"}
+        <span class="deck" style="background: color-mix(in srgb, {Settings.layout.deck} {round(Settings.layout.deck_opacity * 100)}%, transparent)"></span>
+        <span class="platter" style="left: {(X - 0.025) * D}rem; top: {(Y - 0.025) * D}rem"></span>
+        <span class="light" style="background: {playing and Settings.accent or 'rgba(255, 255, 255, 0.16)'}"></span>
+      {/if}
+      <!-- The record: its grooves and sheen (its background, below), the label that turns, and the hole
+           in its middle. -->
+      <div class="record" class:sleeved={look == "sleeve"}
+           style="left: {X * D}rem; top: {Y * D}rem; translate: {slide * D}rem 0; --rc: {rc}; --groove: rgba(255, 255, 255, {0.06 * g}); --track: rgba(255, 255, 255, {0.1 * g}); --sheen: color-mix(in srgb, {rc} {round(100 - 16 * Settings.record.sheen)}%, #FFFFFF); --wax: {round(Settings.record.label * 100 + 7)}%; --wax-end: {round(Settings.record.label * 100 + 8)}%">
+        <div class="label" class:plain={cover == nil}
+             style="width: {Settings.record.label * 100}%; height: {Settings.record.label * 100}%; animation-duration: {60 / math.max(Settings.spin.rpm, 0.1)}s; animation-play-state: {spins and 'running' or 'paused'}; background: {cover and rc or Settings.accent}">
+          {#if cover}
+            <img class="art" src={cover}/>
+          {:else}
+            <span class="ring"></span>
+            <span class="print" style="left: 30%; top: 22%; width: 40%; height: 6%"></span>
+            <span class="print" style="left: 37%; top: 32%; width: 26%; height: 4.5%"></span>
+            <span class="print" style="left: 24%; top: 68%; width: 52%; height: 4.5%"></span>
+          {/if}
+          <span class="hole"></span>
+        </div>
+      </div>
+      <!-- Out of its sleeve: the sleeve over the record, the cover on it, or a note on a faint square of
+           the accent colour. -->
+      {#if look == "sleeve"}
+        <div class="sleeve">
+          {#if Media.cover}
+            <img class="art" src={Media.cover}/>
+          {:else}
+            <span class="blank" style="background: color-mix(in srgb, {Settings.accent} 15%, #101218)">
+              <span class="note" style="color: {Settings.accent}; font-size: {D * 0.3}rem">&#xEC4F;</span>
+            </span>
+          {/if}
+        </div>
+      {/if}
+      <!-- The arm: its base (and on a deck its rest), which stay where they are, and over them the arm
+           itself, turning about its pivot. -->
+      {#if armed}
+        <svg viewBox="0 0 122 100" class="stand" style="left: {X * D}rem; top: {Y * D}rem">
+          <circle cx="110" cy="14" r="8" fill={ac} fill-opacity={0.16 * ao} stroke={ac} stroke-opacity={0.4 * ao} stroke-width="0.8"/>
+          {#if look == "turntable"}
+            <rect x="107" y="63" width="6" height="5" rx="1.4" fill={ac} fill-opacity={0.32 * ao}/>
+          {/if}
+        </svg>
+        <div class="arm" style="left: {X * D}rem; top: {Y * D}rem; rotate: {angle}deg">
+          <svg viewBox="0 0 122 100">
+            <rect x="105" y="0.8" width="10" height="9" rx="2.2" fill={ac} fill-opacity={0.75 * ao}/>
+            <path d="M110 6 L110 79 L106.6 87.8" fill="none" stroke={ac} stroke-opacity={ao} stroke-width={2.2 * k} stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M107 90.4 L110.6 92.2" fill="none" stroke={ac} stroke-opacity={ao} stroke-width={1 * k} stroke-linecap="round"/>
+            <path d="M106.9 87.4 L103.6 96.3" fill="none" stroke={ac} stroke-opacity={ao} stroke-width={4.6 * k} stroke-linecap="round"/>
+            <circle cx="110" cy="14" r={4.2 * math.max(k, 1)} fill={ac} fill-opacity={ao}/>
+            <circle cx="110" cy="14" r="1.6" fill={rc}/>
+          </svg>
+        </div>
+      {/if}
+    </div>
+    {#if known and (Settings.content.title or Settings.content.artist)}
+      <div class="words" style:align-items={column and (align == 'center' and 'center' or align == 'right' and 'flex-end' or 'flex-start') or nil}>
+        {#if Settings.content.title}
+          <div class="row">
+            <span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+            style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {Settings.title.color}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{Media.title}</span>
+          </div>
+        {/if}
+        {#if Settings.content.artist and (Media.artist or '') ~= ''}
+          <div class="row" style="--gap: {Settings.content.title and Settings.artist.gap or 0}rem">
+            <span class="text" class:capped={Settings.artist.max > 0} style:max-width={Settings.artist.max > 0 and (Settings.artist.max .. 'rem') or nil} style:font-family={Settings.artist.font ~= '' and ('"' .. Settings.artist.font .. '"') or nil}
+            style="font-weight: {Settings.artist.weight}; font-size: {Settings.artist.size}rem; color: {Settings.artist.color}; opacity: {Settings.artist.opacity}; letter-spacing: {Settings.artist.tracking}em; vertical-align: {Settings.artist.rise}rem; font-variant-numeric: {Settings.artist.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.artist.style}; text-transform: {Settings.artist.case == 'upper' and 'uppercase' or Settings.artist.case == 'lower' and 'lowercase' or 'none'}">{Media.artist}</span>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  /* The player and, beside it (or under it), the words, in the middle of it top to bottom. */
+  .panel { display: flex; align-items: center; }
+  .panel.column { flex-direction: column; align-items: stretch; }
+  .player { position: relative; flex: none; }
+  .words { display: flex; flex-direction: column; align-items: flex-start; margin-left: var(--space); }
+  .column > .words { margin-left: 0; margin-top: var(--space); }
+
+  /* A turntable's deck, the whole player; the platter's rim just outside the record; the light in its
+     bottom right corner. */
+  .deck { position: absolute; inset: 0; border-radius: calc(var(--d) * 0.07); border: calc(var(--d) * 0.006) solid rgba(255, 255, 255, 0.08); }
+  .platter { position: absolute; width: calc(var(--d) * 1.05); height: calc(var(--d) * 1.05); border-radius: 50%;
+             background: #2B2E34; border: calc(var(--d) * 0.008) solid rgba(255, 255, 255, 0.22); box-sizing: border-box; }
+  .light { position: absolute; right: calc(var(--d) * 0.07); bottom: calc(var(--d) * 0.07); width: calc(var(--d) * 0.04); height: calc(var(--d) * 0.04); border-radius: 50%; }
+
+  /* The record: a disc a record across, as layers of gradients (the first written is the one on
+     top): a smooth ring round the label and a smooth rim; three lighter lines between tracks and the
+     fine light edges of the grooves, both see-through; under them the record's colour, lighter where
+     it catches the light from the upper left and the lower right, light that stays where it is as
+     the label turns. Out of its sleeve it slides as the music starts and stops. */
+  .record { position: absolute; width: var(--d); height: var(--d); border-radius: 50%;
+            background: radial-gradient(circle closest-side, var(--rc) var(--wax), transparent var(--wax-end)),
+                        radial-gradient(circle closest-side, transparent 95.5%, var(--rc) 96.5%),
+                        radial-gradient(circle closest-side, transparent 61%, var(--track) 61.8%, transparent 62.6%, transparent 76%, var(--track) 76.8%, transparent 77.6%, transparent 88%, var(--track) 88.8%, transparent 89.6%),
+                        repeating-radial-gradient(circle closest-side, rgba(255, 255, 255, 0) 0%, var(--groove) 1.4%, rgba(255, 255, 255, 0) 2.8%),
+                        conic-gradient(from 280deg, var(--rc) 0deg, var(--sheen) 35deg, var(--rc) 70deg, var(--rc) 180deg, var(--sheen) 215deg, var(--rc) 250deg, var(--rc) 360deg);
+            border: calc(var(--d) * 0.005) solid rgba(255, 255, 255, 0.14); box-sizing: border-box; }
+  .record.sleeved { transition: translate 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+  /* The label, in the middle, turning while it plays. */
+  .label { position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 50%; animation: spin 1.8s linear infinite; }
+  .art { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+  .ring { position: absolute; inset: 9%; border-radius: 50%; border: calc(var(--d) * 0.004) solid rgba(0, 0, 0, 0.22); }
+  .print { position: absolute; border-radius: calc(var(--d) * 0.01); background: rgba(0, 0, 0, 0.22); }
+  .hole { position: absolute; left: 50%; top: 50%; width: 8%; height: 8%; translate: -50% -50%; border-radius: 50%; background: #050506;
+          border: calc(var(--d) * 0.003) solid rgba(255, 255, 255, 0.25); }
+  @keyframes spin { from { rotate: 0deg } to { rotate: 360deg } }
+
+  /* The sleeve: a record square, over the record, the cover on it. */
+  .sleeve { position: absolute; z-index: 1; left: 0; top: 0; width: var(--d); height: var(--d); border-radius: calc(var(--d) * 0.025);
+            box-shadow: calc(var(--d) * 0.015) 0 calc(var(--d) * 0.05) rgba(0, 0, 0, 0.45); }
+  .sleeve > .art { border-radius: inherit; }
+  .blank { position: absolute; inset: 0; border-radius: inherit; display: flex; align-items: center; justify-content: center; }
+  .note { font-family: "Segoe Fluent Icons"; }
+
+  /* The arm's base and rest, and the arm, in the box their drawing fills; the arm turns about its
+     pivot, swinging to each new angle. */
+  .stand { position: absolute; width: calc(var(--d) * 1.22); height: var(--d); }
+  .arm { position: absolute; width: calc(var(--d) * 1.22); height: var(--d); transform-origin: 90.164% 14%;
+         transition: rotate 0.8s cubic-bezier(0.4, 0, 0.2, 1); }
+  .arm > svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out past it all, or a plate around it. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-12% - 0.3rem) calc(-8% - 0.3rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
