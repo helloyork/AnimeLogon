@@ -175,7 +175,10 @@ struct Animation {
     bool paused = false;
 };
 
-enum class BoxEdge : uint8_t { Border, Padding, Content };
+// The box a background is cut to (background-clip) or placed against (background-origin). Text cuts
+// only: the background fills the letters of the element's words and of the in-flow elements it
+// holds, inside its border box, rather than the box.
+enum class BoxEdge : uint8_t { Border, Padding, Content, Text };
 
 struct BackgroundSize {
     enum class Kind : uint8_t { Auto, Cover, Contain, Explicit };

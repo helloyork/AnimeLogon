@@ -471,6 +471,90 @@ TEST(alcmotion_words_wrap_outline_and_glow) {
     CHECK(blue > 1000);
 }
 
+TEST(alcmotion_a_background_cut_to_letters_fills_them) {
+    // Read as CSS writes it, and under the name browsers took it first.
+    CHECK(Compile(L"<div><p style=\"background: #FF0000; background-clip: text\">a</p></div>") != nullptr);
+    CHECK(Compile(L"<div><p style=\"background-image: linear-gradient(#FF0000, #00FF00); -webkit-background-clip: text\">a</p></div>") != nullptr);
+    CHECK(Compile(L"<div><p style=\"background: linear-gradient(#FF0000, #00FF00) padding-box text\">a</p></div>") != nullptr);
+    CHECK(Fails(L"<div><p style=\"background-origin: text\">a</p></div>", L"background-clip"));
+    CHECK(Fails(L"<div><p style=\"background: linear-gradient(#FF0000, #00FF00) border-box content-box text\">a</p></div>", L"background"));
+    CHECK(Fails(L"<div><p style=\"-webkit-text-fill-color: transparent\">a</p></div>", L"color: transparent"));
+    {
+        css::Style s;
+        std::vector<css::Declaration> d;
+        css::Error e;
+        CHECK(css::ParseDeclarations(L"background: linear-gradient(#FF0000, #00FF00) content-box text", 1, &d, &e) && d.size() == 1);
+        if (d.size() == 1) CHECK(css::Apply(&s, d[0], css::InitialStyle()));
+        CHECK(s.backgroundClip == std::vector<css::BoxEdge>{css::BoxEdge::Text} &&
+              s.backgroundOrigin == std::vector<css::BoxEdge>{css::BoxEdge::Content});
+    }
+
+    SkinPreview preview;
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    auto draw = [&](const std::wstring &markup) {
+        Picture out;
+        const auto c = Compile(markup);
+        CHECK(c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true, ClockStyle{},
+                                  kUs, Friday(), &out, nullptr));
+        return out;
+    };
+    auto reddish = [](int b, int g, int r) { return r > 150 && g < 100 && b < 100; };
+    auto greenish = [](int b, int g, int r) { return g > 150 && r < 100 && b < 100; };
+    auto lit = [](int b, int g, int r) { return r + g + b > 120; };
+    const std::wstring gradient = L"font-weight: bold; background: linear-gradient(90deg, #FF0000, #00FF00); ";
+    auto panel = [](const std::wstring &p) { return L"<div anchor=\"center\" size=\"20\">" + p + L"</div>"; };
+
+    // The whole box with its background, then only the letters: red on the left, green on the right.
+    const Picture boxed = draw(panel(L"<p style=\"" + gradient + L"color: transparent\">HH</p>"));
+    const Picture lettered = draw(panel(L"<p style=\"" + gradient + L"background-clip: text; color: transparent\">HH</p>"));
+    const Spot box = Where(boxed.bgra, lit), letters = Where(lettered.bgra, lit);
+    const Spot red = Where(lettered.bgra, reddish), green = Where(lettered.bgra, greenish);
+    CHECK(letters.count > 1000 && letters.count < box.count * 7 / 10);
+    CHECK(red.count > 100 && green.count > 100 && red.left < green.left && red.right < green.right);
+    // Each pixel of the letters takes the background's own: a plain colour cut to them is the letters
+    // in that colour, but for rounding.
+    const Picture cut = draw(panel(L"<p style=\"font-weight: bold; background: #FF0000; background-clip: text; color: transparent\">HH</p>"));
+    const Picture painted = draw(panel(L"<p style=\"font-weight: bold; color: #FF0000\">HH</p>"));
+    int most = 0;
+    for (size_t i = 0; i < cut.bgra.size() && i < painted.bgra.size(); ++i) most = std::max(most, std::abs((int)cut.bgra[i] - (int)painted.bgra[i]));
+    CHECK(cut.bgra.size() == painted.bgra.size() && cut.bgra.size() > 0 && most <= 2);
+    // The words' colour is painted over it, as in a browser.
+    CHECK(Where(draw(panel(L"<p style=\"" + gradient + L"background-clip: text; color: #0000FF\">HH</p>")).bgra, reddish).count == 0);
+    // A shadow stays beneath the letters: they keep all their gradient, and the shadow shows beside them.
+    const Picture shadowed = draw(panel(L"<p style=\"" + gradient + L"background-clip: text; color: transparent; text-shadow: 0.1em 0.1em 0 #0000FF\">HH</p>"));
+    const int both = Where(shadowed.bgra, reddish).count + Where(shadowed.bgra, greenish).count;
+    const int plain = red.count + green.count;
+    CHECK(Near((float)both, (float)plain, plain * 0.05f));
+    CHECK(Where(shadowed.bgra, Blue).count > 300);
+    // An outline round them with paint-order: stroke stays outside the gradient; painted over it, it
+    // covers the gradient's edges.
+    auto gradientOf = [&](const Picture &p) { return Where(p.bgra, reddish).count + Where(p.bgra, greenish).count; };
+    const int outside = gradientOf(draw(panel(L"<p style=\"" + gradient + L"background-clip: text; color: transparent; -webkit-text-stroke: 0.06em #FFFFFF; paint-order: stroke\">HH</p>")));
+    const int over = gradientOf(draw(panel(L"<p style=\"" + gradient + L"background-clip: text; color: transparent; -webkit-text-stroke: 0.06em #FFFFFF\">HH</p>")));
+    CHECK(outside > plain * 85 / 100 && over < outside * 8 / 10);
+    // The letters of what it holds, not those placed with position: absolute (over its letters here,
+    // its words transparent: nothing of them shows).
+    const Picture nested = draw(panel(L"<div style=\"" + gradient + L"background-clip: text; color: transparent\"><p>HH</p></div>"));
+    CHECK(Near((float)Where(nested.bgra, lit).count, (float)letters.count, letters.count * 0.03f));
+    const Picture placed = draw(panel(L"<p style=\"position: relative; " + gradient + L"background-clip: text; color: transparent\">HH"
+                                      L"<span style=\"position: absolute; left: 0.3em; top: 0\">HH</span></p>"));
+    CHECK(Near((float)Where(placed.bgra, lit).count, (float)letters.count, letters.count * 0.03f));
+    // An inline element's background fills its own words alone.
+    const Picture inline_ = draw(panel(L"<p style=\"font-weight: bold\">HH<span style=\"background: linear-gradient(90deg, #FF0000, #00FF00); "
+                                       L"-webkit-background-clip: text; color: transparent\">HH</span></p>"));
+    const Spot white = Where(inline_.bgra, [](int b, int g, int r) { return r > 200 && g > 200 && b > 200; });
+    const Spot tinted = Where(inline_.bgra, [&](int b, int g, int r) { return reddish(b, g, r) || greenish(b, g, r); });
+    CHECK(white.count > 300 && tinted.count > 300 && white.right < tinted.left);
+    // Inside a box faded as a group, it fades with it.
+    const Picture faded = draw(panel(L"<div style=\"opacity: 0.5\"><p style=\"" + gradient + L"background-clip: text; color: transparent\">HH</p><p>.</p></div>"));
+    const Spot dim = Where(faded.bgra, [](int, int g, int r) { return (r > 90 && r < 160 && g < 60) || (g > 90 && g < 160 && r < 60); });
+    CHECK(dim.count > 100 && Where(faded.bgra, reddish).count == 0);
+}
+
 TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {
     // Stripes one pixel wide: blurred, they average to grey.
     Picture background;
