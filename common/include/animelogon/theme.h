@@ -30,7 +30,7 @@
 //   picture does instead. Without <music>, the wallpaper's sound track at full volume.
 // - <component id ref visible?>, at most 64, or 8 in format 1. `id` names the instance,
 //   [a-z][a-z0-9-]{0,15}, unique and neither "wallpaper" nor "fit"; one component may be placed
-//   twice.
+//   twice. They are drawn in the order written, so a later one covers an earlier one.
 // - <set key value>, at most 128 per instance. `key` is a setting id or an adjustment key of
 //   the component (skin.h); `value` is a typed value with no free text (IsTypedValueText).
 //   Whether the component takes it is checked when the theme is resolved, not here.
@@ -131,8 +131,9 @@ bool ToPackage(Theme *theme, const std::wstring &wallpaperFile, const std::map<s
 
 // The theme with settings.ini's overrides for it applied, as the settings app shows and exports
 // it: the wallpaper, fit, focal point and music replaced; instances hidden, shown, added (an override with a `ref`
-// for an instance the theme does not have) or given another component (whose sets then start
-// empty); override values placed over the sets. Values are not checked against the components
+// for an instance the theme does not have, after the theme's own, in id order) or given another
+// component (whose sets then start empty); override values placed over the sets; the instances put
+// in the overrides' `order`, those it does not name after it. Values are not checked against the components
 // here (ResolveTheme does that), and the result may exceed kMaxSets: check it with Parse before
 // exporting. Overrides that cannot apply, or instances past kMaxInstances, are reported in
 // `problems` and left out.

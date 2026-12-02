@@ -270,7 +270,7 @@ struct InstanceOverrides {
 
 // What settings.ini changes about one theme: theme.<theme id>.wallpaper / .fit / .focus / .wake /
 // .wake-duration / .brightness / .blur / .crossfade / .greeting / .greeting-volume / .greeting-sounds /
-// .music / .music-volume / .music-crossfade / .<instance>.*.
+// .music / .music-volume / .music-crossfade / .order / .<instance>.*.
 struct ThemeOverrides {
     std::optional<std::wstring> wallpaper;  // a wallpaper id, "default" or "none"
     std::optional<Scaling> fit;
@@ -288,6 +288,11 @@ struct ThemeOverrides {
     std::optional<std::wstring> music;  // theme.<theme id>.music: "video", "none" or a library file id
     std::optional<float> musicVolume;   // theme.<theme id>.music-volume, 0..1
     std::optional<float> musicCrossfade;  // theme.<theme id>.music-crossfade: a music file's loop, seconds
+    // theme.<theme id>.order: the order the theme's component instances are drawn in, the one at the
+    // bottom first, comma-separated instance ids, each once, at most 64 (theme::kMaxInstances). An
+    // instance it leaves out is drawn over those it names, in the theme's own order; an id that names
+    // no instance of the theme is passed over (theme::Edited).
+    std::optional<std::vector<std::wstring>> order;
     skin::Values wallpaperValues;  // scene settings and pN layer adjustments
     std::map<std::wstring, InstanceOverrides> instances;  // by instance id
 };
