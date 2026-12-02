@@ -231,6 +231,7 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `.alc\` in a component's or theme package's folder | alc's work folder: `dev\` and `shot\` (the session's store, crash counts, the tokens entered for development, encrypted for your account), `app\` (the app's sandbox for `alc app`) and `build\` (packages). It can be deleted whole; `alc new` puts it in `.gitignore`. |
 | `%LOCALAPPDATA%\AnimeLogon\dev\WebView2\` | The browser data of the panel beside `alc dev`. |
 | `components\<component id>\pictures\` (in the components folder above) | Pictures a component fetched from the network, as plain bitmaps, `<16 hex digits>.bmp`. Only SYSTEM can read them; written by the service, deleted when the component's data no longer names them, never exported, and removed with the component. |
+| `components\<built-in component id>\` (in the components folder above) | The data a built-in component keeps (`store.data`, `private.data`, `keep.data`, `pictures\`), as an imported component keeps its own; never its `component.alc`, which is part of the programs. Made when the data is first written, never exported, and removed when AnimeLogon is uninstalled. |
 
 ## Building from source
 
