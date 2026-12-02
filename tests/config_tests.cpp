@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alcmanifest.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
@@ -137,6 +138,19 @@ image::Picture Pixels(int w, int h, uint8_t seed) {
 }
 
 std::vector<uint8_t> Bmp(const image::Picture &p) { return bitmap::Build(p.width, p.height, p.bgra.data(), p.bgra.size()); }
+
+// The manifest.json packing writes for a component.alc that imports `imports` (name, text).
+package::Item ManifestFor(const std::string &alcText, const std::vector<std::pair<std::wstring, std::string>> &imports = {}) {
+    alc::Component c;
+    std::wstring why;
+    alc::Parse(alcText, &c, &why, [&imports](const std::wstring &name, std::string *utf8, std::wstring *) {
+        for (const auto &[file, text] : imports)
+            if (file == name) return *utf8 = text, true;
+        return false;
+    });
+    const std::string json = alc::PackageManifest(c, alcText);
+    return {"manifest.json", L"", std::vector<uint8_t>(json.begin(), json.end())};
+}
 
 std::string ImageIni(int w, int h, const std::wstring &extra = L"") {
     WallpaperInfo info;
@@ -1277,6 +1291,13 @@ TEST(ImportFormat2Component) {
                                         {"assets/sun.svg", L"", std::vector<uint8_t>(svg.begin(), svg.end())},
                                         {"assets/sub/dot.png", L"", png}};
     std::vector<uint8_t> zip;
+    // Without the manifest.json packing writes, it is not imported.
+    CHECK(package::WriteToMemory(items, &zip, &why));
+    const std::wstring bare = scratch + L"\\bare.alcomp";
+    WriteAll(bare, zip.data(), zip.size());
+    const staging::Result unlisted = staging::Component(bare, ImportDir(scratch));
+    CHECK(!unlisted.ok && unlisted.error.find(L"manifest.json") != std::wstring::npos);
+    items.push_back(ManifestFor(alcText));
     CHECK(package::WriteToMemory(items, &zip, &why));
     package::Reader reader;
     CHECK(reader.OpenBytes(zip, &why));
@@ -1284,6 +1305,8 @@ TEST(ImportFormat2Component) {
     WriteAll(packed, zip.data(), zip.size());
     const std::wstring fromZip = ImportDir(scratch);
     CHECK(staging::Component(packed, fromZip).ok && Exists(fromZip + L"\\images\\sub\\dot.png.bmp"));
+    // The manifest stays behind: what is installed is what it describes.
+    CHECK(!Exists(fromZip + L"\\manifest.json"));
     // A theme package's names are not a component archive's, nor the other way round.
     items.push_back({"theme.xml", L"", Bytes("<theme format=\"1\" name=\"x\"/>")});
     CHECK(!package::WriteToMemory(items, &zip, &why));
@@ -1325,7 +1348,8 @@ TEST(ImportFormat2ComponentCarriesTheFilesItImports) {
     DeleteFileW((missing + L"\\feed.alc").c_str());
     CHECK(store::CommitComponent(t, kIdB, missing) == commit::kFailed);
     // Packed, the same.
-    const std::vector<package::Item> items = {{"component.alc", L"", Bytes(alcText)}, {"feed.alc", L"", Bytes(feedText)}};
+    const std::vector<package::Item> items = {{"component.alc", L"", Bytes(alcText)}, {"feed.alc", L"", Bytes(feedText)},
+                                              ManifestFor(alcText, {{L"feed.alc", feedText}})};
     std::vector<uint8_t> zip;
     std::wstring why;
     CHECK(package::WriteToMemory(items, &zip, &why));
@@ -1476,8 +1500,8 @@ TEST(ThemePackageCarriesFormat2Component) {
     std::vector<uint8_t> zip;
     CHECK(package::WriteToMemory(items, &zip, &why));
 
-    // Inside: the theme names the component by its archive, which holds component.alc, the assets and
-    // the module, and not the bitmaps decoded from the assets.
+    // Inside: the theme names the component by its archive, which holds component.alc, the assets,
+    // the module and the manifest packing writes, and not the bitmaps decoded from the assets.
     package::Reader reader;
     CHECK(reader.OpenBytes(zip, &why));
     std::vector<uint8_t> bytes;
@@ -1491,7 +1515,15 @@ TEST(ThemePackageCarriesFormat2Component) {
     std::vector<std::string> names;
     for (const package::Entry &e : inner.Entries()) names.push_back(e.name);
     std::sort(names.begin(), names.end());
-    CHECK((names == std::vector<std::string>{"assets/sub/dot.png", "assets/sun.svg", "component.alc", "lib/util.lua"}));
+    CHECK((names == std::vector<std::string>{"assets/sub/dot.png", "assets/sun.svg", "component.alc", "lib/util.lua", "manifest.json"}));
+    // The manifest says what the component says, as packing it would.
+    std::vector<uint8_t> innerAlc, innerManifest;
+    CHECK(inner.Read(*inner.Find("component.alc"), alc::kMaxBytes, &innerAlc, &why) &&
+          inner.Read(*inner.Find("manifest.json"), manifest::kMaxBytes, &innerManifest, &why));
+    alc::Component parsedSky;
+    CHECK(alc::Parse(Text(innerAlc), &parsedSky, &why));
+    CHECK(alc::CheckManifest(parsedSky, Text(innerAlc), Text(innerManifest), &why));
+    CHECK(Text(innerManifest) == alc::PackageManifest(parsedSky, alcText));
 
     // Imported here again, the component installed already is used again.
     const std::wstring file = scratch + L"\\sky.altheme";

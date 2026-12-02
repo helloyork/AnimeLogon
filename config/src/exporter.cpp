@@ -7,6 +7,7 @@
 #include <map>
 #include <set>
 
+#include "animelogon/alcmanifest.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
@@ -92,6 +93,14 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
             if (c.folder.empty() || !Format2Files(c.folder, &names, package::kMaxComponentEntries - 1))
                 return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": its files cannot be listed");
             std::vector<package::Item> parts{{"component.alc", c.folder + L"\\component.alc", {}}};
+            // What the component says of itself, as packing it writes it (an import refuses an
+            // .alcomp without it).
+            std::vector<uint8_t> alcBytes;
+            if (!secure::ReadFileBytes(c.folder + L"\\component.alc", &alcBytes, alc::kMaxBytes))
+                return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": component.alc cannot be read");
+            const std::string manifest =
+                alc::PackageManifest(*c.format2, std::string_view((const char *)alcBytes.data(), alcBytes.size()));
+            parts.push_back({"manifest.json", L"", Bytes(manifest)});
             for (const std::wstring &name : names) {
                 std::wstring native = name;
                 std::replace(native.begin(), native.end(), L'/', L'\\');

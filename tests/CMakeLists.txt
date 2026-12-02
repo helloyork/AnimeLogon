@@ -249,6 +249,8 @@ target_sources(animelogon_tests PRIVATE builtins_tests.cpp)
 # The parser program's checks, packing, templates and schema, and the protocol alc speaks with it;
 # and alc's own reading of an author's folders.
 target_sources(animelogon_tests PRIVATE parser_tests.cpp alccli_tests.cpp)
+# The manifest.json packing writes into an .alcomp, which an import checks.
+target_sources(animelogon_tests PRIVATE manifest_tests.cpp)
 target_link_libraries(animelogon_tests PRIVATE animelogon_checker alc_project)
 
 # What the installer registers so that .altheme files open in AnimeLogon, against a registry in

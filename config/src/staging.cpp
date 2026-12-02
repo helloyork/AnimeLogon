@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "animelogon/alc.h"
+#include "animelogon/alcmanifest.h"
 #include "animelogon/autocolor.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/channels.h"
@@ -761,27 +762,34 @@ bool GatherImports(const std::wstring &folder, std::vector<std::pair<std::wstrin
 
 using Files = std::vector<std::pair<std::wstring, std::vector<uint8_t>>>;
 
-// component.alc and the assets and modules of a component archive (package.h).
-bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes, Files *files, std::wstring *why) {
+// component.alc, the assets and modules, and the manifest.json of a component archive (package.h).
+// An archive without a manifest is refused: every writer of one writes it (alc::PackageManifest).
+bool FromArchive(const package::Reader &archive, std::vector<uint8_t> *alcBytes, Files *files, std::string *manifest, std::wstring *why) {
+    bool manifested = false;
     for (const package::Entry &e : archive.Entries()) {
         if (e.kind == package::Kind::Preview) continue;
-        if (e.kind != package::Kind::Alc && e.kind != package::Kind::Part) return *why = L"it is not a component archive", false;
+        if (e.kind != package::Kind::Alc && e.kind != package::Kind::Part && e.kind != package::Kind::Manifest)
+            return *why = L"it is not a component archive", false;
         std::vector<uint8_t> bytes;
-        if (!archive.Read(e, e.kind == package::Kind::Alc ? alc::kMaxBytes : package::kMaxPartBytes, &bytes, why)) return false;
+        const size_t limit = e.kind == package::Kind::Alc ? alc::kMaxBytes : e.kind == package::Kind::Manifest ? manifest::kMaxBytes : package::kMaxPartBytes;
+        if (!archive.Read(e, limit, &bytes, why)) return false;
         if (e.kind == package::Kind::Alc) *alcBytes = std::move(bytes);
+        else if (e.kind == package::Kind::Manifest) manifest->assign(bytes.begin(), bytes.end()), manifested = true;
         else files->emplace_back(std::wstring(e.name.begin(), e.name.end()), std::move(bytes));
     }
+    if (!manifested) return *why = L"it has no manifest.json, which packing a component writes into it (parser pack, or the AnimeLogon app's export)", false;
     return true;
 }
 
-Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir);
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest = nullptr);
 
 Result PackedFormatTwo(const package::Reader &archive, const std::wstring &dir) {
     std::vector<uint8_t> alcBytes;
     Files files;
+    std::string manifest;
     std::wstring why;
-    if (!FromArchive(archive, &alcBytes, &files, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
-    return WriteFormatTwo(alcBytes, files, dir);
+    if (!FromArchive(archive, &alcBytes, &files, &manifest, &why)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    return WriteFormatTwo(alcBytes, files, dir, &manifest);
 }
 
 Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
@@ -804,8 +812,9 @@ Result FormatTwo(const std::wstring &source, const std::wstring &dir) {
 }
 
 // The component as --commit-component takes it: component.alc, the files it imports, its assets and
-// modules, and each asset decoded into the canonical bitmap the logon screen reads.
-Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir) {
+// modules, and each asset decoded into the canonical bitmap the logon screen reads. From a package,
+// `manifest` is its manifest.json, which must say what the component read here says of itself.
+Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, const std::wstring &dir, const std::string *manifest) {
     std::wstring why;
     alc::Component parsed;
     const alc::Imports imports = [&files](const std::wstring &name, std::string *utf8, std::wstring *said) {
@@ -814,7 +823,9 @@ Result WriteFormatTwo(const std::vector<uint8_t> &alcBytes, const Files &files, 
         if (said) *said = L"there is no such file beside component.alc";
         return false;
     };
-    if (!alc::Parse(std::string_view((const char *)alcBytes.data(), alcBytes.size()), &parsed, &why, imports))
+    const std::string_view alcText((const char *)alcBytes.data(), alcBytes.size());
+    if (!alc::Parse(alcText, &parsed, &why, imports)) return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
+    if (manifest && !alc::CheckManifest(parsed, alcText, *manifest, &why))
         return Error(animelogon::i18n::Tr("component.error.invalid", {{L"why", why}}));
     // A .alc file beside it that it does not import is a mistake, not something to carry along.
     for (const auto &[name, bytes] : files)

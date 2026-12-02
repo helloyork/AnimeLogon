@@ -6,6 +6,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/manifest.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/scenegraph.h"
@@ -153,6 +154,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Font: return files::kMaxFontBytes;
     case Kind::Alc: return alc::kMaxBytes;
     case Kind::Part: return extension == "lua" ? kMaxLuaBytes : extension == "alc" ? alc::kMaxBytes : kMaxPartBytes;
+    case Kind::Manifest: return manifest::kMaxBytes;
     case Kind::Asset:
         if (extension == "hlsl") return scenegraph::kMaxShaderBytes;
         if (extension == "json") return scenegraph::kMaxLottieBytes;
@@ -177,6 +179,7 @@ int Rank(Kind kind) {
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
     case Kind::Alc: return 0;
+    case Kind::Manifest: return 0;
     case Kind::Part: return 1;
     case Kind::PluginManifest: return 0;
     case Kind::PluginSignature: return 1;
@@ -233,9 +236,10 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         else return true;
         return false;
     }
-    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0;
+    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0, manifests = 0;
     for (Kind k : kinds) {
         alcs += k == Kind::Alc;
+        manifests += k == Kind::Manifest;
         parts += k == Kind::Part;
         themes += k == Kind::Theme;
         wallpapers += k == Kind::Wallpaper;
@@ -245,13 +249,15 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         music += k == Kind::Music;
         fonts += k == Kind::Font;
     }
-    if (alcs || parts) {
+    if (alcs || parts || manifests) {
         const size_t previews = (size_t)std::count(kinds.begin(), kinds.end(), Kind::Preview);
-        if (alcs == 1 && previews <= 1 && alcs + parts + previews == kinds.size() && kinds.size() <= kMaxComponentEntries)
+        if (alcs == 1 && previews <= 1 && manifests <= 1 && alcs + parts + previews + manifests == kinds.size() &&
+            kinds.size() <= kMaxComponentEntries)
             return true;
         *why = alcs != 1 ? L"component files require one component.alc"
                : kinds.size() > kMaxComponentEntries ? Format(L"has %zu entries, more than %zu", kinds.size(), kMaxComponentEntries)
-                                                     : L"a component archive holds only component.alc, the .alc files it imports, assets/, lib/ and preview.png";
+                                                     : L"a component archive holds only component.alc, the .alc files it imports, assets/, lib/, "
+                                                       L"manifest.json and preview.png";
         return false;
     }
     if (scenes == 1 && themes == 0 && components == 0 && fonts == 0) return true;
@@ -552,6 +558,7 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (IsFontEntry(name)) k = Kind::Font;
     else if (name.size() > 64) return false;
     else if (wide == L"component.alc") k = Kind::Alc;
+    else if (wide == L"manifest.json") k = Kind::Manifest;
     else if (alc::IsImportName(wide)) k = Kind::Part;
     else if (IsModuleName(wide)) k = Kind::Part;
     else if (wide == L"theme.xml") k = Kind::Theme;

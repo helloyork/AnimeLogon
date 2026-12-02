@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/alcmanifest.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/image.h"
 #include "animelogon/package.h"
@@ -161,16 +162,22 @@ std::string WindowsFont(const wchar_t *name) {
     return std::string(bytes.begin(), bytes.end());
 }
 
-// A format 2 component, packed as a theme package carries one: an .alcomp of component.alc.
+// A format 2 component, packed as a theme package carries one: an .alcomp of component.alc and the
+// manifest.json packing writes.
 std::string Alcomp() {
     const std::string alc =
         "<meta format=\"2\" name=\"Clock\" author=\"Test\"/>\n"
         "<settings>\n  <font id=\"font\" label=\"Font\" default=\"\"/>\n</settings>\n"
         "<div anchor=\"top\" size=\"12\" style=\"width: 4em; height: 2em\">\n"
         "  <span style:font-family={Settings.font ~= '' and Settings.font or nil}>{Time.text}</span>\n</div>\n";
-    std::vector<uint8_t> out;
+    alc::Component c;
     std::wstring why;
-    package::WriteToMemory({{"component.alc", L"", std::vector<uint8_t>(alc.begin(), alc.end())}}, &out, &why);
+    alc::Parse(alc, &c, &why);
+    const std::string manifest = alc::PackageManifest(c, alc);
+    std::vector<uint8_t> out;
+    package::WriteToMemory({{"component.alc", L"", std::vector<uint8_t>(alc.begin(), alc.end())},
+                            {"manifest.json", L"", std::vector<uint8_t>(manifest.begin(), manifest.end())}},
+                           &out, &why);
     return std::string(out.begin(), out.end());
 }
 

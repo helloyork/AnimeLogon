@@ -36,6 +36,9 @@
 //   assets/...                      its images and sounds (alc::IsAssetPath); each at most kMaxPartBytes
 //   lib/<name>.lua                  modules its scripts require, <name> matching [a-z0-9_]{1,32};
 //                                   each at most kMaxLuaBytes
+//   manifest.json                   at most one, at most manifest::kMaxBytes: what the component
+//                                   says of itself, for showing without reading it (manifest.h).
+//                                   The reader takes an archive without one; an import does not.
 //   preview.png                     optional
 // with at most kMaxComponentEntries entries. Neither kind of archive may hold the other's files.
 //
@@ -94,11 +97,12 @@ constexpr uint32_t kMaxMusicBytes = 256 * 1024 * 1024;
 // A format 2 component inside a theme package: what importing one on its own stages at most.
 constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 
-// Alc and Part: a component archive's component.alc, and the files it imports, its assets and modules.
+// Alc and Part: a component archive's component.alc, and the files it imports, its assets and modules;
+// Manifest its manifest.json.
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
 // Font: a theme package's font file.
-enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font };
+enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font, Manifest };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;

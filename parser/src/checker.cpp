@@ -15,6 +15,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
+#include "animelogon/alcmanifest.h"
 #include "animelogon/capabilities.h"
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
@@ -251,6 +252,7 @@ bool FromArchive(const fs::path &file, Contents *c, Report *r) {
 using Files = std::map<std::string, std::vector<uint8_t>>;
 
 void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std::shared_ptr<alc::Component> *out = nullptr);
+void CheckPackedManifest(const Files &files, const alc::Component &c, Report *r);
 
 // What staging::Package (config/src/staging.cpp) checks before it stages a package, the wallpaper
 // itself aside, and then the values theme.xml sets against the components it places.
@@ -349,6 +351,7 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
             std::wstring ownSummary;
             std::shared_ptr<alc::Component> parsed;
             CheckFormat2Files(files, &own, &ownSummary, &parsed);
+            if (parsed) CheckPackedManifest(files, *parsed, &own);
             r->Take(file, own);
             if (parsed && !own.Refused()) components[file] = skin::FromFormat2(parsed, L"");
             continue;
@@ -418,6 +421,11 @@ bool Format2Files(const fs::path &path, Files *files, Report *r) {
         std::string name;
         for (wchar_t c : rel) name.push_back(c >= 0x20 && c <= 0x7E ? (char)c : '?');
         package::Kind kind;
+        if (package::Classify(name, &kind) && kind == package::Kind::Manifest) {
+            r->Error(L"manifest.json", L"manifest.json is written when the component is packed, from what component.alc says: a "
+                                       L"component's folder holds none (take it out)");
+            continue;
+        }
         if (!package::Classify(name, &kind) || (kind != package::Kind::Alc && kind != package::Kind::Part && kind != package::Kind::Preview))
             continue;  // the folder may hold notes and sources besides
         if (kind == package::Kind::Alc && !folderGiven) continue;  // the file given stands for it
@@ -777,6 +785,21 @@ bool HasFile(const fs::path &folder, const wchar_t *name) {
     return fs::is_regular_file(folder / name, ec);
 }
 
+// A packed component's manifest.json, which the import requires and compares with the component it
+// reads (alctext.h CheckManifest).
+void CheckPackedManifest(const Files &files, const alc::Component &c, Report *r) {
+    const auto alcFile = files.find("component.alc");
+    const auto manifest = files.find("manifest.json");
+    if (alcFile == files.end()) return;
+    if (manifest == files.end())
+        return r->Error(L"manifest.json", L"the package has no manifest.json, which packing writes into it: the import refuses it (pack "
+                                          L"the component's folder with alc pack)");
+    std::wstring why;
+    if (!alc::CheckManifest(c, std::string_view((const char *)alcFile->second.data(), alcFile->second.size()),
+                            std::string_view((const char *)manifest->second.data(), manifest->second.size()), &why))
+        r->Error(L"manifest.json", why + L": the import refuses the package (pack it again with alc pack)");
+}
+
 }  // namespace
 
 std::mutex &LottieLock() {
@@ -799,7 +822,9 @@ Result Check(const fs::path &path) {
         result.kind = Kind::Component;
         result.format = 2;
         Files files;
-        if (Format2Files(path, &files, r)) CheckFormat2Files(files, r, &result.summary);
+        std::shared_ptr<alc::Component> parsed;
+        if (Format2Files(path, &files, r)) CheckFormat2Files(files, r, &result.summary, &parsed);
+        if (parsed && _wcsicmp(ext.c_str(), L".alcomp") == 0) CheckPackedManifest(files, *parsed, r);
     } else if (folder || path.filename() == L"theme.xml") {
         // A theme.xml is checked with the folder it is in, as the package it belongs to.
         const fs::path dir = folder ? path : fs::absolute(path, ec).parent_path();
@@ -853,8 +878,13 @@ Result Pack(const fs::path &folder, const fs::path &out) {
             return result;
         }
         Files files;
-        if (Format2Files(folder, &files, r)) CheckFormat2Files(files, r, &result.summary);
-        if (r->Refused()) return result;
+        std::shared_ptr<alc::Component> parsed;
+        if (Format2Files(folder, &files, r)) CheckFormat2Files(files, r, &result.summary, &parsed);
+        if (r->Refused() || !parsed) return result;
+        // What the component says of itself, for whatever shows the package without reading it.
+        const std::vector<uint8_t> &alcBytes = files.at("component.alc");
+        const std::string manifest = alc::PackageManifest(*parsed, std::string_view((const char *)alcBytes.data(), alcBytes.size()));
+        items.push_back({"manifest.json", L"", std::vector<uint8_t>(manifest.begin(), manifest.end())});
         for (auto &[name, bytes] : files) items.push_back({name, L"", std::move(bytes)});
     } else if (HasFile(folder, L"theme.xml")) {
         result.kind = Kind::Theme;
