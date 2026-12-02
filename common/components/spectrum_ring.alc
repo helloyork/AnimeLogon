@@ -1,0 +1,135 @@
+<meta format="2" lang="zh-CN" description="以环形排列的柱形显示正在播放的声音的频谱，中心可显示封面。" name="环形频谱" author="AnimeLogon" category="media" paused="pause"/>
+<!-- The sound the output device is playing, as bars round a circle in the middle of the screen: what
+     plays in the signed-in person's session while their screen is locked, and the wallpaper's own
+     sound track when it has one. The bars grow out from an inner circle, in from the outer one, or
+     both ways from between the two; at rest, while nothing is heard, they lie low. In the middle, as
+     set: the cover of what plays (a plain circle when there is none, as on the sign-in screen at
+     startup, where nothing of the person's plays), a plain circle, or nothing.
+
+     The bars are a <spectrum mode="ring">: its box is square, as wide as the ring, and the inner
+     circle's radius is its `inner` share of the outer one's. The middle is placed over it, as large
+     as the inner circle allows. Where the energy saver pauses the components' animation, the whole
+     component holds still (paused="pause").
+
+     AnimeLogon's own ring spectrum, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. -->
+
+<settings>
+  <colors id="colors" label="颜色" detail="渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
+  <choice id="gradient" label="渐变方向" detail="沿柱形时自柱形根部向顶端；水平时自左向右；按高度时每个柱形取其高度对应的颜色。" default="vertical">
+    <option value="vertical" label="沿柱形"/>
+    <option value="horizontal" label="水平"/>
+    <option value="level" label="按高度"/>
+  </choice>
+  <number id="flow" label="颜色流动" detail="颜色沿渐变方向往返一次所需的秒数；为 0 时不流动。" default="0" min="0" max="30" step="0.5" unit="seconds" zero="none"/>
+  <choice id="direction" label="方向" detail="频段自内圆向外伸展、自外圆向内伸展，或自两圆之间向两侧伸展。" default="up">
+    <option value="up" label="向外"/>
+    <option value="down" label="向内"/>
+    <option value="both" label="双向"/>
+  </choice>
+  <number id="bands" label="频段数量" default="72" min="8" max="128" step="1"/>
+  <number id="sensitivity" label="灵敏度" detail="数值越大，较轻的声音也会使频段升得越高。" default="1" min="0.1" max="5" step="0.05"/>
+  <number id="smoothing" label="平滑度" detail="数值越大，频段的升降越平缓。" default="0.5" min="0" max="0.95" step="0.01"/>
+  <toggle id="hide" label="无声音时隐藏" detail="没有声音播放时，频谱淡出。" default="false">
+    <number id="idle_opacity" label="无声音时的不透明度" detail="相对于不透明度；为 0 时，无声音时不显示频谱。" while="off"
+            default="1" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <choice id="center" label="中心" detail="封面：显示正在播放的封面，没有封面时显示纯色圆。" default="cover">
+      <option value="cover" label="封面"/>
+      <option value="circle" label="纯色圆"/>
+      <option value="none" label="无"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="spectrum" label="频谱">
+      <number id="size" label="直径" detail="频谱外圆的直径，相对于组件大小。" default="3" min="0.5" max="12" step="0.05" unit="em"/>
+      <number id="inner" label="内圆半径" detail="以外圆半径的比例计。" default="0.52" min="0.1" max="0.9" step="0.01" unit="percent"/>
+      <choice id="bass" label="低频位置" detail="低频位于底部时，频谱左右对称。" default="middle">
+        <option value="middle" label="底部，左右对称"/>
+        <option value="left" label="顶部，顺时针排列"/>
+        <option value="right" label="顶部，逆时针排列"/>
+      </choice>
+      <number id="gap" label="间隔" detail="相邻柱形之间的间隔，以每个频段在内圆上所占宽度的比例计。" default="0.4" min="0" max="0.9" step="0.01" unit="percent"/>
+      <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
+      <number id="floor" label="最小高度" detail="无声音时各频段的高度，以内外圆之间距离的比例计。" default="0.06" min="0" max="0.5" step="0.005" unit="percent"/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="peak" label="峰值标记" detail="柱形外侧短暂停留后回落的标记的不透明度；为 0 时不显示。" default="0" min="0" max="1" step="0.01"
+              unit="percent" zero="none"/>
+      <number id="low" label="最低频率" detail="以赫兹计。" default="40" min="20" max="1000" step="5" unit="hz"/>
+      <number id="high" label="最高频率" detail="以赫兹计。" default="16000" min="1000" max="20000" step="100" unit="hz"/>
+    </group>
+    <group id="center" label="中心">
+      <number id="size" label="大小" detail="中心的直径，以内圆直径的比例计。" default="0.86" min="0.2" max="1" step="0.01" unit="percent"/>
+      <color id="color" label="颜色" detail="纯色圆的颜色，以及显示封面但没有封面时的颜色。" default="#101218"/>
+      <number id="opacity" label="不透明度" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="border" label="边框宽度" detail="为 0 时不显示边框。相对于组件大小。" default="0" min="0" max="0.3" step="0.005" unit="em" zero="none"/>
+      <color id="border_color" label="边框颜色" default="#FFFFFF"/>
+      <number id="border_opacity" label="边框不透明度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+    </group>
+    <shadow opacity="0.25" blur="0.06" y="0.02"/>
+    <backdrop/>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <media allow="cover" description="在频谱中心显示正在播放的封面"/>
+</permissions>
+
+<!-- The ring's diameter in rem, and the middle's: a share of the inner circle's. -->
+{@const D = Settings.spectrum.size}
+{@const middle = D * Settings.spectrum.inner * Settings.center.size}
+{@const center = Settings.content.center}
+{@const cover = center == "cover" and Media.cover or nil}
+
+<div anchor="center"
+     size="12"
+     margin="4.5"
+     extend="animation shadow backdrop reflection"
+     style="opacity: {Settings.opacity}">
+  <div class="ring" style="width: {D}rem; height: {D}rem">
+    <spectrum mode="ring"
+          bands={Settings.bands}
+          direction={Settings.direction}
+          inner={Settings.spectrum.inner}
+          colors={Settings.colors}
+          gradient={Settings.gradient}
+          flow={Settings.flow}
+          sensitivity={Settings.sensitivity}
+          smoothing={Settings.smoothing}
+          idle-opacity={Settings.hide and 0 or Settings.idle_opacity}
+          bass={Settings.spectrum.bass}
+          gap={Settings.spectrum.gap}
+          radius={Settings.spectrum.radius}
+          floor={Settings.spectrum.floor}
+          peak={Settings.spectrum.peak}
+          low={Settings.spectrum.low}
+          high={Settings.spectrum.high}
+          style="width: {D}rem; opacity: {Settings.spectrum.opacity}"/>
+    <!-- The middle: the cover, or a plain circle, with its border if it has one. -->
+    {#if center ~= "none"}
+      <span class="middle"
+            style="width: {middle}rem; height: {middle}rem; opacity: {Settings.center.opacity}; background: {Settings.center.color}"
+            style:border={Settings.center.border > 0 and (Settings.center.border .. 'rem solid color-mix(in srgb, ' .. Settings.center.border_color .. ' ' .. round(Settings.center.border_opacity * 100) .. '%, transparent)') or nil}>
+        {#if cover}
+          <img class="cover" src={cover}/>
+        {/if}
+      </span>
+    {/if}
+  </div>
+</div>
+
+<style>
+  /* The ring's square, the spectrum filling it and the middle over its centre. */
+  .ring { position: relative; }
+  spectrum { display: block; position: absolute; left: 0; top: 0; }
+  .middle { position: absolute; left: 50%; top: 50%; translate: -50% -50%; border-radius: 50%; overflow: hidden; box-sizing: border-box; }
+  .cover { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
+</style>
