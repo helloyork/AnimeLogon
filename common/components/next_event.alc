@@ -1,0 +1,230 @@
+<meta format="2" name="下一个日程" author="AnimeLogon" category="tasks"/>
+<!-- The signed-in person's next event within a week, beside a bar of the accent colour: its title on
+     one line, and under it when it starts and, if it has one, where. When it starts reads, in the
+     clock's language (Simplified and Traditional Chinese, Japanese, and English for any other): in
+     so many minutes or hours today; "starting soon", in the accent colour, within a set number of
+     minutes of its start; "now" once it has started; tomorrow or the day of the week with the time
+     after today; and "all day" for an all-day event.
+
+     The calendar is the signed-in person's, read only on their own lock screen and only where
+     Windows' privacy settings let apps read calendars. With no event coming, nothing -- or, if
+     switched on, a line saying there is none. On the sign-in screen at startup nobody is signed in,
+     so nothing is shown at all.
+
+     AnimeLogon's own next event, written only with what any component may write, so that it can be
+     the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <color id="accent" label="强调色" detail="竖条和「即将开始」「进行中」的颜色。" default={Settings.color}/>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明圆角底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="location" label="地点" detail="显示在开始时间之后。" default="true"/>
+    <toggle id="empty" label="没有日程时显示提示" detail="近期没有日程时显示「近期没有日程」。" default="false"/>
+    <number id="soon" label="即将开始提示" detail="日程开始前的此段时间内，以强调色显示「即将开始」；为 0 时不提示。以分钟计。" default="15" min="0" max="120" step="1" zero="none"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="右对齐时竖条位于文字右侧。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="bar" label="竖条" toggle={Settings.bar.show}>
+      <toggle id="show" label="显示" detail="关闭后不显示竖条，也不占位。" default="true"/>
+      <number id="width" label="粗细" detail="相对于组件大小。" default="0.09" min="0.02" max="0.5" step="0.005" unit="em"/>
+      <number id="radius" label="圆角" detail="0 为直角，0.5 为半圆形端点。" default="0.5" min="0" max="0.5" step="0.01"/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="space" label="间距" detail="竖条与文字之间的距离，相对于组件大小。" default="0.4" min="0" max="2" step="0.01" unit="em"/>
+    </group>
+    <group id="title" label="标题">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="9" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="detail" label="时间与地点">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" detail="「即将开始」「进行中」始终为 100%。" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="与上一行的距离，相对于组件大小。" default="0.36" min="-1" max="2" step="0.01" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <number id="max" label="最大宽度" detail="地点超出时以省略号截断；为 0 时不限制。相对于组件大小。" default="9" min="0" max="30" step="0.1" unit="em" zero="none"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.05" opacity="0.5" y="0.025"/>
+    <shadow id="halo" label="外围阴影" blur="0.35" opacity="0.22" y="0.06"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="plate">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#101218"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.45" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="内容到底板左右边缘的距离，相对于组件大小。" default="0.6" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="内容到底板上下边缘的距离，相对于组件大小。" default="0.5" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<permissions>
+  <calendar allow="read" description="显示下一个日程的标题、开始时间和地点"/>
+</permissions>
+
+<!-- The clock's language, as the component's own words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- Its words: before and after a number of minutes or hours, and the rest. English counts hours as
+     one hour or so many hours. -->
+{@const say = hant and {minPre = "", min = " 分鐘後", hourPre = "", hour = " 小時後", hours = " 小時後", tomorrow = "明天", allDay = "全天", now = "進行中", soon = "即將開始", none = "近期沒有行程"}
+         or zh and {minPre = "", min = " 分钟后", hourPre = "", hour = " 小时后", hours = " 小时后", tomorrow = "明天", allDay = "全天", now = "进行中", soon = "即将开始", none = "近期没有日程"}
+         or ja and {minPre = "", min = "分後", hourPre = "", hour = "時間後", hours = "時間後", tomorrow = "明日", allDay = "終日", now = "進行中", soon = "まもなく開始", none = "近日の予定はありません"}
+         or {minPre = "In ", min = " min", hourPre = "In ", hour = " hour", hours = " hours", tomorrow = "Tomorrow", allDay = "All day", now = "Now", soon = "Starting soon", none = "No upcoming events"}}
+
+<!-- The event, only on the signed-in person's own lock screen. -->
+{@const here = Session.state == "locked"}
+{@const has = here and (Calendar.title or "") ~= ""}
+<!-- Minutes until it starts, and from the start of today to its start: under a day is today, under
+     two tomorrow. -->
+{@const m = Calendar.minutes or 0}
+{@const fromMidnight = (Time.hour or 0) * 60 + (Time.minute or 0) + m}
+{@const today = Calendar.today or Calendar.ongoing or fromMidnight < 1440}
+{@const tomorrow = not today and fromMidnight < 2880}
+{@const day = today and "" or tomorrow and say.tomorrow or (Calendar.dayname or "")}
+<!-- In so many minutes, or hours rounded to the nearest. -->
+{@const hours = math.floor((m + 30) / 60)}
+{@const rel = m < 60 and (say.minPre .. m .. say.min) or (say.hourPre .. hours .. (hours == 1 and say.hour or say.hours))}
+<!-- Starting soon, or started: said in the accent colour. -->
+{@const soon = has and not Calendar.allDay and not Calendar.ongoing and today and Settings.content.soon > 0 and m <= Settings.content.soon}
+{@const urgent = has and not Calendar.allDay and (Calendar.ongoing or soon)}
+{@const when = Calendar.allDay and (day ~= "" and (day .. " · " .. say.allDay) or say.allDay)
+            or Calendar.ongoing and say.now
+            or soon and (say.soon .. " · " .. rel)
+            or today and rel
+            or (day .. " " .. (Calendar.time or ""))}
+{@const align = Settings.layout.align ~= "auto" and Settings.layout.align or "left"}
+
+{#if has or (here and Settings.content.empty)}
+  <div anchor="top-left"
+     size="2.6"
+     margin="10"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:flip={align == 'right'}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; text-align: {align}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --space: {Settings.bar.show and Settings.bar.space or 0}rem">
+    <!-- The bar beside the words, as tall as they are; fainter when there is no event. -->
+    {#if Settings.bar.show}
+      <span class="bar" style="width: max(1px, {Settings.bar.width}rem); border-radius: {Settings.bar.radius * Settings.bar.width}rem; background: {Settings.accent}; opacity: {has and Settings.bar.opacity or Settings.bar.opacity * 0.5}"></span>
+    {/if}
+    <div class="words">
+      {#if has}
+        <div class="row">
+          <span class="text" class:capped={Settings.title.max > 0} style:max-width={Settings.title.max > 0 and (Settings.title.max .. 'rem') or nil} style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+            style="font-weight: {Settings.title.weight}; font-size: {Settings.title.size}rem; color: {Settings.title.color}; opacity: {Settings.title.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-variant-numeric: {Settings.title.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{Calendar.title}</span>
+        </div>
+        <!-- When it starts, then where; the place is what is cut short. -->
+        <div class="row" style="--gap: {Settings.detail.gap}rem">
+          <span class="text" style:font-family={Settings.detail.font ~= '' and ('"' .. Settings.detail.font .. '"') or nil}
+            style="font-weight: {urgent and math.max(Settings.detail.weight, 600) or Settings.detail.weight}; font-size: {Settings.detail.size}rem; color: {urgent and Settings.accent or Settings.detail.color}; opacity: {urgent and 1 or Settings.detail.opacity}; letter-spacing: {Settings.detail.tracking}em; vertical-align: {Settings.detail.rise}rem; font-variant-numeric: {Settings.detail.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.detail.style}; text-transform: {Settings.detail.case == 'upper' and 'uppercase' or Settings.detail.case == 'lower' and 'lowercase' or 'none'}">{when}</span>
+          {#if Settings.content.location and (Calendar.location or '') ~= ''}
+            <span class="text" class:capped={Settings.detail.max > 0} style:max-width={Settings.detail.max > 0 and (Settings.detail.max .. 'rem') or nil} style:font-family={Settings.detail.font ~= '' and ('"' .. Settings.detail.font .. '"') or nil}
+              style="font-weight: {Settings.detail.weight}; font-size: {Settings.detail.size}rem; color: {Settings.detail.color}; opacity: {Settings.detail.opacity}; letter-spacing: {Settings.detail.tracking}em; vertical-align: {Settings.detail.rise}rem; font-variant-numeric: {Settings.detail.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.detail.style}; text-transform: {Settings.detail.case == 'upper' and 'uppercase' or Settings.detail.case == 'lower' and 'lowercase' or 'none'}">{"  ·  " .. Calendar.location}</span>
+          {/if}
+        </div>
+      {:else}
+        <!-- Nothing coming: the hint, where a title would be, as light as the line under one. -->
+        <div class="row">
+          <span class="text" style:font-family={Settings.title.font ~= '' and ('"' .. Settings.title.font .. '"') or nil}
+            style="font-weight: {Settings.detail.weight}; font-size: {Settings.title.size}rem; color: {Settings.detail.color}; opacity: {Settings.detail.opacity}; letter-spacing: {Settings.title.tracking}em; vertical-align: {Settings.title.rise}rem; font-style: {Settings.title.style}; text-transform: {Settings.title.case == 'upper' and 'uppercase' or Settings.title.case == 'lower' and 'lowercase' or 'none'}">{say.none}</span>
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+<style>
+  /* The bar, then the words; set right, the bar is on their right. */
+  .panel { display: flex; align-items: stretch; gap: var(--space, 0); }
+  .panel.flip { flex-direction: row-reverse; }
+  .bar { flex: none; }
+  .words { display: flex; flex-direction: column; }
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Cut short with an ellipsis where it is wider than its most; what it clips reaches a little past
+     its box, so that letters reaching above their capitals, below the baseline or past their
+     advance are not cut. */
+  .capped { overflow: clip; overflow-clip-margin: 0.4em; text-overflow: ellipsis; }
+
+  /* The shade: a soft glow fading out well past the words, or a plate around them. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-40% - 1.5rem) calc(-30% - 1.5rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>
