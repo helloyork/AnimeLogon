@@ -157,13 +157,18 @@ private:
 // What a screen asks to run: a component, its blocks as they are, its placements there.
 struct Run {
     std::wstring component;
-    std::wstring directory;  // where it is installed
+    std::wstring directory;  // where it is installed; for a built-in component, its data folder
     expr::Value store, priv;
     std::vector<Instance> instances;
     bool network = false;               // its backend may use the network (a lock screen's only)
     SecretValues secrets;               // its secrets filled in, with their values (Secret.<id>)
     expr::Value locale;                 // what its script reads as Locale (Message::locale)
 };
+
+// The backend of the component a screen runs: a built-in component's from its source as built in
+// (components.h BuiltInSource), which imports nothing and has no lib modules; any other's from
+// `run.directory`, as LoadScript reads it.
+bool LoadScript(const Run &run, bool trusted, Script *out, std::wstring *why);
 
 class Manager {
 public:

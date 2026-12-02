@@ -7,6 +7,12 @@
 // "battery", "media" and "countdown" show the battery, what is playing and the days to a date;
 // "spectrum" the sound the output device plays. Each is a format 2 component written in
 // common/components/<id>.alc. Imported ones have 16 lowercase hex digits.
+//
+// A built-in component keeps its own data (componentdata.h: its store, its backend's private block,
+// its scripts' keep, its secrets, its pictures) as an imported one does, in components\<id>\ under its
+// word id, which no imported component can have. That folder holds the data alone, never a
+// component.alc: it is made when the data is first written, nothing lists it as an installed component,
+// and it goes when AnimeLogon is uninstalled.
 #pragma once
 
 #include <cstdint>
@@ -29,6 +35,14 @@ bool BuiltInComponent(const std::wstring &id, skin::Skin *component);
 // A built-in component's source: its component.alc as it is built in (common/components/). False for
 // any other id.
 bool BuiltInSource(const std::wstring &id, std::string *utf8);
+// For tests alone, never called by the programs: makes `id` one more built-in component, after those
+// built in, with `source` as its component.alc, until RemoveBuiltInForTests -- so that a test can run a
+// built-in component with scripts and data through the same paths as the real ones, whatever those are.
+// Call both while nothing reads the built-in components on another thread. False when `id` is a
+// component id already (a built-in one's, or 16 hex digits).
+bool AddBuiltInForTests(const std::wstring &id, std::string source);
+// Takes away a built-in component AddBuiltInForTests made; any other id is left alone.
+void RemoveBuiltInForTests(const std::wstring &id);
 
 // The keys a built-in component's values were kept under before it was written in format 2, each
 // with the key that value is kept under now: (old, new), in the order they are moved. Empty for a
@@ -48,6 +62,7 @@ bool IsComponentId(const std::wstring &id);
 std::wstring NewComponentId();
 
 std::wstring ComponentsDir();
+// An imported component's folder; a built-in one's data folder (see above).
 std::wstring ComponentDir(const std::wstring &id);
 std::wstring ComponentFilePath(const std::wstring &id);  // component.xml
 std::wstring ComponentAlcPath(const std::wstring &id);   // component.alc: a format 2 component (alc.h)
@@ -55,6 +70,15 @@ std::wstring ComponentAlcPath(const std::wstring &id);   // component.alc: a for
 // The component `id` names: a built-in one, or an entry of components\ that is an
 // administrators-only file (secure::IsTrusted) and parses. `why` says what was wrong.
 bool LoadComponent(const std::wstring &id, skin::Skin *component, std::wstring *why = nullptr);
+
+// The component.alc of the format 2 component `id` as the programs that run its scripts read it:
+// `expanded` gets it with every file it imports in place (alc::Parse), whose hash the counts of its
+// scripts' crashes are kept against; `parsed` (optional) the component. A built-in component's is its
+// source as built in, which imports nothing; an imported one's is the file in its folder, it and the
+// files it imports administrators' files when `trusted`. False, with `why`, when there is none or it
+// cannot be read.
+bool ComponentSource(const std::wstring &id, bool trusted, std::string *expanded, alc::Component *parsed = nullptr,
+                     std::wstring *why = nullptr);
 
 // The files of a format 2 component's folder besides component.alc and the bitmaps decoded from
 // its assets: the .alc files beside it (alc::IsImportName), assets/... (alc::IsAssetPath) and

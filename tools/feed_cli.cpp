@@ -128,8 +128,8 @@ int wmain(int argc, wchar_t **argv) {
     } else {
         return Usage();
     }
-    if (q.op != componentdata::Request::Op::List && (!IsComponentId(q.component) || IsBuiltInComponent(q.component))) {
-        std::fwprintf(stderr, L"%s is not an installed component's id (16 hex digits)\n", q.component.c_str());
+    if (q.op != componentdata::Request::Op::List && !IsComponentId(q.component)) {
+        std::fwprintf(stderr, L"%s is not a component's id (16 hex digits, or a built-in component's)\n", q.component.c_str());
         return 2;
     }
     if (backend) {

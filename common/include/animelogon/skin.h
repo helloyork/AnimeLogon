@@ -81,7 +81,9 @@ struct Skin {
     // A format 2 component (alc.h) in place of the document. `settings` then offers its settings
     // to the settings app in format 1's kinds (FromFormat2), while Accepts checks values by its own;
     // the logon screen evaluates it (alcrender.h), and Resolve evaluates it once, at the moment it
-    // is called, for previews. `folder` is where it is installed, for its images.
+    // is called, for previews. `folder` is where it is installed, for its images and its own data
+    // (UsePreviewStores); a built-in component's is its data folder in the library, which holds no
+    // images (components.h).
     std::shared_ptr<const alc::Component> format2;
     std::wstring folder;
     // Resolve draws a format 2 component with its Feed modules' samples (alc::SampleStore) in place

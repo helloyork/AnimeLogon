@@ -14,7 +14,6 @@
 #include "animelogon/paths.h"
 #include "animelogon/settings.h"
 #include "animelogon/skin.h"
-#include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
@@ -348,15 +347,10 @@ void BackendService::Log(const std::wstring &component, const std::wstring &line
 }
 
 std::wstring BackendService::HashOf(const std::wstring &component) const {
-    const std::wstring path = ComponentAlcPath(component);
-    std::vector<uint8_t> bytes;
-    std::wstring why;
-    if (!secure::IsTrusted(path, &why) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes)) return {};
-    // As the backend reads it, the files it imports in place: a change to one of them is a change too.
-    alc::Component c;
+    // As the backend reads it: a built-in component's source as built in, an installed one's
+    // component.alc with the files it imports in place, so that a change to one of them is a change too.
     std::string text;
-    if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &c, &why, alc::ImportsFrom(ComponentDir(component), true), &text))
-        text.assign(bytes.begin(), bytes.end());
+    if (!ComponentSource(component, true, &text)) return {};
     return Sha256Of(text.data(), text.size()).substr(0, 16);
 }
 
@@ -655,6 +649,7 @@ std::vector<backend::Run> BackendService::Runs() const {
         if (it == runs.end()) {
             backend::Run r;
             r.component = i.component;
+            // An installed component's folder; a built-in one's backend comes from the program itself.
             r.directory = ComponentDir(i.component);
             std::wstring why;
             if (!componentdata::ReadBlock(componentdata::StorePath(i.component), &r.store, &why))

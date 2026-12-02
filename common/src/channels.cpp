@@ -382,11 +382,26 @@ int ExitCodeOf(const CallAnswer &answer) {
 
 void Directory::Refresh() {
     std::set<std::wstring> seen;
+    // The built-in components, as built in: they do not change while the program runs.
+    for (const std::wstring &id : BuiltInComponents()) {
+        seen.insert(id);
+        if (kept_.count(id)) continue;
+        Kept k;
+        skin::Skin s;
+        if (LoadComponent(id, &s) && s.format2) {
+            k.format2 = true;
+            k.entry.id = id;
+            k.entry.name = s.format2->name;
+            k.entry.space = s.format2->space;
+        }
+        kept_[id] = std::move(k);
+    }
     WIN32_FIND_DATAW fd;
     HANDLE find = FindFirstFileW((ComponentsDir() + L"\\*").c_str(), &fd);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             const std::wstring id = fd.cFileName;
+            // A built-in component's folder holds its data alone: it is read above.
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
                 !IsComponentId(id) || IsBuiltInComponent(id))
                 continue;
@@ -542,7 +557,7 @@ bool EventQueue::FromBlock(const Value &block, EventQueue *out, std::wstring *wh
             e.channel = f.Field(L"channel").string();
             e.component = f.Field(L"component").string();
             e.value = f.Field(L"value");
-            if ((!e.user.empty() && !IsSidText(e.user)) || !IsChannel(e.channel) || !IsComponentId(e.component) || IsBuiltInComponent(e.component))
+            if ((!e.user.empty() && !IsSidText(e.user)) || !IsChannel(e.channel) || !IsComponentId(e.component))
                 return Refuse(why, L"an event names no person, channel or component it could");
             if (ValueBytes(e.value).size() > kMaxEventBytes) return Refuse(why, L"an event's value is too large");
             last = e.seq;

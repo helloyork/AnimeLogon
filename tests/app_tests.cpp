@@ -16,6 +16,7 @@
 #include "animelogon/wallpaper.h"
 #include "animelogon/text.h"
 
+#include "feedcards.h"
 #include "format1_builtins.h"
 #include "importable.h"
 #include "json.h"
@@ -57,7 +58,7 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *why) const override {
-        if (id == kClockComponent || id == L"spectrum" || id == L"date_card") return BuiltInComponent(id, s);
+        if (IsBuiltInComponent(id)) return BuiltInComponent(id, s);
         const auto it = components.find(id);
         if (it == components.end()) return false;
         // A format 2 component's component.alc, or a format 1 component's XML.
@@ -169,6 +170,32 @@ std::wstring Set(const app::Library &l, const std::wstring &theme, const std::ws
 }
 
 }  // namespace
+
+// The Component data page has a card for each component of the library's themes that declares <feed>,
+// a built-in one as an imported one, a hidden placement's too; then the other components with data
+// that declare it, by name.
+TEST(AppDataPageHasBuiltInComponentsCards) {
+    const std::wstring id = L"testcards";
+    CHECK(AddBuiltInForTests(id, "<meta format=\"2\" name=\"Cards\" category=\"tasks\"/>\n"
+                                 "<feed><list id=\"tasks\" label=\"Tasks\"><text id=\"title\" label=\"Task\"/></list></feed>\n"
+                                 "<div><p><span>{#each Feed.tasks as t}{t.title}{/each}</span></p></div>\n"));
+    struct Gone {
+        std::wstring id;
+        ~Gone() { RemoveBuiltInForTests(id); }
+    } gone{id};
+    auto stores = Stores();
+    const std::wstring other = L"0d0d0d0d0d0d0d0d", plain = L"0e0e0e0e0e0e0e0e";
+    stores.store.components[other] = "<meta format=\"2\" name=\"Another\"/>\n<feed><text id=\"x\" label=\"X\"/></feed>\n"
+                                     "<div><p><span>{Feed.x}</span></p></div>\n";
+    stores.store.components[plain] = "<meta format=\"2\" name=\"Plain\"/>\n<div><p><span>x</span></p></div>\n";
+    stores.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<component id=\"clock\" ref=\"clock\"/><component id=\"notes\" ref=\"testcards\" visible=\"false\"/>"
+                                   "</theme>";
+    app::Library library(stores);
+    const app::feedcards::Cards shown = app::feedcards::Of(library, {plain, other, id, L"clock"});
+    CHECK(shown.cards.size() == 2 && shown.cards[0].component == id && shown.cards[1].component == other);
+    CHECK(shown.held.size() == 1 && shown.held[0].first == kThemeU && shown.held[0].second == std::vector<std::wstring>{id});
+}
 
 // While the page may move things, the panels of the open theme that hold a spectrum are left out of
 // its pictures (fully transparent, still in their places) and named, for the page to draw moving.

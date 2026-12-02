@@ -8,7 +8,6 @@
 #include "animelogon/components.h"
 #include "animelogon/fronthost.h"
 #include "animelogon/paths.h"
-#include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
@@ -121,14 +120,12 @@ std::string ReadLogBytes(const std::wstring &file, size_t most, bool *unreadable
 Report Read(const std::wstring &id) {
     namespace paths = animelogon::paths;
     Report r;
-    if (!animelogon::IsComponentId(id) || animelogon::IsBuiltInComponent(id)) return r;
+    if (!animelogon::IsComponentId(id)) return r;
     const std::wstring dir = animelogon::ComponentDir(id);
-    std::vector<uint8_t> source;
+    // As the programs that run its scripts read it: a built-in component's source as built in.
+    std::string source;
     animelogon::alc::Component c;
-    std::wstring why;
-    if (!animelogon::secure::ReadFileBytes(dir + L"\\component.alc", &source, animelogon::alc::kMaxBytes) ||
-        !animelogon::alc::Parse(std::string_view((const char *)source.data(), source.size()), &c, &why, animelogon::alc::ImportsFrom(dir, false)))
-        return r;
+    if (!animelogon::ComponentSource(id, false, &source, &c)) return r;
     const bool hasBackend = c.backend.has_value(), hasFrontend = c.frontend.has_value();
     const auto add = [&](Side side, const std::wstring &path) {
         Log log;
@@ -156,11 +153,12 @@ Report Read(const std::wstring &id) {
     }
     if (hasFrontend) add(Side::Frontend, paths::LogDir() + L"\\frontends\\" + id + L".log");
 
-    // The service counts a backend's crashes against its component.alc, the lock screen a frontend's
-    // against its script and modules (fronthost.h ReadScript).
+    // The service counts a backend's crashes against its component.alc with the files it imports in
+    // place, the lock screen a frontend's against its script and modules (fronthost.h ReadScript).
     if (hasBackend)
         r.backend = HealthOf(paths::DataDir() + L"\\backend-health.ini", id, animelogon::Sha256Of(source.data(), source.size()).substr(0, 16));
-    if (hasFrontend) r.frontend = HealthOf(paths::DataDir() + L"\\frontend-health.ini", id, animelogon::front::ReadScript(c, dir, false).hash);
+    if (hasFrontend)
+        r.frontend = HealthOf(paths::DataDir() + L"\\frontend-health.ini", id, animelogon::front::ReadScript(c, id, dir, false).hash);
     return r;
 }
 

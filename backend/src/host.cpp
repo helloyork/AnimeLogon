@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "animelogon/components.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -35,15 +36,15 @@ bool Fail(std::wstring *why, const std::wstring &w) {
 
 // --- the script -------------------------------------------------------------------------------
 
-bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::wstring *why) {
-    const std::wstring alcPath = directory + L"\\component.alc";
-    if (trusted && !secure::IsTrusted(alcPath, why)) return false;
-    std::vector<uint8_t> bytes;
-    if (!secure::ReadFileBytes(alcPath, &bytes, alc::kMaxBytes)) return Fail(why, L"component.alc cannot be read");
+namespace {
+
+// The backend of the component.alc `bytes`, the files it imports read with `imports`, and the lib
+// modules in `directory` (none when it is empty), each an administrator's file when `trusted`.
+bool ScriptOf(std::string_view bytes, const alc::Imports &imports, const std::wstring &directory, bool trusted, Script *out,
+              std::wstring *why) {
     Script s;
     std::wstring error;
-    if (!alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &s.component, &error, alc::ImportsFrom(directory, trusted), &s.alc))
-        return Fail(why, L"component.alc: " + error);
+    if (!alc::Parse(bytes, &s.component, &error, imports, &s.alc)) return Fail(why, L"component.alc: " + error);
     if (!alc::HasBackend(s.component)) return Fail(why, L"the component has no backend");
     if (s.component.backend) {
         s.source = ToUtf8(s.component.backend->source);
@@ -55,7 +56,7 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
     s.hash = Sha256Of(s.alc.data(), s.alc.size()).substr(0, 16);
     size_t total = s.source.size();
     WIN32_FIND_DATAW found{};
-    HANDLE find = FindFirstFileW((directory + L"\\lib\\*.lua").c_str(), &found);
+    HANDLE find = directory.empty() ? INVALID_HANDLE_VALUE : FindFirstFileW((directory + L"\\lib\\*.lua").c_str(), &found);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             if (found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
@@ -79,6 +80,23 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
     }
     *out = std::move(s);
     return true;
+}
+
+}  // namespace
+
+bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::wstring *why) {
+    const std::wstring alcPath = directory + L"\\component.alc";
+    if (trusted && !secure::IsTrusted(alcPath, why)) return false;
+    std::vector<uint8_t> bytes;
+    if (!secure::ReadFileBytes(alcPath, &bytes, alc::kMaxBytes)) return Fail(why, L"component.alc cannot be read");
+    return ScriptOf(std::string_view((const char *)bytes.data(), bytes.size()), alc::ImportsFrom(directory, trusted), directory, trusted, out, why);
+}
+
+bool LoadScript(const Run &run, bool trusted, Script *out, std::wstring *why) {
+    std::string source;
+    if (!BuiltInSource(run.component, &source)) return LoadScript(run.directory, trusted, out, why);
+    // Built into the program: nothing to import, no lib folder.
+    return ScriptOf(source, {}, L"", trusted, out, why);
 }
 
 void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap) {
@@ -382,7 +400,7 @@ void Manager::Start(const Run &run) {
     Entry e;
     Script script;
     std::wstring why;
-    if (!LoadScript(run.directory, options_.trusted, &script, &why)) {
+    if (!LoadScript(run, options_.trusted, &script, &why)) {
         Report(Kind::Log, run.component, L"the backend was not started: " + why);
         return;
     }

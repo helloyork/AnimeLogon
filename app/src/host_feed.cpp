@@ -1,9 +1,9 @@
 // The Feed page: the data each component on the logon screen keeps, which the person fills in
 // (animelogon/componentdata.h, alc.h FeedModule). The cards are the components of the library's
-// themes that keep data, and the other installed components that have data; the page lists the
-// themes and shows the cards of the one chosen, so the message also says which cards each theme
-// holds. What the page writes goes to the AnimeLogon service, which checks it and keeps it
-// (feeddata.h).
+// themes that keep data, built-in ones too, and the other components that have data (feedcards.h);
+// the page lists the themes and shows the cards of the one chosen, so the message also says which
+// cards each theme holds. What the page writes goes to the AnimeLogon service, which checks it and
+// keeps it (feeddata.h).
 //
 // An administrator may lock the page (paths::FeedLockPath): a window without an administrator's
 // rights then opens itself again with them, at the page, through the UAC prompt. That is all the
@@ -13,7 +13,6 @@
 #include <shellapi.h>
 
 #include <algorithm>
-#include <set>
 
 #include "animelogon/alctext.h"
 #include "animelogon/components.h"
@@ -24,6 +23,7 @@
 #include "animelogon/theme.h"
 
 #include "commit.h"
+#include "feedcards.h"
 #include "storejson.h"
 
 using namespace animelogon;
@@ -113,51 +113,18 @@ void Host::SendFeed() {
     if (!available) ALOG(L"feed: the components' data cannot be read -- %s", (why.empty() ? listed.why : why).c_str());
     w.Member(L"available", available);
 
-    // The cards: the components of the library's themes that keep data, in the order of the themes
-    // and of each theme's components, then the others with data by name. A hidden component counts:
-    // its theme's page offers its card too. Each component is loaded once, whether or not it keeps data.
-    struct Card {
-        std::wstring component;
-        std::shared_ptr<const alc::Component> format2;
-    };
-    std::vector<Card> cards;
-    std::set<std::wstring> plain;  // loaded, and keeping no data
-    auto cardOf = [&](const std::wstring &id) {
-        if (plain.count(id)) return false;
-        for (const Card &c : cards)
-            if (c.component == id) return true;
-        skin::Skin skin;
-        if (!library_.LoadSkin(id, &skin) || !skin.format2 || skin.format2->feed.empty()) {
-            plain.insert(id);
-            return false;
-        }
-        cards.push_back({id, skin.format2});
-        return true;
-    };
-    // Each theme's cards, for the themes that hold any.
-    std::vector<std::pair<std::wstring, std::vector<std::wstring>>> held;
-    for (const ThemeEntry &t : library_.themes()) {
-        std::vector<std::wstring> ids;
-        for (const theme::Instance &i : library_.Edited(t.id).components)
-            if (!IsBuiltInComponent(i.ref) && std::find(ids.begin(), ids.end(), i.ref) == ids.end() && cardOf(i.ref)) ids.push_back(i.ref);
-        if (!ids.empty()) held.emplace_back(t.id, std::move(ids));
-    }
-    const size_t inThemes = cards.size();
-    if (available)
-        for (const std::wstring &id : listed.components) cardOf(id);
-    std::sort(cards.begin() + inThemes, cards.end(), [](const Card &a, const Card &b) {
-        return alc::InterfaceText(*a.format2, a.format2->name) < alc::InterfaceText(*b.format2, b.format2->name);
-    });
+    // The cards, and which each theme holds.
+    const feedcards::Cards shown = feedcards::Of(library_, available ? listed.components : std::vector<std::wstring>{});
 
     w.Key(L"themes").BeginObject();
-    for (const auto &[theme, ids] : held) {
+    for (const auto &[theme, ids] : shown.held) {
         w.Key(theme).BeginArray();
         for (const std::wstring &id : ids) w.String(id);
         w.EndArray();
     }
     w.EndObject();
     w.Key(L"cards").BeginArray();
-    for (const Card &c : cards) {
+    for (const feedcards::Card &c : shown.cards) {
         w.BeginObject().Member(L"component", c.component).Member(L"name", alc::InterfaceText(*c.format2, c.format2->name)).Member(L"author", c.format2->author);
         w.Key(L"modules").BeginArray();
         for (const alc::FeedModule &m : c.format2->feed) WriteModule(w, *c.format2, m);

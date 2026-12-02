@@ -92,7 +92,8 @@ bool Ask(const componentdata::Request &request, componentdata::Answer *answer, s
 std::shared_ptr<const expr::Value> Cache::ForFolder(const std::wstring &folder) {
     const size_t slash = folder.find_last_of(L'\\');
     const std::wstring id = slash == std::wstring::npos ? folder : folder.substr(slash + 1);
-    if (!IsComponentId(id) || IsBuiltInComponent(id) || _wcsicmp(ComponentDir(id).c_str(), folder.c_str()) != 0) return nullptr;
+    // An installed component's folder, or a built-in one's data folder (components.h).
+    if (!IsComponentId(id) || _wcsicmp(ComponentDir(id).c_str(), folder.c_str()) != 0) return nullptr;
     return Get(id);
 }
 

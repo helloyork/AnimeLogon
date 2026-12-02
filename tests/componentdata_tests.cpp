@@ -430,7 +430,9 @@ TEST(ThePipesMessagesAreReadAsStrictlyAsTheFiles) {
     CHECK(back.op == q.op && back.component == q.component && back.changes.size() == 2 && back.changes[1].remove);
     CHECK(!componentdata::DecodeRequest(bytes + "x", &back, nullptr));
     CHECK(!componentdata::DecodeRequest(bytes.substr(0, bytes.size() - 1), &back, nullptr));
-    q.component = L"clock";  // a built-in component keeps no data
+    q.component = L"clock";  // a built-in component keeps data too
+    CHECK(componentdata::DecodeRequest(componentdata::EncodeRequest(q), &back, nullptr) && back.component == L"clock");
+    q.component = L"weather";  // no component's id
     CHECK(!componentdata::DecodeRequest(componentdata::EncodeRequest(q), &back, nullptr));
     q.component = L"..\\x";
     CHECK(!componentdata::DecodeRequest(componentdata::EncodeRequest(q), &back, nullptr));
@@ -495,8 +497,8 @@ TEST(AChoiceTakesItsOptionsFromTheStore) {
 
 // The service's whole path for an installed component, here on a sandbox's copy (whose files count as
 // administrators-only): a Feed write is checked and kept in the component's folder, read back, and
-// listed; a refused one changes nothing; a component that is format 1, built in or not there keeps no
-// data.
+// listed; a refused one changes nothing; a component that is format 1 or not there keeps no data, and
+// a built-in one (builtin_data_tests.cpp) only what its own modules take.
 TEST(TheServiceKeepsAComponentsStoreInItsFolder) {
     wchar_t temp[MAX_PATH + 1], longer[32768];
     GetTempPathW(ARRAYSIZE(temp), temp);
@@ -565,7 +567,8 @@ TEST(TheServiceKeepsAComponentsStoreInItsFolder) {
     q.component = L"00000000000000aa";
     CHECK(!componentdata::Serve(q, false).ok);
     q.component = L"clock";
-    CHECK(!componentdata::Serve(q, false).ok);
+    const componentdata::Answer clock = componentdata::Serve(q, false);
+    CHECK(!clock.ok && clock.why.find(L"code") != std::wstring::npos);
     // A damaged file is refused rather than read.
     h = CreateFileW(componentdata::StorePath(id).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
     CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, "ALS1M", 5, &wrote, nullptr));

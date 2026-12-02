@@ -72,9 +72,10 @@ Result Check(const std::filesystem::path &path);
 // same folder always gives the same bytes.
 Result Pack(const std::filesystem::path &folder, const std::filesystem::path &out);
 
-// Each built-in component (BuiltInComponents) checked as a component.alc alone in a folder. One is
-// ok only with nothing to say beyond what the install confirmation lists: they are what others start
-// from.
+// Each built-in component (BuiltInComponents) checked as a component.alc alone in a folder, and refused
+// when it would use the network, which built-in components may not yet. One is ok only with nothing to
+// say beyond what the install confirmation lists, and that it has data on the Feed page, a backend or
+// a frontend script: they are what others start from.
 std::vector<Result> CheckBuiltIns();
 bool BuiltInIsClean(const Result &result);
 

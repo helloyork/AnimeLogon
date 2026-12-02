@@ -309,8 +309,11 @@ void Screen::WriteKept(Entry &e) {
     // Room for the placements here first: those of other screens go when there are too many.
     for (auto it = t->fields.begin(); t->fields.size() > kMaxKeptPlacements && it != t->fields.end();)
         it = here.count(it->first) ? std::next(it) : t->fields.erase(it);
+    const bool empty = t->fields.empty();
     const expr::Value block = expr::Value::Of(std::move(t));
-    const DWORD error = componentdata::WriteBlock(KeepFile(e.component), block, options_.trusted);
+    // A built-in component's data folder is made when its data is first written (componentdata.h).
+    DWORD error = options_.keepDir.empty() && !empty ? componentdata::MakeDataFolder(e.component, options_.trusted) : ERROR_SUCCESS;
+    if (error == ERROR_SUCCESS) error = componentdata::WriteBlock(KeepFile(e.component), block, options_.trusted);
     if (error != ERROR_SUCCESS) {
         Say(e.component, Format(L"what its scripts keep could not be written (%lu)", error), true);
         return;
@@ -419,7 +422,7 @@ void Screen::Cover(bool locked, const std::wstring &user, const std::vector<Plac
         }
 }
 
-Script ReadScript(const alc::Component &c, const std::wstring &directory, bool trusted) {
+Script ReadScript(const alc::Component &c, const std::wstring &component, const std::wstring &directory, bool trusted) {
     Script s;
     if (!c.frontend) {
         s.problem = L"the component has no frontend script";
@@ -429,22 +432,31 @@ Script ReadScript(const alc::Component &c, const std::wstring &directory, bool t
     s.line = c.frontend->line;
     s.file = c.frontend->file;
     // The sandbox reads component.alc again for what the Feed, the Store and the variables take, as
-    // read here, the files it imports in place.
+    // read here, the files it imports in place; a built-in component's as built in.
+    std::string builtIn;
+    const bool built = BuiltInSource(component, &builtIn);
     {
         std::vector<uint8_t> bytes;
         std::wstring why;
         const std::wstring path = directory + L"\\component.alc";
         alc::Component again;
-        if ((trusted && !secure::IsTrusted(path, &why)) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes) ||
-            !alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &again, &why, alc::ImportsFrom(directory, trusted), &s.alc)) {
+        if (built) {
+            if (!alc::Parse(builtIn, &again, &why, {}, &s.alc)) {
+                s.problem = L"its source cannot be read " + why;
+                return s;
+            }
+        } else if ((trusted && !secure::IsTrusted(path, &why)) || !secure::ReadFileBytes(path, &bytes, alc::kMaxBytes) ||
+                   !alc::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &again, &why, alc::ImportsFrom(directory, trusted),
+                               &s.alc)) {
             s.problem = L"component.alc cannot be read " + why;
             return s;
         }
     }
-    // Its lib\ modules, as the backend reads them: administrators' files, within limits.
+    // Its lib\ modules, as the backend reads them: administrators' files, within limits. A built-in
+    // component has none.
     size_t total = s.source.size();
     WIN32_FIND_DATAW found{};
-    HANDLE find = FindFirstFileW((directory + L"\\lib\\*.lua").c_str(), &found);
+    HANDLE find = built ? INVALID_HANDLE_VALUE : FindFirstFileW((directory + L"\\lib\\*.lua").c_str(), &found);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             if (found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
@@ -472,7 +484,7 @@ Script ReadScript(const alc::Component &c, const std::wstring &directory, bool t
 
 void Screen::Start(Entry &e) {
     const alc::Component &c = e.format2->component();
-    Script script = ReadScript(c, e.directory, options_.trusted);
+    Script script = ReadScript(c, e.component, e.directory, options_.trusted);
     e.source = std::move(script.source);
     e.alc = std::move(script.alc);
     e.line = script.line;
