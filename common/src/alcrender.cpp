@@ -443,6 +443,35 @@ private:
         return key;
     }
 
+    // Whether the pointer is over the element known by `key` (Moment::hovered).
+    bool Hovered(const std::wstring &key) const {
+        return std::find(moment_.hovered.begin(), moment_.hovered.end(), key) != moment_.hovered.end();
+    }
+
+    // What Pointer reads inside the panel that will be the next one drawn: { x, y } as shares of its
+    // box while the pointer is over the placement (Moment::pointer), nil otherwise.
+    Value PointerHere() const {
+        const size_t at = out_.panels.size();
+        if (at >= moment_.pointer.size()) return Value();
+        expr::Table t;
+        Put(t, L"x", Value::Number(moment_.pointer[at].first));
+        Put(t, L"y", Value::Number(moment_.pointer[at].second));
+        return TableOf(std::move(t));
+    }
+
+    // Whether an element has pointer events of its own, and whether one of them takes presses.
+    static bool PointerEvents(const Node &n, bool *presses) {
+        bool any = false;
+        *presses = false;
+        for (const Directive &d : n.directives) {
+            if (d.kind != Directive::Kind::On) continue;
+            const std::wstring &name = d.value.name;
+            if (name == L"pointerdown" || name == L"pointerup") any = *presses = true;
+            else if (name == L"pointerenter" || name == L"pointerleave") any = true;
+        }
+        return any;
+    }
+
     // A transition's seconds, from {{ duration = s, delay = s }}.
     void Timing(const Directive &d, const expr::Scope &scope, skin::Transition *t) {
         if (!d.hasValue || d.value.kind != Attribute::Kind::Expression) return;
@@ -628,6 +657,7 @@ private:
         Put(box, L"width", Value::Number(panel.width));
         Put(box, L"height", Value::Number(panel.height));
         inside.Set(L"Panel", TableOf(std::move(box)));
+        inside.Set(L"Pointer", PointerHere());
         // Inline elements written straight in the panel, one after another, share a line; in a
         // free panel each is a line of its own, placed by its x and y.
         skin::Line *open = nullptr;
@@ -779,9 +809,10 @@ private:
         }
     }
 
-    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call -- a built-in
-    // method (its action), a function of the backend (Service.name) or of the frontend script --
-    // with their arguments as they are now (skin::Call).
+    // What a <button>'s on:press, on:longpress, on:wheel-up and on:wheel-down call, and an element's
+    // pointer events (on:pointerdown, -up, -enter, -leave) -- a built-in method (its action), a
+    // function of the backend (Service.name) or of the frontend script -- with their arguments as
+    // they are now (skin::Call).
     void Calls(const Node &n, const expr::Scope &scope, skin::Button *button) {
         for (const Directive &d : n.directives) {
             if (d.kind != Directive::Kind::On || d.value.kind != Attribute::Kind::Expression || d.value.expression < 0 ||
@@ -792,10 +823,14 @@ private:
             // now (alc::MethodAction); one that cannot be carried out with them does nothing.
             if (IsMethod(e.callee())) {
                 std::wstring *action = (d.value.name == L"press" || d.value.name == L"click") ? &button->action
-                                       : d.value.name == L"longpress"  ? &button->longpress
-                                       : d.value.name == L"wheel-up"   ? &button->wheelUp
-                                       : d.value.name == L"wheel-down" ? &button->wheelDown
-                                                                       : nullptr;
+                                       : d.value.name == L"longpress"    ? &button->longpress
+                                       : d.value.name == L"wheel-up"     ? &button->wheelUp
+                                       : d.value.name == L"wheel-down"   ? &button->wheelDown
+                                       : d.value.name == L"pointerdown"  ? &button->pointerDown
+                                       : d.value.name == L"pointerup"    ? &button->pointerUp
+                                       : d.value.name == L"pointerenter" ? &button->pointerEnter
+                                       : d.value.name == L"pointerleave" ? &button->pointerLeave
+                                                                         : nullptr;
                 std::vector<Value> args;
                 if (action && expr::Arguments(e, scope, &args, &budget_) && !MethodAction(e.callee(), args, c_.pages, action)) action->clear();
                 continue;
@@ -803,10 +838,14 @@ private:
             const bool service = e.callee().compare(0, 8, L"Service.") == 0;
             if (!service && !c_.frontend) continue;
             skin::Call *call = (d.value.name == L"press" || d.value.name == L"click") ? &button->callPress
-                               : d.value.name == L"longpress"  ? &button->callLongpress
-                               : d.value.name == L"wheel-up"   ? &button->callWheelUp
-                               : d.value.name == L"wheel-down" ? &button->callWheelDown
-                                                               : nullptr;
+                               : d.value.name == L"longpress"    ? &button->callLongpress
+                               : d.value.name == L"wheel-up"     ? &button->callWheelUp
+                               : d.value.name == L"wheel-down"   ? &button->callWheelDown
+                               : d.value.name == L"pointerdown"  ? &button->callPointerDown
+                               : d.value.name == L"pointerup"    ? &button->callPointerUp
+                               : d.value.name == L"pointerenter" ? &button->callPointerEnter
+                               : d.value.name == L"pointerleave" ? &button->callPointerLeave
+                                                                 : nullptr;
             if (!call) continue;
             call->function = service ? e.callee().substr(8) : e.callee();
             call->script = !service;
@@ -854,7 +893,7 @@ private:
                 }
                 Calls(n, scope, &button);
                 b.index = (int)out_.buttons.size();
-                b.hovered = !moment_.hovered.empty() && moment_.hovered == button.key;
+                b.hovered = Hovered(button.key);
                 b.pressed = !moment_.pressed.empty() && moment_.pressed == button.key;
                 b.pending = std::find(moment_.pending.begin(), moment_.pending.end(), button.key) != moment_.pending.end();
                 b.hover = States(n, Directive::Kind::Hover, scope, &b.changes);
@@ -990,7 +1029,7 @@ private:
         std::vector<std::wstring> changes;
         const skin::Evaluated hover = States(n, Directive::Kind::Hover, scope, &changes);
         const skin::Evaluated press = States(n, Directive::Kind::Pressed, scope, &changes);
-        if (!moment_.hovered.empty() && moment_.hovered == button.key) Override(*attributes, hover);
+        if (Hovered(button.key)) Override(*attributes, hover);
         if (!moment_.pressed.empty() && moment_.pressed == button.key) Override(*attributes, press);
         for (const std::wstring &name : changes)
             if (std::none_of(motions->begin(), motions->end(), [&](const skin::Motion &m) { return m.attribute == name; })) {
@@ -1017,6 +1056,7 @@ private:
         skin::Evaluated attributes;                       // the rest of its attributes, evaluated
         skin::Live live;
         int button = -1;
+        bool pointer = false;  // the element's own pointer events are `button`'s (skin::Box::pointer)
         bool hover = false, active = false, pending = false;
         std::optional<skin::Text> item;
         float fraction = -1.0f;
@@ -1124,6 +1164,21 @@ private:
                     }
             out->item = std::move(t);
         }
+        // An element other than a <button> with pointer events of its own: one of the screen's
+        // buttons (Resolved::buttons) that is its box alone, pressed only when it has
+        // on:pointerdown or on:pointerup. The markup never puts one inside a <button>.
+        bool presses = false;
+        if (out->tag != L"button" && PointerEvents(n, &presses) && buttons_.empty() && out_.buttons.size() < kMaxButtons) {
+            skin::Button made;
+            made.key = Key(n);
+            made.presses = presses;
+            Calls(n, scope, &made);
+            out->button = (int)out_.buttons.size();
+            out->pointer = true;
+            out->hover = Hovered(made.key);
+            out->active = !moment_.pressed.empty() && moment_.pressed == made.key;
+            out_.buttons.push_back(std::move(made));
+        }
         bool button = false;
         if (out->tag == L"button" && buttons_.empty()) {
             ButtonScope b;
@@ -1133,7 +1188,7 @@ private:
                 if (const Attribute *s = n.Find(L"sound"); s && s->kind == Attribute::Kind::Literal) made.sound = s->literal;
                 Calls(n, scope, &made);
                 b.index = (int)out_.buttons.size();
-                b.hovered = !moment_.hovered.empty() && moment_.hovered == made.key;
+                b.hovered = Hovered(made.key);
                 b.pressed = !moment_.pressed.empty() && moment_.pressed == made.key;
                 b.pending = std::find(moment_.pending.begin(), moment_.pending.end(), made.key) != moment_.pending.end();
                 out_.buttons.push_back(std::move(made));
@@ -1150,7 +1205,7 @@ private:
             out->button = t.button;
             if (out->button >= 0) {
                 const std::wstring &key = out_.buttons[out->button].key;
-                out->hover = !moment_.hovered.empty() && moment_.hovered == key;
+                out->hover = Hovered(key);
                 out->active = !moment_.pressed.empty() && moment_.pressed == key;
             }
         }
@@ -1363,6 +1418,7 @@ private:
         out->fraction = m.fraction;
         out->live = m.live;
         out->button = m.button;
+        out->pointer = m.pointer;
         Animations(out->style, parentStyle, out);
         if (m.tag == L"svg") {
             auto svg = std::make_shared<skin::Svg>();
@@ -1466,6 +1522,7 @@ private:
         Put(box, L"width", Value::Number(width));
         Put(box, L"height", Value::Number(height));
         inside.Set(L"Panel", TableOf(std::move(box)));
+        inside.Set(L"Pointer", PointerHere());
 
         Made root;
         Element(n, inside, &root);
@@ -1589,6 +1646,7 @@ Reads ReadsOf(const Component &c) {
             if (starts(path, L"Notifications")) r.notifications = true;
             if (starts(path, L"Calendar")) r.calendar = true;
             if (starts(path, L"Focus")) r.focus = true;
+            if (starts(path, L"Pointer")) r.pointer = true;
         }
     std::function<void(const std::vector<Node> &)> scan = [&](const std::vector<Node> &nodes) {
         for (const Node &n : nodes) {
@@ -1601,7 +1659,8 @@ Reads ReadsOf(const Component &c) {
                         if (binds(L"Media.progress")) r.controlsMedia = true;
                         if (binds(L"System.volume") || binds(L"System.brightness")) r.system = true;
                     }
-            if (n.kind == Node::Kind::Element && n.name == L"button") {
+            // A button's handlers, and any element's pointer events.
+            if (n.kind == Node::Kind::Element) {
                 for (const Directive &d : n.directives) {
                     if (d.kind != Directive::Kind::On || d.value.expression < 0 || (size_t)d.value.expression >= c.expressions.size()) continue;
                     const std::wstring &callee = c.expressions[d.value.expression].callee();

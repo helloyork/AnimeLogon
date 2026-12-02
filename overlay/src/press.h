@@ -11,6 +11,14 @@
 // A slider (Button::binds) is held from the press to the release wherever the pointer goes, and
 // sets its value from how far along its track the pointer is: at the press and each time that
 // comes to another whole percent. The wheel over it steps the value.
+//
+// Elements with pointer events (skin::Button's pointerDown and the rest) are told, as a web page's
+// are, when the pointer comes over them and leaves (every element under it, not only the topmost,
+// so an element holding a button stays entered while the pointer is on the button), and when it is
+// pressed on them and let go -- the release goes to the element pressed, wherever the pointer is
+// then. Only one with on:pointerdown or on:pointerup takes the press; one that is only entered and
+// left leaves a press on it to wake the screen. The overlay says what is under the pointer as it
+// moves (Hover) and carries out the events this makes (TakeEvents).
 #pragma once
 
 #include <windows.h>
@@ -19,6 +27,8 @@
 #include <cmath>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "animelogon/skin.h"
 
@@ -32,6 +42,9 @@ struct Hit {
     animelogon::skin::Button button;
     // A slider's track, where it is empty and where full, in the same pixels as the points.
     float fromX = 0.0f, fromY = 0.0f, toX = 0.0f, toY = 0.0f;
+    // Where it was drawn, in the same pixels: where on it a pointer event happens is told in shares
+    // of this box.
+    float left = 0.0f, top = 0.0f, right = 0.0f, bottom = 0.0f;
 };
 
 // Where a raw mouse packet that carries its own position (MOUSE_MOVE_ABSOLUTE: a tablet, a remote
@@ -69,6 +82,22 @@ inline Outcome Doing(const Hit &hit, const std::wstring &action, const animelogo
     return Outcome{false, {}, hit.instance, hit.button.sound, call, hit.button.key};
 }
 
+// What an element does for one of its pointer events with the pointer at `at`: its action, or its
+// call given one more argument after its own, { x = ..., y = ... }, where `at` is on the element in
+// shares of its box (0,0 its top left, 1,1 its bottom right; beyond them outside it). No sound: a
+// button's sound is for what it does when pressed.
+inline Outcome PointerEvent(const Hit &hit, const std::wstring &action, const animelogon::skin::Call &call, POINT at) {
+    if (!action.empty()) return Outcome{false, action, hit.instance};
+    if (call.function.empty()) return {};
+    Outcome o{false, {}, hit.instance, {}, call, hit.button.key};
+    const float w = hit.right - hit.left, h = hit.bottom - hit.top;
+    animelogon::expr::Table where;
+    where.fields[L"x"] = animelogon::expr::Value::Number(w > 0.0f ? ((double)at.x - hit.left) / w : 0.0);
+    where.fields[L"y"] = animelogon::expr::Value::Number(h > 0.0f ? ((double)at.y - hit.top) / h : 0.0);
+    o.call.args.push_back(animelogon::expr::Value::Of(std::make_shared<const animelogon::expr::Table>(std::move(where))));
+    return o;
+}
+
 constexpr double kLongPressSeconds = 0.6;
 // A swipe up wakes when it starts this near the bottom edge of its display and goes up this far,
 // both in shares of the display's height.
@@ -91,14 +120,13 @@ public:
         h.display = height;
         h.swipe = device != Device::Mouse && height > 0 && at.y >= display.bottom - (LONG)(kSwipeStarts * height);
         held_ = h;
-        if (device == Device::Mouse) hovered_ = hit;
+        Event(*hit, hit->button.pointerDown, hit->button.callPointerDown, at);
         return Sliding() ? Slide(at) : Outcome{};
     }
 
-    // The pointer moved to `at`. The mouse hovers buttons whether or not it is held down; a held
-    // button is held down only while its pointer is over it.
+    // The pointer moved to `at`, `hit` the button or element that takes presses under it. A held
+    // button is held down only while its pointer is over it. What it hovers is Hover's.
     Outcome Move(Device device, POINT at, const std::optional<Hit> &hit) {
-        if (device == Device::Mouse) hovered_ = hit;
         if (!held_ || held_->device != device) return {};
         held_->inside = Sliding() || Same(hit, held_->hit);
         if (held_->swipe && held_->start.y - at.y >= (LONG)(kSwipeRises * held_->display)) {
@@ -111,10 +139,10 @@ public:
     // The pointer that pressed is released at `at`.
     Outcome Up(Device device, POINT at, const std::optional<Hit> &hit) {
         if (!held_ || held_->device != device) return {};
-        if (device == Device::Mouse) hovered_ = hit;
         const Held h = *held_;
         held_.reset();
-        (void)at;
+        // The element pressed is told it was let go wherever the pointer is, before its press counts.
+        Event(h.hit, h.hit.button.pointerUp, h.hit.button.callPointerUp, at);
         if (!Same(hit, h.hit) || h.long_ || !h.hit.button.binds.empty()) return {};
         return Doing(h.hit, h.hit.button.action, h.hit.button.callPress);
     }
@@ -140,23 +168,49 @@ public:
                          : Doing(*hit, hit->button.wheelDown, hit->button.callWheelDown);
     }
 
-    // A press of another kind (the right button), a wake: nothing is held or hovered any more.
-    void Cancel() {
-        held_.reset();
-        hovered_.reset();
+    // The pointer is at `at` with `under` beneath it: every button and element with pointer events
+    // it is over, of every instance, the topmost last. Those it was not over before are entered and
+    // those it no longer is are left (on:pointerenter, on:pointerleave), the leaving first; nothing
+    // under it (`under` empty) when it has gone -- off the screen, or a finger lifted.
+    void Hover(const std::vector<Hit> &under, POINT at) {
+        for (const Hit &was : hovered_)
+            if (std::none_of(under.begin(), under.end(), [&](const Hit &h) { return SameHit(h, was); }))
+                Event(was, was.button.pointerLeave, was.button.callPointerLeave, at);
+        for (const Hit &now : under)
+            if (std::none_of(hovered_.begin(), hovered_.end(), [&](const Hit &h) { return SameHit(h, now); }))
+                Event(now, now.button.pointerEnter, now.button.callPointerEnter, at);
+        hovered_ = under;
     }
 
-    // What `instance`'s buttons show: the key of the one hovered and of the one held down, empty
-    // for none.
-    std::wstring Hovered(size_t instance) const {
-        return hovered_ && hovered_->instance == instance ? hovered_->button.key : std::wstring();
+    // The pointer events Down, Up and Hover made since this was last asked, in order.
+    std::vector<Outcome> TakeEvents() { return std::exchange(events_, {}); }
+
+    // A press of another kind (the right button), a wake: nothing is held or hovered any more, and
+    // no pointer event is still to be carried out.
+    void Cancel() {
+        held_.reset();
+        hovered_.clear();
+        events_.clear();
+    }
+
+    // What `instance`'s buttons and elements show: the keys of those hovered and of the one held
+    // down, none for none.
+    std::vector<std::wstring> Hovered(size_t instance) const {
+        std::vector<std::wstring> keys;
+        for (const Hit &h : hovered_)
+            if (h.instance == instance) keys.push_back(h.button.key);
+        return keys;
     }
     std::wstring Pressed(size_t instance) const {
         return held_ && held_->inside && held_->hit.instance == instance ? held_->hit.button.key : std::wstring();
     }
     bool Holding() const { return held_.has_value(); }
+    // The instance whose button or element is held down, if one is.
+    std::optional<size_t> HoldingInstance() const {
+        return held_ ? std::optional<size_t>(held_->hit.instance) : std::nullopt;
+    }
     // Whether anything is hovered or held: what the buttons show may need clearing.
-    bool Showing() const { return held_.has_value() || hovered_.has_value(); }
+    bool Showing() const { return held_.has_value() || !hovered_.empty(); }
 
 private:
     struct Held {
@@ -185,12 +239,18 @@ private:
         return Outcome{false, k.button.binds + L".set:" + std::to_wstring(n), k.instance};
     }
 
-    static bool Same(const std::optional<Hit> &a, const Hit &b) {
-        return a && a->instance == b.instance && a->button.key == b.button.key;
+    static bool Same(const std::optional<Hit> &a, const Hit &b) { return a && SameHit(*a, b); }
+    static bool SameHit(const Hit &a, const Hit &b) { return a.instance == b.instance && a.button.key == b.button.key; }
+
+    // One of an element's pointer events, kept for TakeEvents when it does anything.
+    void Event(const Hit &hit, const std::wstring &action, const animelogon::skin::Call &call, POINT at) {
+        Outcome o = PointerEvent(hit, action, call, at);
+        if (!(o == Outcome{})) events_.push_back(std::move(o));
     }
 
     std::optional<Held> held_;
-    std::optional<Hit> hovered_;
+    std::vector<Hit> hovered_;
+    std::vector<Outcome> events_;
 };
 
 }  // namespace press

@@ -57,15 +57,18 @@ TEST(PressOutsideButtonsWakes) {
 
 TEST(PressCountsWhenReleasedOverTheButton) {
     const Hit next = Button(1, L"e3", L"component.page.next");
+    const std::vector<std::wstring> e3{L"e3"};
     Router r;
+    r.Hover({next}, {100, 100});
     CHECK(r.Down(Device::Mouse, {100, 100}, next, kDisplay, 0.0) == kNothing);
-    CHECK(r.Holding() && r.Pressed(1) == L"e3" && r.Hovered(1) == L"e3" && r.Pressed(0).empty());
+    CHECK(r.Holding() && r.Pressed(1) == L"e3" && r.Hovered(1) == e3 && r.Pressed(0).empty() && r.Hovered(0).empty());
     CHECK(r.Up(Device::Mouse, {101, 100}, next) == Does(L"component.page.next"));
-    CHECK(!r.Holding() && r.Pressed(1).empty() && r.Hovered(1) == L"e3");
+    CHECK(!r.Holding() && r.Pressed(1).empty() && r.Hovered(1) == e3);
 
     // Slid off and let go elsewhere: nothing. Slid back on: held down again, and it counts.
     CHECK(r.Down(Device::Mouse, {100, 100}, next, kDisplay, 1.0) == kNothing);
     CHECK(r.Move(Device::Mouse, {400, 400}, std::nullopt) == kNothing);
+    r.Hover({}, {400, 400});
     CHECK(r.Pressed(1).empty() && r.Hovered(1).empty() && r.Holding());
     CHECK(r.Up(Device::Mouse, {400, 400}, std::nullopt) == kNothing);
     CHECK(r.Down(Device::Mouse, {100, 100}, next, kDisplay, 2.0) == kNothing);
@@ -133,6 +136,95 @@ TEST(PressWheelAndOtherPointers) {
     r.Down(Device::Mouse, {100, 100}, list, kDisplay, 1.0);
     r.Cancel();
     CHECK(!r.Showing() && r.Up(Device::Mouse, {100, 100}, list) == kNothing);
+}
+
+namespace {
+
+// An element with pointer events, drawn at 100..300 by 100..200, of instance 1: its events call
+// functions of the frontend script named after them.
+Hit Pointing(const wchar_t *key, bool presses) {
+    Hit h;
+    h.instance = 1;
+    h.button.key = key;
+    h.button.presses = presses;
+    for (auto [call, name] : {std::pair{&h.button.callPointerEnter, L"entered"}, std::pair{&h.button.callPointerLeave, L"left"},
+                              std::pair{&h.button.callPointerDown, L"down"}, std::pair{&h.button.callPointerUp, L"up"}}) {
+        call->function = name;
+        call->script = true;
+        call->args = {animelogon::expr::Value::String(key)};
+    }
+    h.left = 100, h.top = 100, h.right = 300, h.bottom = 200;
+    return h;
+}
+
+// The function an event calls, the key it was given and where the pointer was on the element.
+struct Called {
+    std::wstring function, key;
+    double x = 0, y = 0;
+};
+std::vector<Called> CallsOf(const std::vector<Outcome> &events) {
+    std::vector<Called> out;
+    for (const Outcome &o : events) {
+        Called c;
+        c.function = o.call.function;
+        if (o.call.args.size() == 2) {
+            c.key = o.call.args[0].string();
+            if (const animelogon::expr::Table *t = o.call.args[1].table()) {
+                c.x = t->Field(L"x").number();
+                c.y = t->Field(L"y").number();
+            }
+        }
+        out.push_back(c);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST(PressPointerEnterAndLeaveAsOnAWebPage) {
+    // A card that is only entered and left, and a button on it: coming over the button keeps the
+    // card entered, and each is told where the pointer is on it in shares of its box.
+    const Hit card = Pointing(L"e1", false);
+    Hit button = Button(1, L"e2", L"component.page.next");
+    button.left = 150, button.top = 120, button.right = 170, button.bottom = 140;
+    Router r;
+    r.Hover({card}, {150, 150});
+    std::vector<Called> c = CallsOf(r.TakeEvents());
+    CHECK(c.size() == 1 && c[0].function == L"entered" && c[0].key == L"e1" && c[0].x == 0.25 && c[0].y == 0.5);
+    r.Hover({card, button}, {160, 130});
+    CHECK(r.TakeEvents().empty());  // the card stays entered; the button has no pointer events
+    CHECK((r.Hovered(1) == std::vector<std::wstring>{L"e1", L"e2"}));
+    r.Hover({card}, {200, 150});
+    CHECK(r.TakeEvents().empty());
+    // Gone: the card is left, told where the pointer was last.
+    r.Hover({}, {400, 150});
+    c = CallsOf(r.TakeEvents());
+    CHECK(c.size() == 1 && c[0].function == L"left" && c[0].x == 1.5);
+    CHECK(r.Hovered(1).empty() && !r.Showing());
+}
+
+TEST(PressPointerDownAndUpGoToWhatWasPressed) {
+    const Hit pad = Pointing(L"e5", true);
+    Router r;
+    CHECK(r.Down(Device::Touch, {200, 150}, pad, kDisplay, 0.0) == kNothing);  // taken: no wake
+    std::vector<Called> c = CallsOf(r.TakeEvents());
+    CHECK(c.size() == 1 && c[0].function == L"down" && c[0].x == 0.5 && c[0].y == 0.5 && r.Pressed(1) == L"e5");
+    // Let go away from it: it is still the one told, and there is no press to count.
+    CHECK(r.Up(Device::Touch, {500, 400}, std::nullopt) == kNothing);
+    c = CallsOf(r.TakeEvents());
+    CHECK(c.size() == 1 && c[0].function == L"up" && c[0].x == 2.0 && c[0].y == 3.0);
+
+    // A built-in method in a pointer event is its action, with no sound.
+    Hit page = Pointing(L"e6", true);
+    page.button.pointerDown = L"component.page.next";
+    page.button.sound = L"assets/click.wav";
+    r.Down(Device::Mouse, {110, 110}, page, kDisplay, 1.0);
+    const std::vector<Outcome> events = r.TakeEvents();
+    CHECK(events.size() == 1 && events[0].action == L"component.page.next" && events[0].sound.empty() && events[0].call.function.empty());
+    // Cancelled, nothing is left to carry out.
+    r.Up(Device::Mouse, {110, 110}, page);
+    r.Cancel();
+    CHECK(r.TakeEvents().empty());
 }
 
 namespace {

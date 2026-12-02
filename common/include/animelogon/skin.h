@@ -509,8 +509,11 @@ struct Box {
     float fraction = -1.0f;
     // What it carries besides its look: its key, the attributes that ease, its way in and out.
     Live live;
-    // Its <button> or <input>, by its place in Resolved::buttons; -1 for none.
+    // Its <button> or <input>, by its place in Resolved::buttons; -1 for none. An element with
+    // pointer events of its own (on:pointerdown and the rest) has one too, and `pointer` says so:
+    // the box itself is where it is pressed and hovered, while what it holds is not part of it.
     int button = -1;
+    bool pointer = false;
     // The animations it plays (animation-name), resolved against its own style.
     std::vector<BoxAnimation> animations;
     // A text whose words are one number in tween() or spring(): the number, and its decimals.
@@ -589,6 +592,16 @@ struct Button {
     std::wstring sound;
     // What it calls of the component's backend instead of an action, for each of the four.
     Call callPress, callLongpress, callWheelUp, callWheelDown;
+    // Its pointer events, as written on any element with HTML markup (on:pointerdown, on:pointerup,
+    // on:pointerenter, on:pointerleave): an action or a call each, as for the four above. A call made
+    // for a pointer event is given one more argument after its own, where the pointer is on the
+    // element as shares of its box: a table { x = ..., y = ... } (press.h).
+    std::wstring pointerDown, pointerUp, pointerEnter, pointerLeave;
+    Call callPointerDown, callPointerUp, callPointerEnter, callPointerLeave;
+    // Whether a press on it is the component's rather than a wake: always for a <button> and a
+    // slider; for another element with pointer events, only when it has on:pointerdown or
+    // on:pointerup. One with on:pointerenter and on:pointerleave alone is hovered, never pressed.
+    bool presses = true;
 };
 
 // A format 2 component's <sound> as evaluated: it plays as it comes into the component, from one

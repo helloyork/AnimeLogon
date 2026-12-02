@@ -79,6 +79,14 @@ public:
     // The component button under `at`, in desktop pixels, on a target that shows its components
     // while they are not faded out; `display` is that target's display. None elsewhere.
     std::optional<press::Hit> PressableAt(POINT at, RECT *display) const;
+    // Every component button and element with pointer events under `at`, as PressableAt looks, the
+    // topmost last, in desktop pixels.
+    std::vector<press::Hit> HoversAt(POINT at) const;
+    // Where the pointer is for what the components' markup reads as Pointer (ComponentLayer::
+    // SetPointerAt): at `at` in desktop pixels, or nowhere (null); `holding` is the instance whose
+    // element the pointer holds down, if any. Then what the components show is to be set again
+    // (ComponentLayer::SetPointer).
+    void PointerAt(const POINT *at, std::optional<size_t> holding);
 
     // How far the windows' content has gone on its way out when woken: grown by `scale` about the
     // middle of each target's canvas, and moved up by `rise` of the canvas's height (-1 is the

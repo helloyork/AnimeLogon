@@ -288,7 +288,7 @@ const std::vector<std::wstring> &ReservedNames() {
         L"Theme",    L"Store",    L"Feed",          L"Private",     L"Service",  L"Notifications",
         L"Calendar", L"Focus",    L"Fetch",         L"Secret",      L"Signals",  L"Events",   L"Instances",
         L"every",    L"after",    L"fetch",         L"ws",          L"json",     L"xml",      L"rss",
-        L"ics",      L"picture",  L"onChange",      L"onInstances", L"onStop"};
+        L"ics",      L"picture",  L"onChange",      L"onInstances", L"onStop",   L"Pointer"};
     return names;
 }
 
@@ -1524,6 +1524,12 @@ const wchar_t *const kHtml[] = {L"div",     L"p",        L"span",    L"b",    L"
                                 L"path",    L"circle",   L"ellipse", L"rect", L"line",   L"polyline", L"polygon", L"linearGradient",
                                 L"radialGradient", L"stop", L"spectrum", L"chart", L"sound"};
 const wchar_t *const kSvgShapes[] = {L"path", L"circle", L"ellipse", L"rect", L"line", L"polyline", L"polygon"};
+// The elements that take pointer events (on:pointerdown, on:pointerup, on:pointerenter,
+// on:pointerleave): those drawn as a box of their own. A slider is pressed and dragged as a slider,
+// and the parts of an SVG drawing are pressed as the drawing.
+const wchar_t *const kPointerTags[] = {L"div", L"p",   L"span",   L"b",       L"strong",   L"i",    L"em",
+                                       L"s",   L"small", L"img",  L"button",  L"svg",      L"spectrum", L"chart"};
+const wchar_t *const kPointerEvents[] = {L"pointerdown", L"pointerup", L"pointerenter", L"pointerleave"};
 const wchar_t *const kPhrasing[] = {L"span", L"b",     L"strong", L"i",     L"em",     L"s",      L"small", L"br",
                                     L"img",  L"svg",   L"spectrum", L"chart", L"sound", L"button", L"input"};
 // SVG's presentation attributes, which its elements take as written and as CSS reads them.
@@ -4013,10 +4019,21 @@ private:
             const std::wstring &name = d.value.name;
             switch (d.kind) {
                 case Directive::Kind::On:
-                    if (tag != L"button") return Fail(at, L"on:" + name + L" works on a <button>");
+                    if (OneOf(name, kPointerEvents)) {
+                        if (!OneOf(tag, kPointerTags))
+                            return Fail(at, L"on:" + name + L" works on an element drawn as a box of its own, not on <" + tag + L">");
+                        if (buttonDepth_ > 0)
+                            return Fail(at, L"what a <button> holds is pressed as the button: write on:" + name + L" on the button itself");
+                        acts = true;
+                        break;
+                    }
+                    if (tag != L"button")
+                        return Fail(at, L"on:" + name + L" works on a <button>; any element takes on:pointerdown, on:pointerup, "
+                                         L"on:pointerenter and on:pointerleave");
                     if (name == L"press") return Fail(at, L"on:press is written on:click now");
                     if (name != L"click" && name != L"longpress" && name != L"wheel-up" && name != L"wheel-down")
-                        return Fail(at, L"a button's handlers are on:click, on:longpress, on:wheel-up and on:wheel-down");
+                        return Fail(at, L"a button's handlers are on:click, on:longpress, on:wheel-up and on:wheel-down, and the "
+                                         L"pointer events on:pointerdown, on:pointerup, on:pointerenter and on:pointerleave");
                     acts = true;
                     break;
                 case Directive::Kind::Bind:
@@ -4353,13 +4370,14 @@ private:
                 {
                     const bool panel = node.name == L"panel" || (out_->html && node.name == L"div" && elementDepth_ == 0);
                     if (const Attribute *x = panel ? node.Find(L"extend") : nullptr; x && !CheckExtend(*x, node)) return false;
-                    // What a panel holds reads its box as Panel.width and Panel.height.
-                    if (panel) locals->push_back(L"Panel");
+                    // What a panel holds reads its box as Panel.width and Panel.height, and where the
+                    // pointer is over it as Pointer.x and Pointer.y (nil while it is elsewhere).
+                    if (panel) locals->push_back(L"Panel"), locals->push_back(L"Pointer");
                     ++elementDepth_;
                     const bool checked = Check(node.children, locals);
                     --elementDepth_;
                     if (!checked) return false;
-                    if (panel) locals->pop_back();
+                    if (panel) locals->pop_back(), locals->pop_back();
                     break;
                 }
                 case Node::Kind::Text:

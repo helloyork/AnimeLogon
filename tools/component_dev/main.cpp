@@ -273,9 +273,19 @@ public:
     std::optional<press::Hit> HitAt(POINT at) const {
         return ready_ ? layer.HitTest(0, (float)at.x, (float)at.y, {0}) : std::nullopt;
     }
+    // The pointer is at `at` (none: it left the picture): what it is over and where, as the lock
+    // screen tells the component (press::Router::Hover, ComponentLayer::SetPointerAt).
+    void PointTo(const POINT *at) {
+        if (!ready_) return;
+        if (at) last_ = *at;
+        router.Hover(at ? layer.HoversAt(0, (float)at->x, (float)at->y, {0}) : std::vector<press::Hit>{}, last_);
+        if (at) layer.SetPointerAt(0, (float)at->x, (float)at->y, {0}, router.HoldingInstance());
+        else layer.SetPointerAt(std::nullopt, 0.0f, 0.0f, {}, std::nullopt);
+    }
     UINT width() const { return width_; }
     UINT height() const { return height_; }
 
+    POINT last_{};
     ComponentLayer layer;
     press::Router router;
     Backdrop backdrop = Backdrop::Dark;
@@ -645,7 +655,18 @@ POINT App::ToDisplay(LPARAM lp) const {
 }
 
 void App::Act(const press::Outcome &o) {
-    if (o == press::Outcome{}) return;
+    // The pointer events the press made come first (an element's on:pointerdown, -up, -enter,
+    // -leave), as on the lock screen.
+    for (const press::Outcome &e : picture_.router.TakeEvents()) {
+        if (e.wake) continue;
+        const std::wstring turn = host_->Press(e);
+        if (!turn.empty()) picture_.layer.Turn(0, turn);
+        dirty_ = true;
+    }
+    if (o == press::Outcome{}) {
+        picture_.layer.SetPointer(picture_.router);
+        return;
+    }
     if (o.wake) picture_.router.Cancel();
     const std::wstring turn = host_->Press(o);
     if (!turn.empty()) picture_.layer.Turn(0, turn);
@@ -666,12 +687,14 @@ LRESULT App::OnCanvas(UINT msg, WPARAM wp, LPARAM lp) {
             TRACKMOUSEEVENT t{sizeof(t), TME_LEAVE, canvas_, 0};
             TrackMouseEvent(&t);
             const POINT at = ToDisplay(lp);
+            picture_.PointTo(&at);
             Act(picture_.router.Move(press::Device::Mouse, at, picture_.HitAt(at)));
             picture_.layer.SetPointer(picture_.router);
             dirty_ = true;
             return 0;
         }
         case WM_MOUSELEAVE:
+            picture_.PointTo(nullptr);
             Act(picture_.router.Move(press::Device::Mouse, POINT{-1, -1}, std::nullopt));
             picture_.layer.SetPointer(picture_.router);
             dirty_ = true;
@@ -689,6 +712,7 @@ LRESULT App::OnCanvas(UINT msg, WPARAM wp, LPARAM lp) {
             ReleaseCapture();
             const POINT at = ToDisplay(lp);
             Act(picture_.router.Up(press::Device::Mouse, at, picture_.HitAt(at)));
+            picture_.PointTo(&at);
             picture_.layer.SetPointer(picture_.router);
             dirty_ = true;
             return 0;

@@ -784,7 +784,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     CHECK(still.buttons[0].action == L"component.page.next" && still.buttons[0].longpress == L"wake");
     const skin::Box *button = boxes::First(still, L"button");
     CHECK(button && button->button == 0 && boxes::TextOf(*button) == L"Next 2/3" && button->style.opacity == 1.0f && !button->style.scale);
-    m.hovered = key;
+    m.hovered = {key};
     const skin::Resolved hovered = alc::Instance(c, {}).Render(m);
     CHECK(boxes::First(hovered, L"button")->style.opacity == 0.8f && !boxes::First(hovered, L"button")->style.scale);
     m.pressed = key;
@@ -815,7 +815,7 @@ TEST(alcmotion_buttons_press_and_follow_the_pointer) {
     CHECK(there.size() == 1);
     if (there.size() == 1) CHECK(Near((there[0].rect.left + there[0].rect.right) / 2, 3 * em, 1.5f) && Near(there[0].rect.right - there[0].rect.left, em, 1.5f));
     // Held down, it shrinks as :active says, easing there.
-    placed.view.SetPointer(1, L"", there.empty() ? L"" : there[0].button.key);
+    placed.view.SetPointer(1, {}, there.empty() ? L"" : there[0].button.key);
     placed.view.Tick(Friday(), 1);
     placed.clock += 1.0;
     const Spot shrunk = Where(placed.Draw(), Red);
