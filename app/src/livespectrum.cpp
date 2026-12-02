@@ -29,12 +29,7 @@ bool ResolveInstance(const Library &library, const theme::Instance &i, skin::Res
     return true;
 }
 
-bool HoldsSpectrum(const skin::Panel &panel) {
-    for (const skin::Line &l : panel.lines)
-        for (const skin::Text &t : l.texts)
-            if (t.spectrum) return true;
-    return false;
-}
+bool HoldsSpectrum(const skin::Panel &panel) { return skin::Listens(panel); }
 
 // The key a drawn panel is placed by: a format 2 one's own place among the markup's panels.
 size_t PanelNumber(const skin::Resolved &r, size_t k) { return r.panels[k].part > 0 ? (size_t)r.panels[k].part : k + 1; }

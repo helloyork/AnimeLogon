@@ -3008,6 +3008,7 @@ void SkinView::Composite(ID2D1Bitmap1 *target, const Built &b, size_t i, float o
     auto paint = [&]() {
         if (b.backdrop && b.plate) dc_->FillRoundedRectangle(b.plateArea, b.backdrop.Get());  // over glass, its tint
         else if (b.backdrop) dc_->FillEllipse(b.backdropArea, b.backdrop.Get());
+        if (b.under) dc_->DrawImage(b.under.Get(), b.at);
         // The text and the spectra each have shadow effects of their own.
         for (size_t layer = 0; layer < 2; ++layer) {
             ID2D1Bitmap1 *image = layer ? b.live.Get() : b.text.Get();

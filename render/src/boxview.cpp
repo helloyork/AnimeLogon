@@ -441,7 +441,9 @@ private:
     // Where each item is, from what Yoga computed, in pixels from the root's border box.
     void Place(Item &item, float x, float y) {
         YGNodeRef n = item.node;
-        item.rect = D2D1::RectF(x, y, x + YGNodeLayoutGetWidth(n), y + YGNodeLayoutGetHeight(n));
+        // Its edges on whole pixels, as browsers paint boxes: a thin bar is one sharp row rather
+        // than two faint ones. What it holds is placed from where Yoga put it, unrounded.
+        item.rect = D2D1::RectF(std::round(x), std::round(y), std::round(x + YGNodeLayoutGetWidth(n)), std::round(y + YGNodeLayoutGetHeight(n)));
         static const YGEdge kEdges[] = {YGEdgeTop, YGEdgeRight, YGEdgeBottom, YGEdgeLeft};
         for (int i = 0; i < 4; ++i) {
             item.border[i] = YGNodeLayoutGetBorder(n, kEdges[i]);
@@ -465,8 +467,9 @@ private:
             if (FAILED(p.layout->HitTestTextPosition(a.at, FALSE, &px, &py, &hit))) continue;
             Item &atom = *a.item;
             // The atom stands where DirectWrite put its character: its top is the line's top plus
-            // whatever its baseline leaves above.
-            Place(atom, originX + hit.left, originY + hit.top);
+            // whatever its baseline leaves above. DirectWrite holds its margin box: laid out alone, its
+            // own offset is its margin, and for one positioned relatively its insets too.
+            Place(atom, originX + hit.left + YGNodeLayoutGetLeft(atom.node), originY + hit.top + YGNodeLayoutGetTop(atom.node));
         }
         for (Item::Floating &f : item.floating) {
             if (f.span >= p.spans.size()) continue;
@@ -503,7 +506,9 @@ public:
     }
 
     // The paragraph laid out `width` pixels wide (kHuge: as wide as its words), unless it already is.
-    void Lay(Paragraph &p, float width);
+    // Words that do not fit in a block that cuts them short with an ellipsis are laid out again as
+    // their first `cut` characters and the ellipsis.
+    void Lay(Paragraph &p, float width, size_t cut = std::wstring::npos);
 
 private:
     // --- the tree ---
@@ -708,6 +713,29 @@ private:
         return line.baseline - p.trimTop;
     }
 
+    // How far below the top of `item`'s box (laid out) the baseline of the last line of words in it
+    // is; negative when it holds none in its flow.
+    static float LastBaseline(const Item &item) {
+        if (item.paragraph && item.paragraph->layout) {
+            const Paragraph &p = *item.paragraph;
+            UINT32 count = 0;
+            p.layout->GetLineMetrics(nullptr, 0, &count);
+            if (!count) return -1.0f;
+            std::vector<DWRITE_LINE_METRICS> lines(count);
+            p.layout->GetLineMetrics(lines.data(), count, &count);
+            float top = 0.0f;
+            for (UINT32 i = 0; i + 1 < count; ++i) top += lines[i].height;
+            return top + lines[count - 1].baseline - p.trimTop;
+        }
+        for (auto it = item.children.rbegin(); it != item.children.rend(); ++it) {
+            const Item &c = **it;
+            if (c.box && (c.box->style.position == css::Position::Absolute || c.box->style.display == css::Display::None)) continue;
+            const float inner = LastBaseline(c);
+            if (inner >= 0.0f) return YGNodeLayoutGetTop(c.node) + inner;
+        }
+        return -1.0f;
+    }
+
     // A replaced element without a size of its own is an em tall, as wide as its proportions make it.
     static YGSize MeasureReplaced(YGNodeConstRef node, float width, YGMeasureMode wm, float height, YGMeasureMode hm) {
         Item *item = static_cast<Item *>(YGNodeGetContext(node));
@@ -789,9 +817,9 @@ Metrics Layout::MetricsOf(const css::Style &s) {
     return m;
 }
 
-void Layout::Lay(Paragraph &p, float width) {
+void Layout::Lay(Paragraph &p, float width, size_t cut) {
     width = std::max(1.0f, width);
-    if (p.layout && std::fabs(p.laidFor - width) < 0.01f) return;
+    if (cut == std::wstring::npos && p.layout && std::fabs(p.laidFor - width) < 0.01f) return;
     p.layout.Reset();
     p.laidFor = width;
     const css::Style &b = *p.block;
@@ -826,7 +854,17 @@ void Layout::Lay(Paragraph &p, float width) {
         const float content = (bm.ascent + bm.descent) * size;
         format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, lineHeight, (lineHeight - content) / 2.0f + bm.ascent * size);
     }
-    const std::wstring &text = p.text.empty() ? std::wstring() : p.text;
+    // Cut short: the characters that fit, then the ellipsis, in the style of the last of them.
+    const bool cutting = cut != std::wstring::npos && cut <= p.text.size();
+    const std::wstring text = cutting ? p.text.substr(0, cut) + L"\u2026" : p.text;
+    auto clamp = [&](UINT32 start, UINT32 length, DWRITE_TEXT_RANGE *range) {
+        if (!cutting) return *range = {start, length}, true;
+        if (start >= cut) return false;
+        UINT32 end = std::min<UINT32>(start + length, (UINT32)cut);
+        if (start + length >= cut) end = (UINT32)cut + 1;  // takes the ellipsis
+        *range = {start, end - start};
+        return true;
+    };
     if (FAILED(write_->CreateTextLayout(text.c_str(), (UINT32)text.size(), format.Get(), width, kHuge, &p.layout))) {
         p.layout.Reset();
         return;
@@ -835,7 +873,8 @@ void Layout::Lay(Paragraph &p, float width) {
     p.layout.As(&spaced);
     for (const Paragraph::Run &r : p.runs) {
         const css::Style &s = *r.style;
-        const DWRITE_TEXT_RANGE range{r.start, r.length};
+        DWRITE_TEXT_RANGE range{};
+        if (!clamp(r.start, r.length, &range)) continue;
         const SkinView::Font f = Family(s);
         const float px = FontPx(s);
         p.layout->SetFontCollection(f.collection.Get(), range);
@@ -845,8 +884,8 @@ void Layout::Lay(Paragraph &p, float width) {
         p.layout->SetFontStyle(s.fontStyle == css::FontStyle::Normal ? DWRITE_FONT_STYLE_NORMAL : DWRITE_FONT_STYLE_ITALIC, range);
         if (spaced && s.letterSpacing.kind == Length::Kind::Value) spaced->SetCharacterSpacing(0.0f, u_.Px(s.letterSpacing), 0.0f, range);
         if (spaced && s.wordSpacing.kind == Length::Kind::Value)
-            for (UINT32 i = r.start; i < r.start + r.length; ++i)
-                if (p.text[i] == L' ') spaced->SetCharacterSpacing(0.0f, u_.Px(s.wordSpacing) + u_.Px(s.letterSpacing), 0.0f, {i, 1});
+            for (UINT32 i = range.startPosition; i < range.startPosition + range.length && i < text.size(); ++i)
+                if (text[i] == L' ') spaced->SetCharacterSpacing(0.0f, u_.Px(s.wordSpacing) + u_.Px(s.letterSpacing), 0.0f, {i, 1});
         // OpenType features: font-variant-numeric's, then font-feature-settings', which win.
         std::vector<std::pair<std::wstring, int>> features = s.numericFeatures;
         for (const auto &f2 : s.featureSettings) {
@@ -897,18 +936,21 @@ void Layout::Lay(Paragraph &p, float width) {
             effect->Release();
         }
     }
-    if (b.underline) p.layout->SetUnderline(TRUE, {0, (UINT32)p.text.size()});
-    if (b.lineThrough) p.layout->SetStrikethrough(TRUE, {0, (UINT32)p.text.size()});
+    if (b.underline) p.layout->SetUnderline(TRUE, {0, (UINT32)text.size()});
+    if (b.lineThrough) p.layout->SetStrikethrough(TRUE, {0, (UINT32)text.size()});
     for (const Paragraph::Placed &a : p.atoms) {
         Item &atom = *a.item;
         const float w = YGNodeLayoutGetWidth(atom.node), h = YGNodeLayoutGetHeight(atom.node);
         const css::Style &as = atom.box->style;
         // Where it sits on the line: its bottom on the baseline (a replaced element's, or an
         // inline box's last baseline), or as vertical-align moves it.
+        // An inline-block's baseline is that of its last line of words, unless it clips what it holds
+        // or has none: then, as for a replaced element, its bottom.
         float baseline = h;
-        if (!IsReplaced(*atom.box) && !atom.children.empty()) {
-            const float b0 = YGNodeLayoutGetHeight(atom.node);
-            baseline = b0;
+        const bool clips = as.overflowX != css::Overflow::Visible || as.overflowY != css::Overflow::Visible;
+        if (!IsReplaced(*atom.box) && !clips) {
+            const float last = LastBaseline(atom);
+            if (last >= 0.0f) baseline = last;
         }
         const float parentPx = FontPx(b);
         switch (as.verticalAlign) {
@@ -920,23 +962,57 @@ void Layout::Lay(Paragraph &p, float width) {
             case css::VerticalAlign::Length: baseline += u_.Px(as.verticalShift, lineHeight > 0 ? lineHeight : size * 1.2f); break;
             default: break;
         }
-        Atom *object = new Atom(w, h, baseline);
+        // Its margins take room on the line as its box does.
+        const float ml = YGNodeLayoutGetMargin(atom.node, YGEdgeLeft), mr = YGNodeLayoutGetMargin(atom.node, YGEdgeRight);
+        const float mt = YGNodeLayoutGetMargin(atom.node, YGEdgeTop), mb = YGNodeLayoutGetMargin(atom.node, YGEdgeBottom);
+        Atom *object = new Atom(ml + w + mr, mt + h + mb, baseline >= h ? baseline + mt + mb : baseline + mt);
         p.layout->SetInlineObject(object, {a.at, 1});
         object->Release();
     }
-    // Words cut short: an ellipsis where they leave a block that clips them, or past its lines.
+    // Words cut short: an ellipsis where they leave a block that clips them on their one line, cut
+    // where the words before it and it fit; or past its last line (line-clamp).
     const bool clips = b.overflowX != css::Overflow::Visible;
-    if ((clips && b.textOverflow == css::TextOverflow::Ellipsis && nowrap) || b.lineClamp > 0) {
-        if (b.lineClamp > 0) {
-            UINT32 count = 0;
-            p.layout->GetLineMetrics(nullptr, 0, &count);
-            if (count > (UINT32)b.lineClamp) {
-                std::vector<DWRITE_LINE_METRICS> lines(count);
-                p.layout->GetLineMetrics(lines.data(), count, &count);
-                float h = 0;
-                for (int i = 0; i < b.lineClamp; ++i) h += lines[i].height;
-                p.layout->SetMaxHeight(h + 0.5f);
+    if (!cutting && clips && b.textOverflow == css::TextOverflow::Ellipsis && nowrap && p.atoms.empty() && b.lineClamp <= 0) {
+        DWRITE_TEXT_METRICS m{};
+        p.layout->GetMetrics(&m);
+        if (m.widthIncludingTrailingWhitespace > width + 0.5f) {
+            // The ellipsis's width in the style of the words it would follow.
+            float sign = size;
+            ComPtr<IDWriteTextLayout> alone;
+            if (SUCCEEDED(write_->CreateTextLayout(L"\u2026", 1, format.Get(), kHuge, kHuge, &alone))) {
+                if (!p.runs.empty()) {
+                    const css::Style &s = *p.runs.back().style;
+                    const SkinView::Font f = Family(s);
+                    alone->SetFontCollection(f.collection.Get(), {0, 1});
+                    alone->SetFontFamilyName(f.family.c_str(), {0, 1});
+                    alone->SetFontSize(FontPx(s), {0, 1});
+                    alone->SetFontWeight((DWRITE_FONT_WEIGHT)s.fontWeight, {0, 1});
+                }
+                DWRITE_TEXT_METRICS am{};
+                alone->GetMetrics(&am);
+                sign = am.widthIncludingTrailingWhitespace;
             }
+            BOOL trailing = FALSE, inside = FALSE;
+            DWRITE_HIT_TEST_METRICS hit{};
+            size_t at = 0;
+            if (SUCCEEDED(p.layout->HitTestPoint(m.left + std::max(0.0f, width - sign), 1.0f, &trailing, &inside, &hit))) at = hit.textPosition;
+            // Measured from where the words begin: words too long for their line begin at its start,
+            // whatever the alignment. The character under the point does not fit, nor do the
+            // spaces before it.
+            at = std::min(at, p.text.size());
+            while (at > 0 && p.text[at - 1] == L' ') --at;
+            return Lay(p, width, at);
+        }
+    }
+    if (b.lineClamp > 0) {
+        UINT32 count = 0;
+        p.layout->GetLineMetrics(nullptr, 0, &count);
+        if (count > (UINT32)b.lineClamp) {
+            std::vector<DWRITE_LINE_METRICS> lines(count);
+            p.layout->GetLineMetrics(lines.data(), count, &count);
+            float h = 0;
+            for (int i = 0; i < b.lineClamp; ++i) h += lines[i].height;
+            p.layout->SetMaxHeight(h + 0.5f);
         }
         ComPtr<IDWriteInlineObject> sign;
         if (SUCCEEDED(write_->CreateEllipsisTrimmingSign(format.Get(), &sign))) {
@@ -1072,7 +1148,13 @@ public:
     HRESULT STDMETHODCALLTYPE DrawStrikethrough(void *, FLOAT x, FLOAT y, const DWRITE_STRIKETHROUGH *s, IUnknown *effect) override {
         return Line(x, y + s->offset, s->width, s->thickness, effect);
     }
-    HRESULT STDMETHODCALLTYPE DrawInlineObject(void *, FLOAT, FLOAT, IDWriteInlineObject *, BOOL, BOOL, IUnknown *) override { return S_OK; }
+    // An inline box (Atom) is painted as a box of its own; anything else, such as the ellipsis that
+    // cuts words short, draws itself through this renderer.
+    HRESULT STDMETHODCALLTYPE DrawInlineObject(void *context, FLOAT x, FLOAT y, IDWriteInlineObject *object, BOOL sideways, BOOL rtl,
+                                               IUnknown *effect) override {
+        if (!object || dynamic_cast<Atom *>(object)) return S_OK;
+        return object->Draw(context, this, x, y, sideways, rtl, effect);
+    }
 
     // Draws what `draw` draws, blurred by `sigma` pixels.
     void Blurred(float sigma, const std::function<void()> &draw) {
@@ -1377,15 +1459,25 @@ public:
         own();
     }
 
+    // Where an item is painted among its siblings: 0 positioned below the content (negative
+    // z-index); 1 in the flow; 2 positioned at 0 or auto; 3 positioned above.
+    static int Tier(const Item &c) {
+        const skin::Box *b = c.box;
+        if (!b || !c.positioned) return 1;
+        return b->style.zAuto || b->style.zIndex == 0 ? 2 : b->style.zIndex < 0 ? 0 : 3;
+    }
+
+    // Which part of the panel Paint paints: 0 all of it; 1 the top box's own background and what it
+    // holds below its content; 2 the rest.
+    void Pass(int pass) { pass_ = pass; }
+
     // The items an item paints, in CSS's order: negative z-index first, then what is in the flow,
     // then what is positioned, by z-index.
     static std::vector<const Item *> Order(const Item &item) {
         std::vector<std::pair<int, const Item *>> sorted;
         for (const auto &c : item.children) {
-            const skin::Box *b = c->box;
-            int tier = 1;
-            if (b && c->positioned) tier = b->style.zAuto || b->style.zIndex == 0 ? 2 : b->style.zIndex < 0 ? 0 : 3;
-            sorted.push_back({tier * 1000000 + (tier == 0 || tier == 3 ? b->style.zIndex : 0), c.get()});
+            const int tier = Tier(*c);
+            sorted.push_back({tier * 1000000 + (tier == 0 || tier == 3 ? c->box->style.zIndex : 0), c.get()});
         }
         std::stable_sort(sorted.begin(), sorted.end(), [](const auto &x, const auto &y) { return x.first < y.first; });
         std::vector<const Item *> out;
@@ -1456,26 +1548,39 @@ private:
         float radii[4][2];
         Radii(s, u_, w, h, radii);
         const bool visible = s.visibility == css::Visibility::Visible;
-        if (visible) {
+        // Split in two (Pass), the top box's own background and what it holds below its content
+        // (negative z-index) are one layer, the rest the other.
+        const bool top = &b == top_;
+        const bool own = !top || pass_ != 2;
+        if (visible && own) {
             Shadows(item, radii, opacity, false);
             Background(item, radii, opacity);
             Shadows(item, radii, opacity, true);
             Border(item, radii, opacity);
         }
-        if (!s.backdropFilter.empty()) Glass(item, world, radii);
+        if (own && !s.backdropFilter.empty()) Glass(item, world, radii);
         if (b.button >= 0 && s.pointerEvents && (b.tag == L"button")) Press(b.button, Bounds(world, r));
         // What it holds, cut to its padding box where it clips.
         const bool clip = s.overflowX != css::Overflow::Visible || s.overflowY != css::Overflow::Visible;
         if (clip) {
             float inner[4][2];
             Inset(radii, item.border, inner);
-            const D2D1_RECT_F padding = D2D1::RectF(r.left + item.border[3], r.top + item.border[0], r.right - item.border[1], r.bottom - item.border[2]);
+            D2D1_RECT_F padding = D2D1::RectF(r.left + item.border[3], r.top + item.border[0], r.right - item.border[1], r.bottom - item.border[2]);
+            // overflow: clip paints as far past the padding box as overflow-clip-margin says.
+            const float reach = s.overflowX == css::Overflow::Clip || s.overflowY == css::Overflow::Clip ? u_.Px(s.clipMargin) : 0.0f;
+            if (reach > 0.0f) {
+                padding = D2D1::RectF(padding.left - reach, padding.top - reach, padding.right + reach, padding.bottom + reach);
+                for (auto &corner : inner) corner[0] = corner[0] > 0 ? corner[0] + reach : 0.0f, corner[1] = corner[1] > 0 ? corner[1] + reach : 0.0f;
+            }
             const ComPtr<ID2D1Geometry> shape = Rounded(factory_, padding, inner);
             dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), shape.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.0f), nullptr);
             ++open_;
         }
-        if (visible) Replaced(item, world, radii, opacity);
-        for (const Item *c : Order(item)) Paint(*c, world, group ? 1.0f : opacity);
+        if (visible && (!top || pass_ != 1)) Replaced(item, world, radii, opacity);
+        for (const Item *c : Order(item)) {
+            if (top && pass_ != 0 && (Tier(*c) == 0) != (pass_ == 1)) continue;
+            Paint(*c, world, group ? 1.0f : opacity);
+        }
         dc_->SetTransform(world * base_);
         if (clip) dc_->PopLayer(), --open_;
         if (group) dc_->PopLayer(), --open_;
@@ -2220,6 +2325,7 @@ private:
     std::function<ID2D1Bitmap1 *(const std::wstring &)> image_;
     std::function<size_t(const std::wstring &)> frames_;  // how many frames an image has
     const skin::Box *top_ = nullptr;  // the panel's top-level box, painted first
+    int pass_ = 0;                    // Pass
     int open_ = 0;                    // groups and clips pushed around what is being painted
     int blends_ = 0;                  // boxes blended so far
     static constexpr int kMaxBlends = 8;
@@ -2264,6 +2370,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         return D2D1::SizeF(0, 0);
     };
     auto font = [this](const std::wstring &name) { return FontOf(name); };
+    const bool spectral = skin::Listens(panel);
     // A panel wider than the room between its margins is drawn smaller to fit, as format 1's are.
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
@@ -2271,8 +2378,10 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         layout = std::make_unique<Layout>(write_.Get(), font, format_.locale, u, natural);
         laid = layout->Run(root, w - 2.0f * margin);
         if (!laid) return false;
+        // A panel that holds a spectrum may be as wide as the display, as format 1's spectra may;
+        // any other keeps within its margins.
         const float wide = laid->rect.right - laid->rect.left;
-        const float between = w - 2.0f * margin;
+        const float between = spectral ? w : w - 2.0f * margin;
         if (wide <= between + 0.5f || between <= 0 || pass == 2) break;
         u.em *= between / wide;
     }
@@ -2321,14 +2430,21 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height) {
         return f ? f->frames.size() : 0;
     };
     BoxPaint paint(dc_.Get(), factory_.Get(), *layout, base, image, frames);
-    dc_->SetTarget(built.text.Get());
-    dc_->BeginDraw();
-    dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
-    paint.Paint(*laid, D2D1::IdentityMatrix(), 1.0f);
-    dc_->SetTransform(D2D1::IdentityMatrix());
-    const HRESULT hr = dc_->EndDraw();
-    dc_->SetTarget(nullptr);
-    if (FAILED(hr)) return false;
+    // What lies below the top box's content -- a plate or a glow behind the words -- is a layer of
+    // its own, under the ready-made shadows rather than casting them, as format 1's backdrop is.
+    const bool split = std::any_of(laid->children.begin(), laid->children.end(), [](const auto &c) { return BoxPaint::Tier(*c) == 0; });
+    if (split && FAILED(dc_->CreateBitmap(size, nullptr, 0, &props, &built.under))) return false;
+    for (int pass = split ? 1 : 0; pass <= (split ? 2 : 0); ++pass) {
+        dc_->SetTarget(pass == 1 ? built.under.Get() : built.text.Get());
+        dc_->BeginDraw();
+        dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+        paint.Pass(pass);
+        paint.Paint(*laid, D2D1::IdentityMatrix(), 1.0f);
+        dc_->SetTransform(D2D1::IdentityMatrix());
+        const HRESULT hr = dc_->EndDraw();
+        dc_->SetTarget(nullptr);
+        if (FAILED(hr)) return false;
+    }
 
     // Where the root's box goes: its side, middle or other side at the anchor's point.
     const D2D1_RECT_F &box = laid->rect;

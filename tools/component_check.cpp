@@ -741,7 +741,8 @@ void CheckFormat2Files(const std::map<std::string, std::vector<uint8_t>> &files,
     std::set<std::wstring> extended;
     std::function<void(const std::vector<alc::Node> &)> extends = [&](const std::vector<alc::Node> &nodes) {
         for (const alc::Node &n : nodes) {
-            if (const alc::Attribute *x = n.kind == alc::Node::Kind::Element && n.name == L"panel" ? n.Find(L"extend") : nullptr) {
+            const bool panel = n.name == L"panel" || (c->html && n.name == L"div");
+            if (const alc::Attribute *x = n.kind == alc::Node::Kind::Element && panel ? n.Find(L"extend") : nullptr) {
                 std::wistringstream words(x->literal);
                 for (std::wstring id; words >> id;) extended.insert(id);
             }

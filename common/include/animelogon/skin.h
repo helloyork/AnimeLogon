@@ -615,8 +615,14 @@ Resolved Resolve(const Skin &skin, const Values &values);
 bool operator==(const Resolved &a, const Resolved &b);
 bool SamePanel(const Panel &a, const Panel &b);
 inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }
-// Whether a panel holds a spectrum, so the logon screen has to listen to its output device.
+// Whether a panel holds a spectrum (in its lines, or a <spectrum> anywhere among its boxes), so the
+// logon screen has to listen to its output device.
+bool Listens(const Panel &panel);
 bool Listens(const Resolved &skin);
+// How opaque what a panel draws behind its words is: format 1's backdrop; in a panel written with
+// HTML elements, the most opaque box its top-level <div> paints below its content (positioned at a
+// negative z-index), such as a plate or glow drawn by ::before.
+float Backdrop(const Panel &panel);
 
 // The data a text may name.
 bool IsDataName(const std::wstring &name);
