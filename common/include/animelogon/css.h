@@ -25,6 +25,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace animelogon::css {
@@ -435,6 +436,8 @@ bool IsValue(std::wstring_view property, std::wstring_view value, std::wstring *
 bool IsAnimatable(std::wstring_view property);
 // Every property this module takes, longhands and shorthands, for the format's reference.
 std::vector<std::wstring> PropertyNames();
+// The properties of CSS it refuses where they are written, each with what to write instead.
+std::vector<std::pair<std::wstring, std::wstring>> RefusedProperties();
 
 // --- matching and computing ----------------------------------------------------------------------
 

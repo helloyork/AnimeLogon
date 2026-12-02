@@ -46,6 +46,7 @@ add_test(NAME component_examples COMMAND component_check ${component_examples} $
 file(GLOB format2_examples CONFIGURE_DEPENDS ${component_skill}/examples/*/component.alc)
 add_test(NAME component_format2_examples COMMAND component_check ${format2_examples})
 add_test(NAME component_reference COMMAND component_check --check-reference ${component_skill}/reference/attributes.md)
+add_test(NAME component_css_reference COMMAND component_check --check-css-reference ${component_skill}/reference/css.md)
 # The built-in components written in format 2 (common/components/*.alc) read with nothing to note.
 add_test(NAME component_builtins COMMAND component_check --check-builtins)
 

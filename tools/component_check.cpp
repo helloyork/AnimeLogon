@@ -25,6 +25,9 @@
 //   component_check --check-reference <file>
 //       Writes the attribute reference generated from skin::Attributes and data::Variables, or
 //       checks that <file> is that reference, line endings aside.
+//   component_check --write-css-reference <file>
+//   component_check --check-css-reference <file>
+//       The same for the CSS reference of format 2 components, generated from the style module.
 //
 // Exit codes: 0 all good, 1 something was refused or differs (and what is printed), 2 usage.
 #include <windows.h>
@@ -55,6 +58,7 @@
 #include <vector>
 
 #include "animelogon/components.h"
+#include "animelogon/css.h"
 #include "animelogon/data.h"
 #include "animelogon/files.h"
 #include "animelogon/package.h"
@@ -318,10 +322,133 @@ bool Reference(std::wstring *out, std::vector<std::wstring> *missing) {
     return missing->empty();
 }
 
-int WriteReference(const fs::path &file) {
+// --- the CSS reference ----------------------------------------------------------------------
+
+// The part of the CSS reference each property is listed under. A property the style module
+// takes that none names fails --check-css-reference, so the reference cannot fall behind it.
+const wchar_t *CssSection(const std::wstring &p) {
+    auto starts = [&](const wchar_t *prefix) { return p.rfind(prefix, 0) == 0; };
+    auto any = [&](std::initializer_list<const wchar_t *> names) {
+        return std::any_of(names.begin(), names.end(), [&](const wchar_t *n) { return p == n; });
+    };
+    if (any({L"display", L"box-sizing", L"width", L"height", L"min-width", L"min-height", L"max-width", L"max-height", L"aspect-ratio",
+             L"overflow", L"overflow-x", L"overflow-y", L"overflow-clip-margin", L"visibility"}) ||
+        starts(L"margin") || starts(L"padding"))
+        return L"Boxes";
+    if (any({L"position", L"top", L"right", L"bottom", L"left", L"z-index"}) || starts(L"inset")) return L"Placing";
+    if (starts(L"flex") || starts(L"justify-") || starts(L"align-") || starts(L"place-") ||
+        any({L"row-gap", L"column-gap", L"gap", L"order"}))
+        return L"Flex layout";
+    if (starts(L"border")) return L"Borders and corners";
+    if (starts(L"font") || starts(L"text-") || starts(L"-webkit-text-stroke") ||
+        any({L"color", L"letter-spacing", L"word-spacing", L"line-height", L"white-space", L"word-break", L"overflow-wrap",
+             L"paint-order", L"line-clamp", L"-webkit-line-clamp", L"vertical-align", L"-al-marquee-speed"}))
+        return L"Words";
+    if (starts(L"background")) return L"Backgrounds";
+    if (any({L"box-shadow", L"opacity", L"filter", L"backdrop-filter", L"mix-blend-mode", L"isolation"})) return L"Effects";
+    if (any({L"transform", L"translate", L"rotate", L"scale", L"transform-origin"})) return L"Transforms";
+    if (starts(L"transition") || starts(L"animation")) return L"Motion";
+    if (starts(L"object-") || starts(L"fill") || starts(L"stroke")) return L"Pictures and SVG";
+    if (any({L"pointer-events", L"accent-color", L"appearance", L"-webkit-appearance", L"content"})) return L"Buttons, sliders and generated boxes";
+    return nullptr;
+}
+
+// What a property does here beyond what CSS says, or which of its values are taken.
+const std::map<std::wstring, std::wstring> kCssNotes = {
+    {L"display", L"`block` `inline` `inline-block` `flex` `inline-flex` `none` `contents`. A panel and the items of a flex container are blocks. Grid is not supported yet."},
+    {L"position", L"`static` `relative` `absolute`. A panel (a top-level `<div>`) is only `static` or `relative`: its anchor, margin and offsets place it."},
+    {L"top", L"Not on a panel."},
+    {L"right", L"Not on a panel."},
+    {L"bottom", L"Not on a panel."},
+    {L"left", L"Not on a panel."},
+    {L"margin", L"Not on a panel: its margin attribute is the room between it and the display's edges."},
+    {L"overflow", L"`visible` `hidden` `clip`."},
+    {L"overflow-clip-margin", L"How far past its padding box `overflow: clip` lets what it holds paint."},
+    {L"width", L"A panel is as wide as what it holds unless this says otherwise; one wider than the room between its margins is drawn smaller as a whole."},
+    {L"font-family", L"A font installed on the computer or carried by the theme, such as a font setting's value."},
+    {L"font-size", L"`1rem` is the panel's em, its `size` attribute in percent of the display's height."},
+    {L"text-overflow", L"`clip` `ellipsis` `-al-marquee`: words wider than their box scroll round in it, pausing where they begin."},
+    {L"-al-marquee-speed", L"How fast `-al-marquee` scrolls: a length a second."},
+    {L"text-box", L"`trim-both cap alphabetic` sets a box from the top of its capitals to its baseline, as the built-in components do. Without it a line's box is as tall as in a browser."},
+    {L"line-clamp", L"At most this many lines, the last cut short with an ellipsis."},
+    {L"-webkit-text-stroke", L"An outline round the letters; with `paint-order: stroke` only its outer half shows."},
+    {L"mix-blend-mode", L"On a panel, lays it over the wallpaper; inside one, over what the panel drew beneath it, at most 8 a panel."},
+    {L"backdrop-filter", L"`blur()`: what is under the box, the wallpaper included."},
+    {L"filter", L"`blur()` `brightness()` `contrast()` `grayscale()` `hue-rotate()` `invert()` `opacity()` `saturate()` `sepia()` `drop-shadow()`."},
+    {L"transform", L"`translate()` `rotate()` `scale()` `skew()` `matrix()` and their one-axis forms, `perspective()`; applied right to left."},
+    {L"transition", L"Eases a property's computed value when an expression or a state changes it."},
+    {L"animation", L"Plays `@keyframes` written in the `<style>` sheet."},
+    {L"accent-color", L"An `<input type=\"range\">`'s part played and knob."},
+    {L"appearance", L"`none`: an `<input type=\"range\">` draws nothing, only where it is pressed, for boxes of its own to show it."},
+    {L"pointer-events", L"`none`: a button or slider cannot be pressed."},
+    {L"content", L"On `::before` and `::after`: words in quotes, or `none`."},
+};
+
+// The CSS reference, or false with `missing` naming what is in no section.
+bool CssReference(std::wstring *out, std::vector<std::wstring> *missing) {
+    std::wstring s;
+    s += L"<!-- Generated by tools/component_check from the style module. Do not edit: after changing\n"
+         L"     common/src/css*.cpp, build and run\n"
+         L"     component_check --write-css-reference skills/animelogon-components/reference/css.md -->\n\n";
+    s += L"# CSS in format 2 components\n\n";
+    s += L"What a format 2 component's markup may be styled with: in an element's `style` attribute, in "
+         L"`style:<property>={...}` and `class:<name>={...}` directives, and in the `<style>` sheet. "
+         L"See [format-2.md](format-2.md#styles) for how they fit together.\n\n";
+    s += L"## Values\n\n";
+    s += L"- **Lengths**: `rem` (the panel's em: its `size` attribute in percent of the display's height), `em` "
+         L"(the element's own font size), `px` (a sixteenth of a rem), `%`, `vw` `vh` `vmin` `vmax` (the display).\n";
+    s += L"- **Functions**: `calc()` `min()` `max()` `clamp()`, `var()` with custom properties (`--name`), "
+         L"`rgb()` `hsl()` `color-mix(in srgb, ...)`, `linear-gradient()` `radial-gradient()` `conic-gradient()`, "
+         L"`cubic-bezier()` `steps()`.\n";
+    s += L"- **Colours**: `#RGB` `#RGBA` `#RRGGBB` `#RRGGBBAA`, the CSS colour names, `transparent`, `currentColor`.\n";
+    s += L"- `{...}` in a `style` attribute or a `style:` directive is an expression, its value written in; "
+         L"the `<style>` sheet is written as it is, with no expressions.\n\n";
+    s += L"## Selectors and rules\n\n";
+    s += L"- Element names, `.class`, `#id`, `*`; descendant, `>`, `+` and `~` combinators; specificity and "
+         L"inheritance as in CSS. No attribute selectors, nesting or `!important`.\n";
+    s += L"- `:first-child` `:last-child` `:only-child` `:nth-child()` `:nth-last-child()` `:not()`; `:hover` "
+         L"`:active` `:focus` `:focus-visible` `:focus-within` on buttons and sliders, `:state(pending)` on a "
+         L"button whose backend has not answered.\n";
+    s += L"- `::before` and `::after`.\n";
+    s += L"- `@keyframes`. Not `@media`, `@font-face` or `@import` (a font setting, or a font the theme carries; "
+         L"`<import>`).\n";
+
+    const std::vector<std::wstring> names = css::PropertyNames();
+    const wchar_t *const order[] = {L"Boxes", L"Placing", L"Flex layout", L"Borders and corners", L"Words", L"Backgrounds", L"Effects",
+                                    L"Transforms", L"Motion", L"Pictures and SVG", L"Buttons, sliders and generated boxes"};
+    for (const std::wstring &n : names)
+        if (!CssSection(n)) missing->push_back(L"property " + n);
+    for (const wchar_t *section : order) {
+        s += std::wstring(L"\n## ") + section + L"\n\n";
+        s += L"| Property | Inherited | Eases | Notes |\n";
+        s += L"|---|---|---|---|\n";
+        for (const std::wstring &n : names) {
+            const wchar_t *in = CssSection(n);
+            if (!in || std::wstring(in) != section) continue;
+            const auto note = kCssNotes.find(n);
+            s += L"| `" + n + L"` | " + (css::IsInherited(n) ? L"yes" : L"no") + L" | " + (css::IsAnimatable(n) ? L"yes" : L"no") +
+                 L" | " + (note == kCssNotes.end() ? L"" : note->second) + L" |\n";
+        }
+    }
+    for (const auto &[name, note] : kCssNotes)
+        if (std::find(names.begin(), names.end(), name) == names.end()) missing->push_back(L"note for " + name + L", which is no property");
+
+    s += L"\n## Not supported\n\n";
+    s += L"Written in a component, each of these is refused on its line with what to write instead.\n\n";
+    s += L"| Property | Instead |\n";
+    s += L"|---|---|\n";
+    for (const auto &[name, why] : css::RefusedProperties()) s += L"| `" + name + L"` | " + why + L" |\n";
+    *out = std::move(s);
+    return missing->empty();
+}
+
+// A reference and the flag that writes it.
+using Generator = bool (*)(std::wstring *, std::vector<std::wstring> *);
+
+int WriteReference(const fs::path &file, Generator make) {
     std::wstring text;
     std::vector<std::wstring> missing;
-    if (!Reference(&text, &missing)) {
+    if (!make(&text, &missing)) {
         for (const std::wstring &m : missing) Print(L"no description for " + m + L" in tools/component_check.cpp");
         return 1;
     }
@@ -338,10 +465,10 @@ int WriteReference(const fs::path &file) {
     return 0;
 }
 
-int CheckReference(const fs::path &file) {
+int CheckReference(const fs::path &file, Generator make, const wchar_t *flag) {
     std::wstring text;
     std::vector<std::wstring> missing;
-    const bool described = Reference(&text, &missing);
+    const bool described = make(&text, &missing);
     for (const std::wstring &m : missing) Print(L"no description for " + m + L" in tools/component_check.cpp");
     std::string bytes;
     if (!ReadFile(file, 1 << 20, &bytes)) {
@@ -353,7 +480,7 @@ int CheckReference(const fs::path &file) {
         if (c != L'\r') found += c;
     if (!described) return 1;
     if (found != text) {
-        Print(file.wstring() + L" is out of date: run component_check --write-reference " + file.wstring());
+        Print(file.wstring() + L" is out of date: run component_check " + flag + L" " + file.wstring());
         return 1;
     }
     Print(file.wstring() + L": up to date");
@@ -1066,7 +1193,8 @@ int Usage() {
                           L"       component_check --pack <package folder> <out.altheme>\n"
                           L"       component_check --builtin clock|battery|media|countdown|spectrum\n"
                           L"       component_check --check-builtins\n"
-                          L"       component_check --write-reference <file> | --check-reference <file>\n");
+                          L"       component_check --write-reference <file> | --check-reference <file>\n"
+                          L"       component_check --write-css-reference <file> | --check-css-reference <file>\n");
     return 2;
 }
 
@@ -1079,8 +1207,10 @@ int wmain(int argc, wchar_t **argv) {
     const std::wstring first = argv[1];
     if (first == L"--pack") return argc == 4 ? Pack(argv[2], argv[3]) : Usage();
     if (first == L"--pack-component") return argc == 4 ? PackComponent(argv[2], argv[3]) : Usage();
-    if (first == L"--write-reference") return argc == 3 ? WriteReference(argv[2]) : Usage();
-    if (first == L"--check-reference") return argc == 3 ? CheckReference(argv[2]) : Usage();
+    if (first == L"--write-reference") return argc == 3 ? WriteReference(argv[2], Reference) : Usage();
+    if (first == L"--check-reference") return argc == 3 ? CheckReference(argv[2], Reference, L"--write-reference") : Usage();
+    if (first == L"--write-css-reference") return argc == 3 ? WriteReference(argv[2], CssReference) : Usage();
+    if (first == L"--check-css-reference") return argc == 3 ? CheckReference(argv[2], CssReference, L"--write-css-reference") : Usage();
     if (first == L"--check-builtins") return argc == 2 ? CheckBuiltIns() : Usage();
     if (first == L"--builtin") {
         std::string source;

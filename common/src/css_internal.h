@@ -5,6 +5,7 @@
 
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "animelogon/css.h"
@@ -150,5 +151,6 @@ void Inherit(Style &style, const Style &parent);
 // A property that is not supported, with what to write instead; null for one that is not CSS at all
 // or that is supported.
 const wchar_t *Unsupported(std::wstring_view name);
+std::vector<std::pair<std::wstring, std::wstring>> UnsupportedList();
 
 }  // namespace animelogon::css::detail

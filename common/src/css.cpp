@@ -696,6 +696,8 @@ std::vector<std::wstring> PropertyNames() {
     return out;
 }
 
+std::vector<std::pair<std::wstring, std::wstring>> RefusedProperties() { return detail::UnsupportedList(); }
+
 // --- the cascade ---------------------------------------------------------------------------------
 
 const Style &InitialStyle() {

@@ -2012,79 +2012,91 @@ void Inherit(Style &s, const Style &p) {
     s.custom = p.custom;
 }
 
+namespace {
+
+// Properties CSS has that this module refuses, with what to write instead.
+const struct {
+    const wchar_t *name, *why;
+} kUnsupported[] = {
+    {L"float", L"float is not supported: use flex"},
+    {L"clear", L"clear is not supported: use flex"},
+    {L"grid", L"grid is not supported yet: use flex"},
+    {L"grid-template", L"grid is not supported yet: use flex"},
+    {L"grid-template-columns", L"grid is not supported yet: use flex"},
+    {L"grid-template-rows", L"grid is not supported yet: use flex"},
+    {L"grid-template-areas", L"grid is not supported yet: use flex"},
+    {L"grid-area", L"grid is not supported yet: use flex"},
+    {L"grid-column", L"grid is not supported yet: use flex"},
+    {L"grid-row", L"grid is not supported yet: use flex"},
+    {L"grid-auto-flow", L"grid is not supported yet: use flex"},
+    {L"grid-auto-columns", L"grid is not supported yet: use flex"},
+    {L"grid-auto-rows", L"grid is not supported yet: use flex"},
+    {L"justify-items", L"justify-items has no effect in flex layout"},
+    {L"justify-self", L"justify-self has no effect in flex layout: use margin-left: auto"},
+    {L"columns", L"multi-column layout is not supported"},
+    {L"column-count", L"multi-column layout is not supported"},
+    {L"column-width", L"multi-column layout is not supported"},
+    {L"table-layout", L"tables are not supported: use flex"},
+    {L"mask", L"masks are not supported yet: use border-radius and overflow: hidden"},
+    {L"mask-image", L"masks are not supported yet: use border-radius and overflow: hidden"},
+    {L"clip-path", L"clip-path is not supported yet: use border-radius and overflow: hidden"},
+    {L"outline", L"outline is not supported: use border or box-shadow"},
+    {L"outline-width", L"outline is not supported: use border or box-shadow"},
+    {L"outline-style", L"outline is not supported: use border or box-shadow"},
+    {L"outline-color", L"outline is not supported: use border or box-shadow"},
+    {L"outline-offset", L"outline is not supported: use border or box-shadow"},
+    {L"cursor", L"cursor is not supported: the lock screen keeps its own pointer"},
+    {L"user-select", L"user-select is not supported: nothing on the lock screen is selected"},
+    {L"resize", L"resize is not supported: a panel's own resize attribute says how the person may resize it"},
+    {L"perspective", L"3D transforms are not supported"},
+    {L"transform-style", L"3D transforms are not supported"},
+    {L"backface-visibility", L"3D transforms are not supported"},
+    {L"direction", L"direction is not supported"},
+    {L"unicode-bidi", L"unicode-bidi is not supported"},
+    {L"writing-mode", L"writing-mode is not supported"},
+    {L"text-indent", L"text-indent is not supported: use padding or margin"},
+    {L"text-orientation", L"text-orientation is not supported"},
+    {L"hyphens", L"hyphens is not supported"},
+    {L"list-style", L"lists are not supported"},
+    {L"will-change", L"will-change is not needed: AnimeLogon decides what to redraw"},
+    {L"contain", L"contain is not supported"},
+    {L"content-visibility", L"content-visibility is not supported"},
+    {L"font-variant", L"font-variant is not supported: use font-variant-numeric or font-feature-settings"},
+    {L"font-stretch", L"font-stretch is not supported: name the family"},
+    {L"font-kerning", L"font-kerning is not supported"},
+    {L"text-rendering", L"text-rendering is not supported"},
+    {L"-webkit-font-smoothing", L"font smoothing is not supported"},
+    {L"image-rendering", L"image-rendering is not supported"},
+    {L"filter-function", L"filter-function is not a property"},
+    {L"text-align-last", L"text-align-last is not supported"},
+    {L"text-justify", L"text-justify is not supported"},
+    {L"tab-size", L"tab-size is not supported"},
+    {L"caret-color", L"nothing on the lock screen takes typing"},
+    {L"scroll-behavior", L"a lock screen does not scroll"},
+    {L"overscroll-behavior", L"a lock screen does not scroll"},
+    {L"touch-action", L"touch-action is not supported"},
+    {L"transition-behavior", L"transition-behavior is not supported"},
+    {L"animation-composition", L"animation-composition is not supported"},
+    {L"animation-timeline", L"animation-timeline is not supported"},
+    {L"border-image", L"border-image is not supported"},
+    {L"border-collapse", L"tables are not supported"},
+    {L"border-spacing", L"tables are not supported"},
+    {L"vertical-align-last", L"vertical-align-last is not a property"},
+    {L"zoom", L"zoom is not supported: use scale"},
+};
+
+}  // namespace
+
 const wchar_t *Unsupported(std::wstring_view name) {
-    static const struct {
-        const wchar_t *name, *why;
-    } kList[] = {
-        {L"float", L"float is not supported: use flex"},
-        {L"clear", L"clear is not supported: use flex"},
-        {L"grid", L"grid is not supported yet: use flex"},
-        {L"grid-template", L"grid is not supported yet: use flex"},
-        {L"grid-template-columns", L"grid is not supported yet: use flex"},
-        {L"grid-template-rows", L"grid is not supported yet: use flex"},
-        {L"grid-template-areas", L"grid is not supported yet: use flex"},
-        {L"grid-area", L"grid is not supported yet: use flex"},
-        {L"grid-column", L"grid is not supported yet: use flex"},
-        {L"grid-row", L"grid is not supported yet: use flex"},
-        {L"grid-auto-flow", L"grid is not supported yet: use flex"},
-        {L"grid-auto-columns", L"grid is not supported yet: use flex"},
-        {L"grid-auto-rows", L"grid is not supported yet: use flex"},
-        {L"justify-items", L"justify-items has no effect in flex layout"},
-        {L"justify-self", L"justify-self has no effect in flex layout: use margin-left: auto"},
-        {L"columns", L"multi-column layout is not supported"},
-        {L"column-count", L"multi-column layout is not supported"},
-        {L"column-width", L"multi-column layout is not supported"},
-        {L"table-layout", L"tables are not supported: use flex"},
-        {L"mask", L"masks are not supported yet: use border-radius and overflow: hidden"},
-        {L"mask-image", L"masks are not supported yet: use border-radius and overflow: hidden"},
-        {L"clip-path", L"clip-path is not supported yet: use border-radius and overflow: hidden"},
-        {L"outline", L"outline is not supported: use border or box-shadow"},
-        {L"outline-width", L"outline is not supported: use border or box-shadow"},
-        {L"outline-style", L"outline is not supported: use border or box-shadow"},
-        {L"outline-color", L"outline is not supported: use border or box-shadow"},
-        {L"outline-offset", L"outline is not supported: use border or box-shadow"},
-        {L"cursor", L"cursor is not supported: the lock screen keeps its own pointer"},
-        {L"user-select", L"user-select is not supported: nothing on the lock screen is selected"},
-        {L"resize", L"resize is not supported: a panel's own resize attribute says how the person may resize it"},
-        {L"perspective", L"3D transforms are not supported"},
-        {L"transform-style", L"3D transforms are not supported"},
-        {L"backface-visibility", L"3D transforms are not supported"},
-        {L"direction", L"direction is not supported"},
-        {L"unicode-bidi", L"unicode-bidi is not supported"},
-        {L"writing-mode", L"writing-mode is not supported"},
-        {L"text-indent", L"text-indent is not supported: use padding or margin"},
-        {L"text-orientation", L"text-orientation is not supported"},
-        {L"hyphens", L"hyphens is not supported"},
-        {L"list-style", L"lists are not supported"},
-        {L"will-change", L"will-change is not needed: AnimeLogon decides what to redraw"},
-        {L"contain", L"contain is not supported"},
-        {L"content-visibility", L"content-visibility is not supported"},
-        {L"font-variant", L"font-variant is not supported: use font-variant-numeric or font-feature-settings"},
-        {L"font-stretch", L"font-stretch is not supported: name the family"},
-        {L"font-kerning", L"font-kerning is not supported"},
-        {L"text-rendering", L"text-rendering is not supported"},
-        {L"-webkit-font-smoothing", L"font smoothing is not supported"},
-        {L"image-rendering", L"image-rendering is not supported"},
-        {L"filter-function", L"filter-function is not a property"},
-        {L"text-align-last", L"text-align-last is not supported"},
-        {L"text-justify", L"text-justify is not supported"},
-        {L"tab-size", L"tab-size is not supported"},
-        {L"caret-color", L"nothing on the lock screen takes typing"},
-        {L"scroll-behavior", L"a lock screen does not scroll"},
-        {L"overscroll-behavior", L"a lock screen does not scroll"},
-        {L"touch-action", L"touch-action is not supported"},
-        {L"transition-behavior", L"transition-behavior is not supported"},
-        {L"animation-composition", L"animation-composition is not supported"},
-        {L"animation-timeline", L"animation-timeline is not supported"},
-        {L"border-image", L"border-image is not supported"},
-        {L"border-collapse", L"tables are not supported"},
-        {L"border-spacing", L"tables are not supported"},
-        {L"vertical-align-last", L"vertical-align-last is not a property"},
-        {L"zoom", L"zoom is not supported: use scale"},
-    };
-    for (const auto &u : kList)
+    for (const auto &u : kUnsupported)
         if (Same(name, u.name)) return u.why;
     return nullptr;
+}
+
+std::vector<std::pair<std::wstring, std::wstring>> UnsupportedList() {
+    std::vector<std::pair<std::wstring, std::wstring>> out;
+    for (const auto &u : kUnsupported) out.emplace_back(u.name, u.why);
+    return out;
 }
 
 }  // namespace animelogon::css::detail
