@@ -1,0 +1,273 @@
+<meta format="2" name="叠排时钟" author="AnimeLogon" category="time"/>
+<!-- The time in very large figures, the hour on one line and the minutes on the line under it, close
+     together, always two figures each. The hour is as the clock settings say: Time.text, which they
+     format, begins with it, 12- or 24-hour. The figures may be solid, outlined (an outline round
+     letters left empty), filled with a gradient of the person's colours (background-clip: text), or
+     the hour solid and the minutes outlined; the second line may stand a little to the right of the
+     first, or to the left. Beside the figures a narrow column may hold the day of the week and the
+     date at the top, written in the component's own words for the clock's language (Time.language:
+     Simplified and Traditional Chinese, Japanese, and English for any other) from Time.weekday,
+     Time.month and Time.day, and the AM/PM marker at the foot while the clock is 12-hour and shows
+     it. It needs no data but the time, so the start-up screen shows the same.
+
+     AnimeLogon's own stacked clock, written only with what any component may write, so that it can
+     be the start of one of your own. Its size and where it is are the panel's, which the theme page
+     always offers; everything else is a setting. Each text's font and colour follow the component's
+     until set apart. -->
+
+<settings>
+  <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default=""/>
+  <color id="color" label="颜色" default="#FFFFFF"/>
+  <choice id="look" label="样式" detail="作用于小时和分钟的数字。" default="solid">
+    <option value="solid" label="实心"/>
+    <option value="outline" label="空心描边"/>
+    <option value="gradient" label="渐变"/>
+    <option value="mixed" label="小时实心、分钟空心"/>
+  </choice>
+  <number id="stroke" label="描边宽度" detail="用于空心描边的数字；相对于数字的字号。" default="0.02" min="0.005" max="0.1" step="0.005" unit="em"/>
+  <colors id="gradient" label="渐变" detail="用于渐变样式：渐变的各个颜色及其位置；只有一个颜色时为纯色。" default="#8FD3FF 0%, #C6B9FF 50%, #F3A6FF 100%"/>
+  <choice id="gradient_direction" label="渐变方向" detail="用于渐变样式。" default="down">
+    <option value="down" label="从上到下"/>
+    <option value="right" label="从左到右"/>
+    <option value="diagonal" label="从左上到右下"/>
+  </choice>
+  <toggle id="plate" label="背景底板" detail="在组件下方显示半透明底板，提高在浅色壁纸上的可读性。" default="false">
+    <number id="plate_strength" label="浓度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
+  </toggle>
+  <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
+
+  <group id="content" label="显示内容">
+    <toggle id="date" label="日期" detail="在数字旁显示星期和日期。" default="true"/>
+    <toggle id="ampm" label="上午/下午" detail="时钟为 12 小时制且显示上午/下午时，显示在数字旁。" default="true"/>
+  </group>
+
+  <group id="layout" label="排版">
+    <choice id="align" label="文字对齐" detail="两行数字的对齐方式；自动时左对齐。" default="auto">
+      <option value="auto" label="自动"/>
+      <option value="left" label="左对齐"/>
+      <option value="center" label="居中"/>
+      <option value="right" label="右对齐"/>
+    </choice>
+    <number id="leading" label="行距" detail="小时与分钟两行数字之间的距离，相对于组件大小。" default="0.06" min="-0.3" max="1" step="0.005" unit="em"/>
+    <number id="offset" label="第二行偏移" detail="分钟一行相对于小时一行向右错开的距离，负值向左；相对于组件大小。" default="0" min="-2" max="2" step="0.01" unit="em"/>
+    <choice id="side" label="日期位置" detail="日期与上午/下午显示在数字的哪一侧。" default="right">
+      <option value="right" label="右侧"/>
+      <option value="left" label="左侧"/>
+    </choice>
+    <number id="space" label="日期间距" detail="日期与数字之间的距离，相对于组件大小。" default="0.12" min="0" max="2" step="0.01" unit="em"/>
+  </group>
+
+  <animation/>
+
+  <properties>
+    <group id="hour" label="小时">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="1" min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="渐变样式中不使用。" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="-0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="minute" label="分钟">
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.hour.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default={Settings.hour.weight} min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default={Settings.hour.size} min="0.05" max="2" step="0.01" unit="times"/>
+      <color id="color" label="颜色" detail="渐变样式中不使用。" default={Settings.hour.color}/>
+      <number id="opacity" label="不透明度" default={Settings.hour.opacity} min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default={Settings.hour.tracking} min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="tabular">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+    </group>
+    <group id="date" label="日期" toggle={Settings.content.date}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="500" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.12" min="0.03" max="1" step="0.005" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="0.72" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.02" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="gap" label="行距" detail="星期与日期两行之间的距离，相对于组件大小。" default="0.045" min="-0.5" max="1" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="figures" label="数字宽度" detail="等宽数字在数值变化时宽度保持不变。" default="proportional">
+        <option value="proportional" label="比例"/>
+        <option value="tabular" label="等宽"/>
+      </choice>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <group id="ampm" label="上午/下午" toggle={Settings.content.ampm}>
+      <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
+      <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="600" min="100" max="900" step="50" unit="weight"/>
+      <number id="size" label="相对大小" detail="相对于组件大小。" default="0.12" min="0.03" max="1" step="0.005" unit="times"/>
+      <color id="color" label="颜色" default={Settings.color}/>
+      <number id="opacity" label="不透明度" default="1" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="tracking" label="字距" detail="相对于本段文字的字号。" default="0.04" min="-0.2" max="0.5" step="0.005" unit="em"/>
+      <number id="rise" label="基线偏移" detail="相对于本行基线上移的距离，负值下移；相对于组件大小。" default="0" min="-0.5" max="0.5" step="0.005" unit="em"/>
+      <choice id="style" label="字形" default="normal">
+        <option value="normal" label="常规"/>
+        <option value="italic" label="斜体"/>
+      </choice>
+      <choice id="case" label="大小写" detail="仅作用于拉丁字母。" default="none">
+        <option value="none" label="不转换"/>
+        <option value="upper" label="全部大写"/>
+        <option value="lower" label="全部小写"/>
+      </choice>
+    </group>
+    <texteffects/>
+    <shadow label="阴影" blur="0.012" opacity="0.45" y="0.006"/>
+    <shadow id="halo" label="外围阴影" blur="0.1" opacity="0.2" y="0.016"/>
+    <group id="backdrop" label="背景底板">
+      <choice id="shape" label="形状" detail="柔光向四周渐隐；圆角矩形是边缘清晰的底板。" default="glow">
+        <option value="glow" label="柔光"/>
+        <option value="plate" label="圆角矩形"/>
+      </choice>
+      <color id="color" label="颜色" default="#000000"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.09" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.16" min="0" max="3" step="0.01" unit="em"/>
+      <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.13" min="0" max="3" step="0.01" unit="em"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+    </group>
+    <reflection/>
+  </properties>
+</settings>
+
+<!-- The clock's language, as the date's words need it. -->
+{@const lang = Time.language or ""}
+{@const zh = lower(sub(lang, 1, 2)) == "zh"}
+{@const ja = lower(sub(lang, 1, 2)) == "ja"}
+<!-- The hour as the clock shows it: the number Time.text begins with ("9:08" or "21:08"), which is
+     12- or 24-hour as the clock settings say; then both lines in two figures. -->
+{@const text = Time.text or ""}
+{@const hour = tonumber(sub(text, 1, 2)) or tonumber(sub(text, 1, 1)) or Time.hour or 0}
+{@const hh = string.format("%02d", hour)}
+{@const mm = string.format("%02d", Time.minute or 0)}
+<!-- How the figures are drawn: solid, outlined, or (the stack's own background cut to the letters)
+     a gradient; "mixed" outlines the minutes only. -->
+{@const look = Settings.look}
+{@const outlineHour = look == "outline"}
+{@const outlineMinute = look == "outline" or look == "mixed"}
+{@const gradient = look == "gradient"}
+{@const angle = Settings.gradient_direction == "right" and "90deg" or Settings.gradient_direction == "diagonal" and "135deg" or "180deg"}
+<!-- The second line stands `offset` to the right of the first (or to the left): the line that leads
+     takes the room on its far side, so that the two keep apart by it whichever way they are aligned. -->
+{@const offset = Settings.layout.offset}
+{@const ahead = offset > 0 and offset or 0}
+{@const behind = offset < 0 and -offset or 0}
+<!-- The day of the week and the date, in the component's own words. Time.weekday is 1 for Monday
+     to 7 for Sunday. -->
+{@const weekdays = zh and {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"}
+                or ja and {"月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日"}
+                or {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}}
+{@const months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}}
+{@const weekday = Settings.content.date and Time.weekday and weekdays[Time.weekday] or nil}
+{@const date = Settings.content.date and Time.month and ((zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
+{@const ampm = Settings.content.ampm and (Time.ampm or '') ~= '' and Time.ampm or nil}
+{@const left = Settings.layout.side == "left"}
+
+<div anchor="left"
+     size="14"
+     margin="6"
+     extend="animation texteffects shadow halo reflection"
+     class="panel"
+     class:flipped={left}
+     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
+     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
+     class:glass={Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --stroke: {Settings.stroke}em; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+  <!-- The two lines of figures. In the gradient style the stack's background fills their letters,
+       one gradient over both lines, and the figures themselves are transparent. -->
+  <div class="stack"
+       style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or 'left'}
+       style:background={gradient and ('linear-gradient(' .. angle .. ', ' .. Settings.gradient .. ')') or nil}
+       style:background-clip={gradient and 'text' or nil}>
+    <div class="row">
+      <span class="text" class:hollow={outlineHour} class:clear={gradient} style:font-family={Settings.hour.font ~= '' and ('"' .. Settings.hour.font .. '"') or nil}
+        style:color={not (gradient or outlineHour) and Settings.hour.color or nil}
+        style="--ink: {Settings.hour.color}; font-weight: {Settings.hour.weight}; font-size: {Settings.hour.size}rem; opacity: {Settings.hour.opacity}; letter-spacing: {Settings.hour.tracking}em; font-variant-numeric: {Settings.hour.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.hour.style}; margin-left: {behind}rem; margin-right: {ahead}rem">{hh}</span>
+    </div>
+    <div class="row" style="--gap: {Settings.layout.leading}rem">
+      <span class="text" class:hollow={outlineMinute} class:clear={gradient} style:font-family={Settings.minute.font ~= '' and ('"' .. Settings.minute.font .. '"') or nil}
+        style:color={not (gradient or outlineMinute) and Settings.minute.color or nil}
+        style="--ink: {Settings.minute.color}; font-weight: {Settings.minute.weight}; font-size: {Settings.minute.size}rem; opacity: {Settings.minute.opacity}; letter-spacing: {Settings.minute.tracking}em; font-variant-numeric: {Settings.minute.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.minute.style}; margin-left: {ahead}rem; margin-right: {behind}rem">{mm}</span>
+    </div>
+  </div>
+  <!-- The column beside them: the day of the week and the date at the top, AM/PM at the foot. -->
+  {#if weekday or ampm}
+    <div class="side" style="--space: {Settings.layout.space}rem; text-align: {left and 'right' or 'left'}">
+      {#if weekday}
+        <div class="row">
+          <span class="text" style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+            style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{weekday}</span>
+        </div>
+        <div class="row" style="--gap: {Settings.date.gap}rem">
+          <span class="text" style:font-family={Settings.date.font ~= '' and ('"' .. Settings.date.font .. '"') or nil}
+            style="font-weight: {Settings.date.weight}; font-size: {Settings.date.size}rem; color: {Settings.date.color}; opacity: {Settings.date.opacity}; letter-spacing: {Settings.date.tracking}em; vertical-align: {Settings.date.rise}rem; font-variant-numeric: {Settings.date.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.date.style}; text-transform: {Settings.date.case == 'upper' and 'uppercase' or Settings.date.case == 'lower' and 'lowercase' or 'none'}">{date}</span>
+        </div>
+      {/if}
+      {#if ampm}
+        <div class="row foot">
+          <span class="text" style:font-family={Settings.ampm.font ~= '' and ('"' .. Settings.ampm.font .. '"') or nil}
+            style="font-weight: {Settings.ampm.weight}; font-size: {Settings.ampm.size}rem; color: {Settings.ampm.color}; opacity: {Settings.ampm.opacity}; letter-spacing: {Settings.ampm.tracking}em; vertical-align: {Settings.ampm.rise}rem; font-style: {Settings.ampm.style}; text-transform: {Settings.ampm.case == 'upper' and 'uppercase' or Settings.ampm.case == 'lower' and 'lowercase' or 'none'}">{ampm}</span>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  /* The figures, and the column beside them as tall as they are; on the left when set so. */
+  .panel { display: flex; flex-direction: row; align-items: stretch; }
+  .panel.flipped { flex-direction: row-reverse; }
+  .side { display: flex; flex-direction: column; margin-left: var(--space); }
+  .panel.flipped > .side { margin-left: 0; margin-right: var(--space); }
+  /* AM/PM stands at the foot of the column, on the minutes' baseline, alone in it as well. */
+  .side > .row.foot { margin-top: auto; padding-top: 0.04rem; }
+  /* A row is its texts on one line: it has no words of its own, so nothing of its own sets how
+     tall it is or puts space between them. The first has nothing above it to be apart from. */
+  .row { white-space: nowrap; font-size: 0; margin-top: var(--gap, 0); }
+  .row:first-child { margin-top: 0; }
+  /* Each text is an inline-block of its own style, its box from the top of its capitals to its
+     baseline, as its ink is. */
+  .text { display: inline-block; white-space: pre; text-box: trim-both cap alphabetic; }
+  /* Outlined figures: only an outline round the letters, in their colour (--ink), as wide as the
+     outline setting says (--stroke, in em of the figures). Gradient figures: transparent, so that
+     the stack's background shows in the letters. */
+  .hollow { color: transparent; -webkit-text-stroke: var(--stroke) var(--ink); }
+  .clear { color: transparent; }
+
+  /* The shade: a soft glow fading out past the figures, or a plate around them. The glow reaches out
+     by a share of the panel more than by a fixed length, as the figures are large. */
+  .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
+  .glow::before {
+    inset: calc(-20% - 0.3rem) calc(-20% - 0.3rem);
+    background: radial-gradient(closest-side, var(--shade-color) 0%, color-mix(in srgb, var(--shade-color) 90%, transparent) 25%,
+                color-mix(in srgb, var(--shade-color) 60%, transparent) 50%, color-mix(in srgb, var(--shade-color) 30%, transparent) 70%,
+                color-mix(in srgb, var(--shade-color) 10%, transparent) 85%, transparent 100%);
+  }
+  .plate::before {
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: var(--shade-color);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)); }
+</style>

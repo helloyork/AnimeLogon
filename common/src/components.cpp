@@ -37,7 +37,8 @@ const wchar_t *const kBuiltInOrder[] = {kClockComponent, L"battery", L"media", L
                                         L"clock_compact", L"calendar", L"progress", L"anniversary",
                                         L"status_bar", L"keyboard", L"network", L"system_monitor",
                                         L"media_controls", L"next_event", L"notifications", L"contact",
-                                        L"performance", L"volume", L"brightness", L"user"};
+                                        L"performance", L"volume", L"brightness", L"user",
+                                        L"clock_stacked"};
 
 const BuiltInFile *BuiltInAlc(const std::wstring &id) {
     for (const BuiltInFile &f : kBuiltInFiles)
