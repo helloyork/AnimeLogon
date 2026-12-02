@@ -284,9 +284,11 @@ export interface Adjustment {
   options: Option[];
 }
 
-// A panel (p1), or a text, shadow or backdrop in one (p1.l1.t1). Or a plugin's part (plugin.xml
-// <part>), which its program draws and the person places as a panel: with the page it is on, its
-// box's width over its height, and `auto` while the program places it itself (its adjustments empty).
+// A panel (p1), or a text, shadow or backdrop in one (p1.l1.t1). Or an instance of a plugin's part
+// (plugin.xml <part>), which its program draws and the person places as a panel: with the page it is
+// on, its box's width over its height, `auto` while the program places it itself (its adjustments
+// empty), its own settings (ids `<instance>.<setting>`, written as the wallpaper's), and `removable`
+// when it is one the person added.
 export interface Part {
   key: string;
   label: string;
@@ -295,6 +297,8 @@ export interface Part {
   page?: ThemePage;
   aspect?: number;
   auto?: boolean;
+  settings?: Setting[];
+  removable?: boolean;
 }
 
 // The two pages of a theme: the lock screen, and the sign-in screen after a wake. Only a plugin's
@@ -340,6 +344,8 @@ export interface SceneControls {
   settings: Setting[];
   parts: Part[];
   plugin?: boolean;  // the settings of a plugin wallpaper, which are shown as a scene's
+  // The plugin's parts there is room to add another instance of, by page (Inspector.tsx SignInList).
+  addable?: { part: string; label: string; page: ThemePage }[];
 }
 
 export interface OpenTheme {
@@ -458,6 +464,7 @@ export type FromNative =
   | { type: 'problem'; text: string }
   | { type: 'busy'; label: string | null; percent?: number }  // percent < 0: under way, how far not known
   | { type: 'added'; instance: string }
+  | { type: 'partAdded'; instance: string }  // a plugin's part instance, added on the open theme's page
   | { type: 'navigate'; theme: string }
   | { type: 'show'; what: 'switch' | 'lock' | 'library' | 'plugins' | 'feed' | 'components' }
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning

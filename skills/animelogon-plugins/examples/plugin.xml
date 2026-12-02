@@ -33,8 +33,13 @@
       <tr lang="zh-Hans" label="字幕字体"/>
     </file>
   </settings>
-  <part id="guide" page="sign-in" label="Guide" aspect="0.45">
+  <part id="guide" page="sign-in" label="Guide" aspect="0.45" max="2">
     <tr lang="zh-Hans" label="向导"/>
+    <choice id="who" label="Who" default="fox" unique="yes">
+      <tr lang="zh-Hans" label="谁"/>
+      <option value="fox" label="Fox"/>
+      <option value="owl" label="Owl"/>
+    </choice>
   </part>
   <migrate>
     <key from="volume" to="voice-volume"/>

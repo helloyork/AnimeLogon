@@ -130,6 +130,12 @@ private:
     // True when refused. The page also disables its import and export commands while the busy bar
     // is up.
     bool RefuseWhileBusy();
+    // While a change waits for the administrator prompt, ShellExecuteEx lets the window's messages
+    // through. One that may ask for administrator rights itself (a page message, a finished import,
+    // a theme package opened) is held until the change is done, then posted again in order: true
+    // when `msg` was held. ReleaseHeld posts them once nothing waits for a prompt any more.
+    bool Hold(UINT msg);
+    void ReleaseHeld();
     // Asked when the window is closed during an import or an export, which closing cancels: true
     // to close.
     bool CloseCancels(bool exporting);
@@ -320,6 +326,7 @@ private:
 
     // Messages from the page, in order, waiting for the message loop to answer them.
     std::deque<json::Value> inbox_;
+    std::vector<UINT> held_;  // Hold
     bool ready_ = false;  // the page has asked for its state
     // What the page is to show once it can, when the icon asked: "switch", "lock" or nothing.
     std::wstring reveal_;

@@ -754,8 +754,9 @@ bool RefsInstalled(const Target &t, const theme::Theme &th, std::wstring *why) {
         if (!InstalledWallpaper(t, th.wallpaper, &w, &reason))
             return Fail(why, L"wallpaper " + th.wallpaper + L": " + reason);
     }
+    // A built-in component is part of the program and has no entry in components\ to look at.
     for (const theme::Instance &i : th.components)
-        if (i.ref != kClockComponent && !InstalledComponent(t, i.ref, nullptr, &reason))
+        if (!IsBuiltInComponent(i.ref) && !InstalledComponent(t, i.ref, nullptr, &reason))
             return Fail(why, L"component " + i.ref + L": " + reason);
     if (files::IsFileId(th.music) && !HasFile(t, th.music)) return Fail(why, L"music " + th.music + L" is not in the library");
     return true;

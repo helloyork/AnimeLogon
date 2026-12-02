@@ -149,8 +149,14 @@ public:
     bool SetValue(const std::wstring &instance, const std::wstring &key, const std::wstring &value, int gesture = 0);
     bool ClearValues(const std::wstring &instance, const std::vector<std::wstring> &keys, int gesture = 0);
     bool SetVisible(const std::wstring &instance, bool visible);
-    // Adds an instance of `component`; returns its id, or empty when the theme has no room.
+    // Adds an instance of `component`, drawn over all the others; returns its id, or empty when the
+    // theme has no room.
     std::wstring AddInstance(const std::wstring &component);
+    // The open theme's plugin's parts (plugin.h Instance): adds the next instance of part `part`,
+    // returning its id (empty when the part holds as many as it may), or removes an instance the
+    // person added, with everything kept for it. Each a step to undo.
+    std::wstring AddPart(const std::wstring &part);
+    bool RemovePart(const std::wstring &instance);
     // The same on any installed theme, from the component library: a step to undo only when it
     // is the open theme. settings.ini is not saved here.
     std::wstring AddInstanceTo(const std::wstring &theme, const std::wstring &component);
@@ -169,8 +175,12 @@ public:
     std::wstring BroughtBy(const std::wstring &component) const;
     // Only instances that were added can be removed; the theme's own can be hidden.
     bool RemoveInstance(const std::wstring &instance);
+    // Draws the open theme's instances in the order `ids` gives, the one at the bottom first (settings.h
+    // ThemeOverrides::order). `ids` names each instance once, hidden ones too, and nothing else.
+    // False, and nothing changes, when it does not, or when it is the order they have now.
+    bool SetOrder(const std::vector<std::wstring> &ids);
     // Gives each theme of `targets` the open theme's components as they are now: the same
-    // components, shown or hidden alike, with the same values. A target keeps its wallpaper, its fit
+    // components, shown or hidden alike, with the same values, drawn in the same order. A target keeps its wallpaper, its fit
     // and focal point, its brightness and blur and its wake transition; the components and adjustments it had are replaced. The targets do
     // not follow later edits, and this is no step to undo on the open theme's page. Returns how
     // many themes changed, or -1, changing nothing, when settings.ini would grow past
@@ -244,6 +254,9 @@ private:
     void Step(int gesture);
     void Tidy();
     void Tidy(const std::wstring &id);  // drops the theme's overrides that are left empty
+    // Keeps `o.order` (for theme `id`) to the instances there are, all of them, or drops it where it is
+    // the order they would be drawn in without it.
+    void TidyOrder(const std::wstring &id, animelogon::ThemeOverrides *o) const;
     void Touched(const std::wstring &id);
     // The overrides that give theme `target` the instances `want`, keeping the rest of its own.
     animelogon::ThemeOverrides ComponentsFor(const std::wstring &target,

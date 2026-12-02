@@ -156,14 +156,16 @@ export const setValues = (inst: string, values: Record<string, string>, gesture?
 export const clearValues = (inst: string, keys: string[]) => edit('clear', { instance: inst, keys });
 
 /* --- lifting a component out of the picture, so a drag moves its pixels at once --- */
-// Two pictures at the preview's size: the theme without the component, and the component alone
-// over nothing. While dragging, the page moves the second over the first; the native side draws
-// the exact result once the drag ends.
+// Pictures at the preview's size: the theme without the component, and the component alone over
+// nothing. While dragging, the page moves the second over the first; the native side draws the exact
+// result once the drag ends. Where components are drawn over it, the first has only those under it,
+// and a third has those over it, alone, which the page lays over the one it moves.
 export interface Lift {
   inst: string;
   rev: number;
   base: string;
   only: string;
+  above: string;  // empty where no component is drawn over it
 }
 let lift: Lift | null = null;
 let held: Lift | null = null;
@@ -175,15 +177,18 @@ export function prefetchLift(inst: string | null) {
   if ((lift && lift.inst === inst && lift.rev === rev) || fetching === key) return;
   fetching = key;
   const id = encodeURIComponent(inst);
-  Promise.all([fetchPicture(`${ORIGIN}lift/without/${id}?r=${rev}`), fetchPicture(`${ORIGIN}lift/only/${id}?r=${rev}`)]).then(([base, only]) => {
+  const list = getState().open?.instances ?? [];
+  const at = list.findIndex(i => i.id === inst);
+  const covered = at >= 0 && list.slice(at + 1).some(i => i.visible && !i.missing);
+  const asked = covered ? ['below', 'only', 'above'] : ['without', 'only'];
+  Promise.all(asked.map(what => fetchPicture(`${ORIGIN}lift/${what}/${id}?r=${rev}`))).then(([base, only, above]) => {
     if (fetching === key) fetching = '';
-    if (!base || !only || rev !== pv.rev) {
-      if (base) URL.revokeObjectURL(base);
-      if (only) URL.revokeObjectURL(only);
+    if (!base || !only || (covered && !above) || rev !== pv.rev) {
+      for (const url of [base, only, above]) if (url) URL.revokeObjectURL(url);
       return;
     }
     if (lift && lift !== held) release(lift);
-    lift = { inst, rev, base, only };
+    lift = { inst, rev, base, only, above: above ?? '' };
   });
 }
 export const liftFor = (inst: string): Lift | null => (lift && lift.inst === inst && lift.rev === pv.rev ? lift : null);
@@ -195,6 +200,7 @@ export function hold(l: Lift | null) {
 function release(l: Lift) {
   URL.revokeObjectURL(l.base);
   URL.revokeObjectURL(l.only);
+  if (l.above) URL.revokeObjectURL(l.above);
 }
 function dropLift() {
   if (lift && lift !== held) release(lift);

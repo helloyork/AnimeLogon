@@ -4,7 +4,7 @@
 // sections that fold, their values in a grid of labels and controls; a folded section says on its
 // heading what values it holds.
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { Menu, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
+import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import {
   Add16Regular,
   Dismiss16Regular,
@@ -22,6 +22,7 @@ import {
   MusicNote216Regular,
   Person16Regular,
   PuzzlePiece16Regular,
+  ReOrderDotsVertical16Regular,
   Timer16Regular,
   Warning16Regular,
 } from '@fluentui/react-icons';
@@ -37,6 +38,7 @@ import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleFi
 import { FocusField, hasFocus } from './FocusMark';
 import { adjustment, centreOf, clamp, geometry, placeCentre, roundTo, wholePlacement } from './geometry';
 import { SummaryContext, summarise, useSummary, type Report, type Said } from './summary';
+import { OrderItems, OrderMenu, useReorder, type MenuAt } from './stacking';
 
 const COMMON_TEXT = ['show', 'font', 'weight', 'size', 'color', 'opacity'];
 // A backdrop's corners and padding shape a plate; a glow has neither.
@@ -420,7 +422,6 @@ function Overview() {
   const t = s.open!, wp = t.wallpaper, scene = wp.scene;
   const full = t.room <= 0;
   const others = s.lib!.themes.some(x => x.id !== t.id);
-  const hoverOn = (id: string, on: boolean) => setState({ hover: on ? { inst: id, pk: null } : getState().hover?.inst === id ? null : getState().hover });
   return (
     <>
       <div className="ihead">
@@ -482,21 +483,7 @@ function Overview() {
       </Section>
       <Section value="components" title={tr('inspector.components')} sections={sections}>
         {s.themePage === 'sign-in' ? <SignInList /> : (<>
-        <div className="list">
-          {t.instances.map(i => (
-            <div key={i.id} className={cx('item', s.hover?.inst === i.id && 'hover')} onPointerEnter={() => hoverOn(i.id, true)} onPointerLeave={() => hoverOn(i.id, false)}>
-              <Says text={i.visible ? i.label : null} />
-              <button type="button" className="go" onClick={() => select(i.id)}>
-                <span className="ic">{(i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />}</span>
-                <span className="tx">
-                  <span className="ellipsis">{i.label}</span>
-                  {brief(i) && <small className="ellipsis">{brief(i)}</small>}
-                </span>
-              </button>
-              <Switch checked={i.visible} label={tr('inspector.show_named', { name: i.label })} onChange={on => edit('visible', { instance: i.id, on })} />
-            </div>
-          ))}
-        </div>
+        <ComponentList />
         <div className="adds">
           <Button size="sm" variant="ghost" icon={<Add16Regular />} disabled={full} onClick={() => setState({ adding: true, addHover: null })}>{tr('inspector.add')}</Button>
           {/* The same components on other themes, which keep their own wallpapers. Once: they do
@@ -533,12 +520,60 @@ function Overview() {
   );
 }
 
+// The theme's components, the one drawn over the others first. Under the pointer a row's icon box
+// becomes its grip, which drags it to another place in that order (stacking.tsx); its right button
+// opens the commands that change the order.
+function ComponentList() {
+  const s = useStore();
+  const t = s.open!;
+  const byId = new Map(t.instances.map(i => [i.id, i]));
+  const r = useReorder(t.instances.map(i => i.id));
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const hoverOn = (id: string, on: boolean) => {
+    if (r.dragging) return;
+    setState({ hover: on ? { inst: id, pk: null } : getState().hover?.inst === id ? null : getState().hover });
+  };
+  return (
+    <>
+      <div ref={r.list} className={cx('list', r.dragging && 'reordering')}>
+        {r.rows.map(id => {
+          const i = byId.get(id);
+          if (!i) return null;
+          const moved = r.shift(id);
+          return (
+            <div key={id} data-row={id} className={cx('item', s.hover?.inst === id && 'hover', moved.lifted && 'lifted')}
+              style={moved.transform ? { transform: moved.transform } : undefined}
+              onPointerEnter={() => hoverOn(id, true)} onPointerLeave={() => hoverOn(id, false)}
+              onContextMenu={e => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, id }); }}>
+              <Says text={i.visible ? i.label : null} />
+              <button type="button" className="ic grip" aria-label={tr('inspector.order.grip', { name: i.label })} title={tr('inspector.order.grip.tip')}
+                onPointerDown={e => r.grab(e, id)} onKeyDown={e => r.key(e, id)} onClick={() => r.clicked() && select(id)}>
+                <span className="glyph">{(i.builtIn && BUILT_IN_ICONS[i.ref]) || <PuzzlePiece16Regular />}</span>
+                <ReOrderDotsVertical16Regular className="dots" />
+              </button>
+              <button type="button" className="go" onClick={() => select(id)}>
+                <span className="tx">
+                  <span className="ellipsis">{i.label}</span>
+                  {brief(i) && <small className="ellipsis">{brief(i)}</small>}
+                </span>
+              </button>
+              <Switch checked={i.visible} label={tr('inspector.show_named', { name: i.label })} onChange={on => edit('visible', { instance: i.id, on })} />
+            </div>
+          );
+        })}
+      </div>
+      <OrderMenu at={menu} onClose={() => setMenu(null)} />
+    </>
+  );
+}
+
 // What is on the sign-in page: the parts the plugin's program draws there, which the person moves
 // and sizes as components but neither adds, hides nor removes. The plugin's own settings for them
 // are among the wallpaper's.
 function SignInList() {
   const s = useStore();
   const parts = partsOn('sign-in');
+  const addable = (s.open?.wallpaper.scene?.addable ?? []).filter(a => a.page === 'sign-in');
   const hoverOn = (key: string, on: boolean) =>
     setState({ hover: on ? { inst: 'wallpaper', pk: key } : getState().hover?.pk === key ? null : getState().hover });
   return (
@@ -558,6 +593,16 @@ function SignInList() {
           </div>
         ))}
       </div>
+      {/* A part there is room for another of, such as a second character. */}
+      {addable.length > 0 && (
+        <div className="adds">
+          {addable.map(a => (
+            <Button key={a.part} size="sm" variant="ghost" icon={<Add16Regular />} onClick={() => edit('addPart', { part: a.part })}>
+              {tr('inspector.part.add', { name: a.label })}
+            </Button>
+          ))}
+        </div>
+      )}
       <p className="inote">{tr('inspector.sign_in.note')}</p>
     </>
   );
@@ -640,6 +685,8 @@ function InstanceView({ inst }: { inst: Instance }) {
             </MenuTrigger>
             <MenuPopover className="menu">
               <MenuList>
+                <OrderItems id={inst.id} />
+                <MenuDivider />
                 <MenuItem disabled={!inst.modified} onClick={() => clearValues(inst.id, keys)}>{tr('inspector.reset_component')}</MenuItem>
                 {!inst.base && <MenuItem onClick={() => { select(null); edit('removeInstance', { instance: inst.id }); }}>{tr('inspector.remove')}</MenuItem>}
               </MenuList>
@@ -819,7 +866,7 @@ function PartView({ inst, partKey }: { inst: Instance | SceneControls; partKey: 
 // A part a plugin's program draws (plugin.xml <part>): its size and where it is, as a panel's, until
 // moved or sized the program's own choice. Putting it back gives it back to the program.
 function PluginPartView({ partKey }: { partKey: string }) {
-  const sections = useSections('plugin-part', ['look', 'place']);
+  const sections = useSections('plugin-part', ['own', 'look', 'place']);
   const draft = useDraft('wallpaper');
   const [, redraw] = useReducer((x: number) => x + 1, 0);
   useEffect(() => subscribePreview(redraw), []);
@@ -841,6 +888,13 @@ function PluginPartView({ partKey }: { partKey: string }) {
       <div className="ihead">
         <div className="top"><Crumbs label={tr('inspector.crumbs')} items={[{ label: tr('inspector.components'), go: () => select(null) }, { label: pt.label }]} /></div>
       </div>
+      {(pt.settings?.length ?? 0) > 0 && (
+        <Section value="own" title={tr('inspector.part.settings')} sections={sections}>
+          <div className="props">
+            {pt.settings!.map(st => <SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />)}
+          </div>
+        </Section>
+      )}
       <Section value="look" title={tr('inspector.look')} sections={sections}>
         <div className="props">
           {size && shown !== '' && (
@@ -848,12 +902,15 @@ function PluginPartView({ partKey }: { partKey: string }) {
               modified={!pt.auto} view={{ factor: 1, digits: 1, unit: () => tr('unit.screen_height') }}
               write={write} onReset={() => clearValues('wallpaper', keys)} />
           )}
-          {pt.auto && <p className="inote">{tr('inspector.part.auto.detail')}</p>}
         </div>
+        {pt.auto && <p className="inote">{tr('inspector.part.auto.detail')}</p>}
       </Section>
       <Section value="place" title={tr('inspector.place')} sections={sections}><PlaceFields instId="wallpaper" pk={partKey} /></Section>
       <div className="ifoot">
         <Button size="sm" disabled={!pt.modified} onClick={() => clearValues('wallpaper', keys)}>{tr('inspector.reset_part', { name: pt.label })}</Button>
+        {pt.removable && (
+          <Button size="sm" onClick={() => { select(null); edit('removePart', { instance: partKey }); }}>{tr('inspector.part.remove', { name: pt.label })}</Button>
+        )}
       </div>
     </>
   );

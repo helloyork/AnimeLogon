@@ -7,7 +7,8 @@ import { ArrowLeft16Regular, ArrowRedo16Regular, ArrowUndo16Regular, ChevronDown
 import { t as tr } from '../i18n';
 import { ThemeMenuItems } from '../library/LibraryPage';
 import { edit, endGesture, liveSet, newGesture, pendingValues, pv, setValue } from '../preview';
-import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, panelOf, select, setState, themeOf, usedOn, useStore } from '../store';
+import { applyFlow, getState, goBack, instOf, leaveTheme, multiPanel, panelKey, panelOf, restack, select, setState, themeOf, usedOn, useStore } from '../store';
+import { restackFor } from './stacking';
 import { Button, Crumbs, IconButton } from '../ui/controls';
 import { Canvas } from './Canvas';
 import { clamp, geometry, offsetLimits, roundTo, shownOffset, valueOf, wholePlacement } from './geometry';
@@ -71,8 +72,8 @@ export function EditorPage() {
   );
 }
 
-// Keys on the theme's page. Ctrl+Z / Ctrl+Y anywhere but in a text box; Esc, Delete and the arrow
-// keys act on the picture, never on a control in the panel or the toolbar.
+// Keys on the theme's page. Ctrl+Z / Ctrl+Y, Ctrl+] / Ctrl+[ anywhere but in a text box; Esc, Delete
+// and the arrow keys act on the picture, never on a control in the panel or the toolbar.
 function useKeys() {
   useEffect(() => {
     const nudge = { at: 0, timer: 0, gesture: 0, ox: undefined as number | undefined, oy: undefined as number | undefined };
@@ -85,6 +86,14 @@ function useKeys() {
       const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
       if (mod && k === 'z' && !typing) { e.preventDefault(); edit(e.shiftKey ? 'redo' : 'undo'); return; }
       if (mod && k === 'y' && !typing) { e.preventDefault(); edit('redo'); return; }
+      // Ctrl+] and Ctrl+[ draw the selected component one further up or down, with Shift on top of or
+      // under all the others; anywhere but in a text box, as undo is.
+      const how = typing ? null : restackFor(e);
+      if (how) {
+        e.preventDefault();
+        if (s.sel.inst && s.sel.inst !== 'wallpaper' && s.themePage === 'lock' && instOf(s.sel.inst)) restack(s.sel.inst, how);
+        return;
+      }
       if (typing || type === 'range' || target.closest?.('[data-own-keys], aside')) return;
       // Alt with an arrow is back (App.tsx), not a nudge.
       if (e.altKey) return;
@@ -94,8 +103,13 @@ function useKeys() {
       if (!inst) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        // A plugin's part is not hidden or removed: it is the program's (Inspector.tsx SignInList).
-        if (inst.id === 'wallpaper') { if (sel.part && !inst.parts?.find(p => p.key === sel.part)?.page) setValue(inst.id, sel.part + '.visible', 'false'); return; }
+        // A plugin's part is not hidden: an instance the person added goes (Inspector.tsx PluginPartView).
+        if (inst.id === 'wallpaper') {
+          const part = inst.parts?.find(p => p.key === sel.part);
+          if (part?.page) { if (part.removable) { select(null); edit('removePart', { instance: part.key }); } }
+          else if (sel.part) setValue(inst.id, sel.part + '.visible', 'false');
+          return;
+        }
         if ('base' in inst && inst.base) edit('visible', { instance: inst.id, on: false });
         else { select(null); edit('removeInstance', { instance: inst.id }); }
         return;

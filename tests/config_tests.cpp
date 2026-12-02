@@ -8,7 +8,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -18,6 +20,7 @@
 #include "animelogon/components.h"
 #include "animelogon/files.h"
 #include "animelogon/image.h"
+#include "animelogon/machine.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/resolve.h"
@@ -509,6 +512,19 @@ TEST(CommitComponentAndTheme) {
     theme::Theme back;
     CHECK(theme::Parse(Text(ReadAll(store::In(t, ThemeFilePath(kIdB)))), theme::Form::Installed, &back, nullptr));
     CHECK(back.components.size() == 2 && back.components[1].ref == kIdA);
+    // Every built-in component is there to show, though components\ holds none of them: a theme
+    // copied from one that shows the spectrum or the battery goes in.
+    {
+        const std::wstring builtIns = ImportDir(scratch);
+        std::vector<std::pair<std::wstring, std::wstring>> all;
+        for (const std::wstring &id : BuiltInComponents()) all.push_back({L"b" + std::to_wstring(all.size()), id});
+        CHECK(all.size() > 5);
+        WriteAll(builtIns + L"\\theme.xml", theme::Normalize(PackageTheme(L"default", all)));
+        CHECK(store::CommitTheme(t, L"4444444444444444", builtIns) == commit::kOk);
+        theme::Theme copied;
+        CHECK(theme::Parse(Text(ReadAll(store::In(t, ThemeFilePath(L"4444444444444444")))), theme::Form::Installed, &copied, nullptr));
+        CHECK(copied.components.size() == all.size());
+    }
     const std::wstring missing = ImportDir(scratch);
     th.wallpaper = L"1111111111111111";  // no such wallpaper
     WriteAll(missing + L"\\theme.xml", theme::Normalize(th));
@@ -1199,6 +1215,164 @@ TEST(TheElevatedHelperLocksAndUnlocksTheFeedPage) {
     CHECK(commit::RunElevated(nullptr, L"--unlock-feed") == commit::kOk);
     paths::UseSandbox(L"");
     secure::RemoveTree(scratch);
+}
+
+// --- the elevated helper that stays for its window ------------------------------------------------
+
+namespace {
+
+// A pipe made as the window's end is (commit::wire::Listen), but open to this process: the tests
+// cannot count on running elevated, as Listen asks of whoever opens the other end.
+HANDLE TestWindowEnd(const std::wstring &token) {
+    return CreateNamedPipeW(commit::wire::PipeName(token).c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1,
+                            commit::wire::kMaxLineBytes, commit::wire::kMaxLineBytes, 0, nullptr);
+}
+
+struct Answering {
+    HANDLE pipe;
+    std::function<int(const std::wstring &)> run;
+};
+
+// A helper's thread: answers until the window closes its end.
+DWORD WINAPI AnswerUntilClosed(void *p) {
+    auto *a = static_cast<Answering *>(p);
+    commit::wire::Answer(a->pipe, a->run);
+    return 0;
+}
+
+// Waits for an overlapped transfer on `pipe`: the bytes it moved, or -1.
+long Finish(HANDLE pipe, OVERLAPPED *ov) {
+    DWORD n = 0;
+    return GetOverlappedResult(pipe, ov, &n, TRUE) ? (long)n : -1;
+}
+
+}  // namespace
+
+// The pipe a window makes for its helper has a name nobody else can take while it lasts, and only
+// SYSTEM or an elevated administrator may open its other end: the person's other programs, running
+// as the window does, cannot pose as the helper.
+TEST(TheWindowsPipeOpensOnlyToAnElevatedHelper) {
+    using namespace commit::wire;
+    const std::wstring token = RandomHex(16);
+    CHECK(IsToken(token));
+    CHECK(!IsToken(token.substr(1)) && !IsToken(token + L"0") && !IsToken(L"ABCDEF" + token.substr(6)));
+    CHECK(PipeName(token) == L"\\\\.\\pipe\\AnimeLogon.Elevated." + token);
+    // Nothing but a token names a pipe, so a pipe on another machine never can.
+    CHECK(Listen(L"..\\x") == INVALID_HANDLE_VALUE && Dial(L"\\\\server\\pipe\\x") == INVALID_HANDLE_VALUE);
+    HANDLE pipe = Listen(token);
+    CHECK(pipe != INVALID_HANDLE_VALUE);
+    CHECK(Listen(token) == INVALID_HANDLE_VALUE);
+    std::vector<uint8_t> sd(4096);
+    DWORD needed = 0;
+    PACL dacl = nullptr;
+    BOOL present = FALSE, defaulted = FALSE;
+    CHECK(GetKernelObjectSecurity(pipe, DACL_SECURITY_INFORMATION, sd.data(), (DWORD)sd.size(), &needed) &&
+          GetSecurityDescriptorDacl(sd.data(), &present, &dacl, &defaulted) && present);
+    bool system = false, admins = false, other = false;
+    for (DWORD i = 0; dacl && i < dacl->AceCount; ++i) {
+        ACE_HEADER *ace = nullptr;
+        if (!GetAce(dacl, i, (void **)&ace)) continue;
+        if (ace->AceType != ACCESS_ALLOWED_ACE_TYPE) {
+            other = true;
+            continue;
+        }
+        PSID sid = &((ACCESS_ALLOWED_ACE *)ace)->SidStart;
+        if (IsWellKnownSid(sid, WinLocalSystemSid)) system = true;
+        else if (IsWellKnownSid(sid, WinBuiltinAdministratorsSid)) admins = true;
+        else other = true;
+    }
+    CHECK(dacl && system && admins && !other);
+    if (!machine::IsElevated()) {
+        CHECK(Dial(token) == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED);
+    } else {
+        // Run elevated (a CI runner): it opens, and its other end is this process.
+        HANDLE end = Dial(token);
+        ULONG server = 0;
+        CHECK(end != INVALID_HANDLE_VALUE && GetNamedPipeServerProcessId(end, &server) && server == GetCurrentProcessId());
+        if (end != INVALID_HANDLE_VALUE) CloseHandle(end);
+    }
+    CloseHandle(pipe);
+}
+
+// The command lines a window sends are run one after another and each answered with what it came
+// to, as the one-time helper's exit code would have said. The window may learn who its helper is
+// but never act as it. The helper leaves when the window closes its end.
+TEST(TheHelperRunsEachCommandLineItsWindowSends) {
+    using namespace commit::wire;
+    const std::wstring scratch = ScratchDir();
+    PlainTarget t(scratch + L"\\data");
+    const std::wstring first = store::In(t, ThemeDir(L"0123456789abcdef")), second = store::In(t, ThemeDir(L"fedcba9876543210"));
+    for (const std::wstring &dir : {first, second}) CHECK(paths::CreateDirectories(dir) && WriteAll(dir + L"\\theme.xml", "<theme/>", 8));
+    const std::wstring token = RandomHex(16);
+    HANDLE window = TestWindowEnd(token), helperEnd = Dial(token);
+    CHECK(window != INVALID_HANDLE_VALUE && helperEnd != INVALID_HANDLE_VALUE);
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    {
+        const char hello = 1;
+        DWORD n = 0;
+        char got = 0;
+        CHECK(WriteFile(helperEnd, &hello, 1, &n, nullptr));
+        ReadFile(window, &got, 1, nullptr, &ov);
+        CHECK(Finish(window, &ov) == 1);
+        CHECK(ImpersonateNamedPipeClient(window));
+        HANDLE identity = nullptr;
+        SECURITY_IMPERSONATION_LEVEL level = SecurityImpersonation;
+        DWORD size = 0;
+        CHECK(OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &identity) &&
+              GetTokenInformation(identity, TokenImpersonationLevel, &level, sizeof(level), &size));
+        CHECK(level == SecurityIdentification);
+        if (identity) CloseHandle(identity);
+        RevertToSelf();
+    }
+    std::vector<std::wstring> lines;
+    Answering a{helperEnd, [&](const std::wstring &line) {
+                    lines.push_back(line);
+                    return commit::RunLine(line, t);
+                }};
+    HANDLE helper = CreateThread(nullptr, 0, AnswerUntilClosed, &a, 0, nullptr);
+    int code = -1;
+    CHECK(Ask(window, helper, L"--remove-theme 0123456789abcdef", &code) && code == commit::kOk);
+    CHECK(!Exists(first) && Exists(second));
+    CHECK(Ask(window, helper, L"--remove-theme fedcba9876543210 --switch-of", &code) && code == commit::kBadArgs);
+    CHECK(Ask(window, helper, L"", &code) && code == commit::kBadArgs);
+    CHECK(lines.size() == 3 && lines[0] == L"--remove-theme 0123456789abcdef" && Exists(second));
+    // Longer than a command line may be: not sent, and refused by the helper if it were.
+    CHECK(Ask(window, helper, std::wstring(kMaxLineBytes, L'x'), &code) && code == commit::kBadArgs && lines.size() == 3);
+    {
+        const std::vector<char> huge(kMaxLineBytes + 10, 'x');
+        ResetEvent(ov.hEvent);
+        WriteFile(window, huge.data(), (DWORD)huge.size(), nullptr, &ov);
+        CHECK(Finish(window, &ov) == (long)huge.size());
+        int32_t answer = -1;
+        ResetEvent(ov.hEvent);
+        ReadFile(window, &answer, sizeof(answer), nullptr, &ov);
+        CHECK(Finish(window, &ov) == (long)sizeof(answer) && answer == commit::kBadArgs && lines.size() == 3);
+    }
+    CHECK(Ask(window, helper, L"--remove-theme fedcba9876543210", &code) && code == commit::kOk && !Exists(second));
+    CloseHandle(window);
+    CHECK(WaitForSingleObject(helper, 5000) == WAIT_OBJECT_0);
+    CloseHandle(helper);
+    CloseHandle(helperEnd);
+    CloseHandle(ov.hEvent);
+    secure::RemoveTree(scratch);
+}
+
+// A helper that goes, while the window waits for its answer or before it is asked, leaves the
+// window with no answer rather than one it made up.
+TEST(TheWindowNoticesItsHelperHasGone) {
+    using namespace commit::wire;
+    const std::wstring token = RandomHex(16);
+    HANDLE window = TestWindowEnd(token), helperEnd = Dial(token);
+    CHECK(window != INVALID_HANDLE_VALUE && helperEnd != INVALID_HANDLE_VALUE);
+    HANDLE gone = CreateEventW(nullptr, TRUE, TRUE, nullptr);
+    int code = -1;
+    CHECK(!Ask(window, gone, L"--switch-off", &code) && code == -1);
+    CloseHandle(helperEnd);
+    CHECK(!Ask(window, nullptr, L"--switch-off", &code) && code == -1);
+    CloseHandle(gone);
+    CloseHandle(window);
 }
 
 // Where the profile or AppData was moved with mklink /J, %LOCALAPPDATA% leads through a junction.

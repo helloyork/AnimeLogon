@@ -1,0 +1,301 @@
+// Web wallpapers: the web.pak format, and web.exe drawing a page in the sandbox -- frames through
+// the shared textures, the wallpaper's properties, a click, its clickable regions and its sound.
+#include "check.h"
+
+#include <aclapi.h>
+#include <d3d11.h>
+#include <wrl/client.h>
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include "animelogon/bitmap.h"
+#include "animelogon/webhost.h"
+#include "animelogon/webpak.h"
+
+using namespace animelogon;
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+std::wstring TempDir(const wchar_t *name) {
+    wchar_t base[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, base);
+    const std::wstring dir = std::wstring(base) + L"animelogon-" + name + L"-" + std::to_wstring(GetCurrentProcessId());
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
+void Put(const std::wstring &path, const std::string &bytes) {
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+    std::ofstream(path, std::ios::binary) << bytes;
+}
+
+HANDLE OpenRead(const std::wstring &path) {
+    return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+}
+
+// A pack written by hand: header, then `index` as given, then `data`.
+std::wstring Forged(const std::wstring &dir, uint32_t count, const std::string &index, const std::string &data, uint32_t version = 1) {
+    std::string bytes(webpak::kMagic, webpak::kMagic + 8);
+    const uint64_t indexBytes = index.size(), zero = 0;
+    bytes.append((const char *)&version, 4);
+    bytes.append((const char *)&count, 4);
+    bytes.append((const char *)&indexBytes, 8);
+    bytes.append((const char *)&zero, 8);
+    bytes += index + data;
+    const std::wstring path = dir + L"\\forged.pak";
+    Put(path, bytes);
+    return path;
+}
+
+std::string IndexEntry(const std::string &path, uint64_t size) {
+    const uint16_t n = (uint16_t)path.size();
+    std::string e((const char *)&n, 2);
+    e += path;
+    e.append((const char *)&size, 8);
+    return e;
+}
+
+// Lets every AppContainer read and run what is in `dir`, as the installer lets it in the install
+// folder: web.exe loads libcef.dll and the rest from its own folder inside the sandbox.
+bool LetContainersRead(const std::wstring &dir) {
+    BYTE sid[SECURITY_MAX_SID_SIZE];
+    DWORD size = sizeof(sid);
+    PACL current = nullptr, updated = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    if (!CreateWellKnownSid(WinBuiltinAnyPackageSid, nullptr, sid, &size) ||
+        GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &current, nullptr, &sd) !=
+            ERROR_SUCCESS)
+        return false;
+    EXPLICIT_ACCESSW grant{};
+    grant.grfAccessPermissions = GENERIC_READ | GENERIC_EXECUTE;
+    grant.grfAccessMode = GRANT_ACCESS;
+    grant.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    grant.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+    grant.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP;
+    grant.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+    const bool ok = SetEntriesInAclW(1, &grant, current, &updated) == ERROR_SUCCESS &&
+                    SetNamedSecurityInfoW(const_cast<LPWSTR>(dir.c_str()), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                          updated, nullptr) == ERROR_SUCCESS;
+    if (updated) LocalFree(updated);
+    LocalFree(sd);
+    return ok;
+}
+
+bool ReadsAsPack(const std::wstring &path) {
+    HANDLE h = OpenRead(path);
+    webpak::Index index;
+    std::wstring why;
+    const bool ok = h != INVALID_HANDLE_VALUE && webpak::ReadIndex(h, &index, &why);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return ok;
+}
+
+}  // namespace
+
+TEST(WebPakPathsAreOnlyWhatWindowsKeepsAsFiles) {
+    CHECK(webpak::IsPath("index.html"));
+    CHECK(webpak::IsPath("js/lib/spine-webgl.js"));
+    CHECK(webpak::IsPath(u8"音乐/主题 曲.ogg"));
+    for (const char *bad : {"", "/index.html", "a//b", "a/", "../x", "a/../b", "./a", "a\\b", "c:x", "con", "lpt3.txt", "aux.js",
+                            "a/nul", "x.", "x ", "a?b", "a*b", "a\"b", "a<b", "a|b", "a\x01"})
+        CHECK(!webpak::IsPath(bad));
+    CHECK(webpak::IsPath("console.js"));  // only the whole name is a device's
+    CHECK(webpak::IsPath("com10.txt"));
+    CHECK(!webpak::IsPath(std::string(513, 'a')));
+    CHECK(!webpak::IsPath("\xff\xfe.js"));  // not UTF-8
+    CHECK(webpak::Key("JS/App.JS") == webpak::Key("js/app.js"));
+    CHECK(webpak::Key(u8"Ä.js") == webpak::Key(u8"ä.js"));
+}
+
+TEST(WebPakHoldsAFolderAndFindsItsFilesWhateverTheirCase) {
+    const std::wstring dir = TempDir(L"webpak"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", "<html><head></head><body>hi</body></html>");
+    Put(folder + L"\\js\\App.js", "console.log(1)");
+    Put(folder + L"\\empty.txt", "");
+    std::string big(300000, 'x');
+    for (size_t i = 0; i < big.size(); ++i) big[i] = (char)(i * 7);
+    Put(folder + L"\\media\\clip.webm", big);
+    webpak::Index made, read;
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", &made, &why));
+    CHECK(made.entries.size() == 4);
+    HANDLE h = OpenRead(dir + L"\\web.pak");
+    CHECK(h != INVALID_HANDLE_VALUE);
+    CHECK(webpak::ReadIndex(h, &read, &why));
+    CHECK(read.entries.size() == 4 && read.bytes == made.bytes);
+    const webpak::Entry *app = webpak::Find(read, "JS/app.JS");
+    CHECK(app && app->path == "js/App.js" && app->size == 14);
+    CHECK(!webpak::Find(read, "js/missing.js") && !webpak::Find(read, "../index.html"));
+    const webpak::Entry *clip = webpak::Find(read, "media/clip.webm");
+    CHECK(clip && clip->size == big.size());
+    if (clip) {
+        // Any part, read where it lies.
+        std::string part(1000, '\0');
+        uint32_t got = 0;
+        CHECK(webpak::ReadAt(h, clip->offset + 123456, part.data(), 1000, &got) && got == 1000);
+        CHECK(part == big.substr(123456, 1000));
+    }
+    const webpak::Entry *empty = webpak::Find(read, "empty.txt");
+    CHECK(empty && empty->size == 0);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+TEST(WebPakRefusesWhatItCannotHold) {
+    const std::wstring dir = TempDir(L"webpak-refuse");
+    std::wstring why;
+    // No files.
+    std::filesystem::create_directories(dir + L"\\nothing");
+    CHECK(!webpak::Pack(dir + L"\\nothing", dir + L"\\a.pak", nullptr, &why));
+    // A link inside.
+    Put(dir + L"\\linked\\index.html", "x");
+    std::filesystem::create_directories(dir + L"\\target");
+    const bool linked = CreateSymbolicLinkW((dir + L"\\linked\\elsewhere").c_str(), (dir + L"\\target").c_str(),
+                                            SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) != 0;
+    if (linked) {
+        why.clear();
+        CHECK(!webpak::Pack(dir + L"\\linked", dir + L"\\b.pak", nullptr, &why) && why.find(L"link") != std::wstring::npos);
+    } else {
+        std::printf("  (symbolic links cannot be made here; the link case is not checked)\n");
+    }
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+TEST(WebPakIndexIsReadAsUntrusted) {
+    const std::wstring dir = TempDir(L"webpak-forged");
+    const std::string a = IndexEntry("a.js", 3), b = IndexEntry("b.js", 2);
+    CHECK(ReadsAsPack(Forged(dir, 2, a + b, "aaabb")));
+    CHECK(!ReadsAsPack(Forged(dir, 2, a + b, "aaabbX")));           // longer than its index says
+    CHECK(!ReadsAsPack(Forged(dir, 2, a + b, "aaab")));             // shorter
+    CHECK(!ReadsAsPack(Forged(dir, 2, b + a, "bbaaa")));            // out of order
+    CHECK(!ReadsAsPack(Forged(dir, 2, a + IndexEntry("A.JS", 2), "aaabb")));  // the same file twice
+    CHECK(!ReadsAsPack(Forged(dir, 1, IndexEntry("../x.js", 1), "x")));
+    CHECK(!ReadsAsPack(Forged(dir, 1, IndexEntry("a.js", 1ull << 40), "x")));  // a size past the end
+    CHECK(!ReadsAsPack(Forged(dir, 3, a + b, "aaabb")));            // more files than the index holds
+    CHECK(!ReadsAsPack(Forged(dir, 2, a + b, "aaabb", 2)));         // another version
+    CHECK(!ReadsAsPack(Forged(dir, 0, "", "")));
+    std::string cut = a + b;
+    cut.pop_back();
+    CHECK(!ReadsAsPack(Forged(dir, 2, cut, "aaabb")));
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}
+
+// web.exe in the sandbox on a page that answers: the tint property paints it, a click turns it
+// green, it declares a clickable region and plays a tone.
+TEST(WebWallpaperDrawsHearsAndAnswersInTheSandbox) {
+    const std::wstring program = web::Program();
+    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
+    if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
+        return;
+    }
+    ComPtr<ID3D11Device> device;
+    D3D_FEATURE_LEVEL level{};
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                 D3D11_SDK_VERSION, &device, &level, nullptr))) {
+        std::printf("  skipped: no hardware adapter\n");
+        return;
+    }
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<IDXGIAdapter> adapter;
+    DXGI_ADAPTER_DESC description{};
+    if (FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+        (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+        std::printf("  skipped: the Basic Render Driver cannot share textures with the sandbox\n");
+        return;
+    }
+    CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+    const std::wstring dir = TempDir(L"webrun"), folder = dir + L"\\wallpaper";
+    Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%}</style></head>
+<body><script src="app.js"></script></body></html>)");
+    Put(folder + L"\\app.js", R"(
+var colour = 'rgb(255,0,0)';
+function paint() { document.body.style.background = colour; }
+window.wallpaperPropertyListener = {
+  applyUserProperties: function (p) {
+    if (p.tint) { var c = p.tint.value.split(' ').map(function (v) { return Math.round(v * 255); });
+                  colour = 'rgb(' + c.join(',') + ')'; paint(); }
+  }
+};
+addEventListener('mousedown', function () { colour = 'rgb(0,255,0)'; paint(); });
+addEventListener('load', function () {
+  paint();
+  animelogon.setClickableRegions([{ x: 10, y: 20, width: 30, height: 40 }, { x: 'no' }]);
+  var a = new AudioContext(), o = a.createOscillator(), g = a.createGain();
+  g.gain.value = 0.5; o.connect(g); g.connect(a.destination); o.start();
+});
+)");
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    web::Options options;
+    options.pak = dir + L"\\web.pak";
+    options.scratch = dir;
+    options.width = 320;
+    options.height = 180;
+    options.scale = 1;
+    options.properties = R"({"tint":{"type":"color","value":"0 0 1"}})";
+    web::Host host;
+    CHECK(host.Start(device.Get(), options, &why));
+    if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    auto centre = [&](uint8_t *b, uint8_t *g, uint8_t *r) {
+        const auto bmp = host.Bitmap(&why);
+        if (bmp.size() != bitmap::kHeaderBytes + 320 * 180 * 4) return false;
+        const size_t at = bitmap::kHeaderBytes + (size_t)(90 * 320 + 160) * 4;
+        *b = bmp[at], *g = bmp[at + 1], *r = bmp[at + 2];
+        return true;
+    };
+    // Waits for the page to show `want` (B, G, R), polling frames, for at most `seconds`.
+    auto shows = [&](uint8_t wb, uint8_t wg, uint8_t wr, int seconds) {
+        const ULONGLONG until = GetTickCount64() + seconds * 1000ull;
+        uint8_t b = 0, g = 0, r = 0;
+        while (GetTickCount64() < until) {
+            if (host.Failed(&why, 5000) != web::Failure::None) {
+                std::printf("  failed: %ls\n", why.c_str());
+                return false;
+            }
+            if (host.Poll() && centre(&b, &g, &r) && std::abs(b - wb) < 8 && std::abs(g - wg) < 8 && std::abs(r - wr) < 8) return true;
+            Sleep(10);
+        }
+        std::printf("  the page showed %u,%u,%u (B,G,R)\n", b, g, r);
+        return false;
+    };
+    // The tint property, given before the start: blue. (A cold start of Chromium takes a while.)
+    CHECK(shows(255, 0, 0, 30));
+    // A click: green.
+    host.Pointer(1, 5, 5);
+    host.Pointer(2, 5, 5);
+    CHECK(shows(0, 255, 0, 10));
+    // The one region that is a region.
+    std::vector<web::Region> regions;
+    for (int i = 0; i < 200 && regions.empty(); ++i, Sleep(10)) regions = host.Regions();
+    CHECK(regions.size() == 1 && regions[0].x == 10 && regions[0].y == 20 && regions[0].width == 30 && regions[0].height == 40);
+    // The tone, through the ring, inside the container (where Chromium's global pipes are refused).
+    float peak = 0;
+    size_t heard = 0;
+    std::vector<float> pcm(48000 * 2);
+    for (int i = 0; i < 300 && heard < 24000; ++i, Sleep(10)) {
+        const size_t n = host.Audio(pcm.data(), 48000);
+        heard += n;
+        for (size_t j = 0; j < n * 2; ++j) peak = std::max(peak, std::fabs(pcm[j]));
+    }
+    CHECK(heard >= 24000 && host.Rate() == 48000);
+    CHECK(peak > 0.3f && peak < 0.7f);
+    CHECK(host.Failed(&why) == web::Failure::None);
+    host.Stop();
+    // The run's directory went with it.
+    size_t left = 0;
+    for (const auto &e : std::filesystem::directory_iterator(dir)) left += e.path().filename().wstring().rfind(L"web-", 0) == 0;
+    CHECK(left == 0);
+    std::error_code ignored;
+    std::filesystem::remove_all(dir, ignored);
+}

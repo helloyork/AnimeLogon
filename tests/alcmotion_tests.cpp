@@ -106,6 +106,13 @@ public:
                                      reinterpret_cast<void **>(factory.GetAddressOf()))) ||
             FAILED(factory->CreateDevice(dxgi.Get(), &d2d)) || !view.Init(d2d.Get()))
             return false;
+        // WARP, or the Basic Render Driver a computer without a graphics card (a hosted runner) is
+        // given for hardware.
+        ComPtr<IDXGIAdapter> adapter;
+        ComPtr<IDXGIAdapter1> adapter1;
+        DXGI_ADAPTER_DESC1 description{};
+        software_ = SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter.As(&adapter1)) && SUCCEEDED(adapter1->GetDesc1(&description)) &&
+                    ((description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) || (description.VendorId == 0x1414 && description.DeviceId == 0x8c));
         view.SetClock([this] { return clock; });
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = kWidth, desc.Height = kHeight, desc.MipLevels = desc.ArraySize = 1;
@@ -124,6 +131,9 @@ public:
         desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
         return SUCCEEDED(device_->CreateTexture2D(&desc, nullptr, &staging_));
     }
+
+    // Whether it draws on the processor rather than a graphics card (once Ready).
+    bool Software() const { return software_; }
 
     // Shows `markup` with the battery at `percent`, and the placement's `values`.
     bool Show(const std::wstring &markup, int percent = 50, std::shared_ptr<const alc::Images> images = nullptr,
@@ -182,6 +192,7 @@ private:
     ComPtr<ID3D11DeviceContext> context_;
     ComPtr<ID3D11Texture2D> texture_, staging_;
     ComPtr<ID2D1Bitmap1> target_;
+    bool software_ = false;
 };
 
 // The pixels of a picture that `match` takes: how many, and the box round them.
@@ -843,7 +854,12 @@ static void DrawnFromItsImage(bool coverage) {
     const uint64_t utc = 134070000000000000ull;
     const data::Snapshot sample = data::Sample(utc);
     // The first time a panel is drawn, afresh; the second and third, from the image made of it then.
-    // `entrance` draws it on its way in, the same moment each time.
+    // `entrance` draws it on its way in, the same moment each time. On a graphics card the image is
+    // the panel pixel for pixel. Drawn on the processor, Direct2D's blurs (the shadows, the softened
+    // reflection) round a level either way by where on a surface they fall: the same shadow drawn a
+    // pixel further right differs from itself by one in a few bytes there, as it does drawn into an
+    // image of its own and that image onto the target.
+    const int allowed = canvas.Software() ? 1 : 0;
     int ink = 0;  // the brightest byte of the last picture drawn afresh
     auto compare = [&](const std::wstring &id, const std::map<std::wstring, std::wstring> &values, float entrance = -1.0f) {
         skin::Skin s;
@@ -863,7 +879,7 @@ static void DrawnFromItsImage(bool coverage) {
         }
         if (most) std::printf("  %ls: %d byte(s) differ, by %d at most\n", id.c_str(), differ, most);
         canvas.view.SetEntrance(-1.0f);
-        return !fresh.empty() && fresh.size() == kept.size() && most == 0;
+        return !fresh.empty() && fresh.size() == kept.size() && most <= allowed;
     };
     // Every built-in that shows anything with the sample data is drawn from its image the second time,
     // but the spectrum, which moves. One that shows nothing with it (an empty contact card or text, a

@@ -4,8 +4,12 @@
 //
 // A drag moves pixels at once: when the component was lifted out of the picture beforehand (on
 // hover or selection, see preview.ts), the stage shows the picture without it and moves the
-// component's own layer under the pointer; the native side draws the exact result when the drag
-// ends. Without a lift (scene layers; a component drawn on several displays of a wall; a panel
+// component's own layer under the pointer, the components drawn over it kept over it; the native
+// side draws the exact result when the drag ends.
+//
+// Of the components under the pointer, the one drawn on top is the one pointed at; a press inside the
+// selected one still holds it there, so that one covered by another can be dragged. The right button
+// opens the commands that change the order the components are drawn in (stacking.tsx). Without a lift (scene layers; a component drawn on several displays of a wall; a panel
 // that hangs past its display's edge, whose cut-off part is in no picture) the picture is
 // redrawn live as before.
 //
@@ -18,7 +22,7 @@
 // one at a time, and marks, moves and sizes only what is on it. The sign-in screen is shown as the
 // lock screen preview shows it once woken: a sketch of Windows' own, with the program's frames over
 // it, the program told where the sketch's controls are, as it keeps clear of Windows' real ones.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { t as tr } from '../i18n';
 import { Desktop16Regular } from '@fluentui/react-icons';
 import { SceneFrames, SpectrumFrames, WallpaperVideo } from '../media';
@@ -48,6 +52,7 @@ import { cx, Segmented } from '../ui/controls';
 import { setDraft } from './draft';
 import { cancelPick, colorAt, pickAt, setPickStage, useEyedropper, type Picking } from './eyedropper';
 import { FocusMark } from './FocusMark';
+import { OrderMenu, type MenuAt } from './stacking';
 import {
   adjustment,
   boundOf,
@@ -234,18 +239,47 @@ export function Canvas() {
       else startResize(e, handle);
       return;
     }
-    const p = local(e), hit = hitTest(p.x, p.y, k, onPage);
+    const p = local(e);
+    let hit = hitTest(p.x, p.y, k, onPage);
     if (!hit) {
       select(null);
       return;
     }
     e.preventDefault();
-    const sel = getState().sel, pk = hit.key.split('.')[0], multi = multiPanel(hit.instance);
+    const sel = getState().sel;
+    // Pressed inside what is selected, where another component is drawn over it: the press holds what
+    // is selected, so a drag moves it; a click that does not move picks the one on top.
+    let instead: Bound | null = null;
+    if (sel.inst && hit.instance !== sel.inst) {
+      const mine = hitTest(p.x, p.y, k, b => onPage(b) && b.instance === sel.inst);
+      if (mine && (!multiPanel(sel.inst) || panelOf(sel) === mine.key.split('.')[0])) {
+        instead = hit;
+        hit = mine;
+      }
+    }
+    const pk = hit.key.split('.')[0], multi = multiPanel(hit.instance);
     const was = sel.inst === hit.instance && (!multi || panelOf(sel) === pk);
     setState({ screen: hit.screen });
     if (!was) select(hit.instance, multi || hit.instance === 'wallpaper' ? pk : null);
-    const part = was && hit.key.includes('.') && !!instOf(hit.instance)?.parts?.some(p => p.key === hit.key);
-    startDrag(e, hit.instance, pk, part ? hit.key : null);
+    const held = hit;
+    const part = was && held.key.includes('.') && !!instOf(held.instance)?.parts?.some(p => p.key === held.key);
+    startDrag(e, hit.instance, pk, part ? hit.key : null, instead);
+  };
+  // What a click picks: a component, or one of its panels where it has several, or a layer.
+  const pick = (b: Bound) => {
+    setState({ screen: b.screen });
+    select(b.instance, multiPanel(b.instance) || b.instance === 'wallpaper' ? b.key.split('.')[0] : null);
+  };
+  // The right button on a component: it is picked, and the commands that change the order its
+  // theme's components are drawn in open where the pointer is.
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const onContext = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    if (dragRef.current || signIn) return;
+    const p = local(e), hit = hitTest(p.x, p.y, k, b => onPage(b) && b.instance !== 'wallpaper');
+    if (!hit) return;
+    if (getState().sel.inst !== hit.instance) pick(hit);
+    setMenu({ x: e.clientX, y: e.clientY, id: hit.instance });
   };
 
   function track(onMoveTo: (dx: number, dy: number, ev: PointerEvent) => void, onEnd: (moved: boolean) => void, x0: number, y0: number) {
@@ -287,7 +321,7 @@ export function Canvas() {
     }
   };
 
-  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null) {
+  function startDrag(e: ReactPointerEvent, inst: string, pk: string, partOnClick: string | null, instead: Bound | null = null) {
     const screen = getState().screen, g = geometry(inst, pk, k, stage, screen);
     if (!g) return;
     const lift = inst !== 'wallpaper' && copiesOf(inst, pk) === 1 && !hangsOff(g) ? liftFor(inst) : null;
@@ -311,7 +345,8 @@ export function Canvas() {
     }, moved => {
       if (!moved) {
         settle();
-        if (partOnClick) select(inst, partOnClick);
+        if (instead) pick(instead);
+        else if (partOnClick) select(inst, partOnClick);
         return;
       }
       finish(inst, last, lift, gesture);
@@ -513,6 +548,7 @@ export function Canvas() {
               addComponent(id, { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
             }}
             onPointerDown={onDown}
+            onContextMenu={onContext}
             onPointerMove={onMove}
             onPointerLeave={() => { setOver(false); if (!dragRef.current) setHover(null); }}
           >
@@ -557,6 +593,8 @@ export function Canvas() {
               )}
               {rest && <div className="sprite" style={rest} />}
               {sprite && <div className="cut" style={cut ?? undefined}><div className="sprite" style={sprite} /></div>}
+              {/* The components drawn over the one moving, which stay over it. */}
+              {lifted?.above && <img className="layer" src={lifted.above} alt="" draggable={false} />}
               {/* A plugin's characters, over the components, when its high character drawing is on
                   (SceneFrames shows and places it with each frame). */}
               {scene && wallpaper.kind === 'plugin' && <canvas ref={characters} className="characters" />}
@@ -596,6 +634,7 @@ export function Canvas() {
         <span>{spanning() ? tr('settings.monitors.span') : `${displayName(m)} · ${ratioLabel(m.width, m.height)}`}</span>
         {signIn ? <span>· {tr('canvas.sign_in_note')}</span> : !s.lib!.settings.components && <span>· {tr('canvas.components_off')}</span>}
       </div>
+      <OrderMenu at={menu} onClose={() => setMenu(null)} />
     </div>
   );
 }

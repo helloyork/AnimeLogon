@@ -81,16 +81,17 @@ constexpr UINT kDiagnosticsDone = WM_APP + 22;
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
-// The window's timers: the one that lets go of idle scene previews, and the one that reads the
-// displays again once a change of them has settled (Windows says so several times in a row).
-constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2;
+// The window's timers: the one that lets go of idle scene previews, the one that reads the
+// displays again once a change of them has settled (Windows says so several times in a row), and
+// the one that posts held messages again once no change waits for its prompt (Host::Hold).
+constexpr UINT_PTR kIdleTimer = 1, kDisplaysTimer = 2, kHeldTimer = 3;
 
 // A folder of Wallpaper Engine's wallpapers, read-only, so the page can show their previews and
 // play their videos before they are imported: r0.workshop.animelogon.invalid for the first.
 std::wstring WorkshopHost(size_t folder) { return L"r" + std::to_wstring(folder) + L".workshop.animelogon.invalid"; }
 
-// The elevated helper's command line is kept short enough for any way Windows passes it on;
-// installing more than fit takes another prompt.
+// A command line for the elevated helper is kept short; installing more packages than fit on one
+// takes another line, on the same helper and with no further prompt.
 constexpr size_t kMaxElevatedArgs = 2000;
 
 // A file dialog's list of filters, as OPENFILENAME takes it: each name, then its patterns.
@@ -540,6 +541,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             DisplaysChanged();
             return 0;
         }
+        if (wp == kHeldTimer) {
+            ReleaseHeld();
+            return 0;
+        }
         spectra_.Idle();
         // The lock-screen preview's live components, once nothing has asked for them in a while.
         if (lock_ && GetTickCount64() - lockUsed_ > 30000) {
@@ -597,6 +602,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         if (importing_) Busy(ImportLabel(), importPermille_.load() / 10);
         return 0;
     case kImportDone:
+        if (Hold(msg)) return 0;
         ImportStaged();
         return 0;
     case kExportDone:
@@ -617,6 +623,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         Reveal();
         return 0;
     case kOpen:
+        if (Hold(msg)) return 0;
         // Comes forward; the import starts now, or once the page is there.
         Reveal();
         if (ready_) OpenPackages();
@@ -631,6 +638,7 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         OnSteamLines();
         return 0;
     case kPageMessage:
+        if (Hold(msg)) return 0;
         if (!inbox_.empty()) {
             const json::Value m = std::move(inbox_.front());
             inbox_.pop_front();
@@ -1300,7 +1308,9 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
         entry->plugin->SetValues(plugin::EngineValues(entry->manifest, given, nullptr, plugin::LibraryFilePath));
     }
     // Where the theme puts its parts, which the page moves them by; unchanged, nothing is written.
-    if (!entry->failed) entry->plugin->SetParts(plugin::EngineParts(entry->manifest, given, (int)width, (int)height));
+    // One slot per instance, in the order the program reports where it drew them (below).
+    const std::vector<pluginipc::Part> slots = plugin::EngineParts(entry->manifest, given, (int)width, (int)height);
+    if (!entry->failed) entry->plugin->SetParts(slots);
     // What the page shows: the lock screen, or the sign-in screen with its stand-in controls where the
     // page drew them (pluginipc.h kMock* in order, "x,y,w,h" apart by "_", in ten-thousandths of the
     // frame); and the pointer over it ("x,y,down", x -1 when it is outside).
@@ -1350,15 +1360,17 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     const plugin::Layers *f = entry->plugin->Frame(&fresh, &why);
     if (!f || !f->current || f->back.empty()) return false;
     // Where the program drew the theme's parts, in the page's pixels, for it to mark and move them as
-    // a scene's layers: the wallpaper's, by the part's id.
+    // a scene's layers: the wallpaper's, by the instance in each slot -- a part held more than once
+    // has a slot for each, and the page selects and moves them by instance.
     {
         json::Writer b;
         b.BeginArray();
         const double k = f->width > 0 && asked > 0 ? (double)asked / f->width : 1.0;
-        for (size_t i = 0; i < entry->manifest.parts.size() && i < pluginipc::kPartSlots; ++i) {
+        for (size_t i = 0; i < slots.size() && i < pluginipc::kPartSlots; ++i) {
             const pluginipc::Rect &r = f->drawn[i];
             if (r.w <= 0 || r.h <= 0) continue;
-            b.BeginObject().Member(L"instance", L"wallpaper").Member(L"key", entry->manifest.parts[i].id).Member(L"screen", 0);
+            const std::wstring instance = FromUtf8(std::string(slots[i].id, strnlen(slots[i].id, sizeof(slots[i].id))));
+            b.BeginObject().Member(L"instance", L"wallpaper").Member(L"key", instance).Member(L"screen", 0);
             b.Member(L"left", r.x * k).Member(L"top", r.y * k).Member(L"right", (r.x + r.w) * k).Member(L"bottom", (r.y + r.h) * k);
             b.EndObject();
         }
@@ -1636,25 +1648,36 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         body.swap(snapshot_);
         snapshot_.clear();
         type = L"image/png";
-    } else if (path.rfind(L"lift/without/", 0) == 0 || path.rfind(L"lift/only/", 0) == 0) {
+    } else if (path.rfind(L"lift/", 0) == 0) {
         // A component lifted out of the open theme's picture, so that a drag on the page can move
-        // its pixels at once (app/web/src/preview.ts): the picture as the stage shows it but
-        // without that component, or the component alone over nothing. The page lays them over
-        // each other until the drag ends and the picture is drawn again.
-        const bool alone = path.rfind(L"lift/only/", 0) == 0;
-        const std::wstring id = path.substr(alone ? 10 : 13);
+        // its pixels at once (app/web/src/preview.ts):
+        //   lift/without/<instance>  the picture as the stage shows it, without that component
+        //   lift/only/<instance>     the component alone over nothing
+        //   lift/below/<instance>    the picture with only the components drawn under it
+        //   lift/above/<instance>    the components drawn over it, alone over nothing
+        // The page lays them over each other -- the component between the two last where others are
+        // drawn over it -- until the drag ends and the picture is drawn again.
+        const std::wstring rest = path.substr(5);
+        const size_t slash = rest.find(L'/');
+        const std::wstring what = slash == std::wstring::npos ? L"" : rest.substr(0, slash);
+        const std::wstring id = slash == std::wstring::npos ? L"" : rest.substr(slash + 1);
+        const bool alone = what == L"only" || what == L"above";
         const bool layer = alone || previewLayer_;
-        if (!library_.open().empty() && previewW_ >= 16 && previewH_ >= 16) {
+        const bool known = what == L"without" || what == L"only" || what == L"below" || what == L"above";
+        if (known && !library_.open().empty() && previewW_ >= 16 && previewH_ >= 16) {
             theme::Theme t = library_.Edited(library_.open());
-            bool found = false;
-            for (theme::Instance &i : t.components) {
-                if (i.id == id) found = i.visible;
-                if (alone ? i.id != id : i.id == id) i.visible = false;
+            size_t at = t.components.size();
+            for (size_t n = 0; n < t.components.size(); ++n)
+                if (t.components[n].id == id && t.components[n].visible) at = n;
+            for (size_t n = 0; n < t.components.size(); ++n) {
+                const bool kept = what == L"only" ? n == at : what == L"without" ? n != at : what == L"below" ? n < at : n > at;
+                if (!kept) t.components[n].visible = false;
             }
             const std::vector<Screen> wall = Wall(previewW_, previewH_);
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
-            if (found && pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                         L"", nullptr, L"", alone ? nullptr : &previewSpectra_))
+            if (at < t.components.size() &&
+                pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
+                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
@@ -2030,6 +2053,22 @@ void Host::OnMessage(const json::Value &m) {
         Edited(!id.empty(), false, seq);
     } else if (op == L"removeInstance") {
         Edited(library_.RemoveInstance(instance), false, seq);
+    } else if (op == L"addPart") {
+        // Another instance of a plugin's part (plugin.h Instance); the page selects it.
+        const std::wstring id = library_.AddPart(m[L"part"].Str());
+        if (!id.empty()) {
+            json::Writer w;
+            w.BeginObject().Member(L"type", L"partAdded").Member(L"instance", id).EndObject();
+            Send(w);
+        }
+        Edited(!id.empty(), false, seq);
+    } else if (op == L"removePart") {
+        Edited(library_.RemovePart(instance), false, seq);
+    } else if (op == L"order") {
+        // Every instance of the open theme, in the order to draw them, the one at the bottom first.
+        std::vector<std::wstring> ids;
+        for (const json::Value &v : m[L"instances"].Items()) ids.push_back(v.Str());
+        Edited(library_.SetOrder(ids), false, seq);
     } else if (op == L"copyComponents") {
         // The open theme is unchanged, so its picture stays; the targets' pictures follow their
         // revisions in the state.
@@ -2209,6 +2248,21 @@ void Host::OnMessage(const json::Value &m) {
 }
 
 // --- what needs the elevated helper ----------------------------------------------------------
+
+bool Host::Hold(UINT msg) {
+    if (!commit::Elevating()) return false;
+    held_.push_back(msg);
+    SetTimer(hwnd_, kHeldTimer, 100, nullptr);
+    return true;
+}
+
+void Host::ReleaseHeld() {
+    if (commit::Elevating()) return;
+    KillTimer(hwnd_, kHeldTimer);
+    // A page message's own message stays at the front of inbox_ until its post comes round again.
+    for (UINT msg : held_) PostMessageW(hwnd_, msg, 0, 0);
+    held_.clear();
+}
 
 bool Host::RefuseWhileBusy() {
     // A plugin waiting for its warning to be answered is an import not yet over, as is a component

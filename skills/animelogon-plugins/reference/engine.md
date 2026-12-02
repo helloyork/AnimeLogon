@@ -194,12 +194,13 @@ preview, which also shows the sign-in screen after a wake.
 ## Parts
 
 A plugin's `<part>` elements ([plugin-format.md](plugin-format.md#parts)) are things you draw that the
-person places. `Command::parts` has a slot for each, in the order `plugin.xml` lists them, and
-`partCount` says how many:
+person places, and a theme may hold more than one of a part (`max`). `Command::parts` has a slot for
+each instance -- each part's first, then those added, part by part in the order `plugin.xml` lists
+them -- and `partCount` says how many:
 
 | Field | Meaning |
 |---|---|
-| `id` | The part's name in the theme, printable ASCII ending in a zero byte: today its `<part id>`, as a theme has each part once. A later contract may give a theme more than one of a kind, each with an `id` of its own. |
+| `id` | The instance's name, printable ASCII ending in a zero byte: the `<part id>` for a part's first, `<part id>-2` and on for those added. Its own settings come in `values` under this name. |
 | `kind` | Which `<part>` it is, from 0 in the order `plugin.xml` lists them. |
 | `page` | The page it is on: 0 the lock screen, 1 the sign-in screen (as `phase`). |
 | `flags` | `kPartPlaced` (1): `box` is where the person put it. Without it, place the part as you would by yourself. |
@@ -214,13 +215,15 @@ person places. `Command::parts` has a slot for each, in the order `plugin.xml` l
   do not draw now. The settings app marks the parts there, for the person to select and drag; until
   you say where one is, it cannot be.
 - In host and prepare modes the slots are fixed for the run. In preview they change as the person
-  moves a part (`sequence`), and a frame or two later they expect it where it went.
+  moves, adds or removes an instance (`sequence`), and a frame or two later they expect it where it
+  went. Place an instance you place yourself apart from the others of its part.
 
 ## Values
 
 `Command::values` holds a `key=value` line, ending in `\n`, for every setting `plugin.xml` offers,
 in its order, whether or not its `when` holds: the theme's value where the setting takes it, its
-default otherwise. A value saved under a renamed id (`<migrate>`) counts for the new one. A file
+default otherwise. Then a line for each of each part instance's own settings, as
+`<instance>.<setting id>=<value>` (`character-2.who=owl`), in the order of the slots. A value saved under a renamed id (`<migrate>`) counts for the new one. A file
 setting is the full path of the file the person chose, as AnimeLogon keeps it; it is left out when
 nothing is chosen or the file is gone, and the plugin uses its own. In host and prepare modes the
 values are fixed for the run.

@@ -349,47 +349,124 @@ TEST(PluginPartsArePlaced) {
     std::wstring why;
     CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
     if (m.parts.empty()) return;
-    const plugin::Part &c = m.parts[0];
     CHECK(plugin::IsPartKey(L"character.anchor") && plugin::IsPartKey(L"a-1.size") && plugin::IsPartKey(L"character.offset-y"));
-    CHECK(!plugin::IsPartKey(L"character") && !plugin::IsPartKey(L"p1.anchor") && !plugin::IsPartKey(L"character.width") &&
-          !plugin::IsPartKey(L"a.b.size") && !plugin::IsPartKey(L"Character.size"));
+    CHECK(!plugin::IsPartKey(L"character") && !plugin::IsPartKey(L"p1.anchor") && !plugin::IsPartKey(L"a.b.size") &&
+          !plugin::IsPartKey(L"Character.size") && !plugin::IsPartKey(L"character.Who"));
+    // By shape, any of an instance's names: a placement key, one of its settings, `part`.
+    CHECK(plugin::IsPartKey(L"character.width") && plugin::IsPartKey(L"character-2.part"));
+    CHECK(!plugin::AcceptsPartValue(m, L"character.width", L"3"));
     // Placed by the engine until the theme gives all four.
     std::vector<pluginipc::Part> slots = plugin::EngineParts(m, {}, 1920, 1080);
     CHECK(slots.size() == 1 && !strcmp(slots[0].id, "character") && slots[0].kind == 0 && slots[0].flags == 0 &&
           slots[0].page == (uint32_t)pluginipc::Phase::Credential);
     std::map<std::wstring, std::wstring> v = {{L"character.anchor", L"bottom-left"}, {L"character.offset-x", L"10"}, {L"character.offset-y", L"0"}};
-    CHECK(!plugin::Placed(m, v, c));
+    CHECK(!plugin::Placed(m, v, L"character"));
     v[L"character.size"] = L"80";
-    CHECK(plugin::Placed(m, v, c));
+    CHECK(plugin::Placed(m, v, L"character"));
     // 80 % of 1080 tall, half as wide; its bottom left corner at the display's, 10 % of the width in.
     pluginipc::Rect box;
-    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.x == 192 && box.y == 216 && box.w == 432 && box.h == 864);
+    CHECK(plugin::BoxOf(m, v, L"character", 1920, 1080, &box) && box.x == 192 && box.y == 216 && box.w == 432 && box.h == 864);
     slots = plugin::EngineParts(m, v, 1920, 1080);
     CHECK(slots.size() == 1 && slots[0].flags == pluginipc::kPartPlaced && slots[0].box.x == 192 && slots[0].box.h == 864);
     // In the middle, its own middle there.
     v = {{L"character.anchor", L"center"}, {L"character.offset-x", L"0"}, {L"character.offset-y", L"0"}, {L"character.size", L"50"}};
-    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.x == 825 && box.y == 270 && box.w == 270 && box.h == 540);
+    CHECK(plugin::BoxOf(m, v, L"character", 1920, 1080, &box) && box.x == 825 && box.y == 270 && box.w == 270 && box.h == 540);
     // Past the right edge, a quarter of it stays on.
     v = {{L"character.anchor", L"right"}, {L"character.offset-x", L"50"}, {L"character.offset-y", L"0"}, {L"character.size", L"100"}};
-    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.x == 1785 && box.y == 0 && box.w == 540);
+    CHECK(plugin::BoxOf(m, v, L"character", 1920, 1080, &box) && box.x == 1785 && box.y == 0 && box.w == 540);
     // Taller than the display, it stays where it is put, running off the bottom, rather than being
     // centred on the display as a panel would be: 1.4 times as tall as the screen, its top 3 % down.
     v = {{L"character.anchor", L"bottom"}, {L"character.offset-x", L"0"}, {L"character.offset-y", L"43"}, {L"character.size", L"140"}};
-    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.h == 1512 && box.y == 32 && box.x == 582);
+    CHECK(plugin::BoxOf(m, v, L"character", 1920, 1080, &box) && box.h == 1512 && box.y == 32 && box.x == 582);
     // Its offsets reach 100, and a quarter of it still stays on.
     v[L"character.offset-y"] = L"100";
-    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.y == 648);
+    CHECK(plugin::BoxOf(m, v, L"character", 1920, 1080, &box) && box.y == 648);
     v[L"character.size"] = L"50";
-    CHECK(plugin::BoxOf(m, v, c, 1920, 1080, &box) && box.y == 1080 - 135);
+    CHECK(plugin::BoxOf(m, v, L"character", 1920, 1080, &box) && box.y == 1080 - 135);
     // A value it does not take leaves it to the engine.
     for (const auto &[key, bad] : std::vector<std::pair<std::wstring, std::wstring>>{
              {L"character.size", L"300"}, {L"character.size", L"1"}, {L"character.anchor", L"middle"}, {L"character.offset-x", L"101"},
              {L"character.offset-y", L"x"}}) {
         std::map<std::wstring, std::wstring> w = v;
         w[key] = bad;
-        CHECK(!plugin::Placed(m, w, c) && !plugin::AcceptsPlacement(m, key, bad));
+        CHECK(!plugin::Placed(m, w, L"character") && !plugin::AcceptsPartValue(m, key, bad));
     }
-    CHECK(!plugin::AcceptsPlacement(m, L"partner.size", L"50") && plugin::AcceptsPlacement(m, L"character.size", L"50"));
+    CHECK(!plugin::AcceptsPartValue(m, L"partner.size", L"50") && plugin::AcceptsPartValue(m, L"character.size", L"50"));
+    // A part held once has no second instance.
+    CHECK(!plugin::AcceptsPartValue(m, L"character-2.size", L"50") && !plugin::KindOf(m, L"character-2"));
+}
+
+// A part a theme may hold twice, with a choice of who, each held once (a second character): the first
+// takes the package's default, another the one left, and choosing the other's swaps them.
+const char *kTwoCharacters =
+    "  <part id=\"character\" page=\"sign-in\" label=\"Character\" aspect=\"0.5\" max=\"2\">\n"
+    "    <choice id=\"who\" label=\"Who\" default=\"owl\" unique=\"yes\">\n"
+    "      <option value=\"fox\" label=\"Fox\"/><option value=\"owl\" label=\"Owl\"/>\n"
+    "    </choice>\n"
+    "    <toggle id=\"talks\" label=\"Talks\" default=\"on\"/>\n"
+    "  </part>\n";
+
+TEST(PluginPartsHoldInstances) {
+    FakePlugin p;
+    p.parts = kTwoCharacters;
+    plugin::Manifest m;
+    std::wstring why;
+    CHECK(plugin::ParseManifest(p.Manifest(), &m, &why));
+    if (m.parts.size() != 1) return;
+    CHECK(m.parts[0].max == 2 && m.parts[0].settings.size() == 2 && m.parts[0].FindSetting(L"who")->unique);
+    // The first is always there, with the package's default.
+    std::map<std::wstring, std::wstring> v;
+    std::vector<plugin::Instance> in = plugin::Instances(m, v);
+    CHECK(in.size() == 1 && in[0].id == L"character" && !in[0].added && in[0].values.at(L"who") == L"owl");
+    // The next takes the one left.
+    std::wstring id;
+    std::map<std::wstring, std::wstring> start;
+    CHECK(plugin::NextInstance(m, v, L"character", &id, &start) && id == L"character-2" && start.at(L"who") == L"fox");
+    v[id + L".part"] = L"character";
+    for (const auto &[k, x] : start) v[id + L"." + k] = x;
+    in = plugin::Instances(m, v);
+    CHECK(in.size() == 2 && in[1].id == L"character-2" && in[1].added && in[1].values.at(L"who") == L"fox");
+    CHECK(!plugin::NextInstance(m, v, L"character", nullptr, nullptr));  // two at most
+    // A value another holds is not held twice: the later one takes what is left.
+    v[L"character.who"] = L"fox";
+    in = plugin::Instances(m, v);
+    CHECK(in[0].values.at(L"who") == L"fox" && in[1].values.at(L"who") == L"owl");
+    // The engine is told both, each with its own settings.
+    const std::string text = plugin::EngineValues(m, v);
+    CHECK(text.find("character.who=fox\n") != std::string::npos && text.find("character-2.who=owl\n") != std::string::npos &&
+          text.find("character-2.talks=on\n") != std::string::npos);
+    std::vector<std::wstring> dropped;
+    plugin::EngineValues(m, v, &dropped);
+    CHECK(dropped.empty());
+    const std::vector<pluginipc::Part> slots = plugin::EngineParts(m, v, 1920, 1080);
+    CHECK(slots.size() == 2 && !strcmp(slots[1].id, "character-2") && slots[1].kind == 0);
+    // Kinds and values by the manifest.
+    CHECK(plugin::KindOf(m, L"character-2") && !plugin::KindOf(m, L"character-3") && !plugin::KindOf(m, L"character-02"));
+    CHECK(plugin::AcceptsPartValue(m, L"character-2.part", L"character") && !plugin::AcceptsPartValue(m, L"character.part", L"character"));
+    CHECK(plugin::AcceptsPartValue(m, L"character-2.who", L"fox") && !plugin::AcceptsPartValue(m, L"character-2.who", L"cat"));
+    // Without its part key, an instance past the first is not there.
+    v.erase(L"character-2.part");
+    CHECK(plugin::Instances(m, v).size() == 1);
+    // What a part may not hold.
+    const auto refuses = [&](const std::string &parts) {
+        FakePlugin q;
+        q.parts = parts;
+        plugin::Manifest n;
+        std::wstring said;
+        return !plugin::ParseManifest(q.Manifest(), &n, &said) && !said.empty();
+    };
+    const auto part = [](const std::string &attributes, const std::string &inside) {
+        return "  <part id=\"c\" page=\"sign-in\" label=\"C\" aspect=\"1\" " + attributes + ">" + inside + "</part>\n";
+    };
+    CHECK(refuses(part("max=\"0\"", "")) && refuses(part("max=\"9\"", "")));
+    CHECK(refuses(part("max=\"5\"", "") + "  <part id=\"d\" page=\"sign-in\" label=\"D\" aspect=\"1\" max=\"4\"/>\n"));
+    CHECK(refuses(part("", "<toggle id=\"anchor\" label=\"A\" default=\"on\"/>")));
+    CHECK(refuses(part("", "<toggle id=\"part\" label=\"A\" default=\"on\"/>")));
+    CHECK(refuses(part("", "<file id=\"f\" kind=\"font\" label=\"F\"/>")));
+    CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\" when=\"$t\"/>")));
+    CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\" unique=\"yes\"/>")));
+    CHECK(refuses(part("", "<toggle id=\"t\" label=\"T\" default=\"on\"/><toggle id=\"t\" label=\"T\" default=\"off\"/>")));
+    CHECK(!refuses(part("max=\"4\"", "") + "  <part id=\"d\" page=\"sign-in\" label=\"D\" aspect=\"1\" max=\"4\"/>\n"));
 }
 
 // A part's placement is not one of the plugin's settings: it does not reach the engine as a value,
@@ -415,7 +492,7 @@ TEST(PluginPartsAreNotSettings) {
         L"theme.aaaaaaaaaaaaaaaa.wallpaper.character.width = 3\r\n"
         L"theme.aaaaaaaaaaaaaaaa.wallpaper.Big.anchor = top\r\n");
     const skin::Values &kept = s.OverridesFor(theme).wallpaperValues;
-    CHECK(kept.size() == 2 && kept.count(L"character.anchor") && kept.count(L"character.size") && kept.at(L"character.size") == L"80");
+    CHECK(kept.size() == 3 && kept.count(L"character.anchor") && kept.count(L"character.width") && kept.at(L"character.size") == L"80");
     CHECK(SerializeSettings(s).find(L"theme.aaaaaaaaaaaaaaaa.wallpaper.character.anchor = bottom") != std::wstring::npos);
 }
 

@@ -51,15 +51,23 @@
 // that holds. Any group, setting or option may hold <tr lang label [detail]/>, its text in another
 // language (i18n.h); without one the label as written is shown. Setting ids are a-z, 0-9 and '-'.
 //
-// <part id page label aspect> names something the engine draws -- a character, say -- that the
+// <part id page label aspect [max]> names something the engine draws -- a character, say -- that the
 // person places on a page of the theme on the theme page, as they place a component: moved, and
 // grown or shrunk about a corner. AnimeLogon keeps where (Placement, below) and tells the engine
 // (pluginipc.h Command::parts); the engine draws it there, says where it drew it (Status::drawn),
 // and until the person has moved it places it as it would by itself. `id` is 1 to 16 of a-z, 0-9 and
 // '-', starting with a letter, and not p1 to p8; `page` is the page it is on; `aspect` is its box's
-// width over its height, 0.05 to 20; <tr lang label/> gives `label` in another language. At most
-// kMaxParts. The sign-in screen is the only page parts may be on in this contract (AllowsParts):
-// the theme's components are on the lock screen, and a part there would also be in the still.
+// width over its height, 0.05 to 20; <tr lang label/> gives `label` in another language. The sign-in
+// screen is the only page parts may be on in this contract (AllowsParts): the theme's components are
+// on the lock screen, and a part there would also be in the still.
+//
+// A theme holds a part `max` times at most (1 to kMaxParts; 1 without it), its instances (Instance,
+// below): the first is always there, and the person adds and removes the others. A part may hold
+// settings of its own, which each instance has apart -- <toggle>, <number> and <choice> as above,
+// without `when` or <group>, and a choice may say `unique="yes"`: no two instances of the part hold
+// the same value, so a part of characters with a choice of who holds each character once. Its
+// default is the first instance's; an instance added takes the first value no other holds. The
+// manifest's parts together are at most kMaxParts instances.
 //
 // The theme it comes with: theme/theme.xml, a theme package's theme.xml (theme.h) whose wallpaper is
 // "none" -- the plugin takes its place -- with the component files it names under theme/ as a theme
@@ -111,6 +119,7 @@ struct Setting {
     std::map<std::wstring, std::map<std::wstring, std::wstring>> options;  // language -> option value -> label
     std::map<std::wstring, std::wstring> groupTexts;                    // language -> the group's label
     std::string image;  // a toggle's picture, an archive path; empty for none
+    bool unique = false;  // a part's choice: no two instances of the part hold the same value
 };
 
 // A theme's pages, as the wire names them: the lock screen, and the sign-in screen after a wake.
@@ -123,6 +132,22 @@ struct Part {
     std::wstring label;
     std::map<std::wstring, std::wstring> labels;  // by language, from <tr>
     double aspect = 1;                            // its box's width over its height
+    size_t max = 1;                               // instances a theme may hold of it
+    std::vector<Setting> settings;                // each instance's own
+
+    const Setting *FindSetting(std::wstring_view settingId) const;
+};
+
+// One of a theme's parts. The first of a part is named by the part's id and is always there; the
+// person adds the others, `<part id>-2` up to `-<max>`, each kept among the plugin's values as
+// `<instance>.part = <part id>` (and removes them again). An instance's own settings are kept as
+// `<instance>.<setting id>`, and where it goes as its placement keys (below).
+struct Instance {
+    std::wstring id;
+    const Part *part = nullptr;
+    size_t kind = 0;     // which of Manifest::parts
+    bool added = false;  // one the person added, which they may remove
+    std::map<std::wstring, std::wstring> values;  // its settings in effect, by setting id
 };
 
 // Whether parts may be on `page` in this contract: the sign-in screen only. A part on the lock screen
@@ -141,8 +166,10 @@ bool AllowsParts(Page page);
 extern const wchar_t *const kAnchors[9];
 constexpr double kPartOffsetLimit = 100, kPartSizeMin = 2, kPartSizeMax = 200;
 constexpr const wchar_t *kPlacementKeys[] = {L"anchor", L"offset-x", L"offset-y", L"size"};
-// Whether `key` has the shape of a part's placement key, by shape alone (settings.h reads them so).
-bool IsPartKey(std::wstring_view key, std::wstring *part = nullptr, std::wstring *what = nullptr);
+// Whether `key` has the shape of a part instance's value -- `<instance>.<name>`, a placement key, one
+// of its settings, or `part` -- by shape alone (settings.h reads them so). A plugin's own setting ids
+// never hold a dot.
+bool IsPartKey(std::wstring_view key, std::wstring *instance = nullptr, std::wstring *what = nullptr);
 
 // Where the theme a plugin comes with is in its archive (above).
 constexpr const char *kThemeDir = "theme/";
@@ -208,24 +235,41 @@ std::wstring LibraryFilePath(const Setting &setting, const std::wstring &fileId,
 // The `key=value` lines the engine reads its settings from (pluginipc.h Command::values), in the
 // manifest's order: every setting it offers, with ValueOf the Migrated values. A file setting goes
 // as the full path of the library file it names, which `path` finds, and is left out when it names
-// none or `path` finds nothing, so the plugin uses its own file. `dropped` gets the ids of the
+// none or `path` finds nothing, so the plugin uses its own file. Then each part instance's own
+// settings in effect (Instances), as `<instance>.<setting id>=<value>`. `dropped` gets the ids of the
 // theme's values that were not used.
 std::string EngineValues(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme,
                          std::vector<std::wstring> *dropped = nullptr, FilePath path = nullptr, void *context = nullptr);
 
-// Whether a part's placement key takes `value`: `part` is one of the manifest's, and the value one
-// that key takes (above).
-bool AcceptsPlacement(const Manifest &manifest, const std::wstring &key, const std::wstring &value);
+// The part an instance id names: the part of that id, or `<part id>-<n>` with 2 <= n <= its max. Null
+// for none; `kind` gets its index.
+const Part *KindOf(const Manifest &manifest, std::wstring_view instance, size_t *kind = nullptr);
+// Whether a part instance's key takes `value`, by the manifest alone: a placement key (above), one of
+// the part's own settings, or `part` naming the part of an instance id the person may add. Whether a
+// unique choice's value is free is the theme's other instances' to say (Instances).
+bool AcceptsPartValue(const Manifest &manifest, const std::wstring &key, const std::wstring &value);
+// The theme's part instances, part by part in the manifest's order, each part's first and then those
+// added in the order of their numbers, with their settings in effect: the theme's value where the
+// setting takes it, its default otherwise; a unique choice keeps the theme's value only while no
+// earlier instance holds it, and else takes the default, or the first value no earlier one holds.
+std::vector<Instance> Instances(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme);
+// The instance the person adds next of part `partId`, and the values it starts with (its unique
+// choices take the first value none of the others holds): false when the theme holds as many of it as
+// it may, or a unique choice has no value left.
+bool NextInstance(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &partId,
+                  std::wstring *instance, std::map<std::wstring, std::wstring> *values);
 // A part's text in `language`, from its <tr>, else as written.
 std::wstring LabelOf(const Part &part, std::wstring_view language);
-// Whether the theme places `part` itself (all four keys there and taken), rather than the engine.
-bool Placed(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Part &part);
-// Where a part's box goes on a display `width` x `height` pixels as the theme places it. False when
-// the theme does not place it.
-bool BoxOf(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const Part &part, int width, int height,
-           pluginipc::Rect *box);
-// The theme's parts as the engine is told them (pluginipc.h Command::parts) for textures `width` x
-// `height`: one slot for each part, in the manifest's order.
+// Whether the theme places instance `instance` itself (all four keys there and taken), rather than
+// the engine.
+bool Placed(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &instance);
+// Where an instance's box goes on a display `width` x `height` pixels as the theme places it. False
+// when the theme does not place it.
+bool BoxOf(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, const std::wstring &instance, int width,
+           int height, pluginipc::Rect *box);
+// The theme's part instances as the engine is told them (pluginipc.h Command::parts) for textures
+// `width` x `height`: a slot for each, in Instances' order. Their own settings reach the engine with
+// the plugin's, as `<instance>.<setting id>=<value>` lines (EngineValues).
 std::vector<pluginipc::Part> EngineParts(const Manifest &manifest, const std::map<std::wstring, std::wstring> &theme, int width,
                                          int height);
 
