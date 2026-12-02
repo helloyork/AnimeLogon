@@ -110,21 +110,10 @@
   </properties>
 </settings>
 
-<!-- The clock's language, as the component's words need it. -->
-{@const lang = Time.language or ""}
-{@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
 <!-- Connected, no internet, not connected; and the names of the kinds of network, for one without a
      name of its own: Wi-Fi, wired, mobile, any other. -->
-{@const states = hant and {"已連線", "沒有網際網路", "未連線"}
-              or zh and {"已连接", "无 Internet", "未连接"}
-              or ja and {"接続済み", "インターネットなし", "未接続"}
-              or {"Connected", "No internet", "Not connected"}}
-{@const kinds = hant and {"Wi-Fi", "乙太網路", "行動數據", "網路"}
-             or zh and {"WLAN", "以太网", "手机网络", "网络"}
-             or ja and {"Wi-Fi", "イーサネット", "携帯電話", "ネットワーク"}
-             or {"Wi-Fi", "Ethernet", "Cellular", "Network"}}
+{@const states = {t("已连接"), t("无 Internet"), t("未连接")}}
+{@const kinds = {t("WLAN"), t("以太网"), t("手机网络"), t("网络")}}
 
 <!-- The network's icon. Wi-Fi: the bars lit for its signal (one to four) over the full fan, with a
      warning on both while it reaches no further than the local network. Wired and others: a monitor
@@ -447,4 +436,15 @@
   <string key="WLAN">Wi-Fi</string>
   <string key="以太网">乙太網路</string>
   <string key="手机网络">行動數據</string>
+</strings>
+
+<!-- Korean: only the words the component draws; a word missing here is read from English. -->
+<strings lang="ko">
+  <string key="已连接">연결됨</string>
+  <string key="无 Internet">인터넷 없음</string>
+  <string key="未连接">연결되지 않음</string>
+  <string key="WLAN">Wi-Fi</string>
+  <string key="以太网">이더넷</string>
+  <string key="手机网络">셀룰러</string>
+  <string key="网络">네트워크</string>
 </strings>

@@ -124,11 +124,7 @@
 {@const lang = Time.language or ""}
 {@const zh = lower(sub(lang, 1, 2)) == "zh"}
 {@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
-{@const labels = hant and {"今天", "本週", "本月", "今年"}
-              or zh and {"今天", "本周", "本月", "今年"}
-              or ja and {"今日", "今週", "今月", "今年"}
-              or {"Today", "This week", "This month", "This year"}}
+{@const labels = {t("今天"), t("本周"), t("本月"), t("今年")}}
 <!-- Minutes into today, and the share gone of each span, by the minute. Time.weekday is 1 for
      Monday to 7 for Sunday; the week starts on 1 (Monday) or 7 (Sunday). -->
 {@const y = Time.year or 2000}
@@ -520,4 +516,12 @@
   <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
   <string key="模糊">模糊</string>
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+</strings>
+
+<!-- Korean: only the words the component draws; a word missing here is read from English. -->
+<strings lang="ko">
+  <string key="今天">오늘</string>
+  <string key="本周">이번 주</string>
+  <string key="本月">이번 달</string>
+  <string key="今年">올해</string>
 </strings>

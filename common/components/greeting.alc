@@ -129,15 +129,11 @@
 <!-- The clock's language, as the greeting's words need it. -->
 {@const lang = Time.language or ""}
 {@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
 <!-- The part of the day: 1 morning, 2 noon, 3 afternoon, 4 evening, 5 night. -->
 {@const h = Time.hour or 0}
 {@const part = h >= 5 and h < 11 and 1 or h >= 11 and h < 13 and 2 or h >= 13 and h < 18 and 3 or h >= 18 and h < 23 and 4 or 5}
-{@const words = hant and {"早安", "午安", "午安", "晚安", "夜深了"}
-             or zh and {"早上好", "中午好", "下午好", "晚上好", "夜深了"}
-             or ja and {"おはようございます", "こんにちは", "こんにちは", "こんばんは", "おやすみなさい"}
-             or {"Good morning", h < 12 and "Good morning" or "Good afternoon", "Good afternoon", "Good evening", "Good night"}}
+{@const words = {t("早上好"), t(Locale.resolved == "en" and h < 12 and "早上好" or "中午好"), t("下午好"), t("晚上好"), t("夜深了")}}
 <!-- The account name, only where somebody signed in has locked the computer; the comma before it is
      the language's own. -->
 {@const name = Settings.content.user and Session.state == "locked" and Session.user or nil}

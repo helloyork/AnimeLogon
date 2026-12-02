@@ -115,12 +115,7 @@
   <system allow="volume" description="在锁屏界面上调节系统音量和静音"/>
 </permissions>
 
-<!-- The clock's language, for the words under the background music's slider. -->
-{@const lang = Time.language or ""}
-{@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
-{@const musicWords = hant and "背景音樂" or zh and "背景音乐" or ja and "BGM" or "Background music"}
+{@const musicWords = t("背景音乐")}
 
 <!-- The speaker: crossed out while muted, otherwise with no to three waves for how loud it is. -->
 {@const level = System.volume or 0}
@@ -467,4 +462,9 @@
   <string key="模糊">模糊</string>
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
   <string key="在锁屏界面上调节系统音量和静音">在鎖定畫面上調整系統音量和靜音</string>
+</strings>
+
+<!-- Korean: only the words the component draws; a word missing here is read from English. -->
+<strings lang="ko">
+  <string key="背景音乐">배경 음악</string>
 </strings>

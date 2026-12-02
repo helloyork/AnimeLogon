@@ -131,16 +131,7 @@
   <user allow="picture" description="显示当前用户的帐户头像"/>
 </permissions>
 
-<!-- The clock's language, as the component's words need it: the greeting, and what the sign-in
-     screen at startup says in place of a name. -->
-{@const lang = Time.language or ""}
-{@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
-{@const words = hant and {"歡迎回來", "你好"}
-             or zh and {"欢迎回来", "你好"}
-             or ja and {"おかえりなさい", "こんにちは"}
-             or {"Welcome back", "Hello"}}
+{@const words = {t("欢迎回来"), t("你好")}}
 
 <!-- Who: on a lock screen the account name; at startup, when switched on, nobody in particular. -->
 {@const locked = Session.state == "locked"}
@@ -500,4 +491,10 @@
   <string key="显示当前用户的帐户头像">顯示目前使用者的帳戶圖片</string>
   <string key="欢迎回来">歡迎回來</string>
   <string key="你好">你好</string>
+</strings>
+
+<!-- Korean: only the words the component draws; a word missing here is read from English. -->
+<strings lang="ko">
+  <string key="欢迎回来">다시 오신 것을 환영합니다</string>
+  <string key="你好">안녕하세요</string>
 </strings>

@@ -178,14 +178,14 @@
         {/if}
         {#if Settings.content.words}
           {#if ((zh and "天") or (ja and "日") or (d == 1 and "day") or "days" or '') ~= ''}<span class="text" class:capped={Settings.unit.max > 0} style:max-width={Settings.unit.max > 0 and (Settings.unit.max .. 'rem') or nil} style:font-family={Settings.unit.font ~= '' and ('"' .. Settings.unit.font .. '"') or nil}
-        style="font-weight: {Settings.unit.weight}; font-size: {Settings.unit.size}rem; color: {Settings.unit.color}; opacity: {Settings.unit.opacity}; letter-spacing: {Settings.unit.tracking}em; vertical-align: {Settings.unit.rise}rem; font-variant-numeric: {Settings.unit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.unit.style}; text-transform: {Settings.unit.case == 'upper' and 'uppercase' or Settings.unit.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.unit.space}rem">{(zh and "天") or (ja and "日") or (d == 1 and "day") or "days"}</span>{/if}
+        style="font-weight: {Settings.unit.weight}; font-size: {Settings.unit.size}rem; color: {Settings.unit.color}; opacity: {Settings.unit.opacity}; letter-spacing: {Settings.unit.tracking}em; vertical-align: {Settings.unit.rise}rem; font-variant-numeric: {Settings.unit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.unit.style}; text-transform: {Settings.unit.case == 'upper' and 'uppercase' or Settings.unit.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.unit.space}rem">{t("天", {count = d})}</span>{/if}
         {/if}
       </div>
     {:else}
       <div class="row" style="--gap: {Settings.layout.gap}rem">
         {#if Settings.today.show}
           {#if (hant and "今天" or zh and "今天" or ja and "今日" or "Today" or '') ~= ''}<span class="text" class:capped={Settings.today.max > 0} style:max-width={Settings.today.max > 0 and (Settings.today.max .. 'rem') or nil} style:font-family={Settings.today.font ~= '' and ('"' .. Settings.today.font .. '"') or nil}
-        style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {Settings.today.color}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-variant-numeric: {Settings.today.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{hant and "今天" or zh and "今天" or ja and "今日" or "Today"}</span>{/if}
+        style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {Settings.today.color}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-variant-numeric: {Settings.today.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{t("今天")}</span>{/if}
         {/if}
       </div>
     {/if}

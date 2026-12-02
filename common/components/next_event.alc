@@ -123,14 +123,10 @@
 <!-- The clock's language, as the component's own words need it. -->
 {@const lang = Time.language or ""}
 {@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
-<!-- Its words: before and after a number of minutes or hours, and the rest. English counts hours as
-     one hour or so many hours. -->
-{@const say = hant and {minPre = "", min = " 分鐘後", hourPre = "", hour = " 小時後", hours = " 小時後", tomorrow = "明天", allDay = "全天", now = "進行中", soon = "即將開始", none = "近期沒有行程", am = "上午", pm = "下午"}
-         or zh and {minPre = "", min = " 分钟后", hourPre = "", hour = " 小时后", hours = " 小时后", tomorrow = "明天", allDay = "全天", now = "进行中", soon = "即将开始", none = "近期没有日程", am = "上午", pm = "下午"}
-         or ja and {minPre = "", min = "分後", hourPre = "", hour = "時間後", hours = "時間後", tomorrow = "明日", allDay = "終日", now = "進行中", soon = "まもなく開始", none = "近日の予定はありません", am = "午前", pm = "午後"}
-         or {minPre = "In ", min = " min", hourPre = "In ", hour = " hour", hours = " hours", tomorrow = "Tomorrow", allDay = "All day", now = "Now", soon = "Starting soon", none = "No upcoming events", am = "AM", pm = "PM"}}
+<!-- Its words, from the strings tables in the lock screen language; the count of minutes or hours
+     picks the plural form where a language has one. -->
+{@const say = {tomorrow = t("明天"), allDay = t("全天"), now = t("进行中"), soon = t("即将开始"), none = t("近期没有日程"), am = t("上午"), pm = t("下午")}}
 
 <!-- The event, only on the signed-in person's own lock screen. -->
 {@const here = Session.state == "locked"}
@@ -144,7 +140,7 @@
 {@const day = today and "" or tomorrow and say.tomorrow or (Calendar.dayname or "")}
 <!-- In so many minutes, or hours rounded to the nearest. -->
 {@const hours = math.floor((m + 30) / 60)}
-{@const rel = m < 60 and (say.minPre .. m .. say.min) or (say.hourPre .. hours .. (hours == 1 and say.hour or say.hours))}
+{@const rel = m < 60 and t("{count} 分钟后", {count = m}) or t("{count} 小时后", {count = hours})}
 <!-- Starting soon, or started: said in the accent colour. -->
 {@const soon = has and not Calendar.allDay and not Calendar.ongoing and today and Settings.content.soon > 0 and m <= Settings.content.soon}
 {@const urgent = has and not Calendar.allDay and (Calendar.ongoing or soon)}

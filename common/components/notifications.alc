@@ -165,18 +165,6 @@
   <notifications allow="read" description="显示通知中心里的通知数，以及最新几条通知的应用、标题和正文"/>
 </permissions>
 
-<!-- The clock's language, as the component's own words need it. -->
-{@const lang = Time.language or ""}
-{@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
-<!-- Its words: after the count (English says one notification or so many), how long ago, and the
-     hint. -->
-{@const say = hant and {one = "則通知", many = "則通知", now = "剛剛", min = " 分鐘前", hour = " 小時前", hours = " 小時前", day = " 天前", days = " 天前", none = "沒有新通知"}
-           or zh and {one = "条通知", many = "条通知", now = "刚刚", min = " 分钟前", hour = " 小时前", hours = " 小时前", day = " 天前", days = " 天前", none = "没有新通知"}
-           or ja and {one = "件の通知", many = "件の通知", now = "たった今", min = "分前", hour = "時間前", hours = "時間前", day = "日前", days = "日前", none = "新しい通知はありません"}
-           or {one = "notification", many = "notifications", now = "Just now", min = " min ago", hour = " hour ago", hours = " hours ago", day = " day ago", days = " days ago", none = "No new notifications"}}
-
 <!-- The notifications, only on the signed-in person's own lock screen. -->
 {@const here = Session.state == "locked"}
 {@const waiting = here and Notifications.count or 0}
@@ -204,10 +192,10 @@
           <span class="badge" style:font-family={Settings.badge.font ~= '' and ('"' .. Settings.badge.font .. '"') or nil}
             style="font-weight: {Settings.badge.weight}; font-size: {Settings.badge.size}rem; color: {Settings.badge.color}; background: color-mix(in srgb, {Settings.badge.fill} {round(Settings.badge.fill_opacity * 100)}%, transparent); --space: {Settings.bell.show and Settings.badge.space or 0}rem"><span class="text">{waiting > 99 and "99+" or waiting}</span></span>
           <span class="text" style:font-family={Settings.count.font ~= '' and ('"' .. Settings.count.font .. '"') or nil}
-            style="font-weight: {Settings.count.weight}; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity}; letter-spacing: {Settings.count.tracking}em; translate: 0 {-Settings.count.rise}rem; font-style: {Settings.count.style}; text-transform: {Settings.count.case == 'upper' and 'uppercase' or Settings.count.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.count.space}rem">{waiting == 1 and say.one or say.many}</span>
+            style="font-weight: {Settings.count.weight}; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity}; letter-spacing: {Settings.count.tracking}em; translate: 0 {-Settings.count.rise}rem; font-style: {Settings.count.style}; text-transform: {Settings.count.case == 'upper' and 'uppercase' or Settings.count.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.count.space}rem">{t("条通知", {count = waiting})}</span>
         {:else}
           <span class="text" style:font-family={Settings.count.font ~= '' and ('"' .. Settings.count.font .. '"') or nil}
-            style="font-weight: 400; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity * 0.72}; letter-spacing: {Settings.count.tracking}em; translate: 0 {-Settings.count.rise}rem; font-style: {Settings.count.style}; text-transform: {Settings.count.case == 'upper' and 'uppercase' or Settings.count.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.bell.show and Settings.count.space or 0}rem">{say.none}</span>
+            style="font-weight: 400; font-size: {Settings.count.size}rem; color: {Settings.count.color}; opacity: {Settings.count.opacity * 0.72}; letter-spacing: {Settings.count.tracking}em; translate: 0 {-Settings.count.rise}rem; font-style: {Settings.count.style}; text-transform: {Settings.count.case == 'upper' and 'uppercase' or Settings.count.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.bell.show and Settings.count.space or 0}rem">{t("没有新通知")}</span>
         {/if}
       </span>
     </div>
@@ -216,10 +204,10 @@
            on, the rest of its words. -->
       {#each Notifications.latest as n, i}
         {#if i <= Settings.content.items}
-          {@const ago = n.minutesAgo == nil and "" or n.minutesAgo < 1 and say.now
-                     or n.minutesAgo < 60 and (n.minutesAgo .. say.min)
-                     or n.minutesAgo < 1440 and (math.floor(n.minutesAgo / 60) .. (math.floor(n.minutesAgo / 60) == 1 and say.hour or say.hours))
-                     or (math.floor(n.minutesAgo / 1440) .. (math.floor(n.minutesAgo / 1440) == 1 and say.day or say.days))}
+          {@const ago = n.minutesAgo == nil and "" or n.minutesAgo < 1 and t("刚刚")
+                     or n.minutesAgo < 60 and t("{count} 分钟前", {count = n.minutesAgo})
+                     or n.minutesAgo < 1440 and t("{count} 小时前", {count = math.floor(n.minutesAgo / 60)})
+                     or t("{count} 天前", {count = math.floor(n.minutesAgo / 1440)})}
           {@const title = (n.title or '') ~= '' and n.title or n.text}
           <div class="item" style="--gap: {Settings.meta.gap}rem">
             <div class="row">

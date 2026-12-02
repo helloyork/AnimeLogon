@@ -240,7 +240,7 @@
       <!-- The anniversary itself: that it is today, and which one it is under it. -->
       <div class="row" style="--gap: {Settings.number.gap}rem">
         <span class="text" class:capped={Settings.today.max > 0} style:max-width={Settings.today.max > 0 and (Settings.today.max .. 'rem') or nil} style:font-family={Settings.today.font ~= '' and ('"' .. Settings.today.font .. '"') or nil}
-          style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {Settings.today.color}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{zh and "就是今天" or ja and "今日" or "Today"}</span>
+          style="font-weight: {Settings.today.weight}; font-size: {Settings.today.size}rem; color: {Settings.today.color}; opacity: {Settings.today.opacity}; letter-spacing: {Settings.today.tracking}em; vertical-align: {Settings.today.rise}rem; font-style: {Settings.today.style}; text-transform: {Settings.today.case == 'upper' and 'uppercase' or Settings.today.case == 'lower' and 'lowercase' or 'none'}">{t("就是今天")}</span>
       </div>
       {#if Settings.content.years and which}
         <div class="row" style="--gap: {Settings.years.gap}rem">

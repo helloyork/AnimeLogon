@@ -147,7 +147,6 @@
 <!-- The clock's language, as the date's and the day's words need it. -->
 {@const lang = Time.language or ""}
 {@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
 <!-- The time, with its seconds when they are switched on. Time.second is read only then, so only then
      is the component worked out every second; the seconds are written two-figure after the clock's own
@@ -157,10 +156,7 @@
 <!-- The date and the day of the week, short. Time.weekday is 1 for Monday to 7 for Sunday. -->
 {@const months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}}
 {@const date = Settings.content.date and Time.month and ((zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}
-{@const names = hant and {"週一", "週二", "週三", "週四", "週五", "週六", "週日"}
-            or zh and {"周一", "周二", "周三", "周四", "周五", "周六", "周日"}
-            or ja and {"(月)", "(火)", "(水)", "(木)", "(金)", "(土)", "(日)"}
-            or {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}}
+{@const names = {t("周一"), t("周二"), t("周三"), t("周四"), t("周五"), t("周六"), t("周日")}}
 {@const weekday = Settings.content.weekday and Time.weekday and names[Time.weekday] or nil}
 <!-- English puts the day of the week first, with a comma when the date follows. -->
 {@const english = not (zh or ja)}

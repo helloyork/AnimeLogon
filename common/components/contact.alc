@@ -119,12 +119,7 @@
   </properties>
 </settings>
 
-<!-- The clock's language, for the first line's default words. -->
-{@const lang = Time.language or ""}
-{@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
-{@const fallback = hant and "如拾獲本裝置，請與我聯絡" or zh and "如拾获本设备，请联系" or ja and "拾われた方はご連絡ください" or "If found, please contact"}
+{@const fallback = t("如拾获本设备，请联系")}
 <!-- The lines filled in; an empty one is left out. -->
 {@const phone = Settings.info.phone or ""}
 {@const email = Settings.info.email or ""}
@@ -421,4 +416,9 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
+</strings>
+
+<!-- Korean: only the words the component draws; a word missing here is read from English. -->
+<strings lang="ko">
+  <string key="如拾获本设备，请联系">이 기기를 발견하셨다면 연락해 주세요</string>
 </strings>

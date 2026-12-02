@@ -158,13 +158,9 @@
 <!-- The clock's language, as the phases' names and the other words need it. -->
 {@const lang = Time.language or ""}
 {@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
 {@const ja = lower(sub(lang, 1, 2)) == "ja"}
 <!-- The eight phases from the new moon, then the words before the lit share and the next full moon. -->
-{@const say = hant and {names = {"新月", "眉月", "上弦月", "盈凸月", "滿月", "虧凸月", "下弦月", "殘月"}, lit = "照亮 ", litAfter = "%", full = "下次滿月 ", today = "今天"}
-           or zh and {names = {"新月", "蛾眉月", "上弦月", "盈凸月", "满月", "亏凸月", "下弦月", "残月"}, lit = "照亮 ", litAfter = "%", full = "下次满月 ", today = "今天"}
-           or ja and {names = {"新月", "三日月", "上弦の月", "十三夜月", "満月", "寝待月", "下弦の月", "有明月"}, lit = "輝面比 ", litAfter = "%", full = "次の満月 ", today = "今日"}
-           or {names = {"New Moon", "Waxing Crescent", "First Quarter", "Waxing Gibbous", "Full Moon", "Waning Gibbous", "Last Quarter", "Waning Crescent"}, lit = "", litAfter = "% lit", full = "Next full moon ", today = "today"}}
+{@const names = {t("新月"), t("蛾眉月"), t("上弦月"), t("盈凸月"), t("满月"), t("亏凸月"), t("下弦月"), t("残月")}}
 {@const months = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"}}
 
 <!-- Today's Julian day number, from the civil date; then the Julian date now, from midnight. -->
@@ -193,7 +189,7 @@
 {@const h = 5 * ((e % 1461) // 4) + 2}
 {@const fullDay = (h % 153) // 5 + 1}
 {@const fullMonth = (h // 153 + 2) % 12 + 1}
-{@const fullDate = fullJdn == jdn and say.today or (zh or ja) and (fullMonth .. "月" .. fullDay .. "日") or (months[fullMonth] .. " " .. fullDay)}
+{@const fullDate = fullJdn == jdn and t("今天") or (zh or ja) and (fullMonth .. "月" .. fullDay .. "日") or (months[fullMonth] .. " " .. fullDay)}
 
 <!-- The lit part: from the top along the lit side's edge to the bottom, then back along the
      terminator. Waxing, the right side is lit (seen from the north); the terminator lies on the lit
@@ -244,19 +240,19 @@
       {#if Settings.content.name}
         <div class="row">
           <span class="text" class:capped={Settings.name.max > 0} style:max-width={Settings.name.max > 0 and (Settings.name.max .. 'rem') or nil} style:font-family={Settings.name.font ~= '' and ('"' .. Settings.name.font .. '"') or nil}
-            style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; vertical-align: {Settings.name.rise}rem; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{say.names[phase]}</span>
+            style="font-weight: {Settings.name.weight}; font-size: {Settings.name.size}rem; color: {Settings.name.color}; opacity: {Settings.name.opacity}; letter-spacing: {Settings.name.tracking}em; vertical-align: {Settings.name.rise}rem; font-style: {Settings.name.style}; text-transform: {Settings.name.case == 'upper' and 'uppercase' or Settings.name.case == 'lower' and 'lowercase' or 'none'}">{names[phase]}</span>
         </div>
       {/if}
       {#if Settings.content.lit}
         <div class="row" style="--line: {Settings.lit.gap}rem">
           <span class="text" style:font-family={Settings.lit.font ~= '' and ('"' .. Settings.lit.font .. '"') or nil}
-            style="font-weight: {Settings.lit.weight}; font-size: {Settings.lit.size}rem; color: {Settings.lit.color}; opacity: {Settings.lit.opacity}; letter-spacing: {Settings.lit.tracking}em; vertical-align: {Settings.lit.rise}rem; font-variant-numeric: {Settings.lit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.lit.style}; text-transform: {Settings.lit.case == 'upper' and 'uppercase' or Settings.lit.case == 'lower' and 'lowercase' or 'none'}">{say.lit .. round(lit * 100) .. say.litAfter}</span>
+            style="font-weight: {Settings.lit.weight}; font-size: {Settings.lit.size}rem; color: {Settings.lit.color}; opacity: {Settings.lit.opacity}; letter-spacing: {Settings.lit.tracking}em; vertical-align: {Settings.lit.rise}rem; font-variant-numeric: {Settings.lit.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.lit.style}; text-transform: {Settings.lit.case == 'upper' and 'uppercase' or Settings.lit.case == 'lower' and 'lowercase' or 'none'}">{t("照亮 {percent}%", {percent = round(lit * 100)})}</span>
         </div>
       {/if}
       {#if Settings.content.full}
         <div class="row" style="--line: {Settings.full.gap}rem">
           <span class="text" style:font-family={Settings.full.font ~= '' and ('"' .. Settings.full.font .. '"') or nil}
-            style="font-weight: {Settings.full.weight}; font-size: {Settings.full.size}rem; color: {Settings.full.color}; opacity: {Settings.full.opacity}; letter-spacing: {Settings.full.tracking}em; vertical-align: {Settings.full.rise}rem; font-variant-numeric: {Settings.full.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.full.style}; text-transform: {Settings.full.case == 'upper' and 'uppercase' or Settings.full.case == 'lower' and 'lowercase' or 'none'}">{say.full .. fullDate}</span>
+            style="font-weight: {Settings.full.weight}; font-size: {Settings.full.size}rem; color: {Settings.full.color}; opacity: {Settings.full.opacity}; letter-spacing: {Settings.full.tracking}em; vertical-align: {Settings.full.rise}rem; font-variant-numeric: {Settings.full.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.full.style}; text-transform: {Settings.full.case == 'upper' and 'uppercase' or Settings.full.case == 'lower' and 'lowercase' or 'none'}">{t("下次满月 {date}", {date = fullDate})}</span>
         </div>
       {/if}
     </div>

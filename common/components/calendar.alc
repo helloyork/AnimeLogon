@@ -179,9 +179,7 @@
 {@const lastDiy = lastLeap and 366 or 365}
 <!-- The column of each row's Thursday, whose week is the row's ISO week. -->
 {@const thursday = (4 - start) % 7}
-{@const heads = zh and {"一", "二", "三", "四", "五", "六", "日"}
-             or ja and {"月", "火", "水", "木", "金", "土", "日"}
-             or {"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}}
+{@const heads = {t("一"), t("二"), t("三"), t("四"), t("五"), t("六"), t("日")}}
 {@const months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}}
 {@const title = (zh or ja) and (y .. "年" .. m .. "月") or (months[m] .. " " .. y)}
 {@const tint = Settings.layout.weekend}

@@ -175,9 +175,7 @@
 {@const behind = offset < 0 and -offset or 0}
 <!-- The day of the week and the date, in the component's own words. Time.weekday is 1 for Monday
      to 7 for Sunday. -->
-{@const weekdays = zh and {"星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"}
-                or ja and {"月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日"}
-                or {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}}
+{@const weekdays = {t("星期一"), t("星期二"), t("星期三"), t("星期四"), t("星期五"), t("星期六"), t("星期日")}}
 {@const months = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}}
 {@const weekday = Settings.content.date and Time.weekday and weekdays[Time.weekday] or nil}
 {@const date = Settings.content.date and Time.month and ((zh or ja) and (Time.month .. "月" .. Time.day .. "日") or (months[Time.month] .. " " .. Time.day)) or nil}

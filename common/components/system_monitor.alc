@@ -142,15 +142,7 @@
   </properties>
 </settings>
 
-<!-- The clock's language, as the names need it. -->
-{@const lang = Time.language or ""}
-{@const zh = lower(sub(lang, 1, 2)) == "zh"}
-{@const hant = zh and (sub(lang, 4, 7) == "Hant" or sub(lang, 1, 5) == "zh-TW" or sub(lang, 1, 5) == "zh-HK" or sub(lang, 1, 5) == "zh-MO")}
-{@const ja = lower(sub(lang, 1, 2)) == "ja"}
-{@const names = hant and {"CPU", "記憶體", "GPU", "磁碟"}
-             or zh and {"CPU", "内存", "GPU", "磁盘"}
-             or ja and {"CPU", "メモリ", "GPU", "ディスク"}
-             or {"CPU", "Memory", "GPU", "Disk"}}
+{@const names = {t("CPU"), t("内存"), t("GPU"), t("磁盘")}}
 
 <!-- Memory in use and in all, in GB (2^30 bytes), with one decimal unless it is whole. -->
 {@const used = System.memoryUsed and System.memoryUsed / 1073741824 or nil}
@@ -588,4 +580,12 @@
   <string key="内容到底板上下边缘的距离，相对于组件大小。">內容到底板上下邊緣的距離，相對於元件大小。</string>
   <string key="模糊">模糊</string>
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
+</strings>
+
+<!-- Korean: only the words the component draws; a word missing here is read from English. -->
+<strings lang="ko">
+  <string key="CPU">CPU</string>
+  <string key="内存">메모리</string>
+  <string key="GPU">GPU</string>
+  <string key="磁盘">디스크</string>
 </strings>
