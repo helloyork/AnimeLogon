@@ -31,15 +31,19 @@ struct BuiltInFile {
 };
 #include "animelogon/builtin_components.inc"
 
-// The order the component library lists the built-in ones in.
-const wchar_t *const kBuiltInOrder[] = {kClockComponent, L"battery", L"media", L"countdown", L"spectrum",
-                                        L"clock_analog", L"date_card", L"media_card", L"battery_ring", L"greeting",
-                                        L"clock_compact", L"calendar", L"progress", L"anniversary",
-                                        L"status_bar", L"keyboard", L"network", L"system_monitor",
-                                        L"media_controls", L"next_event", L"notifications", L"contact",
-                                        L"performance", L"volume", L"brightness", L"user",
-                                        L"clock_stacked", L"text", L"clock_words",
-                                        L"quote", L"hud", L"gradient", L"moon", L"clock_flip"};
+// The order the component library lists the built-in ones in: by category (time, weather, media,
+// tasks, system, text, picture, control), each category's best known first.
+const wchar_t *const kBuiltInOrder[] = {kClockComponent,
+                                        L"clock_compact", L"clock_analog", L"clock_flip", L"clock_stacked", L"clock_words",
+                                        L"date_card", L"calendar", L"countdown", L"anniversary", L"progress",
+                                        L"moon",
+                                        L"media", L"media_card", L"media_controls", L"spectrum",
+                                        L"next_event", L"notifications",
+                                        L"battery", L"battery_ring", L"system_monitor", L"performance",
+                                        L"network", L"status_bar", L"keyboard", L"user",
+                                        L"greeting", L"text", L"contact", L"quote",
+                                        L"hud", L"gradient",
+                                        L"volume", L"brightness"};
 
 const BuiltInFile *BuiltInAlc(const std::wstring &id) {
     for (const BuiltInFile &f : kBuiltInFiles)
