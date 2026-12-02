@@ -720,8 +720,11 @@ std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstri
     if (!Entry(target) || !LoadSkin(component, &skin)) return L"";
     const theme::Theme own = Own(target), edited = Edited(target);
     if (edited.components.size() >= theme::kMaxInstances) return L"";
-    // An instance id names the component where it can; an imported one goes by its id's start.
-    const std::wstring stem = theme::IsInstanceId(component) ? component : L"c" + component.substr(0, 8);
+    // An instance id names the component where it can, a built-in one's "_" written "-" (instance ids
+    // take no "_"); an imported one goes by its id's start.
+    std::wstring stem = component;
+    std::replace(stem.begin(), stem.end(), L'_', L'-');
+    if (!theme::IsInstanceId(stem)) stem = L"c" + component.substr(0, 8);
     const ThemeOverrides &o = set_.OverridesFor(target);
     auto taken = [&](const std::wstring &id) {
         return own.Find(id) || edited.Find(id) || o.instances.count(id) || id == L"wallpaper" || id == L"fit";

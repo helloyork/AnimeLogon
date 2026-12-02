@@ -57,7 +57,7 @@ public:
         return true;
     }
     bool LoadComponent(const std::wstring &id, skin::Skin *s, std::wstring *why) const override {
-        if (id == kClockComponent || id == L"spectrum") return BuiltInComponent(id, s);
+        if (id == kClockComponent || id == L"spectrum" || id == L"date_card") return BuiltInComponent(id, s);
         const auto it = components.find(id);
         if (it == components.end()) return false;
         // A format 2 component's component.alc, or a format 1 component's XML.
@@ -680,6 +680,19 @@ TEST(AppLibraryCopiesComponentsToOtherThemes) {
     CHECK(s.store.LoadTheme(kThemeV, &ownV, nullptr));
     const theme::Theme savedV = theme::Edited(ownV, saved.OverridesFor(kThemeV));
     CHECK(savedV.components.size() == 3 && savedV.Find(L"b2") && !savedV.Find(L"b2")->visible);
+}
+
+// A built-in component whose id has a "_" is placed as an instance whose id has a "-" there, as
+// instance ids take no "_".
+TEST(AppLibraryAddsBuiltInComponentsWhoseIdsHaveAnUnderscore) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(l.Open(kThemeT));
+    CHECK(l.AddInstance(L"date_card") == L"date-card");
+    CHECK(l.AddInstance(L"date_card") == L"date-card-2");
+    const theme::Theme t = l.Edited(kThemeT);
+    CHECK(t.Find(L"date-card") && t.Find(L"date-card")->ref == L"date_card");
+    CHECK(t.Find(L"date-card-2") && t.Find(L"date-card-2")->ref == L"date_card");
 }
 
 TEST(AppLibraryKeepsSettingsWithinTheirLimitWhenCopyingComponents) {
