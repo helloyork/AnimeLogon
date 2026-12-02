@@ -1,11 +1,15 @@
 <meta format="2" lang="zh-CN" description="显示电话、电子邮件等联系方式，供拾获设备者联系。" name="联系信息" author="AnimeLogon" category="text"/>
 <!-- A card for whoever finds the computer: a line asking them to get in touch, then up to three lines
      the owner fills in -- a phone number, an email address and one more of their choosing -- each
-     after its icon. The first line says, unless written otherwise, "If found, please contact" in the
-     clock's language: Simplified and Traditional Chinese, Japanese, and English for any other. An
-     empty line is left out; with all three empty, nothing is shown. What it shows is the owner's
-     own words, the same on the sign-in screen at startup as on a lock screen. The card stands where
-     it is placed, its lines set from its left edge unless set otherwise.
+     after its icon. The first line says, unless the owner wrote words of their own, "If found,
+     please contact" in the lock screen language. An empty line is left out; with all three empty,
+     nothing is shown.
+
+     The details are written on the Component data page (the Feed), not in a theme: who to return a
+     lost computer to belongs to the computer, so every theme that shows the card shows the same
+     ones, on the sign-in screen at startup and on every person's lock screen. The Feed modules' samples
+     give the component library's card something to show. The card stands where it is placed, its
+     lines set from its left edge unless set otherwise.
 
      Unlike most components its plate is on by default: the card is how it looks. A wallpaper's
      automatic colours still turn it off where the wallpaper is light and calm, as they do any
@@ -25,16 +29,8 @@
   </toggle>
   <number id="opacity" label="组件不透明度" detail="整个组件的不透明度。" default="1" min="0" max="1" step="0.01" unit="percent"/>
 
-  <group id="info" label="联系信息">
-    <toggle id="lead" label="说明" detail="显示在联系方式上方的一行文字。" default="true">
-      <text id="note" label="说明文字" detail="留空时显示「如拾获本设备，请联系」，语言与时钟相同。" default="" max="64"/>
-    </toggle>
-    <text id="phone" label="电话" detail="留空时不显示该行。" default="" max="64"/>
-    <text id="email" label="电子邮件" detail="留空时不显示该行。" default="" max="64"/>
-    <text id="other" label="其他" detail="其他联系方式，例如即时通讯帐号；留空时不显示该行。" default="" max="64"/>
-  </group>
-
   <group id="content" label="显示内容">
+    <toggle id="lead" label="说明" detail="显示在联系方式上方的一行文字。" default="true"/>
     <toggle id="icons" label="图标" detail="在每种联系方式前显示图标。" default="true"/>
   </group>
 
@@ -50,7 +46,7 @@
   <animation/>
 
   <properties>
-    <group id="note" label="说明" toggle={Settings.info.lead}>
+    <group id="note" label="说明" toggle={Settings.content.lead}>
       <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
       <number id="weight" label="字重" detail="字体不含所选字重时，使用最接近的字重。" default="400" min="100" max="900" step="50" unit="weight"/>
       <number id="size" label="相对大小" detail="相对于组件大小。" default="0.72" min="0.05" max="2" step="0.01" unit="times"/>
@@ -119,11 +115,21 @@
   </properties>
 </settings>
 
+<!-- What the owner fills in on the Component data page, one copy for the whole computer. The samples
+     are only for the component library's card and the theme editor's preview. -->
+<feed>
+  <note text="拾获本设备的人可通过这些方式联系您。留空的项不显示。"/>
+  <text id="caption" label="说明文字" detail="显示在联系方式上方；留空时显示「如拾获本设备，请联系」，语言与锁屏语言相同。" max="64"/>
+  <text id="phone" label="电话" detail="留空时不显示该行。" max="64" sample="138 0013 8000"/>
+  <text id="email" label="电子邮件" detail="留空时不显示该行。" max="64" sample="lin.xia@example.com"/>
+  <text id="other" label="其他" detail="其他联系方式，例如即时通讯帐号；留空时不显示该行。" max="64"/>
+</feed>
+
 {@const fallback = t("如拾获本设备，请联系")}
 <!-- The lines filled in; an empty one is left out. -->
-{@const phone = Settings.info.phone or ""}
-{@const email = Settings.info.email or ""}
-{@const other = Settings.info.other or ""}
+{@const phone = Feed.phone or ""}
+{@const email = Feed.email or ""}
+{@const other = Feed.other or ""}
 
 {#if phone ~= "" or email ~= "" or other ~= ""}
   <div anchor="bottom"
@@ -135,10 +141,10 @@
      class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
      class:glass={Settings.backdrop.blur > 0}
      style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --gap: {Settings.lines.gap}rem">
-    {#if Settings.info.lead}
+    {#if Settings.content.lead}
       <div class="row">
         <span class="text" class:capped={Settings.note.max > 0} style:max-width={Settings.note.max > 0 and (Settings.note.max .. 'rem') or nil} style:font-family={Settings.note.font ~= '' and ('"' .. Settings.note.font .. '"') or nil}
-          style="font-weight: {Settings.note.weight}; font-size: {Settings.note.size}rem; color: {Settings.note.color}; opacity: {Settings.note.opacity}; letter-spacing: {Settings.note.tracking}em; vertical-align: {Settings.note.rise}rem; font-style: {Settings.note.style}; text-transform: {Settings.note.case == 'upper' and 'uppercase' or Settings.note.case == 'lower' and 'lowercase' or 'none'}">{(Settings.info.note or '') ~= '' and Settings.info.note or fallback}</span>
+          style="font-weight: {Settings.note.weight}; font-size: {Settings.note.size}rem; color: {Settings.note.color}; opacity: {Settings.note.opacity}; letter-spacing: {Settings.note.tracking}em; vertical-align: {Settings.note.rise}rem; font-style: {Settings.note.style}; text-transform: {Settings.note.case == 'upper' and 'uppercase' or Settings.note.case == 'lower' and 'lowercase' or 'none'}">{(Feed.caption or '') ~= '' and Feed.caption or fallback}</span>
       </div>
     {/if}
     <!-- Each line: its icon, then the words filled in. -->
@@ -206,7 +212,6 @@
   <string key="说明">Note</string>
   <string key="显示在联系方式上方的一行文字。">A line of text shown above the contact details.</string>
   <string key="说明文字">Note text</string>
-  <string key="留空时显示「如拾获本设备，请联系」，语言与时钟相同。">Left empty, it shows “If found, please contact”, in the clock's language.</string>
   <string key="电话">Phone</string>
   <string key="留空时不显示该行。">Left empty, the line is not shown.</string>
   <string key="电子邮件">Email</string>
@@ -282,7 +287,6 @@
   <string key="说明">説明</string>
   <string key="显示在联系方式上方的一行文字。">連絡先の上に表示する 1 行のテキストです。</string>
   <string key="说明文字">説明文</string>
-  <string key="留空时显示「如拾获本设备，请联系」，语言与时钟相同。">空欄の場合は「拾われた方はご連絡ください」を、時計と同じ言語で表示します。</string>
   <string key="电话">電話</string>
   <string key="留空时不显示该行。">空欄の場合、この行は表示されません。</string>
   <string key="电子邮件">メール</string>
@@ -358,7 +362,6 @@
   <string key="说明">說明</string>
   <string key="显示在联系方式上方的一行文字。">顯示在聯絡方式上方的一行文字。</string>
   <string key="说明文字">說明文字</string>
-  <string key="留空时显示「如拾获本设备，请联系」，语言与时钟相同。">留空時顯示「如拾獲本裝置，請與我聯絡」，語言與時鐘相同。</string>
   <string key="电话">電話</string>
   <string key="留空时不显示该行。">留空時不顯示該行。</string>
   <string key="电子邮件">電子郵件</string>
