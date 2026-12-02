@@ -1056,6 +1056,7 @@ void SkinView::Apply(const skin::Resolved &skin, bool keepBands) {
     std::vector<Audio> before = std::move(spectra_);
     skin_ = skin;
     drawn_ = skin_;
+    refused_.clear();
     animated_ = Moves(skin_) || !transitions_.empty();
     everySecond_ = false;
     spectra_.clear();
@@ -1501,8 +1502,12 @@ void SkinView::EaseTo(const std::wstring &id, const skin::Motion &m, double now,
 }
 
 void SkinView::Animate(double now) {
-    if (!animated_) return;
+    if (!animated_) {
+        motion_.clear();
+        return;
+    }
     drawn_ = skin_;
+    motion_.assign(drawn_.panels.size(), {});
     bool gone = false;
     auto transit = [&](const skin::Live &l, double *k, skin::Enter *kind) { return Transit(l, now, k, kind, &gone); };
     auto ease = [&](const std::wstring &id, const skin::Motion &m, double *target, int channels) { EaseTo(id, m, now, target, channels); };
@@ -1560,8 +1565,9 @@ void SkinView::Animate(double now) {
             if (kind == skin::Enter::Zoom) live.scale *= 0.9f + 0.1f * eased;
         }
     };
-    for (skin::Panel &p : drawn_.panels) {
-        if (p.root) AnimateBoxes(p, now, &gone);
+    for (size_t index = 0; index < drawn_.panels.size(); ++index) {
+        skin::Panel &p = drawn_.panels[index];
+        if (p.root) AnimateBoxes(p, now, &gone, &motion_[index]);
         play(p.live,
              [&](const std::wstring &a) {
                  return a.compare(0, 9, L"backdrop.") == 0 ? skin::NumberOf(p, L"backdrop", a.substr(9)) : skin::NumberOf(p, L"panel", a);
@@ -2296,6 +2302,7 @@ void SkinView::Backdrop(Built &built, const skin::Panel &panel, float left, floa
 }
 
 bool SkinView::Build(Built &built, size_t index, UINT width, UINT height) {
+    ++builds_;
     built = Built{};
     const skin::Panel &panel = drawn_.panels[index];
     built.source = panel;
@@ -2998,6 +3005,13 @@ bool SkinView::Stale(const Built &b, size_t i) const {
         p->live.scale = 1.0f;
         p->live.leaving = -1.0;
     }
+    if (!b.apart.empty()) {
+        // Elements drawn apart are put in where they are now as the panel is put together; once
+        // nothing in it moves any more it is built again as a whole, as it is drawn at rest.
+        if (i >= motion_.size() || motion_[i].empty() || !x.root || !y.root || !skin::SameBoxesApart(*x.root, *y.root, b.apartKeys))
+            return true;
+        x.root = y.root = nullptr;
+    }
     return !skin::SamePanel(x, y);
 }
 
@@ -3145,9 +3159,11 @@ void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {
     if (b.backdrop && b.plate) dc_->FillRoundedRectangle(b.plateArea, b.backdrop.Get());  // over glass, its tint
     else if (b.backdrop) dc_->FillEllipse(b.backdropArea, b.backdrop.Get());
     if (b.under) dc_->DrawImage(b.under.Get(), b.at);
-    // The text and the spectra each have shadow effects of their own.
+    // The text and the spectra each have shadow effects of their own. With elements drawn apart, the
+    // text is the panel put together with them as they are now, whose shadows move with them.
+    ID2D1Bitmap1 *text = b.apart.empty() || !b.assembled ? b.text.Get() : b.assembled.Get();
     for (size_t layer = 0; layer < 2; ++layer) {
-        ID2D1Bitmap1 *image = layer ? b.live.Get() : b.text.Get();
+        ID2D1Bitmap1 *image = layer ? b.live.Get() : text;
         if (!image) continue;
         for (size_t n = 0; n < panel.shadows.size() && n < kShadows && layer * kShadows + n < shadows_.size(); ++n) {
             const skin::Shadow &sh = panel.shadows[n];
@@ -3159,7 +3175,7 @@ void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {
             dc_->DrawImage(effect, D2D1::Point2F(b.at.x + std::round(sh.x * b.px), b.at.y + std::round(sh.y * b.px)));
         }
     }
-    dc_->DrawImage(b.text.Get(), b.at);
+    dc_->DrawImage(text, b.at);
     if (b.live) dc_->DrawImage(b.live.Get(), b.at);
 }
 
@@ -3223,6 +3239,72 @@ size_t SkinView::ComposedBytes() const {
             for (const Built::Kept *k : {&b.composed, &b.reflected})
                 if (k->bitmap) bytes += (size_t)k->bitmap->GetPixelSize().width * k->bitmap->GetPixelSize().height * 4;
     return bytes;
+}
+
+size_t SkinView::ApartBytes() const {
+    size_t bytes = 0;
+    auto add = [&](ID2D1Bitmap1 *bitmap) {
+        if (bitmap) bytes += (size_t)bitmap->GetPixelSize().width * bitmap->GetPixelSize().height * 4;
+    };
+    for (const Slot &s : slots_)
+        for (const Built &b : s.panels) {
+            add(b.assembled.Get());
+            for (const Built::Apart &a : b.apart) add(a.above.Get());
+        }
+    return bytes;
+}
+
+void SkinView::SetApart(bool apart) {
+    if (apart == apart_) return;
+    apart_ = apart;
+    ++version_;  // built again either way
+}
+
+bool SkinView::Composited(const std::wstring &property) {
+    return property == L"transform" || property == L"translate" || property == L"rotate" || property == L"scale" ||
+           property == L"transform-origin" || property == L"opacity";
+}
+
+void SkinView::Assemble(Built &b, const std::vector<float> &poses) {
+    if (b.assembled && poses == b.assembledAs) return;
+    if (!b.assembled) {
+        const D2D1_BITMAP_PROPERTIES1 props =
+            D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(dc_->CreateBitmap(b.text->GetPixelSize(), nullptr, 0, &props, &b.assembled))) {
+            b.assembled.Reset();
+            return;
+        }
+    }
+    dc_->SetTarget(b.assembled.Get());
+    dc_->BeginDraw();
+    dc_->Clear(D2D1::ColorF(0, 0, 0, 0));
+    dc_->SetTransform(D2D1::IdentityMatrix());
+    dc_->DrawImage(b.text.Get());
+    for (size_t k = 0; k < b.apart.size() && (k + 1) * 7 <= poses.size(); ++k) {
+        const Built::Apart &a = b.apart[k];
+        const float *p = &poses[k * 7];
+        // Replayed through its move from rest, as a group faded as CSS's opacity fades one.
+        const float opacity = std::clamp(p[6], 0.0f, 1.0f);
+        if (a.image && opacity > 0.0f) {
+            if (opacity < 1.0f)
+                dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity),
+                               nullptr);
+            dc_->SetTransform(D2D1::Matrix3x2F(p[0], p[1], p[2], p[3], p[4], p[5]));
+            dc_->DrawImage(a.image.Get());
+            dc_->SetTransform(D2D1::IdentityMatrix());
+            if (opacity < 1.0f) dc_->PopLayer();
+        }
+        if (a.above) dc_->DrawImage(a.above.Get());
+    }
+    const HRESULT hr = dc_->EndDraw();
+    dc_->SetTarget(nullptr);
+    if (FAILED(hr)) {
+        ALOG(L"skin: could not put a panel together with its elements drawn apart (0x%08X)", hr);
+        b.assembled.Reset();
+        b.assembledAs.clear();
+        return;
+    }
+    b.assembledAs = poses;
 }
 
 void SkinView::Reflect(ID2D1Bitmap1 *target, Built &b, const skin::Panel &panel, const D2D1_MATRIX_3X2_F &move, float shown, bool keep,
@@ -3392,6 +3474,24 @@ bool SkinView::Draw(ID2D1Bitmap1 *target, UINT width, UINT height, size_t slot, 
         }
         dc_->SetTransform(D2D1::IdentityMatrix());
         if (FAILED(dc_->EndDraw())) ALOG(L"skin: could not draw the moving parts of panel %zu", i);
+    }
+    // Elements drawn apart from their panels put in where they are now (Built::Apart). Once one has
+    // moved, the image kept of the panel is of another moment: it is let go, and made again only
+    // once they have stayed where they are for two frames.
+    for (size_t i = 0; i < s.panels.size() && i < drawn_.panels.size(); ++i) {
+        Built &b = s.panels[i];
+        if (b.apart.empty()) continue;
+        std::vector<float> poses;
+        if (!Poses(b, drawn_.panels[i], &poses)) {
+            ALOG(L"skin: an element of panel %zu drawn apart is gone", i);
+            continue;
+        }
+        if (poses != b.assembledAs) {
+            b.draws = 0;
+            b.composed = Built::Kept{};
+            b.reflected = Built::Kept{};
+        }
+        Assemble(b, poses);
     }
     // A panel drawn a second time without having been built again, and without moving parts, is drawn
     // from an image of it from now on (Built::composed).

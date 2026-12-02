@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -523,6 +524,11 @@ struct Box {
 };
 bool operator==(const Box &a, const Box &b);
 inline bool operator!=(const Box &a, const Box &b) { return !(a == b); }
+// Whether two trees of boxes are the same but for how the element boxes whose keys `apart` holds are
+// turned, moved, scaled and faded (transform, translate, rotate, scale, transform-origin, opacity): a
+// renderer that draws such elements apart from the rest of their panel moves them as it puts the
+// panel together, so that a change in these alone changes nothing it has drawn.
+bool SameBoxesApart(const Box &a, const Box &b, const std::set<std::wstring> &apart);
 
 struct Panel {
     int anchor = 1;        // 0..8, row by row from the top left
