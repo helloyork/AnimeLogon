@@ -66,9 +66,9 @@
       <number id="width" label="宽度" detail="每位数字所占的卡片宽度；每组两位一张时，卡片宽度为其两倍。相对于组件大小。" default="0.8" min="0.2" max="4" step="0.01" unit="em"/>
       <number id="height" label="高度" detail="相对于组件大小。" default="1.14" min="0.2" max="4" step="0.01" unit="em"/>
       <number id="gap" label="间隙" detail="同一组内卡片之间的距离，相对于组件大小。" default="0.05" min="0" max="1" step="0.005" unit="em"/>
-      <number id="slit" label="缝宽" detail="卡片中间横缝的宽度；为 0 时不显示。相对于组件大小。" default="0.014" min="0" max="0.1" step="0.001" unit="em" zero="none"/>
-      <color id="slit_color" label="缝的颜色" default="#000000"/>
-      <number id="slit_opacity" label="缝的不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="slit" label="缝隙宽度" detail="卡片中间横向缝隙的宽度；为 0 时不显示。相对于组件大小。" default="0.014" min="0" max="0.1" step="0.001" unit="em" zero="none"/>
+      <color id="slit_color" label="缝隙颜色" default="#000000"/>
+      <number id="slit_opacity" label="缝隙不透明度" default="0.6" min="0" max="1" step="0.01" unit="percent"/>
     </group>
     <group id="digits" label="数字">
       <font id="font" label="字体" detail="列出为所有用户安装的字体和导入的字体文件。" default={Settings.font}/>
