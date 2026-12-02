@@ -126,6 +126,13 @@ bool IsBuiltInComponent(const std::wstring &id) {
 
 const std::vector<std::wstring> &BuiltInComponents() { return BuiltInIds(); }
 
+int DefaultLibraryRank(const std::wstring &id) {
+    const std::vector<std::wstring> &ids = BuiltInIds();
+    for (size_t i = 0; i < ids.size(); ++i)
+        if (ids[i] == id) return (int)i;
+    return -1;
+}
+
 bool BuiltInSource(const std::wstring &id, std::string *utf8) {
     const BuiltInFile *f = BuiltInAlc(id);
     if (!f) return false;

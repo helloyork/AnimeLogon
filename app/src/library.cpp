@@ -1769,6 +1769,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         w.BeginObject().Member(L"id", c.id).Member(L"name", ComponentName(c)).Member(L"author", c.author);
         w.Member(L"description", c.format2 ? alc::InterfaceText(*c.format2, c.format2->description) : L"");
         w.Member(L"builtIn", c.builtIn).Member(L"category", c.category).Member(L"preview", !c.preview.empty());
+        // Its place in the default order: a built-in component's rank, -1 for the rest.
+        w.Key(L"rank").Int(DefaultLibraryRank(c.id));
         // A FILETIME as JavaScript's milliseconds since 1970.
         w.Member(L"installed", c.installed ? (double)((c.installed - 116444736000000000ull) / 10000) : 0.0);
         const std::wstring by = BroughtBy(c.id);

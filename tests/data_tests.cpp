@@ -328,6 +328,9 @@ TEST(BuiltInComponentsComeWithTheProgram) {
     bool first = list.size() >= order.size();
     for (size_t i = 0; first && i < order.size(); ++i) first = list[i].id == order[i] && list[i].builtIn;
     CHECK(first);
+    // The library's default order: each built-in one by its place in that list, anything else -1.
+    for (size_t i = 0; i < order.size(); ++i) CHECK(DefaultLibraryRank(order[i]) == (int)i);
+    CHECK(DefaultLibraryRank(kClockComponent) == 0 && DefaultLibraryRank(L"0123456789abcdef") == -1);
 }
 
 // Where the power comes from, and what the battery and media components show when there is no

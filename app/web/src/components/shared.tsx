@@ -45,11 +45,13 @@ export function matches(c: ComponentEntry, query: string) {
   return words.every(w => hay.includes(w));
 }
 
-export type Sort = 'name' | 'recent' | 'used';
+// 'default' lists the built-in components in the host's order (their rank), then the others by name.
+export type Sort = 'default' | 'name' | 'recent' | 'used';
 export function sorted(list: ComponentEntry[], sort: Sort) {
   const byName = (a: ComponentEntry, b: ComponentEntry) => a.name.localeCompare(b.name, getState().env.lang || undefined);
   const out = [...list];
-  if (sort === 'recent') out.sort((a, b) => b.installed - a.installed || byName(a, b));
+  if (sort === 'default') out.sort((a, b) => (a.rank < 0 ? 1 : 0) - (b.rank < 0 ? 1 : 0) || a.rank - b.rank || byName(a, b));
+  else if (sort === 'recent') out.sort((a, b) => b.installed - a.installed || byName(a, b));
   else if (sort === 'used') out.sort((a, b) => b.users.length - a.users.length || byName(a, b));
   else out.sort(byName);
   return out;
