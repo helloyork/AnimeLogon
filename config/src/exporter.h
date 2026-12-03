@@ -13,7 +13,11 @@
 // wallpaper's sound track, or none, as no file. Font files go in only when asked for (`fonts`, as a
 // theme published to the Steam Workshop carries them): fonts/<sha256>.<format> for each font file of
 // the library a component's value names; otherwise the values still name them, and a PC whose
-// library lacks one draws that text in the default font. No preview.png.
+// library lacks one draws that text in the default font. Pictures a component's <picture> setting
+// names go in only when asked for (`pictures`: the person chose to carry them, each time a theme
+// naming any is exported or uploaded): pictures/<library id>.png, a PNG with straight alpha of the
+// library's pixels, for each the library has; without them, and for one the library lacks, those
+// settings go without a value, and a PC importing the theme shows no picture there. No preview.png.
 // The same theme with the same overrides always gives the same bytes.
 #pragma once
 
@@ -31,14 +35,15 @@ namespace exporter {
 // caller removes once the archive is written.
 bool Build(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
            const std::wstring &workDir, std::vector<animelogon::package::Item> *items, std::wstring *error,
-           bool fonts = false);
+           bool fonts = false, bool pictures = false);
 
 // A new, empty directory for Build, %TEMP%\AnimeLogon-export-<12 hex digits>; empty if it cannot
 // be made.
 std::wstring NewWorkDir();
 
-// Build from the stores on disk, written to `path`.
+// Build from the stores on disk, written to `path`; with `pictures`, carrying the pictures its
+// components' <picture> settings name.
 bool Export(const std::wstring &themeId, const animelogon::Settings &settings, const std::wstring &path,
-            std::wstring *error);
+            std::wstring *error, bool pictures = false);
 
 }  // namespace exporter

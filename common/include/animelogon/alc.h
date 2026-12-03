@@ -56,8 +56,13 @@ constexpr size_t kMaxLabel = 80;
 // group (Preset) is a group whose settings AnimeLogon fixes, so that a <panel> naming it in `extend`
 // can be drawn with them. A setting in a group is read as Settings.<group>.<id> and kept under
 // <group>.<id>.
+//
+// A <picture> holds a picture the person chose from their own computer: its value is the id of the
+// picture the library keeps for it (files.h, 64 lowercase hex digits), or none; it takes no default.
+// Expressions read it as a data picture, "file#<that id>", while one is chosen and its pixels are
+// there, and as nil otherwise (IsDataPicture, Moment::pictures).
 
-enum class SettingKind { Number, Toggle, Choice, Color, Text, Font, Place, Date, Colors };
+enum class SettingKind { Number, Toggle, Choice, Color, Text, Font, Place, Date, Colors, Picture };
 
 struct Option {
     std::wstring value, label;
@@ -111,9 +116,9 @@ const wchar_t *PresetName(Preset preset);
 std::wstring PresetAttribute(Preset preset, const std::wstring &field);
 
 // Whether `value` is one this setting can take, written as settings.ini keeps it: a number,
-// "true"/"false", an option's value, #RRGGBB[AA], text, a font family, or "lat,lon". A choice with
-// options from the store takes any short word as well (FromStoreValue), since its options come and
-// go with the store, and "" (none chosen) too.
+// "true"/"false", an option's value, #RRGGBB[AA], text, a font family, "lat,lon", or a picture's
+// library id (files::IsFileId) or "" for none. A choice with options from the store takes any short
+// word as well (FromStoreValue), since its options come and go with the store, and "" (none chosen) too.
 bool IsValue(const Setting &setting, const std::wstring &value);
 // The most characters of an option's value, and how many options one choice offers from the store.
 constexpr size_t kMaxOptionValue = 64;
@@ -126,8 +131,11 @@ bool IsSettingKey(const std::wstring &key);
 // The setting's value as expressions read it: a number, a boolean, a string, or for a place a
 // table {lat, lon, id, tz, names, name} (alcplaces.h), its name in `language` (a locale name; English
 // where empty). `stored` is the value kept for the placement, if any and usable. A choice from the
-// store with none chosen is nil.
+// store with none chosen is nil. A picture is "file#<its id>" (PictureValue) while one is chosen, nil
+// otherwise: whether its pixels are there is for the moment it is drawn at (Moment::pictures).
 expr::Value ValueOf(const Setting &setting, const std::wstring *stored, std::wstring_view language = {});
+// The data picture a <picture> setting holding the library id `id` reads as: "file#<id>".
+std::wstring PictureValue(const std::wstring &id);
 // The options a choice with `from` offers from `store` (the component's store block, a table), after
 // its own: each word of the list at Feed.<id>, or each item's <field> of a list of tables -- words,
 // or numbers written as words -- the first time it appears, up to kMaxStoreOptions, each value and
@@ -621,6 +629,9 @@ std::wstring EffectiveText(const Component &component, const std::map<std::wstri
 // The table expressions read as Settings for such a placement: each setting at the top level by its
 // id, each group as a table of its settings by their own ids, every value as EffectiveText says.
 expr::Value SettingsTable(const Component &component, const std::map<std::wstring, std::wstring> &values);
+// The library ids the <picture> settings of a placement hold, as its Settings table (SettingsTable)
+// has them, in the order the settings are written; each once.
+std::vector<std::wstring> PicturesOf(const Component &component, const expr::Value &settings);
 
 // Whether the component has a backend to run: a script of its own, <fetch>es, or both (one
 // process runs them together).
@@ -813,7 +824,13 @@ bool IsSoundFile(const std::wstring &name);
 // A picture a component's backend made (picture(), a <fetch type="image">) is a value of its store,
 // "picture#<16 hex digits>" (the name "picture"): the service keeps its pixels beside the store
 // (componentdata.h), and the screen draws them for the component whose store holds it.
+// A picture the person chose for a <picture> setting is "file#<64 hex digits>" (the name "file"), its
+// library id (files.h): the screen reads its pixels from the library for the placement whose setting
+// names it. kSamplePicture, "file#sample", is the picture the component library's card and the theme
+// page's stage show for a <picture> setting with none chosen (Moment::samples); nothing else has it.
+// Scripts see these values as strings and nothing more: no script is ever given a data picture's pixels.
 bool IsDataPicture(const std::wstring &value, std::wstring *name = nullptr);
+constexpr const wchar_t *kSamplePicture = L"file#sample";
 // The value a data picture is read as, for `name` (media.cover, user.picture) and the picture's id.
 std::wstring DataPictureValue(const std::wstring &name, uint64_t id);
 

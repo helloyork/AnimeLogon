@@ -9,15 +9,19 @@
 //   --commit-theme <id> <dir>        install a staged theme (installed form) as themes\<id>
 //   --remove-theme <id>
 //   --commit-package <dir>           install a staged theme package under new ids
-//   --commit-file <dir> audio|font|image|video
-//                                    keep a staged sound, font file, picture or video in the library's
-//                                    files\ (files.h)
+//   --commit-file <dir> audio|font|image|video|picture
+//                                    keep a staged sound, font file, picture or video for a web
+//                                    wallpaper's page, or picture for a component's <picture> setting,
+//                                    in the library's files\ (files.h)
 //   --remove-file <id>               remove a file from files\ (its id is 64 lowercase hex digits)
 //   --commit-plugin <dir>            install a staged plugin as wallpapers\<its id> (plugin.h);
 //                                    a plugin is removed with --remove-wallpaper
 //   --switch-on, --switch-off        turn the logon screen overlay on or off
 //   --lock-feed, --unlock-feed       lock the Feed page, so that the settings app opens it only
 //                                    with an administrator's rights, or unlock it
+//   --retry-wallpaper <id>           let the logon screen try a scene or web wallpaper again that it
+//                                    stopped after failing on locks in a row: its failures in
+//                                    scene-health.ini (animelogon/wallhealth.h) are forgotten
 //
 // <dir> is an import directory (store::IsImportDir). One command line may hold several
 // commands one after another, so that one prompt covers, for example, removing a theme together

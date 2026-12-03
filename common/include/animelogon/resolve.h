@@ -90,6 +90,12 @@ public:
         (void)id, (void)file, (void)why;
         return false;
     }
+    // The pixels of a picture the library keeps for a component's <picture> setting (files.h
+    // LoadPicture).
+    virtual bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const {
+        (void)id, (void)picture, (void)why;
+        return false;
+    }
 };
 const ThemeStore &DiskStore();
 

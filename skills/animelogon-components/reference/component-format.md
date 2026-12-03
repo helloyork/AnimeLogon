@@ -60,6 +60,9 @@ written. The values the user chooses are kept in AnimeLogon's settings, never in
   under it. Both are optional to translate: they appear as written in every language. (A label
   identical to one of AnimeLogon's own Chinese labels, such as `位置`, is shown in its translation.)
 - `default` is required and must be a value of the setting.
+- Format 2 has more kinds of setting than these: `<text>`, `<place>`, and `<picture>`, a picture the
+  person chooses from their own computer, which takes no `default`. Format 1 takes none of them; see
+  [format-2.md](format-2.md#settings-kinds).
 
 ### Binding attributes to settings
 

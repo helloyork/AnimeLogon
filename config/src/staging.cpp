@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cwchar>
+#include <map>
 #include <set>
 #include <vector>
 
@@ -586,6 +587,12 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         if (!package::IsFontEntry(font->name, &id) || !namedFonts.count(id))
             return Error(animelogon::i18n::Tr("package.error.unused_font", {{L"name", FromUtf8(font->name)}}));
     }
+    // And each picture one that a value names, for a component's <picture> setting.
+    for (const package::Entry *picture : reader.Pictures()) {
+        std::wstring id;
+        if (!package::IsPictureEntry(picture->name, &id) || !namedFonts.count(id))
+            return Error(animelogon::i18n::Tr("package.error.unused_picture", {{L"name", FromUtf8(picture->name)}}));
+    }
 
     // Components, normalised.
     if (!named.empty() && !paths::CreateDirectories(dir + L"\\components")) return Error(animelogon::i18n::Tr("error.temp_file"));
@@ -699,6 +706,46 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             return Error(animelogon::i18n::Tr("error.temp_file"));
         std::vector<uint8_t>().swap(bytes);
     }
+
+    // The pictures, each decoded here as a picture chosen for a <picture> setting is (Picture) and
+    // staged in dir\pictures\<its id>\. Its id is its decoded bitmap's, which the values that named the
+    // entry are given instead: one with transparency need not decode to the bytes it was exported from,
+    // while an opaque one does and keeps its id.
+    std::map<std::wstring, std::wstring> pictureIds;  // the entry's id -> the id it is staged under
+    for (const package::Entry *picture : reader.Pictures()) {
+        std::wstring named;
+        package::IsPictureEntry(picture->name, &named);
+        const std::wstring shown = FromUtf8(picture->name);
+        image::Picture p;
+        std::vector<uint8_t> bmp;
+        std::wstring id;
+        image::Status status = image::Status::CannotOpen;
+        if (reader.Read(*picture, package::kMaxPictureBytes, &bytes, &why))
+            status = image::DecodeChosenPicture(bytes.data(), bytes.size(), &bmp, &id, &p, &why);
+        std::vector<uint8_t>().swap(bytes);
+        if (status != image::Status::Ok) {
+            ALOG(L"import: %s %s is not a picture that can be read (%s)", source.c_str(), shown.c_str(), why.c_str());
+            return Error(animelogon::i18n::Tr("package.error.picture_file", {{L"name", shown}}));
+        }
+        pictureIds[named] = id;
+        const std::wstring sub = dir + L"\\pictures\\" + id;
+        if (GetFileAttributesW(sub.c_str()) != INVALID_FILE_ATTRIBUTES) continue;  // another entry decoded the same
+        files::File f;
+        f.kind = files::Kind::Picture;
+        // Shown as the picture's name: the theme's, as text (files.h), with the format it came in.
+        std::wstring stem = t.name;
+        stem.erase(std::remove_if(stem.begin(), stem.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
+                   stem.end());
+        f.name = (stem.empty() ? std::wstring(L"picture") : stem.substr(0, 120)) + L".png";
+        f.width = p.width;
+        f.height = p.height;
+        if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\picture.bmp", bmp.data(), bmp.size()) ||
+            !WriteNew(sub + L"\\file.ini", files::Serialize(f)))
+            return Error(animelogon::i18n::Tr("error.temp_file"));
+    }
+    for (theme::Instance &i : t.components)
+        for (auto &[key, value] : i.sets)
+            if (const auto it = pictureIds.find(value); it != pictureIds.end()) value = it->second;
 
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(animelogon::i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
@@ -1028,6 +1075,52 @@ Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *i
         return Error(animelogon::i18n::Tr("error.temp_file"));
     if (id) *id = Sha256Of(bytes.data(), bytes.size());
     if (family) *family = f.family;
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
+Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs,
+               image::Status *status) {
+    std::wstring name = shownAs.empty() ? FileName(source) : shownAs;
+    // Shown as text: no folder, no control characters, a sensible length.
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
+               name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"picture";
+    if (status) *status = image::Status::Failed;
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    WIN32_FILE_ATTRIBUTE_DATA data{};
+    image::Status decoded = image::Status::Ok;
+    if (!GetFileAttributesExW(source.c_str(), GetFileExInfoStandard, &data)) decoded = image::Status::CannotOpen;
+    else if ((((uint64_t)data.nFileSizeHigh << 32) | data.nFileSizeLow) > image::kMaxSourceBytes) decoded = image::Status::TooLarge;
+    else if (!secure::ReadFileBytes(source, &bytes, (size_t)image::kMaxSourceBytes)) decoded = image::Status::CannotOpen;
+    image::Picture p;
+    std::vector<uint8_t> bmp;
+    std::wstring staged;
+    if (decoded == image::Status::Ok) decoded = image::DecodeChosenPicture(bytes.data(), bytes.size(), &bmp, &staged, &p, &why);
+    std::vector<uint8_t>().swap(bytes);
+    if (status) *status = decoded;
+    if (decoded != image::Status::Ok) {
+        ALOG(L"import: picture %s %s", source.c_str(), why.c_str());
+        // A format Windows reads only with an extension from the Microsoft Store says which.
+        const std::wstring ext = Extension(source);
+        if (decoded == image::Status::NotAnImage || decoded == image::Status::Failed) {
+            if (ext == L"heic" || ext == L"heif" || ext == L"hif") return Error(animelogon::i18n::Tr("picture.error.heif"));
+            if (ext == L"avif") return Error(animelogon::i18n::Tr("picture.error.avif"));
+        }
+        return Error(PictureProblem(decoded));
+    }
+    files::File f;
+    f.kind = files::Kind::Picture;
+    f.name = name;
+    f.width = p.width;
+    f.height = p.height;
+    if (!WriteNew(dir + L"\\picture.bmp", bmp.data(), bmp.size()) || !WriteNew(dir + L"\\file.ini", files::Serialize(f)))
+        return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = staged;
     Result r;
     r.ok = true;
     r.name = name;

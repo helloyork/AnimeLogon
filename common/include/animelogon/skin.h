@@ -58,7 +58,8 @@ constexpr float kChartAuto = -3.0e38f, kChartGap = 3.0e38f;
 
 // Colors: a list of colours at places along a gradient (Stop, ParseStops).
 // Text: a line of words (a format 2 component's text or place setting).
-enum class SettingKind { Choice, Toggle, Number, Color, Font, Date, Colors, Text };
+// Picture: a picture the library keeps, by its id (files.h), or none (a format 2 <picture> setting).
+enum class SettingKind { Choice, Toggle, Number, Color, Font, Date, Colors, Text, Picture };
 
 struct Option {
     std::wstring value, label;
@@ -96,6 +97,10 @@ struct Skin {
     // Resolve draws a format 2 component with its Feed modules' samples (alc::SampleStore) in place
     // of its store: the component library's pictures, which show it as if it were filled in.
     bool sampled = false;
+    // Resolve draws a format 2 <picture> setting with none chosen with the sample picture
+    // (alc::kSamplePicture, data::SamplePhoto): the component library's card and the theme page's
+    // stage, and nowhere else. A picture chosen is read from the library (files.h LoadPicture) either way.
+    bool samples = false;
     // One of AnimeLogon's own components (components.h): a wallpaper's automatic colours leave its
     // card as it is (autocolor.h).
     bool builtIn = false;
@@ -108,7 +113,8 @@ using Values = std::map<std::wstring, std::wstring>;
 
 bool Parse(std::string_view utf8, Skin *skin, std::wstring *error);
 // A skin for a format 2 component installed in `folder`: its name, its settings in format 1's
-// kinds (a text or a place as Text, a switch with "on" and "off"), and the component itself.
+// kinds (a text or a place as Text, a switch with "on" and "off", a picture as Picture), and the
+// component itself.
 Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wstring &folder);
 // Where previews find a format 2 component's own data: given the folder it is installed in, its
 // store block (componentdata.h) as the AnimeLogon service keeps it, or null for an empty one. The

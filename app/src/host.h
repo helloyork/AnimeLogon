@@ -205,6 +205,7 @@ private:
     void ImportFont(const std::wstring &instance, const std::wstring &key);
     // Removes a font file from the library, then shows the default font wherever a theme showed it.
     void RemoveFont(const std::wstring &id);
+    void RetryWallpaper(const std::wstring &id);
     void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
     // The pictures the colours of components over wallpaper `ref` are chosen by
     // (staging::WallpaperFrames): its own picture, a video's few frames, the built-in wallpaper drawn.
@@ -403,6 +404,7 @@ private:
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
+        bool unheard = false;  // a web wallpaper's sound has no output to play on: said once
         // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
         // page last gave them; a web wallpaper's pointer.
         bool credential = false;
@@ -426,9 +428,10 @@ private:
                      std::wstring *headers, size_t *pictureBytes);
     // SceneFrame for a theme whose wallpaper is the web wallpaper `wallpaper`: its page in web.exe,
     // given the theme's values and the pointer the page passes on (`point`), or the theme's still
-    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions).
+    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions). With `audio`
+    // (the lock-screen preview's sound), the page's sound plays as the logon screen would play it.
     bool WebFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
-                  const std::wstring &query, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                  const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                   std::wstring *headers, size_t *pictureBytes);
     // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
     // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.

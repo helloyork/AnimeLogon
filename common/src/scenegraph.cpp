@@ -481,7 +481,8 @@ public:
             if (!seen.insert(st.base.id).second) return Fail(e, L"repeated setting " + st.base.id);
             if (!st.image) {
                 const skin::Setting *ps = parsed.Find(st.base.id);
-                if (!ps || ps->kind == skin::SettingKind::Font || ps->kind == skin::SettingKind::Date)
+                if (!ps || ps->kind == skin::SettingKind::Font || ps->kind == skin::SettingKind::Date ||
+                    ps->kind == skin::SettingKind::Picture)
                     return Fail(e, L"scenes take toggle, number, choice, color, colors and image settings: " + st.base.id);
                 st.base = *ps;
             }

@@ -623,8 +623,9 @@ An image's size and look are CSS:
 | `Media.cover` | The cover of what plays, when its app gives one. Needs `<media allow="cover">` in `<permissions>`. |
 | `User.picture` | The account picture of the person who locked the computer. Needs `<user allow="picture">`. |
 | A picture in the Store | One a backend made with `picture()`, or a `<fetch type="image">` fetched; see [Network and fetching](#network-picture). |
+| A `<picture>` setting | The picture the person chose for this placement, such as `Settings.photo`; see [Kinds of setting](#settings-kinds). |
 
-The cover and the account picture are at most 512 pixels on their longer side. They come from the person's own session, so they are there only on their own lock screen, never on the start-up screen. Without a picture the value is `nil` and the image shows nothing, so give it something in its place:
+The cover and the account picture are at most 512 pixels on their longer side. They come from the person's own session, so they are there only on their own lock screen, never on the start-up screen. A `<picture>` setting's picture is at most 2048 pixels on its longer side and keeps its transparency; it is part of the theme, so it shows on the start-up screen too. With none chosen it is `nil`, except in the component library and on the theme page's stage, which show a sample picture in its place. Without a picture the value is `nil` and the image shows nothing, so give it something in its place:
 
 ```svelte
 {#if Media.cover}
@@ -1331,6 +1332,21 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 | `<text>` | a string of at most `max` characters (1 to 128) | `max` |
 | `<font>` | a font family, `""` for the default; an imported font file is named by its SHA-256 | |
 | `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
+| `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
+
+A `<picture>` keeps the id of the picture AnimeLogon keeps for it: the settings app decodes the file the person chooses (its first frame, turned upright by its EXIF orientation, its transparency kept, its longer side at most 2048 pixels) and the lock screen draws those pixels. Neither your markup nor your scripts ever see the picture itself, only the string; a `<fetch>` may not name a `<picture>`. While none is chosen it is `nil` on the lock screen, at startup, in the lock-screen preview and on the theme library's pictures; the component library and the theme page's stage show a sample picture there (a sky over hills, drawn by AnimeLogon), so that the component can be seen and placed before a picture is chosen. Write `{#if Settings.photo}` around what needs one.
+
+```svelte
+<settings>
+  <picture id="photo" label="Photo"/>
+</settings>
+
+{#if Settings.photo}
+  <div anchor="center" size="12">
+    <img src={Settings.photo} style="width: 4em; height: 3em; object-fit: cover; border-radius: 0.3em"/>
+  </div>
+{/if}
+```
 
 A `<number>` may say how the page shows it, without changing the value the markup reads:
 
@@ -1352,7 +1368,7 @@ Every setting has:
 - `id`: a lowercase letter, then lowercase letters, digits and `_`, at most 32 characters.
 - `label`: its name on the page.
 - `detail`: words that explain it, if needed.
-- `default`: its default value.
+- `default`: its default value (all but a `<picture>`, which has none).
 
 `label` and `detail` are shown as written, whatever language the app is in: write them in your audience's language.
 

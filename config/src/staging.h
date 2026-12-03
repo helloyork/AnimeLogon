@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "animelogon/image.h"
+
 // animelogon/skinpreview.h: not included here, as what it brings in defines `small`.
 namespace animelogon {
 struct Picture;
@@ -85,8 +87,10 @@ Result Wallpaper(const std::wstring &source, const std::wstring &dir, const std:
 // theme.xml's components names. Components are written normalised, the wallpaper goes through the
 // same normalisation as Media, the music is decoded into dir\music\ as Sound does it (at most
 // files::kMaxSoundSeconds), each font file whose bytes are what its name says and that reads as a
-// font is staged in dir\fonts\<its id>\ as Font stages one, and theme.xml is written afresh,
-// named `name` (cut as Media cuts it)
+// font is staged in dir\fonts\<its id>\ as Font stages one, each picture (pictures/<id>.png), which a
+// value of theme.xml's components must name, is decoded as Picture decodes one and staged in
+// dir\pictures\<the id of what it decoded to>\ -- the values that named it then name that id -- and
+// theme.xml is written afresh, named `name` (cut as Media cuts it)
 // when one is given (a Steam Workshop item's title), otherwise as the package names it.
 Result Package(const std::wstring &source, const std::wstring &dir, const std::atomic<bool> &cancel,
                const Progress &progress, const std::wstring &name = L"");
@@ -131,6 +135,18 @@ Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeco
 // DirectWrite reads no font family from it. `id` receives the id the library will keep it under (the
 // SHA-256 of its bytes), `family` the family it holds; Result::name is the file's name.
 Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *id, std::wstring *family);
+
+// A picture for a component's <picture> setting (files.h), staged for `--commit-file <dir> picture` as
+// dir\picture.bmp and dir\file.ini (its name, `shownAs` or the file's own, and its size). The file is
+// decoded here, as the person, by image::DecodeImage -- its first frame, turned upright by its EXIF
+// orientation, its transparency kept (premultiplied), scaled down so that its longer side is at most
+// files::kMaxPictureSide -- into the canonical bitmap the library keeps (bitmap::BuildPremultiplied).
+// Refused, with a sentence for the person, when it is larger than image::kMaxSourceBytes, has too many
+// pixels, or is no picture Windows can decode; a HEIC, HEIF or AVIF file Windows cannot decode says
+// which extension from the Microsoft Store it needs. `id` receives the id the library will keep it
+// under (the SHA-256 of picture.bmp), `status` (optional) how decoding went. Result::name is its name.
+Result Picture(const std::wstring &source, const std::wstring &dir, std::wstring *id, const std::wstring &shownAs = L"",
+               animelogon::image::Status *status = nullptr);
 
 // A picture or a video for a web wallpaper's page (files.h), staged for `--commit-file <dir> image` or
 // `video` as dir\media.bin, its bytes as they are, and dir\file.ini. Refused when its first bytes say

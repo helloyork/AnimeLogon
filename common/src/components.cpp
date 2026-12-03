@@ -44,7 +44,7 @@ const wchar_t *const kBuiltInOrder[] = {kClockComponent,
                                         L"battery", L"battery_ring", L"system_monitor", L"performance",
                                         L"network", L"status_bar", L"keyboard", L"user",
                                         L"greeting", L"text", L"contact", L"quote",
-                                        L"hud", L"gradient",
+                                        L"photo", L"hud", L"gradient",
                                         L"volume", L"brightness"};
 
 // The built-in components the tests add (AddBuiltInForTests): their ids and sources, and the files made

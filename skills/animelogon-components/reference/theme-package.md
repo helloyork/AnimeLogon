@@ -76,6 +76,9 @@ with its wallpaper, component, music and font files, for sharing. AnimeLogon exp
     file's bytes in lowercase hex, which is how AnimeLogon names a font file imported into it. The
     package may carry that file (`fonts/`, below); without it, a PC whose AnimeLogon does not have
     the file draws the text in the default font.
+  - A `<picture>` setting's value ([format-2.md](format-2.md#settings-kinds)) is the id of a
+    picture AnimeLogon keeps: 64 lowercase hex digits. The package may carry it (`pictures/`,
+    below); without it, a PC whose AnimeLogon does not have the picture shows none there.
 
 ## The .altheme file
 
@@ -90,6 +93,7 @@ these entries, with these lowercase names, and nothing else:
 | `components/<name>.alcomp` | likewise, a format 2 component as its own `.alcomp` (stored inside as it is), each at most 256 MB |
 | `music.wav`, `.mp3`, `.m4a` or `.flac` | the one `theme.xml`'s `<music>` names, at most 256 MB; none otherwise |
 | `fonts/<sha256>.ttf`, `.otf` or `.ttc` | font files a `<set>` value names, up to 16, each at most 32 MB: named by the SHA-256 of the file's bytes in lowercase hex, and of the format its extension says (TrueType, OpenType with PostScript outlines, or a collection). AnimeLogon keeps each in its own library when the package is imported, where every theme can use it and it stays, even after the theme is deleted, until the user deletes it. |
+| `pictures/<id>.png` | pictures a `<picture>` setting's `<set>` value names, up to 16, each at most 256 MB: a PNG (its transparency kept) named by that value. AnimeLogon decodes each when the package is imported, as it decodes a picture the person chooses (at most 2048 pixels on its longer side), and keeps it in its own library under the id of what it decoded to, which the values that named it then take. A picture no theme names any more is removed. |
 | `preview.png` | optional, at most 16 MB |
 
 AnimeLogon refuses a package with compressed entries, folders as entries, other files, encryption,
@@ -252,6 +256,7 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
   components it uses go with it. Font files do not: the values still name them, so share a font
   file alongside the package for others to import, or put it in `fonts/` yourself and pack the
   package with `parser pack`. A theme published to the Steam Workshop from AnimeLogon
-  (planned) carries its font files.
+  (planned) carries its font files. Pictures the person chose for `<picture>` settings go with it
+  only when they say so as they export it; otherwise those settings have no value in the package.
 - `certutil -hashfile <font file> SHA256` prints a font file's SHA-256 (in Command Prompt; make it
   lowercase and remove the spaces).

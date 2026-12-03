@@ -26,7 +26,9 @@
 //              [--user <name>] [<setting>=<value>...]
 //       A development session (dev.cpp): the component drawn as the lock screen draws it, its
 //       scripts in the lock screen's sandboxes, a panel beside it, and a control pipe for alc
-//       (devpipe.h). It keeps its work in <folder>\.alc\dev unless --scratch says otherwise.
+//       (devpipe.h). It keeps its work in <folder>\.alc\dev unless --scratch says otherwise. A
+//       <picture> setting takes an image file, <setting>=<image>, decoded here as the settings app
+//       decodes a picture chosen (files.h).
 //   parser shot <folder> <out.png> [--seconds <n>] [--store <file.json>] [the options of dev]
 //       The same session unseen, for a few seconds, then a picture of it (in <folder>\.alc\shot).
 //
@@ -104,7 +106,7 @@ int Usage() {
                   L"       parser templates\n"
                   L"       parser template <name> <folder>\n"
                   L"       parser dev <folder> [--scratch <dir>] [--startup] [--display WxH] [--wallpaper <image>] [--user <name>]\n"
-                  L"                  [<setting>=<value>...]\n"
+                  L"                  [<setting>=<value>...]  (a <picture> setting takes an image file)\n"
                   L"       parser shot <folder> <out.png> [--seconds <n>] [--store <file.json>] and the options of dev\n"
                   L"Every command takes --json, and --protocol <n> for the version alc agreed.\n");
     return protocol::kExitUsage;

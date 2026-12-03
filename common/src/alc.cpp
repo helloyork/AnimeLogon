@@ -15,6 +15,7 @@
 #include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
 #include "animelogon/data.h"
+#include "animelogon/files.h"
 #include "animelogon/netallow.h"
 #include "animelogon/luascan.h"
 #include "animelogon/pattern.h"
@@ -634,13 +635,41 @@ const std::vector<std::wstring> &DataRoots() {
 
 bool IsDataPicture(const std::wstring &value, std::wstring *name) {
     const size_t hash = value.find(L'#');
-    if (hash == std::wstring::npos || value.size() != hash + 17) return false;
+    if (hash == std::wstring::npos) return false;
     const std::wstring before = value.substr(0, hash);
-    if (before != L"media.cover" && before != L"user.picture" && before != L"picture") return false;
+    // A picture the person chose: its library id, 64 hex digits; or the sample shown in its place.
+    const bool file = before == L"file";
+    if (file && value == kSamplePicture) {
+        if (name) *name = before;
+        return true;
+    }
+    if (value.size() != hash + (file ? 65 : 17)) return false;
+    if (!file && before != L"media.cover" && before != L"user.picture" && before != L"picture") return false;
     for (size_t i = hash + 1; i < value.size(); ++i)
         if (!((value[i] >= L'0' && value[i] <= L'9') || (value[i] >= L'a' && value[i] <= L'f'))) return false;
     if (name) *name = before;
     return true;
+}
+
+std::wstring PictureValue(const std::wstring &id) { return L"file#" + id; }
+
+std::vector<std::wstring> PicturesOf(const Component &component, const expr::Value &settings) {
+    std::vector<std::wstring> ids;
+    const expr::Table *top = settings.table();
+    if (!top) return ids;
+    for (const Setting &s : component.settings) {
+        if (s.kind != SettingKind::Picture) continue;
+        const expr::Table *in = top;
+        if (!s.group.empty()) {
+            const expr::Value g = top->Field(s.group);
+            in = g.table();
+        }
+        const expr::Value v = in ? in->Field(s.name) : expr::Value();
+        if (v.type() != expr::Value::Type::String || v.string().size() != 69 || v.string().compare(0, 5, L"file#") != 0) continue;
+        const std::wstring id = v.string().substr(5);
+        if (files::IsFileId(id) && std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(id);
+    }
+    return ids;
 }
 
 std::wstring DataPictureValue(const std::wstring &name, uint64_t id) {
@@ -1376,6 +1405,8 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
             std::vector<skin::Stop> stops;
             return value.size() <= 512 && skin::ParseStops(value, &stops);
         }
+        // The id of a picture the library keeps (files.h), or none.
+        case SettingKind::Picture: return value.empty() || files::IsFileId(value);
     }
     return false;
 }
@@ -1400,6 +1431,7 @@ expr::Value ValueOf(const Setting &setting, const std::wstring *stored, std::wst
             AddPlace(place.get(), lat, lon, language);
             return expr::Value::Of(std::move(place));
         }
+        case SettingKind::Picture: return files::IsFileId(text) ? expr::Value::String(PictureValue(text)) : expr::Value();
         default: return expr::Value::String(text);
     }
 }
@@ -2544,10 +2576,18 @@ private:
         else if (e.name == L"place") s.kind = SettingKind::Place;
         else if (e.name == L"date") s.kind = SettingKind::Date;
         else if (e.name == L"colors") s.kind = SettingKind::Colors;
+        else if (e.name == L"picture") s.kind = SettingKind::Picture;
         else return Fail(eat, L"unknown setting <" + e.name + L">");
-        if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from", L"while", L"unit", L"zero"},
-                            {L"from", L"default"}))
+        // A picture is the person's to choose, from their own computer: it has no default, and none
+        // is chosen until they choose one.
+        if (s.kind == SettingKind::Picture) {
+            if (e.Find(L"default")) return Fail(eat, L"a <picture> takes no default: write src={Settings.<id> or \"assets/...\"} to show an asset while none is chosen");
+            if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"while"})) return false;
+            if (!e.children.empty()) return Fail(starts_[e.children.front().line - 1], L"a <picture> holds nothing");
+        } else if (!OnlyAttributes(e, {L"id", L"label", L"detail", L"default", L"min", L"max", L"step", L"from", L"while", L"unit", L"zero"},
+                                   {L"from", L"default"})) {
             return false;
+        }
         if (e.Find(L"from")) {
             if (s.kind != SettingKind::Choice) return Fail(eat, L"only a choice takes its options from the Feed (from)");
             if (!Reference(e, L"from", &s.from) || !IsFeedPath(s.from))
@@ -3236,6 +3276,8 @@ private:
                     if (p.kind == SourcePart::Kind::Setting) {
                         const Setting *setting = out_->FindSetting(p.text);
                         if (!setting) return message_ = said + L"{" + name + L"} names no setting", false;
+                        // A picture the person chose stays on their computer: not even its id leaves.
+                        if (setting->kind == SettingKind::Picture) return message_ = said + L"{" + name + L"} is a picture, which no fetch is given", false;
                         const bool place = setting->kind == SettingKind::Place;
                         if (place ? !(p.field == L"lat" || p.field == L"lon" || p.field == L"id") : !p.field.empty())
                             return message_ = said + (place ? L"a place is put in as {Settings." + p.text + L".lat}, .lon or .id"

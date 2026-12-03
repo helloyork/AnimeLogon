@@ -153,6 +153,10 @@ public:
     // their pixels, all told.
     const std::wstring &picturesDir() const { return pictures_; }
     void PictureStats(size_t *count, uint64_t *pixels) const;
+    // A picture a <picture> setting names, by the id it was given (Options::values or SetValue take an
+    // image file for one, decoded here as the settings app decodes a picture chosen, files.h): what
+    // the screen draws in place of the library's, which this tool never reads.
+    bool ChosenPicture(const std::wstring &id, data::Picture *out, std::wstring *why) const;
     // Which entry of each <fetch> that names a setting the placement reads (alc::SourceKeys):
     // (source id, key).
     std::vector<std::pair<std::wstring, std::wstring>> PlacementKeys() const;
@@ -239,6 +243,15 @@ private:
     std::shared_ptr<const alc::Images> images_;
     std::shared_ptr<const alc::Instance> instance_;
     std::map<std::wstring, std::wstring> values_;
+    // The pictures image files given for <picture> settings decoded to, by their ids; and, by the path
+    // given, the id each file decoded to.
+    std::map<std::wstring, data::Picture> chosen_;
+    std::map<std::wstring, std::wstring> chosenFiles_;
+    // `value` given for the <picture> setting `setting`: an image file is decoded and taken as its id;
+    // an id or nothing as it is. False, with `why`, for a file that cannot be decoded.
+    bool PictureValue(const alc::Setting &setting, std::wstring *value, std::wstring *why);
+    // SetValue's work once the value is one the setting may be given.
+    bool SetValueOf(const alc::Setting &setting, const std::wstring &value, std::wstring *why);
     expr::Value store_, private_;
     std::map<std::wstring, std::wstring> secrets_;
     data::Snapshot data_;

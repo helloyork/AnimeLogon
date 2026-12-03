@@ -2,16 +2,23 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <memory>
 #include <set>
 
+#include "animelogon/alc.h"
+#include "animelogon/bitmap.h"
+#include "animelogon/data.h"
 #include "animelogon/library.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
 
 namespace animelogon::files {
+
+static_assert(kMaxPictureSide == alc::kMaxImageSide, "a picture for a component is kept as large as a component's own images");
 
 bool IsFileId(std::wstring_view id) {
     if (id.size() != 64) return false;
@@ -25,6 +32,7 @@ std::wstring SoundPath(const std::wstring &id) { return Dir() + L"\\" + id + L".
 std::wstring FontPath(const std::wstring &id, const std::wstring &format) { return Dir() + L"\\" + id + L"." + format; }
 std::wstring InfoPath(const std::wstring &id) { return Dir() + L"\\" + id + L".ini"; }
 std::wstring MediaPath(const std::wstring &id, const std::wstring &format) { return Dir() + L"\\" + id + L"." + format; }
+std::wstring PicturePath(const std::wstring &id) { return Dir() + L"\\" + id + L".picture"; }
 
 std::wstring MediaFormat(const uint8_t *h, size_t size) {
     if (size < 12) return {};
@@ -67,11 +75,17 @@ bool IsShownText(const std::wstring &value) {
 }  // namespace
 
 std::string Serialize(const File &f) {
-    std::string out = f.kind == Kind::Font    ? "kind = font\r\n"
-                      : f.kind == Kind::Image ? "kind = image\r\n"
-                      : f.kind == Kind::Video ? "kind = video\r\n"
-                                              : "kind = audio\r\n";
+    std::string out = f.kind == Kind::Font      ? "kind = font\r\n"
+                      : f.kind == Kind::Image   ? "kind = image\r\n"
+                      : f.kind == Kind::Video   ? "kind = video\r\n"
+                      : f.kind == Kind::Picture ? "kind = picture\r\n"
+                                                : "kind = audio\r\n";
     out += "name = " + ToUtf8(f.name) + "\r\n";
+    if (f.kind == Kind::Picture) {
+        out += "width = " + std::to_string(f.width) + "\r\n";
+        out += "height = " + std::to_string(f.height) + "\r\n";
+        return out;
+    }
     if (f.kind == Kind::Image || f.kind == Kind::Video) {
         out += "format = " + ToUtf8(f.format) + "\r\n";
         return out;
@@ -96,6 +110,18 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
     if (text.size() >= 3 && text.substr(0, 3) == "\xEF\xBB\xBF") text.remove_prefix(3);
     File f;
     bool kind = false, seconds = false;
+    // A picture's sides: a whole number from 1 to kMaxPictureSide, written in digits alone.
+    auto side = [](const std::wstring &value, int *out) {
+        if (value.empty() || value.size() > 4 || value[0] == L'0') return false;
+        int n = 0;
+        for (wchar_t c : value) {
+            if (c < L'0' || c > L'9') return false;
+            n = n * 10 + (c - L'0');
+        }
+        if (n < 1 || n > kMaxPictureSide) return false;
+        *out = n;
+        return true;
+    };
     std::set<std::wstring> seen;
     const std::wstring all = FromUtf8(text);
     for (size_t at = 0; at < all.size();) {
@@ -114,6 +140,7 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
             else if (value == L"font") f.kind = Kind::Font;
             else if (value == L"image") f.kind = Kind::Image;
             else if (value == L"video") f.kind = Kind::Video;
+            else if (value == L"picture") f.kind = Kind::Picture;
             else return fail(L"an unknown kind");
             kind = true;
         } else if (key == L"name") {
@@ -131,11 +158,18 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
         } else if (key == L"format") {
             if (!IsFontFormat(value) && !IsImageFormat(value) && !IsVideoFormat(value)) return fail(L"an unknown format");
             f.format = value;
+        } else if (key == L"width") {
+            if (!side(value, &f.width)) return fail(L"width out of range");
+        } else if (key == L"height") {
+            if (!side(value, &f.height)) return fail(L"height out of range");
         }
         // Unknown keys are left for later versions.
     }
     if (!kind || f.name.empty()) return fail(L"a key is missing");
-    if (f.kind == Kind::Image || f.kind == Kind::Video) {
+    if (f.kind == Kind::Picture) {
+        if (!f.width || !f.height) return fail(L"a key is missing");
+        if (!f.format.empty()) return fail(L"a format of another kind");
+    } else if (f.kind == Kind::Image || f.kind == Kind::Video) {
         if (f.kind == Kind::Image ? !IsImageFormat(f.format) : !IsVideoFormat(f.format)) return fail(L"a format of another kind");
     } else if (f.kind == Kind::Audio ? !seconds : (f.family.empty() || !IsFontFormat(f.format))) {
         return fail(L"a key is missing");
@@ -167,10 +201,15 @@ bool Load(const std::wstring &id, Kind kind, File *out, std::wstring *why) {
         return false;
     }
     if (f.kind != kind && !(kind == Kind::Image && f.kind == Kind::Video)) {
-        if (why) *why = L"file " + id + (kind == Kind::Font ? L" is not a font" : kind == Kind::Audio ? L" is not a sound" : L" is not a picture or a video");
+        if (why)
+            *why = L"file " + id +
+                   (kind == Kind::Font      ? L" is not a font"
+                    : kind == Kind::Audio   ? L" is not a sound"
+                    : kind == Kind::Picture ? L" is not a picture for a component"
+                                            : L" is not a picture or a video");
         return false;
     }
-    const std::wstring path = f.kind == Kind::Audio ? SoundPath(id) : MediaPath(id, f.format);
+    const std::wstring path = f.kind == Kind::Audio ? SoundPath(id) : f.kind == Kind::Picture ? PicturePath(id) : MediaPath(id, f.format);
     if (!secure::IsTrusted(path, &reason)) {
         if (why) *why = L"file " + id + L" " + reason;
         return false;
@@ -191,6 +230,8 @@ bool LoadFont(const std::wstring &id, File *out, std::wstring *why) { return Loa
 // Kind::Image stands for either a picture or a video here (Load).
 bool LoadMedia(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Image, out, why); }
 
+bool LoadPictureInfo(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Picture, out, why); }
+
 bool LoadForPage(const std::wstring &id, File *out, std::wstring *why) {
     std::wstring media;
     if (LoadMedia(id, out, &media)) return true;
@@ -200,6 +241,84 @@ bool LoadForPage(const std::wstring &id, File *out, std::wstring *why) {
 }
 
 std::wstring PageName(const File &f) { return f.id + L"." + (f.kind == Kind::Audio ? std::wstring(L"wav") : f.format); }
+
+namespace {
+
+// A picture's header, the first bitmap::kHeaderBytes of a file `size` bytes long: the canonical layout
+// of that size (bitmap.h), each side 1 to kMaxPictureSide.
+bool PictureHeader(const uint8_t *header, uint64_t size, int *w, int *h, std::wstring *why) {
+    if (size > kMaxPictureFileBytes) return *why = L"the picture is larger than the library keeps", false;
+    if (!bitmap::ReadSize(header, bitmap::kHeaderBytes, size, w, h)) return *why = L"the picture is not a canonical bitmap of its size", false;
+    if (*w < 1 || *h < 1 || *w > kMaxPictureSide || *h > kMaxPictureSide) return *why = L"the picture is larger than the library keeps", false;
+    return true;
+}
+
+// Whether every colour of `count` bytes of B G R A pixels is at most its alpha.
+bool Premultiplied(const uint8_t *pixels, size_t count, std::wstring *why) {
+    for (size_t at = 0; at + 3 < count; at += 4)
+        if (pixels[at] > pixels[at + 3] || pixels[at + 1] > pixels[at + 3] || pixels[at + 2] > pixels[at + 3])
+            return *why = L"the picture's colours are not premultiplied", false;
+    return true;
+}
+
+}  // namespace
+
+bool IsPictureFile(const uint8_t *bytes, size_t size, int *width, int *height, std::wstring *why) {
+    std::wstring reason;
+    int w = 0, h = 0;
+    if (!bytes || size < bitmap::kHeaderBytes) reason = L"the picture is not a canonical bitmap of its size";
+    else if (PictureHeader(bytes, size, &w, &h, &reason) && Premultiplied(bytes + bitmap::kHeaderBytes, size - bitmap::kHeaderBytes, &reason)) {
+        if (width) *width = w;
+        if (height) *height = h;
+        return true;
+    }
+    if (why) *why = reason;
+    return false;
+}
+
+bool LoadPicture(const std::wstring &id, data::Picture *out, std::wstring *why) {
+    File f;
+    if (!Load(id, Kind::Picture, &f, why)) return false;
+    std::wstring reason;
+    auto fail = [&](const std::wstring &what) {
+        if (why) *why = L"file " + id + L": " + what;
+        return false;
+    };
+    // Opened once, refusing links and keeping writers out until it is closed, so the bytes read are
+    // the bytes whose size was checked: the header, then the pixels, as many as its .ini says.
+    const HANDLE file = secure::OpenPlainFile(f.path, &reason);
+    if (file == INVALID_HANDLE_VALUE) return fail(L"the picture " + reason);
+    auto read = [&](uint8_t *to, size_t size) {
+        for (size_t done = 0; done < size;) {
+            DWORD got = 0;
+            if (!ReadFile(file, to + done, (DWORD)(std::min)(size - done, (size_t)1 << 24), &got, nullptr) || !got) return false;
+            done += got;
+        }
+        return true;
+    };
+    LARGE_INTEGER size{};
+    uint8_t header[bitmap::kHeaderBytes];
+    int w = 0, h = 0;
+    std::vector<uint8_t> pixels;
+    bool ok = GetFileSizeEx(file, &size) && read(header, sizeof(header));
+    if (!ok) reason = L"the picture cannot be read";
+    else ok = PictureHeader(header, (uint64_t)size.QuadPart, &w, &h, &reason);
+    if (ok && (w != f.width || h != f.height)) ok = false, reason = L"the picture is not of the size its .ini says";
+    if (ok) {
+        pixels.resize((size_t)w * h * 4);
+        ok = read(pixels.data(), pixels.size());
+        if (!ok) reason = L"the picture cannot be read";
+    }
+    CloseHandle(file);
+    if (!ok || !Premultiplied(pixels.data(), pixels.size(), &reason)) return fail(reason);
+    if (out) {
+        out->width = w;
+        out->height = h;
+        out->id = data::PictureId(w, h, pixels.data(), pixels.size());
+        out->bgra = std::make_shared<const std::vector<uint8_t>>(std::move(pixels));
+    }
+    return true;
+}
 
 std::vector<File> Fonts() {
     std::vector<File> out;

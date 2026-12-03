@@ -15,12 +15,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <thread>
 
 #include "animelogon/alcrender.h"
 #include "animelogon/background.h"
 #include "animelogon/components.h"
+#include "animelogon/data.h"
+#include "animelogon/files.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -399,10 +402,20 @@ public:
             view->SetClock([this] { return motion_; });
             view->SetSession(true, L"");
             view->SetData(sample);
-            if (c.skin.format2)
-                view->Set(std::make_shared<alc::Instance>(c.skin.format2, c.values, alc::FolderImages(ComponentDir(c.component))),
-                          settings.clock, format);
-            else view->Set(skin::Resolve(c.skin, c.values), settings.clock, format);
+            if (c.skin.format2) {
+                auto instance = std::make_shared<alc::Instance>(c.skin.format2, c.values, alc::FolderImages(ComponentDir(c.component)));
+                // The pictures its <picture> settings name, from the library, as the lock screen reads them.
+                std::shared_ptr<std::map<std::wstring, data::Picture>> chosen;
+                for (const std::wstring &id : instance->pictures())
+                    if (data::Picture p; files::LoadPicture(id, &p)) {
+                        if (!chosen) chosen = std::make_shared<std::map<std::wstring, data::Picture>>();
+                        (*chosen)[alc::PictureValue(id)] = std::move(p);
+                    }
+                view->SetPictures(std::move(chosen));
+                view->Set(std::move(instance), settings.clock, format);
+            } else {
+                view->Set(skin::Resolve(c.skin, c.values), settings.clock, format);
+            }
             view->Tick(Clock(0.0), utc0_);
             views_.push_back(std::move(view));
         }

@@ -23,6 +23,8 @@ constexpr ULONGLONG kAnalyseMs = 8;
 bool ResolveInstance(const Library &library, const theme::Instance &i, skin::Resolved *out) {
     skin::Skin skin;
     if (!library.LoadSkin(i.ref, &skin)) return false;
+    // Drawn on the theme page's stage, where a <picture> with none chosen shows the sample.
+    skin.samples = true;
     skin::Values values;
     for (const auto &[key, value] : i.sets)
         if (skin::Accepts(skin, key, value)) values[key] = value;
