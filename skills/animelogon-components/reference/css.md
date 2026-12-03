@@ -15,10 +15,15 @@ What a format 2 component's markup may be styled with: in an element's `style` a
 
 ## Selectors and rules
 
-- Element names, `.class`, `#id`, `*`; descendant, `>`, `+` and `~` combinators; specificity and inheritance as in CSS. No attribute selectors, nesting or `!important`.
+- Element names, `.class`, `#id`, `*`; descendant, `>`, `+` and `~` combinators; specificity and inheritance as in CSS. No attribute selectors, nesting or `!important`. A selector chains at most 16 compound selectors (`.a > p span` is three); a longer one is refused.
 - `:first-child` `:last-child` `:only-child` `:nth-child()` `:nth-last-child()` `:not()`; `:hover` `:active` `:focus` `:focus-visible` `:focus-within` on buttons and sliders, `:state(pending)` on a button whose backend has not answered.
 - `::before` and `::after`.
 - `@keyframes`. Not `@media`, `@font-face` or `@import` (a font setting, or a font the theme carries; `<import>`).
+
+## Limits
+
+- A value with its `var()` filled in holds at most 16384 characters, and filling one value in replaces at most 1024 `var()`, those in the custom properties it reads included. Past either, the value is invalid when computed, as one whose `var()` names no property: a property takes its inherited or initial value, a custom property has none.
+- Styling all the elements of one evaluation has a bound on its work (each selector tried at each element, each element a combinator looks at, each declaration applied, custom properties and filled-in values all count). Once it is reached, the sheet and the elements' own styles no longer apply, and the elements left have only what they inherit and the default styles.
 
 ## Boxes
 

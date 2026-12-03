@@ -348,13 +348,24 @@ bool MakeCssReference(std::wstring *out, std::vector<std::wstring> *missing) {
          L"the `<style>` sheet is written as it is, with no expressions.\n\n";
     s += L"## Selectors and rules\n\n";
     s += L"- Element names, `.class`, `#id`, `*`; descendant, `>`, `+` and `~` combinators; specificity and "
-         L"inheritance as in CSS. No attribute selectors, nesting or `!important`.\n";
+         L"inheritance as in CSS. No attribute selectors, nesting or `!important`. A selector chains at most " +
+         std::to_wstring(css::kMaxCompounds) + L" compound selectors (`.a > p span` is three); a longer one is refused.\n";
     s += L"- `:first-child` `:last-child` `:only-child` `:nth-child()` `:nth-last-child()` `:not()`; `:hover` "
          L"`:active` `:focus` `:focus-visible` `:focus-within` on buttons and sliders, `:state(pending)` on a "
          L"button whose backend has not answered.\n";
     s += L"- `::before` and `::after`.\n";
     s += L"- `@keyframes`. Not `@media`, `@font-face` or `@import` (a font setting, or a font the theme carries; "
          L"`<import>`).\n";
+    // The limits come from the style module's own constants, so this page changes with them.
+    s += L"\n## Limits\n\n";
+    s += L"- A value with its `var()` filled in holds at most " + std::to_wstring(css::kMaxFilled) +
+         L" characters, and filling one value in replaces at most " + std::to_wstring(css::kMaxFills) +
+         L" `var()`, those in the custom properties it reads included. Past either, the value is invalid when computed, as one "
+         L"whose `var()` names no property: a property takes its inherited or initial value, a custom property has none.\n";
+    s += L"- Styling all the elements of one evaluation has a bound on its work (each selector tried at each element, each "
+         L"element a combinator looks at, each declaration applied, custom properties and filled-in values all count). Once "
+         L"it is reached, the sheet and the elements' own styles no longer apply, and the elements left have only what they "
+         L"inherit and the default styles.\n";
 
     const std::vector<std::wstring> names = css::PropertyNames();
     const wchar_t *const order[] = {L"Boxes", L"Placing", L"Flex layout", L"Borders and corners", L"Words", L"Backgrounds", L"Effects",
