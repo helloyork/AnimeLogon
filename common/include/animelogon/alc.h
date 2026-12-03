@@ -317,6 +317,9 @@ enum class Resize { Scale, None, Free };
 struct PanelInfo {
     Resize resize = Resize::Scale;
     std::wstring label;  // its `label`, when written as words
+    // Its placement attributes written as plain values (anchor="center", size="6"), by name: what the
+    // theme page shows of a panel the markup does not draw now, as one inside an {#if} that is false.
+    std::map<std::wstring, std::wstring> written;
 };
 
 // A key the component takes (<permissions><keys key="space" action={...} description="..."/>):
