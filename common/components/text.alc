@@ -181,9 +181,12 @@
   .wrap { max-width: var(--max); white-space: normal; overflow-wrap: break-word; line-height: var(--leading); }
   /* An outlined title: only an outline round the letters, in their colour (--ink), as wide as the
      outline setting says (--stroke, in em of the title). A gradient title: transparent, so that its
-     background shows in its letters. */
+     background shows in its letters -- a background reaching above its capitals and below its
+     baseline (padding taken back by as much margin, so that nothing moves), since its box ends at
+     them and a background is painted only in its box: without that, letters' descenders ("g",
+     "置"'s bottom stroke) are left out. */
   .hollow { color: transparent; -webkit-text-stroke: var(--stroke) var(--ink); }
-  .clear { color: transparent; }
+  .clear { color: transparent; padding: 0.3em 0; margin: -0.3em 0; }
 
   /* The shade: a soft glow fading out well past the words, or a plate around them. */
   .glow::before, .plate::before { content: ""; position: absolute; z-index: -1; opacity: var(--shade); }
