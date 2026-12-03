@@ -14,11 +14,15 @@
 namespace app {
 
 int RunAgent();
+// What is playing in this person's session, for the settings app's previews: read with its title,
+// artist, album and app as the agent reads it for the logon screen, on a thread of its own that runs
+// while previews keep asking. With `cover`, its cover as well, decoded as the agent decodes it: none
+// while nothing plays, or the app gives none, or it has not been read yet.
 class PreviewMedia {
 public:
     PreviewMedia();
     ~PreviewMedia();
-    animelogon::data::Media Get(bool enabled, bool *ready = nullptr);
+    animelogon::data::Media Get(bool enabled, bool *ready = nullptr, animelogon::data::Picture *cover = nullptr);
 private:
     struct State;
     std::unique_ptr<State> s_;

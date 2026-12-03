@@ -650,6 +650,12 @@ Resolved Resolve(const Skin &skin, const Values &values);
 // format: a picture that does not show the clock settings someone chose. Format 1 fills in its
 // words where it is drawn, from the style and format given there, and resolves the same either way.
 Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format);
+// The same, with a format 2 component reading `data` in place of the made-up data previews show, and
+// `user` as the name of the person signed in (Session.user): as that person's own lock screen would
+// show it now -- the settings app's lock-screen preview. Format 1 reads its data where it is drawn,
+// and resolves the same either way.
+Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format,
+                 const data::Snapshot &data, const std::wstring &user);
 bool operator==(const Resolved &a, const Resolved &b);
 bool SamePanel(const Panel &a, const Panel &b);
 inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }

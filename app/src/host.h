@@ -38,6 +38,9 @@
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
 
+// The logon screen's own reader of the machine and its network (overlay/src/machinefeed.h).
+class MachineFeed;
+
 namespace app {
 
 class Host {
@@ -298,10 +301,21 @@ private:
     // preview's (`lock`) is apart from the theme page's, and one with sound (`audio`) from one without.
     std::wstring SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio,
                           const animelogon::WallpaperInfo **plugin = nullptr);
-    // What the lock-screen preview draws components with, as this person's own lock screen would:
-    // the battery now, and what is playing in this session if settings.ini's `media` allows it.
-    // `ready` is false until what is playing has been read once (it is read on a thread of its own).
+    // What the lock-screen preview draws components with, format 1 and format 2 alike, as this
+    // person's own lock screen would: the battery now; what is playing in this session, with its
+    // cover, if settings.ini's `media` allows it; Caps Lock and the input language; their account
+    // picture; and the machine's counters and network as far as the theme shown reads them
+    // (LockReads). What this window does not read is as previews make it up (LockSnapshot): the
+    // volume, the brightness and the wallpaper's music, which the preview only plays at changing
+    // (locksession.h); and the notifications, the calendar and focus, which Windows gives only where
+    // the person allowed it under Privacy & security, and which a preview does not ask for. `ready`
+    // is false until what is playing and what the theme reads of the machine have been read once
+    // (each on a thread of its own).
     animelogon::data::Snapshot LockData(bool *ready);
+    // What the lock-screen preview's theme reads of the machine (its counters; when Windows started
+    // and whether a restart waits) and of its network, for LockData to read it: from the theme's
+    // entrance.json, which the preview asks for first. Starts reading afresh when that changes.
+    void LockReads(bool machine, bool network, bool boot);
     // The lock-screen preview's components that take input (locksession.h) for theme `id` at the size
     // `query` names (w=, h=, and r= the theme's revision), made the first time the page asks for one
     // of their frames or sends an input, and given the machine's data again every half second. Null
@@ -407,6 +421,13 @@ private:
     // The account picture the lock-screen preview shows (LockData), and the file it was read from.
     userpictures::Stamp accountStamp_;
     animelogon::data::Picture accountPicture_;
+    // The machine and its network as the lock-screen preview's theme reads them (LockReads), what of
+    // that has been read (data::Part bits: kMachinePart, kBootPart, kNetworkPart), and when LockData
+    // was last asked for: let go once nothing has asked for half a minute.
+    std::unique_ptr<MachineFeed> machineFeed_;
+    bool readsMachine_ = false, readsNetwork_ = false, readsBoot_ = false;
+    unsigned machineKnown_ = 0;
+    ULONGLONG lockAsked_ = 0;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker
     // writes only the atomics and, before it says it is done, importResults_.

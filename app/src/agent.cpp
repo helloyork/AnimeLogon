@@ -279,25 +279,63 @@ bool Carry(const GlobalSystemMediaTransportControlsSessionManager &manager, cons
 
 struct PreviewMedia::State {
     std::mutex mutex;
-    std::atomic<ULONGLONG> wanted{0};
+    // Until when what plays, and its cover, are still wanted (GetTickCount64).
+    std::atomic<ULONGLONG> wanted{0}, coverWanted{0};
     std::atomic<bool> ready{false};
     data::Media media;
+    data::Picture cover;
     HANDLE stop = CreateEventW(nullptr,TRUE,FALSE,nullptr);
     std::thread worker;
     State() {
         worker=std::thread([this] {
             const HRESULT com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
             GlobalSystemMediaTransportControlsSessionManager manager{nullptr};
+            // The cover as the agent keeps it (RunAgent): which track it is of, when it was looked at,
+            // a hash of the thumbnail's bytes, so that one that has not changed is not decoded again.
+            std::wstring coverTrack;
+            ULONGLONG coverTrackAt=0, coverAt=0;
+            uint64_t coverRaw=0;
+            data::Picture read;
             while (WaitForSingleObject(stop,500) == WAIT_TIMEOUT) {
                 data::Media next;
-                const bool active=wanted.load() > GetTickCount64();
+                const ULONGLONG tick=GetTickCount64();
+                const bool active=wanted.load() > tick;
+                const bool covers=active && coverWanted.load() > tick;
+                GlobalSystemMediaTransportControlsSessionMediaProperties properties{nullptr};
                 try {
                     if (active) {
                         if (!manager) manager=GlobalSystemMediaTransportControlsSessionManager::RequestAsync().get();
-                        next=Read(manager,false);
+                        next=Read(manager,true,covers ? &properties : nullptr);
                     } else manager=nullptr;
-                } catch (...) { manager=nullptr; }
-                std::lock_guard<std::mutex> lock(mutex); media=std::move(next); ready=active;
+                } catch (...) { manager=nullptr; next={}; properties=nullptr; }
+                if (!covers || next.state == data::MediaState::None || !properties) {
+                    coverTrack.clear();
+                    coverRaw=0;
+                    read={};
+                } else {
+                    const std::wstring track=next.title + L"\n" + next.artist + L"\n" + next.album + L"\n" + next.app;
+                    if (track != coverTrack) {
+                        coverTrack=track;
+                        coverTrackAt=tick;
+                        coverAt=0;
+                    }
+                    if (!coverAt || tick - coverAt >= (tick - coverTrackAt < kCoverSettlingMs ? kTickMs : kCoverMs)) {
+                        coverAt=tick;
+                        std::vector<uint8_t> bytes;
+                        try { bytes=ThumbnailBytes(properties); } catch (...) {}
+                        const uint64_t raw=bytes.empty() ? 0 : data::PictureId(0, 0, bytes.data(), bytes.size());
+                        if (raw != coverRaw) {
+                            coverRaw=raw;
+                            read=bytes.empty() ? data::Picture{} : userpictures::Decode(bytes.data(), bytes.size(), nullptr);
+                        }
+                    }
+                }
+                std::lock_guard<std::mutex> lock(mutex);
+                media=std::move(next);
+                cover=read;
+                // Ready once what is wanted now has been read: a cover wanted only since this round
+                // began is read in the next.
+                ready=active && (covers || coverWanted.load() <= GetTickCount64());
             }
             manager=nullptr; if (SUCCEEDED(com)) CoUninitialize();
         });
@@ -306,13 +344,17 @@ struct PreviewMedia::State {
 };
 PreviewMedia::PreviewMedia() = default;
 PreviewMedia::~PreviewMedia() = default;
-data::Media PreviewMedia::Get(bool enabled, bool *ready) {
-    if (!enabled) { if (s_) s_->wanted=0; if (ready) *ready=true; return {}; }
+data::Media PreviewMedia::Get(bool enabled, bool *ready, data::Picture *cover) {
+    if (cover) *cover = {};
+    if (!enabled) { if (s_) s_->wanted=s_->coverWanted=0; if (ready) *ready=true; return {}; }
     if (!s_) s_=std::make_unique<State>();
     const auto now=GetTickCount64();
     if (s_->wanted.exchange(now+1500) <= now) s_->ready=false;
+    if (cover && s_->coverWanted.exchange(now+1500) <= now) s_->ready=false;
     if (ready) *ready=s_->ready.load();
-    std::lock_guard<std::mutex> lock(s_->mutex); return s_->media;
+    std::lock_guard<std::mutex> lock(s_->mutex);
+    if (cover) *cover=s_->cover;
+    return s_->media;
 }
 
 int RunAgent() {
