@@ -12,6 +12,11 @@
 //       The same for a web wallpaper's folder, into <drive>:\AnimeLogon\Import\<12 hex digits> when
 //       the library is on a drive of its own, as the settings window does; its still is drawn by
 //       the web\web.exe beside this program.
+//   import_cli sound|page-file <file> [<import dir>]
+//       Stages a sound, or a picture or video for a web wallpaper's file property, as the settings
+//       window does when such a property is given a file, and prints the directory and the id the
+//       property's value names. The elevated helper then installs it: animelogon.exe --commit-file
+//       <dir> audio (image, video: as printed).
 //   import_cli export <theme id> <out.altheme>
 //       Exports an installed theme with this machine's settings.ini overrides, as the settings
 //       window does. A video wallpaper with sound goes in as one MP4 with its H.264 track and
@@ -34,6 +39,7 @@
 #include <cstdio>
 #include <string>
 
+#include "animelogon/files.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 
@@ -52,6 +58,7 @@ namespace {
 int Usage() {
     std::fwprintf(stderr,
                   L"usage: import_cli media|package|component|web <file or folder> [<import dir>]\n"
+                  L"       import_cli sound|page-file <file> [<import dir>]\n"
                   L"       import_cli export <theme id> <out.altheme>\n"
                   L"       import_cli commit <import dir> <data dir>\n"
                   L"       import_cli export-from <data dir> <theme id> <out.altheme> [<instance>.<key>=<value> ...]\n");
@@ -88,6 +95,24 @@ int Stage(const std::wstring &what, const std::wstring &file, std::wstring dir) 
     return 0;
 }
 
+// A file a web wallpaper's file property is given: a sound kept as the library keeps sounds, or a
+// picture or video kept as it is.
+int StageFile(const std::wstring &what, const std::wstring &file, std::wstring dir) {
+    if (dir.empty()) dir = staging::NewImportDir(what == L"page-file");
+    else CreateDirectoryW(dir.c_str(), nullptr);
+    if (dir.empty()) return Refused(L"no import directory");
+    std::wstring id, kind = L"audio";
+    double seconds = 0;
+    const staging::Result r = what == L"sound" ? staging::Sound(file, dir, files::kMaxSoundSeconds, &id, &seconds)
+                                               : staging::PageFile(file, dir, true, true, &id, &kind);
+    if (!r.ok) {
+        secure::RemoveTree(dir);
+        return Refused(r.error);
+    }
+    std::wprintf(L"staged \"%s\" (%s, id %s) in %s\n", r.name.c_str(), kind.c_str(), id.c_str(), dir.c_str());
+    return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t **argv) {
@@ -100,6 +125,8 @@ int wmain(int argc, wchar_t **argv) {
     int code = 2;
     if ((what == L"media" || what == L"package" || what == L"component" || what == L"scene" || what == L"web") && argc <= 4) {
         code = Stage(what, argv[2], argc == 4 ? argv[3] : L"");
+    } else if ((what == L"sound" || what == L"page-file") && argc <= 4) {
+        code = StageFile(what, argv[2], argc == 4 ? argv[3] : L"");
     } else if (what == L"export" && argc == 4) {
         std::wstring error;
         code = exporter::Export(argv[2], LoadSettings(false), argv[3], &error) ? 0 : Refused(error);

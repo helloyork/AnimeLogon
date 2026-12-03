@@ -106,7 +106,8 @@ bool WebStills::Tick(bool allowed) {
     const bool settled = (sight_.content() && now - sight_.content() >= kSettleMs) || sight_.Steady(now);
     if (!settled && now - started_ < kGiveUpMs) return false;
     if (latest_.empty()) {
-        Fail(L"the page drew nothing in fifteen seconds");
+        const std::wstring said = host_->Said();
+        Fail(L"the page drew nothing in fifteen seconds" + (said.empty() ? std::wstring() : L" (" + said + L")"));
         return false;
     }
     const std::wstring dir = StillsDir();

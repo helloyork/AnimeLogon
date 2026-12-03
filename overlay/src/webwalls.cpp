@@ -181,7 +181,8 @@ bool WebWalls::Tick(bool draw, int fps) {
             Fail(r.id, why);
             changed = true;
         } else if (!r.fade && now - r.started > kPrepareMs) {
-            Fail(r.id, L"the page showed nothing within fifteen seconds");
+            const std::wstring said = r.host->Said();
+            Fail(r.id, L"the page showed nothing within fifteen seconds" + (said.empty() ? std::wstring() : L" (" + said + L")"));
             changed = true;
         }
     }
@@ -269,10 +270,8 @@ size_t WebWalls::Audio(const std::wstring &id, float *out, size_t frames) {
     for (Run &r : runs_)
         if (r.id == id && r.host && r.active && !r.failed) {
             // Chromium mixes at 48 kHz, as the audio system plays; anything else is not played.
-            float scratch[256 * 2];
             if (r.host->Rate() != 48000) {
-                while (r.host->Audio(scratch, 256) == 256) {
-                }
+                r.host->Discard();
                 return 0;
             }
             return r.host->Audio(out, frames);

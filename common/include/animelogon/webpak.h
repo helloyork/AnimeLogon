@@ -28,6 +28,7 @@ constexpr uint64_t kMaxBytes = 2ull << 30;      // a whole pack
 constexpr uint64_t kMaxFileBytes = 1ull << 30;  // one file in it
 constexpr uint32_t kMaxFiles = 20000;
 constexpr size_t kMaxPathBytes = 512;
+constexpr int kMaxDepth = 32;  // folders within folders that Pack goes into
 
 struct Entry {
     std::string path;     // as stored

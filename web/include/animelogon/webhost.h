@@ -45,6 +45,9 @@ struct Options {
     bool ignoreGpuBlocklist = false;  // use the graphics card even where Chromium refuses it
     int processes = 10;
     unsigned long long memory = 3ull << 30;
+    // The most of the whole processor its processes may use together, 1..100 (0: no cap), so that a
+    // heavy page leaves the screen it is on, and the machine, room to answer.
+    int cpuPercent = 50;
     std::wstring program;           // web.exe; empty: web\web.exe beside the running program
     // What the page's file properties name (PageFiles), at most 16, which it reads at
     // animelogon-files/<name> beside its page or at file:///animelogon-files/<name> (PageFileUrl).
@@ -90,6 +93,9 @@ public:
     // Whether the run has failed, and how; `why` says what web.exe or the job reported.
     // `heartbeatMs`: how long web.exe's main thread may stay silent once it has started.
     Failure Failed(std::wstring *why, unsigned heartbeatMs = 2000);
+    // What web.exe last said went wrong, if anything, though the run goes on: frames of Chromium's it
+    // could not take, say, for a run that shows nothing. Empty when it said nothing.
+    std::wstring Said() const;
 
     void SetPaused(bool paused);
     void SetFps(int fps);
@@ -104,6 +110,8 @@ public:
     void SetProperties(const std::string &json);
     // Sound written since the last call, interleaved stereo float at Rate(); at most `frames`.
     size_t Audio(float *out, size_t frames);
+    // Drops the sound written so far, unread.
+    void Discard();
     int Rate() const;
     std::vector<Region> Regions() const;
     int width() const;
@@ -113,6 +121,13 @@ private:
     struct State;
     std::unique_ptr<State> s_;
 };
+
+// Takes sound from a ring of `ringFrames` interleaved stereo frames that web.exe writes into: what it
+// says it has `written` in all since `*read`, at most `frames`, into `out`, and moves `*read` on.
+// `written` is web.exe's word, and a page may have taken web.exe over: a count that went back is
+// taken as where reading goes on from, one more than a ring ahead loses what the ring no longer
+// holds, and nothing is read outside the ring or written outside `out` whatever it says.
+size_t TakeSound(const float *ring, size_t ringFrames, long long written, unsigned long long *read, float *out, size_t frames);
 
 // Where web.exe is installed beside a program: <its folder>\web\web.exe.
 std::wstring Program();
