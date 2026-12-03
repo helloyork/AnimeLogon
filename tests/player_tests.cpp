@@ -926,6 +926,33 @@ TEST(BundledWallpaperIsWhatInstallExeDescribes) {
 
 // The settings app's transcoder (config/src/transcode.h): the decisions it makes, which need no
 // codec.
+TEST(TranscoderReadsTheFrameRateFromTheFramesTimestamps) {
+    // 60 frames a second in a WebM's whole milliseconds: 0, 17, 33, 50, 67, 83, 100... (100 ns units).
+    std::vector<LONGLONG> webm;
+    for (int i = 0; i < 120; ++i) webm.push_back((LONGLONG)std::lround(i * 1000.0 / 60) * 10000);
+    UINT32 num = 0, den = 0;
+    CHECK(transcode::FrameRateFromTimes(webm, &num, &den) && num == 60 && den == 1);
+    // What the reader made up for it, 30, is wrong; 59.94 against 60 is not.
+    CHECK(transcode::RatesDiffer(30, 1, 60, 1));
+    CHECK(!transcode::RatesDiffer(60000, 1001, 60, 1));
+    CHECK(transcode::RatesDiffer(0, 0, 60, 1));
+    // NTSC film in coded order, B-frames ahead of the pictures they come between.
+    std::vector<LONGLONG> film;
+    for (int i = 0; i < 48; ++i) film.push_back((LONGLONG)std::llround(i * 10000000.0 * 1001 / 24000));
+    for (size_t i = 1; i + 1 < film.size(); i += 3) std::swap(film[i], film[i + 1]);
+    CHECK(transcode::FrameRateFromTimes(film, &num, &den) && num == 24000 && den == 1001);
+    // A pause of a second in a 30 fps recording is left out of the rate.
+    std::vector<LONGLONG> paused;
+    for (int i = 0; i < 60; ++i) paused.push_back(i * 333333LL + (i >= 30 ? 10000000LL : 0));
+    CHECK(transcode::FrameRateFromTimes(paused, &num, &den) && num == 30 && den == 1);
+    // An odd rate stays as it is, in thousandths.
+    std::vector<LONGLONG> odd;
+    for (int i = 0; i < 40; ++i) odd.push_back((LONGLONG)std::llround(i * 1e7 / 37.5));
+    CHECK(transcode::FrameRateFromTimes(odd, &num, &den) && num == 37500 && den == 1000);
+    // Too few frames to say.
+    CHECK(!transcode::FrameRateFromTimes({0, 166667, 333333}, &num, &den));
+}
+
 TEST(TranscoderChoosesItsPathAndSettings) {
     using transcode::Path;
     // 0.12 bits per pixel per frame, within 4..60 Mbit/s.

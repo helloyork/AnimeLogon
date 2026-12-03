@@ -47,6 +47,50 @@ UINT32 KeyFrameInterval(UINT32 fpsNum, UINT32 fpsDen) {
     return std::max<UINT32>(1, (UINT32)std::lround((double)fpsNum / fpsDen));
 }
 
+bool FrameRateFromTimes(std::vector<LONGLONG> times, UINT32 *num, UINT32 *den) {
+    std::sort(times.begin(), times.end());
+    times.erase(std::unique(times.begin(), times.end()), times.end());
+    if (times.size() < 8) return false;
+    std::vector<LONGLONG> gaps;
+    for (size_t i = 1; i < times.size(); ++i) gaps.push_back(times[i] - times[i - 1]);
+    std::vector<LONGLONG> sorted = gaps;
+    std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+    const LONGLONG median = sorted[sorted.size() / 2];
+    if (median <= 0) return false;
+    // The gaps near the commonest one, averaged: a WebM's timestamps are whole milliseconds, so 60
+    // frames a second come 16, 17 and 17 ms apart; a pause or a dropped frame is left out.
+    double sum = 0;
+    size_t steady = 0;
+    for (LONGLONG g : gaps)
+        if (std::llabs(g - median) * 2 <= median) sum += (double)g, ++steady;
+    if (steady * 2 < gaps.size()) return false;
+    const double fps = 1e7 * (double)steady / sum;
+    static constexpr std::pair<UINT32, UINT32> kCommon[] = {
+        {24000, 1001}, {24, 1}, {25, 1}, {30000, 1001}, {30, 1}, {48, 1}, {50, 1}, {60000, 1001}, {60, 1},
+        {72, 1}, {90, 1}, {100, 1}, {120000, 1001}, {120, 1}, {144, 1}, {165, 1}, {240, 1}};
+    // The nearest common rate within 0.5 %: 60 and 59.94 are both that close to 60.01.
+    const std::pair<UINT32, UINT32> *nearest = nullptr;
+    double best = 0;
+    for (const auto &rate : kCommon) {
+        const double common = (double)rate.first / rate.second, off = std::abs(fps - common);
+        if (off <= common * 0.005 && (!nearest || off < best)) nearest = &rate, best = off;
+    }
+    if (nearest) {
+        *num = nearest->first;
+        *den = nearest->second;
+        return true;
+    }
+    *num = (UINT32)std::lround(fps * 1000);
+    *den = 1000;
+    return *num > 0;
+}
+
+bool RatesDiffer(UINT32 aNum, UINT32 aDen, UINT32 bNum, UINT32 bDen) {
+    if (!aNum || !aDen || !bNum || !bDen) return true;
+    const double a = (double)aNum / aDen, b = (double)bNum / bDen;
+    return std::abs(a - b) > b * 0.03;
+}
+
 bool StartsOnHardware(Path path, bool hasHardwareEncoder) { return path != Path::Cpu && hasHardwareEncoder; }
 
 bool RetriesOnCpu(Path path, bool cancelled, bool sourceFault) {
@@ -225,6 +269,30 @@ LONGLONG Duration(IMFSourceReader *reader) {
         d = (LONGLONG)v.uhVal.QuadPart;
     PropVariantClear(&v);
     return d;
+}
+
+// The frame rate the source's first frames come at, read from their timestamps without decoding
+// them (FrameRateFromTimes). A container may give none, and the reader then makes one up: a WebM's
+// VP9 at 60 frames a second comes up as 30.
+bool MeasureFrameRate(const Source &source, UINT32 *num, UINT32 *den) {
+    ComPtr<IMFSourceReader> reader;
+    if (FAILED(OpenReader(source, nullptr, &reader))) return false;
+    reader->SetStreamSelection((DWORD)MF_SOURCE_READER_ALL_STREAMS, FALSE);
+    reader->SetStreamSelection(kVideo, TRUE);
+    ComPtr<IMFMediaType> native;
+    if (FAILED(reader->GetNativeMediaType(kVideo, 0, &native)) || FAILED(reader->SetCurrentMediaType(kVideo, nullptr, native.Get())))
+        return false;
+    std::vector<LONGLONG> times;
+    for (int i = 0; i < 240 && times.size() < 120; ++i) {
+        DWORD flags = 0;
+        LONGLONG ts = 0;
+        ComPtr<IMFSample> sample;
+        if (FAILED(reader->ReadSample(kVideo, 0, nullptr, &flags, &ts, &sample)) || (flags & MF_SOURCE_READERF_ERROR) ||
+            (flags & MF_SOURCE_READERF_ENDOFSTREAM))
+            break;
+        if (sample) times.push_back(ts);
+    }
+    return FrameRateFromTimes(std::move(times), num, den);
 }
 
 // The source's video as the log names it: codec, profile and level as the file gives them, size
@@ -826,6 +894,16 @@ bool EncodeVideo(const Source &source, const std::wstring &videoPath, Gpu *gpu, 
     Frame frame;
     UINT32 fpsNum = 0, fpsDen = 1;
     if (!ConfigureVideo(reader.Get(), &frame, &fpsNum, &fpsDen, failure)) return false;
+    // The rate the frames really come at, where the container's differs: it sets the H.264 track's
+    // rate, its bit rate and the 60 fps limit below.
+    {
+        UINT32 num = 0, den = 0;
+        if (MeasureFrameRate(source, &num, &den) && RatesDiffer(fpsNum, fpsDen, num, den)) {
+            ALOG(L"transcode: the source says %u/%u fps, but its frames come at %u/%u", fpsNum, fpsDen, num, den);
+            fpsNum = num;
+            fpsDen = den;
+        }
+    }
     ComPtr<IMFMediaType> native;
     const bool fullRange = SUCCEEDED(reader->GetNativeMediaType(kVideo, 0, &native)) &&
                            MFGetAttributeUINT32(native.Get(), MF_MT_VIDEO_NOMINAL_RANGE, 0) == MFNominalRange_0_255;

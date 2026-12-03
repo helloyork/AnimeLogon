@@ -72,7 +72,8 @@ bool FindText(const Component &component, const std::vector<int> &order, const s
 // where args has none). `args` is a table or nil.
 std::wstring Words(const Component &component, std::wstring_view language, const std::wstring &key, const expr::Value &args);
 std::wstring Words(const Component &component, const std::vector<int> &order, const std::wstring &key, const expr::Value &args);
-// The same, as t() returns it: nil for a key that is neither text nor a number.
+// The same, as t() returns it: nil for a key that is neither text nor a number, and for words longer
+// than expr::kMaxString, as every string an expression makes.
 expr::Value Translate(const Component &component, std::wstring_view language, const expr::Value &key, const expr::Value &args);
 expr::Value Translate(const Component &component, const std::vector<int> &order, const expr::Value &key, const expr::Value &args);
 
@@ -90,6 +91,8 @@ std::vector<std::wstring> Placeholders(std::wstring_view text);
 // `text` with each placeholder replaced by args' field of that name, as text (expr::ToText); one args
 // has no such field for is left as written.
 std::wstring Fill(std::wstring_view text, const expr::Value &args);
+// The same into `out`; false, as soon as it is known, when it would be longer than `most` characters.
+bool Fill(std::wstring_view text, const expr::Value &args, size_t most, std::wstring *out);
 
 // The CLDR plural categories, in their order: zero one two few many other.
 bool IsPluralCategory(std::wstring_view word);

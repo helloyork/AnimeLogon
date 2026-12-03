@@ -1,0 +1,279 @@
+#include "updates.h"
+
+#include <windows.h>
+#include <winhttp.h>
+
+#include <algorithm>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "animelogon/log.h"
+#include "animelogon/text.h"
+#include "json.h"
+
+#pragma comment(lib, "winhttp.lib")
+
+namespace updates {
+
+using animelogon::Format;
+
+const Place kGitHub{L"api.github.com", L"/repos/helloyork/AnimeLogon/releases/latest",
+                    L"https://github.com/helloyork/AnimeLogon/releases/download/",
+                    L"https://github.com/helloyork/AnimeLogon/releases/tag/",
+                    L"https://github.com/helloyork/AnimeLogon/releases"};
+const Place kGitCode{L"api.gitcode.com", L"/api/v5/repos/nominaawa/AnimeLogon/releases/latest",
+                     L"https://gitcode.com/nominaawa/AnimeLogon/releases/download/",
+                     L"https://gitcode.com/nominaawa/AnimeLogon/releases/",
+                     L"https://gitcode.com/nominaawa/AnimeLogon/releases"};
+
+namespace {
+
+constexpr const wchar_t *kUserKey = L"Software\\AnimeLogon";
+constexpr const wchar_t *kSwitch = L"CheckForUpdates";
+// A release's answer is a few tens of kilobytes, most of it its notes.
+constexpr size_t kMostBytes = 2u << 20;
+
+std::wstring SetupName(const std::wstring &version) { return L"AnimeLogon-" + version + L"-setup.exe"; }
+
+std::wstring Plain(const std::array<int, 3> &v) { return Format(L"%d.%d.%d", v[0], v[1], v[2]); }
+
+const wchar_t *HostOf(const Place &place) { return &place == &kGitCode ? L"gitcode.com" : L"github.com"; }
+
+}  // namespace
+
+bool ParseVersion(std::wstring_view text, bool suffixed, std::array<int, 3> *out) {
+    if (!text.empty() && (text[0] == L'v' || text[0] == L'V')) text.remove_prefix(1);
+    std::array<int, 3> v{};
+    size_t i = 0;
+    for (int part = 0; part < 3; ++part) {
+        if (part && (i >= text.size() || text[i++] != L'.')) return false;
+        const size_t start = i;
+        long n = 0;
+        while (i < text.size() && text[i] >= L'0' && text[i] <= L'9' && i - start < 6) n = n * 10 + (text[i++] - L'0');
+        if (i == start) return false;
+        v[part] = (int)n;
+    }
+    if (i != text.size() && !(suffixed && text[i] == L'-' && i + 1 < text.size())) return false;
+    *out = v;
+    return true;
+}
+
+bool Newer(std::wstring_view released, std::wstring_view own) {
+    std::array<int, 3> r{}, o{};
+    if (!ParseVersion(released, false, &r)) return false;
+    if (!ParseVersion(own, true, &o)) return true;  // a build without a version: anything released is newer
+    return r > o;
+}
+
+bool ReadRelease(std::wstring_view text, Release *out) {
+    json::Value v;
+    if (!json::Parse(text, &v) || !v.IsObject()) return false;
+    if (v[L"prerelease"].Bool() || v[L"draft"].Bool()) return false;
+    std::array<int, 3> numbers{};
+    if (!ParseVersion(v[L"tag_name"].Str(), false, &numbers)) return false;
+    Release r;
+    r.version = Plain(numbers);
+    const std::wstring setup = SetupName(r.version);
+    for (const json::Value &asset : v[L"assets"].Items())
+        if (asset[L"name"].Str() == setup) r.setup = true;
+    *out = std::move(r);
+    return true;
+}
+
+std::wstring DownloadLink(const Place &place, const std::wstring &version) {
+    return std::wstring(place.downloadBase) + L"v" + version + L"/" + SetupName(version);
+}
+
+std::wstring PageLink(const Place &place, const std::wstring &version) { return std::wstring(place.pageBase) + L"v" + version; }
+
+// --- the check -------------------------------------------------------------------------------
+
+struct Check::State {
+    std::wstring agent;
+    std::mutex m;
+    bool stopping = false;
+    // Requests waiting on the network, which ~Check closes to end them: WinHTTP ends a blocked call
+    // on a request whose handle is closed. Whoever takes one out of the list closes it.
+    std::vector<HINTERNET> requests;
+    Answer answer;
+    std::thread thread;
+
+    // GET `url` (https only). With `probe`, only its first byte is asked for and nothing is read:
+    // whether it answers is the point. False when it could not be reached, with WinHTTP's `error`.
+    bool Get(const std::wstring &url, bool probe, DWORD *status, std::string *body, DWORD *error) {
+        *error = ERROR_SUCCESS;
+        URL_COMPONENTS parts{};
+        parts.dwStructSize = sizeof(parts);
+        wchar_t host[256] = {}, path[2048] = {};
+        parts.lpszHostName = host;
+        parts.dwHostNameLength = ARRAYSIZE(host);
+        parts.lpszUrlPath = path;
+        parts.dwUrlPathLength = ARRAYSIZE(path);
+        if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS) {
+            *error = ERROR_INVALID_PARAMETER;
+            return false;
+        }
+        HINTERNET session = WinHttpOpen(agent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME,
+                                        WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!session) {
+            *error = GetLastError();
+            return false;
+        }
+        WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
+        HINTERNET connection = WinHttpConnect(session, host, parts.nPort, 0);
+        HINTERNET request = connection ? WinHttpOpenRequest(connection, L"GET", path, nullptr, WINHTTP_NO_REFERER,
+                                                            WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)
+                                       : nullptr;
+        bool ok = request != nullptr;
+        if (!ok) *error = GetLastError();
+        if (ok) {
+            std::lock_guard<std::mutex> hold(m);
+            if (stopping) {
+                WinHttpCloseHandle(request);
+                request = nullptr;
+                ok = false;
+                *error = ERROR_WINHTTP_OPERATION_CANCELLED;
+            } else {
+                requests.push_back(request);
+            }
+        }
+        const wchar_t *headers = probe ? L"Range: bytes=0-0" : L"Accept: application/json";
+        if (ok && !(WinHttpSendRequest(request, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                    WinHttpReceiveResponse(request, nullptr))) {
+            *error = GetLastError();
+            ok = false;
+        }
+        if (ok) {
+            DWORD size = sizeof(*status);
+            ok = WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                     WINHTTP_HEADER_NAME_BY_INDEX, status, &size, WINHTTP_NO_HEADER_INDEX);
+            if (!ok) *error = GetLastError();
+        }
+        while (ok && !probe && *status == 200) {
+            char buffer[16384];
+            DWORD got = 0;
+            if (!WinHttpReadData(request, buffer, sizeof(buffer), &got)) *error = GetLastError(), ok = false;
+            else if (!got) break;
+            else if (body->size() + got > kMostBytes) *error = ERROR_FILE_TOO_LARGE, ok = false;
+            else body->append(buffer, got);
+        }
+        if (request) {
+            std::lock_guard<std::mutex> hold(m);
+            const auto at = std::find(requests.begin(), requests.end(), request);
+            if (at != requests.end()) {
+                requests.erase(at);
+                WinHttpCloseHandle(request);
+            }
+        }
+        if (connection) WinHttpCloseHandle(connection);
+        WinHttpCloseHandle(session);
+        return ok;
+    }
+
+    // The latest release at `place`; false when it did not answer with one.
+    bool Ask(const Place &place, Release *release) {
+        DWORD status = 0, error = 0;
+        std::string body;
+        const std::wstring url = std::wstring(L"https://") + place.host + place.path;
+        const ULONGLONG start = GetTickCount64();
+        if (!Get(url, false, &status, &body, &error)) {
+            ALOG(L"update: %s could not be reached (%lu, after %llu ms)", place.host, error, GetTickCount64() - start);
+            return false;
+        }
+        if (status != 200) {
+            ALOG(L"update: %s answered %lu", place.host, status);
+            return false;
+        }
+        if (!ReadRelease(animelogon::FromUtf8(body), release)) {
+            ALOG(L"update: %s answered with no release of a plain version", place.host);
+            return false;
+        }
+        return true;
+    }
+
+    // Whether the setup program at `url` sends its first byte.
+    bool Answers(const std::wstring &url) {
+        DWORD status = 0, error = 0;
+        const ULONGLONG start = GetTickCount64();
+        const bool reached = Get(url, true, &status, nullptr, &error), ok = reached && (status == 200 || status == 206);
+        if (reached) ALOG(L"update: %s %s (%lu, %llu ms)", url.c_str(), ok ? L"answers" : L"does not answer", status, GetTickCount64() - start);
+        else ALOG(L"update: %s could not be reached (%lu, after %llu ms)", url.c_str(), error, GetTickCount64() - start);
+        return ok;
+    }
+};
+
+Check::Check(std::wstring own, bool mirrorFirst, HWND window, UINT done) : state_(std::make_shared<State>()) {
+    state_->agent = L"AnimeLogon/" + own;
+    std::shared_ptr<State> s = state_;
+    state_->thread = std::thread([s, own, mirrorFirst, window, done] {
+        const Place *order[2] = {mirrorFirst ? &kGitCode : &kGitHub, mirrorFirst ? &kGitHub : &kGitCode};
+        Release found[2];
+        bool answered[2] = {};
+        // Both at once: one that does not answer costs its timeout once, not twice.
+        std::thread second([&] { answered[1] = s->Ask(*order[1], &found[1]); });
+        answered[0] = s->Ask(*order[0], &found[0]);
+        second.join();
+
+        Answer a;
+        std::wstring newest;
+        for (int i = 0; i < 2; ++i)
+            if (answered[i] && (newest.empty() || Newer(found[i].version, newest))) newest = found[i].version;
+        if (!answered[0] && !answered[1]) {
+            a.outcome = Outcome::Failed;
+        } else {
+            a.place = answered[0] ? order[0] : order[1];
+            if (!Newer(newest, own)) {
+                a.outcome = Outcome::Current;
+                ALOG(L"update: %s is the latest release", own.c_str());
+            } else {
+                a.outcome = Outcome::Newer;
+                a.version = newest;
+                // The mirror lags: only a place that has this version, with its setup program, is asked.
+                for (int i = 0; i < 2 && a.download.empty(); ++i) {
+                    if (!answered[i] || found[i].version != newest || !found[i].setup) continue;
+                    const std::wstring link = DownloadLink(*order[i], newest);
+                    if (!s->Answers(link)) continue;
+                    a.download = link;
+                    a.page = PageLink(*order[i], newest);
+                    a.host = HostOf(*order[i]);
+                    a.place = order[i];
+                }
+                ALOG(L"update: %s is out%s%s", newest.c_str(), a.host.empty() ? L"; no place sends it just now" : L", from ",
+                     a.host.c_str());
+            }
+        }
+        std::lock_guard<std::mutex> hold(s->m);
+        if (s->stopping) return;
+        s->answer = std::move(a);
+        PostMessageW(window, done, 0, 0);
+    });
+}
+
+Check::~Check() {
+    {
+        std::lock_guard<std::mutex> hold(state_->m);
+        state_->stopping = true;
+        for (HINTERNET request : state_->requests) WinHttpCloseHandle(request);
+        state_->requests.clear();
+    }
+    if (state_->thread.joinable()) state_->thread.join();
+}
+
+Answer Check::answer() const {
+    std::lock_guard<std::mutex> hold(state_->m);
+    return state_->answer;
+}
+
+bool Enabled() {
+    DWORD value = 1, size = sizeof(value);
+    if (RegGetValueW(HKEY_CURRENT_USER, kUserKey, kSwitch, RRF_RT_REG_DWORD, nullptr, &value, &size) != ERROR_SUCCESS) return true;
+    return value != 0;
+}
+
+DWORD SetEnabled(bool on) {
+    const DWORD value = on ? 1 : 0;
+    return (DWORD)RegSetKeyValueW(HKEY_CURRENT_USER, kUserKey, kSwitch, REG_DWORD, &value, sizeof(value));
+}
+
+}  // namespace updates

@@ -708,10 +708,11 @@ function InstanceView({ inst }: { inst: Instance }) {
   const own = (inst.settings || []).filter(st => !st.groupId && !st.folded && !st.content);
   const content = (inst.settings || []).filter(st => !st.folded && st.content);
   // Everything the component's reset puts back: its settings, the values its switches turn on and the
-  // values its settings stand for, its parts.
+  // values its settings stand for, its parts, and values it no longer takes.
   const keys = [
     ...(inst.settings || []).flatMap(st => [st.id, ...(st.strength ? [st.strength.key] : []), ...(st.adjusts ? [st.adjusts] : [])]),
     ...(inst.parts || []).flatMap(p => p.adjustments.map(a => a.key)),
+    ...(inst.stale || []),
   ];
   const single = (inst.panels ?? 1) === 1;
   return (

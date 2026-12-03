@@ -376,7 +376,12 @@ void Tray::Put(const TrayTheme &choice) {
     Library library(DiskStores());
     if (!library.Apply(choice.id, choice.monitor) || !library.Save()) {
         ALOG(L"tray: %s could not be put on the logon screen", choice.id.c_str());
-        Warn(i18n::Tr("tray.error.title"), i18n::Tr(library.Entry(choice.id) ? "tray.error.save" : "tray.error.gone"));
+        // settings.ini that could not be read, or would grow too large, is left as it is (Library::Save).
+        const char *why = !library.Entry(choice.id)                                  ? "tray.error.gone"
+                          : library.refusal() == Library::Refusal::Unreadable ? "msg.settings_unreadable"
+                          : library.refusal() == Library::Refusal::TooLarge   ? "msg.settings_too_large"
+                                                                               : "tray.error.save";
+        Warn(i18n::Tr("tray.error.title"), i18n::Tr(why));
         return;
     }
     ALOG(L"tray: %s is on the logon screen%s%s", choice.id.c_str(), choice.monitor.empty() ? L"" : L" -- display ",

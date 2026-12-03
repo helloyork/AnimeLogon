@@ -86,6 +86,7 @@ constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to im
 constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
 constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
+constexpr UINT kUpdateDone = WM_APP + 25;  // the check for a newer version has its answer (updates.h)
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -598,17 +599,32 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         // Its reading of the machine likewise.
         if (machineFeed_ && GetTickCount64() - lockAsked_ > 30000) LockReads(false, false, false);
-        // The logon screen moved on through the theme list: the library shows the theme it is at.
-        if (paths::Sandbox().empty()) {
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            const uint64_t stamp = GetFileAttributesExW(rotation::Path().c_str(), GetFileExInfoStandard, &a)
-                                       ? (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) ^ a.nFileSizeLow
-                                       : 0;
-            if (stamp != rotationStamp_) {
-                const bool first = rotationStamp_ == 0;
-                rotationStamp_ = stamp;
-                if (!first) Reread();
+        {
+            bool reread = false;
+            // The logon screen moved on through the theme list: the library shows the theme it is at.
+            if (paths::Sandbox().empty()) {
+                WIN32_FILE_ATTRIBUTE_DATA a{};
+                const uint64_t stamp = GetFileAttributesExW(rotation::Path().c_str(), GetFileExInfoStandard, &a)
+                                           ? (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) ^ a.nFileSizeLow
+                                           : 0;
+                if (stamp != rotationStamp_) {
+                    const bool first = rotationStamp_ == 0;
+                    rotationStamp_ = stamp;
+                    reread = !first;
+                }
             }
+            // settings.ini written by something else -- a window or the icon in another session, the
+            // installer -- is read again, so that what this window saves next keeps what they saved
+            // rather than putting back what it read before. One that could not be read is tried again
+            // every few seconds: until it is, nothing here is saved (Library::Save).
+            if (library_.SettingsChanged()) {
+                reread = true;
+            } else if (!library_.settingsRead() && GetTickCount64() - settingsTried_ > 5000) {
+                settingsTried_ = GetTickCount64();
+                library_.RereadSettings();
+                reread = library_.settingsRead();
+            }
+            if (reread) Reread();
         }
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();) {
             if (GetTickCount64()-it->second.used > 1500) it=scenePreviews_.erase(it); else ++it;
@@ -669,6 +685,10 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case kDiagnosticsDone:
         FinishDiagnostics();
+        return 0;
+    case kUpdateDone:
+        if (updateCheck_) update_ = updateCheck_->answer();
+        SendEnvironment();
         return 0;
     case WM_COPYDATA:
         return OnAsked(*reinterpret_cast<const COPYDATASTRUCT *>(lp));
@@ -980,6 +1000,10 @@ void Host::Reveal() {
 // settings.ini changed under the window (the icon put another theme on the logon screen).
 void Host::Reread() {
     library_.Reload();
+    Reshow();
+}
+
+void Host::Reshow() {
     if (!ready_) return;
     const bool open = !library_.open().empty();
     if (open) RenderPreview();
@@ -1003,6 +1027,18 @@ void Host::SendEnvironment() {
             w.BeginObject().Member(L"name", p.name).Member(L"on", p.on).EndObject();
     w.EndArray();
     w.Member(L"version", L"" ANIMELOGON_VERSION);
+    // Whether a newer version is out, and whether a link to it answered (updates.h); the page opens
+    // the links by name, through "link".
+    {
+        const bool on = updates::Enabled();
+        const wchar_t *state = !on ? L"off"
+                             : update_.outcome == updates::Outcome::Current ? L"current"
+                             : update_.outcome == updates::Outcome::Newer   ? L"newer"
+                             : update_.outcome == updates::Outcome::Failed  ? L"failed"
+                                                                            : L"checking";
+        w.Key(L"update").BeginObject().Member(L"state", state).Member(L"version", update_.version)
+            .Member(L"host", update_.host).Member(L"link", !update_.download.empty()).EndObject();
+    }
     // Whether the Feed page is locked, and whether this window may open it anyway (host_feed.cpp).
     w.Member(L"feedLocked", FeedLocked()).Member(L"elevated", FeedElevated());
     // Whether this build takes scenes (D64 keeps them out of the released app for now): the settings
@@ -1017,8 +1053,10 @@ void Host::SendEnvironment() {
         w.Member(L"battery", b.state != data::BatteryState::None);
         w.Member(L"power", b.saver ? L"saver" : b.state == data::BatteryState::Discharging ? L"battery" : L"mains");
     }
-    // The language the page is shown in, and whether the person chose it or it follows Windows.
-    w.Member(L"lang", i18n::Tag(i18n::Current())).Member(L"langChoice", i18n::UserChoice());
+    // The language the page is shown in, and the one its language list shows as chosen: the person's,
+    // else the installer's for the machine (the one in use), else none, for following Windows.
+    w.Member(L"lang", i18n::Tag(i18n::Current()))
+        .Member(L"langChoice", i18n::ShownChoice(i18n::UserChoice(), i18n::MachineChoice()));
     // Who the sign-in screen would greet, for the lock-screen preview.
     w.Member(L"user", AccountName()).Member(L"accountPicture", !AccountPicture().empty());
     // Where the themes are (library.h), and whether that is a drive of its own that is not there just
@@ -1142,8 +1180,16 @@ bool Host::Save() {
         saveFailed_ = false;
         return true;
     }
-    if (!saveFailed_) Problem(i18n::Tr("msg.save_failed"));
-    saveFailed_ = true;
+    switch (library_.refusal()) {
+    case Library::Refusal::Unreadable: Problem(i18n::Tr("msg.settings_unreadable")); break;
+    case Library::Refusal::TooLarge: Problem(i18n::Tr("msg.settings_too_large")); break;
+    case Library::Refusal::None:
+        if (!saveFailed_) Problem(i18n::Tr("msg.save_failed"));
+        saveFailed_ = true;
+        return false;
+    }
+    // Refused, the edit was undone: the page shows the settings as they are again.
+    Reshow();
     return false;
 }
 
@@ -2270,6 +2316,7 @@ void Host::OnMessage(const json::Value &m) {
         SendEnvironment();
         SendState();
         ready_ = true;
+        if (!updateCheck_) CheckForUpdate();
         if (!reveal_.empty()) Reveal();
         if (!opening_.empty()) OpenPackages();
     } else if (op == L"refresh") {
@@ -2488,11 +2535,12 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"showDiagnostics") {
         ShowDiagnostics();
     } else if (op == L"language") {
-        // The person's own choice, or none to follow Windows again; everything is said again in it.
+        // The person's own choice, or none to follow Windows, which is stored as a choice of its own so
+        // that it outranks the installer's language; everything is said again in it.
         const std::wstring tag = m[L"tag"].Str();
         i18n::Lang lang;
         if (!tag.empty() && !i18n::FromTag(tag, &lang)) return;
-        const DWORD e = i18n::SetUserChoice(tag);
+        const DWORD e = i18n::SetUserChoice(tag.empty() ? std::wstring(i18n::kFollowWindows) : tag);
         if (e != ERROR_SUCCESS) ALOG(L"language: not stored (%lu)", e);
         i18n::Use(i18n::Preferred());
         if (!paths::Sandbox().empty()) {
@@ -2508,7 +2556,16 @@ void Host::OnMessage(const json::Value &m) {
         std::wstring target;
         if (to == L"home") target = project;
         else if (to == L"issues") target = project + L"/issues";
-        else if (to == L"releases") target = project + L"/releases";
+        // Every release, where the last check found them answering (GitCode's mirror or GitHub); before
+        // any answer, the mirror for Chinese, which is where people GitHub is closed to read.
+        else if (to == L"releases") {
+            const i18n::Lang lang = i18n::Current();
+            const bool mirror = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+            target = update_.place ? update_.place->releases : (mirror ? updates::kGitCode : updates::kGitHub).releases;
+        }
+        // The newer version's setup program, and its release page, at the place that sent it just now.
+        else if (to == L"update") target = update_.download;
+        else if (to == L"updatePage") target = update_.page;
         else if (to == L"license")
             target = !dir.empty() && GetFileAttributesW((dir + L"\\LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\LICENSE.txt" : project + L"/blob/master/LICENSE";
@@ -2517,6 +2574,13 @@ void Host::OnMessage(const json::Value &m) {
                          ? dir + L"\\licenses" : project + L"/tree/master/vendor";
         else if (to == L"geonames") target = L"https://www.geonames.org/";  // where the place list comes from (places.h)
         if (!target.empty()) ShellExecuteW(hwnd_, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    } else if (op == L"checkUpdates") {
+        // The person's switch for the check; turned on, it asks now.
+        const bool on = m[L"on"].Bool();
+        const DWORD e = updates::SetEnabled(on);
+        if (e != ERROR_SUCCESS) ALOG(L"update: the switch was not stored (%lu)", e);
+        if (on) CheckForUpdate();
+        SendEnvironment();
     } else if (op == L"uninstall") {
         if (!paths::Sandbox().empty()) {
             Problem(i18n::Tr("msg.sandbox.uninstall"));
@@ -2525,6 +2589,17 @@ void Host::OnMessage(const json::Value &m) {
         const std::wstring dir = machine::InstallDir();
         if (!dir.empty()) ShellExecuteW(hwnd_, L"runas", (dir + L"\\uninstall.exe").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+}
+
+// Asks whether a newer version is out (updates.h), unless the person turned that off; a check
+// still running is stopped first. The answer arrives as kUpdateDone.
+void Host::CheckForUpdate() {
+    if (!updates::Enabled()) return;
+    updateCheck_.reset();
+    update_ = {};
+    const i18n::Lang lang = i18n::Current();
+    const bool mirrorFirst = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant;
+    updateCheck_ = std::make_unique<updates::Check>(L"" ANIMELOGON_VERSION, mirrorFirst, hwnd_, kUpdateDone);
 }
 
 // --- what needs the elevated helper ----------------------------------------------------------
@@ -3752,9 +3827,15 @@ void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {
     if (!library_.Entry(id) || !library_.PluginOf(id).empty()) return;
     // The copy is the theme as it shows now, with its edits made part of it.
     theme::Theme t = library_.Edited(id);
+    const ThemeOverrides edits = library_.settings().OverridesFor(id);
     t.name = name;
-    if (CommitTheme(t).empty()) return;
+    const std::wstring added = CommitTheme(t);
+    if (added.empty()) return;
+    // Read again before it is saved: other windows may have saved while the prompt was up.
     library_.Reload();
+    // The edits theme.xml has no place for -- the greeting, the wallpaper's values and whether it takes
+    // clicks -- stay in settings.ini, for the copy as for the theme.
+    if (library_.CarrySettingsOnly(edits, added)) Save();
     Toast(i18n::Tr("msg.created", {{L"name", name}}));
     SendState();
 }
@@ -3768,6 +3849,9 @@ void Host::RenameTheme(const std::wstring &id, const std::wstring &name) {
     t.name = name;
     const std::wstring added = CommitTheme(t, L" --remove-theme " + id);
     if (added.empty()) return;
+    // What other windows saved while the prompt was up is read before the overrides move, so that
+    // saving them does not put back what this window read before.
+    library_.RereadSettings();
     if (!ThemeExists(id)) library_.Move(id, added);
     Save();
     library_.Reload();
@@ -3790,6 +3874,8 @@ void Host::RemoveTheme(const std::wstring &id) {
     const int code = commit::RunElevated(hwnd_, args);
     const bool gone = code != commit::kDeclined && !ThemeExists(id);
     if (gone) {
+        // As when a theme is renamed: what others saved meanwhile is read first.
+        library_.RereadSettings();
         library_.Forget(id);
         Save();
     }

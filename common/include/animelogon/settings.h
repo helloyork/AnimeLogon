@@ -403,6 +403,17 @@ constexpr size_t kMaxSettingsBytes = 256 * 1024;
 // administrators-only when `requireTrusted` is set.
 Settings LoadSettings(bool requireTrusted, std::wstring *why = nullptr);
 
+// How TryLoadSettings found settings.ini.
+enum class SettingsFile {
+    Read,        // read, and parsed into the settings
+    Missing,     // not there: the defaults stand for it
+    Unreadable,  // there, but not read -- larger than kMaxSettingsBytes, held by another program past the
+                 // retries, refused as untrusted, or not readable at all -- and the defaults given instead
+                 // of what it holds, which whoever writes the file must then not write over
+};
+// LoadSettings, saying which of these it was.
+SettingsFile TryLoadSettings(bool requireTrusted, Settings *out, std::wstring *why = nullptr);
+
 // A typed value as settings.ini and theme.xml carry it: at most 128 characters, none of them
 // control characters. Whether it suits what it is for is checked where it is used.
 bool IsTypedValueText(std::wstring_view value);

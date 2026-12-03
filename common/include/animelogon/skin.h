@@ -101,6 +101,9 @@ struct Skin {
     // (alc::kSamplePicture, data::SamplePhoto): the component library's card and the theme page's
     // stage, and nowhere else. A picture chosen is read from the library (files.h LoadPicture) either way.
     bool samples = false;
+    // One of AnimeLogon's own components (components.h): a wallpaper's automatic colours leave its
+    // card as it is (autocolor.h).
+    bool builtIn = false;
 
     const Setting *Find(const std::wstring &id) const;
 };

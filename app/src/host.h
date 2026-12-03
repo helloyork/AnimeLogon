@@ -37,6 +37,7 @@
 #include "agentpictures.h"
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
+#include "updates.h"
 #include "webpreview.h"
 
 // The logon screen's own reader of the machine and its network (overlay/src/machinefeed.h).
@@ -93,9 +94,14 @@ private:
     // Asked before importing packages another program asked for while this window runs as an
     // administrator, where the elevated helper starts without a prompt: true to import.
     bool ConfirmOpen(const std::vector<std::wstring> &files);
+    // Reads settings.ini and the library again, and shows them (Reshow).
     void Reread();
+    // Sends the page the library as it is, and the open theme's picture.
+    void Reshow();
     // rotation.ini as last seen: the logon screen moving through the theme list rewrites it.
     uint64_t rotationStamp_ = 0;
+    // When settings.ini that could not be read was last tried again.
+    uint64_t settingsTried_ = 0;
     void OnResource(ICoreWebView2WebResourceRequestedEventArgs *args);
 
     // --- the open theme
@@ -374,6 +380,11 @@ private:
     std::deque<json::Value> inbox_;
     std::vector<UINT> held_;  // Hold
     bool ready_ = false;  // the page has asked for its state
+    // Whether a newer AnimeLogon is out (updates.h): asked once the page is there, unless the person
+    // turned it off; the answer is kept for the links the page opens.
+    std::unique_ptr<updates::Check> updateCheck_;
+    updates::Answer update_;
+    void CheckForUpdate();
     // What the page is to show once it can, when the icon asked: "switch", "lock" or nothing.
     std::wstring reveal_;
     // Theme packages, plugins and component packages to import once the page is there: this window's own command line's, and those

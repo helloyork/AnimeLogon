@@ -181,8 +181,8 @@ TEST(AutocolorGivesANewThemesClockItsLook) {
     light.components.push_back({kClockComponent, kClockComponent, true, {{L"shadow.blur", L"0.2"}}});
     autocolor::ForTheme(preview, &light, {Solid(160, 90, 230, 220, 245)}, Display(1920, 1080), load);
     const skin::Values &sets = light.components[0].sets;
-    // Its shade's switch turned off, as a switch that only turns its backdrop on and off.
-    CHECK(sets.count(L"shade") && sets.at(L"shade") == L"off" && sets.count(L"shadow.color"));
+    // It comes without its shade (1.1), so only its shadow takes the picture's colour.
+    CHECK(!sets.count(L"shade") && sets.count(L"shadow.color"));
     CHECK(sets.at(L"shadow.blur") == L"0.2");  // its own value stays
     // The result is a theme the format takes.
     light.name = L"L";
@@ -200,13 +200,30 @@ TEST(AutocolorGivesANewThemesClockItsLook) {
     bottom.components.push_back({kClockComponent, kClockComponent, true, {{L"p1.anchor", L"bottom"}}});
     autocolor::ForTheme(preview, &top, {split}, Display(1920, 1080), load);
     autocolor::ForTheme(preview, &bottom, {split}, Display(1920, 1080), load);
-    CHECK(top.components[0].sets.count(L"shade") && !bottom.components[0].sets.count(L"shade"));
+    CHECK(top.components[0].sets.count(L"shadow.color") && !bottom.components[0].sets.count(L"shadow.color"));
     // What it may touch of the clock: the switch of its shade and its shadow; not its other switches.
     skin::Skin clock;
     CHECK(BuiltInComponent(kClockComponent, &clock));
     CHECK(autocolor::Chooses(clock, L"shade") && autocolor::Chooses(clock, L"shadow.color"));
     CHECK(!autocolor::Chooses(clock, L"date.show") && !autocolor::Chooses(clock, L"shade_strength") && !autocolor::Chooses(clock, L"color"));
     if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// A built-in component's card -- a plate that blurs what is under it -- is part of its look: over a
+// light, calm picture it stays on (D242). Without its blur the plate is a shade under the words and is
+// taken away there, as is the same component's when it is not built in.
+TEST(AutocolorLeavesABuiltInComponentsCard) {
+    skin::Skin battery;
+    CHECK(BuiltInComponent(L"battery", &battery) && battery.format2 && battery.builtIn);
+    const skin::Values light = autocolor::Choose(battery, {}, {Region(0.7f, 0.5f)});
+    CHECK(!light.count(L"plate"));
+    CHECK(autocolor::Choose(battery, {{L"backdrop.blur", L"0"}}, {Region(0.7f, 0.5f)}).count(L"plate"));
+    skin::Skin copy = battery;
+    copy.builtIn = false;
+    const skin::Values theirs = autocolor::Choose(copy, {}, {Region(0.7f, 0.5f)});
+    CHECK(theirs.count(L"plate") && theirs.at(L"plate") == L"off");
+    // The switch is still one it may set, for the plate without a blur.
+    CHECK(autocolor::Chooses(battery, L"plate"));
 }
 
 namespace {
@@ -221,7 +238,7 @@ public:
         if (id == kDefaultTheme) return *t = theme::Default(), true;
         if (id != kPicked) return false;
         return theme::Parse("<theme format=\"1\" name=\"P\"><wallpaper ref=\"default\" fit=\"fill\"/>"
-                            "<component id=\"clock\" ref=\"clock\"><set key=\"shade\" value=\"off\"/>"
+                            "<component id=\"clock\" ref=\"clock\"><set key=\"shade\" value=\"on\"/>"
                             "<set key=\"p1.s1.color\" value=\"#112233\"/><set key=\"p1.s1.y\" value=\"0.05\"/></component></theme>",
                             theme::Form::Installed, t, why);
     }
@@ -255,7 +272,7 @@ TEST(AppLibraryLetsChosenColoursFollowANewWallpaper) {
     CHECK(library.SetValue(L"clock", L"shadow.blur", L"0.3"));
     // The theme's shade and shadow colour are what is chosen for its own wallpaper; its shadow's
     // offset is its author's.
-    const skin::Values light = {{L"shade", L"off"}, {L"shadow.color", L"#112233"}, {L"shadow.blur", L"0.09"}, {L"shadow.y", L"0.02"}};
+    const skin::Values light = {{L"shade", L"on"}, {L"shadow.color", L"#112233"}, {L"shadow.blur", L"0.09"}, {L"shadow.y", L"0.02"}};
     const skin::Values other = {{L"shadow.color", L"#445566"}, {L"shadow.blur", L"0.09"}, {L"shadow.opacity", L"0.5"}, {L"shadow.y", L"0.03"}};
     app::Rechosen r;
     r.instances[L"clock"] = {light, light, other};
@@ -267,8 +284,8 @@ TEST(AppLibraryLetsChosenColoursFollowANewWallpaper) {
     skin::Values shown = library.Edited(kPicked).Find(L"clock")->sets;
     CHECK(Get(shown, L"shadow.color") == L"#445566" && Get(shown, L"shadow.opacity") == L"0.5");
     CHECK(Get(shown, L"shadow.blur") == L"0.3");
-    // Wanted for nothing: the shade back as the clock has it, the author's offset as it was.
-    CHECK(Get(shown, L"shade") == L"on" && Get(shown, L"shadow.y") == L"0.05" && !overrides().count(L"shadow.y"));
+    // Wanted for nothing: the shade back as the clock has it (off), the author's offset as it was.
+    CHECK(Get(shown, L"shade") == L"off" && Get(shown, L"shadow.y") == L"0.05" && !overrides().count(L"shadow.y"));
     // Back again: what was chosen for the second wallpaper, which nobody changed, follows back, and
     // the theme shows what it gives with no overrides but the person's.
     app::Rechosen back;

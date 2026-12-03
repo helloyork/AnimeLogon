@@ -435,6 +435,18 @@ bool Presenter::CreateWindows(const std::vector<Target> &targets, const wchar_t 
 
 namespace {
 
+// How far past a window its wallpaper is drawn for the blur (blur.h Reach), in the window's pixels:
+// the wall around its display `rect` when the wallpaper is fitted to all of them (`canvas`), none
+// when it is fitted to the display alone.
+animelogon::blur::Margins SeamMargins(const RECT &canvas, const RECT &rect, UINT width, UINT height, float sigma) {
+    const LONG dw = rect.right - rect.left, dh = rect.bottom - rect.top;
+    if (dw <= 0 || dh <= 0 || !width || !height) return {};
+    const double sx = (double)width / dw, sy = (double)height / dh;
+    const animelogon::blur::Box wall{(int)std::lround((canvas.left - rect.left) * sx), (int)std::lround((canvas.top - rect.top) * sy),
+                                     (int)std::lround((canvas.right - rect.left) * sx), (int)std::lround((canvas.bottom - rect.top) * sy)};
+    return animelogon::blur::Reach(wall, {0, 0, (int)width, (int)height}, sigma);
+}
+
 template <class Windows> void Release(Windows &windows) {
     for (auto &w : windows) {
         w.effect.Reset();
@@ -577,6 +589,14 @@ void Presenter::KeepOnTop() {
     }
 }
 
+void Presenter::PutBack() {
+    for (const Window &w : windows_) {
+        if (w.shows >= targets_.size()) continue;
+        const RECT &r = targets_[w.shows].rect;
+        SetWindowPos(w.hwnd, HWND_TOPMOST, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE);
+    }
+}
+
 bool Presenter::SecondsToNextComposition(double *seconds) const {
     DCOMPOSITION_FRAME_STATISTICS st{};
     if (!dcomp_ || FAILED(dcomp_->GetFrameStatistics(&st)) || !st.timeFrequency.QuadPart ||
@@ -676,21 +696,35 @@ bool Presenter::Render(const std::vector<Picture> &pictures, float dim, float op
             p.offset[0] = m.offsetX;
             p.offset[1] = m.offsetY;
         }
-        context_->UpdateSubresource(constants_.Get(), 0, nullptr, &p, 0, 0);
         // A blurred wallpaper is drawn into the blur's own picture first, then blurred into the
-        // window. Not the still: it was baked blurred (bake.h).
+        // window. Not the still: it was baked blurred (bake.h). Spanning, the picture takes in the
+        // wall around the display as far as the blur reaches, so that it runs on across the seams.
         const float sigma = placed && pic.kind != Picture::Kind::Still ? plan::BlurSigma(t.wallpaper, (int)w.height) : 0.0f;
         ID3D11RenderTargetView *drawTo = nullptr;
+        animelogon::blur::Margins margins;
         if (sigma > 0.0f && blur_) {
-            drawTo = blur_->Begin(w.width, w.height, sigma);
+            margins = SeamMargins(t.canvas, t.rect, w.width, w.height, sigma);
+            drawTo = blur_->Begin(w.width, w.height, sigma, margins);
             if (!drawTo && !blurFailed_) {
                 ALOG(L"present: no room for the wallpaper blur at %ux%u -- drawn sharp", w.width, w.height);
                 blurFailed_ = true;
             }
         }
         const bool blurred = drawTo != nullptr;
-        if (!blurred) drawTo = rtv.Get();
-        D3D11_VIEWPORT vp{0.0f, 0.0f, (float)w.width, (float)w.height, 0.0f, 1.0f};
+        if (!blurred) {
+            drawTo = rtv.Get();
+            margins = {};
+        }
+        if (margins.Any()) {
+            // The window's pixel (x, y) is the picture's (x + left, y + top).
+            p.offset[0] -= (float)margins.left * p.scale[0];
+            p.offset[1] -= (float)margins.top * p.scale[1];
+            p.liveOffset[0] -= (float)margins.left * p.liveScale[0];
+            p.liveOffset[1] -= (float)margins.top * p.liveScale[1];
+        }
+        context_->UpdateSubresource(constants_.Get(), 0, nullptr, &p, 0, 0);
+        D3D11_VIEWPORT vp{0.0f, 0.0f, (float)(w.width + margins.left + margins.right),
+                          (float)(w.height + margins.top + margins.bottom), 0.0f, 1.0f};
         context_->RSSetViewports(1, &vp);
         ID3D11RenderTargetView *targets[] = {drawTo};
         context_->OMSetRenderTargets(1, targets, nullptr);

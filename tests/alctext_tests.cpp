@@ -304,6 +304,24 @@ TEST(PlaceholdersAreFilledFromTheArguments) {
     CHECK(alc::Words(*c, L"zh-TW", L"还有 {count} 天", Count(4)) == L"還有 4 天");
 }
 
+// t() is nil past expr::kMaxString characters, as every string an expression makes, found out while
+// it is being filled in; the scripts' t() and the settings app's words have no such limit.
+TEST(TranslationLongerThanAnExpressionsStringIsNil) {
+    std::wstring out;
+    CHECK(alc::Fill(L"{a}-{a}", Args({{L"a", expr::Value::String(L"xyz")}}), 7, &out) && out == L"xyz-xyz");
+    CHECK(!alc::Fill(L"{a}-{a}", Args({{L"a", expr::Value::String(L"xyz")}}), 6, &out));
+    CHECK(!alc::Fill(L"abcdefgh", expr::Value(), 7, &out) && alc::Fill(L"abcdefgh", expr::Value(), 8, &out) && out == L"abcdefgh");
+    const auto c = Compile(kGreeting);
+    if (!c) { CHECK(false); return; }
+    std::wstring key;
+    for (int i = 0; i < 100; ++i) key += L"{a}";
+    const expr::Value wide = Args({{L"a", expr::Value::String(std::wstring(41, L'x'))}});
+    const expr::Value fits = Args({{L"a", expr::Value::String(std::wstring(40, L'x'))}});
+    CHECK(alc::Translate(*c, L"en", expr::Value::String(key), wide).nil());
+    CHECK(alc::Translate(*c, L"en", expr::Value::String(key), fits).string().size() == 4000);
+    CHECK(alc::Words(*c, L"en", key, wide).size() == 4100);
+}
+
 TEST(PluralFormsFollowTheLanguagesRules) {
     const auto c = Compile(kGreeting);
     if (!c) { CHECK(false); return; }

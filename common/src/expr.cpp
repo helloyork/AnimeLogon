@@ -875,7 +875,7 @@ std::vector<size_t> CharacterStarts(const std::wstring &text) {
     return starts;
 }
 
-constexpr size_t kMaxResult = 4096;  // characters a string built by an expression may reach
+constexpr size_t kMaxResult = kMaxString;  // characters a string built by an expression may reach
 
 // string.format with the conversions %d %i %x %X %f %F %e %E %g %G %s and %%.
 Value Format(const std::vector<Value> &args) {
@@ -1149,7 +1149,11 @@ private:
             case Builtin::ToNumber: return number(0, &x) ? Value::Number(x) : Value();
             case Builtin::Tween:
             case Builtin::Spring: return args[0];
-            case Builtin::Translate: return scope_.Translate(args[0], args.size() > 1 ? args[1] : Value());
+            case Builtin::Translate: {
+                Value words = scope_.Translate(args[0], args.size() > 1 ? args[1] : Value());
+                if (words.type() == Value::Type::String && words.string().size() > kMaxResult) return {};
+                return words;
+            }
             case Builtin::TimeAt: return scope_.TimeAt(args[0]);
         }
         return {};

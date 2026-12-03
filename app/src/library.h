@@ -36,8 +36,18 @@ public:
     virtual std::vector<animelogon::WallpaperInfo> Wallpapers() const = 0;
     virtual std::vector<animelogon::ComponentEntry> Components() const = 0;
     virtual animelogon::Settings ReadSettings() const = 0;
+    // ReadSettings, and whether settings.ini could be read: false, with `why`, when it is there but was
+    // not read (settings.h SettingsFile::Unreadable), and the defaults stand in for what it holds.
+    virtual bool TryReadSettings(animelogon::Settings *out, std::wstring *why) const {
+        (void)why;
+        *out = ReadSettings();
+        return true;
+    }
     // Rewrites settings.ini, which users may rewrite but not create.
     virtual bool WriteSettings(const std::wstring &text) const = 0;
+    // What tells one writing of settings.ini from another: its last write time and size. 0 when there
+    // is none, or nothing to tell.
+    virtual uint64_t SettingsStamp() const { return 0; }
     // Where the theme list has got to (rotation.ini), which only the logon screen writes.
     virtual animelogon::rotation::State ReadRotation() const { return {}; }
     // A sound file of the library (files.h).
@@ -126,8 +136,29 @@ public:
     // for anything else.
     bool LoadWeb(const std::wstring &theme, animelogon::websettings::Document *out, animelogon::WallpaperInfo *info = nullptr) const;
 
-    // Writes settings.ini. False when it could not; the edits stay in memory.
+    // Writes settings.ini. False when it did not. When it could not be written, the edits stay in memory.
+    // It is refused (refusal()), and what changed since settings.ini was last read or written goes back
+    // -- the edits on the open theme can no longer be undone or redone -- when the file was not read
+    // (TryReadSettings), so that what is held here is not what it holds, or when it would grow past
+    // kMaxSettingsBytes, which nothing would read.
     bool Save();
+    enum class Refusal { None, Unreadable, TooLarge };
+    // Why the last Save was refused; None after one that was not.
+    Refusal refusal() const { return refusal_; }
+    // Whether settings.ini was read when it was last read: false while what is held here stands in for
+    // a file that could not be.
+    bool settingsRead() const { return read_; }
+    // Whether settings.ini has been written since it was last read or written here: by another
+    // window, the icon in the notification area, the installer, or by hand.
+    bool SettingsChanged() const;
+    // Reads settings.ini again, and nothing else: what other programs saved while this one waited
+    // (for a prompt to be answered), before it edits and saves. Edits not saved are lost.
+    void RereadSettings();
+    // Gives theme `to` what settings.ini alone keeps of `from`, overrides of another theme, that a
+    // theme.xml cannot carry: the greeting, and the wallpaper's values and whether it takes clicks.
+    // For a copy of a theme made with its edits (Edited): the rest of them are part of the copy. True
+    // when anything was given, and settings.ini is to be saved.
+    bool CarrySettingsOnly(const animelogon::ThemeOverrides &from, const std::wstring &to);
 
     // --- the library -----------------------------------------------------------------------
     // Puts theme `id` on the logon screen. In per-monitor mode, `monitor` names one display,
@@ -304,6 +335,12 @@ private:
 
     const Stores &stores_;
     animelogon::Settings set_;
+    // settings.ini as it was last read or written here, what a refused Save puts back; whether it was
+    // read; its SettingsStamp then; why the last Save was refused.
+    animelogon::Settings kept_;
+    bool read_ = true;
+    uint64_t stamp_ = 0;
+    Refusal refusal_ = Refusal::None;
     animelogon::rotation::State rotation_;
     std::vector<animelogon::ThemeEntry> themes_;
     std::vector<animelogon::WallpaperInfo> wallpapers_;

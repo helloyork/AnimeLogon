@@ -747,9 +747,20 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
 
 // --- assets ---------------------------------------------------------------------------------
 
+// Whether `name`, one part of a path, with or without an extension, is a name Windows keeps for a
+// device: con, prn, aux, nul, com1 to com9 or lpt1 to lpt9, in any case (con.alc, NUL, Com1.png).
+// Windows 10 opens the device for a file so named, so no file a component or a package carries has
+// one.
+bool IsDeviceName(std::wstring_view name);
+// The first part of `path`, split at '/', that IsDeviceName, as written; empty when there is none.
+std::wstring DeviceNameIn(std::wstring_view path);
+// What to say of a path that has one: "con is a name Windows keeps for a device"; empty otherwise.
+std::wstring DeviceNameReason(std::wstring_view path);
+
 // The files a component brings: its assets\ folder, named in markup by a path such as
 // assets/icons/sun.png -- "assets/", then names of letters, digits, '.', '_' and '-' joined by '/',
-// never "." or "..", 200 characters at most -- an image (IsImagePath) or a sound (IsSoundPath).
+// never "." or "..", none a device's name (IsDeviceName), 200 characters at most -- an image
+// (IsImagePath) or a sound (IsSoundPath).
 bool IsAssetPath(const std::wstring &path);
 // An image it may show: ending .png, .jpg, .jpeg, .webp, .bmp, .gif or .svg, or .json, a Lottie
 // animation (IsLottiePath).
@@ -871,7 +882,7 @@ expr::Value VarsOf(const Component &component, const expr::Value &kept);
 // false, with `why`, when it cannot be read.
 using Imports = std::function<bool(const std::wstring &name, std::string *utf8, std::wstring *why)>;
 // Whether `name` is one an import names: a file beside component.alc, 1 to 60 lowercase letters,
-// digits, - and _, then .alc; never component.alc itself.
+// digits, - and _, then .alc; never component.alc itself, nor a device's name (IsDeviceName).
 bool IsImportName(const std::wstring &name);
 // The files beside component.alc in `dir`; with `trusted`, only administrators' (secure.h).
 Imports ImportsFrom(const std::wstring &dir, bool trusted);

@@ -211,6 +211,9 @@ private:
         if (!hasId || !hasRef) return Fail(e, L"<component> needs id and ref");
         if (!IsInstanceId(instance.id)) return Fail(e, L"a bad component id " + instance.id);
         if (theme_->Find(instance.id)) return Fail(e, L"component id " + instance.id + L" is repeated");
+        if (form_ != Form::Installed)
+            if (const std::wstring device = alc::DeviceNameReason(instance.ref); !device.empty())
+                return Fail(e, L"component ref " + instance.ref + L": " + device);
         if (!IsComponentRefIn(form_, instance.ref)) return Fail(e, L"a bad component ref " + instance.ref);
         for (const xml::Element &s : e.children) {
             if (s.name != L"set") return Fail(s, L"a component holds only <set>");
@@ -235,6 +238,79 @@ private:
 bool Failed(std::wstring *error, const std::wstring &what) {
     if (error) *error = what;
     return false;
+}
+
+// What AnimeLogon 1.0, the last version to read format 1 alone, takes in a theme.xml beyond what
+// format 1 itself fixes. It refuses anything else as a damaged theme, not one for a newer AnimeLogon,
+// so a theme that holds anything else says format 2 (Normalize). This is a fact about a released
+// version: it is written out here, not taken from the component formats, which have grown since.
+
+// 1.0's built-in components. Any other built-in one is unknown to it.
+const wchar_t *const k10BuiltIns[] = {L"clock", L"battery", L"media", L"countdown", L"spectrum"};
+
+// The attributes of each element of a format 1 component that 1.0 lets a theme or the person set,
+// as `<set key="p1.l1.t1.size">`: its skin.cpp's attribute tables, without those it does not let be
+// set (label, value, when, until).
+const wchar_t *const k10Panel[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"align",
+                                   L"enter", L"enter-delay", L"enter-duration", L"opacity"};
+const wchar_t *const k10Line[] = {L"gap", L"show"};
+const wchar_t *const k10Text[] = {L"font", L"size", L"weight", L"style", L"color", L"opacity", L"tracking",
+                                  L"space", L"case", L"hang", L"show", L"rise", L"max", L"figures"};
+const wchar_t *const k10Shadow[] = {L"blur", L"opacity", L"x", L"y", L"color"};
+const wchar_t *const k10Backdrop[] = {L"opacity", L"color", L"shape", L"radius", L"padding-x", L"padding-y"};
+const wchar_t *const k10Bar[] = {L"length", L"thickness", L"radius", L"color", L"opacity", L"track", L"track-opacity",
+                                 L"space", L"show"};
+const wchar_t *const k10Spectrum[] = {L"mode", L"direction", L"bass", L"length", L"height", L"bands", L"gap",
+                                      L"radius", L"stroke", L"floor", L"colors", L"flow", L"gradient", L"opacity",
+                                      L"idle-opacity", L"peak", L"sensitivity", L"smoothing", L"low", L"high",
+                                      L"space", L"show"};
+
+template <size_t N>
+bool Among(const wchar_t *const (&names)[N], const std::wstring &name) {
+    return std::any_of(std::begin(names), std::end(names), [&](const wchar_t *n) { return name == n; });
+}
+
+// A key of <set> that 1.0 takes: a setting id, [a-z0-9-]{1,32}, or an adjustment key -- a path of
+// numbered steps to one element (p1, p1.l2, p1.s1, p1.b, p1.l2.t3, p1.l2.r1, p1.l2.a1; numbers 1
+// to 99) and one of the attributes above, at most 64 characters in all. Never "ref" or "visible".
+bool Is10SetKey(const std::wstring &key) {
+    if (key == L"ref" || key == L"visible") return false;
+    const size_t dot = key.rfind(L'.');
+    if (dot == std::wstring::npos) {
+        if (key.empty() || key.size() > 32) return false;
+        return std::all_of(key.begin(), key.end(),
+                           [](wchar_t c) { return (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-'; });
+    }
+    if (key.size() > 64) return false;
+    const std::wstring attribute = key.substr(dot + 1);
+    std::vector<std::wstring> steps;
+    for (size_t i = 0; i <= dot;) {
+        const size_t end = key.find(L'.', i);
+        steps.push_back(key.substr(i, end - i));
+        i = end + 1;
+    }
+    auto numbered = [](const std::wstring &s, wchar_t kind) {
+        if (s.size() < 2 || s.size() > 3 || s[0] != kind || s[1] == L'0') return false;
+        return std::all_of(s.begin() + 1, s.end(), [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+    };
+    if (!numbered(steps[0], L'p')) return false;
+    if (steps.size() == 1) return Among(k10Panel, attribute);
+    if (steps.size() == 2 && numbered(steps[1], L'l')) return Among(k10Line, attribute);
+    if (steps.size() == 2 && numbered(steps[1], L's')) return Among(k10Shadow, attribute);
+    if (steps.size() == 2 && steps[1] == L"b") return Among(k10Backdrop, attribute);
+    if (steps.size() != 3 || !numbered(steps[1], L'l')) return false;
+    if (numbered(steps[2], L't')) return Among(k10Text, attribute);
+    if (numbered(steps[2], L'r')) return Among(k10Bar, attribute);
+    if (numbered(steps[2], L'a')) return Among(k10Spectrum, attribute);
+    return false;
+}
+
+// Whether 1.0 takes the instance: it places one of 1.0's built-in components, a format 1 component
+// file of a package, or an installed component (whose format the theme does not say), and every key
+// it sets is one 1.0 takes.
+bool Is10Instance(const Instance &i) {
+    if (IsBuiltInComponent(i.ref) ? !Among(k10BuiltIns, i.ref) : IsPackageFormat2Ref(i.ref)) return false;
+    return std::all_of(i.sets.begin(), i.sets.end(), [](const auto &set) { return Is10SetKey(set.first); });
 }
 
 }  // namespace
@@ -286,7 +362,7 @@ bool IsPackageComponentRef(const std::wstring &ref) {
         !(EndsWith(ref, kXmlSuffix) || EndsWith(ref, kAlcompSuffix)))
         return false;
     const std::wstring name = ref.substr(prefix, ref.size() - prefix - suffix);
-    if (name.size() > kMaxPackageName) return false;
+    if (name.size() > kMaxPackageName || alc::IsDeviceName(name)) return false;
     for (size_t i = 0; i < name.size(); ++i) {
         const wchar_t c = name[i];
         const bool alnum = (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9');
@@ -425,12 +501,14 @@ std::string Normalize(const Theme &theme) {
     // which AnimeLogon before them reads too.
     // A crossfade counts where it is not the default, a cut included.
     const bool music = theme.music != kMusicVideo || theme.musicVolume != 1.0f || theme.musicCrossfade != kCrossfadeDefault;
-    // So does one carrying a format 2 component, which AnimeLogon before them cannot show.
-    const bool format2 = std::any_of(theme.components.begin(), theme.components.end(),
-                                     [](const Instance &i) { return IsPackageFormat2Ref(i.ref); });
+    // So does one with any component 1.0 does not take: a format 2 component, a built-in component it
+    // did not have, or a key it does not know, as 1.1's built-in components' own keys are.
+    const bool format2 = !std::all_of(theme.components.begin(), theme.components.end(), Is10Instance);
     // So does a focal point other than the middle.
     const bool focused = FocusText(theme.focus) != FocusText(Focus{});
-    const bool second = music || focused || theme.crossfade != kCrossfadeDefault || format2 ||
+    // And a web wallpaper, which no version before it shows.
+    const bool web = theme.wallpaper == L"wallpaper.alweb";
+    const bool second = music || focused || theme.crossfade != kCrossfadeDefault || format2 || web ||
                         theme.components.size() > kMaxFormat1Instances;
     root.attributes = {{L"format", second ? L"2" : L"1"}, {L"name", theme.name}};
     if (!theme.author.empty()) root.attributes.emplace_back(L"author", theme.author);
@@ -500,7 +578,7 @@ std::string DefaultText() {
      The wallpaper is a light lavender, where the clock's dark shade reads as a grey smudge: it is
      off here, and a soft deep-indigo shadow lifts the white strokes instead, which still reads on
      the dark built-in gradient shown when the bundled wallpaper is missing. -->
-<theme format="1" name="默认" author="AnimeLogon">
+<theme format="2" name="默认" author="AnimeLogon">
   <wallpaper ref="0000000000000001" fit="fill"/>
   <component id="clock" ref="clock">
     <set key="shade" value="off"/>

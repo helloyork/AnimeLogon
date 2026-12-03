@@ -280,10 +280,37 @@ DWORD SetUserChoice(const std::wstring &tag) {
 std::wstring MachineChoice() { return ReadString(HKEY_LOCAL_MACHINE, paths::kRegistryKey); }
 DWORD SetMachineChoice(const std::wstring &tag) { return WriteString(HKEY_LOCAL_MACHINE, paths::kRegistryKey, tag); }
 
+std::wstring KeptMachineChoicePath() { return paths::DataDir() + L"\\installer-language.txt"; }
+
+std::wstring KeptMachineChoice() {
+    HANDLE h = CreateFileW(KeptMachineChoicePath().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return L"";
+    char buf[32] = {};
+    DWORD got = 0;
+    ReadFile(h, buf, sizeof(buf) - 1, &got, nullptr);
+    CloseHandle(h);
+    const std::wstring tag(Trim(FromUtf8(std::string_view(buf, got))));
+    Lang lang;
+    return FromTag(tag, &lang) ? std::wstring(Tag(lang)) : L"";
+}
+
+bool Resolve(const std::wstring &user, const std::wstring &machine, Lang *lang) {
+    if (user == kFollowWindows) return false;
+    return FromTag(user, lang) || FromTag(machine, lang);
+}
+
+std::wstring ShownChoice(const std::wstring &user, const std::wstring &machine) {
+    Lang lang;
+    return Resolve(user, machine, &lang) ? Tag(lang) : L"";
+}
+
 Lang Preferred() {
     Lang lang;
-    if (FromTag(UserChoice(), &lang)) return lang;
-    if (FromTag(MachineChoice(), &lang)) return lang;
+    std::wstring machine = MachineChoice();
+    // Uninstalled with the data kept: the installer, once more, starts in the language it was shown in.
+    if (machine.empty()) machine = KeptMachineChoice();
+    if (Resolve(UserChoice(), machine, &lang)) return lang;
     return SystemLanguage();
 }
 

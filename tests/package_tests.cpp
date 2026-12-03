@@ -396,6 +396,13 @@ TEST(PackageRefusesTraversalAndOddNames) {
     e = Minimal();
     e[0].name = std::string("theme.xml\0.png", 14);
     CHECK(RefusedWith(e, L"control character"));
+    // A name Windows keeps for a device, in any part and case, with or without an extension: Windows
+    // 10 opens the device instead of the file, so the package is refused saying so.
+    for (const char *name : {"components/con.alcomp", "components/NUL.xml", "com1.alc", "assets/lpt3/a.png", "lib/aux.lua"}) {
+        e = Minimal();
+        e.push_back(Entry(name, "x"));
+        CHECK(RefusedWith(e, L"a name Windows keeps for a device"));
+    }
 }
 
 TEST(PackageRefusesDuplicates) {

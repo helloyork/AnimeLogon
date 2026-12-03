@@ -12,6 +12,7 @@
 #include "animelogon/capabilities.h"
 #include "animelogon/clock.h"
 #include "animelogon/i18n.h"
+#include "animelogon/log.h"
 #include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
@@ -31,6 +32,15 @@ public:
     std::vector<WallpaperInfo> Wallpapers() const override { return ListWallpapers(); }
     std::vector<ComponentEntry> Components() const override { return ListComponents(); }
     Settings ReadSettings() const override { return LoadSettings(false); }
+    bool TryReadSettings(Settings *out, std::wstring *why) const override {
+        return TryLoadSettings(false, out, why) != SettingsFile::Unreadable;
+    }
+    uint64_t SettingsStamp() const override {
+        WIN32_FILE_ATTRIBUTE_DATA a{};
+        if (!GetFileAttributesExW(paths::SettingsPath().c_str(), GetFileExInfoStandard, &a)) return 0;
+        return (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) ^
+               (((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow);
+    }
     rotation::State ReadRotation() const override {
         rotation::State state;
         rotation::Load(&state);
@@ -280,7 +290,7 @@ Settings WithoutPictures(const Settings &settings, const std::wstring &themeId, 
 Library::Library(const Stores &stores) : stores_(stores) { Reload(); }
 
 void Library::Reload() {
-    set_ = stores_.ReadSettings();
+    RereadSettings();
     rotation_ = stores_.ReadRotation();
     themes_ = stores_.Themes();
     wallpapers_ = stores_.Wallpapers();
@@ -360,7 +370,61 @@ bool Library::LoadSkin(const std::wstring &component, skin::Skin *out) const {
     return true;
 }
 
-bool Library::Save() { return stores_.WriteSettings(SerializeSettings(set_)); }
+void Library::RereadSettings() {
+    // Its stamp first: a writing after it is then told apart from what is read here.
+    stamp_ = stores_.SettingsStamp();
+    std::wstring why;
+    const bool was = read_;
+    read_ = stores_.TryReadSettings(&set_, &why);
+    // Said when it stops being read, not again at each try after.
+    if (!read_ && was) ALOG(L"%s -- the settings are not saved until it can be read", why.c_str());
+    kept_ = set_;
+}
+
+bool Library::SettingsChanged() const { return stores_.SettingsStamp() != stamp_; }
+
+bool Library::Save() {
+    refusal_ = Refusal::None;
+    std::wstring text;
+    if (!read_) {
+        refusal_ = Refusal::Unreadable;
+    } else {
+        text = SerializeSettings(set_);
+        if (ToUtf8(text).size() > kMaxSettingsBytes) refusal_ = Refusal::TooLarge;
+    }
+    if (refusal_ != Refusal::None) {
+        // What the file held when it was last read or written here comes back, and so nothing is lost
+        // from it: the edits since are undone. Steps to undo or redo held across them would bring them
+        // back, so there are none.
+        ALOG(L"settings.ini not saved: %s -- the change is undone",
+             refusal_ == Refusal::Unreadable ? L"it could not be read" : L"it would be larger than allowed");
+        set_ = kept_;
+        undo_.clear();
+        redo_.clear();
+        gesture_ = 0;
+        sharedVersion_ = ++version_;
+        return false;
+    }
+    if (!stores_.WriteSettings(text)) return false;
+    stamp_ = stores_.SettingsStamp();
+    kept_ = set_;
+    return true;
+}
+
+bool Library::CarrySettingsOnly(const ThemeOverrides &from, const std::wstring &to) {
+    if (!from.greeting && !from.greetingVolume && !from.greetingSounds && !from.wallpaperInteractive &&
+        from.wallpaperValues.empty())
+        return false;
+    ThemeOverrides &o = set_.themeOverrides[to];
+    o.greeting = from.greeting;
+    o.greetingVolume = from.greetingVolume;
+    o.greetingSounds = from.greetingSounds;
+    o.wallpaperInteractive = from.wallpaperInteractive;
+    o.wallpaperValues = from.wallpaperValues;
+    Touched(to);
+    return true;
+}
+
 bool Library::LoadScene(const std::wstring &id, scenegraph::Document *out) const {
     WallpaperInfo info; std::vector<uint8_t> bytes;
     return stores_.Store().LoadWallpaper(Edited(id).wallpaper,&info,nullptr) && info.kind == WallpaperKind::Scene &&
@@ -2166,10 +2230,21 @@ void Library::WriteOpen(json::Writer &w) const {
         const auto io = o.instances.find(i.id);
         // What the person set, a built-in component's old keys read as its keys now (Migrated).
         const skin::Values mine = io != o.instances.end() ? Migrated(i.ref, io->second.values) : skin::Values{};
+        // Of those, the values the component does not take: kept under keys it no longer has (1.0's
+        // built-in components had keys theirs now do not), or out of its range now, they change nothing
+        // (ResolveTheme leaves them out). They do not make it modified, and resetting it takes them away
+        // (the page adds them to the keys it clears).
+        std::vector<std::wstring> stale;
+        if (loaded)
+            for (const auto &[key, value] : mine)
+                if (!skin::Accepts(skin, key, value)) stale.push_back(key);
         w.BeginObject();
         w.Member(L"id", i.id).Member(L"ref", i.ref).Member(L"label", InstanceLabel(edited, i));
         w.Member(L"base", own.Find(i.id) != nullptr).Member(L"visible", i.visible).Member(L"missing", !loaded);
-        w.Member(L"modified", !mine.empty()).Member(L"builtIn", IsBuiltInComponent(i.ref));
+        w.Member(L"modified", mine.size() > stale.size()).Member(L"builtIn", IsBuiltInComponent(i.ref));
+        w.Key(L"stale").BeginArray();
+        for (const std::wstring &key : stale) w.String(key);
+        w.EndArray();
         w.Member(L"author", loaded ? skin.author : L"");
         // A format 2 component that keeps data on the Feed page, which its panel links to.
         w.Member(L"feed", loaded && skin.format2 && !skin.format2->feed.empty());

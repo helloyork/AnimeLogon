@@ -70,6 +70,8 @@ Region Measure(const std::vector<Picture> &frames, const Shape &shape, Scaling f
 // The values that give `skin`, as `values` resolve it, the look `rules` choose over what lies under
 // each of its panels (`under`, by panel; a panel not measured is left alone). Only values that
 // change something: none at all over a dark, calm picture, where the component's own look is right.
+// A built-in component's card, a backdrop that blurs what is under it, is part of its look and is left
+// on; a shade without a blur is taken away over a light, calm picture.
 skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const std::vector<Region> &under,
                     const Rules &rules = {});
 

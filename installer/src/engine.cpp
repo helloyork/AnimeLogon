@@ -41,6 +41,7 @@
 #include "drives.h"
 #include "payload.h"
 #include "restart.h"
+#include "webview2.h"
 
 #pragma comment(lib, "mfuuid.lib")
 
@@ -378,13 +379,41 @@ void RemoveOldStores() {
     }
 }
 
-// Whether settings.ini names a theme. One from before themes does not, and its keys mean
-// nothing to this version.
-bool SettingsNameATheme() {
+// How long settings.ini is waited for while another program holds it: a settings window or the icon
+// in another session rewriting it holds it for a moment.
+constexpr int kSettingsReadAttempts = 20;
+constexpr DWORD kSettingsRetryMs = 100;
+
+// What settings.ini, an administrator's, holds.
+enum class SettingsText {
+    Themes,      // it names a theme
+    BeforeThem,  // it names none: one from before themes, whose keys mean nothing to this version
+    Unreadable,  // it could not be read -- held by another program past the wait, larger than
+                 // kMaxSettingsBytes -- and what it holds is not known: it is not written over
+};
+
+SettingsText ReadSettingsText(std::wstring *why) {
     std::vector<uint8_t> bytes;
-    if (!secure::ReadFileBytes(paths::SettingsPath(), &bytes, kMaxSettingsBytes)) return false;
-    const size_t skip = (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
-    return NamesATheme(FromUtf8(std::string_view((const char *)bytes.data() + skip, bytes.size() - skip)));
+    DWORD e = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < kSettingsReadAttempts; ++attempt) {
+        if (secure::ReadFileBytes(paths::SettingsPath(), &bytes, kMaxSettingsBytes)) {
+            const size_t skip = (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
+            return NamesATheme(FromUtf8(std::string_view((const char *)bytes.data() + skip, bytes.size() - skip)))
+                       ? SettingsText::Themes
+                       : SettingsText::BeforeThem;
+        }
+        e = GetLastError();
+        if (e != ERROR_SHARING_VIOLATION) break;
+        Sleep(kSettingsRetryMs);
+    }
+    // ReadFileBytes reads no more than the limit, and fails on a larger file without an error of its own.
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (GetFileAttributesExW(paths::SettingsPath().c_str(), GetFileExInfoStandard, &a) &&
+        (a.nFileSizeHigh || a.nFileSizeLow > kMaxSettingsBytes))
+        *why = L"is larger than " + std::to_wstring(kMaxSettingsBytes) + L" bytes";
+    else
+        *why = L"could not be read (" + std::to_wstring(e) + L")";
+    return SettingsText::Unreadable;
 }
 
 // Deletes an installed file now, or queues it for the next restart if it is in use.
@@ -898,14 +927,31 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
 
     // settings.ini holds only ids and enums, so Users may rewrite it. One an administrator did
     // not create is replaced with the defaults, and so is one from before themes: the default
-    // theme, with nothing changed about it.
+    // theme, with nothing changed about it. One that cannot be read is left as it is: the person's
+    // themes and choices may be in it, and the logon screen shows the default theme until it is
+    // readable again.
     at(0.70, "install.step.settings");
     bool defaults = !secure::IsAdminOwnedFile(paths::SettingsPath(), &why);
-    if (defaults) ALOG(L"install: settings.ini %s -- writing defaults", why.c_str());
-    else if ((defaults = !SettingsNameATheme())) ALOG(L"install: settings.ini names no theme -- writing defaults");
+    if (defaults) {
+        ALOG(L"install: settings.ini %s -- writing defaults", why.c_str());
+    } else {
+        switch (ReadSettingsText(&why)) {
+        case SettingsText::Themes: break;
+        case SettingsText::BeforeThem:
+            ALOG(L"install: settings.ini names no theme -- writing defaults");
+            defaults = true;
+            break;
+        case SettingsText::Unreadable: ALOG(L"install: settings.ini %s -- kept as it is", why.c_str()); break;
+        }
+    }
     if (defaults) {
         const std::string text = ToUtf8(SerializeSettings(Settings{}));
-        e = secure::WriteBytes(paths::SettingsPath(), text.data(), text.size());
+        // Put in place by renaming over the file, which fails while another program has it open.
+        for (int attempt = 0; attempt < kSettingsReadAttempts; ++attempt) {
+            e = secure::WriteBytes(paths::SettingsPath(), text.data(), text.size());
+            if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+            Sleep(kSettingsRetryMs);
+        }
         if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.settings"), e));
     }
     e = secure::GrantUsersWrite(paths::SettingsPath());
@@ -917,11 +963,15 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     if (e == ERROR_SUCCESS) e = WriteUninstallEntry(targetDir);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.register"), e));
     // The language the installer was shown in becomes the machine's: the settings app starts in it
-    // until someone picks another, and uninstall.exe speaks it.
-    if (!options.language.empty()) {
-        e = i18n::SetMachineChoice(options.language);
+    // until someone picks another, and uninstall.exe speaks it. A quiet install shows no wizard: it
+    // takes back the one an uninstall that kept the data kept, if there is one.
+    const std::wstring language = !options.language.empty() ? options.language : i18n::KeptMachineChoice();
+    if (!language.empty()) {
+        e = i18n::SetMachineChoice(language);
         if (e != ERROR_SUCCESS) ALOG(L"install: language not recorded (%lu)", e);
+        else if (options.language.empty()) ALOG(L"install: the language kept by the last uninstall, %s, is the machine's again", language.c_str());
     }
+    DeleteFileW(i18n::KeptMachineChoicePath().c_str());
     // Theme packages, component packages and plugins open in the settings app, which imports or
     // installs them (assoc.h). Without it they are still imported from the library and the component
     // library and installed from the settings page, so a failure is logged and the install goes on.
@@ -1013,12 +1063,23 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     if (tray == S_FALSE) ALOG(L"install: no shell on this desktop to start the icon in");
     else if (FAILED(tray)) ALOG(L"install: the icon was not started (0x%08lx)", (unsigned long)tray);
 
+    // The logon screen works without it; only the settings app needs it. Where Windows has none,
+    // Microsoft's bootstrapper installs it for the machine (webview2.h), which takes the network.
+    bool webView2 = WebView2RuntimePresent(targetDir, arch);
+    if (!webView2) {
+        at(0.97, "install.step.webview2");
+        std::wstring notInstalled;
+        e = webview2::Install(paths::DataDir() + L"\\webview2-setup", 10 * 60 * 1000, &notInstalled);
+        if (e == ERROR_SUCCESS) ALOG(L"install: Microsoft's bootstrapper installed the WebView2 runtime");
+        else ALOG(L"install: the WebView2 runtime was not installed: %s", notInstalled.c_str());
+        webView2 = WebView2RuntimePresent(targetDir, arch);
+    }
+
     r.ok = true;
     r.message = Tr(options.setupInApp && machine::SetupPending() ? "install.done_setup_in_app" : "install.done");
     if (!switchedOff.empty()) r.message += L"\n\n" + Tr("install.others_off", {{L"name", switchedOff}});
     if (options.progress) options.progress(1.0, Tr("install.step.done"));
-    // The logon screen works without it; only the settings app needs it.
-    if (!WebView2RuntimePresent(targetDir, arch)) {
+    if (!webView2) {
         ALOG(L"install: no WebView2 runtime");
         r.webView2Missing = true;
         r.message += L"\n\n" + Tr("install.no_webview2");
@@ -1115,6 +1176,16 @@ Report Uninstall(bool keepData, const Progress &progress) {
         // covers a lock screen that ended without.
         e = secure::RemoveTree(libraryDir + L"\\web-runs");
         if (e != ERROR_SUCCESS) ALOG(L"uninstall: web-runs not removed (%lu)", e);
+    }
+    // Keeping the data keeps the language the installer was shown in with it, which goes from the
+    // registry with the install record: a quiet install later, which shows no wizard to pick it
+    // again, takes it back (i18n.h KeptMachineChoice).
+    if (keepData) {
+        const std::string tag = ToUtf8(i18n::MachineChoice());
+        if (!tag.empty()) {
+            e = secure::WriteBytes(i18n::KeptMachineChoicePath(), tag.data(), tag.size());
+            if (e != ERROR_SUCCESS) ALOG(L"uninstall: the installer's language not kept (%lu)", e);
+        }
     }
     // A failed restore keeps its recorded originals for the next uninstall.
     e = machine::RemoveInstallRecord(restored != ERROR_SUCCESS || restart != ERROR_SUCCESS || signIn != ERROR_SUCCESS);

@@ -23,8 +23,12 @@ with its wallpaper, component, music and font files, for sharing. AnimeLogon exp
 ```
 
 - `<theme format name author?>`: `format` is `2` for a theme with `<music>`, a wallpaper `focus`, a wallpaper
-  `crossfade` other than the default or more than 8 components, otherwise `1`; AnimeLogon versions from before them read only format 1 and say that a
-  format 2 theme needs a newer AnimeLogon. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
+  `crossfade` other than the default or more than 8 components. Write `2` as well, as AnimeLogon does when
+  it exports a theme, for a theme AnimeLogon 1.0 cannot read: one with a web wallpaper, a format 2
+  component, a built-in component other than 1.0's five, or a `<set>` key 1.0 does not know (a format 2
+  component's, such as `time.size` or `shadow.opacity`). Otherwise `1`. AnimeLogon versions from before
+  format 2 read only format 1 and say that a format 2 theme needs a newer AnimeLogon; a format 1 theme with
+  any of these they call damaged. `name` 1–40 characters; `author` up to 40. At most 64 KB. Unknown elements and
   attributes are refused.
 - `<wallpaper ref fit focus? brightness? blur? crossfade?>`, exactly once.
   - `ref`: `wallpaper.mp4`, `wallpaper.png`, `wallpaper.jpg` or `wallpaper.webp` in the package;
@@ -62,11 +66,12 @@ with its wallpaper, component, music and font files, for sharing. AnimeLogon exp
   - `id` names this placement: a lowercase letter, then up to 15 lowercase letters, digits or `-`.
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
     under different ids.
-  - `ref`: a built-in component (`clock`, `battery`, `media`, `countdown`, `spectrum`) or a file in
-    the package: `components/<name>.xml` for a format 1 component, or `components/<name>.alcomp`
-    for a format 2 one ([format-2.md](format-2.md)), where `<name>` is 1–32 characters of lowercase
-    letters, digits, `_` and `-`, starting with a letter or digit. A theme that places a format 2
-    component says `format="2"`.
+  - `ref`: a built-in component, by its id (`parser builtin` lists them), or a file in the package:
+    `components/<name>.xml` for a format 1 component, or `components/<name>.alcomp` for a format 2
+    one ([format-2.md](format-2.md)), where `<name>` is 1–32 characters of lowercase letters, digits,
+    `_` and `-`, starting with a letter or digit. A theme that places a format 2 component, or any
+    built-in component but `clock`, `battery`, `media`, `countdown` and `spectrum`, the five
+    AnimeLogon 1.0 has, says `format="2"`.
   - `visible`: `true` (default) or `false`.
 - `<set key value>`, up to 128 per component: a setting id of the component with one of its values,
   or an adjustment such as `p1.l1.t1.weight` with a value of that attribute
@@ -246,8 +251,8 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
 
 ## Importing and exporting
 
-- Select **Import…** in the AnimeLogon app and choose **Theme package**. Windows asks for
-  administrator approval once. The theme and its components get new ids; component files are
+- Select **Import…** in the theme library, then **Theme** › **Theme package**, or open the
+  `.altheme` file. Windows asks for administrator approval once. The theme and its components get new ids; component files are
   stored as AnimeLogon read them, without comments. A component already installed with the same
   content is used again rather than installed twice.
 - To share a theme as it is now, open its menu in the theme library and select **Export theme

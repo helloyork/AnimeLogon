@@ -102,6 +102,9 @@ public:
     bool visible() const { return visible_; }
     // Puts the windows back at the top of the topmost band if something is above them.
     void KeepOnTop();
+    // Puts every window back over the display it was made for, at the top of the topmost band:
+    // when the displays went away and came back as they were, Windows may have moved them meanwhile.
+    void PutBack();
 
     // Seconds until the compositor's next frame, when it can say.
     bool SecondsToNextComposition(double *seconds) const;

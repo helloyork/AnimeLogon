@@ -108,8 +108,12 @@ const wchar_t *NameProblem(std::string_view name) {
     if (name.front() == '/' || (name.size() >= 2 && name[1] == ':')) return L" is an absolute path";
     for (size_t start = 0;;) {
         const size_t end = name.find('/', start);
-        if (name.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start) == "..")
-            return L" climbs out of the archive with \"..\"";
+        const std::string_view part = name.substr(start, end == std::string_view::npos ? std::string_view::npos : end - start);
+        if (part == "..") return L" climbs out of the archive with \"..\"";
+        // Windows 10 opens the device for a file so named (con, nul.png): refused here, by name,
+        // rather than as a file that cannot be written once unpacking has begun.
+        if (alc::IsDeviceName(std::wstring(part.begin(), part.end())))
+            return L" has a name Windows keeps for a device (con, prn, aux, nul, com1 to com9, lpt1 to lpt9), which no file may have";
         if (end == std::string_view::npos) break;
         start = end + 1;
     }

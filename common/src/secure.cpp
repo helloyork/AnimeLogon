@@ -463,6 +463,22 @@ bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why) {
     return ok;
 }
 
+std::wstring ProcessUser(HANDLE process) {
+    HANDLE token = nullptr;
+    if (!process || !OpenProcessToken(process, TOKEN_QUERY, &token)) return {};
+    std::vector<uint8_t> info;
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    info.resize(size ? size : 1);
+    const bool read = size && GetTokenInformation(token, TokenUser, info.data(), size, &size);
+    CloseHandle(token);
+    LPWSTR text = nullptr;
+    if (!read || !ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER *>(info.data())->User.Sid, &text)) return {};
+    std::wstring sid = text;
+    LocalFree(text);
+    return sid;
+}
+
 DWORD GrantUsersWrite(const std::wstring &file) {
     Privileges priv;
     PACL oldDacl = nullptr;

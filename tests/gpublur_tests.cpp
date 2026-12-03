@@ -35,14 +35,18 @@ std::vector<uint8_t> Pattern(int w, int h) {
     return bgra;
 }
 
-// The largest difference in any colour between the GPU's blur and the processor's.
-int Difference(ID3D11Device *device, ID3D11DeviceContext *context, GpuBlur &blur, int w, int h, float sigma) {
-    const std::vector<uint8_t> source = Pattern(w, h);
-    ID3D11RenderTargetView *picture = blur.Begin((UINT)w, (UINT)h, sigma);
+// The largest difference in any colour between the GPU's blur and the processor's, for a w x h
+// window whose picture reaches `margins` past it: the processor blurs the whole picture and keeps the
+// window's part.
+int Difference(ID3D11Device *device, ID3D11DeviceContext *context, GpuBlur &blur, int w, int h, float sigma,
+               animelogon::blur::Margins margins = {}) {
+    const int pw = w + margins.left + margins.right, ph = h + margins.top + margins.bottom;
+    const std::vector<uint8_t> source = Pattern(pw, ph);
+    ID3D11RenderTargetView *picture = blur.Begin((UINT)w, (UINT)h, sigma, margins);
     if (!picture) return 1000;
     ComPtr<ID3D11Resource> resource;
     picture->GetResource(&resource);
-    context->UpdateSubresource(resource.Get(), 0, nullptr, source.data(), (UINT)w * 4, 0);
+    context->UpdateSubresource(resource.Get(), 0, nullptr, source.data(), (UINT)pw * 4, 0);
 
     D3D11_TEXTURE2D_DESC d{};
     d.Width = (UINT)w;
@@ -66,13 +70,14 @@ int Difference(ID3D11Device *device, ID3D11DeviceContext *context, GpuBlur &blur
     if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &m))) return 1000;
 
     std::vector<uint8_t> expected = source;
-    animelogon::blur::Apply(expected.data(), w, h, 4, sigma);
+    animelogon::blur::Apply(expected.data(), pw, ph, 4, sigma);
     int worst = 0;
     for (int y = 0; y < h; ++y) {
         const uint8_t *row = static_cast<const uint8_t *>(m.pData) + (size_t)y * m.RowPitch;
         for (int x = 0; x < w; ++x)
             for (int c = 0; c < 3; ++c)
-                worst = std::max(worst, std::abs((int)row[x * 4 + c] - (int)expected[((size_t)y * w + x) * 4 + c]));
+                worst = std::max(worst, std::abs((int)row[x * 4 + c] -
+                                                 (int)expected[(((size_t)y + margins.top) * pw + x + margins.left) * 4 + c]));
     }
     context->Unmap(staging.Get(), 0);
     return worst;
@@ -98,4 +103,16 @@ TEST(BlurOnTheGraphicsCardMatchesTheOneOnTheProcessor) {
     // A second size keeps its own textures; the first is still there.
     CHECK(Difference(device.Get(), context.Get(), blur, 70, 45, 6.0f) <= 2);
     CHECK(!blur.Begin(70, 45, 0.0f));
+    // A display in a wall of them: the picture takes in the wall past some of its edges, and the
+    // window gets its own part of the blurred whole (blur.h Reach).
+    animelogon::blur::Margins below;
+    below.bottom = 32;
+    CHECK(Difference(device.Get(), context.Get(), blur, 70, 45, 6.0f, below) <= 2);
+    const animelogon::blur::Margins around = animelogon::blur::Reach({-300, -200, 400, 300}, {0, 0, 211, 117}, 20.0f);
+    CHECK(around.left == 72 && around.top == 72 && around.right == 72 && around.bottom == 72);  // 9 cells of 8
+    CHECK(Difference(device.Get(), context.Get(), blur, 211, 117, 20.0f, around) <= 2);
+    // Past the wall, nothing: its own edges are held as before.
+    CHECK(!animelogon::blur::Reach({0, 0, 211, 117}, {0, 0, 211, 117}, 20.0f).Any());
+    const animelogon::blur::Margins edge = animelogon::blur::Reach({0, 0, 211, 140}, {0, 0, 211, 117}, 20.0f);
+    CHECK(!edge.left && !edge.top && !edge.right && edge.bottom == 23);
 }

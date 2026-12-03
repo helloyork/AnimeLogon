@@ -859,24 +859,43 @@ float GreetingGain(const AudioSettings &a, double themeVolume) {
 }
 
 Settings LoadSettings(bool requireTrusted, std::wstring *why) {
+    Settings s;
+    TryLoadSettings(requireTrusted, &s, why);
+    return s;
+}
+
+SettingsFile TryLoadSettings(bool requireTrusted, Settings *out, std::wstring *why) {
+    *out = Settings{};
     const std::wstring path = paths::SettingsPath();
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return Settings{};
+    WIN32_FILE_ATTRIBUTE_DATA attributes{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &attributes)) {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return SettingsFile::Missing;
+        if (why) *why = L"settings.ini cannot be looked at (" + std::to_wstring(e) + L")";
+        return SettingsFile::Unreadable;
+    }
     std::wstring reason;
     if (requireTrusted && !secure::IsTrusted(path, &reason)) {
         if (why) *why = L"settings.ini " + reason;
-        return Settings{};
+        return SettingsFile::Unreadable;
+    }
+    if (attributes.nFileSizeHigh || attributes.nFileSizeLow > kMaxSettingsBytes) {
+        if (why) *why = L"settings.ini is larger than " + std::to_wstring(kMaxSettingsBytes) + L" bytes";
+        return SettingsFile::Unreadable;
     }
     // The settings app holds the file exclusively while it rewrites it.
     std::vector<uint8_t> bytes;
     bool read = false;
+    DWORD error = ERROR_SUCCESS;
     for (int attempt = 0; attempt < kReadAttempts && !read; ++attempt) {
         read = secure::ReadFileBytes(path, &bytes, kMaxSettingsBytes);
-        if (!read && GetLastError() != ERROR_SHARING_VIOLATION) break;
+        error = read ? ERROR_SUCCESS : GetLastError();
+        if (!read && error != ERROR_SHARING_VIOLATION) break;
         if (!read) Sleep(kRetryMs);
     }
     if (!read) {
-        if (why) *why = L"settings.ini could not be read";
-        return Settings{};
+        if (why) *why = L"settings.ini could not be read (" + std::to_wstring(error) + L")";
+        return SettingsFile::Unreadable;
     }
     size_t skip = (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
     std::vector<std::wstring> problems;
@@ -896,7 +915,8 @@ Settings LoadSettings(bool requireTrusted, std::wstring *why) {
     }
     if (fresh)
         for (const std::wstring &p : problems) ALOG(L"settings.ini %s", p.c_str());
-    return s;
+    *out = std::move(s);
+    return SettingsFile::Read;
 }
 
 }  // namespace animelogon

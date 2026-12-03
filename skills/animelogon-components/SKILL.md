@@ -1,153 +1,150 @@
 ---
 name: animelogon-components
-description: Write, fix and package AnimeLogon lock-screen components -- the XML files (root element <component>) and the format 2 component.alc folders that place clocks, dates, battery, now playing, countdowns, audio spectra, images and shapes over a theme's wallpaper -- and the theme packages (.altheme) that carry them. Use when asked to create or change an AnimeLogon component or widget, turn a design or screenshot into one, find out why AnimeLogon refuses a component file, or build an .altheme or .alcomp to share.
+description: Write, fix and package AnimeLogon lock-screen components -- format 2 component.alc folders (HTML elements styled with CSS, with expressions, images, motion, buttons, data and scripts) and AnimeLogon 1.0's format 1 XML files -- that place clocks, dates, battery, now playing, countdowns, audio spectra, weather, tasks, images and shapes over a theme's wallpaper, and the theme packages (.altheme) that carry them. Use when asked to create or change an AnimeLogon component or widget, turn a design or screenshot into one, find out why AnimeLogon refuses a component or theme, or build an .alcomp or .altheme to share.
 license: MIT. See LICENSE in this folder.
 ---
 
 # AnimeLogon components
 
-A component is a small, static XML file. AnimeLogon reads it with a strict reader and draws it on
-the lock screen. It declares panels of text, progress bars and audio spectra, the data they show
-(`{time}`, `{battery.percent}`, `{media.title}`...) and settings the user can change in the
-AnimeLogon app. Nothing in it computes: there are no scripts, expressions, images or links.
+A component is what a theme draws over its wallpaper on the lock screen: a clock, the date, the
+battery, what is playing, tasks, the weather. Write new components in **format 2**: a folder whose
+`component.alc` declares the component's settings and data and holds its markup, HTML elements
+styled with CSS. Expressions in braces read live data (`{Time.text}`, `{Battery.percent}`,
+`{Media.title}`) and settings (`{Settings.ink}`); `{#if}` and `{#each}` blocks, images, SVG, charts,
+transitions and keyframe animations, buttons, sliders, network sources and Lua scripts are all part
+of the format. The folder may also hold `assets/` (images, Lottie animations, sounds), `lib/` (Lua
+modules) and other `.alc` files; it is shared packed as an `.alcomp`.
 
-There are two formats. Format 1 (`component.xml`, below) is static. Format 2 (`component.alc`, a
-folder with its images and sounds) is written with HTML elements styled with CSS: each `<div>` at the
-top of the markup is a panel, and styles go in `style` attributes and a `<style>` sheet. It adds
-expressions computed from data, `{#if}` and `{#each}` blocks, images, SVG, transitions and keyframe
-animations, buttons, sliders and scripts: [reference/format-2.md](reference/format-2.md), with every
-CSS property it takes in [reference/css.md](reference/css.md). Use format 2 when a component needs
-any of those; examples are the `examples/format2-*` folders (`format2-clock` is the time with
-optional seconds and the date, `format2-dial` places a dial's marks and hands absolutely and turns
-them, `format2-pages` turns pages with a button, `format2-volume` sets the volume and brightness
-with sliders, `format2-media` plays, pauses and seeks,
-`format2-details` shows more when space is pressed; taking a key is rarely right, see Keys in the reference;
-`format2-wallpaper` switches theme and sets its music's level for as long as the screen is up,
-`format2-chime` chimes on the hour and clicks when pressed, `format2-system` shows how busy the machine is, with a chart of the last minute, its network and Caps Lock,
-`format2-reflection` stands a spectrum on glass with a reflection the person can change,
-`format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
-`format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer; a picture the person chooses for a placement is a `<picture>` setting, see Kinds of setting in the reference,
-`format2-battery-ring` fills an SVG ring with the charge,
-`format2-todo` shows tasks the person writes on the Component data page: data the person keeps belongs in `<feed>`, not in settings,
-`format2-todo-backend` lets the lock screen tick those tasks through a background script; write one only when the lock screen must change data or fetch it, see The background script in the reference,
-`format2-pushed-todo` shows tasks a program on the computer sends through a namespace and tells it of those pressed on the lock screen, with the PowerShell script that does both; data that lives in a file or another app comes in this way, see Talking to other programs in the reference;
-`format2-weather-sources` and `format2-headlines` fetch the weather for each placement's place and a feed's headlines with `<fetch>` and no script at all, see Network and fetching in the reference: reach for `<fetch>` before a background script;
-`format2-weather` fetches the temperature in its background script, with an optional token the person enters: list every address in `<permissions>` with a description, and never put a token in the file;
-`format2-flip` flips through cards with an interface script, keeping the card it was on and taking one key; write an interface script only when a button's call cannot say what happens next, see The interface script in the reference).
+AnimeLogon reads a component with a strict reader. What a component can do is what it declares, and
+anything the format does not allow is an error on its line, never silently ignored.
+
+**Format 1** (`component.xml`, root `<component format="1">`) is AnimeLogon 1.0's static format:
+panels of text, bars and spectra bound to settings, with nothing computed. AnimeLogon 1.1 and later
+still import and show it. Write one only when the component must also work in AnimeLogon 1.0, or
+when asked to change one: see [reference/component-format.md](reference/component-format.md).
 
 Read these as you need them:
 
-- [reference/component-format.md](reference/component-format.md): the file, its structure,
-  settings and `$` bindings, data and conditions, layout, element keys. Read it before writing a
+- [reference/format-2.md](reference/format-2.md): format 2 in full -- the file, markup and styles,
+  graphics, expressions, motion, interaction, settings, data, scripts, the network, permissions,
+  translation, packaging and the tools, with worked examples. Read its Quick start before writing a
   component from scratch.
-- [reference/attributes.md](reference/attributes.md): every attribute of every element with its
-  values, default and meaning, every data name, and the limits. Generated from AnimeLogon's reader.
-- [reference/format-2.md](reference/format-2.md): format 2, `component.alc`: the file, markup and
-  styles, graphics, expressions, motion, interaction, settings, data, scripts, the network,
-  permissions, packaging and tools, with worked examples.
-- [reference/css.md](reference/css.md): every CSS property format 2 markup takes, whether it is
-  inherited and eases, and what is refused. Generated from AnimeLogon's style module.
-- [reference/theme-package.md](reference/theme-package.md): `theme.xml` and `.altheme` packages.
+- [reference/css.md](reference/css.md): every CSS property format 2 takes, whether it is inherited
+  and eases, and what is refused. Generated from AnimeLogon's style module.
+- [reference/theme-package.md](reference/theme-package.md): `theme.xml`, `.altheme` packages and web
+  wallpapers.
+- [reference/component-format.md](reference/component-format.md) and
+  [reference/attributes.md](reference/attributes.md): format 1.
 - [examples/](examples/): complete components that AnimeLogon accepts.
 
 ## Workflow
 
-1. **Pin down the brief.** What it shows, where on the display, how large, and what the user should
-   be able to change (position, size, font, colour, parts on or off). Ask only what you cannot
-   decide from the request; a clock in the top-left corner needs no questions.
-2. **Start from something close.** Copy the nearest example below, or a built-in component
-   (`alc builtin battery`), rather than starting from nothing.
-3. **Write the XML** by the rules below. Check each attribute's values in `attributes.md`.
-4. **Check it** (next section) and fix every error. Errors name the line.
-5. **Look at it**, when you can build AnimeLogon: draw it over a picture with `skin_preview`.
-6. **Deliver it.** Give the user the `.xml` and say how to add it (end of this file), or pack it
-   into an `.altheme` with a theme (`reference/theme-package.md`).
+1. **Pin down the brief.** What it shows, where on the display, how large, and what the person
+   should be able to change (colour, font, parts on or off). Ask only what you cannot decide from the
+   request; a clock in the top-left corner needs no questions.
+2. **Start from something close:** the nearest example below, a built-in component's source
+   (`parser builtin` lists them, `parser builtin clock` prints one), or a template
+   (`alc new my-clock --template clock`; `alc templates` lists them).
+3. **Write `component.alc`**: `<meta>` first, then `<settings>` and any other declarations, then the
+   panels and `<style>`. Check each element, attribute and property in `format-2.md` and `css.md`.
+4. **Check it** (`parser check my-clock`, or `alc check`) and fix every error. Errors name the file
+   and the line.
+5. **Look at it**: `parser shot my-clock out.png` (or `alc shot -o out.png`) runs the component for a
+   few seconds, scripts and all, and saves what it shows. Look at the picture before you deliver.
+6. **Deliver it**: pack it (`parser pack my-clock my-clock.alcomp`, or `alc pack`) and say how to add
+   it (end of this file), or put it in a theme package (`reference/theme-package.md`).
 
-| Example | Shows |
+| Example (`examples/`) | Shows |
 |---|---|
-| `examples/minimal.xml` | The smallest useful component: the time. |
-| `examples/corner-clock.xml` | Clock with AM/PM, weekday and date; position, size, font, colour and backdrop settings. |
-| `examples/now-playing.xml` | Title, artist and a progress line in a plate; hidden when nothing plays. |
-| `examples/battery.xml` | Battery icon, charge and time left; nothing on a PC without a battery. |
-| `examples/countdown.xml` | Days to a date the user picks, "Today" on the day, hidden after it. |
-| `examples/spectrum.xml` | Audio spectrum with a colour gradient and style choices. |
-| `examples/two-panels.xml` | One component with two panels in different corners. |
-| `examples/theme/` | A theme package folder: `theme.xml` placing built-in and own components. |
+| `format2-minimal` | Words of the person's own in a colour they pick: the smallest start. |
+| `format2-clock` | The time with optional seconds and AM/PM, and the date. |
+| `format2-dial` | An analogue dial: marks and hands placed absolutely and turned. |
+| `format2-battery-ring` | An SVG ring filled with the charge. |
+| `format2-media` | What is playing, with play, pause and seeking. |
+| `format2-cover` | The cover of what plays cut to a circle, and the account picture of who locked the PC. |
+| `format2-greeting` | A picture chosen by the time of day, and words the person writes. |
+| `format2-reflection` | A spectrum standing on glass, with a reflection the person can change. |
+| `format2-animated` | One part of a Lottie animation while music plays, another while it is paused. |
+| `format2-system` | How busy the machine is, with a chart of the last minute, its network and Caps Lock. |
+| `format2-pages` | Pages turned with a button. |
+| `format2-volume` | The volume and brightness set with sliders. |
+| `format2-details` | More shown while a key is held; taking a key is rarely right (Keys in the reference). |
+| `format2-wallpaper` | Switching the theme, and its music's level, while the screen is up. |
+| `format2-chime` | A chime on the hour and a click when pressed. |
+| `format2-todo` | Tasks the person writes on the Component data page (`<feed>`). |
+| `format2-todo-backend` | The same tasks ticked on the lock screen through a background script. |
+| `format2-pushed-todo` | Tasks a program on the PC sends through a namespace, with its PowerShell script. |
+| `format2-weather-sources` | The weather for each placement's place with `<fetch>`, no script. |
+| `format2-headlines` | A feed's headlines with `<fetch>`. |
+| `format2-weather` | The weather from a background script, with an optional token. |
+| `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key. |
+| `*.xml`, `theme/` | Format 1 components, and a theme package folder. |
 
 ## Skeleton
 
-```xml
-<?xml version="1.0" encoding="utf-8"?>
-<component format="1" name="My clock" author="Your name">
-  <settings>
-    <choice id="position" label="Position" default="top-left">
-      <option value="top-left" label="Top left"/>
-      <option value="bottom-right" label="Bottom right"/>
-    </choice>
-    <number id="size" label="Size" default="8" min="3" max="20" step="0.5"/>
-    <color id="color" label="Color" default="#FFFFFF"/>
-  </settings>
-  <panel anchor="$position" size="$size" margin="6">
-    <line>
-      <text value="{time}" weight="semibold" color="$color"/>
-    </line>
-    <line gap="0.15">
-      <text value="{date}" size="0.25" color="$color"/>
-    </line>
-    <shadow blur="0.08" opacity="0.35" y="0.02"/>
-  </panel>
-</component>
+```svelte
+<meta format="2" name="Corner clock" author="Your name" category="time"/>
+
+<settings>
+  <toggle id="seconds" label="Show seconds" default="false"/>
+  <color id="ink" label="Colour" default="#FFFFFF"/>
+</settings>
+
+<div anchor="bottom-left" size="9" style:color={Settings.ink}>
+  <p class="row">
+    <span class="time">{Time.text}</span>
+    {#if Settings.seconds}
+      <span class="seconds">{string.format("%02d", Time.second)}</span>
+    {/if}
+  </p>
+  <p class="date">{Time.date}</p>
+</div>
+
+<style>
+  .row { display: flex; align-items: baseline; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .seconds { margin-left: 0.15rem; font-size: 0.4em; opacity: 0.7; }
+  .date { margin-top: 0.15rem; font-size: 0.32em; }
+</style>
 ```
 
-## Rules the reader enforces
+Each `<div>` at the top of the markup is a panel. `anchor` places it on the display and `size` is its
+font size in percent of the display's height; `rem` is the panel's font size and `em` the element's,
+so everything scales with the display and with the size the person gives it. The person can move and
+resize every panel on the theme page, whatever the component offers.
 
-Most refusals come from these. The full rules are in `component-format.md`.
+## Rules to know first
 
-- Root `<component format="1" name="...">`; `name` is required, `author` is optional.
-- Only elements and attributes. No text between tags: words go in `value` attributes. Comments
-  are fine. No DOCTYPE, CDATA or namespaces (`xmlns`, `xsi:` are refused).
-- Unknown elements and unknown attributes are errors, not ignored. Attribute names are exact and
-  lowercase: `offset-x`, `track-opacity`, `idle-opacity`, `enter-delay`.
-- `<settings>` comes once, before the first `<panel>`. Each setting needs `id`, `label` and a valid
-  `default`. Ids are lowercase letters, digits and `-`; `ref` and `visible` are reserved.
-- Order: `<component>` holds `<settings>` and 1–8 `<panel>`; a panel holds 1–8 `<line>`, up to 4
-  `<shadow>` and one `<backdrop>`; a line holds 1–8 `<text>`, `<bar>` or `<spectrum>`, which hold
-  nothing (write them as `<text .../>`).
-- `<text>` and `<bar>` need `value`. A bar's value is exactly `{battery.level}` or
-  `{media.progress}`. A text's braces must name text data: `{media.progress}` in a text is refused.
-- A literal `{` or `}` cannot appear in a text. `&`, `<` and `"` are written `&amp;` `&lt;` `&quot;`.
-- `$id` binds an attribute to a setting, and every value the setting can take must suit the
-  attribute: a `<number>` setting's `min`–`max` must lie within the attribute's range; each option
-  of a `<choice>`, and a `<toggle>`'s `on` and `off`, must be valid values for it. `label` cannot
-  be bound. A toggle's `default` is `on` or `off`, not one of its values.
-- `when` takes one condition: `name`, `!name`, `name=word` or `name!=word`, where `=` and `!=` only
-  work on state data (`media.state`, `battery.state`, `power.source`, `until.state`). No `and`/`or`:
-  nest a `when` on the panel, the line and the text instead.
-- Numbers are plain decimals within the attribute's range (`0.35`, not `35%` or `.35em`).
-  Colours are `#RRGGBB` or `#RRGGBBAA`.
+The full rules are in `format-2.md`; most refusals come from these.
+
+- `<meta format="2" name="…">` comes first; the declarations follow in any order, then the panels
+  and `<style>`.
+- Declare what it uses. Network addresses, keys it takes, the system volume and brightness, media
+  control and private data each need an entry in `<permissions>`, with a description the person
+  reads before installing it. Never put a token in the file.
+- Unknown elements, attributes and CSS properties are errors. `css.md` lists the properties taken.
+- The names AnimeLogon provides (`Time`, `Battery`, `Media`, `Settings`, `Feed`, `Pointer` and the
+  rest in format-2.md's Names) are reserved.
+- Data the person keeps, such as tasks or notes, belongs in `<feed>`, not in settings. A picture the
+  person chooses for a placement is a `<picture>` setting.
+- Reach for `<fetch>` before a background script, and for a button's built-in method before an
+  interface script.
+- When revising a component people already use, keep its setting ids and add new panels after the
+  existing ones: what the person and themes set is kept by setting id, and where they put each panel
+  by the panels' order (Revising a published component in the reference).
 
 ## Design
 
-- **Sizes are in em.** A panel's `size` is its em in percent of the display's height (a large clock
-  is 8–14, a corner widget 2–4). Every other length is in em, so the component scales with
-  the display and with the user's size setting.
-- **Give the user settings** for what they will want to change: position (`anchor`), size, font and
-  colour at least; toggles for optional parts (`show="$icon"`), a toggle for a backdrop
-  (`opacity="$plate"` with `on="0.4" off="0"`). Labels and details appear as written in the
-  AnimeLogon app, in every language: write them in your audience's language.
-- **Stay readable on any wallpaper:** a soft `<shadow>`, and a `<backdrop>` the user can turn on.
-- **Hide what has no data.** A text whose data is empty draws nothing, but its neighbours still
-  show: use `when` so a panel or line disappears as a whole (`when="media.state"`,
-  `when="power.source"`).
-- **Fonts** must be installed for all users to appear on the lock screen. Icons come from
-  `Segoe Fluent Icons` (Windows 10 falls back to Segoe MDL2 Assets): `{battery.glyph}`,
-  `{media.glyph}`, or a code point such as `&#xE95F;`.
-- **When revising a component people already use, keep existing elements where they are.** The
-  user's adjustments and a theme's `<set>` values are stored by position (`p1.l2.t1` is the first
-  text of the second line of the first panel). Add new texts at the end of a line and new lines
-  after the existing ones, or adjustments land on other elements.
-- **Write `hang="true"`** on a text such as AM/PM that should sit beside the time without moving it
-  when lines are aligned; the AnimeLogon app offers the choice only on texts that write `hang`.
+- **Sizes:** a large clock is a panel `size` of 8–14, a corner widget 2–4.
+- **Give the person settings** for what they will want to change: colour and font at least, switches
+  for optional parts. Labels show in the AnimeLogon app as written; give them translations
+  (Translation in the reference) or write them in your audience's language.
+- **Stay readable on any wallpaper:** a soft shadow (`filter: drop-shadow(…)` or the ready-made
+  shadow group), and a backdrop the person can turn on.
+- **Hide what has no data:** wrap a part in `{#if Media.title}` … `{/if}` rather than showing empty
+  words.
+- **Fonts** must be installed for all users, or imported into AnimeLogon, to appear on the lock
+  screen. Icons come from `Segoe Fluent Icons` (Windows 10 falls back to Segoe MDL2 Assets).
 
 ## Checking and previewing
 
@@ -163,42 +160,44 @@ alc new my-clock --template clock   # a new component from a template (alc templ
 ```
 
 Without alc, run the parser itself. AnimeLogon 1.1 and later install it as `parser.exe` in the
-install folder (`& "C:\Program Files\AnimeLogon\parser.exe" check my-clock.xml`; also
-`parser check theme-folder`, `parser pack theme-folder out.altheme`, `parser builtin media`).
-A build of AnimeLogon (`cmake --preset x64`, then
-`cmake --build --preset x64-release --target parser alc skin_preview`; the programs are in
-`build\x64\bin\Release\`) has a parser of its own: set `ALC_PARSER` to that folder's `parser.exe`
-for alc to use it. The build also has `skin_preview`, which is not installed:
+install folder (`& "C:\Program Files\AnimeLogon\parser.exe" check my-clock`; also
+`parser shot my-clock out.png`, `parser pack my-clock my-clock.alcomp`, `parser check theme-folder`,
+`parser pack theme-folder out.altheme`, `parser builtin media`). A build of AnimeLogon
+(`cmake --preset x64`, then `cmake --build --preset x64-release --target parser alc skin_preview`;
+the programs are in `build\x64\bin\Release\`) has a parser of its own: set `ALC_PARSER` to that
+folder's `parser.exe` for alc to use it. The build also has `skin_preview`, which draws a component
+over any picture without running its scripts:
 
 ```powershell
-skin_preview wallpaper.jpg out.png --skin my-clock.xml --data sample size=12
+skin_preview wallpaper.jpg out.png --skin my-clock\component.alc --data sample size=12
 ```
 
-`skin_preview` draws the component over any picture. `--data sample` fills battery and media with
-sample values (`paused`, `charging`, `mains`, `idle` show other states); `--time 21:41`,
-`--date 2027-01-01`, `--hours 12` and `--locale ja-JP` set the clock; `setting=value` and
-`p1.l1.t1.weight=300` set settings and adjustments; `--picture photo=me.jpg` gives a format 2
-`<picture>` setting an image file, as if the person had chosen it. Look at the picture before you deliver.
+`--data sample` fills battery and media with sample values (`paused`, `charging`, `mains`, `idle`
+show other states); `--time 21:41`, `--date 2027-01-01`, `--hours 12` and `--locale ja-JP` set the
+clock; `setting=value` sets settings; `--picture photo=me.jpg` gives a `<picture>` setting an image
+file, as if the person had chosen it.
 
-A format 2 component with a background script, `<fetch>` sources, an interface script, Feed modules,
-a namespace or network addresses is developed with `alc dev`: it runs the scripts and the sources in
-AnimeLogon's own sandboxes on the desktop, draws the component as the lock screen does, pictures
-from the network included, loads it again on every save, and has a panel for the store, the Feed
-modules, the namespace, every call, request and source, and the start-up screen, a background script
-that is down or no network. While it runs, `alc feed`, `alc call` and `alc listen` reach it from
-another terminal. Without a window, `alc shot` prints the scripts' log and saves what the component
-shows once they have run. See Developing and debugging in [reference/format-2.md](reference/format-2.md).
+A component with a background script, `<fetch>` sources, an interface script, Feed modules, a
+namespace or network addresses is developed with `alc dev` (or `parser dev`): it runs the scripts
+and the sources in AnimeLogon's own sandboxes on the desktop, draws the component as the lock screen
+does, loads it again on every save, and has a panel for the store, the Feed modules, the namespace,
+every call, request and source, and the start-up screen. While it runs, `alc feed`, `alc call` and
+`alc listen` reach it from another terminal. See Developing and debugging in
+[reference/format-2.md](reference/format-2.md).
 
-AnimeLogon itself also checks the file when it is added (below) and shows the reader's
-message, with its line, when it refuses it. To try components without touching the user's themes,
-open a sandbox: `"C:\Program Files\AnimeLogon\animelogon.exe" --sandbox D:\component-test`. That
-window works on separate data in the folder, adds components without administrator approval, and
-shows them in its previews; the real lock screen does not use it.
+AnimeLogon itself checks the component when it is added and shows the reader's message, with its
+line, when it refuses it. To try components without touching the person's themes, open a sandbox:
+`"C:\Program Files\AnimeLogon\animelogon.exe" --sandbox D:\component-test`. That window works on
+separate data in the folder, adds components without administrator approval, and shows them in its
+previews; the real lock screen does not use it.
 
 ## Adding it to AnimeLogon
 
-In the AnimeLogon app, open a theme with **Customize**, select **Add component** under
-**Components** and choose **A component .xml file**. Windows asks for administrator approval once:
-components are kept where only administrators can write, because the lock screen shows them before
-anyone signs in. A theme holds up to 64 components. To share a theme with its components, export it,
-or build an `.altheme` as `reference/theme-package.md` describes.
+In the AnimeLogon app, select **Import…** on the **Components** page, or **Import…** in the theme
+library and then **Component**, and choose the `.alcomp`, the folder's `component.alc` or a format 1
+`.xml`. To add it to a theme at the same time, open the theme with **Customize**, select **Add
+component** and **Import component file…**. Windows asks for administrator approval once: components
+are kept where only administrators can write, because the lock screen shows them before anyone signs
+in. A component that declares permissions shows them for the person to confirm first. A theme holds
+up to 64 components. To share a theme with its components, select **Export theme package…** in its
+menu, or build an `.altheme` as `reference/theme-package.md` describes.
