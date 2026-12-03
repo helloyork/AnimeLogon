@@ -34,6 +34,8 @@ export const componentLayerUrl = (id: string, width: number, height: number, tic
   `${ORIGIN}component/${id}/layer.png?w=${width}&h=${height}&r=${tick}`;
 // A font file the library keeps, by its id.
 export const fontUrl = (id: string) => `${ORIGIN}font/${id}`;
+// A picture the library keeps for a component's <picture> setting, by its id, small (host.cpp photo/).
+export const pictureUrl = (id: string) => `${ORIGIN}photo/${id}.png`;
 // One of a theme's greeting sounds, to listen to on its page.
 export const greetingUrl = (theme: string, ref: string) => `${ORIGIN}greeting/${theme}/${ref}.wav`;
 // A theme's background music as it plays now, to listen to; `what` changes with it, so that the page

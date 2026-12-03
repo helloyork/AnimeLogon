@@ -21,6 +21,7 @@
 // The same theme with the same overrides always gives the same bytes.
 #pragma once
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -45,5 +46,11 @@ std::wstring NewWorkDir();
 // components' <picture> settings name.
 bool Export(const std::wstring &themeId, const animelogon::Settings &settings, const std::wstring &path,
             std::wstring *error, bool pictures = false);
+
+// The same from `store`, as the settings app's export runs it on a thread of its own, `pictures` being
+// what the person answered when asked whether to carry them. Once `cancel` is set it stops before the
+// archive is written and returns false with no error, writing nothing.
+bool Export(const std::wstring &themeId, const animelogon::Settings &settings, const animelogon::ThemeStore &store,
+            const std::wstring &path, std::wstring *error, bool pictures, const std::atomic<bool> &cancel);
 
 }  // namespace exporter

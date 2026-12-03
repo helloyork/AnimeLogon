@@ -4,13 +4,13 @@
 // switch saves at once.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlphaSlider, ColorArea, ColorPicker, ColorSlider, Popover, PopoverSurface, PopoverTrigger, Tooltip } from '@fluentui/react-components';
-import { endGesture, importFont, importPageFile, importSound, liveSet, newGesture, setValue } from '../preview';
+import { endGesture, importFont, importPageFile, importPicture, importSound, liveSet, newGesture, setValue } from '../preview';
 import { t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
-import { Add16Regular, Delete16Regular, Eyedropper16Regular, FolderOpen16Regular } from '@fluentui/react-icons';
-import { fontUrl } from '../native';
-import { cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
+import { Add16Regular, Delete16Regular, Eyedropper16Regular, FolderOpen16Regular, Image20Regular, ImageOff20Regular } from '@fluentui/react-icons';
+import { fontUrl, pictureUrl } from '../native';
+import { Button, cx, IconButton, NumberInput, ResetButton, SearchSelect, Segmented, Select, Slider, Switch, type Choice } from '../ui/controls';
 import { coordinatesOf, PlaceSearch, usePlaceNear, whereOf } from '../ui/places';
 import { cancelPick, startPick, useEyedropper } from './eyedropper';
 import { clamp, decimals, roundTo } from './geometry';
@@ -662,9 +662,56 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
       return <TextField {...common} value={s.value} write={write} />;
     case 'place':
       return <PlaceField {...common} value={s.value} write={write} />;
+    case 'picture':
+      return <PictureField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} width={s.width ?? 0}
+        height={s.height ?? 0} write={write} onImport={() => importPicture(instId, s.id)} />;
     default:
       return <ChoiceField {...common} options={s.options} value={s.value} write={write} />;
   }
+}
+
+/* --- a format 2 component's picture --- */
+// A picture of the person's own, kept in the library (app/src/host.cpp ImportPicture): a small copy of
+// it beside its name and size and a button that removes it, and under them one that chooses another
+// -- one short row in every language, as the panel is narrow. With none
+// chosen, the lock screen shows none, while the canvas draws a sample in its place so that the
+// component can be placed: the line under the buttons says so. A picture the library does not have (a
+// theme exported without its pictures, say) is said to be missing, and another can be chosen.
+function PictureField({ id, label, detail, value, fileName, missing, width, height, modified, write, onReset, onImport }: Common & {
+  value: string;
+  fileName: string;
+  missing: boolean;
+  width: number;
+  height: number;
+  write: (v: string) => void;
+  onImport: () => void;
+}) {
+  const { busy } = useStore();
+  // The library's copy that cannot be read after all shows as a picture that cannot be shown.
+  const [unread, setUnread] = useState('');
+  const chosen = !!value && !missing;
+  const name = chosen ? fileName : t(missing ? 'inspector.picture.missing' : 'inspector.picture.none');
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} top summary={name}>
+      <div id={id} className="ppicture" role="group" aria-labelledby={id + '-label'}>
+        <div className="ppicture-row">
+          <span className={cx('ppicture-thumb', !chosen && 'empty')} aria-hidden="true">
+            {chosen && unread !== value ? <img src={pictureUrl(value)} alt="" draggable={false} onError={() => setUnread(value)} />
+              : missing || chosen ? <ImageOff20Regular /> : <Image20Regular />}
+          </span>
+          <span className="ppicture-what">
+            <span className={cx('ellipsis', !chosen && 'quiet')} title={chosen ? fileName : undefined}>{name}</span>
+            {chosen && width > 0 && height > 0 && <span className="t-cap3">{`${width} × ${height}`}</span>}
+          </span>
+          {value && <IconButton size="sm" label={t('inspector.picture.remove')} icon={<Delete16Regular />} onClick={() => write('')} />}
+        </div>
+        <div className="ppicture-actions">
+          <Button size="sm" shield disabled={!!busy} onClick={onImport}>{t('inspector.picture.choose')}</Button>
+        </div>
+        {!chosen && <p className="inote">{t(missing ? 'inspector.picture.missing.detail' : 'inspector.picture.none.detail')}</p>}
+      </div>
+    </Prop>
+  );
 }
 
 /* --- a web wallpaper's file --- */

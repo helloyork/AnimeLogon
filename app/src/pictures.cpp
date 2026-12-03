@@ -723,6 +723,34 @@ bool PlaceWallpaper(const Picture &still, Scaling fit, UINT width, UINT height, 
     return width && height && still.width && still.height && Place(still, fit, focus, width, height, out);
 }
 
+bool Thumbnail(const data::Picture &picture, UINT maxSide, Picture *out) {
+    if (!picture.has() || !maxSide || picture.bgra->size() < (size_t)picture.width * picture.height * 4) return false;
+    const UINT w0 = (UINT)picture.width, h0 = (UINT)picture.height, longer = std::max(w0, h0);
+    const UINT w = longer <= maxSide ? w0 : std::max(1u, (UINT)std::lround((double)w0 * maxSide / longer));
+    const UINT h = longer <= maxSide ? h0 : std::max(1u, (UINT)std::lround((double)h0 * maxSide / longer));
+    out->width = w;
+    out->height = h;
+    out->bgra.assign((size_t)w * h * 4, 0);
+    const uint8_t *in = picture.bgra->data();
+    for (UINT y = 0; y < h; ++y) {
+        // The source rows and columns this pixel stands for: at least one of each.
+        const UINT top = (UINT)((uint64_t)y * h0 / h), bottom = std::max(top + 1, (UINT)((uint64_t)(y + 1) * h0 / h));
+        for (UINT x = 0; x < w; ++x) {
+            const UINT left = (UINT)((uint64_t)x * w0 / w), right = std::max(left + 1, (UINT)((uint64_t)(x + 1) * w0 / w));
+            uint64_t sum[4] = {};
+            for (UINT sy = top; sy < bottom; ++sy) {
+                const uint8_t *p = in + ((size_t)sy * w0 + left) * 4;
+                for (UINT sx = left; sx < right; ++sx, p += 4)
+                    for (int c = 0; c < 4; ++c) sum[c] += p[c];
+            }
+            const uint64_t n = (uint64_t)(bottom - top) * (right - left);
+            uint8_t *o = &out->bgra[((size_t)y * w + x) * 4];
+            for (int c = 0; c < 4; ++c) o[c] = (uint8_t)((sum[c] + n / 2) / n);
+        }
+    }
+    return true;
+}
+
 std::vector<uint8_t> Bmp(const Picture &picture) {
     const uint32_t pixels = picture.width * picture.height * 4;
     BITMAPFILEHEADER file{};

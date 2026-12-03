@@ -174,6 +174,11 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
 bool PlaceWallpaper(const animelogon::Picture &still, animelogon::Scaling fit, UINT width, UINT height,
                     animelogon::Picture *out, animelogon::Focus focus = {});
 
+// A picture the library keeps for a <picture> setting (files.h LoadPicture), premultiplied, made small:
+// its longer side at most `maxSide`, never enlarged, each pixel the mean of the pixels it stands for --
+// premultiplied, so that the mean is right where it is partly transparent. False for no picture.
+bool Thumbnail(const animelogon::data::Picture &picture, UINT maxSide, animelogon::Picture *out);
+
 // The picture as a BMP file: 32-bit, top-down, opaque.
 std::vector<uint8_t> Bmp(const animelogon::Picture &picture);
 // A picture with premultiplied alpha as a PNG file, which browsers show with its alpha. Empty
