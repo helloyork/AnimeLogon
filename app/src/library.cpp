@@ -17,6 +17,7 @@
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
 #include "animelogon/secure.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
 using namespace animelogon;
@@ -682,6 +683,75 @@ size_t Library::PicturesKept(const std::wstring &id) const {
         kept += stores_.LoadPicture(picture, &f) ? 1 : 0;
     }
     return kept;
+}
+
+std::set<std::wstring> Library::NamedFiles() const {
+    std::set<std::wstring> named;
+    auto add = [&named](const std::wstring &value) {
+        if (files::IsFileId(value)) named.insert(value);
+    };
+    for (const auto &[id, themes] : FileUsers()) named.insert(id);
+    for (const ThemeEntry &e : themes_) add(Own(e.id).music);
+    for (const auto &[theme, o] : set_.themeOverrides) {
+        for (const auto &[instance, i] : o.instances)
+            for (const auto &[key, value] : i.values) add(value);
+        for (const auto &[key, value] : o.wallpaperValues) add(value);
+        if (o.greetingSounds)
+            for (const std::wstring &sound : *o.greetingSounds) add(sound);
+        if (o.music) add(*o.music);
+    }
+    return named;
+}
+
+namespace {
+
+// A file of the staging, written as the person; never one already there.
+bool WriteNew(const std::wstring &path, const void *bytes, size_t size) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD wrote = 0;
+    const bool ok = WriteFile(h, bytes, (DWORD)size, &wrote, nullptr) && wrote == size;
+    CloseHandle(h);
+    return ok;
+}
+
+}  // namespace
+
+bool PictureBin::Keep(const std::wstring &id) {
+    files::File info;
+    std::vector<uint8_t> bitmap;
+    if (!files::LoadPictureInfo(id, &info) || !secure::ReadFileBytes(info.path, &bitmap, (size_t)files::kMaxPictureFileBytes) ||
+        !files::IsPictureFile(bitmap.data(), bitmap.size()) || Sha256Of(bitmap.data(), bitmap.size()) != id)
+        return false;
+    Drop(id);
+    if (kept_.size() >= kMaxKept) kept_.erase(kept_.begin());
+    kept_.push_back({id, std::move(bitmap), std::move(info)});
+    return true;
+}
+
+bool PictureBin::Has(const std::wstring &id) const {
+    return std::any_of(kept_.begin(), kept_.end(), [&id](const Kept &k) { return k.id == id; });
+}
+
+bool PictureBin::Stage(const std::wstring &id, const std::wstring &dir) const {
+    const auto it = std::find_if(kept_.begin(), kept_.end(), [&id](const Kept &k) { return k.id == id; });
+    if (it == kept_.end()) return false;
+    const std::string ini = files::Serialize(it->info);
+    return WriteNew(dir + L"\\picture.bmp", it->bitmap.data(), it->bitmap.size()) && WriteNew(dir + L"\\file.ini", ini.data(), ini.size());
+}
+
+void PictureBin::Drop(const std::wstring &id) {
+    kept_.erase(std::remove_if(kept_.begin(), kept_.end(), [&id](const Kept &k) { return k.id == id; }), kept_.end());
+}
+
+PictureMoves PicturesMoved(const std::set<std::wstring> &before, const std::set<std::wstring> &after,
+                           const std::function<bool(const std::wstring &)> &picture, const PictureBin &bin) {
+    PictureMoves moves;
+    for (const std::wstring &id : before)
+        if (!after.count(id) && picture(id)) moves.remove.push_back(id);
+    for (const std::wstring &id : after)
+        if (!before.count(id) && bin.Has(id) && !picture(id)) moves.restore.push_back(id);
+    return moves;
 }
 
 int Library::ForgetFont(const std::wstring &id) {

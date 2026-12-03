@@ -21,6 +21,7 @@
 #include "animelogon/data.h"
 #include "animelogon/files.h"
 #include "animelogon/package.h"
+#include "animelogon/paths.h"
 #include "animelogon/resolve.h"
 #include "animelogon/secure.h"
 #include "animelogon/settings.h"
@@ -30,9 +31,12 @@
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
 
+#include "commit.h"
 #include "exporter.h"
 #include "library.h"
 #include "pictures.h"
+#include "scratch.h"
+#include "store.h"
 #include "themepreview.h"
 
 using Microsoft::WRL::ComPtr;
@@ -354,4 +358,119 @@ TEST(PhotoAThumbnailIsSmallAndAveraged) {
           thumb.bgra == Pixels(40, 30, 1, 2, 3, 255));
     CHECK(app::Thumbnail(PictureOf(30, 1000, Pixels(30, 1000, 1, 2, 3, 255)), 256, &thumb) && thumb.width == 8 && thumb.height == 256);
     CHECK(!app::Thumbnail(data::Picture{}, 256, &thumb));
+}
+
+// Which library files the themes and settings.ini name, as an edit is compared around (D249): a theme's
+// own values and the person's, a hidden instance's, what settings.ini holds for a wallpaper, greeting
+// sounds and music; the value an edit empties is no longer among them.
+TEST(PhotoTheLibraryKnowsEveryFileAThemeOrSettingsNames) {
+    Stores stores;
+    stores.store.theme.components = {Placed(L"a", PictureId(1)), Placed(L"b", L"", PictureId(2), false)};
+    Settings s = ParseSettings(stores.settings);
+    ThemeOverrides &o = s.themeOverrides[kTheme];
+    o.instances[L"a"].values[L"more.second"] = PictureId(3);
+    o.wallpaperValues[L"page"] = PictureId(4);
+    o.greetingSounds = std::vector<std::wstring>{PictureId(5)};
+    o.music = PictureId(6);
+    stores.settings = SerializeSettings(s);
+    app::Library library(stores);
+    CHECK(library.Open(kTheme));
+    std::set<std::wstring> named = library.NamedFiles();
+    for (int n = 1; n <= 6; ++n) CHECK(named.count(PictureId(n)) == 1);
+    CHECK(named.size() == 6);
+    CHECK(library.SetValue(L"a", L"photo", L""));
+    named = library.NamedFiles();
+    CHECK(!named.count(PictureId(1)) && named.size() == 5);
+}
+
+// An edit after which nothing names a picture the library keeps for a <picture> setting lets go of it
+// (D249), and only of such a one: not one another instance still shows, not a file of another kind.
+// The bin keeps it as the library did, and once undoing names it again stages it as the elevated
+// helper takes it, which puts it back under the same id with the same name and size.
+TEST(PhotoAPictureNothingNamesGoesAndUndoingBringsItBack) {
+    std::wstring box = Temp(L"bin");
+    CreateDirectoryW(box.c_str(), nullptr);
+    // Its long name: the helper's reader refuses a path that resolves to another spelling of it.
+    wchar_t longer[32768];
+    const DWORD n = GetLongPathNameW(box.c_str(), longer, ARRAYSIZE(longer));
+    if (n && n < ARRAYSIZE(longer)) box = longer;
+    paths::UseSandbox(box + L"\\");
+    paths::CreateDirectories(files::Dir());
+    // Kept in the library on disk as the helper writes one.
+    auto keep = [](uint8_t blue) {
+        const std::vector<uint8_t> pixels = Pixels(6, 4, blue, 20, 30, 255);
+        const std::vector<uint8_t> bitmap = bitmap::BuildPremultiplied(6, 4, pixels.data(), pixels.size());
+        const std::wstring id = Sha256Of(bitmap.data(), bitmap.size());
+        files::File f;
+        f.kind = files::Kind::Picture;
+        f.name = L"me.jpg";
+        f.width = 6;
+        f.height = 4;
+        const std::string ini = files::Serialize(f);
+        Write(files::PicturePath(id), bitmap);
+        Write(files::InfoPath(id), std::vector<uint8_t>(ini.begin(), ini.end()));
+        return id;
+    };
+    const std::wstring mine = keep(10);
+    Stores stores;
+    stores.store.theme.components = {Placed(L"a", mine), Placed(L"b", PictureId(1)), Placed(L"c", PictureId(1))};
+    files::File picture;
+    picture.kind = files::Kind::Picture;
+    stores.pictures[mine] = picture;
+    stores.pictures[PictureId(1)] = picture;
+    auto isPicture = [&stores](const std::wstring &id) { return stores.pictures.count(id) > 0; };
+    app::Library library(stores);
+    CHECK(library.Open(kTheme));
+    app::PictureBin bin;
+
+    // b's picture is c's too: emptying b lets go of nothing.
+    std::set<std::wstring> before = library.NamedFiles();
+    CHECK(library.SetValue(L"b", L"photo", L""));
+    std::set<std::wstring> after = library.NamedFiles();
+    app::PictureMoves moves = app::PicturesMoved(before, after, isPicture, bin);
+    CHECK(moves.remove.empty() && moves.restore.empty());
+    // a's is shown nowhere else: it goes, read into the bin first.
+    before = after;
+    CHECK(library.SetValue(L"a", L"photo", L""));
+    after = library.NamedFiles();
+    moves = app::PicturesMoved(before, after, isPicture, bin);
+    CHECK(moves.remove == std::vector<std::wstring>{mine} && moves.restore.empty());
+    CHECK(bin.Keep(mine) && bin.Has(mine));
+    // A file no longer named that the library keeps as something else is not one to remove.
+    CHECK(app::PicturesMoved({mine, PictureId(7)}, {}, isPicture, bin).remove == std::vector<std::wstring>{mine});
+
+    // Removed (as --remove-file does), then the edit undone: it is named again and the bin has it.
+    stores.pictures.erase(mine);
+    DeleteFileW(files::PicturePath(mine).c_str());
+    DeleteFileW(files::InfoPath(mine).c_str());
+    before = after;
+    CHECK(library.Undo());
+    after = library.NamedFiles();
+    moves = app::PicturesMoved(before, after, isPicture, bin);
+    CHECK(moves.restore == std::vector<std::wstring>{mine} && moves.remove.empty());
+    // Staged as --commit-file <dir> picture takes it, it goes back under the same id, name and size.
+    const std::wstring dir = box + L"\\AnimeLogon\\import\\0123456789ab";
+    CHECK(paths::CreateDirectories(dir) && bin.Stage(mine, dir));
+    scratch::PlainTarget target(box + L"\\store");
+    std::wstring id;
+    CHECK(store::CommitFile(target, dir, L"picture", &id) == commit::kOk && id == mine);
+    files::File back;
+    CHECK(files::Parse(scratch::ReadText(store::In(target, files::InfoPath(mine)), files::kMaxInfoBytes), &back) &&
+          back.kind == files::Kind::Picture && back.name == L"me.jpg" && back.width == 6 && back.height == 4);
+    // Once one is back an undo does not restore it again.
+    stores.pictures[mine] = picture;
+    CHECK(app::PicturesMoved({}, {mine}, isPicture, bin).restore.empty());
+
+    // A bin keeps the last kMaxKept, and nothing whose bytes are not what its id says or that is gone.
+    bin.Drop(mine);
+    CHECK(!bin.Has(mine) && !bin.Stage(mine, box + L"\\AnimeLogon\\import\\0123456789ac"));
+    std::vector<std::wstring> ids;
+    for (size_t k = 0; k <= app::PictureBin::kMaxKept; ++k) ids.push_back(keep((uint8_t)(40 + k)));
+    for (const std::wstring &k : ids) CHECK(bin.Keep(k));
+    CHECK(!bin.Has(ids.front()) && bin.Has(ids[1]) && bin.Has(ids.back()));
+    CHECK(MoveFileW(files::PicturePath(ids[1]).c_str(), files::PicturePath(PictureId(8)).c_str()) &&
+          MoveFileW(files::InfoPath(ids[1]).c_str(), files::InfoPath(PictureId(8)).c_str()));
+    CHECK(!bin.Keep(PictureId(8)) && !bin.Keep(PictureId(9)));
+    paths::UseSandbox(L"");
+    secure::RemoveTree(box);
 }
