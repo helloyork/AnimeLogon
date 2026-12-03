@@ -1747,6 +1747,8 @@ public:
             if (const Attribute *r = p->Find(L"resize"))
                 info.resize = r->literal == L"none" ? Resize::None : r->literal == L"free" ? Resize::Free : Resize::Scale;
             if (const Attribute *l = p->Find(L"label"); l && l->kind == Attribute::Kind::Literal) info.label = l->literal;
+            for (const wchar_t *name : {L"anchor", L"offset-x", L"offset-y", L"margin", L"size", L"width", L"height"})
+                if (const Attribute *a = p->Find(name); a && a->kind == Attribute::Kind::Literal) info.written[name] = a->literal;
             out_->panels.push_back(std::move(info));
         }
         return true;

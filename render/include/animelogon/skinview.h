@@ -19,6 +19,7 @@
 #include <set>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "animelogon/alcrender.h"
@@ -38,6 +39,12 @@ constexpr float kPanelStaysOn = 0.25f;
 // `limit` pixels long so that it keeps to that rule, in whole pixels so that its text stays on the
 // pixel grid: 0 when it already does. A box at least as long as the display is centred on it.
 float PanelShift(float lo, float hi, float limit);
+
+// Lays the Han characters of `text`, and the CJK punctuation among them (han::Runs), out in `forms`
+// (han::FormsFor the layout's own language), so that DirectWrite picks their font, and the glyphs of a
+// font with forms for several languages, by it rather than by the layout's language. Nothing changes
+// when `forms` is empty. `text` is what `layout` was made from.
+void HanForms(IDWriteTextLayout *layout, std::wstring_view text, const std::wstring &forms);
 
 class SkinView {
 public:
@@ -619,6 +626,9 @@ private:
     unsigned dataEvaluated_ = 0, sessionEvaluated_ = 0;
     ClockStyle style_;
     RegionalFormat format_;  // in the style's language
+    // The language Han characters are laid out in where format_'s does not write them (han::FormsFor);
+    // empty where it does.
+    std::wstring han_;
     // Panel, line, text: the words, or for a bar its fraction; empty where nothing is drawn.
     std::vector<std::vector<std::vector<std::wstring>>> words_;
     unsigned version_ = 0;

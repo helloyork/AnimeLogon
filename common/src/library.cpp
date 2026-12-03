@@ -160,6 +160,8 @@ std::wstring InstallDirOn(wchar_t letter) {
 
 std::wstring LibraryIn(const std::wstring &installDir) { return installDir + L"\\" + kLibraryFolder; }
 
+std::wstring ImportIn(const std::wstring &installDir) { return installDir + L"\\Import"; }
+
 bool IsDriveInstallDir(const std::wstring &dir) {
     return dir.size() == 3 + wcslen(kInstallFolder) && dir[0] >= L'A' && dir[0] <= L'Z' && dir == InstallDirOn(dir[0]);
 }

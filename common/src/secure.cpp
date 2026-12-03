@@ -495,10 +495,10 @@ DWORD GrantUsersWrite(const std::wstring &file) {
     return e;
 }
 
-DWORD SecureDirectory(const std::wstring &dir) {
+DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl) {
     Privileges priv;
-    const Descriptor sd(kDirSddl);
-    if (!sd.get()) return ERROR_INVALID_SECURITY_DESCR;
+    const Descriptor sd(sddl), take(kDirSddl);
+    if (!sd.get() || !take.get()) return ERROR_INVALID_SECURITY_DESCR;
     const std::wstring parent = ParentOf(dir);
     if (!parent.empty() && GetFileAttributesW(parent.c_str()) == INVALID_FILE_ATTRIBUTES)
         paths::CreateDirectories(parent);
@@ -533,11 +533,12 @@ DWORD SecureDirectory(const std::wstring &dir) {
         }
         // A directory someone else could change is taken back and emptied: whatever is in
         // it was put there by someone who should not have been able to.
+        // What is in it is taken for administrators alone before it goes.
         std::wstring why;
         const bool trusted = HeldByAdmins(d, true, &why);
         DWORD e = Hold(d, sd);
         if (e == ERROR_SUCCESS && !trusted)
-            e = SameObject(d, dir) ? EmptyTree(dir, &sd, 0) : ERROR_CANT_ACCESS_FILE;
+            e = SameObject(d, dir) ? EmptyTree(dir, &take, 0) : ERROR_CANT_ACCESS_FILE;
         CloseHandle(d);
         return e;
     }

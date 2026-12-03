@@ -1821,6 +1821,22 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     CHECK(skin::Effective(s, {}, adjustment(L"p1.margin")) == L"7");
     CHECK(skin::Effective(s, {}, adjustment(L"p2.anchor")) == L"top");  // not drawn now
     CHECK(skin::Effective(s, {{L"p3.size", L"8"}}, adjustment(L"p3.size")) == L"8");
+    // A panel not drawn now shows what its markup writes as plain values, and the default where it
+    // writes an expression or nothing.
+    const auto hidden = Compile(L"{#if false}<div anchor=\"center\" size=\"6\" margin={2 + 2}>a</div>{/if}");
+    CHECK(hidden && hidden->panels.size() == 1);
+    if (hidden && hidden->panels.size() == 1) {
+        const skin::Skin h = skin::FromFormat2(hidden, L"");
+        const std::vector<skin::Part> hp = skin::Parts(h);
+        auto effective = [&](const std::wstring &key) {
+            for (const skin::Adjustment &a : hp.front().adjustments)
+                if (a.key == key) return skin::Effective(h, {}, a);
+            return std::wstring(L"none");
+        };
+        CHECK(effective(L"p1.size") == L"6" && effective(L"p1.anchor") == L"center");
+        CHECK(effective(L"p1.margin") == skin::Effective(s, {}, adjustment(L"p2.margin")));
+        CHECK(effective(L"p1.offset-x") == L"0");
+    }
 
     // Rendered: the user's values win over the markup's, a size the panel does not let change
     // stays, and each panel says which of the markup's it is.

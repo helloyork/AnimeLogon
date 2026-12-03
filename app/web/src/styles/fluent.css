@@ -34,7 +34,8 @@
 .select.sm .fui-Dropdown__button { padding-left: 8px; font-size: 13px; }
 /* The chosen entry stays on one line and is cut with an ellipsis when the field is too narrow. */
 .select .fui-Dropdown__button > .value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.select .fui-Combobox__input { height: 100%; padding: 0 0 0 10px; font-size: 14px; }
+/* The list one types into (the fonts): its entry likewise, while it is not being typed into. */
+.select .fui-Combobox__input { height: 100%; padding: 0 0 0 10px; font-size: 14px; text-overflow: ellipsis; }
 .select.sm .fui-Combobox__input { padding-left: 8px; font-size: 13px; }
 .select .fui-Dropdown__expandIcon,
 .select .fui-Combobox__expandIcon { color: var(--text-2); margin-right: 8px; padding: 0; }

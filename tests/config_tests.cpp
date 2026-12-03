@@ -19,6 +19,7 @@
 #include "animelogon/bitmap.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/i18n.h"
 #include "animelogon/image.h"
 #include "animelogon/machine.h"
 #include "animelogon/package.h"
@@ -1471,7 +1472,15 @@ TEST(ImportFormat2Component) {
     const std::wstring bare = scratch + L"\\bare.alcomp";
     WriteAll(bare, zip.data(), zip.size());
     const staging::Result unlisted = staging::Component(bare, ImportDir(scratch));
-    CHECK(!unlisted.ok && unlisted.error.find(L"manifest.json") != std::wstring::npos);
+    CHECK(!unlisted.ok && unlisted.error == i18n::Tr("component.error.no_manifest") && unlisted.error.find(L"manifest.json") != std::wstring::npos);
+    // A refusal is said in the interface language; what the reader found in the markup follows on a
+    // line of its own, as the developer tools print it, for the component's author.
+    const std::wstring wrong = scratch + L"\\wrong";
+    paths::CreateDirectories(wrong);
+    WriteAll(wrong + L"\\component.alc", std::string("<meta format=\"2\" name=\"x\"/>\n<nosuchelement/>\n"));
+    const staging::Result misread = staging::Component(wrong + L"\\component.alc", ImportDir(scratch));
+    const std::wstring said = i18n::Tr("component.error.markup") + L"\n";
+    CHECK(!misread.ok && misread.error.compare(0, said.size(), said) == 0 && misread.error.find(L"nosuchelement") != std::wstring::npos);
     items.push_back(ManifestFor(alcText));
     CHECK(package::WriteToMemory(items, &zip, &why));
     package::Reader reader;
@@ -1591,10 +1600,10 @@ TEST(ImportFormat2Sound) {
     const std::vector<uint8_t> tooLong = Tone(8000, 1, 11.0);
     WriteAll(src + L"\\assets\\click.wav", tooLong.data(), tooLong.size());
     staging::Result r = staging::Component(src + L"\\component.alc", ImportDir(scratch));
-    CHECK(!r.ok && r.error.find(L"longer than 10 seconds") != std::wstring::npos);
+    CHECK(!r.ok && r.error == i18n::Tr("component.error.sound_long", {{L"name", L"assets/click.wav"}, {L"seconds", L"10"}}));
     WriteAll(src + L"\\assets\\click.wav", std::string("not a sound at all"));
     r = staging::Component(src + L"\\component.alc", ImportDir(scratch));
-    CHECK(!r.ok && r.error.find(L"no sound") != std::wstring::npos);
+    CHECK(!r.ok && r.error == i18n::Tr("component.error.sound", {{L"name", L"assets/click.wav"}}));
     secure::RemoveTree(scratch);
 }
 

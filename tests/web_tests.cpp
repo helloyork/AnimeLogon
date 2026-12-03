@@ -165,6 +165,34 @@ TEST(WebPakIndexIsReadAsUntrusted) {
     std::filesystem::remove_all(dir, ignored);
 }
 
+// web.exe --warm, which the installer runs once: it reads its runtime through and ends by itself,
+// starting nothing of Chromium -- with or without the runtime beside it.
+TEST(WebExeWarmsItsRuntimeAndEnds) {
+    const std::wstring program = web::Program();
+    CHECK(GetFileAttributesW(program.c_str()) != INVALID_FILE_ATTRIBUTES);
+    std::wstring line = L"\"" + program + L"\" --warm";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    // In a job of its own, which counts every process started in it.
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    CHECK(job && CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi));
+    if (!pi.hProcess) return;
+    CHECK(AssignProcessToJobObject(job, pi.hProcess));
+    const ULONGLONG start = GetTickCount64();
+    ResumeThread(pi.hThread);
+    CHECK(WaitForSingleObject(pi.hProcess, 60000) == WAIT_OBJECT_0);
+    DWORD code = 1;
+    CHECK(GetExitCodeProcess(pi.hProcess, &code) && code == 0);
+    std::printf("  web.exe --warm took %llu ms\n", GetTickCount64() - start);
+    // Chromium would have started its GPU and renderer processes.
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION accounting{};
+    CHECK(QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &accounting, sizeof(accounting), nullptr));
+    CHECK(accounting.TotalProcesses == 1);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(job);
+}
+
 // web.exe in the sandbox on a page that answers: the tint property paints it, a click turns it
 // green, it declares a clickable region and plays a tone.
 TEST(WebWallpaperDrawsHearsAndAnswersInTheSandbox) {

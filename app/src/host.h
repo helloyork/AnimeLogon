@@ -61,6 +61,8 @@ private:
     static LRESULT CALLBACK Proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     LRESULT Handle(UINT msg, WPARAM wp, LPARAM lp);
     void StartWebView();
+    // Starts the browser and its view of the page; `inLanguage` starts it in the app's display language.
+    void StartBrowser(bool inLanguage);
     void Fit();
     void SetIcons();
     // What WebView2 shows before the page draws, in the page's background for light or dark.

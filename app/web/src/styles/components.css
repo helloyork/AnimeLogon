@@ -74,7 +74,9 @@
 .ctile:focus-visible { outline: none; }
 .ctile .nm { margin-top: var(--s2); font-size: 14px; line-height: 20px; }
 .ctile .by { color: var(--text-3); font-size: 12px; line-height: 18px; }
-/* Its description, cut after two lines. */
+/* Its description, cut after four lines: the most a built-in component's takes, in English and
+   Japanese on the narrowest cards (Chinese takes two or three). The cards of a row share its height,
+   as grid items do. */
 .ctile .ds {
   display: -webkit-box;
   overflow: hidden;
@@ -84,7 +86,7 @@
   line-height: 18px;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 4;
 }
 
 /* A component's picture: drawn over the wallpaper in use, darkened and blurred, or its author's. */

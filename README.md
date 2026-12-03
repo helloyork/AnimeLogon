@@ -223,6 +223,9 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | Location | Contents |
 |---|---|
 | `C:\Program Files\AnimeLogon\`, or `<drive>:\AnimeLogon\` when installed on another drive | The programs, `uninstall.exe` and the third-party licences (`licenses\`). On another drive the installer makes this folder at the drive's root, only administrators can change it, and it holds the themes too (`Library\`). |
+| `web\` in the install folder | What draws web wallpapers: `web.exe` and the Chromium Embedded Framework runtime beside it, about 355 MB. Every app container may read it, as `web.exe` runs in one. |
+| `<drive>:\AnimeLogon\Import\`, when installed on another drive | Where a web wallpaper being imported is prepared, in a folder of each account's own that no other account can open or list. Each install empties it. Installed on the Windows drive, this is `%LOCALAPPDATA%\AnimeLogon\import\`. |
+| `%ProgramData%\AnimeLogon\web-runs\` (`<drive>:\AnimeLogon\Library\web-runs\` when installed on another drive) | What a web wallpaper's `web.exe` writes while it runs on the lock screen, a folder for each run, removed when the run ends. |
 | `%ProgramData%\AnimeLogon\settings.ini` | Machine-wide settings: the theme in use, multiple displays, the clock, sound, and the changes made to each theme. One `key = value` per line, holding only ids, choices and typed values, never a path or free text. The keys are described in [settings.h](common/include/animelogon/settings.h). |
 | `%ProgramData%\AnimeLogon\themes\`, `components\`, `wallpapers\` (`<drive>:\AnimeLogon\Library\…` when installed on another drive) | Imported themes, components and wallpapers, and the default theme's wallpaper, which the installer writes. Only administrators can write there, and AnimeLogon writes them in normalized form. |
 | `%ProgramData%\AnimeLogon\files\` (`<drive>:\AnimeLogon\Library\files\` when installed on another drive) | Sound and font files chosen in the app for background music, greetings and text, each kept once under the SHA-256 of its bytes (`<sha256>.wav`, or `.ttf`, `.otf` or `.ttc` as the font file was) with `<sha256>.ini` describing it. A font setting names a font file by that SHA-256. Sound files no theme uses any more are removed; font files stay, for every theme to use, until they are deleted under **Settings › Fonts**, and the themes that used one show the default font instead. Only administrators can write there. |
@@ -269,6 +272,8 @@ Options:
 | `-DANIMELOGON_BUILD=<n>` | Build number written to the version resource. Default `0`. |
 | `-DANIMELOGON_VERSION_SUFFIX=<suffix>` | Pre-release suffix added to the version, for example `-beta1`. Default empty. |
 | `-DANIMELOGON_ARM64_PAYLOAD_DIR=<path>` | x64 builds only: the `bin\Release` directory of an ARM64 Release build. `install.exe` then includes the ARM64 version as well and installs on both kinds of PC. |
+| `-DANIMELOGON_WEB_RUNTIME=ON` | Takes the Chromium Embedded Framework runtime that web wallpapers run on, a download of about 165 MB for the build's architecture, checked against the SHA-256 in [cmake/CefRuntime.cmake](cmake/CefRuntime.cmake). The build puts it beside `web.exe`, and `install.exe` carries it compressed. Default `OFF`: web wallpapers cannot be drawn. With `ANIMELOGON_ARM64_PAYLOAD_DIR`, the ARM64 build must have it too. |
+| `-DANIMELOGON_CEF_DOWNLOADS=<path>` | Where that download is kept, or already is. Default `cef-downloads` in the build directory. |
 | `-DBUILD_TESTING=OFF` | Leaves out the tests and developer tools. Default `ON`. |
 | `-DCMAKE_GENERATOR_INSTANCE=<path>` | Visual Studio installation to use when more than one is installed. |
 
@@ -282,9 +287,9 @@ To make the setup program a release has, with both architectures, build ARM64 fi
 x64 build at its output:
 
 ```powershell
-cmake --preset arm64
+cmake --preset arm64 -DANIMELOGON_WEB_RUNTIME=ON
 cmake --build --preset arm64-release
-cmake --preset x64 -DANIMELOGON_ARM64_PAYLOAD_DIR="$PWD\build\arm64\bin\Release"
+cmake --preset x64 -DANIMELOGON_WEB_RUNTIME=ON -DANIMELOGON_ARM64_PAYLOAD_DIR="$PWD\build\arm64\bin\Release"
 cmake --build --preset x64-release
 ```
 
@@ -333,6 +338,12 @@ used when a scene is imported to turn its pictures into textures for the graphic
 `backend.exe` and their frontend scripts in the sandboxed `frontend.exe`, and the settings app uses it
 to check that a component's scripts compile. See
 [SOURCE.md](vendor/lua/SOURCE.md).
+
+`vendor/cef` contains the headers and C++ wrapper of the Chromium Embedded Framework (BSD 3-Clause).
+`web.exe`, which draws web wallpapers in the sandbox, is built with it. The runtime it loads,
+`libcef.dll` and the files beside it, is CEF's own build of Chromium: it is not in the repository,
+is taken when building (`ANIMELOGON_WEB_RUNTIME`), and is installed in `web\`, with Chromium's
+third-party notices as `licenses\CREDITS.html`. See [README.md](vendor/cef/README.md).
 
 `vendor/psl` contains the Public Suffix List (MPL 2.0). The settings app, `parser` and the
 network process `fetcher.exe` use it to refuse a component's network entry whose wildcard would cover a

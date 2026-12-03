@@ -2027,12 +2027,17 @@ std::vector<Part> Parts(const Skin &skin) {
 std::wstring Effective(const Skin &skin, const Values &values, const Adjustment &adjustment) {
     if (skin.format2) {
         std::wstring attribute;
-        if (!alc::IsPlacement(*skin.format2, adjustment.key, nullptr, &attribute)) return L"";
+        size_t panel = 0;
+        if (!alc::IsPlacement(*skin.format2, adjustment.key, &panel, &attribute)) return L"";
         if (const auto set = values.find(adjustment.key); set != values.end() && IsAttributeValue(L"panel", attribute, set->second))
             return set->second;
         const Sampled now;
         const std::map<std::wstring, std::wstring> authored = alc::Instance(skin.format2, values).Authored(now.moment);
         if (const auto it = authored.find(adjustment.key); it != authored.end()) return it->second;
+        // A panel not drawn now (a text with no words yet): as its markup writes it, where it does.
+        const std::map<std::wstring, std::wstring> &written = skin.format2->panels[panel].written;
+        if (const auto it = written.find(attribute); it != written.end() && IsAttributeValue(L"panel", attribute, it->second))
+            return it->second;
         const Offer *offer = OfferFor(L"panel", attribute);
         if (!offer)
             for (const Offer &o : kBoxOffers)

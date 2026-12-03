@@ -126,11 +126,13 @@
 .switch:disabled { opacity: .4; cursor: default; }
 
 /* --- sliders: a range input; --f is how far along its value is, 0 to 1 --- */
+/* It gives way to the number beside it down to a little more than its thumb, so that a long unit
+   keeps the row inside its column. */
 .slider {
   -webkit-appearance: none;
   appearance: none;
   flex: 1;
-  min-width: 48px;
+  min-width: 20px;
   height: 20px;
   margin: 0;
   background: transparent;

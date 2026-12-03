@@ -30,6 +30,9 @@ bool Verify(std::wstring *why);
 // The directory an install on drive `letter` goes into, <letter>:\AnimeLogon, and its library.
 std::wstring InstallDirOn(wchar_t letter);
 std::wstring LibraryIn(const std::wstring &installDir);
+// <installDir>\Import beside it, where each account prepares a web wallpaper's import in a folder
+// of its own (the installer makes it; staging.h).
+std::wstring ImportIn(const std::wstring &installDir);
 // Whether `dir` is spelled exactly as InstallDirOn would spell it for some drive.
 bool IsDriveInstallDir(const std::wstring &dir);
 

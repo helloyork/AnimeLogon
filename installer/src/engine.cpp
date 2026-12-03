@@ -10,6 +10,7 @@
 #include <shlguid.h>
 #include <wrl/client.h>
 #include <aclapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <functional>
@@ -72,6 +73,26 @@ DWORD SceneReadAccess(const std::wstring &path, bool directory) {
     const SECURITY_INFORMATION what = DACL_SECURITY_INFORMATION | (isProtected ? PROTECTED_DACL_SECURITY_INFORMATION : 0);
     e = SetEntriesInAclW(1,&access,oldAcl,&newAcl);
     if (e == ERROR_SUCCESS) e = SetNamedSecurityInfoW(const_cast<LPWSTR>(path.c_str()),SE_FILE_OBJECT,what,nullptr,nullptr,newAcl,nullptr);
+    if (newAcl) LocalFree(newAcl); LocalFree(sd); return e;
+}
+
+// The same for the web wallpaper runtime's folder, whole: every AppContainer may read and run
+// what is in it and in what is made in it later. web.exe runs in a zero-capability one and loads
+// libcef.dll and the rest from beside itself. Program Files grants this already; <drive>:\AnimeLogon
+// does not.
+DWORD ContainersReadTree(const std::wstring &dir) {
+    BYTE sid[SECURITY_MAX_SID_SIZE]; DWORD size = sizeof(sid);
+    if (!CreateWellKnownSid(WinBuiltinAnyPackageSid,nullptr,sid,&size)) return GetLastError();
+    PACL oldAcl = nullptr, newAcl = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+    DWORD e = GetNamedSecurityInfoW(dir.c_str(),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,&oldAcl,nullptr,&sd);
+    if (e != ERROR_SUCCESS) return e;
+    EXPLICIT_ACCESSW access{};
+    access.grfAccessPermissions = FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
+    access.grfAccessMode = GRANT_ACCESS; access.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+    access.Trustee.TrusteeForm = TRUSTEE_IS_SID; access.Trustee.ptstrName = reinterpret_cast<LPWSTR>(sid);
+    // Set by name, which passes the new entry on to what the folder already holds (an update's files).
+    e = SetEntriesInAclW(1,&access,oldAcl,&newAcl);
+    if (e == ERROR_SUCCESS) e = SetNamedSecurityInfoW(const_cast<LPWSTR>(dir.c_str()),SE_FILE_OBJECT,DACL_SECURITY_INFORMATION,nullptr,nullptr,newAcl,nullptr);
     if (newAcl) LocalFree(newAcl); LocalFree(sd); return e;
 }
 
@@ -236,12 +257,14 @@ HRESULT StartTrayOnDesktop(const std::wstring &targetDir) {
     return hr;
 }
 
-// A quick directory size, for the uninstall entry's EstimatedSize.
+// A quick size of the programs, for the uninstall entry's EstimatedSize: the files in `dir` and in
+// the web wallpaper runtime's folders, the largest part.
 DWORD DirSizeKb(const std::wstring &dir) {
     uint64_t total = 0;
-    WIN32_FIND_DATAW fd;
-    HANDLE f = FindFirstFileW((dir + L"\\*").c_str(), &fd);
-    if (f != INVALID_HANDLE_VALUE) {
+    for (const std::wstring &d : {dir, dir + L"\\" + payload::kRuntimeDir, dir + L"\\" + payload::kRuntimeDir + L"\\locales"}) {
+        WIN32_FIND_DATAW fd;
+        HANDLE f = FindFirstFileW((d + L"\\*").c_str(), &fd);
+        if (f == INVALID_HANDLE_VALUE) continue;
         do {
             if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
                 total += ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
@@ -438,6 +461,159 @@ DWORD Place(const wchar_t *name, USHORT arch, const std::wstring &to, bool requi
         DeleteFileW((to + L":Zone.Identifier").c_str());
         return ERROR_SUCCESS;
     });
+}
+
+// Deletes what is in `dir` and below but the files `keep` names (full paths), and with `keep`
+// empty `dir` itself: each file now, or at the next restart if it is in use. A link is deleted,
+// never followed. For folders in the install directory, which only administrators can change.
+// `queued` is set when anything waits for the restart; returns the first failure.
+DWORD RemoveInstalled(const std::wstring &dir, const std::vector<std::wstring> &keep, bool *queued) {
+    WIN32_FIND_DATAW fd;
+    HANDLE f = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (f == INVALID_HANDLE_VALUE) {
+        const DWORD e = GetLastError();
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ERROR_SUCCESS : e;
+    }
+    DWORD first = ERROR_SUCCESS;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        const std::wstring path = dir + L"\\" + fd.cFileName;
+        DWORD e = ERROR_SUCCESS;
+        const bool folder = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY, link = fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT;
+        if (folder && !link) {
+            e = RemoveInstalled(path, keep, queued);
+            if (e == ERROR_SUCCESS && keep.empty()) continue;
+            // Emptied of what is not kept; gone once empty.
+            if (e == ERROR_SUCCESS) RemoveDirectoryW(path.c_str());
+        } else if (folder) {
+            e = RemoveDirectoryW(path.c_str()) ? ERROR_SUCCESS : GetLastError();
+        } else if (std::none_of(keep.begin(), keep.end(), [&](const std::wstring &k) { return EqualsNoCase(k, path); })) {
+            e = RemoveFileOrQueue(path);
+            if (e == ERROR_SUCCESS && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) *queued = true;
+        }
+        if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
+    } while (FindNextFileW(f, &fd));
+    FindClose(f);
+    if (!keep.empty()) return first;
+    if (!RemoveDirectoryW(dir.c_str())) {
+        const DWORD e = GetLastError();
+        if (MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) *queued = true;
+        else if (first == ERROR_SUCCESS) first = e;
+    }
+    return first;
+}
+
+// The web wallpaper runtime for `arch` into <install>\web\, when this setup program carries it:
+// web.exe and the CEF files beside it, unpacked, which every AppContainer may read. What an earlier
+// version had there and this one does not goes; so does a whole runtime this setup program carries
+// none of (a build made without it), so that no web.exe of another version is left to be started.
+// `moved` gets the share done. Returns the name of a file that could not be written in `failed`.
+DWORD PlaceRuntime(const std::wstring &targetDir, USHORT arch, const std::function<void(double)> &moved, std::wstring *failed) {
+    const std::wstring dir = targetDir + L"\\" + payload::kRuntimeDir;
+    const std::vector<const payload::File *> files = payload::Runtime(arch);
+    bool queued = false;
+    if (files.empty()) {
+        ALOG(L"install: no web wallpaper runtime for %s in this setup program", payload::MachineName(arch).c_str());
+        const DWORD e = RemoveInstalled(dir, {}, &queued);
+        if (e != ERROR_SUCCESS) ALOG(L"install: the earlier web wallpaper runtime not removed (%lu)", e);
+        return ERROR_SUCCESS;
+    }
+    std::vector<std::wstring> written;
+    for (const payload::File *f : files) {
+        const std::wstring to = targetDir + L"\\" + f->name;
+        if (!paths::CreateDirectories(to.substr(0, to.find_last_of(L'\\')))) {
+            *failed = f->name;
+            return GetLastError();
+        }
+        // Before the first file is written, so that each new one takes the folder's permissions.
+        if (written.empty()) {
+            const DWORD e = ContainersReadTree(dir);
+            if (e != ERROR_SUCCESS) return e;
+        }
+        const DWORD e = WriteOver(to, [&]() -> DWORD { return payload::Write(f->name, arch, to); });
+        if (e != ERROR_SUCCESS) {
+            *failed = f->name;
+            return e;
+        }
+        written.push_back(to);
+        if (moved) moved((double)written.size() / files.size());
+    }
+    // Files moved aside because they were in use stay until the restart deletes them.
+    std::vector<std::wstring> keep = written;
+    WIN32_FIND_DATAW fd;
+    for (const std::wstring &d : {dir, dir + L"\\locales"}) {
+        HANDLE f = FindFirstFileW((d + L"\\*.old").c_str(), &fd);
+        if (f == INVALID_HANDLE_VALUE) continue;
+        do keep.push_back(d + L"\\" + fd.cFileName);
+        while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    const DWORD e = RemoveInstalled(dir, keep, &queued);
+    if (e != ERROR_SUCCESS) ALOG(L"install: files an earlier web wallpaper runtime had not removed (%lu)", e);
+    ALOG(L"install: web wallpaper runtime for %s, %zu files", payload::MachineName(arch).c_str(), written.size());
+    return ERROR_SUCCESS;
+}
+
+// How long the installer and the uninstaller wait for the runtime's processes to end.
+constexpr DWORD kRuntimeEndWaitMs = 10000;
+
+// Waits for every process running <install>\web\web.exe to end, up to kRuntimeEndWaitMs. The
+// lock screen's web wallpapers end with the service, their sandbox's processes with them; Chromium's
+// take a moment longer to go, and until they have, their files can be neither replaced nor deleted.
+// A settings app's preview in another account's session goes on, and its files are moved aside.
+void WaitForRuntimeToEnd(const std::wstring &targetDir) {
+    const std::wstring exe = targetDir + L"\\" + payload::kRuntimeDir + L"\\web.exe";
+    std::vector<HANDLE> running;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return;
+    PROCESSENTRY32W entry{sizeof(entry)};
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+        if (_wcsicmp(entry.szExeFile, L"web.exe") != 0) continue;
+        HANDLE p = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+        if (!p) continue;
+        wchar_t path[MAX_PATH];
+        DWORD length = MAX_PATH;
+        if (QueryFullProcessImageNameW(p, 0, path, &length) && EqualsNoCase(path, exe)) running.push_back(p);
+        else CloseHandle(p);
+    }
+    CloseHandle(snapshot);
+    if (running.empty()) return;
+    const ULONGLONG start = GetTickCount64();
+    size_t ended = 0;
+    for (HANDLE p : running) {
+        const ULONGLONG spent = GetTickCount64() - start;
+        if (WaitForSingleObject(p, spent >= kRuntimeEndWaitMs ? 0 : (DWORD)(kRuntimeEndWaitMs - spent)) == WAIT_OBJECT_0) ++ended;
+        CloseHandle(p);
+    }
+    ALOG(L"%zu of %zu web.exe process(es) of the runtime ended within %llu ms", ended, running.size(), GetTickCount64() - start);
+}
+
+// How long the installer waits for web.exe --warm. It ends by itself; one still at it is left to.
+constexpr DWORD kWarmWaitMs = 120000;
+
+// Runs web.exe --warm once (web/src/main.cpp): it reads every file of the runtime and maps its
+// libraries as Windows does to run them, without running any. The first such mapping of libcef.dll
+// takes seconds -- 8-10 s in a virtual machine, where the first web wallpaper after an install
+// waited that long and every later one half a second -- and is better spent here than on the logon
+// screen.
+void WarmRuntime(const std::wstring &targetDir) {
+    const std::wstring dir = targetDir + L"\\" + payload::kRuntimeDir, exe = dir + L"\\web.exe";
+    if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    std::wstring line = L"\"" + exe + L"\" --warm";
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    const ULONGLONG start = GetTickCount64();
+    if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi)) {
+        ALOG(L"install: web.exe --warm did not start (%lu)", GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    const DWORD waited = WaitForSingleObject(pi.hProcess, kWarmWaitMs);
+    DWORD code = 0;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    if (waited == WAIT_TIMEOUT) ALOG(L"install: web.exe --warm still running after %lu s; left to finish", kWarmWaitMs / 1000);
+    else ALOG(L"install: web.exe --warm took %llu ms (exit %lu)", GetTickCount64() - start, code);
 }
 
 }  // namespace
@@ -666,8 +842,14 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
         e = Place(program, arch, targetDir + L"\\" + program, true);
         if (e == ERROR_FILE_NOT_FOUND) return fail(Tr("install.error.missing", {{L"name", program}}));
         if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.copy", {{L"name", program}}), e));
-        if (options.progress) options.progress(0.20 + 0.40 * ++placed / programs.size(), r.steps.back());
+        if (options.progress) options.progress(0.20 + 0.20 * ++placed / programs.size(), r.steps.back());
     }
+    // The web wallpaper runtime, some 355 MB unpacked: most of the time this step takes.
+    at(0.40, "install.step.web");
+    WaitForRuntimeToEnd(targetDir);
+    std::wstring failed;
+    e = PlaceRuntime(targetDir, arch, [&](double done) { if (options.progress) options.progress(0.40 + 0.16 * done, r.steps.back()); }, &failed);
+    if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.copy", {{L"name", failed.empty() ? std::wstring(payload::kRuntimeDir) : failed}}), e));
     paths::CreateDirectories(targetDir + L"\\licenses");
     for (const wchar_t *document : payload::Names(payload::Kind::Document)) {
         e = Place(document, arch, targetDir + L"\\" + document, false);
@@ -684,6 +866,18 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     // So do their frontend scripts, beside the lock screen.
     if (e == ERROR_SUCCESS) e = SceneReadAccess(targetDir+L"\\frontend.exe",false);
     if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.scene_acl"),e));
+
+    // The runtime's libraries mapped once now, the slow first time, rather than on the logon screen.
+    at(0.57, "install.step.warm");
+    WarmRuntime(targetDir);
+    // On a drive other than Windows' own, where each account prepares a web wallpaper's import
+    // (staging.h, NewImportDir). Without it they do so in their profiles, so a failure is logged.
+    // Each install empties it: what is left there is only imports that never finished.
+    if (library::IsDriveInstallDir(targetDir)) {
+        const std::wstring imports = library::ImportIn(targetDir);
+        e = secure::SecureDirectory(imports, secure::kImportDirSddl);
+        if (e != ERROR_SUCCESS) ALOG(L"install: no %s; web wallpapers are imported in the profile (%lu)", imports.c_str(), e);
+    }
 
     // The still the logon screen covers itself with until the overlay has baked the theme's. One
     // already in place is kept: the overlay may have baked it from the wallpaper.
@@ -888,6 +1082,8 @@ Report Uninstall(bool keepData, const Progress &progress) {
 
     e = machine::RemoveService();
     if (e != ERROR_SUCCESS) problem("uninstall.problem.service", e);
+    // The web wallpapers the lock screen ran end with it, a moment later: before what they hold goes.
+    if (!dir.empty()) WaitForRuntimeToEnd(dir);
 
     // Restore what Windows draws before removing files, so nothing points at a deleted file.
     at(0.55, "uninstall.step.lock_screen");
@@ -910,6 +1106,10 @@ Report Uninstall(bool keepData, const Progress &progress) {
         RemoveOldStores();
         machine::ClearPausedMarker();
         DeleteFileW(live::Path().c_str());
+        // What web wallpapers wrote while they ran, which their runs remove themselves; this
+        // covers a lock screen that ended without.
+        e = secure::RemoveTree(libraryDir + L"\\web-runs");
+        if (e != ERROR_SUCCESS) ALOG(L"uninstall: web-runs not removed (%lu)", e);
     }
     // A failed restore keeps its recorded originals for the next uninstall.
     e = machine::RemoveInstallRecord(restored != ERROR_SUCCESS || signIn != ERROR_SUCCESS);
@@ -931,17 +1131,30 @@ Report Uninstall(bool keepData, const Progress &progress) {
             // Still there after a successful delete: queued for the next restart.
             if (e == ERROR_SUCCESS && there && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) r.restartPending = true;
         }
+        // The web wallpaper runtime's folder and the licences' go whole, whatever version put
+        // what in them (this uninstall.exe may come from a build without the runtime).
+        for (const std::wstring &d : {dir + L"\\" + payload::kRuntimeDir, dir + L"\\licenses"}) {
+            bool queued = false;
+            e = RemoveInstalled(d, {}, &queued);
+            r.restartPending = r.restartPending || queued;
+            if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
+        }
+        // Where each account prepared a web wallpaper's import, on another drive: nothing in it
+        // outlives an import, and only an install makes it.
+        if (library::IsDriveInstallDir(dir)) {
+            e = secure::RemoveTree(library::ImportIn(dir));
+            if (e != ERROR_SUCCESS && first == ERROR_SUCCESS) first = e;
+        }
         // Gone now if empty; otherwise after the restart that removes what is still in use
         // (uninstall.exe itself, usually). Queued after the files, so it is empty by then.
         // A library kept in the install directory keeps the directory too.
         const bool keepDir = keepData && libraryElsewhere && paths::IsWithin(libraryDir, dir);
-        for (const std::wstring &d : {dir + L"\\licenses", dir}) {
-            if (keepDir && d == dir) continue;
-            if (RemoveDirectoryW(d.c_str())) continue;
+        if (!keepDir && !RemoveDirectoryW(dir.c_str())) {
             e = GetLastError();
-            if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) continue;
-            if (MoveFileExW(d.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) r.restartPending = true;
-            else if (first == ERROR_SUCCESS) first = GetLastError();
+            if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) {
+                if (MoveFileExW(dir.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT)) r.restartPending = true;
+                else if (first == ERROR_SUCCESS) first = GetLastError();
+            }
         }
         if (first != ERROR_SUCCESS) problem("uninstall.problem.files", first);
     }
