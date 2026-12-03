@@ -1111,6 +1111,8 @@
   "msg.sandbox.uninstall": "当前为沙盒模式，无法卸载此电脑上的 AnimeLogon。",
   "msg.save_failed": "无法写入设置，更改仅在本次运行期间有效。请确认已安装 AnimeLogon。",
   "msg.save_theme_failed": "无法保存此主题：{why}",
+  "msg.settings_too_large": "保存这项更改会使 settings.ini 超过 256 KB，超出 AnimeLogon 能读取的大小，因此已撤销这项更改。",
+  "msg.settings_unreadable": "无法读取 settings.ini，为避免覆盖其中的内容，已撤销这项更改。该文件可能超过 256 KB，或正被其他程序占用。",
   "msg.steam.installed": "已将「{name}」安装到主题库",
   "msg.steam.nothing": "所选条目当前无法安装。",
   "msg.steam.open_failed": "无法打开 Steam。请确认此电脑已安装 Steam。",

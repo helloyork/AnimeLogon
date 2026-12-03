@@ -1111,6 +1111,8 @@
   "msg.sandbox.uninstall": "サンドボックス モードのため、この PC から AnimeLogon をアンインストールできません。",
   "msg.save_failed": "設定を書き込めませんでした。変更は今回の実行中のみ有効です。AnimeLogon がインストールされていることを確認してください。",
   "msg.save_theme_failed": "このテーマを保存できませんでした: {why}",
+  "msg.settings_too_large": "この変更を保存すると settings.ini が 256 KB を超え、AnimeLogon が読み込める大きさを超えるため、変更を元に戻しました。",
+  "msg.settings_unreadable": "settings.ini を読み込めなかったため、内容を上書きしないよう変更を元に戻しました。ファイルが 256 KB を超えているか、ほかのプログラムで使用中の可能性があります。",
   "msg.steam.installed": "「{name}」をライブラリにインストールしました",
   "msg.steam.nothing": "選択したアイテムは現在インストールできません。",
   "msg.steam.open_failed": "Steam を開けません。この PC に Steam がインストールされていることを確認してください。",

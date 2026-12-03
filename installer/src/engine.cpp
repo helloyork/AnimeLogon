@@ -378,13 +378,41 @@ void RemoveOldStores() {
     }
 }
 
-// Whether settings.ini names a theme. One from before themes does not, and its keys mean
-// nothing to this version.
-bool SettingsNameATheme() {
+// How long settings.ini is waited for while another program holds it: a settings window or the icon
+// in another session rewriting it holds it for a moment.
+constexpr int kSettingsReadAttempts = 20;
+constexpr DWORD kSettingsRetryMs = 100;
+
+// What settings.ini, an administrator's, holds.
+enum class SettingsText {
+    Themes,      // it names a theme
+    BeforeThem,  // it names none: one from before themes, whose keys mean nothing to this version
+    Unreadable,  // it could not be read -- held by another program past the wait, larger than
+                 // kMaxSettingsBytes -- and what it holds is not known: it is not written over
+};
+
+SettingsText ReadSettingsText(std::wstring *why) {
     std::vector<uint8_t> bytes;
-    if (!secure::ReadFileBytes(paths::SettingsPath(), &bytes, kMaxSettingsBytes)) return false;
-    const size_t skip = (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
-    return NamesATheme(FromUtf8(std::string_view((const char *)bytes.data() + skip, bytes.size() - skip)));
+    DWORD e = ERROR_SUCCESS;
+    for (int attempt = 0; attempt < kSettingsReadAttempts; ++attempt) {
+        if (secure::ReadFileBytes(paths::SettingsPath(), &bytes, kMaxSettingsBytes)) {
+            const size_t skip = (bytes.size() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) ? 3 : 0;
+            return NamesATheme(FromUtf8(std::string_view((const char *)bytes.data() + skip, bytes.size() - skip)))
+                       ? SettingsText::Themes
+                       : SettingsText::BeforeThem;
+        }
+        e = GetLastError();
+        if (e != ERROR_SHARING_VIOLATION) break;
+        Sleep(kSettingsRetryMs);
+    }
+    // ReadFileBytes reads no more than the limit, and fails on a larger file without an error of its own.
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (GetFileAttributesExW(paths::SettingsPath().c_str(), GetFileExInfoStandard, &a) &&
+        (a.nFileSizeHigh || a.nFileSizeLow > kMaxSettingsBytes))
+        *why = L"is larger than " + std::to_wstring(kMaxSettingsBytes) + L" bytes";
+    else
+        *why = L"could not be read (" + std::to_wstring(e) + L")";
+    return SettingsText::Unreadable;
 }
 
 // Deletes an installed file now, or queues it for the next restart if it is in use.
@@ -898,14 +926,31 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
 
     // settings.ini holds only ids and enums, so Users may rewrite it. One an administrator did
     // not create is replaced with the defaults, and so is one from before themes: the default
-    // theme, with nothing changed about it.
+    // theme, with nothing changed about it. One that cannot be read is left as it is: the person's
+    // themes and choices may be in it, and the logon screen shows the default theme until it is
+    // readable again.
     at(0.70, "install.step.settings");
     bool defaults = !secure::IsAdminOwnedFile(paths::SettingsPath(), &why);
-    if (defaults) ALOG(L"install: settings.ini %s -- writing defaults", why.c_str());
-    else if ((defaults = !SettingsNameATheme())) ALOG(L"install: settings.ini names no theme -- writing defaults");
+    if (defaults) {
+        ALOG(L"install: settings.ini %s -- writing defaults", why.c_str());
+    } else {
+        switch (ReadSettingsText(&why)) {
+        case SettingsText::Themes: break;
+        case SettingsText::BeforeThem:
+            ALOG(L"install: settings.ini names no theme -- writing defaults");
+            defaults = true;
+            break;
+        case SettingsText::Unreadable: ALOG(L"install: settings.ini %s -- kept as it is", why.c_str()); break;
+        }
+    }
     if (defaults) {
         const std::string text = ToUtf8(SerializeSettings(Settings{}));
-        e = secure::WriteBytes(paths::SettingsPath(), text.data(), text.size());
+        // Put in place by renaming over the file, which fails while another program has it open.
+        for (int attempt = 0; attempt < kSettingsReadAttempts; ++attempt) {
+            e = secure::WriteBytes(paths::SettingsPath(), text.data(), text.size());
+            if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED) break;
+            Sleep(kSettingsRetryMs);
+        }
         if (e != ERROR_SUCCESS) return fail(WithError(Tr("install.error.settings"), e));
     }
     e = secure::GrantUsersWrite(paths::SettingsPath());

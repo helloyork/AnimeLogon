@@ -10,7 +10,9 @@
 #include "animelogon/alc.h"
 #include "animelogon/components.h"
 #include "animelogon/i18n.h"
+#include "animelogon/paths.h"
 #include "animelogon/plugin.h"
+#include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
@@ -131,8 +133,19 @@ public:
     bool WriteSettings(const std::wstring &text) const override {
         written = text;
         ++writes;
+        ++stamp;
         return true;
     }
+    // settings.ini there but not read (too large, held by another program): the defaults stand in.
+    bool unreadable = false;
+    bool TryReadSettings(Settings *out, std::wstring *why) const override {
+        if (unreadable && why) *why = L"settings.ini could not be read";
+        *out = unreadable ? Settings{} : ReadSettings();
+        return !unreadable;
+    }
+    // Moves on with each writing, this library's or another's (a test changing `settings`).
+    mutable uint64_t stamp = 1;
+    uint64_t SettingsStamp() const override { return stamp; }
 };
 
 WallpaperInfo Image(const std::wstring &id) {
@@ -1770,4 +1783,148 @@ TEST(AppSetsTheLockScreenPictureBackAtOnceUnlessItIsFought) {
     for (ULONGLONG s = 0; s < 5000; s += 1000) calm.SetBack(s);
     CHECK(!calm.Allowed(5000));
     CHECK(calm.Allowed(4000 + Contest::kSpanMs));
+}
+
+// settings.ini there but not read -- larger than it may be, held by another program -- is never written
+// over with the defaults that stood in for it: saving is refused and the edit undone, until it is read.
+TEST(AppRefusesToSaveSettingsItCouldNotRead) {
+    FakeStores s = Stores();
+    s.unreadable = true;
+    app::Library l(s);
+    CHECK(!l.settingsRead() && l.settings().theme == L"default");
+    CHECK(l.Open(kThemeT) && l.SetValue(L"clock", L"p1.anchor", L"top") && l.CanUndo());
+    CHECK(!l.Save() && l.refusal() == app::Library::Refusal::Unreadable && s.writes == 0);
+    // Undone, and no step left that would bring it back.
+    CHECK(l.settings().OverridesFor(kThemeT).instances.empty() && !l.CanUndo() && !l.CanRedo());
+    CHECK(l.Apply(kThemeU, L"") && !l.Save() && l.settings().theme == L"default" && s.writes == 0);
+    // Readable again: read before anything is saved, and saved as before.
+    s.unreadable = false;
+    l.RereadSettings();
+    CHECK(l.settingsRead() && l.settings().theme == kThemeT);
+    CHECK(l.Apply(kThemeU, L"") && l.Save() && l.refusal() == app::Library::Refusal::None && s.writes == 1);
+    CHECK(ParseSettings(s.written).theme == kThemeU);
+}
+
+// Nor is it written past kMaxSettingsBytes, which nothing would read: the edit that would take it there
+// is undone; one that takes it back under is saved.
+TEST(AppRefusesToSaveSettingsPastTheirLimit) {
+    FakeStores s = Stores();
+    // Values for themes not installed, as settings.ini may keep: a little over the limit in all.
+    for (int t = 0; ToUtf8(SerializeSettings(ParseSettings(s.settings))).size() <= kMaxSettingsBytes; ++t)
+        for (int k = 0; k < 64; ++k)
+            s.settings += L"theme." + Format(L"%016x", t + 1) + L".clock.k" + std::to_wstring(k) + L" = " +
+                          std::wstring(100, L'v') + L"\r\n";
+    app::Library l(s);
+    CHECK(l.settingsRead() && l.Open(kThemeT) && l.SetValue(L"clock", L"p1.anchor", L"top"));
+    CHECK(!l.Save() && l.refusal() == app::Library::Refusal::TooLarge && s.writes == 0);
+    CHECK(l.settings().OverridesFor(kThemeT).instances.empty() && !l.CanUndo());
+    // The values of one of those themes forgotten, it fits again.
+    l.Forget(Format(L"%016x", 1));
+    CHECK(l.Save() && s.writes == 1 && ToUtf8(s.written).size() <= kMaxSettingsBytes);
+}
+
+// What another window, the icon in another session or the installer wrote is told by settings.ini's
+// stamp, and read again before this library saves over it; its own writing is not taken for theirs.
+TEST(AppReadsSettingsOthersWroteBeforeItSaves) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(!l.SettingsChanged());
+    CHECK(l.Apply(kThemeU, L"") && l.Save() && !l.SettingsChanged());
+    // Another session's window puts theme T on the logon screen.
+    s.settings = L"theme = " + kThemeT + L"\r\ntheme_chosen = 7\r\nrecent = " + kThemeT + L"\r\n";
+    ++s.stamp;
+    CHECK(l.SettingsChanged());
+    l.Reload();
+    CHECK(!l.SettingsChanged() && l.settings().theme == kThemeT && l.settings().themeChosen == 7);
+    // What this one saves next keeps what that one chose.
+    CHECK(l.Open(kThemeU) && l.SetValue(L"clock", L"p1.anchor", L"bottom-right") && l.Save());
+    const Settings saved = ParseSettings(s.written);
+    CHECK(saved.theme == kThemeT && saved.themeChosen == 7 && saved.recent == std::vector<std::wstring>{kThemeT});
+    CHECK(Set(l, kThemeU, L"clock", L"p1.anchor") == L"bottom-right");
+    // Read again alone, after a prompt: the open theme and its steps stay.
+    s.settings = L"theme = " + kThemeU + L"\r\n";
+    ++s.stamp;
+    l.RereadSettings();
+    CHECK(l.settings().theme == kThemeU && !l.SettingsChanged() && l.open() == kThemeU && l.CanUndo());
+}
+
+// The same on disk, in a sandbox: settings.ini larger than it may be, or held by another program, is
+// not read and not written over; one rewritten by another program is told by its stamp.
+TEST(AppLeavesSettingsOnDiskItCouldNotRead) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"settings-read-" + RandomHex(6);
+    paths::UseSandbox(box + L"\\");
+    struct Leave {
+        std::wstring box;
+        ~Leave() {
+            paths::UseSandbox(L"");
+            secure::RemoveTree(box);
+        }
+    } leave{box};
+    CHECK(paths::CreateDirectories(paths::DataDir()));
+    const std::wstring path = paths::SettingsPath();
+    auto put = [&](const std::string &bytes) {
+        HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        DWORD wrote = 0;
+        CHECK(h != INVALID_HANDLE_VALUE && WriteFile(h, bytes.data(), (DWORD)bytes.size(), &wrote, nullptr) && wrote == bytes.size());
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    };
+    auto read = [&] {
+        std::vector<uint8_t> bytes;
+        CHECK(secure::ReadFileBytes(path, &bytes, 4 * kMaxSettingsBytes));
+        return std::string(bytes.begin(), bytes.end());
+    };
+    Settings s;
+    std::wstring why;
+    CHECK(TryLoadSettings(false, &s) == SettingsFile::Missing);
+    put("theme = default\r\n");
+    CHECK(TryLoadSettings(false, &s) == SettingsFile::Read);
+
+    // Larger than it may be: the defaults stand in, and the window and the icon save nothing.
+    const std::string big = "theme = default\r\nrecent = default\r\n" + std::string(kMaxSettingsBytes, '\n');
+    put(big);
+    CHECK(TryLoadSettings(false, &s, &why) == SettingsFile::Unreadable && why.find(L"larger") != std::wstring::npos);
+    {
+        app::Library l(app::DiskStores());
+        CHECK(!l.settingsRead() && l.Apply(L"default", L"") && !l.Save());
+        CHECK(l.refusal() == app::Library::Refusal::Unreadable && read() == big);
+    }
+
+    // Held by another program past the retries.
+    put("theme = default\r\n");
+    HANDLE held = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    CHECK(TryLoadSettings(false, &s) == SettingsFile::Unreadable);
+    if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+
+    // Rewritten by another program, and by the window itself.
+    app::Library l(app::DiskStores());
+    CHECK(l.settingsRead() && !l.SettingsChanged());
+    CHECK(l.Apply(L"default", L"") && l.Save() && !l.SettingsChanged() && read().find("recent = default") != std::string::npos);
+    put("theme = default\r\ntheme_chosen = 9\r\n");
+    CHECK(l.SettingsChanged());
+    l.Reload();
+    CHECK(!l.SettingsChanged() && l.settings().themeChosen == 9);
+}
+
+// A copy of a theme takes along what settings.ini alone keeps of its edits: its greeting, its
+// wallpaper's values and whether the wallpaper takes clicks.
+TEST(AppCopyOfAThemeKeepsWhatOnlySettingsHold) {
+    FakeStores s = Stores();
+    const std::wstring prefix = L"theme." + kThemeT + L".";
+    s.settings += prefix + L"greeting = false\r\n" + prefix + L"greeting-volume = 0.5\r\n" + prefix +
+                  L"wallpaper_interactive = true\r\n" + prefix + L"wallpaper.tint = #00ff00\r\n" + prefix +
+                  L"clock.p1.anchor = top\r\n";
+    app::Library l(s);
+    const ThemeOverrides edits = l.settings().OverridesFor(kThemeT);
+    const std::wstring copy = L"cccccccccccccccc";
+    CHECK(l.CarrySettingsOnly(edits, copy) && l.Save());
+    const ThemeOverrides got = ParseSettings(s.written).OverridesFor(copy);
+    CHECK(got.greeting == false && got.greetingVolume == 0.5f && got.wallpaperInteractive == true);
+    CHECK(got.wallpaperValues == (skin::Values{{L"tint", L"#00ff00"}}));
+    // The rest is in the copy's theme.xml (Edited), not kept twice.
+    CHECK(got.instances.empty() && !got.wallpaper);
+    // A theme with none of them gives nothing.
+    CHECK(!l.CarrySettingsOnly(l.settings().OverridesFor(kThemeU), L"dddddddddddddddd"));
 }

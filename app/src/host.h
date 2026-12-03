@@ -93,9 +93,14 @@ private:
     // Asked before importing packages another program asked for while this window runs as an
     // administrator, where the elevated helper starts without a prompt: true to import.
     bool ConfirmOpen(const std::vector<std::wstring> &files);
+    // Reads settings.ini and the library again, and shows them (Reshow).
     void Reread();
+    // Sends the page the library as it is, and the open theme's picture.
+    void Reshow();
     // rotation.ini as last seen: the logon screen moving through the theme list rewrites it.
     uint64_t rotationStamp_ = 0;
+    // When settings.ini that could not be read was last tried again.
+    uint64_t settingsTried_ = 0;
     void OnResource(ICoreWebView2WebResourceRequestedEventArgs *args);
 
     // --- the open theme

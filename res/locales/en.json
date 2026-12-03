@@ -1111,6 +1111,8 @@
   "msg.sandbox.uninstall": "This window is a sandbox and can't uninstall AnimeLogon from this PC.",
   "msg.save_failed": "The settings couldn't be saved, so changes last only until AnimeLogon closes. Make sure AnimeLogon is installed.",
   "msg.save_theme_failed": "This theme couldn't be saved: {why}",
+  "msg.settings_too_large": "Saving this change would make settings.ini larger than 256 KB, more than AnimeLogon reads, so the change was undone.",
+  "msg.settings_unreadable": "AnimeLogon couldn't read settings.ini, so it doesn't save over it, and the change was undone. The file may be larger than 256 KB or open in another program.",
   "msg.steam.installed": "Installed “{name}” to the library",
   "msg.steam.nothing": "The selected items can't be installed now.",
   "msg.steam.open_failed": "Couldn't open Steam. Make sure Steam is installed on this PC.",

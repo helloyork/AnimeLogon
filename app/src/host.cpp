@@ -596,17 +596,32 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         }
         // Its reading of the machine likewise.
         if (machineFeed_ && GetTickCount64() - lockAsked_ > 30000) LockReads(false, false, false);
-        // The logon screen moved on through the theme list: the library shows the theme it is at.
-        if (paths::Sandbox().empty()) {
-            WIN32_FILE_ATTRIBUTE_DATA a{};
-            const uint64_t stamp = GetFileAttributesExW(rotation::Path().c_str(), GetFileExInfoStandard, &a)
-                                       ? (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) ^ a.nFileSizeLow
-                                       : 0;
-            if (stamp != rotationStamp_) {
-                const bool first = rotationStamp_ == 0;
-                rotationStamp_ = stamp;
-                if (!first) Reread();
+        {
+            bool reread = false;
+            // The logon screen moved on through the theme list: the library shows the theme it is at.
+            if (paths::Sandbox().empty()) {
+                WIN32_FILE_ATTRIBUTE_DATA a{};
+                const uint64_t stamp = GetFileAttributesExW(rotation::Path().c_str(), GetFileExInfoStandard, &a)
+                                           ? (((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime) ^ a.nFileSizeLow
+                                           : 0;
+                if (stamp != rotationStamp_) {
+                    const bool first = rotationStamp_ == 0;
+                    rotationStamp_ = stamp;
+                    reread = !first;
+                }
             }
+            // settings.ini written by something else -- a window or the icon in another session, the
+            // installer -- is read again, so that what this window saves next keeps what they saved
+            // rather than putting back what it read before. One that could not be read is tried again
+            // every few seconds: until it is, nothing here is saved (Library::Save).
+            if (library_.SettingsChanged()) {
+                reread = true;
+            } else if (!library_.settingsRead() && GetTickCount64() - settingsTried_ > 5000) {
+                settingsTried_ = GetTickCount64();
+                library_.RereadSettings();
+                reread = library_.settingsRead();
+            }
+            if (reread) Reread();
         }
         for (auto it=scenePreviews_.begin();it!=scenePreviews_.end();) {
             if (GetTickCount64()-it->second.used > 1500) it=scenePreviews_.erase(it); else ++it;
@@ -978,6 +993,10 @@ void Host::Reveal() {
 // settings.ini changed under the window (the icon put another theme on the logon screen).
 void Host::Reread() {
     library_.Reload();
+    Reshow();
+}
+
+void Host::Reshow() {
     if (!ready_) return;
     const bool open = !library_.open().empty();
     if (open) RenderPreview();
@@ -1134,8 +1153,16 @@ bool Host::Save() {
         saveFailed_ = false;
         return true;
     }
-    if (!saveFailed_) Problem(i18n::Tr("msg.save_failed"));
-    saveFailed_ = true;
+    switch (library_.refusal()) {
+    case Library::Refusal::Unreadable: Problem(i18n::Tr("msg.settings_unreadable")); break;
+    case Library::Refusal::TooLarge: Problem(i18n::Tr("msg.settings_too_large")); break;
+    case Library::Refusal::None:
+        if (!saveFailed_) Problem(i18n::Tr("msg.save_failed"));
+        saveFailed_ = true;
+        return false;
+    }
+    // Refused, the edit was undone: the page shows the settings as they are again.
+    Reshow();
     return false;
 }
 
@@ -3643,9 +3670,15 @@ void Host::CopyTheme(const std::wstring &id, const std::wstring &name) {
     if (!library_.Entry(id) || !library_.PluginOf(id).empty()) return;
     // The copy is the theme as it shows now, with its edits made part of it.
     theme::Theme t = library_.Edited(id);
+    const ThemeOverrides edits = library_.settings().OverridesFor(id);
     t.name = name;
-    if (CommitTheme(t).empty()) return;
+    const std::wstring added = CommitTheme(t);
+    if (added.empty()) return;
+    // Read again before it is saved: other windows may have saved while the prompt was up.
     library_.Reload();
+    // The edits theme.xml has no place for -- the greeting, the wallpaper's values and whether it takes
+    // clicks -- stay in settings.ini, for the copy as for the theme.
+    if (library_.CarrySettingsOnly(edits, added)) Save();
     Toast(i18n::Tr("msg.created", {{L"name", name}}));
     SendState();
 }
@@ -3659,6 +3692,9 @@ void Host::RenameTheme(const std::wstring &id, const std::wstring &name) {
     t.name = name;
     const std::wstring added = CommitTheme(t, L" --remove-theme " + id);
     if (added.empty()) return;
+    // What other windows saved while the prompt was up is read before the overrides move, so that
+    // saving them does not put back what this window read before.
+    library_.RereadSettings();
     if (!ThemeExists(id)) library_.Move(id, added);
     Save();
     library_.Reload();
@@ -3681,6 +3717,8 @@ void Host::RemoveTheme(const std::wstring &id) {
     const int code = commit::RunElevated(hwnd_, args);
     const bool gone = code != commit::kDeclined && !ThemeExists(id);
     if (gone) {
+        // As when a theme is renamed: what others saved meanwhile is read first.
+        library_.RereadSettings();
         library_.Forget(id);
         Save();
     }
