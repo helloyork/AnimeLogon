@@ -405,6 +405,31 @@ TEST(ThemeSaysFormat2WhereverOneDotZeroCannotReadIt) {
     CHECK(Parses(Theme(kWallpaper + "<component id=\"c\" ref=\"clock\"><set key=\"time.size\" value=\"1\"/></component>")));
 }
 
+// 1.0 kept a panel's place and size as the settings `position` and `size`, and the adjustments p1.anchor
+// and p1.size over them. Where both are kept together -- 1.0 copied a component's values to another theme
+// so, and a theme.xml may say both -- the adjustments are what 1.0 showed, and what is shown now.
+TEST(ThemeKeepsThePanelsAdjustedPlaceOverItsOldSettings) {
+    for (const wchar_t *id : {L"clock", L"spectrum", L"battery", L"media", L"countdown"}) {
+        const skin::Values both = {{L"position", L"top"}, {L"p1.anchor", L"bottom-left"}, {L"size", L"6"}, {L"p1.size", L"14"},
+                                   {L"color", L"#FFFFFF"}};
+        CHECK(Migrated(id, both) == (skin::Values{{L"p1.anchor", L"bottom-left"}, {L"p1.size", L"14"}, {L"color", L"#FFFFFF"}}));
+        // Alone, the old settings are the place and size.
+        CHECK(Migrated(id, {{L"position", L"top"}, {L"size", L"6"}}) == (skin::Values{{L"p1.anchor", L"top"}, {L"p1.size", L"6"}}));
+        // One of each.
+        CHECK(Migrated(id, {{L"position", L"top"}, {L"p1.size", L"14"}, {L"size", L"6"}}) ==
+              (skin::Values{{L"p1.anchor", L"top"}, {L"p1.size", L"14"}}));
+    }
+    // In a theme and in the person's values alike; the person's still win over the theme's.
+    theme::Theme t;
+    CHECK(theme::Parse(Theme(kWallpaper + "<component id=\"clock\" ref=\"clock\"><set key=\"size\" value=\"6\"/>"
+                                          "<set key=\"p1.size\" value=\"14\"/><set key=\"position\" value=\"top\"/></component>"),
+                       theme::Form::Installed, &t, nullptr));
+    CHECK(theme::Edited(t, {}).components[0].sets == (skin::Values{{L"p1.anchor", L"top"}, {L"p1.size", L"14"}}));
+    ThemeOverrides o;
+    o.instances[L"clock"].values = {{L"size", L"9"}, {L"p1.size", L"11"}};
+    CHECK(theme::Edited(t, o).components[0].sets == (skin::Values{{L"p1.anchor", L"top"}, {L"p1.size", L"11"}}));
+}
+
 // theme.<id>.order puts a theme's instances in another order, the one drawn at the bottom first.
 TEST(ThemeEditedDrawsInstancesInTheOrderGiven) {
     theme::Theme t;

@@ -316,13 +316,24 @@ const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const
                                  : none;
 }
 
+namespace {
+
+// A panel's place and size were its settings `position` and `size` in format 1, and its adjustments
+// p1.anchor and p1.size could be set over them, as they are kept now. Where both were kept, the
+// adjustment is what 1.0 showed, and it stays.
+bool YieldsTo(const std::wstring &from, const std::wstring &to) {
+    return (from == L"position" && to == L"p1.anchor") || (from == L"size" && to == L"p1.size");
+}
+
+}  // namespace
+
 skin::Values Migrated(const std::wstring &id, const skin::Values &values) {
     const auto &moves = BuiltInMigration(id);
     if (moves.empty()) return values;
     skin::Values out = values;
     for (const auto &[from, to] : moves)
         if (const auto it = values.find(from); it != values.end()) {
-            out[to] = it->second;
+            if (!YieldsTo(from, to) || !values.count(to)) out[to] = it->second;
             if (from != to) out.erase(from);
         }
     return out;

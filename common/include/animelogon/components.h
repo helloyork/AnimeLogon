@@ -55,7 +55,8 @@ void RemoveBuiltInForTests(const std::wstring &id);
 const std::vector<std::pair<std::wstring, std::wstring>> &BuiltInMigration(const std::wstring &id);
 // `values` for the component `id` with what each old key keeps moved to its new key. A value kept
 // under an old key wins over one under its new key, as an adjustment won over the setting that fed
-// it; whoever writes the new key takes the old one away (OldKeys).
+// it -- but for the panel's old settings `position` and `size`, which p1.anchor and p1.size, adjustments
+// in 1.0 as well, won over: those stay. Whoever writes the new key takes the old one away (OldKeys).
 skin::Values Migrated(const std::wstring &id, const skin::Values &values);
 // The old keys whose values Migrated moves to `key`, for the component `id`.
 std::vector<std::wstring> OldKeys(const std::wstring &id, const std::wstring &key);
