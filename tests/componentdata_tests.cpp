@@ -245,8 +245,12 @@ TEST(MetaSaysTheComponentsKindPreviewAndPause) {
         if (e.builtIn) CHECK(IsComponentCategory(e.category) && e.installed == 0);
     // The built-in spectrum moves only with the sound, so it holds still when energy saver pauses
     // the components' animation, as the settings page says and as a format 1 spectrum always did.
-    skin::Skin spectrum;
-    CHECK(BuiltInComponent(L"spectrum", &spectrum) && spectrum.format2 && spectrum.format2->paused == alc::Paused::Pause);
+    // So do the others that keep moving on their own: the ring spectrum, the turning record, the
+    // viewfinder, and the text component's words that scroll round (text-overflow: -al-marquee).
+    for (const wchar_t *id : {L"spectrum", L"spectrum_ring", L"vinyl", L"hud", L"text"}) {
+        skin::Skin moving;
+        CHECK(BuiltInComponent(id, &moving) && moving.format2 && moving.format2->paused == alc::Paused::Pause);
+    }
 }
 
 TEST(FeedModulesGiveSamplesForTheLibrary) {

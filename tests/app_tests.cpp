@@ -859,6 +859,36 @@ TEST(AppLibraryDrawsComponentsInTheOrderGiven) {
     CHECK(ids(kThemeU) == (Ids{battery, L"clock"}));
 }
 
+// A countdown added to a theme -- the open one or another -- counts down to the next 1 January rather
+// than to its default date, which passes (components.h StartingValues); undone with the add. Other
+// components are added with nothing of their own.
+TEST(AppLibraryGivesAnAddedCountdownADayAhead) {
+    FakeStores s = Stores();
+    app::Library l(s);
+    CHECK(l.Open(kThemeT));
+    SYSTEMTIME before{}, after{};
+    GetLocalTime(&before);
+    const std::wstring id = l.AddInstance(L"countdown");
+    const std::wstring other = l.AddInstanceTo(kThemeU, L"countdown");
+    GetLocalTime(&after);
+    // The day may turn between the two readings of the clock.
+    auto ahead = [&](const std::wstring &target) {
+        return target == StartingValues(L"countdown", before).at(L"target") || target == StartingValues(L"countdown", after).at(L"target");
+    };
+    CHECK(id == L"countdown" && ahead(Set(l, kThemeT, id, L"target")));
+    CHECK(other == L"countdown" && ahead(Set(l, kThemeU, other, L"target")));
+    const theme::Theme edited = l.Edited(kThemeT);
+    const theme::Instance *added = edited.Find(id);
+    CHECK(added && added->sets.count(L"target") && ahead(added->sets.at(L"target")));
+    CHECK(Own(l, kThemeT, l.AddInstance(kBattery)).empty());
+    CHECK(Own(l, kThemeT, l.AddInstance(L"date_card")).empty());
+    CHECK(l.Undo() && l.Undo() && l.Undo() && !l.Edited(kThemeT).Find(id) && Own(l, kThemeT, id).empty());
+    // Saved with the rest.
+    CHECK(l.Redo() && l.Save());
+    const std::wstring written = Set(l, kThemeT, id, L"target");
+    CHECK(s.written.find(L"theme." + kThemeT + L"." + id + L".target = " + written + L"\r\n") != std::wstring::npos);
+}
+
 // A built-in component whose id has a "_" is placed as an instance whose id has a "-" there, as
 // instance ids take no "_".
 TEST(AppLibraryAddsBuiltInComponentsWhoseIdsHaveAnUnderscore) {

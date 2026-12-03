@@ -67,7 +67,7 @@ Most components need only `<meta>`, `<settings>` and markup. Add `<feed>` when t
 
 - **AnimeLogon.** Its app can import and preview components in a sandbox without touching the themes in use; see [Developing and debugging](#tools-sandbox).
 - **A text editor.** `component.alc` is a UTF-8 text file.
-- **The development tools (optional).** Building AnimeLogon from source also builds `parser` (checking, packing, and with `parser dev` running a component with scripts on the desktop) and `skin_preview` (drawing a component over a picture). See [Developing and debugging](#tools).
+- **The development tools (optional).** `parser`, installed with AnimeLogon from 1.1 on, checks and packs components, and with `parser dev` runs a component with scripts on the desktop; alc works through it. Building AnimeLogon from source also builds `skin_preview` (drawing a component over a picture). See [Developing and debugging](#tools).
 
 <a id="index-start"></a>
 
@@ -297,7 +297,7 @@ An attribute whose value it cannot take (out of its range, say) or whose value i
 
 The global names AnimeLogon provides are reserved. Format 2's reserved names:
 
-- **Built-in objects:** `Time`, `Battery`, `Power`, `Media`, `Session`, `User`, `Settings`, `Component`, `System`, `Network`, `Keyboard`, `Wallpaper`, `Panel`, `Screen`, `Theme`, `Store`, `Feed`, `Private`, `Service`, `Notifications`, `Calendar`, `Focus`, `Fetch`, `Secret`, `Signals`, `Events`, `Instances`, `Locale`
+- **Built-in objects:** `Time`, `Battery`, `Power`, `Media`, `Session`, `User`, `Settings`, `Component`, `System`, `Network`, `Keyboard`, `Wallpaper`, `Panel`, `Screen`, `Theme`, `Store`, `Feed`, `Private`, `Service`, `Notifications`, `Calendar`, `Focus`, `Fetch`, `Secret`, `Signals`, `Events`, `Instances`, `Pointer`, `Locale`
 - **Built-in functions:** `every`, `after`, `fetch`, `ws`, `json`, `xml`, `rss`, `ics`, `picture`, `onChange`, `onInstances`, `onStop`, `t`
 
 Rules:
@@ -1143,7 +1143,6 @@ A very large panel, one filling the screen for instance, reads `Pointer` nearly 
 | Method | What it does | Declaration it needs |
 |---|---|---|
 | `Screen.wake()` | Wakes the lock screen, as a key would. | — |
-| `Screen.displayOff()` | Turns the displays off. The next key, click or touch lights them again, without waking the lock screen. | — |
 | `Component.nextPage()`, `Component.previousPage()` | Turns this placement's page on or back, going round. | — |
 | `Component.setPage(n)` | Turns to page `n`. | — |
 | `System.setVolume(v)` | Sets the system volume to `v` (0 to 1), unmuting it. | `<system allow="volume">` |
@@ -2844,7 +2843,7 @@ A Feed module gives its sample as `sample`, and a list as `<item>`s whose attrib
 parser pack my-component my-component.alcomp
 ```
 
-`parser` checks the folder as an import would, then writes the `.alcomp` file. Without the development tools, share the component's folder instead, for others to import its `component.alc`.
+`parser` checks the folder as an import would, then writes the `.alcomp` file. A component's folder can also be shared as it is, for others to import its `component.alc`.
 
 A component is installed by:
 
@@ -3008,7 +3007,9 @@ alc app                                                      # packs it and open
 
 ### The development tools
 
-`parser`, `skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
+`parser` is installed with AnimeLogon from 1.1 on, as `parser.exe` in its install folder, and alc runs that one. The commands below call it `parser`; run it by its path in the install folder, for instance `& "$env:ProgramFiles\AnimeLogon\parser.exe" check my-component`.
+
+`skin_preview` and `feed_cli` are built with AnimeLogon's source code, not shipped with its installer; such a build has a `parser` of its own as well. The AnimeLogon repository's README says how to build it; the programs end up in `build\x64\bin\Release\`:
 
 ```powershell
 git clone https://github.com/helloyork/AnimeLogon.git
@@ -3086,7 +3087,7 @@ parser shot my-component out.png --seconds 5                # no window: runs 5 
 - `parser shot` runs with no window or panel for `--seconds` (3 by default), saves the picture as a PNG and ends, printing the scripts' log: a way to look at a component from a script or an AI assistant. It uses `.alc\shot`; `--store store.json` starts it with a JSON object as the store.
 - With `--json`, every line printed is a JSON object.
 
-`parser dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe` and `WebView2Loader.dll` beside it, as in the build's `bin\Release` folder. Its panel needs the WebView2 runtime, which keeps the panel's browser data in `%LOCALAPPDATA%\AnimeLogon\dev\WebView2`.
+`parser dev` needs `backend.exe`, `frontend.exe`, `fetcher.exe` and `WebView2Loader.dll` beside it, as they are in AnimeLogon's install folder and in a build's `bin\Release` folder. Its panel needs the WebView2 runtime, which keeps the panel's browser data in `%LOCALAPPDATA%\AnimeLogon\dev\WebView2`.
 
 <a id="tools-feed-cli"></a>
 

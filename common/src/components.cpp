@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cwchar>
 #include <list>
 #include <map>
 #include <mutex>
@@ -332,6 +333,16 @@ std::vector<std::wstring> OldKeys(const std::wstring &id, const std::wstring &ke
     for (const auto &[from, to] : BuiltInMigration(id))
         if (to == key && from != key) out.push_back(from);
     return out;
+}
+
+skin::Values StartingValues(const std::wstring &id, const SYSTEMTIME &today) {
+    // 1 January of the year after today's is the first 1 January after it: today's own has been.
+    if (id == L"countdown" && today.wYear >= 1 && today.wYear < 9999) {
+        wchar_t date[16];
+        swprintf_s(date, L"%04u-01-01", (unsigned)today.wYear + 1);
+        return {{L"target", date}};
+    }
+    return {};
 }
 
 bool IsComponentId(const std::wstring &id) { return IsBuiltInComponent(id) || IsHexId(id); }
