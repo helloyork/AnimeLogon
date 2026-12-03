@@ -364,10 +364,10 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
   <string key="显示内容">Content</string>
   <string key="排版">Layout</string>
-  <string key="说明文字">Note text</string>
+  <string key="说明文字">Captions</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="日出日落">Sunrise and Sunset</string>
+  <string key="日出日落">Sunrise and sunset</string>
   <string key="在弧线上显示太阳的当前位置，以及所选地点的日出和日落时间。">Shows the sun's current position on an arc, with the sunrise and sunset times of the chosen place.</string>
   <string key="输入城市名称搜索，或输入纬度和经度。日出和日落时间按该地的时区显示。">Search by city name, or enter a latitude and longitude. Sunrise and sunset times are shown in that place's time zone.</string>
   <string key="太阳以及弧线上已过去部分的颜色。">The color of the sun and of the part of the arc already passed.</string>

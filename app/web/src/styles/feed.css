@@ -188,7 +188,10 @@
   outline: none;
 }
 span.itext, span.ival { display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; }
-.itext.grow { flex: 1; }
+/* An item's words take two shares of the row and any other words it has (a quote's source) one, rather
+   than the other words keeping an input's default width and squeezing the item's own. */
+.itext.grow { flex: 2 1 0; }
+.fitem .itext:not(.grow) { flex: 1 1 0; }
 input.itext:hover, input.ival:hover { border-color: var(--border-strong); }
 input.itext:focus, input.ival:focus { border-color: var(--accent); background: var(--field); }
 .ival { flex: none; color: var(--text-2); font-size: 13px; }

@@ -211,7 +211,7 @@
   <string key="整个组件的不透明度。">The opacity of the whole component.</string>
   <string key="说明">Note</string>
   <string key="显示在联系方式上方的一行文字。">A line of text shown above the contact details.</string>
-  <string key="说明文字">Note text</string>
+  <string key="说明文字">Caption</string>
   <string key="电话">Phone</string>
   <string key="留空时不显示该行。">Left empty, the line is not shown.</string>
   <string key="电子邮件">Email</string>

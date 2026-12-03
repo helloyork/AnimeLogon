@@ -418,7 +418,7 @@
   <string key="排版">Layout</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="黑胶唱片">Vinyl Record</string>
+  <string key="黑胶唱片">Vinyl record</string>
   <string key="以旋转的黑胶唱片显示正在播放的媒体，唱片中心显示封面。">Shows the media that is playing as a spinning vinyl record, with the cover at its center.</string>
   <string key="无封面时唱片标签的颜色，以及唱机样式中播放指示灯的颜色。">The color of the record label when there is no cover, and of the play indicator light in the Turntable style.</string>
   <string key="唱臂">Tonearm</string>

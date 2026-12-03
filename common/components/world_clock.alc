@@ -338,7 +338,7 @@
   <string key="上午/下午">AM/PM</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="世界时钟">World Clock</string>
+  <string key="世界时钟">World clock</string>
   <string key="显示二至四个城市的当地时间，以及与本地的时差和昼夜。">Shows the local time in two to four cities, with the difference from your own time and whether it is day or night.</string>
   <string key="城市 1">City 1</string>
   <string key="输入城市名称搜索，或输入纬度和经度。">Search by city name, or enter a latitude and longitude.</string>

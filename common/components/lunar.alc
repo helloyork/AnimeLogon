@@ -512,7 +512,7 @@
   <string key="排版">Layout</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
-  <string key="农历">Lunar Calendar</string>
+  <string key="农历">Lunar calendar</string>
   <string key="显示当天的农历日期、二十四节气与传统节日，可附带干支纪年。">Shows today's lunar date, the 24 solar terms and traditional festivals, with an optional stem-branch year.</string>
   <string key="节日标签的背景颜色，以及节气当天节气名称的颜色。">The background color of the festival label, and the color of the solar term name on its day.</string>
   <string key="传统节日">Traditional festivals</string>

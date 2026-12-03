@@ -1,4 +1,4 @@
-<meta format="2" lang="zh-CN" description="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。" name="便签" author="AnimeLogon" category="tasks"/>
+<meta format="2" lang="zh-CN" description="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。" name="便签" author="AnimeLogon" category="tasks"/>
 <!-- A note written on the Component data page (the Feed): the words, their own line breaks kept,
      wrapped within a width and cut short after so many lines, then, if written and switched on, who
      wrote it and when it was last changed. It is drawn on a sheet of paper (a soft colour, dark ink,
@@ -322,7 +322,7 @@
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
   <string key="便签">Note</string>
-  <string key="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。">Shows a note shared by all users of this computer, visible on the sign-in screen at startup and on each user's lock screen.</string>
+  <string key="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。">Shows one note shared on this computer, on the sign-in screen at startup and every user's lock screen.</string>
   <string key="毛玻璃和纯文字样式中的文字颜色。">The text color in the Frosted glass and Plain text styles.</string>
   <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">The Paper and Frosted glass styles come with their own card and do not use the background plate.</string>
   <string key="纸张">Paper</string>
@@ -420,7 +420,7 @@
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
   <string key="便签">メモ</string>
-  <string key="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。">このコンピューターのすべてのユーザーで共有するメモを表示します。起動時のサインイン画面と、各ユーザーのロック画面に表示されます。</string>
+  <string key="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。">このコンピューターで共有するメモを表示します。起動時のサインイン画面と各ユーザーのロック画面に表示されます。</string>
   <string key="毛玻璃和纯文字样式中的文字颜色。">すりガラスとテキストのみのスタイルでの文字色です。</string>
   <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">紙とすりガラスのスタイルには専用のカードがあるため、背景プレートは使われません。</string>
   <string key="纸张">紙</string>
@@ -518,7 +518,7 @@
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
   <string key="便签">便條</string>
-  <string key="显示一则本机所有用户共用的便签，开机登录界面和每位用户的锁屏上均可看到。">顯示一則本機所有使用者共用的便條，開機登入畫面和每位使用者的鎖定畫面上均可看到。</string>
+  <string key="显示一则本机共用的便签，开机登录界面和各用户的锁屏上都能看到。">顯示一則本機共用的便條，開機登入畫面和各使用者的鎖定畫面上都能看到。</string>
   <string key="毛玻璃和纯文字样式中的文字颜色。">毛玻璃和純文字樣式中的文字顏色。</string>
   <string key="纸张和毛玻璃样式带有自己的卡片，不使用背景底板。">紙張和毛玻璃樣式帶有自己的卡片，不使用背景底板。</string>
   <string key="纸张">紙張</string>

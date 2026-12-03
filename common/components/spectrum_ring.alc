@@ -179,7 +179,7 @@
   <string key="边框不透明度">Border opacity</string>
   <string key="显示内容">Content</string>
   <string key="频谱">Spectrum</string>
-  <string key="环形频谱">Ring Spectrum</string>
+  <string key="环形频谱">Ring spectrum</string>
   <string key="以环形排列的柱形显示正在播放的声音的频谱，中心可显示封面。">Shows the spectrum of the sound that is playing as bars arranged in a ring, with the cover optionally at the center.</string>
   <string key="沿柱形时自柱形根部向顶端；水平时自左向右；按高度时每个柱形取其高度对应的颜色。">Along bars runs from the base of each bar to its tip; Horizontal runs from left to right; By height gives each bar the color for its height.</string>
   <string key="沿柱形">Along bars</string>
