@@ -669,6 +669,15 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
             std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return (wchar_t)towupper(c); });
         }
         if (!websettings::Accepts(*s, v)) return false;
+        // A file setting names a file the library keeps for a page, of a kind it takes: a picture where
+        // it asks for one, a video or a sound where it asks for a video, any of them where it says
+        // nothing; or none, for the page's own.
+        if (files::File f; s->kind == websettings::Kind::File && !v.empty()) {
+            const bool media = stores_.LoadMedia(v, &f), sound = !media && stores_.LoadFile(v, &f);
+            if (!media && !sound) return false;
+            if (s->accept == L"image" && f.kind != files::Kind::Image) return false;
+            if (s->accept == L"video" && f.kind == files::Kind::Image) return false;
+        }
         Step(gesture);
         auto &values = Overrides().wallpaperValues;
         if (v == s->fallback) values.erase(key);
@@ -1993,8 +2002,6 @@ void Library::WriteOpen(json::Writer &w) const {
         w.Key(L"settings").BeginArray();
         for (size_t k = 0; k < d.settings.size(); ++k) {
             const ws::Setting &s = d.settings[k];
-            // A file the page reads is not offered yet: the page has its own.
-            if (s.kind == ws::Kind::File) continue;
             const std::wstring label = s.label.In(lang);
             const std::wstring value = ws::ValueOf(s, given);
             const wchar_t *kind = s.kind == ws::Kind::Toggle   ? L"toggle"
@@ -2002,6 +2009,7 @@ void Library::WriteOpen(json::Writer &w) const {
                                   : s.kind == ws::Kind::Color  ? L"color"
                                   : s.kind == ws::Kind::Text   ? L"text"
                                   : s.kind == ws::Kind::Note   ? L"note"
+                                  : s.kind == ws::Kind::File   ? L"file"
                                                                : L"choice";
             const double step = s.step > 0 ? s.step : std::pow(10.0, -s.precision);
             w.BeginObject().Member(L"id", s.kind == ws::Kind::Note ? L"note." + std::to_wstring(k) : s.id).Member(L"kind", kind);
@@ -2011,6 +2019,14 @@ void Library::WriteOpen(json::Writer &w) const {
             w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", step);
             w.Member(L"group", s.group >= 0 && (size_t)s.group < d.groups.size() ? d.groups[(size_t)s.group].label.In(lang) : L"");
             w.Member(L"shown", ws::Shown(d, given, s));
+            // A file setting: what it takes, and the file chosen by its name, or missing.
+            if (s.kind == ws::Kind::File) {
+                w.Member(L"accept", s.accept);
+                if (files::File f; !value.empty()) {
+                    const bool there = stores_.LoadMedia(value, &f) || stores_.LoadFile(value, &f);
+                    w.Member(L"fileName", there ? f.name : L"").Member(L"missing", !there);
+                }
+            }
             w.Key(L"options").BeginArray();
             for (const ws::Option &option : s.options) {
                 const std::wstring shown = option.label.In(lang);

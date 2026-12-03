@@ -16,6 +16,7 @@ namespace {
 #include "shim.inc"
 
 webpak::Index g_index;
+std::vector<PageFile> g_files;
 
 constexpr uint64_t kMaxPageBytes = 32ull << 20;  // the page the script goes into is read whole
 
@@ -34,15 +35,18 @@ std::string MimeOf(const std::string &path) {
     return mime.empty() ? "application/octet-stream" : mime;
 }
 
-// One response: a file of the pack (a range of it, when asked), bytes made here, or an error.
+// One response: a part of an open file -- a file of the pack, or one handed over (a range of it, when
+// asked) -- bytes made here, or an error.
 class Response : public CefResourceHandler {
 public:
+    Response(HANDLE file, unsigned long long offset, unsigned long long length, std::string bytes, int status, std::string mime)
+        : file_(file), offset_(offset), length_(length), bytes_(std::move(bytes)), status_(status), mime_(std::move(mime)) {}
     Response(HANDLE pak, const webpak::Entry *entry, std::string bytes, int status, std::string mime)
-        : pak_(pak), entry_(entry), bytes_(std::move(bytes)), status_(status), mime_(std::move(mime)) {}
+        : Response(entry ? pak : nullptr, entry ? entry->offset : 0, entry ? entry->size : 0, std::move(bytes), status, std::move(mime)) {}
 
     bool Open(CefRefPtr<CefRequest> request, bool &handle, CefRefPtr<CefCallback>) override {
         handle = true;
-        size_ = entry_ ? (long long)entry_->size : (long long)bytes_.size();
+        size_ = file_ ? (long long)length_ : (long long)bytes_.size();
         end_ = size_ - 1;
         if (status_ != 200) return true;
         // "Range: bytes=a-b", "bytes=a-" or "bytes=-n": 206 with that part, 416 when it is outside.
@@ -93,9 +97,9 @@ public:
         const long long left = end_ - position_ + 1;
         if (left <= 0 || want <= 0) return false;
         const uint32_t n = (uint32_t)std::min<long long>(want, left);
-        if (entry_) {
+        if (file_) {
             uint32_t read = 0;
-            if (!webpak::ReadAt(pak_, entry_->offset + (uint64_t)position_, out, n, &read) || !read) return false;
+            if (!webpak::ReadAt(file_, offset_ + (uint64_t)position_, out, n, &read) || !read) return false;
             got = (int)read;
         } else {
             memcpy(out, bytes_.data() + position_, n);
@@ -114,14 +118,23 @@ public:
     void Cancel() override {}
 
 private:
-    HANDLE pak_;
-    const webpak::Entry *entry_;
+    HANDLE file_;
+    unsigned long long offset_, length_;
     std::string bytes_;
     int status_;
     std::string mime_;
     long long size_ = 0, position_ = 0, end_ = -1;
     IMPLEMENT_REFCOUNTING(Response);
 };
+
+// A handed-over file, when `path` (decoded, without its leading '/') names one: animelogon-files/<name>.
+CefRefPtr<CefResourceHandler> FileAt(const std::string &path) {
+    if (path.rfind(kFiles, 0) != 0) return nullptr;
+    const std::string name = path.substr(sizeof(kFiles) - 1);
+    for (const PageFile &f : g_files)
+        if (f.name == name) return new Response(f.handle, 0, f.size, std::string(), 200, MimeOf(name));
+    return new Response(nullptr, nullptr, std::string(), 404, "text/plain");
+}
 
 class Factory : public CefSchemeHandlerFactory {
 public:
@@ -136,6 +149,7 @@ public:
                          cef_uri_unescape_rule_t(UU_SPACES | UU_PATH_SEPARATORS | UU_URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS))
                 .ToString();
         while (!path.empty() && path[0] == '/') path.erase(0, 1);
+        if (CefRefPtr<CefResourceHandler> file = FileAt(path)) return file;
         const webpak::Entry *entry = webpak::Find(g_index, path);
         if (!entry) return new Response(nullptr, nullptr, std::string(), 404, "text/plain");
         if (webpak::Key(path) != webpak::Key(page_) || entry->size > kMaxPageBytes)
@@ -161,6 +175,23 @@ private:
     IMPLEMENT_REFCOUNTING(Factory);
 };
 
+class Local : public CefSchemeHandlerFactory {
+public:
+    CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &,
+                                         CefRefPtr<CefRequest> request) override {
+        CefURLParts parts;
+        CefParseURL(request->GetURL(), parts);
+        std::string path = CefURIDecode(CefString(&parts.path), true, cef_uri_unescape_rule_t(UU_SPACES | UU_URL_SPECIAL_CHARS_EXCEPT_PATH_SEPARATORS))
+                               .ToString();
+        while (!path.empty() && path[0] == '/') path.erase(0, 1);
+        if (CefRefPtr<CefResourceHandler> file = FileAt(path)) return file;
+        return new Response(nullptr, nullptr, std::string(), 404, "text/plain");
+    }
+
+private:
+    IMPLEMENT_REFCOUNTING(Local);
+};
+
 void Replace(std::string *s, const std::string &what, const std::string &with) {
     const size_t at = s->find(what);
     if (at != std::string::npos) s->replace(at, what.size(), with);
@@ -168,13 +199,31 @@ void Replace(std::string *s, const std::string &what, const std::string &with) {
 
 }  // namespace
 
+bool IsPageFileName(const std::string &name) {
+    const size_t dot = name.find('.');
+    if (dot != 64 || name.size() < 67 || name.size() > 69) return false;
+    for (size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        if (i == 64) continue;
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (i > 64 && c >= 'a' && c <= 'z'))) return false;
+    }
+    return true;
+}
+
 bool Ready(HANDLE pak) {
     std::wstring why;
     return webpak::ReadIndex(pak, &g_index, &why);
 }
 
-CefRefPtr<CefSchemeHandlerFactory> Content(HANDLE pak, const std::string &page, const std::string &script) {
+CefRefPtr<CefSchemeHandlerFactory> Content(HANDLE pak, const std::string &page, const std::string &script,
+                                           const std::vector<PageFile> &files) {
+    g_files = files;
     return new Factory(pak, page, script);
+}
+
+CefRefPtr<CefSchemeHandlerFactory> LocalFiles(const std::vector<PageFile> &files) {
+    g_files = files;
+    return new Local();
 }
 
 std::string Shim(const std::string &properties, const std::string &token, int fps) {

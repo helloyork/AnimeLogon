@@ -236,8 +236,10 @@ export interface Setting {
   // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id;
   // sound (a plugin's): a library sound file's id, or empty for the plugin's own; place (a format 2
   // component's): "lat,lon"
-  // note (a web wallpaper's): words shown among the settings, `label`, with nothing to set
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place' | 'note';
+  // note (a web wallpaper's): words shown among the settings, `label`, with nothing to set; file (a web
+  // wallpaper's): a library file's id for its page, or empty for its own, taking what `accept` says
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place' | 'note' | 'file';
+  accept?: '' | 'image' | 'video';  // a web wallpaper's file setting: a picture, a video or a sound, or any
   label: string;
   detail: string;
   value: string;
@@ -270,7 +272,8 @@ export interface Setting {
   unit?: 'percent' | 'em' | 'seconds' | 'hz' | 'degrees' | 'times' | 'weight';
   zeroNone?: boolean;
   // A plugin's file setting: only the library's files (a font: its font files, not the installed
-  // families); empty is the plugin's own file. A sound's chosen file by name, or missing.
+  // families); empty is the plugin's own file. A sound's chosen file by name, or missing; a web
+  // wallpaper's file setting's likewise.
   files?: boolean;
   fileName?: string;
   missing?: boolean;

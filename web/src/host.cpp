@@ -11,6 +11,7 @@
 #include <new>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/files.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/sandbox.h"
@@ -37,9 +38,28 @@ std::wstring Hex(DWORD code) { return Format(L"0x%08X", code); }
 
 std::wstring Program() { return paths::ModuleDir() + L"\\web\\web.exe"; }
 
+Files PageFiles(const websettings::Document &document, const websettings::Values &values) {
+    Files out;
+    for (const websettings::Setting &s : document.settings) {
+        if (s.kind != websettings::Kind::File || out.size() >= ipc::kMaxFiles) continue;
+        files::File f;
+        const std::wstring id = websettings::ValueOf(s, values);
+        if (id.empty() || !files::LoadForPage(id, &f)) continue;
+        const std::string name = ToUtf8(files::PageName(f));
+        if (std::none_of(out.begin(), out.end(), [&](const auto &x) { return x.first == name; })) out.push_back({name, f.path});
+    }
+    return out;
+}
+
+std::wstring PageFileUrl(const std::wstring &fileId) {
+    files::File f;
+    return files::LoadForPage(fileId, &f) ? L"animelogon-files/" + files::PageName(f) : std::wstring();
+}
+
 struct Host::State {
     HANDLE map = nullptr, pak = nullptr;
     HANDLE shared[ipc::kTextures]{};
+    std::vector<HANDLE> files;  // the library's files the page is given
     ipc::Block *block = nullptr;
     sandbox::Process child;
     std::wstring run;  // the run's own directory
@@ -62,6 +82,7 @@ struct Host::State {
         if (block) UnmapViewOfFile(block);
         for (HANDLE h : {map, pak, shared[0], shared[1]})
             if (h) CloseHandle(h);
+        for (HANDLE h : files) CloseHandle(h);
         if (!run.empty()) {
             std::error_code ignored;
             std::filesystem::remove_all(run, ignored);
@@ -89,11 +110,25 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     if (!webpak::IsPath(o.page) || o.page.size() >= ipc::kMaxEntryBytes) return Fail(why, L"the web wallpaper's page is no path");
     if (o.properties.size() > ipc::kMaxProperties) return Fail(why, L"the web wallpaper's properties are too long");
     if (o.scratch.empty()) return Fail(why, L"no directory for the web wallpaper to write in");
+    if (o.files.size() > ipc::kMaxFiles) return Fail(why, L"the web wallpaper is given too many files");
     auto s = std::make_unique<State>();
     s->device = device;
     device->GetImmediateContext(&s->context);
     s->width = o.width;
     s->height = o.height;
+    // The library's files for the page, each open for reading only, which web.exe inherits.
+    std::vector<uint64_t> sizes;
+    for (const auto &[name, path] : o.files) {
+        SECURITY_ATTRIBUTES inheritable{sizeof(inheritable), nullptr, TRUE};
+        LARGE_INTEGER size{};
+        HANDLE h = name.empty() || name.size() >= ipc::kMaxFileName
+                       ? INVALID_HANDLE_VALUE
+                       : CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return Fail(why, L"a file for the page cannot be opened: " + path);
+        s->files.push_back(h);
+        if (!GetFileSizeEx(h, &size)) return Fail(why, L"a file for the page cannot be read: " + path);
+        sizes.push_back((uint64_t)size.QuadPart);
+    }
 
     PSECURITY_DESCRIPTOR sd = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sandbox::SharedSddl().c_str(), SDDL_REVISION_1, &sd, nullptr))
@@ -152,6 +187,12 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     b.fps = std::clamp(o.fps, 1, ipc::kMaxFps);
     strncpy_s(b.entry, o.page.c_str(), _TRUNCATE);
     strncpy_s(b.locale, o.locale == kChinese ? kChinese : kEnglish, _TRUNCATE);
+    b.fileCount = (uint32_t)s->files.size();
+    for (size_t i = 0; i < s->files.size(); ++i) {
+        b.files[i].handle = (uint64_t)(uintptr_t)s->files[i];
+        b.files[i].size = sizes[i];
+        strncpy_s(b.files[i].name, o.files[i].first.c_str(), _TRUNCATE);
+    }
     b.propertiesBytes = (uint32_t)o.properties.size();
     memcpy(b.properties, o.properties.data(), o.properties.size());
     b.propertiesSequence = 2;
@@ -168,6 +209,7 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
                           (unsigned long long)(uintptr_t)s->shared[0], (unsigned long long)(uintptr_t)s->shared[1],
                           (unsigned long long)(uintptr_t)s->pak, s->run.c_str());
     so.inherit = {s->map, s->shared[0], s->shared[1], s->pak};
+    so.inherit.insert(so.inherit.end(), s->files.begin(), s->files.end());
     so.memory = o.memory;
     so.memoryForWholeJob = true;
     so.processes = std::max(1, o.processes);

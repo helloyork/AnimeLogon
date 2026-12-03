@@ -1077,7 +1077,8 @@ TEST(CommitFileKeepsASoundOnceAndTidiesUnnamedOnes) {
     // The same sound again is the same file.
     CHECK(store::CommitFile(target, dir, L"audio", &id) == commit::kOk && id == Sha256Of(wav.data(), wav.size()));
     // Only canonical WAV, a sound only as "audio", only exactly the two files.
-    CHECK(store::CommitFile(target, dir, L"font") == commit::kFailed && store::CommitFile(target, dir, L"image") == commit::kBadArgs);
+    CHECK(store::CommitFile(target, dir, L"font") == commit::kFailed && store::CommitFile(target, dir, L"image") == commit::kFailed &&
+          store::CommitFile(target, dir, L"picture") == commit::kBadArgs);
     CHECK(WriteAll(dir + L"\\extra.txt", std::string("x")));
     CHECK(store::CommitFile(target, dir, L"audio") == commit::kFailed);
     DeleteFileW((dir + L"\\extra.txt").c_str());

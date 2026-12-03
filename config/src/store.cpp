@@ -703,6 +703,68 @@ bool KeepFont(const Target &t, const StagedFont &s, bool *wrote, std::wstring *w
     return true;
 }
 
+// A picture or a video staged for a web wallpaper's page (files.h): media.bin, kept byte for byte, and
+// file.ini; its format is what its first bytes say, of the kind file.ini names and `kind` asks for.
+struct StagedMedia {
+    Handle bytes;
+    files::File info;
+};
+
+bool ReadStagedMedia(const std::wstring &dir, files::Kind kind, StagedMedia *s, std::wstring *why) {
+    if (!HoldsExactly(dir, {L"media.bin", L"file.ini"}, {}, why)) return false;
+    s->bytes = OpenSource(dir + L"\\media.bin", why);
+    if (!s->bytes) return false;
+    const uint64_t size = SizeOf(s->bytes.get());
+    if (size > (kind == files::Kind::Image ? files::kMaxImageBytes : files::kMaxVideoBytes))
+        return Fail(why, L"media.bin is larger than the library keeps");
+    uint8_t head[16]{};
+    if (!ReadHead(s->bytes.get(), head, sizeof(head))) return Fail(why, L"media.bin cannot be read");
+    const std::wstring format = files::MediaFormat(head, sizeof(head));
+    if (kind == files::Kind::Image ? !files::IsImageFormat(format) : !files::IsVideoFormat(format))
+        return Fail(why, kind == files::Kind::Image ? L"media.bin is not a PNG, JPEG, GIF, WebP or BMP picture"
+                                                    : L"media.bin is not an MP4 or WebM video");
+    Handle infoFile = OpenSource(dir + L"\\file.ini", why);
+    if (!infoFile) return false;
+    std::vector<uint8_t> info;
+    std::wstring reason;
+    if (!secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
+        !files::Parse(std::string_view((const char *)info.data(), info.size()), &s->info, &reason))
+        return Fail(why, L"file.ini: " + reason);
+    if (s->info.kind != kind) return Fail(why, L"file.ini describes another kind of file");
+    Sha256 hash;
+    if (!Rewind(s->bytes.get()) || !hash.UpdateFromHandle(s->bytes.get()) || !Rewind(s->bytes.get()))
+        return Fail(why, L"media.bin cannot be read");
+    s->info.id = hash.Finish();
+    s->info.format = format;
+    s->info.bytes = size;
+    return true;
+}
+
+// Keeps a staged picture or video in files\ unless the library has it already.
+bool KeepMedia(const Target &t, const StagedMedia &s, std::wstring *why) {
+    const std::wstring &id = s.info.id;
+    const std::wstring media = In(t, files::MediaPath(id, s.info.format)), ini = In(t, files::InfoPath(id));
+    if (HasFile(t, id, files::MediaPath(id, s.info.format))) {
+        ALOG(L"file: %s is in the library already", id.c_str());
+        return true;
+    }
+    DWORD e = t.MakeDirectory(In(t, files::Dir()));
+    t.RemoveTree(media);
+    t.RemoveTree(ini);
+    // The file first, then what is shown of it: until both are there nothing names it.
+    if (e == ERROR_SUCCESS) e = t.CopyInto(s.bytes.get(), media);
+    const std::string text = files::Serialize(s.info);
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(ini, text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(media);
+        t.RemoveTree(ini);
+        return Fail(why, Format(L"writing %s failed (%lu)", id.c_str(), e));
+    }
+    ALOG(L"file: %s (%s, %llu bytes) is in the library as %s", s.info.name.c_str(), s.info.format.c_str(),
+         (unsigned long long)s.info.bytes, id.c_str());
+    return true;
+}
+
 void RemoveFont(const Target &t, const files::File &info) {
     t.RemoveTree(In(t, files::FontPath(info.id, info.format)));
     t.RemoveTree(In(t, files::InfoPath(info.id)));
@@ -1088,9 +1150,18 @@ int RemoveFile(const Target &t, const std::wstring &id) {
 }
 
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *idOut) {
-    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font")) return commit::kBadArgs;
+    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font" && kind != L"image" && kind != L"video")) return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"file: data directory", why);
+    if (kind == L"image" || kind == L"video") {
+        StagedMedia m;
+        if (!ReadStagedMedia(dir, kind == L"image" ? files::Kind::Image : files::Kind::Video, &m, &why))
+            return Refused(L"file: refused", why);
+        if (!KeepMedia(t, m, &why)) return Refused(L"file", why);
+        RemoveUnnamedFiles(t, m.info.id);
+        if (idOut) *idOut = m.info.id;
+        return commit::kOk;
+    }
     if (kind == L"font") {
         StagedFont f;
         bool wrote = false;

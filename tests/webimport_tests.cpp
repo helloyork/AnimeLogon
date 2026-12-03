@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/files.h"
 #include "animelogon/i18n.h"
 #include "animelogon/image.h"
 #include "animelogon/library.h"
@@ -354,6 +355,62 @@ TEST(WebWallpaperGoesIntoAThemePackageAndComesBack) {
     CHECK(!package::WriteToMemory({{"web.pak", L"", {1}}}, &out, &why));
     CHECK(!package::WriteToMemory({{"theme.xml", L"", {'x'}}, {"web.pak", L"", {1}}, {"settings.xml", L"", {1}}}, &out, &why));
     CHECK(package::WriteToMemory({{"web.pak", L"", {1}}, {"settings.xml", L"", {1}}}, &out, &why));
+    secure::RemoveTree(root);
+}
+
+// A picture or a video picked for a web wallpaper's page goes into the library's files\ byte for byte,
+// under the SHA-256 of its bytes and the format its first bytes say, whatever file.ini says; what is
+// neither, or not of the kind the setting takes, is refused on both sides.
+TEST(CommitFileKeepsAPictureOrVideoForAPage) {
+    files::File f;
+    f.kind = files::Kind::Image;
+    f.name = L"sky.png";
+    f.format = L"png";
+    files::File back;
+    CHECK(files::Parse(files::Serialize(f), &back) && back.kind == files::Kind::Image && back.format == L"png" && back.name == L"sky.png");
+    CHECK(!files::Parse("kind = image\r\nname = a.png\r\nformat = mp4\r\n", &back));
+    CHECK(!files::Parse("kind = video\r\nname = a.mp4\r\n", &back));
+    CHECK(files::Parse("kind = video\r\nname = a.webm\r\nformat = webm\r\n", &back) && back.kind == files::Kind::Video);
+    CHECK(!files::Parse("kind = font\r\nname = a.ttf\r\nfamily = A\r\nformat = png\r\n", &back));
+    const uint8_t gif[16] = {'G', 'I', 'F', '8', '9', 'a'}, webp[16] = {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'E', 'B', 'P'},
+                  mp4[16] = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm'}, webm[16] = {0x1A, 0x45, 0xDF, 0xA3},
+                  text[16] = {'h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd'};
+    CHECK(files::MediaFormat(gif, 16) == L"gif" && files::MediaFormat(webp, 16) == L"webp" && files::MediaFormat(mp4, 16) == L"mp4" &&
+          files::MediaFormat(webm, 16) == L"webm" && files::MediaFormat(text, 16).empty() && files::MediaFormat(gif, 5).empty());
+
+    const std::wstring root = Scratch(), dir = ImportDir(root);
+    std::vector<uint8_t> png;
+    {
+        std::vector<uint8_t> px(4 * 4 * 4, 200);
+        CHECK(image::EncodePng(4, 4, px.data(), px.size(), &png, nullptr));
+    }
+    CHECK(Put(root + L"\\sky.png", png));
+    std::wstring id, kind;
+    std::atomic<bool> cancel{false};
+    staging::Result r = staging::PageFile(root + L"\\sky.png", dir, true, true, &id, &kind);
+    CHECK(r.ok && r.name == L"sky.png" && kind == L"image" && id == Sha256Of(png.data(), png.size()));
+    scratch::PlainTarget t(root + L"\\store");
+    std::wstring kept;
+    CHECK(store::CommitFile(t, dir, L"image", &kept) == commit::kOk && kept == id);
+    CHECK(Get(store::In(t, files::MediaPath(id, L"png"))) == png);
+    CHECK(files::Parse(Text(Get(store::In(t, files::InfoPath(id)))), &back) && back.kind == files::Kind::Image && back.format == L"png");
+    // The same picture again is the same file.
+    CHECK(store::CommitFile(t, dir, L"image", &kept) == commit::kOk && kept == id);
+    // Staged as a picture, it is no video; a picture is not what a setting for a video takes, nor text anything.
+    CHECK(store::CommitFile(t, dir, L"video") == commit::kFailed);
+    const std::wstring other = ImportDir(root);
+    CHECK(!staging::PageFile(root + L"\\sky.png", other, false, true, &id, &kind).ok);
+    CHECK(Put(root + L"\\note.png", "hello, world, this is text"));
+    CHECK(!staging::PageFile(root + L"\\note.png", other, true, true, &id, &kind).ok);
+    CHECK(Put(dir + L"\\media.bin", "hello, world, this is text") && store::CommitFile(t, dir, L"image") == commit::kFailed);
+    // A video, as its first bytes say.
+    std::string video(mp4, mp4 + 16);
+    video += std::string(64, 'v');
+    CHECK(Put(root + L"\\clip.mp4", video));
+    const std::wstring clips = ImportDir(root);
+    r = staging::PageFile(root + L"\\clip.mp4", clips, false, true, &id, &kind);
+    CHECK(r.ok && kind == L"video" && store::CommitFile(t, clips, L"video", &kept) == commit::kOk && kept == id);
+    CHECK(Text(Get(store::In(t, files::MediaPath(id, L"mp4")))) == video);
     secure::RemoveTree(root);
 }
 

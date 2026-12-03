@@ -1492,7 +1492,12 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
         else ALOG(L"preview: web wallpaper %s draws %ux%u", w.id.c_str(), width, height);
     } else if (!entry->failed && entry->given != given) {
         entry->given = given;
-        entry->web->SetValues(given);
+        // Other files than web.exe was handed: it starts again with them, from the next frame asked for.
+        if (!entry->web->SetValues(given)) {
+            entry->signature.clear();
+            *headers = kSameFrame;
+            return true;
+        }
     }
     // The pointer over the frame, "x,y,down" in ten-thousandths of it, x -1 outside it: what the page
     // passes on of it, which the lock-screen preview does.
@@ -2302,6 +2307,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.ResetMusic(), false, seq);
     } else if (op == L"musicImport") {
         ImportSound(true);
+    } else if (op == L"importPageFile") {
+        ImportPageFile(m[L"key"].Str());
     } else if (op == L"importSound") {
         // A plugin's sound setting (plugin.h).
         if (!m[L"key"].Str().empty()) ImportSound(true, m[L"key"].Str());
@@ -3356,6 +3363,63 @@ void Host::ImportSound(bool music, const std::wstring &setting) {
     }
     if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
     else Problem(i18n::Tr("msg.import_write.sound"));
+    SendState();
+}
+
+void Host::ImportPageFile(const std::wstring &key) {
+    if (RefuseWhileBusy() || library_.open().empty()) return;
+    websettings::Document d;
+    const websettings::Setting *s = library_.LoadWeb(library_.open(), &d) ? d.Find(key) : nullptr;
+    if (!s || s->kind != websettings::Kind::File) return;
+    // A setting for a video takes a sound as well: pages play their music through one.
+    const bool images = s->accept != L"video", videos = s->accept != L"image";
+    constexpr const wchar_t *kPictures = L"*.png;*.jpg;*.jpeg;*.gif;*.webp;*.bmp";
+    constexpr const wchar_t *kVideos = L"*.mp4;*.webm;*.wav;*.mp3;*.m4a;*.aac;*.flac;*.wma;*.ogg;*.opus";
+    const std::wstring both = std::wstring(kPictures) + L";" + kVideos;
+    const std::wstring filters = images && videos ? Filters({{i18n::Tr("filter.page_files"), both.c_str()},
+                                                             {i18n::Tr("filter.pictures"), kPictures},
+                                                             {i18n::Tr("filter.videos_sounds"), kVideos},
+                                                             {i18n::Tr("filter.all"), L"*.*"}})
+                                 : images ? Filters({{i18n::Tr("filter.pictures"), kPictures}, {i18n::Tr("filter.all"), L"*.*"}})
+                                          : Filters({{i18n::Tr("filter.videos_sounds"), kVideos}, {i18n::Tr("filter.all"), L"*.*"}});
+    const std::wstring path = PickFile(hwnd_, filters.c_str(), nullptr, false, L"");
+    if (path.empty()) return;
+    // A video may be large: staged on the install drive where it can be, as a web wallpaper is.
+    const std::wstring dir = staging::NewImportDir(videos);
+    if (dir.empty()) {
+        Problem(i18n::Tr("msg.temp_dir", {{L"path", paths::UserDataDir() + L"\\import"}}));
+        return;
+    }
+    // A sound is kept as the library keeps every sound; a picture or a video as it is.
+    std::wstring id, kind;
+    std::wstring ext = path.substr(path.find_last_of(L'.') + 1);
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](wchar_t c) { return (wchar_t)towlower(c); });
+    const bool sound = videos && (ext == L"wav" || ext == L"mp3" || ext == L"m4a" || ext == L"aac" || ext == L"flac" || ext == L"wma" ||
+                                  ext == L"ogg" || ext == L"opus");
+    const HCURSOR was = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+    double seconds = 0;
+    const staging::Result r = sound ? staging::Sound(path, dir, files::kMaxSoundSeconds, &id, &seconds)
+                                    : staging::PageFile(path, dir, images, videos, &id, &kind);
+    SetCursor(was);
+    if (sound) kind = L"audio";
+    if (!r.ok) {
+        secure::RemoveTree(dir);
+        Problem(r.error);
+        return;
+    }
+    // Kept by its content: a file the library has already needs no prompt.
+    files::File known;
+    const bool have = sound ? library_.stores().LoadFile(id, &known) : library_.stores().LoadMedia(id, &known);
+    const int code = have ? commit::kOk : commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" " + kind);
+    secure::RemoveTree(dir);
+    if (code == commit::kOk) {
+        ALOG(L"web wallpaper: %s is setting %s's %s", r.name.c_str(), library_.open().c_str(), key.c_str());
+        Toast(i18n::Tr("msg.page_file_set", {{L"name", r.name}}));
+        Edited(library_.SetValue(L"wallpaper", key, id, 0), false, 0);
+        return;
+    }
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.import_cancelled"));
+    else Problem(i18n::Tr("msg.import_write.page_file"));
     SendState();
 }
 

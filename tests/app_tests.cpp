@@ -83,6 +83,7 @@ public:
     std::map<std::wstring, files::File> files;  // the library's sound files
     std::map<std::wstring, files::File> fonts;  // the library's font files, looked up by id only
     std::map<std::wstring, plugin::Run> runs;   // how each plugin's program last ended (plugin-runs.ini)
+    std::map<std::wstring, files::File> media;  // the library's pictures and videos
 
     std::map<std::wstring, plugin::Run> PluginRuns() const override { return runs; }
 
@@ -95,6 +96,12 @@ public:
     bool LoadFont(const std::wstring &id, files::File *out) const override {
         const auto it = fonts.find(id);
         if (it == fonts.end()) return false;
+        *out = it->second;
+        return true;
+    }
+    bool LoadMedia(const std::wstring &id, files::File *out) const override {
+        const auto it = media.find(id);
+        if (it == media.end()) return false;
         *out = it->second;
         return true;
     }
@@ -340,9 +347,20 @@ TEST(AppOffersAWebWallpapersSettings) {
     wp.kind = WallpaperKind::Web;
     wp.webSettingsPath = path;
     wp.webPakPath = path;
+    const std::wstring picture(64, L'a'), clip(64, L'b'), song(64, L'c');
+    stores.media[picture] = files::File{picture, files::Kind::Image, L"sky.png"};
+    stores.media[picture].format = L"png";
+    stores.media[clip] = files::File{clip, files::Kind::Video, L"clip.webm"};
+    stores.media[clip].format = L"webm";
+    stores.files[song] = files::File{song, files::Kind::Audio, L"song.mp3", 30};
     app::Library library(stores);
     CHECK(library.Open(kThemeT));
     const auto values = [&] { return library.settings().OverridesFor(kThemeT).wallpaperValues; };
+
+    // A file setting for a picture names one the library keeps, or none for the page's own.
+    CHECK(library.SetValue(L"wallpaper", L"picture", picture) && values().at(L"picture") == picture);
+    CHECK(!library.SetValue(L"wallpaper", L"picture", clip) && !library.SetValue(L"wallpaper", L"picture", song));
+    CHECK(!library.SetValue(L"wallpaper", L"picture", std::wstring(64, L'd')));
 
     // A switch as the page's controls write it; a colour with its alpha opaque; nothing else.
     CHECK(library.SetValue(L"wallpaper", L"on", L"off") && values().at(L"on") == L"false");
@@ -365,8 +383,10 @@ TEST(AppOffersAWebWallpapersSettings) {
     const auto &scene = opened[L"wallpaper"][L"scene"];
     CHECK(opened[L"wallpaper"][L"kind"].Str() == L"web" && scene[L"web"].Bool() && scene[L"interactive"].Bool());
     const auto &settings = scene[L"settings"];
-    CHECK(settings.size() == 4);
-    if (settings.size() == 4) {
+    CHECK(settings.size() == 5);
+    if (settings.size() == 5) {
+        CHECK(settings[4][L"kind"].Str() == L"file" && settings[4][L"accept"].Str() == L"image" &&
+              settings[4][L"value"].Str() == picture && settings[4][L"fileName"].Str() == L"sky.png" && !settings[4][L"missing"].Bool());
         CHECK(settings[0][L"kind"].Str() == L"toggle" && settings[0][L"value"].Str() == L"off" && settings[0][L"modified"].Bool());
         CHECK(settings[0][L"group"].Str() == L"外观");
         // Its switch is off: the colour is not shown, as its condition says.

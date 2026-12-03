@@ -1018,4 +1018,57 @@ Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *i
     return r;
 }
 
+Result PageFile(const std::wstring &source, const std::wstring &dir, bool images, bool videos, std::wstring *id,
+                std::wstring *kind) {
+    std::wstring name = FileName(source);
+    name.erase(std::remove_if(name.begin(), name.end(), [](wchar_t c) { return c < 32 || c == 127; }), name.end());
+    if (name.size() > 128) name.resize(128);
+    if (name.empty()) name = L"file";
+    HANDLE in = CreateFileW(source.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (in == INVALID_HANDLE_VALUE) return Error(animelogon::i18n::Tr("page_file.error.read", {{L"name", name}}));
+    struct Close {
+        HANDLE h;
+        ~Close() { CloseHandle(h); }
+    } closeIn{in};
+    LARGE_INTEGER size{};
+    uint8_t head[16]{};
+    DWORD got = 0;
+    if (!GetFileSizeEx(in, &size) || !ReadFile(in, head, sizeof(head), &got, nullptr))
+        return Error(animelogon::i18n::Tr("page_file.error.read", {{L"name", name}}));
+    const std::wstring format = files::MediaFormat(head, got);
+    const bool image = files::IsImageFormat(format) && images, video = files::IsVideoFormat(format) && videos;
+    if (!image && !video) return Error(animelogon::i18n::Tr(images && videos ? "page_file.error.kind" : images ? "page_file.error.image" : "page_file.error.video", {{L"name", name}}));
+    const uint64_t most = image ? files::kMaxImageBytes : files::kMaxVideoBytes;
+    if ((uint64_t)size.QuadPart > most)
+        return Error(animelogon::i18n::Tr("page_file.error.large", {{L"name", name}, {L"mb", Format(L"%llu", most >> 20)}}));
+    // Copied as it is, and hashed on the way.
+    LARGE_INTEGER start{};
+    HANDLE out = SetFilePointerEx(in, start, nullptr, FILE_BEGIN)
+                     ? CreateFileW((dir + L"\\media.bin").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)
+                     : INVALID_HANDLE_VALUE;
+    if (out == INVALID_HANDLE_VALUE) return Error(animelogon::i18n::Tr("error.temp_file"));
+    Sha256 hash;
+    std::vector<uint8_t> buffer(1 << 20);
+    bool ok = true;
+    for (uint64_t done = 0; ok && done < (uint64_t)size.QuadPart;) {
+        DWORD read = 0, wrote = 0;
+        ok = ReadFile(in, buffer.data(), (DWORD)buffer.size(), &read, nullptr) && read > 0 &&
+             WriteFile(out, buffer.data(), read, &wrote, nullptr) && wrote == read;
+        if (ok) hash.Update(buffer.data(), read);
+        done += read;
+    }
+    ok = CloseHandle(out) && ok;
+    files::File f;
+    f.kind = image ? files::Kind::Image : files::Kind::Video;
+    f.name = name;
+    f.format = format;
+    if (!ok || !WriteNew(dir + L"\\file.ini", files::Serialize(f))) return Error(animelogon::i18n::Tr("error.temp_file"));
+    if (id) *id = hash.Finish();
+    if (kind) *kind = image ? L"image" : L"video";
+    Result r;
+    r.ok = true;
+    r.name = name;
+    return r;
+}
+
 }  // namespace staging

@@ -24,6 +24,23 @@ std::wstring Dir() { return library::Dir() + L"\\files"; }
 std::wstring SoundPath(const std::wstring &id) { return Dir() + L"\\" + id + L".wav"; }
 std::wstring FontPath(const std::wstring &id, const std::wstring &format) { return Dir() + L"\\" + id + L"." + format; }
 std::wstring InfoPath(const std::wstring &id) { return Dir() + L"\\" + id + L".ini"; }
+std::wstring MediaPath(const std::wstring &id, const std::wstring &format) { return Dir() + L"\\" + id + L"." + format; }
+
+std::wstring MediaFormat(const uint8_t *h, size_t size) {
+    if (size < 12) return {};
+    if (std::memcmp(h, "\x89PNG\r\n\x1a\n", 8) == 0) return L"png";
+    if (h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF) return L"jpg";
+    if (std::memcmp(h, "GIF87a", 6) == 0 || std::memcmp(h, "GIF89a", 6) == 0) return L"gif";
+    if (std::memcmp(h, "RIFF", 4) == 0 && std::memcmp(h + 8, "WEBP", 4) == 0) return L"webp";
+    if (h[0] == 'B' && h[1] == 'M') return L"bmp";
+    // An ISO base media file starts with its ftyp box; Matroska and WebM with the EBML header.
+    if (std::memcmp(h + 4, "ftyp", 4) == 0) return L"mp4";
+    if (h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3) return L"webm";
+    return {};
+}
+
+bool IsImageFormat(const std::wstring &f) { return f == L"png" || f == L"jpg" || f == L"gif" || f == L"webp" || f == L"bmp"; }
+bool IsVideoFormat(const std::wstring &f) { return f == L"mp4" || f == L"webm"; }
 
 std::wstring FontFormat(const uint8_t *head, size_t size) {
     if (size < 4) return {};
@@ -50,8 +67,15 @@ bool IsShownText(const std::wstring &value) {
 }  // namespace
 
 std::string Serialize(const File &f) {
-    std::string out = f.kind == Kind::Font ? "kind = font\r\n" : "kind = audio\r\n";
+    std::string out = f.kind == Kind::Font    ? "kind = font\r\n"
+                      : f.kind == Kind::Image ? "kind = image\r\n"
+                      : f.kind == Kind::Video ? "kind = video\r\n"
+                                              : "kind = audio\r\n";
     out += "name = " + ToUtf8(f.name) + "\r\n";
+    if (f.kind == Kind::Image || f.kind == Kind::Video) {
+        out += "format = " + ToUtf8(f.format) + "\r\n";
+        return out;
+    }
     if (f.kind == Kind::Font) {
         out += "family = " + ToUtf8(f.family) + "\r\n";
         out += "format = " + ToUtf8(f.format) + "\r\n";
@@ -88,6 +112,8 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
         if (key == L"kind") {
             if (value == L"audio") f.kind = Kind::Audio;
             else if (value == L"font") f.kind = Kind::Font;
+            else if (value == L"image") f.kind = Kind::Image;
+            else if (value == L"video") f.kind = Kind::Video;
             else return fail(L"an unknown kind");
             kind = true;
         } else if (key == L"name") {
@@ -103,13 +129,17 @@ bool Parse(std::string_view text, File *out, std::wstring *why) {
             if (!IsShownText(value)) return fail(L"a family out of shape");
             f.family = value;
         } else if (key == L"format") {
-            if (!IsFontFormat(value)) return fail(L"an unknown format");
+            if (!IsFontFormat(value) && !IsImageFormat(value) && !IsVideoFormat(value)) return fail(L"an unknown format");
             f.format = value;
         }
         // Unknown keys are left for later versions.
     }
     if (!kind || f.name.empty()) return fail(L"a key is missing");
-    if (f.kind == Kind::Audio ? !seconds : (f.family.empty() || f.format.empty())) return fail(L"a key is missing");
+    if (f.kind == Kind::Image || f.kind == Kind::Video) {
+        if (f.kind == Kind::Image ? !IsImageFormat(f.format) : !IsVideoFormat(f.format)) return fail(L"a format of another kind");
+    } else if (f.kind == Kind::Audio ? !seconds : (f.family.empty() || !IsFontFormat(f.format))) {
+        return fail(L"a key is missing");
+    }
     *out = std::move(f);
     return true;
 }
@@ -136,11 +166,11 @@ bool Load(const std::wstring &id, Kind kind, File *out, std::wstring *why) {
         if (why) *why = L"file " + id + L": " + (reason.empty() ? std::wstring(L"cannot be read") : reason);
         return false;
     }
-    if (f.kind != kind) {
-        if (why) *why = L"file " + id + (kind == Kind::Font ? L" is not a font" : L" is not a sound");
+    if (f.kind != kind && !(kind == Kind::Image && f.kind == Kind::Video)) {
+        if (why) *why = L"file " + id + (kind == Kind::Font ? L" is not a font" : kind == Kind::Audio ? L" is not a sound" : L" is not a picture or a video");
         return false;
     }
-    const std::wstring path = kind == Kind::Font ? FontPath(id, f.format) : SoundPath(id);
+    const std::wstring path = f.kind == Kind::Audio ? SoundPath(id) : MediaPath(id, f.format);
     if (!secure::IsTrusted(path, &reason)) {
         if (why) *why = L"file " + id + L" " + reason;
         return false;
@@ -158,6 +188,18 @@ bool Load(const std::wstring &id, Kind kind, File *out, std::wstring *why) {
 
 bool LoadSound(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Audio, out, why); }
 bool LoadFont(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Font, out, why); }
+// Kind::Image stands for either a picture or a video here (Load).
+bool LoadMedia(const std::wstring &id, File *out, std::wstring *why) { return Load(id, Kind::Image, out, why); }
+
+bool LoadForPage(const std::wstring &id, File *out, std::wstring *why) {
+    std::wstring media;
+    if (LoadMedia(id, out, &media)) return true;
+    if (LoadSound(id, out, why)) return true;
+    if (why && !media.empty()) *why = media;
+    return false;
+}
+
+std::wstring PageName(const File &f) { return f.id + L"." + (f.kind == Kind::Audio ? std::wstring(L"wav") : f.format); }
 
 std::vector<File> Fonts() {
     std::vector<File> out;

@@ -1,7 +1,7 @@
 // A web wallpaper as the settings app's previews show it: web.exe in the sandbox, run as the person
 // signed in rather than as the logon screen runs it (overlay/src/webwalls.h), on a graphics device of
 // its own, at the size the page shows the preview. Its frames come back as bitmaps, and the page's
-// pointer and the theme's values go to it.
+// pointer and the theme's values go to it, with the library's files its file properties name.
 //
 // Nothing here waits for web.exe: it starts in the background, and ending it, which takes up to two
 // seconds (web::Host::Stop), happens on a thread of its own.
@@ -36,8 +36,10 @@ public:
     // False, saying why, when it cannot be started.
     bool Open(const animelogon::WallpaperInfo &wallpaper, const animelogon::websettings::Document &document,
               const animelogon::websettings::Values &values, int width, int height, float scale, std::wstring *why);
-    // The theme's values now: the properties whose value changed are given to the page.
-    void SetValues(const animelogon::websettings::Values &values);
+    // The theme's values now: the properties whose value changed are given to the page. False when they
+    // name other library files than web.exe was handed, which it can only be given at its start: the
+    // preview is to be opened again.
+    bool SetValues(const animelogon::websettings::Values &values);
     // The pointer, in fractions of the frame (x below 0: it left), and whether a button is down: a
     // move, or a press or a release where `down` differs from the last.
     void Point(float x, float y, bool down);
@@ -59,6 +61,7 @@ private:
     std::wstring scratch_;
     animelogon::websettings::Document document_;
     animelogon::websettings::Values values_;
+    animelogon::web::Files files_;  // what web.exe was handed
     int width_ = 0, height_ = 0;
     float scale_ = 1;
     unsigned long long started_ = 0;

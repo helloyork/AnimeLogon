@@ -65,7 +65,8 @@ bool WebStills::Want(const plan::Plan &plan, ID3D11Device *device) {
     web::Options o;
     o.pak = w->webPak;
     o.page = ToUtf8(w->webEntry);
-    o.properties = websettings::Properties(doc, w->values);
+    o.properties = websettings::Properties(doc, w->values, web::PageFileUrl);
+    o.files = web::PageFiles(doc, w->values);
     o.scratch = library::Dir() + L"\\web-runs";
     CreateDirectoryW(o.scratch.c_str(), nullptr);
     o.width = w->sceneWidth;

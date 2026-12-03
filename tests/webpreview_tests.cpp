@@ -10,13 +10,17 @@
 #include <dxgi.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/image.h"
 #include "animelogon/secure.h"
 #include "animelogon/text.h"
 #include "animelogon/wallpaper.h"
@@ -51,6 +55,121 @@ bool Middle(const std::vector<uint8_t> &bmp, uint8_t *bgr) {
 }
 
 }  // namespace
+
+// A page is given the library's files its file properties name, as Wallpaper Engine's pages open what
+// such a property names: after "file:///" (as an image, as music), or beside the page. Nothing else at
+// file: is served.
+TEST(WebPageOpensTheFilesItIsHanded) {
+    const std::wstring program = web::Program();
+    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
+    if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        std::printf("  skipped: no CEF runtime beside web.exe (configure with -DANIMELOGON_WEB_RUNTIME=ON)\n");
+        return;
+    }
+    ComPtr<ID3D11Device> device;
+    {
+        ComPtr<IDXGIDevice> dxgi;
+        ComPtr<IDXGIAdapter> adapter;
+        DXGI_ADAPTER_DESC description{};
+        if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                     D3D11_SDK_VERSION, &device, nullptr, nullptr)) ||
+            FAILED(device.As(&dxgi)) || FAILED(dxgi->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)) ||
+            (description.VendorId == 0x1414 && description.DeviceId == 0x8c)) {
+            std::printf("  skipped: no graphics card to share frames on\n");
+            return;
+        }
+    }
+    CHECK(LetContainersRead(program.substr(0, program.find_last_of(L'\\'))));
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring dir = std::wstring(temp) + L"webfiles-" + std::to_wstring(GetCurrentProcessId()), folder = dir + L"\\page";
+    // Green where the picture shows: through file:/// on the left half, beside the page on the right.
+    // A request for anything else at file: turns the page blue.
+    CHECK(Put(folder + L"\\index.html", R"(<!doctype html><html><head><style>html,body{margin:0;height:100%;background:#c00}
+#a,#b{position:absolute;top:0;bottom:0;width:50%;background-size:cover}#a{left:0}#b{right:0}</style></head>
+<body><div id=a></div><div id=b></div><script>
+window.wallpaperPropertyListener = { applyUserProperties: function (p) {
+  if (!p.picture) return;
+  document.getElementById('a').style.backgroundImage = 'url(file:///' + p.picture.value + ')';
+  document.getElementById('b').style.backgroundImage = 'url(' + p.picture.value + ')';
+  fetch('file:///C:/Windows/win.ini').then(function (r) { if (r.ok) document.body.style.background = '#00c'; }, function () {});
+  if (p.music) { var a = new Audio('file:///' + p.music.value); a.loop = true; a.play(); }
+} };
+</script></body></html>)"));
+    std::wstring why;
+    CHECK(webpak::Pack(folder, dir + L"\\web.pak", nullptr, &why));
+    std::vector<uint8_t> png;
+    {
+        std::vector<uint8_t> px(8 * 8 * 4);
+        for (size_t i = 0; i < px.size(); i += 4) px[i] = 0, px[i + 1] = 255, px[i + 2] = 0, px[i + 3] = 255;
+        CHECK(image::EncodePng(8, 8, px.data(), px.size(), &png, nullptr));
+    }
+    const std::string name = std::string(64, 'e') + ".png", music = std::string(64, 'f') + ".wav";
+    CHECK(Put(dir + L"\\picked.png", std::string(png.begin(), png.end())));
+    // A second of a 440 Hz tone, 48 kHz 16-bit stereo, as the library keeps a sound.
+    {
+        const uint32_t frames = 48000, data = frames * 4;
+        std::string wav = "RIFF" + std::string(4, '\0') + "WAVEfmt " + std::string("\x10\0\0\0\x01\0\x02\0", 8);
+        const uint32_t rate = 48000, bytes = rate * 4;
+        wav.append((const char *)&rate, 4).append((const char *)&bytes, 4).append("\x04\0\x10\0", 4).append("data").append((const char *)&data, 4);
+        for (uint32_t i = 0; i < frames; ++i) {
+            const int16_t s = (int16_t)(8000 * std::sin(2 * 3.14159265 * 440 * i / 48000.0));
+            wav.append((const char *)&s, 2).append((const char *)&s, 2);
+        }
+        const uint32_t riff = (uint32_t)wav.size() - 8;
+        memcpy(&wav[4], &riff, 4);
+        CHECK(Put(dir + L"\\music.wav", wav));
+    }
+    web::Options o;
+    o.pak = dir + L"\\web.pak";
+    o.page = "index.html";
+    o.properties = "{\"picture\":{\"value\":\"animelogon-files/" + name + "\"},\"music\":{\"value\":\"animelogon-files/" + music + "\"}}";
+    o.files = {{name, dir + L"\\picked.png"}, {music, dir + L"\\music.wav"}};
+    o.scratch = dir;
+    o.width = 320;
+    o.height = 180;
+    auto host = std::make_unique<web::Host>();
+    CHECK(host->Start(device.Get(), o, &why));
+    if (!why.empty()) std::printf("  %ls\n", why.c_str());
+    // The middle of each half: B G R.
+    auto at = [](const std::vector<uint8_t> &bmp, int x, uint8_t *bgr) {
+        int width = 0, height = 0;
+        if (!bitmap::ReadSize(bmp.data(), bmp.size(), bmp.size(), &width, &height)) return false;
+        const size_t p = bitmap::kHeaderBytes + ((size_t)(height / 2) * width + x * width / 4) * 4;
+        bgr[0] = bmp[p], bgr[1] = bmp[p + 1], bgr[2] = bmp[p + 2];
+        return true;
+    };
+    uint8_t left[3] = {}, right[3] = {};
+    bool both = false;
+    const ULONGLONG start = GetTickCount64();
+    while (!both && GetTickCount64() - start < 20000 && host->Failed(&why, 5000) == web::Failure::None) {
+        host->Poll();
+        const std::vector<uint8_t> bmp = host->Frames() ? host->Bitmap(&why) : std::vector<uint8_t>();
+        both = !bmp.empty() && at(bmp, 1, left) && at(bmp, 3, right) && left[1] > 200 && left[2] < 40 && right[1] > 200 && right[2] < 40;
+        Sleep(50);
+    }
+    // Long enough for a fetch of anything else to have turned the page blue; the music plays meanwhile.
+    float loudest = 0;
+    std::vector<float> sound(48000 * 2);
+    for (int i = 0; i < 30; ++i) {
+        const size_t got = host->Audio(sound.data(), 48000);
+        for (size_t k = 0; k < got * 2; ++k) loudest = std::max(loudest, std::abs(sound[k]));
+        Sleep(50);
+    }
+    std::printf("  the music through file:/// peaks at %.3f\n", loudest);
+    CHECK(loudest > 0.05f);
+    host->Poll();
+    const std::vector<uint8_t> last = host->Bitmap(&why);
+    uint8_t middle[3] = {};
+    CHECK(both && !last.empty() && at(last, 1, middle) && middle[0] < 60);
+    std::printf("  through file:/// %u,%u,%u, beside the page %u,%u,%u (B,G,R) after %llu ms\n", left[0], left[1], left[2], right[0],
+                right[1], right[2], GetTickCount64() - start);
+    host.reset();
+    for (int i = 0; i < 100 && GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; ++i) {
+        secure::RemoveTree(dir);
+        Sleep(50);
+    }
+}
 
 TEST(WebPreviewShowsThePageWithTheThemesValuesAndPointer) {
     const std::wstring program = web::Program();

@@ -53,6 +53,7 @@ constexpr int kBadArguments = 2, kBadBlock = 3, kNoDevice = 4, kNoPack = 5, kNoC
 
 ipc::Block *g_block = nullptr;
 HANDLE g_pak = nullptr;
+std::vector<animelogon::web::PageFile> g_files;  // the library's files handed over for the page
 std::wstring g_cache;
 LONG g_propertiesSeen = 0;  // the properties sequence the page has had
 
@@ -280,7 +281,7 @@ public:
         CefQuitMessageLoop();
     }
 
-    // Only the wallpaper's own files, data: and blob: URLs load.
+    // Only the wallpaper's own files, the library's files handed over for it, data: and blob: URLs load.
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest>,
                                                                    bool, bool, const CefString &, bool &) override {
         return this;
@@ -288,7 +289,7 @@ public:
     ReturnValue OnBeforeResourceLoad(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, CefRefPtr<CefRequest> request,
                                      CefRefPtr<CefCallback>) override {
         const std::string url = request->GetURL().ToString();
-        for (const char *allowed : {"alwp://wallpaper/", "data:", "blob:"})
+        for (const char *allowed : {"alwp://wallpaper/", "data:", "blob:", "file:///animelogon-files/"})
             if (url.compare(0, strlen(allowed), allowed) == 0) return RV_CONTINUE;
         return RV_CANCEL;
     }
@@ -434,10 +435,17 @@ public:
         snprintf(luid, sizeof(luid), "%ld,%lu", (long)g_block->adapter.HighPart, (unsigned long)g_block->adapter.LowPart);
         line->AppendSwitchWithValue("use-adapter-luid", luid);
         if (g_block->flags & ipc::kIgnoreGpuBlocklist) line->AppendSwitch("ignore-gpu-blocklist");
+        // A page on alwp: may not open a file: URL, which is how a page written for Wallpaper Engine
+        // opens what its file property names. With files handed over, that rule goes: every request
+        // still passes OnBeforeResourceLoad, which lets through only the wallpaper's own files, the
+        // files handed over, data: and blob:, and the container reaches no network and no disk.
+        if (!g_files.empty()) line->AppendSwitch("disable-web-security");
     }
     void OnContextInitialized() override {
         CefRegisterSchemeHandlerFactory(animelogon::web::kScheme, animelogon::web::kHost,
-                                        animelogon::web::Content(g_pak, page_, script_));
+                                        animelogon::web::Content(g_pak, page_, script_, g_files));
+        // file: is served too, with only the files handed over: nothing of the disk.
+        CefRegisterSchemeHandlerFactory("file", "", animelogon::web::LocalFiles(g_files));
         CefWindowInfo window;
         window.SetAsWindowless(nullptr);
         window.shared_texture_enabled = true;
@@ -503,6 +511,16 @@ int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
             return kBadBlock;
         page.assign(g_block->entry, strnlen(g_block->entry, sizeof(g_block->entry)));
         if (!animelogon::webpak::IsPath(page)) return kBadBlock;
+        if (g_block->fileCount > ipc::kMaxFiles) return kBadBlock;
+        for (uint32_t i = 0; i < g_block->fileCount; ++i) {
+            const ipc::File &f = g_block->files[i];
+            animelogon::web::PageFile file;
+            file.name.assign(f.name, strnlen(f.name, sizeof(f.name)));
+            file.handle = (HANDLE)(uintptr_t)f.handle;
+            file.size = f.size;
+            if (!animelogon::web::IsPageFileName(file.name)) return kBadBlock;
+            g_files.push_back(file);
+        }
         HANDLE textures[ipc::kTextures] = {(HANDLE)texture0, (HANDLE)texture1};
         if (!g_handoff.Open(g_block->adapter, textures)) {
             Error(L"the parent's graphics card or textures could not be opened");

@@ -122,9 +122,9 @@ void WebWalls::Begin(ID3D11Device *device, const std::string &locale) {
         web::Options o;
         o.pak = r.wallpaper.webPak;
         o.page = ToUtf8(r.wallpaper.webEntry);
-        // A file property's value names a file of the library, which the run cannot reach: the page
-        // gets an empty value and uses its own default.
-        o.properties = websettings::Properties(doc, r.wallpaper.values);
+        // A file property's value names a file of the library, which the run is handed, open for reading.
+        o.properties = websettings::Properties(doc, r.wallpaper.values, web::PageFileUrl);
+        o.files = web::PageFiles(doc, r.wallpaper.values);
         o.scratch = scratch;
         o.width = r.width;
         o.height = r.height;
