@@ -1248,7 +1248,7 @@ Keys are declared in `<permissions>`:
 
 - `key` is one key: `a` to `z`, `0` to `9` (the row above the letters), `space`, `enter`, `tab`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1` to `f24`. Esc, F11 and Fn always wake the lock screen and cannot be taken; nor can the volume and media keys.
 - `action` is as a button's event: a built-in method, a function of the interface script, or `Service.name(…)`.
-- `description` says what it is for, and is shown on the install confirmation.
+- `description` says what it is for. The install confirmation keeps it behind a ⋯ button beside the key.
 - A component takes at most 8 keys, each once.
 
 **Each time the lock screen comes up, only one key press in all goes to a component.** After that every key wakes the lock screen as it always has, a key a component takes too. The press that went to the component is not typed into the password box. A key pressed with Ctrl, Alt or a Windows key held is always Windows'; with the screen dark, the first key only lights it. When components take the same key, it goes to the one placed first in the primary display's theme. AnimeLogon does not promise that a key reaches a component; with Interactive lock screen content off, no component takes any key.
@@ -2216,7 +2216,7 @@ The requests leave from a separate AnimeLogon process in the person's session, w
 ```
 
 - `<http>` is for `fetch` and `<fetch>` (`https`, `http`); `<websocket>` for `ws.connect` (`wss`, `ws`).
-- Each needs a `description` (at most 200 characters) saying what it is for. The install confirmation lists every address with it, those in the local network and those of programs on this computer each apart. At most 32.
+- Each needs a `description` (at most 200 characters) saying what it is for. The install confirmation lists every address, with its description behind a ⋯ button beside it; those in the local network and those of programs on this computer are each listed apart. At most 32.
 - `url="scheme://host[:port][/path]"`: the scheme is always written. Without a port, the scheme's own (443 or 80); without a path, every path. `*` in the path stands for any characters, `/` included. A request is allowed when its scheme, host and port are the entry's and its path matches; its query is not looked at.
 - The host may start with `*.`: `*.example.com` covers every subdomain of `example.com` at any depth, but not `example.com` itself, which is an entry of its own. What follows `*.` may not be a public suffix, a name under which anybody can register one (the [Public Suffix List](https://publicsuffix.org)): `*.com`, `*.co.uk`, `*.github.io` and `*.local` are refused. `*` stands only for the whole leftmost label: `a*.example.com` and `api.*.example.com` are refused.
 - An IP address is written whole (`192.168.1.20`, `[fe80::1]`), never with a wildcard. A machine's name (`nas`, `homeassistant.local`) is written whole too.
@@ -2505,7 +2505,7 @@ The first two are inside the component; see [The background script](#backend-cal
 
 - `name`: parts joined by `.`, each a lowercase letter then lowercase letters, digits and `-`; at most 64 characters. Start it with your own name, such as `you.today`.
 - A component has at most one namespace, and it is the component's alone: the import refuses one that an installed component already has, and says which.
-- It holds at least one `<action>` or `<event>`, at most 16 of each. Each needs a `description`, shown on the install confirmation.
+- It holds at least one `<action>` or `<event>`, at most 16 of each. Each needs a `description`, which the install confirmation keeps behind a ⋯ button beside it.
 - It needs a background script.
 
 <a id="namespace-actions"></a>
@@ -2642,7 +2642,7 @@ Everything a component does beyond showing things must be declared first. A capa
 </permissions>
 ```
 
-- Every entry needs a `description` (at most 200 characters) saying what it is for. That is what the install confirmation shows.
+- Every entry needs a `description` (at most 200 characters) saying what it is for. The install confirmation keeps it behind a ⋯ button beside the entry, and shows it in a bubble marked as written by the component's author.
 - `<permissions>` may be written more than once; the entries add up. Each kind of `allow` declaration (`<media>`, say) is written once.
 - Its attributes are literals and references only, never expressions.
 
@@ -2681,6 +2681,8 @@ These declarations extend what a component can do too, and are on the install co
 
 Before a component, or a theme that brings components, comes in, the app shows Review component permissions, listing what each component can do on the lock screen as its declarations say. Nothing is installed until the person selects Install. A component that declares none of this shows no such dialog. The component's details in the component library list the same Permissions.
 
+Under each entry the dialog shows AnimeLogon's own words for the permission and what it names: addresses, keys, actions. What the component's author wrote in `description` is behind a ⋯ button, shown in a bubble headed Written by the component's author. The Permissions in the component library's details are shown the same way.
+
 | Shown as | From |
 |---|---|
 | What's playing | `<media allow="read">` |
@@ -2692,18 +2694,18 @@ Before a component, or a theme that brings components, comes in, the app shows R
 | Media control | control words in `<media allow>` |
 | System volume | `<system allow="volume">` |
 | Screen brightness | `<system allow="brightness">` |
-| Keys | `<keys>`, each key with its description |
+| Keys | `<keys>`, each key |
 | Sounds | `<sound>` or a button's `sound` |
 | Background script | `<script lang="lua" context="service">` |
 | Interface script | `<script lang="lua">` |
-| Internet access | Internet addresses: how many, then each with its description when expanded |
-| Local network access | Local-network addresses, expanded the same way |
-| Programs on this computer | This computer's addresses (`localhost`, `127.0.0.1`, `[::1]`), expanded the same way |
+| Internet access | Internet addresses, each listed |
+| Local network access | Local-network addresses, each listed |
+| Programs on this computer | This computer's addresses (`localhost`, `127.0.0.1`, `[::1]`), each listed |
 | Your own server | `host={Feed.<id>}` |
 | Shared component data | `<feed>` |
 | Access tokens | `<secret>`, listing the tokens it uses |
-| Called by other programs | `<action>`s in `<namespace>`, each with its description |
-| Events | `<event>`s in `<namespace>`, each with its description |
+| Called by other programs | `<action>`s in `<namespace>`, each listed |
+| Events | `<event>`s in `<namespace>`, each listed |
 
 The confirmation is shown at every import, a new version of the same component's too. `parser` prints the same list.
 
