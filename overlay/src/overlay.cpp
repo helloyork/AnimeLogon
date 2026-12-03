@@ -109,6 +109,9 @@ constexpr ULONGLONG kFirstFrameWaitMs = 1500;
 // A display change while the screen is up is acted on once the displays have held still this long:
 // one change -- a monitor waking, a dock -- usually comes as several in a row.
 constexpr ULONGLONG kSettleMs = 300;
+// However long the changes keep coming, the screen is laid out again no later than this after the
+// first of them.
+constexpr ULONGLONG kSettleAtMostMs = 3000;
 // How often the frame loop compares the displays with the layout its windows were made for.
 constexpr ULONGLONG kLayoutCheckMs = 500;
 // Input this recent when the screen has been taken down to lay it out again for a display change
@@ -1840,9 +1843,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     bool wasOn = true, wasStopped = false, wasHushed = false;
     int awayTicks = 0;
     int notLogonTicks = 0;  // exit checks in a row with the session not at its logon screen
-    // When the displays last changed under the windows, to lay the screen out again once they
-    // hold still (0: no change waiting), and when the layout was last compared.
-    ULONGLONG relayoutAt = 0, lastLayoutCheck = 0;
+    // When to lay the screen out again for the displays that changed under the windows, once they
+    // hold still (0: no change waiting); when the first of those changes came; and when the layout
+    // was last compared.
+    ULONGLONG relayoutAt = 0, changingSince = 0, lastLayoutCheck = 0;
+    // The layout the last comparison found: seeing the same new layout again is not another change.
+    std::vector<RECT> layoutSeen = madeFor;
     // No display was attached at the last look: the screen is still laid out for those before.
     bool displaysGone = false;
 
@@ -2471,17 +2477,25 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
                 if (layoutNow.empty()) {
                     displaysGone = true;
                 } else if (!displaylayout::Same(layoutNow, madeFor)) {
-                    g_overlay.displaysChanged = true;
+                    // A layout the windows were not made for is a change -- but not again once the
+                    // screen waits to be laid out for it. Taken for one at every look, it would put
+                    // the waiting off for as long as turns of this loop came half a second apart (an
+                    // engine that stops drawing when the displays change).
+                    if (!relayoutAt || !displaylayout::Same(layoutNow, layoutSeen)) g_overlay.displaysChanged = true;
                 } else if (displaysGone) {
                     displaysGone = false;
                     ALOG(L"overlay: the displays are back as they were -- the windows are put back over them");
                     presenter.PutBack();
                 }
+                layoutSeen = layoutNow;
             }
             if (g_overlay.displaysChanged) {
                 g_overlay.displaysChanged = false;
-                if (!relayoutAt) ALOG(L"overlay: the displays are changing -- the screen stays covered");
-                relayoutAt = now + kSettleMs;
+                if (!relayoutAt) {
+                    ALOG(L"overlay: the displays are changing -- the screen stays covered");
+                    changingSince = now;
+                }
+                relayoutAt = std::min(now + kSettleMs, changingSince + kSettleAtMostMs);
             }
         }
         if (relayoutAt && now >= relayoutAt && !emergency && !g_overlay.woke && !opt.windowed) {
