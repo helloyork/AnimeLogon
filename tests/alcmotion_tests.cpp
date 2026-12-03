@@ -1144,11 +1144,14 @@ struct Both {
         whole.view.SetApart(false);
         return true;
     }
+    // First evaluated at `t`, not at the time on this computer's clock: evaluated then and again at
+    // `t`, the hands would turn from wherever that clock put them, from another place in each picture
+    // when its second goes by between the two.
     void Set(std::shared_ptr<const alc::Component> c, const std::map<std::wstring, std::wstring> &values, const SYSTEMTIME &t) {
         const data::Snapshot sample = data::Sample(134070000000000000ull);
         for (Canvas *k : {&apart, &whole}) {
             k->view.SetData(sample);
-            k->view.Set(std::make_shared<alc::Instance>(c, values), ClockStyle{}, kUs);
+            k->view.Set(std::make_shared<alc::Instance>(c, values), ClockStyle{}, kUs, false);
             k->view.Tick(t, 134070000000000000ull);
         }
     }
