@@ -96,6 +96,9 @@ struct Skin {
     // Resolve draws a format 2 component with its Feed modules' samples (alc::SampleStore) in place
     // of its store: the component library's pictures, which show it as if it were filled in.
     bool sampled = false;
+    // One of AnimeLogon's own components (components.h): a wallpaper's automatic colours leave its
+    // card as it is (autocolor.h).
+    bool builtIn = false;
 
     const Setting *Find(const std::wstring &id) const;
 };
