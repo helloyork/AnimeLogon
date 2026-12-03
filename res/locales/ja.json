@@ -1612,10 +1612,10 @@
   "uninstall.working": "アンインストールしています",
 
   "unit.none": "なし",
-  "unit.screen_height": "% (画面の高さ)",
-  "unit.screen_width": "% (画面の幅)",
+  "unit.screen_height": "% 高さ",
+  "unit.screen_width": "% 幅",
   "unit.seconds": "秒",
-  "unit.short_side": "% (短辺)",
+  "unit.short_side": "% 短辺",
   "unit.times": "倍",
 
   "wallpaper.bundled": "なだらかな丘",

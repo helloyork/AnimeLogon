@@ -127,7 +127,7 @@
 
 /* --- sliders: a range input; --f is how far along its value is, 0 to 1 --- */
 /* It gives way to the number beside it down to a little more than its thumb, so that a long unit
-   (Japanese "% (画面の高さ)") keeps the row inside its column. */
+   keeps the row inside its column. */
 .slider {
   -webkit-appearance: none;
   appearance: none;
