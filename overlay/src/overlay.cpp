@@ -358,10 +358,6 @@ void Act(const press::Outcome &o, const wchar_t *what, bool key = false, bool sc
         if (o.action == L"wake") {
             g_press.Cancel();
             Wake(key ? L"a component's key" : script ? L"a component's script" : L"a component's button");
-        } else if (isSystem && system.what == animelogon::alc::SystemAction::What::Display) {
-            // The window's default handling turns the displays off; the next input lights them.
-            g_press.Cancel();
-            PostMessageW(g_overlay.inputWindow, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
         } else if (isSystem) {
             if (g_pressSystem) g_pressSystem->Do(system);
         } else if (isMedia) {

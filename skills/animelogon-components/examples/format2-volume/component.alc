@@ -1,8 +1,8 @@
 <meta format="2" name="Volume and brightness" author="AnimeLogon" category="control"/>
 
 <!-- The volume and the built-in screen's brightness, each a slider, with a button that mutes the
-     sound and one that turns the displays off. A computer without a built-in screen has no
-     brightness to set, so that line is left out there. -->
+     sound. A computer without a built-in screen has no brightness to set, so that line is left out
+     there. -->
 <settings>
   <color id="ink" label="Colour" default="#FFFFFF"/>
 </settings>
@@ -24,9 +24,6 @@
       <span class="figure">{math.floor(System.brightness * 100 + 0.5)}</span>
     </p>
   {/if}
-  <p class="row">
-    <button class="off" on:click={Screen.displayOff()}><span class="icon">&#xE708;</span>Screen off</button>
-  </p>
 </div>
 
 <style>
@@ -40,6 +37,4 @@
   button { transition: opacity 0.15s, scale 0.1s; }
   button:hover, button:hover .icon { opacity: 1; }
   button:active { scale: 0.9; }
-  .off { display: flex; align-items: center; gap: 0.3rem; font-size: 0.45em; opacity: 0.6; }
-  .off .icon { font-size: 1.1em; opacity: 1; }
 </style>

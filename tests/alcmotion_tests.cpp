@@ -1983,14 +1983,24 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     CHECK(alc::ParseSystemAction(L"system.volume.set:0", &a) && a.how == alc::SystemAction::How::Set && a.amount == 0);
     CHECK(alc::ParseSystemAction(L"system.brightness.set:100", &a) && a.amount == 100);
     CHECK(alc::ParseSystemAction(L"system.mute.toggle", &a) && a.what == alc::SystemAction::What::Mute);
-    CHECK(alc::ParseSystemAction(L"display.off", &a) && a.what == alc::SystemAction::What::Display);
+    // A component cannot turn the displays off: display.off is no action, Screen.displayOff no method.
     for (const wchar_t *bad : {L"system.volume.step:5", L"system.volume.step:+0", L"system.volume.step:+101", L"system.volume.set:101",
                                L"system.volume.set:05", L"system.volume.set:-1", L"system.volume.set:", L"System.mute.on",
-                               L"System.brightness", L"display.on", L"system.volume.step:+5 "})
+                               L"System.brightness", L"display.on", L"display.off", L"system.volume.step:+5 "})
         CHECK(!alc::ParseSystemAction(bad, nullptr) && !alc::IsAction(bad, 1));
-    CHECK(alc::IsAction(L"display.off", 1) && alc::IsAction(L"system.volume.step:-2", 1));
+    CHECK(alc::IsAction(L"system.volume.step:-2", 1));
+    CHECK(!alc::IsMethod(L"Screen.displayOff") && alc::MethodArgs(L"Screen.displayOff") == -1);
+    const std::vector<std::wstring> methods = alc::MethodNames();
+    CHECK(std::find(methods.begin(), methods.end(), L"Screen.displayOff") == methods.end() &&
+          std::find(methods.begin(), methods.end(), L"Screen.wake") != methods.end());
+    CHECK(Fails(L"<div><button on:click={Screen.displayOff()}>a</button></div>", L"Screen.displayOff is not a method AnimeLogon has"));
+    CHECK(Fails(L"<div><button on:pointerdown={Screen.displayOff()}>a</button></div>", L"Screen.displayOff"));
+    CHECK(Fails(L"<permissions><keys key=\"space\" action={Screen.displayOff()} description=\"Dark\"/></permissions><div></div>",
+                L"not Screen.displayOff"));
+    const auto plain = Compile(L"<div></div>");
+    CHECK(plain && !alc::MayAct(*plain, L"display.off") && alc::MayAct(*plain, L"wake"));  // nor its frontend script
     CHECK(Compile(L"<permissions><system allow=\"volume\" description=\"The machine\"/></permissions><div><p><button on:click={System.toggleMute()} "
-                  L"on:wheel-up={System.stepVolume(0.02)} on:wheel-down={System.stepVolume(-0.02)} on:longpress={Screen.displayOff()}>a</button></p></div>") != nullptr);
+                  L"on:wheel-up={System.stepVolume(0.02)} on:wheel-down={System.stepVolume(-0.02)} on:longpress={Screen.wake()}>a</button></p></div>") != nullptr);
 
     // Evaluated: filled to the value, a button of its own that sets it.
     data::Snapshot d;
@@ -2017,7 +2027,7 @@ TEST(alcmotion_sliders_set_what_they_bind) {
     CHECK(unknown.panels.size() == 1 && boxes::First(unknown, L"input") && boxes::First(unknown, L"input")->fraction <= 0.0f &&
           boxes::Words(unknown).empty());
     CHECK(!alc::Instance(Compile(L"<div>a</div>"), {}).reads().system);
-    CHECK(!alc::Instance(Compile(L"<div><button on:click={Screen.displayOff()}>a</button></div>"), {}).reads().system);
+    CHECK(!alc::Instance(Compile(L"<div><button on:click={Screen.wake()}>a</button></div>"), {}).reads().system);
 
     // Drawn: pressed along its track, at least kGrip em tall, its ends where the track's are.
     Canvas flow;

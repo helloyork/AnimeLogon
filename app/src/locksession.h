@@ -78,7 +78,6 @@ public:
     // What an input came to, for the page.
     struct Answer {
         bool wake = false;   // the screen wakes
-        bool dark = false;   // the display turned off (Screen.displayOff): only shown
         int themeStep = 0;   // theme.next (+1) or theme.previous (-1): another theme is shown
         bool took = false;   // a component took it
     };

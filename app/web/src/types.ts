@@ -507,9 +507,9 @@ export type FromNative =
   | ({ type: 'feed' } & Feed)
   | { type: 'feedGate'; opened: boolean }  // answers feedOpen: the page may be shown, or it stays where it was
   | ({ type: 'componentLog' } & ComponentLog)  // answers componentLog
-  // Answers lockInput (lock/LockPreview.tsx): the screen wakes, the display "turns off", a component
-  // took it, and the theme a component's theme.next or theme.previous shows (empty for none).
-  | { type: 'lockInput'; seq: number; wake: boolean; dark: boolean; took: boolean; theme: string };
+  // Answers lockInput (lock/LockPreview.tsx): the screen wakes, a component took it, and the theme a
+  // component's theme.next or theme.previous shows (empty for none).
+  | { type: 'lockInput'; seq: number; wake: boolean; took: boolean; theme: string };
 
 // Where a component's log lines come from: its background script on a lock screen (this person's
 // own log), on the sign-in screen at startup, or its interface script (app/src/componentlogs.h).

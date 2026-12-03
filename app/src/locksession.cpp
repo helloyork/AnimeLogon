@@ -235,13 +235,8 @@ void LockSession::Impl::Act(const press::Outcome &o, Answer *a) {
             router.Cancel();
             a->wake = true;
         } else if (alc::ParseSystemAction(o.action, &machineAction)) {
-            if (machineAction.what == alc::SystemAction::What::Display) {
-                router.Cancel();
-                a->dark = true;
-            } else {
-                DoSystem(machineAction);
-                Show();
-            }
+            DoSystem(machineAction);
+            Show();
         } else if (alc::ParseMediaAction(o.action, &media)) {
             DoMedia(media);
             Show();

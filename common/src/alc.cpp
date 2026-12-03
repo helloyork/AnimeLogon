@@ -160,9 +160,6 @@ bool ParseSystemAction(const std::wstring &action, SystemAction *out) {
     if (action == L"system.mute.toggle") {
         a.what = SystemAction::What::Mute;
         a.how = SystemAction::How::Toggle;
-    } else if (action == L"display.off") {
-        a.what = SystemAction::What::Display;
-        a.how = SystemAction::How::Off;
     } else {
         std::wstring rest;
         if (action.compare(0, 14, L"system.volume.") == 0) {
@@ -379,7 +376,7 @@ struct Method {
     const wchar_t *need;
 };
 const Method kMethods[] = {
-    {L"Screen.wake", 0, L""},           {L"Screen.displayOff", 0, L""},       {L"Component.nextPage", 0, L""},
+    {L"Screen.wake", 0, L""},           {L"Component.nextPage", 0, L""},
     {L"Component.previousPage", 0, L""}, {L"Component.setPage", 1, L""},      {L"System.setVolume", 1, L"volume"},
     {L"System.stepVolume", 1, L"volume"}, {L"System.toggleMute", 0, L"volume"}, {L"System.setBrightness", 1, L"brightness"},
     {L"System.stepBrightness", 1, L"brightness"}, {L"Media.play", 0, L"play"}, {L"Media.pause", 0, L"pause"},
@@ -437,7 +434,6 @@ bool MethodAction(const std::wstring &callee, const std::vector<expr::Value> &ar
         return true;
     };
     if (name == L"Screen.wake") return *action = L"wake", true;
-    if (name == L"Screen.displayOff") return *action = L"display.off", true;
     if (name == L"Component.nextPage") return *action = L"component.page.next", true;
     if (name == L"Component.previousPage") return *action = L"component.page.previous", true;
     if (name == L"Component.setPage") {
