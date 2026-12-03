@@ -48,6 +48,7 @@ const Spec kSpecs[] = {
     {L"--switch-off", {}},
     {L"--lock-feed", {}},
     {L"--unlock-feed", {}},
+    {L"--retry-wallpaper", {Arg::WallpaperId}},
 };
 
 // Component and theme ids an import gets: 16 lowercase hex digits, never a built-in's name.
@@ -150,6 +151,7 @@ int Execute(const Command &c, const store::Target &t) {
     if (n == L"--switch-on") return SwitchOn();
     if (n == L"--switch-off") return SwitchOff();
     if (n == L"--lock-feed" || n == L"--unlock-feed") return store::SetFeedLock(t, n == L"--lock-feed");
+    if (n == L"--retry-wallpaper") return store::RetryWallpaper(t, c.args.at(0));
     return kBadArgs;
 }
 
