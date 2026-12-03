@@ -14,6 +14,8 @@
 #include <shlwapi.h>
 #include <wrl.h>
 
+#include "WebView2EnvironmentOptions.h"
+
 #include <algorithm>
 #include <cwchar>
 #include <set>
@@ -719,11 +721,32 @@ void Host::StartWebView() {
     CoTaskMemFree(version);
     // The browser's profile lives with the app's own files, not beside the program.
     paths::CreateDirectories(paths::UserDataDir());
+    StartBrowser(true);
+}
+
+void Host::StartBrowser(bool inLanguage) {
     const std::wstring profile = paths::UserDataDir() + L"\\WebView2";
+    // The browser's own words -- a date field's placeholders and its calendar, a time field's AM and
+    // PM -- in the language the app is shown in, not in Windows' display language: an English
+    // interface on a Chinese Windows otherwise shows a date field as "yyyy/mm/日". The browser takes
+    // its language once, as it starts, so a language chosen in the settings reaches those words at
+    // the app's next start.
+    ComPtr<ICoreWebView2EnvironmentOptions> options;
+    if (inLanguage) {
+        const ComPtr<CoreWebView2EnvironmentOptions> made = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
+        if (made && SUCCEEDED(made->put_Language(i18n::Locale(i18n::Current())))) options = made;
+    }
     const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-        nullptr, profile.c_str(), nullptr,
+        nullptr, profile.c_str(), options.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-            [this](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
+            [this, inLanguage](HRESULT result, ICoreWebView2Environment *env) -> HRESULT {
+                // The browser of the app's last start, still closing, holds the profile in the
+                // language it was started in and refuses another: then the page starts in that one.
+                if (inLanguage && result == HRESULT_FROM_WIN32(ERROR_INVALID_STATE)) {
+                    ALOG(L"WebView2: the profile is in use in another language; the browser's own words follow Windows");
+                    StartBrowser(false);
+                    return S_OK;
+                }
                 if (FAILED(result) || !env) {
                     ALOG(L"WebView2 environment failed: 0x%08X", (unsigned)result);
                     return S_OK;
