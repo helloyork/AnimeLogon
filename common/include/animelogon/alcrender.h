@@ -163,8 +163,11 @@ expr::Value DataOf(const Moment &moment, const std::vector<std::wstring> &parts)
 constexpr size_t kMaxPanels = 32;    // panels
 constexpr size_t kMaxRepeats = 1000; // times one {#each} repeats its body
 constexpr size_t kMaxWords = 4096;   // characters of one text
+constexpr size_t kMaxAllWords = 65536;  // characters of all the texts of one evaluation
 constexpr size_t kMaxButtons = 64;   // buttons of one evaluation
-constexpr int kRenderSteps = 200000; // expression steps for one evaluation (expr::Budget)
+// Steps one evaluation may take (expr::Budget): each step of an expression, each time an {#each}
+// goes round and each element or words the markup reaches. What is past the last is not drawn.
+constexpr int kRenderSteps = 200000;
 
 // Where a component's images come from, by the asset path its markup names (assets/...): the
 // canonical bitmaps its import wrote, as the logon screen reads them (FolderImages), or the files

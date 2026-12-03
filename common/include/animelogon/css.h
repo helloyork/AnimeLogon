@@ -465,7 +465,43 @@ struct Specificity {
 };
 bool operator<(const Specificity &x, const Specificity &y);
 
-bool Matches(const Selector &selector, const Element &element, Pseudo pseudo);
+// The most compound selectors one selector chains with combinators (".a > b span" is three); a sheet
+// with a longer one is refused where it is written.
+constexpr size_t kMaxCompounds = 16;
+
+// The work styling the elements of one evaluation of a component may take, in steps (Sources::budget):
+// - each selector of the component's sheet tried at an element, and each compound selector tried at
+//   another element across a combinator, take one;
+// - each declaration applied -- the sheet's, an SVG element's presentation attributes, an element's
+//   own style, a keyframe's -- takes kDeclarationSteps, and each keyframe made kKeyframeSteps;
+// - the custom properties an element declares take one for each 16 characters of all it then has,
+//   and a value with var() filled in one for each 16 characters it holds.
+// Once the steps are spent, no selector matches and no declaration applies any more in that
+// evaluation: the elements left have what they inherit and the user agent's styles. Without it a
+// sheet with tens of thousands of declarations over two thousand elements, or combinators that look
+// at many elements for each of many (".a ~ span ~ ... ~ span" over two thousand siblings), took tens
+// of seconds; now they take under a tenth of a second, and the built-in components at most about ten
+// thousand steps.
+constexpr int64_t kStyleSteps = 500000;
+constexpr int64_t kDeclarationSteps = 8;
+constexpr int64_t kKeyframeSteps = 64;
+struct StyleBudget {
+    int64_t left = kStyleSteps;
+    // Takes `n` steps; false when fewer are left, which spends the rest.
+    bool Take(int64_t n) {
+        if (left < n) {
+            left = 0;
+            return false;
+        }
+        left -= n;
+        return true;
+    }
+};
+
+// Whether `selector` matches `element`. Each of its parts is tried at each element its combinators
+// reach at most once, so a match costs at most the parts times those elements; with `budget`, the
+// match and those tries take their steps from it.
+bool Matches(const Selector &selector, const Element &element, Pseudo pseudo, StyleBudget *budget = nullptr);
 Specificity SpecificityOf(const Selector &selector);
 Pseudo PseudoOf(const Selector &selector);
 
@@ -476,7 +512,17 @@ struct Sources {
     const Sheet *sheet = nullptr;
     std::vector<Declaration> presentation;
     std::vector<Declaration> inlineStyle;
+    StyleBudget *budget = nullptr;  // the evaluation's, which styling the element takes from; none: no limit
 };
+
+// The most characters a value may hold once its var() are filled in, and the most var() filling one
+// value in may replace, counting those met filling in the custom properties it reads. A value past
+// either is invalid at computed-value time, as one whose var() names nothing: a property then takes
+// its inherited or initial value, and a custom property has none. They keep a sheet whose values
+// grow with each level of var() (each level using the one before ten times) from taking the time
+// and memory of the whole evaluation.
+constexpr size_t kMaxFilled = 16 * 1024;
+constexpr int kMaxFills = 1024;
 
 // The element's computed style. `parent` is its parent's (null for a panel, which inherits from
 // InitialStyle); `top` marks a panel, whose display is blockified and text-align follows `anchorColumn`

@@ -157,6 +157,10 @@ private:
     Motion motion_;
 };
 
+// The most characters a string an expression makes may hold -- by .., string.format or t() (the
+// scope's Translate) -- the result being nil where it would be longer.
+constexpr size_t kMaxString = 4096;
+
 // Limits on one expression's text and shape.
 constexpr size_t kMaxSource = 4096;  // characters
 constexpr size_t kMaxNodes = 1024;

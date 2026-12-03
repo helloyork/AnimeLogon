@@ -1164,6 +1164,37 @@ bool IsSettingKey(const std::wstring &key) {
     return IsSettingId(group) && !IsPanelName(group) && IsSettingId(key.substr(dot + 1));
 }
 
+bool IsDeviceName(std::wstring_view name) {
+    // Windows reads the name before the first dot, trailing spaces left out.
+    std::wstring_view base = name.substr(0, name.find(L'.'));
+    while (!base.empty() && base.back() == L' ') base.remove_suffix(1);
+    auto lower = [](wchar_t c) { return c >= L'A' && c <= L'Z' ? (wchar_t)(c - L'A' + L'a') : c; };
+    auto is = [&](std::wstring_view word) {
+        if (base.size() < word.size()) return false;
+        for (size_t i = 0; i < word.size(); ++i)
+            if (lower(base[i]) != word[i]) return false;
+        return true;
+    };
+    if (base.size() == 3) return is(L"con") || is(L"prn") || is(L"aux") || is(L"nul");
+    return base.size() == 4 && (is(L"com") || is(L"lpt")) && base[3] >= L'1' && base[3] <= L'9';
+}
+
+std::wstring DeviceNameIn(std::wstring_view path) {
+    for (size_t start = 0;;) {
+        const size_t slash = path.find(L'/', start);
+        const std::wstring_view part = path.substr(start, slash == std::wstring_view::npos ? std::wstring_view::npos : slash - start);
+        if (IsDeviceName(part)) return std::wstring(part);
+        if (slash == std::wstring_view::npos) return {};
+        start = slash + 1;
+    }
+}
+
+std::wstring DeviceNameReason(std::wstring_view path) {
+    const std::wstring part = DeviceNameIn(path);
+    if (part.empty()) return {};
+    return part.substr(0, part.find(L'.')) + L" is a name Windows keeps for a device, which no file may have";
+}
+
 namespace {
 
 // An asset's name, without its kind: the extension, lowercased, when `path` is one; empty when not.
@@ -1173,7 +1204,7 @@ std::wstring AssetExtension(const std::wstring &path) {
     while (true) {
         const size_t slash = path.find(L'/', start);
         const std::wstring name = path.substr(start, slash == std::wstring::npos ? std::wstring::npos : slash - start);
-        if (name.empty() || name.size() > 64 || name[0] == L'.') return {};
+        if (name.empty() || name.size() > 64 || name[0] == L'.' || IsDeviceName(name)) return {};
         for (wchar_t c : name)
             if (!((c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') || (c >= L'0' && c <= L'9') || c == L'.' ||
                   c == L'_' || c == L'-'))
@@ -1810,6 +1841,7 @@ private:
         if (!OnlyAttributes(e, {L"file"})) return false;
         const std::wstring file = Get(e, L"file");
         if (file.empty()) return Fail(at, L"<import> names a file: <import file=\"feed.alc\"/>");
+        if (IsDeviceName(file)) return Fail(at, L"<import file=\"" + file + L"\">: " + DeviceNameReason(file));
         if (!IsImportName(file))
             return Fail(at, L"<import file> names a .alc file beside component.alc, other than component.alc: lowercase letters, digits, - and _, "
                             L"then .alc");
@@ -2363,6 +2395,7 @@ private:
             out_->category = *c;
         }
         if (const std::wstring *p = e.Find(L"preview")) {
+            if (const std::wstring device = DeviceNameReason(*p); !device.empty()) return Fail(at, L"preview " + *p + L": " + device);
             if (!IsImagePath(*p)) return Fail(at, L"preview names an image in the component's assets, such as assets/preview.png");
             out_->preview = *p;
         }
@@ -4086,8 +4119,12 @@ private:
             std::vector<float> list;
             double d = 0;
             bool ok = true;
-            if (tag == L"img" && n == L"src") ok = IsImagePath(v) || (why = L"an <img>'s src is a picture in assets/, such as assets/sun.png, or {Media.cover}", false);
-            else if (n == L"loop") ok = v == L"true" || v == L"false";
+            if (tag == L"img" && n == L"src") {
+                ok = IsImagePath(v);
+                if (!ok && !(why = DeviceNameReason(v)).empty()) why = L"src " + v + L": " + why;
+                else if (!ok)
+                    why = L"an <img>'s src is a picture in assets/, such as assets/sun.png, or {Media.cover}";
+            } else if (n == L"loop") ok = v == L"true" || v == L"false";
             else if (tag == L"input" && n == L"type") ok = v == L"range" || (why = L"an <input> is type=\"range\": a slider", false);
             else if (tag == L"input") ok = number(v, &d) && d > 0 && d <= 1 || (why = L"a slider's step is a share of its length, more than 0 and at most 1", false);
             else if (n == L"viewBox") ok = skin::ParseNumbers(v, &list, 4) && list.size() == 4 && list[2] > 0 && list[3] > 0;
@@ -4176,8 +4213,11 @@ private:
         }
         if (tag == L"button" && !acts) return Fail(at, L"a <button> calls something: on:click={...}, on:longpress, on:wheel-up or on:wheel-down");
         if (tag == L"button")
-            if (const Attribute *sound = node.Find(L"sound"); sound && (sound->kind != Attribute::Kind::Literal || !IsSoundPath(sound->literal)))
-                return Fail(at, L"a button's sound is a sound in assets/, written as words, such as assets/click.wav");
+            if (const Attribute *sound = node.Find(L"sound"); sound && (sound->kind != Attribute::Kind::Literal || !IsSoundPath(sound->literal))) {
+                const std::wstring device = sound->kind == Attribute::Kind::Literal ? DeviceNameReason(sound->literal) : L"";
+                return Fail(at, !device.empty() ? L"sound " + sound->literal + L": " + device
+                                                : L"a button's sound is a sound in assets/, written as words, such as assets/click.wav");
+            }
         return true;
     }
 
@@ -4186,6 +4226,8 @@ private:
     bool CheckSound(const Node &node, size_t at) {
         if (!node.directives.empty()) return Fail(at, L"a <sound> has no directives");
         const Attribute *src = node.Find(L"src");
+        if (src && src->kind == Attribute::Kind::Literal)
+            if (const std::wstring device = DeviceNameReason(src->literal); !device.empty()) return Fail(at, L"src " + src->literal + L": " + device);
         if (!src || src->kind != Attribute::Kind::Literal || !IsSoundPath(src->literal))
             return Fail(at, L"a <sound> needs a src in assets/, written as words, such as assets/chime.wav");
         for (const Attribute &a : node.attributes) {
@@ -4518,7 +4560,7 @@ bool IsImportName(const std::wstring &name) {
         const wchar_t c = name[i];
         if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-' || c == L'_')) return false;
     }
-    return true;
+    return !IsDeviceName(name);
 }
 
 Imports ImportsFrom(const std::wstring &dir, bool trusted) {
