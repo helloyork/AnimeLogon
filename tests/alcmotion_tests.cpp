@@ -23,6 +23,7 @@
 #include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/skinpreview.h"
+#include "animelogon/settings.h"
 #include "animelogon/skinview.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -1949,6 +1950,22 @@ TEST(alcmotion_panels_turn_about_their_middle) {
     CHECK(skin::Effective(s, {{L"p1.rotate", L"30"}}, turn1) == L"30");
     const skin::Resolved r = alc::Instance(c, {{L"p2.rotate", L"45"}}).Render(At());
     CHECK(r.panels.size() == 2 && r.panels[0].rotate == -12.0f && r.panels[1].rotate == 45.0f);
+
+    // settings.ini keeps a placement's turn, and a free panel's box, as it keeps its place: the lock
+    // screen reads them from there.
+    CHECK(theme::IsSetKey(L"p1.rotate") && theme::IsSetKey(L"p12.width") && theme::IsSetKey(L"p2.height"));
+    CHECK(!theme::IsSetKey(L"p0.rotate") && !theme::IsSetKey(L"p01.rotate") && !theme::IsSetKey(L"p1.l1.rotate") && !theme::IsSetKey(L"p1.rotate.x"));
+    std::vector<std::wstring> problems;
+    const Settings read = ParseSettings(L"theme = default\ntheme.default.clock.p1.rotate = -12\ntheme.default.box.p1.width = 4\n"
+                                        L"theme.default.box.p1.height = 2.5\n", &problems);
+    CHECK(problems.empty());
+    const auto o = read.themeOverrides.find(L"default");
+    CHECK(o != read.themeOverrides.end());
+    if (o != read.themeOverrides.end()) {
+        const auto clock = o->second.instances.find(L"clock"), box = o->second.instances.find(L"box");
+        CHECK(clock != o->second.instances.end() && clock->second.values.count(L"p1.rotate") && clock->second.values.at(L"p1.rotate") == L"-12");
+        CHECK(box != o->second.instances.end() && box->second.values.count(L"p1.width") && box->second.values.count(L"p1.height"));
+    }
 
     // A bar 4 em wide and 1 em tall stands up when turned a quarter, about the middle of its box,
     // which stays where its anchor holds it: what it covers is then 1 em wide and 4 em tall, while
