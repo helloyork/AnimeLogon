@@ -1674,6 +1674,48 @@ TEST(alcmotion_images_fit_and_mask) {
     CHECK(Near((float)circle, 3.14159f * em * em, 400.0f));   // the circle inside it
 }
 
+TEST(alcmotion_images_keep_both_written_sides_in_flex) {
+    // A red square picture in a box 4em wide and 1em tall, stretched to fill it: written both ways,
+    // the box keeps both sides in a block, a row and a column alike. Only a side left auto follows
+    // the picture's own proportions.
+    struct Square : alc::Images {
+        bool Load(const std::wstring &, int *w, int *h, std::vector<uint8_t> *bgra) const override {
+            *w = 10, *h = 10;
+            bgra->assign((size_t)10 * 10 * 4, 0);
+            for (size_t i = 0; i < bgra->size(); i += 4) (*bgra)[i + 2] = (*bgra)[i + 3] = 255;
+            return true;
+        }
+    };
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    SkinPreview preview;
+    auto reds = [&](const std::wstring &parent, const std::wstring &style) {
+        const auto c = Compile(L"<div anchor=\"center\" size=\"20\" style=\"" + parent + L"\"><img src=\"assets/a.png\" style=\"object-fit: fill; " +
+                               style + L"\"/></div>");
+        Picture out;
+        int n = 0;
+        if (c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}, std::make_shared<Square>()),
+                                true, ClockStyle{}, kUs, Friday(), &out))
+            for (size_t i = 0; i + 3 < out.bgra.size(); i += 4) n += out.bgra[i + 2] > 128;
+        return n;
+    };
+    const float em = 72.0f, band = 4 * em * em;
+    for (const wchar_t *parent : {L"display: block", L"display: flex", L"display: flex; flex-direction: column",
+                                  L"display: flex; flex-direction: column; align-items: center"}) {
+        const int both = reds(parent, L"width: 4em; height: 1em");
+        const int ratio = reds(parent, L"width: 4em; height: 1em; aspect-ratio: 1");
+        if (!Near((float)both, band, 400.0f) || !Near((float)ratio, band, 400.0f))
+            std::printf("  %ls: %d and %d red pixels, %d wanted\n", parent, both, ratio, (int)band);
+        CHECK(Near((float)both, band, 400.0f));
+        CHECK(Near((float)ratio, band, 400.0f));
+    }
+    // A width alone: as tall as the square picture makes it, in a row too.
+    CHECK(Near((float)reds(L"display: flex; align-items: flex-start", L"width: 2em"), 4 * em * em, 400.0f));
+}
+
 namespace {
 
 // Four by four pixels: red for a tenth of a second, then blue for a fifth, round and round.

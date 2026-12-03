@@ -272,6 +272,7 @@ struct Item {
     float border[4]{}, padding[4]{};  // top, right, bottom, left
     float baseline = -1.0f;           // an inline box's, from its top; -1 for none
     float em = 16.0f;                 // a replaced element's font size, which it measures itself by
+    float ratio = 0.0f;               // a replaced element's own width / height (its picture's); 0 when it has none
     bool dropped = false;             // an inline box past where its paragraph's words were cut short: not painted
     ~Item() {
         if (node) YGNodeFree(node);
@@ -452,7 +453,10 @@ private:
         SetLength(n, &item, 3, s.minHeight, false);
         SetLength(n, &item, 4, s.maxWidth, false);
         SetLength(n, &item, 5, s.maxHeight, false);
-        if (s.aspectRatio > 0) YGNodeStyleSetAspectRatio(n, s.aspectRatio);
+        // aspect-ratio sizes a side left auto; with a width and a height both written it does nothing,
+        // as in CSS (Yoga would have it change one of them).
+        if (s.aspectRatio > 0 && !(s.width.kind == css::Length::Kind::Value && s.height.kind == css::Length::Kind::Value))
+            YGNodeStyleSetAspectRatio(n, s.aspectRatio);
         static const YGEdge kEdges[] = {YGEdgeTop, YGEdgeRight, YGEdgeBottom, YGEdgeLeft};
         for (int i = 0; i < 4; ++i) {
             const YGEdge e = kEdges[i];
@@ -622,7 +626,13 @@ private:
             YGNodeSetContext(item->node, item.get());
             item->em = FontPx(b.style);
             const D2D1_SIZE_F natural = natural_(b);
-            if (b.style.aspectRatio <= 0 && natural.width > 0 && natural.height > 0) YGNodeStyleSetAspectRatio(item->node, natural.width / natural.height);
+            if (natural.width > 0 && natural.height > 0) item->ratio = natural.width / natural.height;
+            // Its own proportions size only a side left auto, as in CSS. Given to Yoga as an aspect
+            // ratio, they would win over a width and a height both written: a flex container works
+            // its cross size out of the main size and the ratio, so that a 4:3 box in a row became
+            // as tall as it was wide for a square picture.
+            const bool sized = b.style.width.kind == css::Length::Kind::Value && b.style.height.kind == css::Length::Kind::Value;
+            if (!sized && b.style.aspectRatio <= 0 && item->ratio > 0) YGNodeStyleSetAspectRatio(item->node, item->ratio);
             YGNodeSetMeasureFunc(item->node, &Layout::MeasureReplaced);
             return item;
         }
@@ -841,7 +851,7 @@ private:
         Item *item = static_cast<Item *>(YGNodeGetContext(node));
         const css::Style &s = item->box->style;
         float ratio = s.aspectRatio;
-        if (ratio <= 0) ratio = YGNodeStyleGetAspectRatio(node);
+        if (ratio <= 0) ratio = item->ratio;
         // A spectrum is a band four times as wide as it is tall, but a ring is round; a chart is a band.
         const bool ring = item->box->item && item->box->item->spectrum && item->box->item->audio.mode == skin::Mode::Ring;
         if (!(ratio > 0)) ratio = (item->box->tag == L"spectrum" && !ring) || item->box->tag == L"chart" ? 4.0f : 1.0f;
