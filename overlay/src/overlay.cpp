@@ -1059,8 +1059,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         else if (animelogon::machine::RestartSignInApplied() != before)
             ALOG(L"settings: restart_sign_in %s -- the policy follows it", settings.restartSignIn ? L"on" : L"off");
     }
-    // A theme list that moves after each logon screen counts this one.
-    animelogon::rotation::NoteScreen(settings);
+    // A theme list that moves after each logon screen counts this one -- noted once the screen is
+    // covered, below.
     settings = animelogon::rotation::WithShown(std::move(settings));
 
     plan::Plan plan = plan::Build(settings, animelogon::EnumerateMonitors(), animelogon::DiskStore());
@@ -1212,7 +1212,6 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         return LiveEnd::Leave;
     }
     g_overlay.inputWindow = presenter.primary();
-    if (!opt.windowed) NoteShown(plan);
 
     // What each window shows now: its wallpaper when that is ready, else the still if the
     // screen was covered with it, else black. `ready` turns false while a video has no frame yet
@@ -1297,6 +1296,14 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         ALOG(L"cover: %s is up, %llu ms after the logon screen", still ? L"the sign-in background" : L"the wallpaper",
              GetTickCount64() - g_overlay.seenAt);
     }
+    // Two notes about this logon screen, each written through to the disk (secure::WriteBytes flushes),
+    // which on a busy disk takes long enough to be seen: they wait until the cover is up. Neither
+    // changes what this screen shows -- the theme was read above, rotation.ini's time of the last
+    // logon screen counts only when the list next moves, and shown.ini is read by the agent once the
+    // desktop is reached, for the greeting.
+    Beat();
+    animelogon::rotation::NoteScreen(settings);
+    if (!opt.windowed) NoteShown(plan);
     Beat();
     scenes.Begin();
     replaceUnplayable();
