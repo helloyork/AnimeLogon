@@ -211,7 +211,7 @@
   "complib.trouble.logs": "View logs",
   "complib.trouble.none": "No crashes recorded",
   "component.error.archive": "This file isn't a valid component package (.alcomp).",
-  "component.error.compressed": "This component package is compressed and can't be imported. An .alcomp file must be an uncompressed (stored) zip file; repack it with parser pack.",
+  "component.error.compressed": "This component package is compressed. An .alcomp file must be an uncompressed (stored) zip file; repack it with parser pack.",
   "component.error.file": "The component's file {name} can't be read, or it's too large.",
   "component.error.files": "The component has more than {n} files.",
   "component.error.manifest": "The package's manifest.json doesn't match the component.",

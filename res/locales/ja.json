@@ -211,7 +211,7 @@
   "complib.trouble.logs": "ログを表示",
   "complib.trouble.none": "クラッシュの記録はありません",
   "component.error.archive": "このファイルは有効なコンポーネント パッケージ (.alcomp) ではありません。",
-  "component.error.compressed": "このコンポーネント パッケージは圧縮されているため、インポートできません。.alcomp は非圧縮 (格納) の zip ファイルである必要があります。parser pack で再パッケージ化してください。",
+  "component.error.compressed": "このコンポーネント パッケージは圧縮されています。.alcomp は非圧縮 (格納) の zip ファイルである必要があります。parser pack で再パッケージ化してください。",
   "component.error.file": "コンポーネントのファイル {name} を読み取れないか、大きすぎます。",
   "component.error.files": "コンポーネントのファイルが {n} 個を超えています。",
   "component.error.manifest": "パッケージの manifest.json がコンポーネントの内容と一致しません。",

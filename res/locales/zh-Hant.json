@@ -211,7 +211,7 @@
   "complib.trouble.logs": "檢視記錄",
   "complib.trouble.none": "沒有當機記錄",
   "component.error.archive": "此檔案不是有效的元件套件（.alcomp）。",
-  "component.error.compressed": "此元件套件經過壓縮，無法匯入。.alcomp 必須是未壓縮（儲存）的 zip 檔案，可以使用 parser pack 重新封裝。",
+  "component.error.compressed": "此元件套件經過壓縮。.alcomp 必須是未壓縮（儲存）的 zip 檔案，可以使用 parser pack 重新封裝。",
   "component.error.file": "無法讀取元件中的檔案 {name}，或檔案過大。",
   "component.error.files": "此元件包含的檔案超過 {n} 個。",
   "component.error.manifest": "元件套件中的 manifest.json 與元件的內容不符。",

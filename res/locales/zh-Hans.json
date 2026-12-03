@@ -211,7 +211,7 @@
   "complib.trouble.logs": "查看日志",
   "complib.trouble.none": "无崩溃记录",
   "component.error.archive": "此文件不是有效的组件包（.alcomp）。",
-  "component.error.compressed": "此组件包经过了压缩，无法导入。.alcomp 必须是不压缩（存储）的 zip 文件，可以用 parser pack 重新打包。",
+  "component.error.compressed": "此组件包经过了压缩。.alcomp 必须是不压缩（存储）的 zip 文件，可以用 parser pack 重新打包。",
   "component.error.file": "无法读取组件中的文件 {name}，或者它过大。",
   "component.error.files": "此组件包含的文件超过 {n} 个。",
   "component.error.manifest": "组件包中的 manifest.json 与组件的内容不符。",
