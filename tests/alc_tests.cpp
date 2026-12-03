@@ -487,6 +487,23 @@ TEST(alc_imports_say_which_file_and_line_is_wrong) {
     CHECK(ImportFails(L"<import file=\"a.alc\"/>\n" + kMeta, {{L"a.alc", L""}}, L"must start with <meta"));
 }
 
+// Each part of a path an asset is named by is a name a file may have on Windows 10, whatever the
+// extension and case: con, prn, aux, nul, com1 to com9 and lpt1 to lpt9 are its devices' names.
+TEST(alc_assets_never_have_a_devices_name) {
+    for (const wchar_t *name : {L"con", L"CON", L"nul.png", L"Aux.tar.gz", L"com1", L"LPT9.wav", L"prn "})
+        CHECK(alc::IsDeviceName(name));
+    for (const wchar_t *name : {L"console", L"com0", L"com10", L"lpt", L"nul_", L"xcon", L"", L".con"})
+        CHECK(!alc::IsDeviceName(name));
+    CHECK(alc::DeviceNameIn(L"assets/icons/Nul.png") == L"Nul.png" && alc::DeviceNameIn(L"assets/com3/a.png") == L"com3" &&
+          alc::DeviceNameIn(L"assets/a.png").empty());
+    for (const wchar_t *path : {L"assets/con.png", L"assets/AUX.svg", L"assets/lpt1/sun.png", L"assets/nul.wav"})
+        CHECK(!alc::IsAssetPath(path));
+    CHECK(alc::IsAssetPath(L"assets/console.png") && alc::IsAssetPath(L"assets/com0/sun.png"));
+    CHECK(Fails(kMeta + L"<div><p><img src=\"assets/icons/con.png\"/></p></div>", L"src assets/icons/con.png: con is a name Windows keeps for a device"));
+    CHECK(Fails(kMeta + L"<div><p><sound src=\"assets/nul.wav\"/>x</p></div>", L"nul is a name Windows keeps for a device"));
+    CHECK(Fails(kMeta + L"<div><p><button on:click={Screen.wake()} sound=\"assets/com2.wav\">x</button></p></div>", L"com2 is a name Windows keeps"));
+}
+
 TEST(alc_imports_are_files_beside_it_never_itself) {
     const std::wstring panel = L"<div><p><span>x</span></p></div>";
     for (const wchar_t *name : {L"../x.alc", L"Feed.alc", L"x.xml", L"sub/x.alc", L"component.alc", L"x y.alc", L".alc"})
@@ -496,6 +513,12 @@ TEST(alc_imports_are_files_beside_it_never_itself) {
     CHECK(ImportFails(kMeta + L"<import file=\"a.alc\" x=\"1\"/>" + panel, {{L"a.alc", L""}}, L"has no attribute x"));
     CHECK(ImportFails(kMeta + L"<import file=\"a.alc\"></import>" + panel, {{L"a.alc", L""}}, L"<import> holds nothing"));
     CHECK(ImportFails(kMeta + L"<import file=\"nothing.alc\"/>" + panel, {}, L"nothing.alc cannot be read: there is no such file"));
+    // A name Windows keeps for a device, which Windows 10 opens instead of a file: refused as that.
+    for (const wchar_t *name : {L"con.alc", L"nul.alc", L"com1.alc", L"lpt9.alc", L"aux.alc", L"prn.alc"}) {
+        CHECK(!alc::IsImportName(name));
+        CHECK(ImportFails(kMeta + L"<import file=\"" + name + L"\"/>" + panel, {{name, L""}}, L"is a name Windows keeps for a device"));
+    }
+    CHECK(alc::IsImportName(L"console.alc") && alc::IsImportName(L"com10.alc") && alc::IsImportName(L"conn.alc"));
     // Without the files: refused, not passed over.
     CHECK(Fails(kMeta + L"<import file=\"a.alc\"/>" + panel, L"which are not here"));
     // Never through itself, nor deeper than 8.

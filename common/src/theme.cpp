@@ -211,6 +211,9 @@ private:
         if (!hasId || !hasRef) return Fail(e, L"<component> needs id and ref");
         if (!IsInstanceId(instance.id)) return Fail(e, L"a bad component id " + instance.id);
         if (theme_->Find(instance.id)) return Fail(e, L"component id " + instance.id + L" is repeated");
+        if (form_ != Form::Installed)
+            if (const std::wstring device = alc::DeviceNameReason(instance.ref); !device.empty())
+                return Fail(e, L"component ref " + instance.ref + L": " + device);
         if (!IsComponentRefIn(form_, instance.ref)) return Fail(e, L"a bad component ref " + instance.ref);
         for (const xml::Element &s : e.children) {
             if (s.name != L"set") return Fail(s, L"a component holds only <set>");
@@ -280,7 +283,7 @@ bool IsPackageComponentRef(const std::wstring &ref) {
         !(EndsWith(ref, kXmlSuffix) || EndsWith(ref, kAlcompSuffix)))
         return false;
     const std::wstring name = ref.substr(prefix, ref.size() - prefix - suffix);
-    if (name.size() > kMaxPackageName) return false;
+    if (name.size() > kMaxPackageName || alc::IsDeviceName(name)) return false;
     for (size_t i = 0; i < name.size(); ++i) {
         const wchar_t c = name[i];
         const bool alnum = (c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9');

@@ -237,6 +237,15 @@ TEST(ThemePackageForm) {
                                 L"components/_a.xml", L"components/-a.xml", L"components\\a.xml", L"a.xml", L"components/a.XML"})
         CHECK(!theme::IsPackageComponentRef(name));
     CHECK(!theme::IsPackageComponentRef(L"components/" + std::wstring(33, L'a') + L".xml"));
+    // A name Windows keeps for a device cannot be a file on Windows 10: refused with that said, not
+    // as a file that cannot be written once the theme is being imported.
+    for (const wchar_t *name : {L"components/con.alcomp", L"components/nul.xml", L"components/com1.alcomp", L"components/lpt9.xml"})
+        CHECK(!theme::IsPackageComponentRef(name));
+    CHECK(theme::IsPackageComponentRef(L"components/console.alcomp") && theme::IsPackageComponentRef(L"components/com10.alcomp") &&
+          theme::IsPackageComponentRef(L"components/com0.xml"));
+    std::wstring refused;
+    CHECK(!Parses(Theme(kWallpaper + "<component id=\"c\" ref=\"components/aux.alcomp\"/>"), theme::Form::Package, &refused));
+    CHECK(refused.find(L"aux is a name Windows keeps for a device") != std::wstring::npos);
 
     // The files it names, each once.
     const std::vector<std::wstring> files = theme::PackageFiles(t);
