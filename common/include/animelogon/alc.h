@@ -727,8 +727,8 @@ int PageAfter(const std::wstring &action, int page, int pages);
 std::vector<const Node *> PanelNodes(const std::vector<Node> &markup);
 
 // The values a user may give a component's panels on the theme page: p<n>.anchor, .offset-x,
-// .offset-y and .margin, .size unless the panel says resize="none", and .width and .height where
-// it says resize="free"; n counts the panels from 1 as Component::panels does. True when `key` is
+// .offset-y, .margin and .rotate, .size unless the panel says resize="none", and .width and .height
+// where it says resize="free"; n counts the panels from 1 as Component::panels does. True when `key` is
 // one, with the panel's place in `panels` (from 0) and the attribute.
 bool IsPlacement(const Component &component, const std::wstring &key, size_t *panel = nullptr,
                  std::wstring *attribute = nullptr);

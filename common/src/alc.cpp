@@ -618,7 +618,7 @@ bool IsPlacement(const Component &component, const std::wstring &key, size_t *pa
     if (i >= key.size() || key[i] != L'.' || n == 0 || n > component.panels.size()) return false;
     const std::wstring name = key.substr(i + 1);
     const Resize resize = component.panels[n - 1].resize;
-    const bool known = name == L"anchor" || name == L"offset-x" || name == L"offset-y" || name == L"margin" ||
+    const bool known = name == L"anchor" || name == L"offset-x" || name == L"offset-y" || name == L"margin" || name == L"rotate" ||
                        (name == L"size" && resize != Resize::None) ||
                        ((name == L"width" || name == L"height") && resize == Resize::Free);
     if (!known) return false;
@@ -1523,10 +1523,11 @@ const wchar_t *const kPhrasing[] = {L"span", L"b",     L"strong", L"i",     L"em
 const wchar_t *const kPresentation[] = {L"fill",           L"stroke",          L"stroke-width",    L"stroke-opacity",
                                         L"fill-opacity",   L"opacity",         L"stroke-dasharray", L"stroke-dashoffset",
                                         L"stroke-linecap", L"stroke-linejoin", L"visibility",      L"color"};
-// What a panel's own attributes are: where it is and how large (the person's to change), its
-// entrance, how it may be resized, its name on the theme page, and the ready-made groups it takes.
-const wchar_t *const kPanelAttributes[] = {L"anchor", L"size",  L"margin", L"offset-x", L"offset-y",       L"enter",
-                                           L"enter-delay", L"enter-duration", L"resize", L"label", L"extend"};
+// What a panel's own attributes are: where it is, how large and how turned (the person's to
+// change), its entrance, how it may be resized, its name on the theme page, and the ready-made groups
+// it takes. `rotate` is a panel's only on a panel: an inline element's own rotate is something else.
+const wchar_t *const kPanelAttributes[] = {L"anchor", L"size",  L"margin", L"offset-x", L"offset-y",       L"rotate",
+                                           L"enter", L"enter-delay", L"enter-duration", L"resize", L"label", L"extend"};
 
 Model ModelOf(const std::wstring &tag) {
     if (tag == L"div" || tag == L"p" || tag == L"button") return Model::Flow;
@@ -1747,7 +1748,7 @@ public:
             if (const Attribute *r = p->Find(L"resize"))
                 info.resize = r->literal == L"none" ? Resize::None : r->literal == L"free" ? Resize::Free : Resize::Scale;
             if (const Attribute *l = p->Find(L"label"); l && l->kind == Attribute::Kind::Literal) info.label = l->literal;
-            for (const wchar_t *name : {L"anchor", L"offset-x", L"offset-y", L"margin", L"size", L"width", L"height"})
+            for (const wchar_t *name : {L"anchor", L"offset-x", L"offset-y", L"margin", L"size", L"width", L"height", L"rotate"})
                 if (const Attribute *a = p->Find(name); a && a->kind == Attribute::Kind::Literal) info.written[name] = a->literal;
             out_->panels.push_back(std::move(info));
         }
@@ -3999,7 +4000,7 @@ private:
                 if (!CheckStyle(a, at, panel)) return false;
                 continue;
             }
-            if (OneOf(n, kPanelAttributes)) {
+            if (OneOf(n, kPanelAttributes) && (panel || n != L"rotate")) {
                 if (!panel) {
                     if (!(drawing && n == L"x")) return Fail(at, n + L" is a panel's: write it on a <div> at the top of the markup");
                 }

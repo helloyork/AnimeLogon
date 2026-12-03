@@ -154,7 +154,11 @@ public:
     // adjustments name them (p1, p1.l1.t1).
     struct Bound {
         std::wstring key;
-        D2D1_RECT_F rect{};
+        D2D1_RECT_F rect{};  // all it covers, turned or not
+        // A format 2 panel turned (skin::Panel::rotate): its box as if it were not turned, which it
+        // is turned `rotate` degrees clockwise about the middle of. Otherwise `rect`, and 0.
+        D2D1_RECT_F frame{};
+        float rotate = 0.0f;
         // A panel's point that is held at its anchor: at a left, centre or right anchor (x) and at
         // a top, middle or bottom one (y). Texts that hang and the last line's baseline mean this
         // is not the rectangle's edge or middle. Another column can line the lines up differently,
@@ -198,6 +202,7 @@ public:
     struct Glass {
         size_t panel = 0;  // in skin::Resolved::panels
         D2D1_ROUNDED_RECT area{};
+        float rotate = 0.0f;  // degrees clockwise about the middle of `area`
         float opacity = 1.0f;
         std::wstring filter;
     };
@@ -221,12 +226,17 @@ private:
         bool plate = false;
         D2D1_ELLIPSE backdropArea{};
         D2D1_ROUNDED_RECT plateArea{};
+        // A box panel turned (skin::Panel::rotate): how its backdrop is turned about the middle of the
+        // panel's box, in the target's pixels before the panel is moved. Identity otherwise.
+        D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();
         // The spectra, where they are in `text`'s pixels, and `live`, a bitmap of its size that
         // they are drawn into each frame.
         struct Spectrum {
             size_t audio = 0;        // in spectra_
             size_t line = 0, text = 0;
-            D2D1_RECT_F box{};
+            D2D1_RECT_F box{};  // in `text`'s pixels, or under `world` for a box panel's
+            // A box panel's: how its box is turned and moved into `text`'s pixels.
+            D2D1_MATRIX_3X2_F world = D2D1::IdentityMatrix();
             // Plain colours, or gradients from `start` to `end` (`linear`), mirrored beyond them.
             Microsoft::WRL::ComPtr<ID2D1Brush> fill, peak;
             bool linear = false;
@@ -239,6 +249,9 @@ private:
         // Words wider than their room scrolling round in it, drawn into `live` each frame too.
         struct Ticker {
             D2D1_RECT_F box{};  // the room, in `text`'s pixels
+            // Where the room is turned (in a turned panel, or an element turned by CSS): its outline in
+            // `text`'s pixels, which the words are cut to in place of `box`.
+            Microsoft::WRL::ComPtr<ID2D1Geometry> clip;
             Microsoft::WRL::ComPtr<IDWriteTextLayout> layout;
             Microsoft::WRL::ComPtr<ID2D1Brush> brush;
             float width = 0.0f;  // the words'
@@ -273,7 +286,10 @@ private:
         // Format 2 with HTML elements: each box with a backdrop-filter, where it is in the target's
         // pixels before the panel is moved, cut to its corners, and what it does to what is under it.
         struct Glass {
-            D2D1_ROUNDED_RECT area{};
+            D2D1_ROUNDED_RECT area{};  // under `turn`
+            // How the box is turned and moved into the target's pixels (before the panel is moved):
+            // its transforms and the panel's turn, with the panel's place.
+            D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();
             std::vector<css::Filter> filters;
         };
         std::vector<Glass> glasses;
@@ -483,6 +499,7 @@ private:
     struct Pane {
         D2D1_ROUNDED_RECT area{};
         Microsoft::WRL::ComPtr<ID2D1Image> made;
+        D2D1_MATRIX_3X2_F turn = D2D1::IdentityMatrix();  // how `area` is turned into the target's pixels
     };
     // Puts glass into `target`: within each pane's corners, once moved by `move`, what was under it
     // (`behind`, copied from `region`) gives way to what the pane makes of it, as much as `shown`. The

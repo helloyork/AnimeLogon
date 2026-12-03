@@ -631,7 +631,7 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                     for (const SkinView::Glass &g : preview_.Glasses()) {
                         const D2D1_RECT_F &a = g.area.rect;
                         glasses->push_back({i.id, D2D1::RectF(a.left + r.left, a.top + r.top, a.right + r.left, a.bottom + r.top),
-                                            g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter});
+                                            g.area.radiusX, g.area.radiusY, g.opacity, s, g.filter, g.rotate});
                     }
                 if (bounds)
                     for (const SkinView::Bound &b : placed) {
@@ -642,6 +642,8 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
                             placedAt.holdX[k] = b.holdX[k] + r.left;
                             placedAt.holdY[k] = b.holdY[k] + r.top;
                         }
+                        placedAt.frame = D2D1::RectF(b.frame.left + r.left, b.frame.top + r.top, b.frame.right + r.left, b.frame.bottom + r.top);
+                        placedAt.rotate = b.rotate;
                         bounds->push_back(placedAt);
                     }
             }
