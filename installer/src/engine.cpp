@@ -41,6 +41,7 @@
 #include "drives.h"
 #include "payload.h"
 #include "restart.h"
+#include "webview2.h"
 
 #pragma comment(lib, "mfuuid.lib")
 
@@ -1013,12 +1014,23 @@ Report Install(const std::wstring &targetDir, const InstallOptions &options) {
     if (tray == S_FALSE) ALOG(L"install: no shell on this desktop to start the icon in");
     else if (FAILED(tray)) ALOG(L"install: the icon was not started (0x%08lx)", (unsigned long)tray);
 
+    // The logon screen works without it; only the settings app needs it. Where Windows has none,
+    // Microsoft's bootstrapper installs it for the machine (webview2.h), which takes the network.
+    bool webView2 = WebView2RuntimePresent(targetDir, arch);
+    if (!webView2) {
+        at(0.97, "install.step.webview2");
+        std::wstring notInstalled;
+        e = webview2::Install(paths::DataDir() + L"\\webview2-setup", 10 * 60 * 1000, &notInstalled);
+        if (e == ERROR_SUCCESS) ALOG(L"install: Microsoft's bootstrapper installed the WebView2 runtime");
+        else ALOG(L"install: the WebView2 runtime was not installed: %s", notInstalled.c_str());
+        webView2 = WebView2RuntimePresent(targetDir, arch);
+    }
+
     r.ok = true;
     r.message = Tr(options.setupInApp && machine::SetupPending() ? "install.done_setup_in_app" : "install.done");
     if (!switchedOff.empty()) r.message += L"\n\n" + Tr("install.others_off", {{L"name", switchedOff}});
     if (options.progress) options.progress(1.0, Tr("install.step.done"));
-    // The logon screen works without it; only the settings app needs it.
-    if (!WebView2RuntimePresent(targetDir, arch)) {
+    if (!webView2) {
         ALOG(L"install: no WebView2 runtime");
         r.webView2Missing = true;
         r.message += L"\n\n" + Tr("install.no_webview2");

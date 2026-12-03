@@ -25,7 +25,7 @@ can place videos, widgets and other content on it.
 - ARM64 PCs: Windows 11
 - Administrator rights for installation
 - The Microsoft Edge WebView2 runtime for the AnimeLogon window. Windows 11 includes it;
-  on Windows 10 the installer says so if it is missing.
+  on Windows 10 the installer installs it if it is missing, which takes an internet connection.
 
 Windows N and KN editions are not supported.
 
@@ -94,6 +94,9 @@ and the number of themes in its menu changed.
   after a restart** is on by default: after a restart, such as for a Windows update, Windows no longer
   signs in and locks automatically. The setting is the Windows policy
   `DisableAutomaticRestartSignOn`; turning it off restores the value it had.
+- **The Microsoft Edge WebView2 runtime may be installed.** If Windows does not have it, the
+  installer downloads Microsoft's installer for it from `go.microsoft.com`, checks that Microsoft
+  signed it and runs it. Other apps use the runtime too, so uninstalling AnimeLogon leaves it.
 - **The system tray icon runs at sign-in.** The installer adds a startup entry for every account
   and uninstalling removes it. It can also be disabled under **Startup apps** in Task Manager.
 - **.altheme, .alcomp and .alplugin files open with AnimeLogon.** The installer registers the

@@ -134,6 +134,12 @@ target_sources(animelogon_tests PRIVATE lockstay_tests.cpp)
 # The installer taking back an uninstall's deletions at the next restart.
 target_sources(animelogon_tests PRIVATE restart_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/restart.cpp)
 target_include_directories(animelogon_tests PRIVATE ${PROJECT_SOURCE_DIR}/installer/src)
+# The installer's check that the WebView2 bootstrapper it downloads is Microsoft's, against the
+# WebView2 loader Microsoft signed.
+target_sources(animelogon_tests PRIVATE webview2_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/webview2.cpp)
+target_link_libraries(animelogon_tests PRIVATE winhttp wintrust crypt32)
+target_compile_definitions(animelogon_tests PRIVATE
+    "ANIMELOGON_WEBVIEW2_LOADER=\"${PROJECT_SOURCE_DIR}/vendor/webview2/x64/WebView2Loader.dll\"")
 # What install.exe carries against the list it was made from (installer/CMakeLists.txt), read out
 # of the install.exe this build made, and which architecture a machine gets.
 target_sources(animelogon_tests PRIVATE payload_tests.cpp ${PROJECT_SOURCE_DIR}/installer/src/payload.cpp)
