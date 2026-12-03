@@ -562,6 +562,33 @@ TEST(APackagesPicturesGoIntoTheLibraryUnderTheirDecodedIds) {
                                          dir, cancel, nullptr);
     CHECK(r.ok);
     CHECK(ReadAll(dir + L"\\pictures\\" + opaqueId + L"\\picture.bmp") == opaqueFile);
+    // Shown as the theme's name; numbered when the package carries more than one, in the order the
+    // theme's placements name them (the archive holds these two the other way round, by id).
+    auto nameOf = [](const std::wstring &folder) {
+        const std::vector<uint8_t> ini = ReadAll(folder + L"\\file.ini");
+        files::File f;
+        return files::Parse(std::string_view((const char *)ini.data(), ini.size()), &f) ? f.name : std::wstring();
+    };
+    CHECK(nameOf(dir + L"\\pictures\\" + opaqueId) == L"Photos.png");
+    {
+        const std::vector<uint8_t> other = Pixels(16, 16, 200, 30, 30, 255);
+        const std::vector<uint8_t> otherFile = PictureFile(16, 16, other);
+        const std::wstring otherId = Sha256Of(otherFile.data(), otherFile.size());
+        theme::Theme two = PhotoTheme(opaqueId);
+        theme::Instance next{L"clock2", L"clock", true, {}};
+        next.sets[L"photo"] = otherId;
+        two.components.push_back(next);
+        CHECK(otherId < opaqueId);
+        const std::wstring both = ImportDir(root);
+        CHECK(staging::Package(PackageOf(root, two,
+                                         {{"pictures/" + ToUtf8(opaqueId) + ".png", L"", png(32, 24, opaque)},
+                                          {"pictures/" + ToUtf8(otherId) + ".png", L"", png(16, 16, other)}}),
+                               both, cancel, nullptr)
+                  .ok);
+        const std::wstring first = nameOf(both + L"\\pictures\\" + opaqueId), second = nameOf(both + L"\\pictures\\" + otherId);
+        if (first != L"Photos 1.png" || second != L"Photos 2.png") std::printf("  named \"%ls\" and \"%ls\"\n", first.c_str(), second.c_str());
+        CHECK(first == L"Photos 1.png" && second == L"Photos 2.png");
+    }
     store::PackageResult pr;
     CHECK(store::CommitPackage(t, dir, &pr) == commit::kOk);
     CHECK(ReadAll(store::In(t, files::PicturePath(opaqueId))) == opaqueFile);
