@@ -3,7 +3,7 @@
 // AnimeLogon worked it out from the component itself (common/src/capabilities.cpp), grouped by
 // component. Install goes on to the administrator's prompt; closing the dialog any other way
 // installs nothing (app/src/host.cpp ConfirmCapabilities).
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
 // The words of each line are under capability.<id> and capability.<id>.detail, one pair a row of
 // capabilities.cpp's table: a new row needs only its words.
@@ -56,6 +56,12 @@ export function AuthorWords({ items }: { items: { what?: string; words: string }
 
 export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'capabilities' }> }) {
   const answered = useRef(false);
+  // Cancel takes the focus as the dialog opens, as it did before the dots were the first thing that
+  // could: the safe answer, not the author's words. Fluent's dialog puts the focus on the first
+  // focusable element in an effect of its own, which runs before this one.
+  useEffect(() => {
+    document.querySelector<HTMLButtonElement>('.capabilities-cancel')?.focus();
+  }, []);
   const answer = (accept: boolean) => {
     if (answered.current) return;
     answered.current = true;
@@ -110,7 +116,7 @@ export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'cap
             </div>
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => answer(false)}>{t('button.cancel')}</Button>
+            <Button className="capabilities-cancel" onClick={() => answer(false)}>{t('button.cancel')}</Button>
             <Button variant="primary" shield onClick={() => answer(true)}>{t('capabilities.install')}</Button>
           </DialogActions>
         </DialogBody>
