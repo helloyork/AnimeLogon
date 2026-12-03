@@ -389,6 +389,7 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
     w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
     w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
+    if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
     w.Member(L"filter", g.filter).EndObject();
 }
 
@@ -1099,6 +1100,12 @@ void Host::SendPreview(int seq) {
             for (float x : b.holdX) w.Number(x);
             for (float y : b.holdY) w.Number(y);
             w.EndArray();
+        }
+        // A turned panel: its box as if it were not turned, and how far it is turned about its middle;
+        // left, top, right and bottom are then all it covers.
+        if (b.rotate != 0.0f) {
+            w.Key(L"frame").BeginArray().Number(b.frame.left).Number(b.frame.top).Number(b.frame.right).Number(b.frame.bottom).EndArray();
+            w.Member(L"rotate", (double)b.rotate);
         }
         w.EndObject();
     }
@@ -2167,7 +2174,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
                     std::vector<Glass> glasses;
                     for (const SkinView::Glass &g : glass)
-                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter});
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
                     glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }

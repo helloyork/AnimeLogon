@@ -1013,12 +1013,13 @@ function EnterFields({ instId, pk }: { instId: string; pk: string }) {
 
 const POSITION_VIEW = (unit: string): View => ({ factor: 1, digits: 1, unit: () => unit });
 
-// Where a panel is: where the middle of its box is, in percent of its display. The anchor
-// follows the position, as it does for a drag, and is never shown; lining a panel up with the
+// Where a panel is: where the middle of its box is, in percent of its display, and for a component's
+// panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage). The
+// anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
-// display's edges is folded under a link. While the panel is dragged or resized on the stage, the fields
-// show where it is going. A position may carry it partly past the display's edges, as long as a
-// quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
+// display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
+// the fields show where it is going. A position may carry it partly past the display's edges, as long
+// as a quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
 function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const draft = useDraft(instId);
   const [, redraw] = useReducer((x: number) => x + 1, 0);
@@ -1040,6 +1041,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   };
   const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
+  const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
   return (
     <div className="props">
       {instId === 'wallpaper' && !plugged && (
@@ -1056,6 +1058,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
             write={(v, gesture) => put(null, v, gesture)} onReset={reset} />
         </>
       )}
+      {turn && <AdjustmentField instId={instId} a={{ ...turn, value: draft?.[turn.key] ?? turn.value }} onReset={() => clearValues(instId, [turn.key])} />}
       {!full && (margin || modified) && (
         <div className="pmore">
           {margin && (

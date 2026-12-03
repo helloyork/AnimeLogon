@@ -573,6 +573,10 @@ struct Panel {
     // panel over what is under it.
     bool free = false;
     float width = 0.0f, height = 0.0f;
+    // Format 2: degrees the whole panel is turned clockwise about the middle of its box, which a
+    // person can always set (alc::IsPlacement). Its anchor and offsets place the box as if it were
+    // not turned, so turning it never moves it.
+    float rotate = 0.0f;
     float glass = 0.0f;
     Blend blend = Blend::Normal;
     Live live;
