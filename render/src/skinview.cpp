@@ -3078,6 +3078,68 @@ bool SkinView::Reach(size_t slot, D2D1_RECT_F *area) const {
     return any;
 }
 
+namespace {
+
+// CSS `filters` as a browser's backdrop-filter takes them, their lengths in pixels by `px`; a
+// drop-shadow without a colour of its own is transparent, as Composite draws it under glass (no
+// currentColor there).
+std::wstring FilterText(const std::vector<css::Filter> &filters, const std::function<float(const css::Length &)> &px) {
+    std::wstring out;
+    wchar_t one[192];
+    for (const css::Filter &f : filters) {
+        using Kind = css::Filter::Kind;
+        switch (f.kind) {
+        case Kind::Blur: swprintf_s(one, L"blur(%.2fpx)", std::max(0.0f, px(f.radius))); break;
+        case Kind::Brightness: swprintf_s(one, L"brightness(%.4f)", f.amount); break;
+        case Kind::Contrast: swprintf_s(one, L"contrast(%.4f)", f.amount); break;
+        case Kind::Grayscale: swprintf_s(one, L"grayscale(%.4f)", f.amount); break;
+        case Kind::HueRotate: swprintf_s(one, L"hue-rotate(%.3fdeg)", f.amount); break;
+        case Kind::Invert: swprintf_s(one, L"invert(%.4f)", f.amount); break;
+        case Kind::Opacity: swprintf_s(one, L"opacity(%.4f)", f.amount); break;
+        case Kind::Saturate: swprintf_s(one, L"saturate(%.4f)", f.amount); break;
+        case Kind::Sepia: swprintf_s(one, L"sepia(%.4f)", f.amount); break;
+        case Kind::DropShadow: {
+            const css::Color c = f.shadow.currentColor ? css::Color{} : f.shadow.color;
+            swprintf_s(one, L"drop-shadow(%.2fpx %.2fpx %.2fpx rgba(%d, %d, %d, %.4f))", px(f.shadow.x), px(f.shadow.y),
+                       std::max(0.0f, px(f.shadow.blur)), (int)std::lround(c.r * 255.0f), (int)std::lround(c.g * 255.0f),
+                       (int)std::lround(c.b * 255.0f), c.a);
+            break;
+        }
+        default: continue;
+        }
+        if (!out.empty()) out += L' ';
+        out += one;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<SkinView::Glass> SkinView::Glasses(size_t slot) const {
+    std::vector<Glass> out;
+    if (slot >= slots_.size()) return out;
+    const Slot &s = slots_[slot];
+    for (size_t i = 0; i < s.panels.size() && i < drawn_.panels.size(); ++i) {
+        const Built &b = s.panels[i];
+        const skin::Panel &panel = drawn_.panels[i];
+        if (!b.text) continue;
+        const float shown = std::clamp(panel.opacity * panel.live.fade, 0.0f, 1.0f);
+        if (shown <= 0.0f) continue;
+        const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)s.width, (float)s.height); };
+        // As Composite draws them: the boxes' glass, then the ready-made backdrop's.
+        for (const Built::Glass &g : b.glasses) {
+            const std::wstring filter = FilterText(g.filters, px);
+            if (!filter.empty()) out.push_back({i, g.area, shown, filter});
+        }
+        if (b.glass && b.plate && panel.glass > 0.0f) {
+            wchar_t blur[48];
+            swprintf_s(blur, L"blur(%.2fpx)", std::max(0.5f, panel.glass * b.px / 2.0f));
+            out.push_back({i, b.plateArea, shown, blur});
+        }
+    }
+    return out;
+}
+
 bool SkinView::Stale(const Built &b, size_t i) const {
     if (i >= drawn_.panels.size() || i >= words_.size() || b.words != words_[i]) return true;
     // What is laid over the target as a whole -- the panel's opacity, and how far in or out it
@@ -3128,18 +3190,34 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
                                           (UINT32)std::clamp(std::floor(moved.top), 0.0f, (float)targetSize.height),
                                           (UINT32)std::clamp(std::ceil(moved.right), 0.0f, (float)targetSize.width),
                                           (UINT32)std::clamp(std::ceil(moved.bottom), 0.0f, (float)targetSize.height));
-    // What is under it as it is now, copied out of the target (which cannot be drawn from).
-    auto copyUnder = [&]() -> ComPtr<ID2D1Bitmap1> {
-        if (under.right <= under.left || under.bottom <= under.top) return nullptr;
+    // What is under `region` as it is now, copied out of the target (which cannot be drawn from).
+    auto copyOf = [&](const D2D1_RECT_U &region) -> ComPtr<ID2D1Bitmap1> {
+        if (region.right <= region.left || region.bottom <= region.top) return nullptr;
         ComPtr<ID2D1Bitmap1> copy;
         const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, target->GetPixelFormat());
         dc_->EndDraw();
         const D2D1_POINT_2U origin = D2D1::Point2U(0, 0);
-        const bool copied = SUCCEEDED(dc_->CreateBitmap(D2D1::SizeU(under.right - under.left, under.bottom - under.top), nullptr, 0,
-                                                        &props, &copy)) &&
-                            SUCCEEDED(copy->CopyFromBitmap(&origin, target, &under));
+        const bool copied = SUCCEEDED(dc_->CreateBitmap(D2D1::SizeU(region.right - region.left, region.bottom - region.top), nullptr,
+                                                        0, &props, &copy)) &&
+                            SUCCEEDED(copy->CopyFromBitmap(&origin, target, &region));
         dc_->BeginDraw();
         return copied ? copy : nullptr;
+    };
+    auto copyUnder = [&]() { return copyOf(under); };
+    // For glass: what is under `areas` once moved, and as far round them as a blur `reach` pixels
+    // wide gathers from, so that its edges are made of what is really beside them rather than of the
+    // copy's own edge; inside the target.
+    auto glassRegion = [&](const std::vector<D2D1_RECT_F> &areas, float reach) {
+        D2D1_RECT_F all = D2D1::RectF(FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX);
+        for (const D2D1_RECT_F &a : areas) {
+            const D2D1_RECT_F m = Moved(a, move);
+            all = D2D1::RectF(std::min(all.left, m.left), std::min(all.top, m.top), std::max(all.right, m.right), std::max(all.bottom, m.bottom));
+        }
+        const float pad = std::ceil(reach) + 2.0f;
+        return D2D1::RectU((UINT)std::clamp(std::floor(all.left - pad), 0.0f, (float)targetSize.width),
+                           (UINT)std::clamp(std::floor(all.top - pad), 0.0f, (float)targetSize.height),
+                           (UINT)std::clamp(std::ceil(all.right + pad), 0.0f, (float)targetSize.width),
+                           (UINT)std::clamp(std::ceil(all.bottom + pad), 0.0f, (float)targetSize.height));
     };
     // Everything the panel draws, in the target's pixels before it is moved: from the image of it
     // made at rest where that comes out as drawing it afresh would (Lands) -- unmoved, or moved by
@@ -3157,43 +3235,40 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
     // Format 2 boxes with a backdrop-filter: what is under each, through its filters, cut to its
     // corners, under the panel's ink.
     if (!b.glasses.empty()) {
-        if (const ComPtr<ID2D1Bitmap1> behind = copyUnder()) {
-            for (const Built::Glass &g : b.glasses) {
-                ComPtr<ID2D1RoundedRectangleGeometry> corners;
-                if (!factory_ || FAILED(factory_->CreateRoundedRectangleGeometry(g.area, &corners))) continue;
-                std::vector<ComPtr<ID2D1Effect>> chain;
-                const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)targetSize.width, (float)targetSize.height); };
-                const ComPtr<ID2D1Image> image = parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true);
-                dc_->SetTransform(move);
-                dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), corners.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                                      D2D1::IdentityMatrix(), shown),
-                               nullptr);
-                dc_->SetTransform(D2D1::IdentityMatrix());
-                dc_->DrawImage(image.Get(), D2D1::Point2F((float)under.left, (float)under.top));
-                dc_->PopLayer();
+        const auto px = [&](const css::Length &l) { return l.Px(b.px, 0.0f, (float)targetSize.width, (float)targetSize.height); };
+        // How far the filters gather from: three of a blur's standard deviations, and a drop
+        // shadow's offset and blur.
+        float reach = 0.0f;
+        std::vector<D2D1_RECT_F> areas;
+        for (const Built::Glass &g : b.glasses) {
+            areas.push_back(g.area.rect);
+            for (const css::Filter &f : g.filters) {
+                if (f.kind == css::Filter::Kind::Blur) reach = std::max(reach, 3.0f * px(f.radius));
+                else if (f.kind == css::Filter::Kind::DropShadow)
+                    reach = std::max(reach, std::abs(px(f.shadow.x)) + std::abs(px(f.shadow.y)) + 1.5f * px(f.shadow.blur));
             }
+        }
+        const D2D1_RECT_U region = glassRegion(areas, reach);
+        if (const ComPtr<ID2D1Bitmap1> behind = copyOf(region)) {
+            std::vector<ComPtr<ID2D1Effect>> chain;
+            std::vector<Pane> panes;
+            for (const Built::Glass &g : b.glasses)
+                panes.push_back({g.area, parts::Filters(dc_.Get(), behind.Get(), g.filters, px, css::Color{}, &chain, true)});
+            Glaze(target, behind.Get(), region, panes, move, shown);
         }
     }
 
     // Glass: what is under the plate, blurred, cut to the plate, under its tint.
     if (b.glass && b.plate && panel.glass > 0.0f) {
-        if (const ComPtr<ID2D1Bitmap1> behind = copyUnder()) {
-            ComPtr<ID2D1Effect> blur;
-            ComPtr<ID2D1RoundedRectangleGeometry> plate;
-            if (SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur)) && factory_ &&
-                SUCCEEDED(factory_->CreateRoundedRectangleGeometry(b.plateArea, &plate))) {
-                blur->SetInput(0, behind.Get());
-                blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.5f, panel.glass * b.px / 2.0f));
-                blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
-                dc_->SetTransform(move);
-                dc_->PushLayer(D2D1::LayerParameters1(D2D1::InfiniteRect(), plate.Get(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-                                                      D2D1::IdentityMatrix(), shown),
-                               nullptr);
-                // Drawn back where it was copied from, whatever the panel's own move.
-                dc_->SetTransform(D2D1::IdentityMatrix());
-                dc_->DrawImage(blur.Get(), D2D1::Point2F((float)under.left, (float)under.top));
-                dc_->PopLayer();
-            }
+        const D2D1_RECT_U region = glassRegion({b.plateArea.rect}, 3.0f * std::max(0.5f, panel.glass * b.px / 2.0f));
+        ComPtr<ID2D1Effect> blur;
+        if (const ComPtr<ID2D1Bitmap1> behind = copyOf(region); behind && SUCCEEDED(dc_->CreateEffect(CLSID_D2D1GaussianBlur, &blur))) {
+            blur->SetInput(0, behind.Get());
+            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, std::max(0.5f, panel.glass * b.px / 2.0f));
+            blur->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
+            ComPtr<ID2D1Image> made;
+            blur->GetOutput(&made);
+            Glaze(target, behind.Get(), region, {{b.plateArea, made}}, move, shown);
         }
     }
 
@@ -3237,6 +3312,75 @@ void SkinView::Composite(ID2D1Bitmap1 *target, Built &b, size_t i, float opacity
     paint();
     if (layered) dc_->PopLayer();
     dc_->SetTransform(D2D1::IdentityMatrix());
+}
+
+void SkinView::Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U &region, const std::vector<Pane> &panes,
+                     const D2D1_MATRIX_3X2_F &move, float shown) {
+    if (panes.empty() || region.right <= region.left || region.bottom <= region.top) return;
+    // Each pane's corners where they are now, in the region's pixels: masks, drawn apart from the
+    // target, which is given back after.
+    std::vector<ComPtr<ID2D1CommandList>> masks;
+    ComPtr<ID2D1SolidColorBrush> white;
+    dc_->EndDraw();
+    if (SUCCEEDED(dc_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f), &white)))
+        for (const Pane &p : panes) {
+            ComPtr<ID2D1CommandList> mask;
+            if (FAILED(dc_->CreateCommandList(&mask))) break;
+            dc_->SetTarget(mask.Get());
+            dc_->BeginDraw();
+            dc_->SetTransform(move * D2D1::Matrix3x2F::Translation(-(float)region.left, -(float)region.top));
+            dc_->FillRoundedRectangle(p.area, white.Get());
+            dc_->EndDraw();
+            if (FAILED(mask->Close())) break;
+            masks.push_back(mask);
+        }
+    dc_->SetTarget(target);
+    dc_->BeginDraw();
+    dc_->SetTransform(D2D1::IdentityMatrix());
+    if (masks.size() != panes.size()) return;
+
+    // What was under it, made into each pane's glass within its corners, as much as it shows:
+    // under * (1 - shown * mask) + made * shown * mask, one pane after another.
+    std::vector<ComPtr<ID2D1Effect>> chain;
+    auto effect = [&](const CLSID &clsid) -> ID2D1Effect * {
+        ComPtr<ID2D1Effect> e;
+        if (FAILED(dc_->CreateEffect(clsid, &e))) return nullptr;
+        chain.push_back(e);
+        return e.Get();
+    };
+    ComPtr<ID2D1Image> result = behind;
+    for (size_t i = 0; i < panes.size(); ++i) {
+        ComPtr<ID2D1Image> mask = masks[i];
+        if (shown < 1.0f) {
+            ID2D1Effect *faded = effect(CLSID_D2D1ColorMatrix);
+            if (!faded) return;
+            faded->SetInput(0, masks[i].Get());
+            faded->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX,
+                            D2D1::Matrix5x4F(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, shown, 0, 0, 0, 0));
+            faded->GetOutput(&mask);
+        }
+        ID2D1Effect *kept = effect(CLSID_D2D1Composite), *laid = effect(CLSID_D2D1Composite), *sum = effect(CLSID_D2D1Composite);
+        if (!kept || !laid || !sum) return;
+        kept->SetInput(0, result.Get());  // what is there, less where the pane goes
+        kept->SetInput(1, mask.Get());
+        kept->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_DESTINATION_OUT);
+        laid->SetInput(0, mask.Get());  // the pane's glass, only where it goes
+        laid->SetInput(1, panes[i].made.Get());
+        laid->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_SOURCE_IN);
+        sum->SetInputEffect(0, kept);
+        sum->SetInputEffect(1, laid);
+        sum->SetValue(D2D1_COMPOSITE_PROP_MODE, D2D1_COMPOSITE_MODE_PLUS);
+        ComPtr<ID2D1Image> out;
+        sum->GetOutput(&out);
+        result = out;
+    }
+    // Copying is unbounded (it would clear all the target outside the image): held to the region.
+    const D2D1_RECT_F whole = D2D1::RectF(0.0f, 0.0f, (float)(region.right - region.left), (float)(region.bottom - region.top));
+    dc_->PushAxisAlignedClip(D2D1::RectF((float)region.left, (float)region.top, (float)region.right, (float)region.bottom),
+                             D2D1_ANTIALIAS_MODE_ALIASED);
+    dc_->DrawImage(result.Get(), D2D1::Point2F((float)region.left, (float)region.top), whole, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                   D2D1_COMPOSITE_MODE_SOURCE_COPY);
+    dc_->PopAxisAlignedClip();
 }
 
 void SkinView::PaintPanel(const Built &b, const skin::Panel &panel) {

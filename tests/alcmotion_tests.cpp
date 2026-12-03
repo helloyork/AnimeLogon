@@ -1556,6 +1556,90 @@ TEST(alcmotion_glass_blurs_and_blend_mixes_what_is_under) {
     CHECK(black[2] < 20 && black[1] < 20);
 }
 
+TEST(alcmotion_glass_over_nothing_takes_the_place_of_what_is_under_it) {
+    // Drawn over nothing, as the settings app draws a layer of components for a wallpaper it plays
+    // itself: under the glass, stripes of white and of nothing. The glass takes their place with
+    // their blur, an even half-white, rather than laying it over them, through which the white
+    // stripes would still show.
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (UINT y = 0; y < 360; ++y)
+        for (UINT x = 1; x < 640; x += 2) {
+            uint8_t *p = &background.bgra[((size_t)y * 640 + x) * 4];
+            p[0] = p[1] = p[2] = p[3] = 255;
+        }
+    SkinPreview preview;
+    const auto c = Compile(L"<div anchor=\"center\" size=\"10\" style=\"padding: 1em 2em; backdrop-filter: blur(0.15em)\">"
+                           L"<p style=\"color: #FF0000\">.</p></div>");
+    Picture out;
+    std::vector<SkinView::Bound> bounds;
+    CHECK(c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true,
+                              ClockStyle{}, kUs, Friday(), &out, &bounds, true) &&
+          !bounds.empty());
+    if (bounds.empty()) return;
+    const D2D1_RECT_F p = bounds[0].rect;
+    const int y = (int)std::lround((p.top + p.bottom) / 2), x = (int)std::lround(p.left + 0.5f * 36);
+    if (y > 0 && y < 360 && x > 1 && x < 638) {
+        const uint8_t *a = &out.bgra[((size_t)y * 640 + x) * 4], *b = &out.bgra[((size_t)y * 640 + x + 1) * 4];
+        if (std::abs((int)a[3] - (int)b[3]) >= 40) std::printf("  glass over nothing: alpha %d beside %d\n", a[3], b[3]);
+        CHECK(std::abs((int)a[3] - (int)b[3]) < 40 && a[3] > 80 && a[3] < 180);
+    } else {
+        CHECK(false);
+    }
+    // Far from it, the stripes as they were.
+    CHECK(out.bgra[(10 * 640 + 10) * 4 + 3] == 0 && out.bgra[(10 * 640 + 11) * 4 + 3] == 255);
+}
+
+TEST(alcmotion_glass_is_told_and_gathers_from_beside_it) {
+    // A box of glass on black: told where it is, with its corners and its filters in pixels, for a
+    // page that lays a picture of it over a wallpaper of its own (SkinView::Glasses).
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    SkinPreview preview;
+    const auto c = Compile(L"<div anchor=\"center\" size=\"10\" style=\"padding: 1em 2em; border-radius: 0.5em; "
+                           L"backdrop-filter: blur(0.5em) saturate(1.5)\"><p style=\"color: #FF0000\">.</p></div>");
+    auto draw = [&](Picture *out, std::vector<SkinView::Bound> *bounds) {
+        return c && preview.Render(background, std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{}), true,
+                                   ClockStyle{}, kUs, Friday(), out, bounds);
+    };
+    Picture out;
+    std::vector<SkinView::Bound> bounds;
+    CHECK(draw(&out, &bounds) && !bounds.empty());
+    if (bounds.empty()) return;
+    const D2D1_RECT_F box = bounds[0].rect;
+    const std::vector<SkinView::Glass> told = preview.Glasses();
+    CHECK(told.size() == 1);
+    if (told.size() == 1) {
+        const D2D1_RECT_F &g = told[0].area.rect;
+        CHECK(std::abs(g.left - box.left) < 1.0f && std::abs(g.top - box.top) < 1.0f && std::abs(g.right - box.right) < 1.0f &&
+              std::abs(g.bottom - box.bottom) < 1.0f);
+        // The panel's em is 10 % of 360 pixels.
+        CHECK(std::abs(told[0].area.radiusX - 18.0f) < 0.01f && std::abs(told[0].area.radiusY - 18.0f) < 0.01f);
+        CHECK(told[0].filter == L"blur(18.00px) saturate(1.5000)");
+        CHECK(told[0].opacity == 1.0f);
+    }
+
+    // White beside its left edge, black under it: the blur gathers the white into the glass's own
+    // edge, as it would from anything beside it, rather than stopping at the edge.
+    const int left = (int)std::lround(box.left), middle = (int)std::lround((box.top + box.bottom) / 2);
+    for (UINT y = 0; y < 360; ++y)
+        for (int x = 0; x < left && x < 640; ++x) {
+            uint8_t *p = &background.bgra[((size_t)y * 640 + x) * 4];
+            p[0] = p[1] = p[2] = 255;
+        }
+    CHECK(draw(&out, nullptr));
+    if (left + 2 < 640 && middle > 0 && middle < 360) {
+        const uint8_t *edge = &out.bgra[((size_t)middle * 640 + left + 2) * 4];
+        if (edge[1] <= 60) std::printf("  glass: %d just inside the edge, beside white\n", edge[1]);
+        CHECK(edge[1] > 60);
+    }
+}
+
 TEST(alcmotion_images_fit_and_mask) {
     // Images come from the component's folder; here a red strip 4:1 drawn into a square box.
     struct Strip : alc::Images {

@@ -181,6 +181,20 @@ public:
     // Everything the panels last drawn in `slot` can touch -- their ink, shadows and backdrops --
     // in the target's pixels. False when nothing was drawn.
     bool Reach(size_t slot, D2D1_RECT_F *area) const;
+    // The glass of the panels last drawn in `slot`, in the order drawn: each box with a
+    // backdrop-filter, and each ready-made backdrop's blurred plate, where it is at rest in the
+    // target's pixels with its corners, how visible its panel was drawn, and what it does to what is
+    // under it as CSS, its lengths in the target's pixels ("blur(24.00px) saturate(1.8000)"). Drawn
+    // over nothing (a layer for a picture drawn elsewhere), glass shows nothing of what will be under
+    // it: the settings app's page draws these over the wallpaper it plays itself, with the browser's
+    // own backdrop-filter, beneath the layer.
+    struct Glass {
+        size_t panel = 0;  // in skin::Resolved::panels
+        D2D1_ROUNDED_RECT area{};
+        float opacity = 1.0f;
+        std::wstring filter;
+    };
+    std::vector<Glass> Glasses(size_t slot) const;
     // The GPU memory the images kept of its panels at rest take (Built::composed, reflected), in
     // every slot, in bytes (tests, measurements).
     size_t ComposedBytes() const;
@@ -457,6 +471,20 @@ private:
     bool Stale(const Built &built, size_t panel) const;
     // Draws one built panel onto the target being drawn, as far in and as faded as it is.
     void Composite(ID2D1Bitmap1 *target, Built &b, size_t panel, float opacity);
+    // A pane of glass: where it is at rest in the target's pixels, with its corners, and what it makes
+    // of what is under it, an image in the pixels of the region copied from under it.
+    struct Pane {
+        D2D1_ROUNDED_RECT area{};
+        Microsoft::WRL::ComPtr<ID2D1Image> made;
+    };
+    // Puts glass into `target`: within each pane's corners, once moved by `move`, what was under it
+    // (`behind`, copied from `region`) gives way to what the pane makes of it, as much as `shown`. The
+    // region is worked out whole and copied back, rather than the glass laid over what was there, so
+    // that where the target has no wallpaper under it (a layer for a picture drawn elsewhere) what was
+    // under the glass does not show through its blurred self. Called between BeginDraw and EndDraw on
+    // `target`, with no layer pushed; the transform is left as the identity.
+    void Glaze(ID2D1Bitmap1 *target, ID2D1Image *behind, const D2D1_RECT_U &region, const std::vector<Pane> &panes,
+               const D2D1_MATRIX_3X2_F &move, float shown);
     // Everything a built panel draws but its glass, in the target's pixels before it is moved: its
     // backdrop, the layer under its words, the shadows of its words and of its moving parts, and
     // both, onto whatever is being drawn, through the transform set.
