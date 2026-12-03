@@ -9,6 +9,10 @@
 
 namespace clocktext {
 
+// The SID of the person signed in at the console, as their hive is named under HKU; false when
+// nobody is. Also what the graphics card is chosen by (lockgpu.h).
+bool ConsoleUserSid(std::wstring *out);
+
 // The console user's regional format, else the remembered one, else the system's.
 animelogon::RegionalFormat UserFormat();
 

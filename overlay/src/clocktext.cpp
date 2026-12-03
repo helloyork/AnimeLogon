@@ -11,6 +11,23 @@
 #include "animelogon/secure.h"
 
 namespace clocktext {
+
+bool ConsoleUserSid(std::wstring *out) {
+    const DWORD session = WTSGetActiveConsoleSessionId();
+    HANDLE token = nullptr;
+    if (session == 0xFFFFFFFF || !WTSQueryUserToken(session, &token)) return false;
+    std::vector<BYTE> user(256);
+    DWORD need = 0;
+    bool ok = GetTokenInformation(token, TokenUser, user.data(), (DWORD)user.size(), &need) != FALSE;
+    CloseHandle(token);
+    if (!ok) return false;
+    LPWSTR sid = nullptr;
+    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid, &sid)) return false;
+    *out = sid;
+    LocalFree(sid);
+    return true;
+}
+
 namespace {
 
 using animelogon::RegionalFormat;
@@ -29,24 +46,6 @@ std::wstring ReadString(HKEY key, const wchar_t *name) {
 
 bool Usable(const RegionalFormat &f) {
     return IsValidLocaleName(f.locale.c_str()) && !f.shortTime.empty() && !f.longDate.empty();
-}
-
-// The SID of the person signed in at the console, as their hive is named under HKU; false when
-// nobody is.
-bool ConsoleUserSid(std::wstring *out) {
-    const DWORD session = WTSGetActiveConsoleSessionId();
-    HANDLE token = nullptr;
-    if (session == 0xFFFFFFFF || !WTSQueryUserToken(session, &token)) return false;
-    std::vector<BYTE> user(256);
-    DWORD need = 0;
-    bool ok = GetTokenInformation(token, TokenUser, user.data(), (DWORD)user.size(), &need) != FALSE;
-    CloseHandle(token);
-    if (!ok) return false;
-    LPWSTR sid = nullptr;
-    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER *>(user.data())->User.Sid, &sid)) return false;
-    *out = sid;
-    LocalFree(sid);
-    return true;
 }
 
 // The Chinese, Japanese or Korean language first in the language list of the hive HKU\<name>

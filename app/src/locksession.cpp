@@ -11,6 +11,7 @@
 
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
+#include "animelogon/gpu.h"
 #include "animelogon/log.h"
 
 // The logon screen's own pieces (overlay/src), as component_dev runs them too.
@@ -300,9 +301,13 @@ bool LockSession::Open(std::vector<LivePlacement> placements, UINT width, UINT h
     if (!width || !height) return false;
     width_ = width;
     height_ = height;
+    // On the graphics card the lock screen draws on (gpu.h), else Windows' default, else WARP.
+    if (const ComPtr<IDXGIAdapter1> card = animelogon::gpu::ForThisPerson())
+        D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                          D3D11_SDK_VERSION, m.device.ReleaseAndGetAddressOf(), nullptr, m.context.ReleaseAndGetAddressOf());
     for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
-        if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-                                        m.device.ReleaseAndGetAddressOf(), nullptr, m.context.ReleaseAndGetAddressOf())))
+        if (m.device || SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                                    m.device.ReleaseAndGetAddressOf(), nullptr, m.context.ReleaseAndGetAddressOf())))
             break;
     if (!m.device || !m.layer.Init(m.device.Get())) return false;
     m.layer.SetSession(true, user);

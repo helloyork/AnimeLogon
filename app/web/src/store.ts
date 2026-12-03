@@ -80,7 +80,7 @@ export interface State {
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], feedLocked: false, elevated: false },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', update: { state: 'checking', version: '', host: '', link: false }, scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], gpus: [], gpuAuto: '', gpuWindows: 'none', feedLocked: false, elevated: false },
   lib: null,
   open: null,
   clock: '',
@@ -581,7 +581,7 @@ export function writeFeed(component: string, key: string, value: FeedValue | nul
 export const setLanguage = (tag: string) => send('language', { tag });
 // The project's pages and the licences, by name (app/src/host.cpp opens them). `update` and
 // `updatePage` are the newer version's setup program and release page, where the check found them.
-export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames') => send('link', { to });
+export const openLink = (to: 'home' | 'issues' | 'releases' | 'update' | 'updatePage' | 'license' | 'notices' | 'geonames' | 'graphics') => send('link', { to });
 // The check for a newer version, on or off; turned on, it asks now.
 export const setCheckUpdates = (on: boolean) => send('checkUpdates', { on });
 // Wallpaper Engine's video wallpapers, looked for afresh each time they are shown: as new themes,

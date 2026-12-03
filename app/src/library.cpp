@@ -11,6 +11,7 @@
 #include "animelogon/autocolor.h"
 #include "animelogon/capabilities.h"
 #include "animelogon/clock.h"
+#include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/package.h"
@@ -1588,6 +1589,12 @@ bool Library::SetGlobal(const std::wstring &key, const std::wstring &value) {
         if (value == L"auto") set_.render.videoMemory = 0, ok = true;
         else if ((ok = Number(value, &v) && v == std::floor(v) && v >= kVideoMemoryMin && v <= kVideoMemoryMax))
             set_.render.videoMemory = (int)v;
+    } else if (key == L"render.gpu") {
+        // `auto`, or a card's id (gpu.h); one this computer does not have is kept, as settings.ini keeps it.
+        std::wstring id = value;
+        for (wchar_t &c : id) c = (wchar_t)towlower(c);
+        if (value == L"auto") set_.render.gpu.clear(), ok = true;
+        else if ((ok = gpu::IsId(id))) set_.render.gpu = id;
     } else if (key == L"render.particles") {
         double v = 0;
         if ((ok = Number(value, &v) && v == std::floor(v) && v >= kParticlesMin && v <= kParticlesMax))
@@ -1828,7 +1835,8 @@ void Library::WriteLibrary(json::Writer &w) const {
         if (Entry(id)) w.String(id);
     w.EndArray();
     // How the wallpaper and the components are drawn: frame rates as settings.ini writes them, the
-    // wallpaper's then the components', video memory in MB (0 for auto).
+    // wallpaper's then the components', video memory in MB (0 for auto), and the graphics card (`auto`
+    // or its id, gpu.h).
     w.Key(L"render").BeginObject();
     w.Member(L"quality", ToString(set_.render.quality)).Member(L"fps", RenderFpsText(set_.render.fps));
     w.Member(L"fpsBattery", RenderFpsText(set_.render.fpsOnBattery)).Member(L"fpsSaver", RenderFpsText(set_.render.fpsOnSaver));
@@ -1836,6 +1844,7 @@ void Library::WriteLibrary(json::Writer &w) const {
     w.Member(L"componentFpsBattery", RenderFpsText(set_.render.componentFpsOnBattery));
     w.Member(L"componentFpsSaver", RenderFpsText(set_.render.componentFpsOnSaver));
     w.Member(L"videoMemory", set_.render.videoMemory).Member(L"particles", set_.render.particles);
+    w.Member(L"gpu", set_.render.gpu.empty() ? std::wstring(L"auto") : set_.render.gpu);
     w.EndObject();
     w.Key(L"rotation").BeginObject();
     w.Member(L"on", set_.rotation).Member(L"trigger", ToString(set_.rotationTrigger));

@@ -1,0 +1,60 @@
+// Which graphics card draws the lock screen, the start-up screen and the settings app's previews.
+// `render_gpu` in settings.ini names a card, or leaves the choice to Windows' graphics settings
+// (Settings > System > Display > Graphics), as they stand for AnimeLogon's programs. Windows keeps
+// those per person, so a program running as SYSTEM, as the lock screen does, does not get them
+// applied by itself: it reads the person's own (WindowsPreference) and asks for that card (Pick).
+#pragma once
+
+#include <windows.h>
+
+#include <dxgi1_6.h>
+#include <wrl/client.h>
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace animelogon::gpu {
+
+// A card as `render_gpu` names it: its PCI vendor, device and subsystem ids in lowercase hex,
+// "vvvv:dddd:ssssssss". Unlike the LUID Windows gives a card each time it starts, it stays the same
+// across restarts and driver updates. Two cards of one make and board share it; the first Windows
+// lists is the one taken.
+std::wstring IdOf(const DXGI_ADAPTER_DESC1 &d);
+bool IsId(std::wstring_view text);
+
+struct Card {
+    std::wstring id;    // IdOf
+    std::wstring name;  // as Windows names the card (Device Manager, Task Manager)
+};
+// The cards of this computer that draw, in Windows' order, one for each id. Windows' software
+// renderer and Microsoft's own adapters (remote desktop's, the basic display driver's) are left out.
+std::vector<Card> Cards();
+
+// What Windows' graphics settings ask for a program.
+enum class Preference { None, PowerSaving, HighPerformance };
+// The preference in the data of one entry of Software\Microsoft\DirectX\UserGpuPreferences in a
+// person's hive ("GpuPreference=2;" and the like): None for data without it, `0` (Windows decides)
+// or a value this does not know.
+Preference ParsePreference(std::wstring_view data);
+// The preference a person gave AnimeLogon there, `hive` being HKCU or HKU\<their SID>: the entry for
+// the lock screen's program, else the settings app's, in the install folder or beside this program.
+Preference WindowsPreference(HKEY hive);
+// As the start-up screen remembers it: `none`, `power_saving`, `high_performance`.
+const wchar_t *ToString(Preference p);
+bool Parse(std::wstring_view text, Preference *p);
+
+// The card to draw on: the one `choice` (`render_gpu`; empty for automatic) names when this computer
+// has it, else the one `preference` asks Windows for; null for Windows' own first card, which a
+// device made without naming one is on. `why` says which and why, for a log.
+Microsoft::WRL::ComPtr<IDXGIAdapter1> Pick(std::wstring_view choice, Preference preference, std::wstring *why = nullptr);
+// Pick for the person running this program, by settings.ini and their own graphics settings: the
+// card the settings app's previews draw on, so that they look as the lock screen will.
+Microsoft::WRL::ComPtr<IDXGIAdapter1> ForThisPerson(std::wstring *why = nullptr);
+
+// The name of the card Pick gave, Windows' first for null; empty without any.
+std::wstring NameOf(IDXGIAdapter1 *adapter);
+// The card's LUID, which a child drawing for this process is given (scene.exe, web.exe); zero for null.
+LUID LuidOf(IDXGIAdapter1 *adapter);
+
+}  // namespace animelogon::gpu

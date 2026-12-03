@@ -44,6 +44,11 @@ export interface Environment {
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];
+  // The graphics cards `render_gpu` may name, and the one automatic gives this person now: its name,
+  // and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to Windows).
+  gpus: { id: string; name: string }[];
+  gpuAuto: string;
+  gpuWindows: 'none' | 'power_saving' | 'high_performance';
   // The Feed page: locked by an administrator (feed/FeedPage.tsx), and whether this window may open
   // it anyway (it has an administrator's rights, or is a sandbox's).
   feedLocked: boolean;
@@ -77,6 +82,7 @@ export interface Settings {
   render: {
     quality: 'auto' | 'highest' | 'high' | 'medium' | 'low'; fps: string; fpsBattery: string; fpsSaver: string;
     componentFps: string; componentFpsBattery: string; componentFpsSaver: string; videoMemory: number; particles: number;
+    gpu: string;  // `auto`, or a card's id from Environment.gpus (or one this computer does not have just now)
   };
   rotation: Rotation;
   clock: { hours: 'auto' | '12' | '24'; ampm: boolean; date: 'weekday' | 'long' | 'none'; language: string };

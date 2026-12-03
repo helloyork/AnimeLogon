@@ -1043,6 +1043,10 @@ TEST(AppLibrarySharedSettings) {
     CHECK(!l.SetGlobal(L"render.videoMemory", L"64"));
     CHECK(l.SetGlobal(L"render.particles", L"40") && l.settings().render.particles == 40);
     CHECK(!l.SetGlobal(L"render.particles", L"5"));
+    // The graphics card: `auto` or a card's ids, even one this computer does not have.
+    CHECK(l.SetGlobal(L"render.gpu", L"10DE:2C02:16F11458") && l.settings().render.gpu == L"10de:2c02:16f11458");
+    CHECK(!l.SetGlobal(L"render.gpu", L"NVIDIA GeForce RTX 5080") && l.settings().render.gpu == L"10de:2c02:16f11458");
+    CHECK(l.SetGlobal(L"render.gpu", L"auto") && l.settings().render.gpu.empty());
     json::Writer library;
     library.BeginObject();
     l.WriteLibrary(library);
@@ -1052,6 +1056,7 @@ TEST(AppLibrarySharedSettings) {
     const json::Value &render = v[L"settings"][L"render"];
     CHECK(render[L"quality"].Str() == L"highest" && render[L"fps"].Str() == L"display" && render[L"fpsBattery"].Str() == L"24");
     CHECK(render[L"fpsSaver"].Str() == L"still" && render[L"videoMemory"].Num() == 0 && render[L"particles"].Num() == 40);
+    CHECK(render[L"gpu"].Str() == L"auto");
     CHECK(l.Save() && s.writes == 1);
     CHECK(s.written.find(L"clock_hours = 12") != std::wstring::npos);
     CHECK(s.written.find(L"audio_volume = 35") != std::wstring::npos);

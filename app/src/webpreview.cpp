@@ -9,6 +9,7 @@
 #include <atomic>
 #include <thread>
 
+#include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/secure.h"
@@ -119,10 +120,13 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
                       int height, float scale, std::wstring *why) {
     Close();
     if (wallpaper.kind != WallpaperKind::Web || wallpaper.webPakPath.empty()) return *why = L"not a web wallpaper", false;
-    // A device of its own, as the import's trial has: Windows' software device cannot share textures
-    // with the sandbox.
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                 D3D11_SDK_VERSION, &device_, nullptr, nullptr)))
+    // A device of its own, as the import's trial has, on the graphics card the lock screen draws on
+    // (gpu.h), else Windows' default: Windows' software device cannot share textures with the sandbox.
+    if (const ComPtr<IDXGIAdapter1> card = animelogon::gpu::ForThisPerson())
+        D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                          D3D11_SDK_VERSION, &device_, nullptr, nullptr);
+    if (!device_ && FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                             nullptr, 0, D3D11_SDK_VERSION, &device_, nullptr, nullptr)))
         return *why = L"no graphics device", false;
     ComPtr<IDXGIDevice> dxgi;
     ComPtr<IDXGIAdapter> adapter;

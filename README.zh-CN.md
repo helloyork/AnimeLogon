@@ -179,6 +179,7 @@ alc pack     # 生成 .alc\build\my-clock.alcomp
 | `%ProgramData%\AnimeLogon\stills\`（装在其他磁盘时为 `<盘符>:\AnimeLogon\Library\stills\`） | 改过场景或网页壁纸设置的主题各有一张按这些设置渲染的静止画面，`<主题 id>-<哈希>.bmp`，锁屏和登录背景在场景或网页开始播放前显示它。由锁屏程序自己渲染，只有管理员可以写入。 |
 | `%ProgramData%\AnimeLogon\plugins\`、`%ProgramData%\AnimeLogon\plugin-runs.ini` | 各已安装插件的程序在两次锁屏之间保存的内容，每个对应主题一个文件夹（`plugins\<插件 id>\<主题 id>\`），以及各插件的程序上次在锁屏界面上如何结束。只由锁屏程序写入。 |
 | `%ProgramData%\AnimeLogon\scene-health.ini` | 各场景和网页壁纸在锁屏上的情况，`<壁纸 id>=<连续失败的锁屏次数>,<自上次有人在桌面以来失败过为 1，否则为 0>,<最后一次失败的时间>,<原因>`。失败过的壁纸在有人回到桌面之前只显示静止画面；连续 3 次后，直到别的壁纸显示过一次、或在主题页选择「重试」之前都只显示静止画面。由锁屏写入；「重试」删去该壁纸的一行。 |
+| `%ProgramData%\AnimeLogon\gpu-preference` | 最后一个登录的人在 Windows 显示卡设置里给 AnimeLogon 选的显卡（`none`、`power_saving` 或 `high_performance`）。设置程序「性能」里的「显卡」（`render_gpu`）为「自动（跟随 Windows）」时，开机登录界面用这块显卡，锁屏用被锁账户自己选的那块。由锁屏写入。 |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | 各组件后台连续崩溃或超时的次数，`<组件 id>=<次数>,<哈希>`；达到 3 次后不再启动，直到组件更新。由服务写入。 |
 | `%ProgramData%\AnimeLogon\frontend-health.ini` | 各组件前端脚本的同类计数。由锁屏写入。 |
 | `components\<组件 id>\keep.data`（在上面的组件文件夹里） | 组件前端脚本为下一次锁屏保存的内容（`keep`），每个放置一份。只有 SYSTEM 能读；由锁屏写入，随组件一起删除。 |

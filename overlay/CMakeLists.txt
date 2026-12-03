@@ -14,6 +14,7 @@ animelogon_add_executable(overlay
         src/bake.cpp
         src/componentlayer.cpp
         src/clocktext.cpp
+        src/lockgpu.cpp
         src/datafeed.cpp
         src/scenes.cpp
         src/wallhealth.cpp
