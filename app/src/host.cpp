@@ -81,6 +81,7 @@ constexpr UINT kExportDone = WM_APP + 17;
 constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to import a theme package
 constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
+constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -393,7 +394,14 @@ void Host::DisplaysChanged() {
     SendEnvironment();
 }
 
-Host::Host() : library_(DiskStores()), pictures_(library_) { monitors_ = Displays(); }
+Host::Host() : library_(DiskStores()), pictures_(library_) {
+    monitors_ = Displays();
+    // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
+    // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
+    // in this person's own directory for the next start -- but not by a window run as an administrator,
+    // which writes nothing there (log.cpp).
+    pictures_.Preload(library_.Current(), machine::IsElevated() ? L"" : paths::UserDataDir() + L"\\cache\\stills");
+}
 
 Host::~Host() {
     if (worker_.joinable()) {
@@ -585,6 +593,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
     case kEnergySaver:
         SendEnvironment();
         return 0;
+    case kWarm:
+        if (library_.settings().components) pictures_.Warm(library_.Edited(library_.Current()));
+        return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
         // Read again once Windows has finished saying so.
@@ -709,6 +720,9 @@ void Host::StartWebView() {
                     return S_OK;
                 }
                 env_ = env;
+                // While the browser makes its view, which takes a moment, this thread has nothing to
+                // do: the renderer gets ready for the first pictures meanwhile.
+                PostMessageW(hwnd_, kWarm, 0, 0);
                 return env_->CreateCoreWebView2Controller(
                     hwnd_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                                [this](HRESULT result, ICoreWebView2Controller *controller) -> HRESULT {

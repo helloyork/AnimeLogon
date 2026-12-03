@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -42,7 +43,24 @@ enum class Draw {
 
 class Pictures {
 public:
-    explicit Pictures(const Library &library) : library_(library) {}
+    explicit Pictures(const Library &library);
+    ~Pictures();
+    Pictures(const Pictures &) = delete;
+    Pictures &operator=(const Pictures &) = delete;
+
+    // Starts reading the stills of the themes' wallpapers on threads of their own -- the wallpaper of
+    // `first` (a theme) before the others -- so that they are in memory by the time the page asks for
+    // its pictures; a picture asked for before its still is read waits for it, or reads it itself when
+    // no thread has begun it yet. With `cache`, a directory only this person writes to, a video's
+    // first frame is kept there and read from there the next time, rather than decoded again: named by
+    // the wallpaper and by the size and time of its video, so that a wallpaper written again is read
+    // afresh. Kept files of wallpapers no longer installed are deleted. Without `cache`, the stills are
+    // kept only in memory, as when this is never called.
+    void Preload(const std::wstring &first, const std::wstring &cache);
+    // Gets the renderer ready -- its graphics device, the effects it draws shadows with, the fonts of
+    // `theme`'s components -- by drawing the theme's components small, so that the first picture the
+    // page asks for is not slowed by that.
+    void Warm(const animelogon::theme::Theme &theme);
 
     // The wallpaper alone, filling a display of `width` x `height` as `fit` says, a fill cropped
     // around `focus` (placement.h). With `themeId`, a scene that theme gives values is shown as the
@@ -74,10 +92,14 @@ public:
     // not come within two minutes is no longer looked for.
     std::vector<std::wstring> Drawn();
 
-    // Drops what was read from the stores, after they changed.
-    void Forget() { stills_.clear(); }
+    // Drops what was read from the stores, after they changed; once preloading, reads the stills of the
+    // themes' wallpapers again, as Preload does.
+    void Forget();
 
 private:
+    // What reads stills away from the window's thread (pictures.cpp).
+    class Loader;
+
     // The wallpaper's own picture at no more than 1920 pixels wide: an image wallpaper's
     // pixels, a video's first frame. False for the built-in ones and for one that cannot be read.
     const animelogon::Picture *Still(const std::wstring &id);
@@ -85,8 +107,13 @@ private:
     // more than 1920 pixels wide; null when the theme gives none, or it is not drawn yet.
     const animelogon::Picture *OwnStill(const std::wstring &themeId, const std::wstring &ref);
 
+    // The wallpapers the themes show, `first`'s before the others, for the loader to read.
+    void QueueStills(const std::wstring &first);
+
     const Library &library_;
     std::map<std::wstring, animelogon::Picture> stills_;  // by wallpaper id, or by path for OwnStill
+    std::unique_ptr<Loader> loader_;  // once Preload has been called
+    std::wstring preloadFirst_;       // what Preload was given, for Forget to read again
     // The stills OwnStill found missing, by path: the theme, and since when.
     std::map<std::wstring, std::pair<std::wstring, ULONGLONG>> awaited_;
     animelogon::SkinPreview preview_;

@@ -8,12 +8,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
+#include <mutex>
+#include <set>
+#include <thread>
 
 #include "animelogon/blur.h"
 #include "animelogon/background.h"
 #include "animelogon/components.h"
+#include "animelogon/paths.h"
 #include "animelogon/placement.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/wallpaper.h"
@@ -204,28 +210,276 @@ bool FirstFrame(const std::wstring &path, Picture *out) {
     return false;
 }
 
+// Where a wallpaper's still comes from: its own picture -- a plugin's is the still it was installed
+// with (plugin.h) -- or its video's first frame.
+struct StillSource {
+    std::wstring id;
+    bool video = false;
+    std::wstring path;
+};
+
+bool SourceOf(const Library &library, const std::wstring &id, StillSource *out) {
+    for (const WallpaperInfo &w : library.wallpapers()) {
+        if (w.id != id || w.builtIn) continue;
+        out->id = id;
+        out->video = !(w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene ||
+                       w.kind == WallpaperKind::Plugin || w.kind == WallpaperKind::Web);
+        out->path = out->video ? w.videoPath : w.imagePath;
+        return true;
+    }
+    return false;
+}
+
+// The still read afresh, at no more than kStillWidth wide; empty when it cannot be read. Needs COM.
+Picture ReadStill(const StillSource &s) {
+    Picture still, full;
+    if (!s.video) {
+        LoadPicture(s.path, kStillWidth, &still);
+    } else if (FirstFrame(s.path, &full)) {
+        if (full.width > kStillWidth) {
+            const UINT h = std::max<UINT>(1, (UINT)((uint64_t)full.height * kStillWidth / full.width));
+            if (!Scale(full, kStillWidth, h, &still)) still = Picture{};
+        } else {
+            still = std::move(full);
+        }
+    }
+    return still;
+}
+
+// --- a video's first frame kept between runs ---
+// Decoding a first frame takes a tenth to a third of a second for a large video, and the library
+// shows every theme's at once; read back from a PNG, it takes a small part of that. Only videos' are
+// kept: an image is read about as fast as its kept copy would be.
+
+// The file a video's first frame is kept in, in `dir`: "<wallpaper>-<size>-<time>.png", the video's
+// size and last write in hexadecimal, so that a wallpaper written again is not shown as it was. Empty
+// when nothing is kept, or the video cannot be looked at.
+std::wstring KeptPath(const std::wstring &dir, const StillSource &s) {
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (dir.empty() || !s.video || !IsWallpaperId(s.id) || !GetFileAttributesExW(s.path.c_str(), GetFileExInfoStandard, &a))
+        return L"";
+    const unsigned long long size = (unsigned long long)a.nFileSizeHigh << 32 | a.nFileSizeLow;
+    const unsigned long long time = (unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32 | a.ftLastWriteTime.dwLowDateTime;
+    wchar_t tail[64];
+    swprintf_s(tail, L"-%llx-%llx.png", size, time);
+    return dir + L"\\" + s.id + tail;
+}
+
+// The wallpaper a kept file is of: the name up to its first '-'.
+std::wstring KeptOf(const std::wstring &name) { return name.substr(0, name.find(L'-')); }
+
+// Deletes, in `dir`, the files of wallpapers not in `wallpapers`; or, given `latest` instead, the
+// other files of the wallpaper `latest` is of.
+void DropKept(const std::wstring &dir, const std::set<std::wstring> *wallpapers, const std::wstring &latest = L"") {
+    WIN32_FIND_DATAW f{};
+    const std::wstring pattern = dir + L"\\" + (latest.empty() ? L"*" : KeptOf(latest.substr(dir.size() + 1)) + L"-*");
+    HANDLE h = FindFirstFileW(pattern.c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const std::wstring path = dir + L"\\" + f.cFileName;
+        const bool gone = latest.empty() ? !wallpapers->count(KeptOf(f.cFileName)) : path != latest;
+        if (gone) DeleteFileW(path.c_str());
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+}
+
+// The first frame kept at `path`, if it was; a file that is not a still of the size kept is dropped.
+bool ReadKept(const std::wstring &path, Picture *out) {
+    if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) return false;
+    if (LoadPicture(path, 0, out) && out->width && out->width <= kStillWidth && out->height && out->height <= 4 * kStillWidth)
+        return true;
+    *out = Picture{};
+    DeleteFileW(path.c_str());
+    return false;
+}
+
+// Keeps `still` at `path`: written beside it, then put in its place, so that another window reading it
+// never finds half of it; the wallpaper's other kept files go.
+void Keep(const std::wstring &dir, const std::wstring &path, const Picture &still) {
+    if (path.empty() || !still.width || !paths::CreateDirectories(dir)) return;
+    const std::wstring part = path + L"." + std::to_wstring(GetCurrentThreadId()) + L".part";
+    if (SavePicture(part, still) && MoveFileExW(part.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+        DropKept(dir, nullptr, path);
+    else
+        DeleteFileW(part.c_str());
+}
+
 }  // namespace
+
+// Reads stills on a few threads of its own, in the order asked, for the window's thread to take. One
+// asked for by the window's thread before a thread has begun it is read there rather than waited for.
+class Pictures::Loader {
+public:
+    explicit Loader(std::wstring cache) : cache_(std::move(cache)) {
+        // Media Foundation's decoders use several threads each: a few readers are enough.
+        const unsigned n = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 3u);
+        for (unsigned i = 0; i < n; ++i) threads_.emplace_back([this] { Run(); });
+    }
+    // What is queued is dropped; what is being read is finished first.
+    ~Loader() {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            stop_ = true;
+            queue_.clear();
+        }
+        cv_.notify_all();
+        for (std::thread &t : threads_) t.join();
+    }
+
+    // Reads `sources` from now on, in order, in place of what was queued or read before; `videos` are
+    // the video wallpapers installed, whose kept files stay.
+    void Queue(std::vector<StillSource> sources, std::set<std::wstring> videos) {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            ++generation_;
+            read_.clear();
+            queue_.clear();
+            for (StillSource &s : sources) queue_.push_back({std::move(s), nullptr});
+            if (!cache_.empty()) {
+                videos_ = std::move(videos);
+                drop_ = true;
+            }
+        }
+        cv_.notify_all();
+    }
+
+    // The still of `s`: read already, being read (waited for), or read here now.
+    Picture Take(const StillSource &s) {
+        {
+            std::unique_lock<std::mutex> l(m_);
+            for (;;) {
+                const auto read = read_.find(s.id);
+                if (read != read_.end()) {
+                    Picture p = std::move(read->second);
+                    read_.erase(read);
+                    return p;
+                }
+                if (!reading_.count(s.id)) break;
+                cv_.wait(l);
+            }
+            queue_.erase(std::remove_if(queue_.begin(), queue_.end(), [&](const Job &j) { return !j.keep && j.source.id == s.id; }),
+                         queue_.end());
+        }
+        const std::wstring kept = KeptPath(cache_, s);
+        Picture p;
+        if (ReadKept(kept, &p)) return p;
+        p = ReadStill(s);
+        // Written by a reader, rather than keep the window waiting while it is.
+        if (!kept.empty() && p.width) {
+            {
+                std::lock_guard<std::mutex> l(m_);
+                queue_.push_back({s, std::make_shared<const Picture>(p)});
+            }
+            cv_.notify_one();
+        }
+        return p;
+    }
+
+private:
+    struct Job {
+        StillSource source;
+        std::shared_ptr<const Picture> keep;  // a still read on the window's thread, only to be kept
+    };
+
+    void Run() {
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        std::unique_lock<std::mutex> l(m_);
+        for (;;) {
+            cv_.wait(l, [&] { return stop_ || drop_ || !queue_.empty(); });
+            if (stop_) break;
+            if (drop_) {
+                // The kept files of wallpapers no longer installed.
+                drop_ = false;
+                const std::set<std::wstring> videos = videos_;
+                l.unlock();
+                DropKept(cache_, &videos);
+                l.lock();
+                continue;
+            }
+            Job job = std::move(queue_.front());
+            queue_.pop_front();
+            if (job.keep) {
+                l.unlock();
+                Keep(cache_, KeptPath(cache_, job.source), *job.keep);
+                l.lock();
+                continue;
+            }
+            const unsigned generation = generation_;
+            reading_.insert(job.source.id);
+            l.unlock();
+            const std::wstring kept = KeptPath(cache_, job.source);
+            Picture p;
+            if (!ReadKept(kept, &p)) {
+                p = ReadStill(job.source);
+                Keep(cache_, kept, p);
+            }
+            l.lock();
+            reading_.erase(job.source.id);
+            if (generation == generation_) read_[job.source.id] = std::move(p);
+            cv_.notify_all();
+        }
+        l.unlock();
+        if (SUCCEEDED(co)) CoUninitialize();
+    }
+
+    const std::wstring cache_;
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<Job> queue_;
+    std::set<std::wstring> reading_;           // wallpapers a reader is reading now
+    std::map<std::wstring, Picture> read_;     // read, not yet taken: an empty picture when unreadable
+    std::set<std::wstring> videos_;            // the video wallpapers installed, whose kept files stay
+    unsigned generation_ = 0;                  // what was read for an earlier Queue is not taken
+    bool drop_ = false, stop_ = false;
+    std::vector<std::thread> threads_;
+};
+
+Pictures::Pictures(const Library &library) : library_(library) {}
+
+Pictures::~Pictures() = default;
+
+void Pictures::Preload(const std::wstring &first, const std::wstring &cache) {
+    preloadFirst_ = first;
+    if (!loader_) loader_ = std::make_unique<Loader>(cache);
+    QueueStills(first);
+}
+
+void Pictures::QueueStills(const std::wstring &first) {
+    std::vector<std::wstring> ids;
+    auto add = [&](const std::wstring &theme) {
+        const std::wstring ref = library_.Edited(theme).wallpaper;
+        if (std::find(ids.begin(), ids.end(), ref) == ids.end()) ids.push_back(ref);
+    };
+    if (library_.Entry(first)) add(first);
+    for (const ThemeEntry &e : library_.themes()) add(e.id);
+    std::vector<StillSource> sources;
+    for (const std::wstring &id : ids) {
+        StillSource s;
+        if (SourceOf(library_, id, &s)) sources.push_back(std::move(s));
+    }
+    std::set<std::wstring> videos;
+    for (const WallpaperInfo &w : library_.wallpapers())
+        if (w.kind == WallpaperKind::Video) videos.insert(w.id);
+    loader_->Queue(std::move(sources), std::move(videos));
+}
+
+void Pictures::Forget() {
+    stills_.clear();
+    if (loader_) QueueStills(preloadFirst_);
+}
+
+void Pictures::Warm(const theme::Theme &theme) {
+    Picture p;
+    Theme(theme, 320, 180, Draw::ComponentsOnly, &p);
+}
 
 const Picture *Pictures::Still(const std::wstring &id) {
     const auto cached = stills_.find(id);
     if (cached != stills_.end()) return cached->second.width ? &cached->second : nullptr;
     Picture &still = stills_[id];
-    for (const WallpaperInfo &w : library_.wallpapers()) {
-        if (w.id != id || w.builtIn) continue;
-        Picture full;
-        // A plugin is shown by the still it was installed with (plugin.h).
-        if (w.kind == WallpaperKind::Image || w.kind == WallpaperKind::Scene || w.kind == WallpaperKind::Plugin ||
-            w.kind == WallpaperKind::Web) {
-            LoadPicture(w.imagePath, kStillWidth, &still);
-        } else if (FirstFrame(w.videoPath, &full)) {
-            if (full.width > kStillWidth) {
-                const UINT h = std::max<UINT>(1, (UINT)((uint64_t)full.height * kStillWidth / full.width));
-                if (!Scale(full, kStillWidth, h, &still)) still = Picture{};
-            } else {
-                still = std::move(full);
-            }
-        }
-    }
+    StillSource source;
+    if (SourceOf(library_, id, &source)) still = loader_ ? loader_->Take(source) : ReadStill(source);
     return still.width ? &still : nullptr;
 }
 

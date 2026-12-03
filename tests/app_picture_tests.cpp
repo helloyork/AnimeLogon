@@ -138,6 +138,54 @@ bool SolidClip(const std::wstring &path) {
     return SUCCEEDED(writer->Finalize());
 }
 
+// The theme of OneThemeStores showing `video` as its wallpaper, given in the settings.
+class VideoThemeStores : public OneThemeStores {
+public:
+    explicit VideoThemeStores(const std::wstring &video) {
+        WallpaperInfo w;
+        w.id = kVideo;
+        w.kind = WallpaperKind::Video;
+        w.videoPath = video;
+        w.width = 320;
+        w.height = 180;
+        wallpapers.push_back(w);
+    }
+    Settings ReadSettings() const override {
+        return ParseSettings(L"theme = " + kTheme + L"\r\ntheme." + kTheme + L".wallpaper = " + kVideo + L"\r\n");
+    }
+    static constexpr const wchar_t *kVideo = L"dddddddddddddddd";
+};
+
+// The files in `dir`, by name.
+std::vector<std::wstring> FilesIn(const std::wstring &dir) {
+    std::vector<std::wstring> names;
+    WIN32_FIND_DATAW f{};
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE) return names;
+    do
+        if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.push_back(f.cFileName);
+    while (FindNextFileW(h, &f));
+    FindClose(h);
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
+// Waits up to ten seconds for `dir` to hold one file, and that not `was`; its name, or nothing.
+std::wstring OneFileIn(const std::wstring &dir, const std::wstring &was = L"") {
+    for (int tries = 0; tries < 500; ++tries) {
+        const std::vector<std::wstring> names = FilesIn(dir);
+        if (names.size() == 1 && names[0] != was) return names[0];
+        Sleep(20);
+    }
+    return L"";
+}
+
+// Orange, as SolidClip's frames are, in the middle of the picture.
+bool Orange(const Picture &p) {
+    const uint8_t *mid = &p.bgra[((size_t)(p.height / 2) * p.width + p.width / 2) * 4];
+    return mid[2] > 180 && mid[0] < 90;
+}
+
 }  // namespace
 
 TEST(AppWallFollowsTheDisplays) {
@@ -226,6 +274,95 @@ TEST(AppPicturesShowAVideoWallpapersFirstFrame) {
         CHECK(mid[2] > 180 && mid[0] < 90);
         CHECK(low[2] > 180 && low[0] < 90);
     }
+    DeleteFileW(path.c_str());
+    if (mf) MFShutdown();
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+TEST(AppPicturesKeepAVideosFirstFrameForTheNextStart) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const bool mf = SUCCEEDED(MFStartup(MF_VERSION));
+    wchar_t temp[MAX_PATH] = L"";
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring tag = std::to_wstring(GetCurrentProcessId());
+    const std::wstring path = std::wstring(temp) + L"animelogon-kept-" + tag + L".mp4";
+    const std::wstring cache = std::wstring(temp) + L"animelogon-kept-" + tag;
+    secure::RemoveTree(cache);
+    if (!mf || !SolidClip(path)) {
+        std::printf("  skipped: Media Foundation cannot encode H.264 here\n");
+    } else {
+        VideoThemeStores stores(path);
+        auto shown = [&](Picture *p) {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            return pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, p);
+        };
+        // The theme's wallpaper is read as soon as the stills are preloaded, before anything asks for
+        // it, and its first frame is kept: one file, named by the wallpaper.
+        std::wstring kept;
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            kept = OneFileIn(cache);
+            CHECK(kept.rfind(std::wstring(VideoThemeStores::kVideo) + L"-", 0) == 0 && kept.size() > 4 &&
+                  kept.substr(kept.size() - 4) == L".png");
+            Picture p;
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+        }
+
+        // The next start reads it from there rather than from the video: a blue picture put in its
+        // place is what shows.
+        Picture blue;
+        blue.width = 320;
+        blue.height = 180;
+        blue.bgra.assign((size_t)320 * 180 * 4, 0xFF);
+        for (size_t i = 0; i < blue.bgra.size(); i += 4) blue.bgra[i + 1] = 0x20, blue.bgra[i + 2] = 0x20;
+        CHECK(SavePicture(cache + L"\\" + kept, blue));
+        Picture p;
+        CHECK(shown(&p) && p.bgra[0] > 180 && p.bgra[2] < 90);
+
+        // A video written again is read again, and kept in place of what was kept of it.
+        HANDLE video = CreateFileW(path.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        FILETIME written{};
+        CHECK(video != INVALID_HANDLE_VALUE && GetFileTime(video, nullptr, nullptr, &written));
+        ULARGE_INTEGER later{{written.dwLowDateTime, written.dwHighDateTime}};
+        later.QuadPart += 10ull * 10000000;
+        written = {later.LowPart, later.HighPart};
+        CHECK(SetFileTime(video, nullptr, nullptr, &written));
+        CloseHandle(video);
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+            const std::wstring again = OneFileIn(cache, kept);
+            CHECK(!again.empty() && again.rfind(std::wstring(VideoThemeStores::kVideo) + L"-", 0) == 0);
+            kept = again;
+        }
+
+        // What was kept of a wallpaper no longer installed goes; the installed one's stays.
+        CHECK(CopyFileW((cache + L"\\" + kept).c_str(), (cache + L"\\eeeeeeeeeeeeeeee-1-1.png").c_str(), FALSE));
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, cache);
+            CHECK(OneFileIn(cache) == kept);
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+        }
+
+        // Without a directory to keep them in, the stills are only read.
+        secure::RemoveTree(cache);
+        {
+            app::Library library(stores);
+            app::Pictures pictures(library);
+            pictures.Preload(kTheme, L"");
+            CHECK(pictures.Wallpaper(VideoThemeStores::kVideo, Scaling::Fill, 64, 36, &p) && Orange(p));
+        }
+        CHECK(GetFileAttributesW(cache.c_str()) == INVALID_FILE_ATTRIBUTES);
+    }
+    secure::RemoveTree(cache);
     DeleteFileW(path.c_str());
     if (mf) MFShutdown();
     if (SUCCEEDED(co)) CoUninitialize();
