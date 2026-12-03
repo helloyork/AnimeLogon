@@ -49,6 +49,7 @@
 #include "exporter.h"
 #include "fonts.h"
 #include "lockscreen.h"
+#include "machinefeed.h"
 #include "placesearch.h"
 #include "resources.h"
 #include "stagedcapabilities.h"
@@ -81,6 +82,7 @@ constexpr UINT kExportDone = WM_APP + 17;
 constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to import a theme package
 constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
+constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -222,6 +224,12 @@ bool IsVideo(const Library &library, const std::wstring &ref) {
 bool IsPlugin(const Library &library, const std::wstring &ref) {
     for (const WallpaperInfo &w : library.wallpapers())
         if (w.id == ref) return w.kind == WallpaperKind::Plugin;
+    return false;
+}
+
+bool IsWeb(const Library &library, const std::wstring &ref) {
+    for (const WallpaperInfo &w : library.wallpapers())
+        if (w.id == ref) return w.kind == WallpaperKind::Web;
     return false;
 }
 
@@ -393,7 +401,14 @@ void Host::DisplaysChanged() {
     SendEnvironment();
 }
 
-Host::Host() : library_(DiskStores()), pictures_(library_) { monitors_ = Displays(); }
+Host::Host() : library_(DiskStores()), pictures_(library_) {
+    monitors_ = Displays();
+    // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
+    // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
+    // in this person's own directory for the next start -- but not by a window run as an administrator,
+    // which writes nothing there (log.cpp).
+    pictures_.Preload(library_.Current(), machine::IsElevated() ? L"" : paths::UserDataDir() + L"\\cache\\stills");
+}
 
 Host::~Host() {
     if (worker_.joinable()) {
@@ -556,6 +571,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             lock_.reset();
             lockKey_.clear();
         }
+        // Its reading of the machine likewise.
+        if (machineFeed_ && GetTickCount64() - lockAsked_ > 30000) LockReads(false, false, false);
         // The logon screen moved on through the theme list: the library shows the theme it is at.
         if (paths::Sandbox().empty()) {
             WIN32_FILE_ATTRIBUTE_DATA a{};
@@ -584,6 +601,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     case kEnergySaver:
         SendEnvironment();
+        return 0;
+    case kWarm:
+        if (library_.settings().components) pictures_.Warm(library_.Edited(library_.Current()));
         return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
@@ -709,6 +729,9 @@ void Host::StartWebView() {
                     return S_OK;
                 }
                 env_ = env;
+                // While the browser makes its view, which takes a moment, this thread has nothing to
+                // do: the renderer gets ready for the first pictures meanwhile.
+                PostMessageW(hwnd_, kWarm, 0, 0);
                 return env_->CreateCoreWebView2Controller(
                     hwnd_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                                [this](HRESULT result, ICoreWebView2Controller *controller) -> HRESULT {
@@ -1089,7 +1112,7 @@ void Host::RenderPreview(bool live) {
     // A video wallpaper plays in the page itself, under the components drawn here.
     scenegraph::Document sceneDoc;
     // So does a scene's or a plugin's, drawn by its own program (SceneFrame).
-    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) ||
+    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum are left out of the picture
@@ -1131,12 +1154,16 @@ void Host::Shape(const std::wstring &themeId, UINT width, UINT *height) const {
 std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin) {
     const std::wstring signature = library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
-    for (const WallpaperInfo &w : library_.wallpapers())
+    bool web = false;
+    for (const WallpaperInfo &w : library_.wallpapers()) {
         if (w.id == signature && w.kind == WallpaperKind::Plugin) plugged = &w;
+        if (w.id == signature && w.kind == WallpaperKind::Web) web = true;
+    }
     if (plugin) *plugin = plugged;
     // A plugin's program draws at one of a few widths, which the page scales to its own: one that
-    // loads its whole room is not started again for every size the window passes through.
-    if (plugged && *width) {
+    // loads its whole room is not started again for every size the window passes through. So does a
+    // web wallpaper's page.
+    if ((plugged || web) && *width) {
         static constexpr UINT kWidths[] = {640, 960, 1280, 1600, 1920, 2560};
         UINT drawn = kWidths[std::size(kWidths) - 1];
         for (UINT w : kWidths)
@@ -1148,7 +1175,7 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     // Only a plugin's program has a sign-in screen to show and sound to play.
     lock = lock && plugged;
     audio = audio && lock;
-    return id + (plugged ? L"/plugin/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
+    return id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
            (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
 }
 
@@ -1173,6 +1200,9 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     if (plugged)
         return PluginFrame(id, *plugged, width, height, asked, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds,
                            headers, pictureBytes);
+    for (const WallpaperInfo &w : library_.wallpapers())
+        if (w.id == signature && w.kind == WallpaperKind::Web)
+            return WebFrame(id, w, width, height, query, &entry, bytes, bounds, headers, pictureBytes);
     *pictureBytes = 0;
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
@@ -1433,6 +1463,78 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     return true;
 }
 
+bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query,
+                    SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
+                    size_t *pictureBytes) {
+    *pictureBytes = 0;
+    *bounds = L"[]";
+    // Started again for another version of the wallpaper, which installs over the same id.
+    const std::wstring signature = w.id + L"|" + w.sha256;
+    const skin::Values &given = library_.settings().OverridesFor(id).wallpaperValues;
+    std::wstring why;
+    if (entry->signature != signature) {
+        const ULONGLONG used = entry->used;
+        *entry = SceneEntry{};
+        entry->used = used;
+        entry->signature = signature;
+        entry->wallpaper = w;
+        entry->given = given;
+        entry->web = std::make_unique<WebPreview>();
+        // Laid out as on the main display, at the preview's size.
+        const float scale = (float)PreviewDpi(monitors_, height) / 96.0f;
+        if (!library_.LoadWeb(id, &entry->webDocument)) {
+            why = L"its settings.xml cannot be read";
+            entry->failed = true;
+        } else {
+            entry->failed = !entry->web->Open(w, entry->webDocument, given, (int)width, (int)height, scale, &why);
+        }
+        if (entry->failed) ALOG(L"preview: web wallpaper %s could not start (%s)", w.id.c_str(), why.c_str());
+        else ALOG(L"preview: web wallpaper %s draws %ux%u", w.id.c_str(), width, height);
+    } else if (!entry->failed && entry->given != given) {
+        entry->given = given;
+        entry->web->SetValues(given);
+    }
+    // The pointer over the frame, "x,y,down" in ten-thousandths of it, x -1 outside it: what the page
+    // passes on of it, which the lock-screen preview does.
+    const std::wstring point = Param(query, L"point");
+    if (!entry->failed && !point.empty() && point != entry->point) {
+        entry->point = point;
+        int v[3] = {-1, -1, 0};
+        Numbers(point, v, 3);
+        const bool in = v[0] >= 0 && v[1] >= 0;
+        entry->web->Point(in ? v[0] / 10000.0f : -1.0f, in ? v[1] / 10000.0f : -1.0f, v[2] != 0);
+    }
+    if (!entry->failed && entry->web->Failed(&why)) {
+        entry->failed = true;
+        ALOG(L"preview: web wallpaper %s stopped (%s)", w.id.c_str(), why.c_str());
+    }
+    // What the logon screen shows when the page cannot draw: the theme's still.
+    if (entry->failed) {
+        Picture still;
+        const theme::Theme look = library_.Edited(id);
+        if (pictures_.Wallpaper(w.id, look.fit, width, height, &still, id, look.focus)) *bytes = Bmp(still);
+        *pictureBytes = bytes->size();
+        return !bytes->empty();
+    }
+    // Until the page has drawn, and between its frames, the page asks again shortly; the still shows.
+    bool fresh = false;
+    if (!entry->web->Frame(bytes, &fresh, &why) || !fresh) {
+        bytes->clear();
+        *headers = kSameFrame;
+        return true;
+    }
+    *pictureBytes = bytes->size();
+    // Where the page takes clicks, for the lock-screen preview to give it those there and wake elsewhere.
+    const std::vector<float> regions = entry->web->Regions();
+    if (!regions.empty()) {
+        std::wstring list;
+        for (size_t i = 0; i + 3 < regions.size(); i += 4)
+            list += (list.empty() ? L"" : L",") + Format(L"[%.5f,%.5f,%.5f,%.5f]", regions[i], regions[i + 1], regions[i + 2], regions[i + 3]);
+        *headers = L"X-Web-Regions: [" + list + L"]";
+    }
+    return true;
+}
+
 // Tens of megabytes a second do not go well through a resource response, whose stream WebView2
 // reads at a fraction of that rate (a 2560 x 1440 frame and its front took about 70 ms), and a
 // bitmap is then decoded again on the page's side. So a plugin's frames go through memory the page
@@ -1498,22 +1600,59 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
 }
 
 data::Snapshot Host::LockData(bool *ready) {
+    lockAsked_ = GetTickCount64();
     data::Snapshot s;
+    unsigned known = data::kBatteryPart | data::kMediaPart | data::kCoverPart | data::kKeyboardPart | data::kPicturePart;
     s.battery = data::ReadBattery();
-    s.media = previewMedia_.Get(library_.settings().media, ready);
-    // The volume, the brightness and the wallpaper's music as the samples have them: a picture of a
-    // slider, not this machine's.
-    s.system = data::Sample(0).system;
-    s.wallpaper = data::Sample(0).wallpaper;
+    bool mediaRead = true;
+    s.media = previewMedia_.Get(library_.settings().media, &mediaRead, &s.cover);
+    // The keyboard as typing in this window would find it: Caps Lock, and its input language (the
+    // logon screen reads that of the box the password is typed into).
+    s.keyboard.caps = (GetKeyState(VK_CAPITAL) & 1) ? 1 : 0;
+    wchar_t language[LOCALE_NAME_MAX_LENGTH] = L"";
+    if (const HKL layout = GetKeyboardLayout(0);
+        layout && LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)layout), SORT_DEFAULT), language, ARRAYSIZE(language), 0) > 0)
+        s.keyboard.language = language;
     // The person's own account picture, as their lock screen has it (user.picture), read again when
-    // its file changes; no cover, as what plays is read here without its metadata.
+    // its file changes.
     const userpictures::Stamp stamp = userpictures::AccountPicture();
     if (!(stamp == accountStamp_)) {
         accountStamp_ = stamp;
         accountPicture_ = userpictures::ReadAccountPicture(stamp, nullptr);
     }
     s.picture = accountPicture_;
-    return s;
+    // The machine's counters, when Windows started and the network, as the theme reads them, once
+    // each has been read: the first processor reading needs a second one to compare with.
+    if (machineFeed_) {
+        machineFeed_->Read(&s.machine, &s.network);
+        if (readsMachine_ && s.machine.cpu >= 0.0f) machineKnown_ |= data::kMachinePart;
+        if ((readsMachine_ || readsBoot_) && s.machine.bootAt) machineKnown_ |= data::kBootPart;
+        if (readsNetwork_ && machineFeed_->NetworkRead()) machineKnown_ |= data::kNetworkPart;
+        known |= machineKnown_;
+    }
+    if (ready) {
+        unsigned wanted = 0;
+        if (readsMachine_) wanted |= data::kMachinePart | data::kBootPart;
+        if (readsBoot_) wanted |= data::kBootPart;
+        if (readsNetwork_) wanted |= data::kNetworkPart;
+        *ready = mediaRead && (machineKnown_ & wanted) == wanted;
+    }
+    // The rest -- the volume, the brightness and the wallpaper's music, a picture of a slider; the
+    // notifications, the calendar and focus -- as the samples have them (host.h).
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    return LockSnapshot(s, known, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+}
+
+void Host::LockReads(bool machine, bool network, bool boot) {
+    if (machineFeed_ && machine == readsMachine_ && network == readsNetwork_ && boot == readsBoot_) return;
+    // A feed only ever adds to what it reads: one that reads something else starts again.
+    machineFeed_.reset();
+    machineKnown_ = 0;
+    readsMachine_ = machine, readsNetwork_ = network, readsBoot_ = boot;
+    if (!machine && !network && !boot) return;
+    machineFeed_ = std::make_unique<MachineFeed>();
+    machineFeed_->Want(machine, network, boot);
 }
 
 LockSession *Host::LockFor(const std::wstring &id, const std::wstring &query) {
@@ -1813,18 +1952,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path.rfind(L"lock/", 0) == 0 && EndsWith(path, L"/entrance.json")) {
         // How each panel of a theme's visible components comes in, for the lock-screen preview
         // to play with one picture per panel (below): the same values the logon screen reads.
-        // `ready` is false until what is playing has been read, and the pictures would not yet
-        // show it: the page asks again. A panel of a component that shows what is playing is
-        // `live`: the page draws it again every second, as the logon screen moves its progress
-        // bar and follows a song starting, changing or stopping. A panel of a component that takes
-        // input (locksession.h) `takes` it: once in, the page shows that component live instead
-        // (lock/<theme>/live/<instance>.bmp, below), and sends it the pointer and keys -- unless the
-        // settings say components take no input.
+        // `ready` is false until what is playing, and what the components read of the machine,
+        // have been read, and the pictures would not yet show them: the page asks again. A panel of
+        // a component that shows what is playing, or reads the machine, its network or the keyboard,
+        // is `live`: the page draws it again every second, as the logon screen moves its progress
+        // bar, follows a song starting, changing or stopping, and reads the rest again. A panel of
+        // a component that takes input (locksession.h) `takes` it: once in, the page shows that
+        // component live instead (lock/<theme>/live/<instance>.bmp, below), and sends it the pointer
+        // and keys -- unless the settings say components take no input.
         const std::wstring id = path.substr(5, path.size() - 5 - 14);
-        bool ready = false;
-        LockData(&ready);
+        bool machine = false, network = false, boot = false;
         json::Writer w;
-        w.BeginObject().Member(L"ready", ready).Key(L"parts").BeginArray();
+        w.BeginObject().Key(L"parts").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const theme::Theme t = library_.Edited(id);
             // With the clock settings, as the pictures of its panels are drawn (Pictures::Theme).
@@ -1837,8 +1976,17 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     if (skin::Accepts(skin, key, value)) values[key] = value;
                 const skin::Resolved r = skin::Resolve(skin, values, library_.settings().clock, format);
                 const std::vector<data::Source> sources = skin::SourcesOf(skin);
-                const bool live = std::find(sources.begin(), sources.end(), data::Source::Media) != sources.end();
+                auto reads = [&](data::Source s) { return std::find(sources.begin(), sources.end(), s) != sources.end(); };
+                const bool live = reads(data::Source::Media) || reads(data::Source::Machine) || reads(data::Source::Network) ||
+                                  reads(data::Source::Keyboard);
                 const bool takes = skin.format2 && TakesInput(*skin.format2);
+                if (skin.format2) {
+                    // What LockData reads of the machine for it.
+                    const alc::Reads of = alc::Instance(skin.format2, values).reads();
+                    machine = machine || of.machine;
+                    network = network || of.network;
+                    boot = boot || of.restart || of.uptime;
+                }
                 for (size_t k = 0; k < r.panels.size(); ++k) {
                     const skin::Panel &panel = r.panels[k];
                     // A panel that holds a spectrum the page draws from frames that follow the sound
@@ -1855,7 +2003,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 }
             }
         }
-        w.EndArray().EndObject();
+        LockReads(machine, network, boot);
+        bool ready = false;
+        LockData(&ready);
+        w.EndArray().Member(L"ready", ready).EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";
@@ -1870,7 +2021,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             std::vector<Bound> placed;
-            const data::Snapshot now = LockData(nullptr);
+            const LockMoment now{LockData(nullptr), AccountName()};
             if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now)) {
                 body = Png(p);
                 for (const Bound &b : placed)
@@ -1967,7 +2118,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             const theme::Theme t = library_.Edited(id);
-            const data::Snapshot now = LockData(nullptr);
+            const LockMoment now{LockData(nullptr), AccountName()};
             if (pictures_.Theme(t, w, h, full && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p,
                                 nullptr, &wall, L"", &now, id))
                 body = Bmp(p);
@@ -2006,7 +2157,9 @@ void Host::OnMessage(const json::Value &m) {
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);
     if (op == L"lockEnd") {
-        // The lock-screen preview closed: its live components go.
+        // The lock-screen preview closed: its live components go. Its reading of the machine stops
+        // once nothing has asked for it in a while (WM_TIMER): a preview opened next may already
+        // have asked for it again, as this message and its requests come apart.
         lock_.reset();
         lockKey_.clear();
         return;
@@ -2123,6 +2276,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetBlur((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"crossfade") {
         Edited(library_.SetCrossfade((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"interactive") {
+        Edited(library_.SetInteractive(m[L"on"].Bool()), false, seq);
     } else if (op == L"greeting") {
         Edited(library_.SetGreeting(m[L"on"].Bool()), false, seq);
     } else if (op == L"greetingVolume") {
@@ -2176,6 +2331,8 @@ void Host::OnMessage(const json::Value &m) {
         Import(false, importable::KindNamed(m[L"kind"].Str()));
     } else if (op == L"importWallpaper") {
         Import(true);
+    } else if (op == L"importWeb") {
+        ImportWebFolder(m[L"interactive"].Bool());
     } else if (op == L"installPlugin") {
         PickPlugin();
     } else if (op == L"updatePlugin") {
@@ -2197,7 +2354,7 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"workshop") {
         FindWorkshop();
     } else if (op == L"importWorkshop") {
-        ImportWorkshop(m[L"items"], m[L"wallpaper"].Bool());
+        ImportWorkshop(m[L"items"], m[L"wallpaper"].Bool(), m[L"interactive"].Bool());
     } else if (op == L"importComponent") {
         ImportComponent(m[L"add"].Bool());
     } else if (op == L"removeComponent") {
@@ -2328,6 +2485,19 @@ void Host::Import(bool wallpaper, importable::Kind kind) {
     const std::wstring source = PickFile(hwnd_, FiltersOf(filters).c_str(), nullptr, false, L"");
     if (source.empty()) return;
     StartImport({{source, L"", L""}}, wallpaper);
+}
+
+void Host::ImportWebFolder(bool interactive) {
+    if (RefuseWhileBusy()) return;
+    // Its own memory of where it was last, apart from the program's other file dialogs.
+    static constexpr GUID kWebFolder = {0x3b8e6a41, 0x27d4, 0x4f19, {0x8c, 0x52, 0x6e, 0x0d, 0x93, 0xa7, 0x1f, 0x48}};
+    const std::wstring folder = PickFolder(hwnd_, i18n::Tr("web_import.pick_folder"), kWebFolder, FOLDERID_Downloads);
+    if (folder.empty()) return;
+    ALOG(L"import: %s, picked as a web wallpaper%s", folder.c_str(), interactive ? L" that takes clicks" : L"");
+    ImportJob j{folder, L"", L""};
+    j.web = true;
+    j.interactive = interactive;
+    StartImport({std::move(j)}, false);
 }
 
 void Host::OpenPackages() {
@@ -2596,6 +2766,13 @@ void Host::FinishImport() {
                 if (!before.count(id)) added.push_back(id);
             library_.Reload();
             pictures_.Forget();
+            // A web wallpaper brought in to take clicks: each new theme of one does. One import
+            // asks once, for all it brings in.
+            if (std::any_of(staged.begin(), staged.end(), [&](size_t k) { return importJobs_[k].web && importJobs_[k].interactive; })) {
+                for (const std::wstring &id : added)
+                    if (IsWeb(library_, library_.Edited(id).wallpaper)) library_.MakeInteractive(id);
+                Save();
+            }
             const bool fromSteam = !importJobs_[staged[0]].item.empty();
             const int updates = fromSteam ? RecordSteamInstalls(staged, added, results) : 0;
             if (fromSteam) {
@@ -2957,17 +3134,25 @@ void Host::FoundWorkshop() {
         w.BeginObject().Member(L"id", v.id).Member(L"title", v.title).Member(L"kind", v.web ? L"web" : L"video");
         w.Member(L"base", L"https://" + WorkshopHost(v.folder) + L"/").Member(L"dir", v.dir);
         w.Member(L"video", v.video).Member(L"preview", v.preview).Member(L"bytes", (double)v.bytes);
+        if (v.web) w.Member(L"page", v.page);
         w.Member(L"source", workshop_.folders[v.folder].source == workshop::Source::Mine ? L"mine" : L"workshop");
         w.EndObject();
     };
-    for (const workshop::Item &v : workshop_.videos) item(v);
+    // Videos and web wallpapers together, in title order as each of them is.
+    std::vector<const workshop::Item *> all;
+    for (const workshop::Item &v : workshop_.videos) all.push_back(&v);
     if (staging::kTakesWeb)
-        for (const workshop::Item &v : workshop_.webs) item(v);
+        for (const workshop::Item &v : workshop_.webs) all.push_back(&v);
+    std::stable_sort(all.begin(), all.end(), [](const workshop::Item *a, const workshop::Item *b) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE, a->title.c_str(), -1, b->title.c_str(), -1, nullptr,
+                               nullptr, 0) == CSTR_LESS_THAN;
+    });
+    for (const workshop::Item *v : all) item(*v);
     w.EndArray().EndObject();
     Send(w);
 }
 
-void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
+void Host::ImportWorkshop(const json::Value &ids, bool wallpaper, bool interactive) {
     // Only what the last look found: the page names wallpapers, never paths.
     std::vector<ImportJob> jobs;
     for (const json::Value &id : ids.Items()) {
@@ -2983,6 +3168,7 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
             if (!found && staging::kTakesWeb && v.id == id.Str()) {
                 ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir, v.title, L""};
                 j.web = j.wallpaperEngine = true;
+                j.interactive = interactive;
                 jobs.push_back(std::move(j));
                 break;
             }

@@ -4,7 +4,8 @@
 // What is packed is the theme as the person sees it: settings.ini's overrides for it baked in
 // (theme::Edited), with any value its components do not take left out. Its wallpaper goes in as
 // a file unless it is built in: a video wallpaper as an MP4, an image wallpaper as a PNG of its
-// pixels. A video wallpaper without sound goes in as its video.mp4, unchanged; one with sound as
+// pixels; a web wallpaper as wallpaper.alweb, holding its web.pak and its settings with the theme's
+// values as their defaults (package.h). A video wallpaper without sound goes in as its video.mp4, unchanged; one with sound as
 // a new MP4 holding the same H.264 track and its audio.wav encoded as AAC (remux.h), since the
 // format has one wallpaper.mp4 and no separate place for the sound. Each imported component goes
 // in as components/<its id>.xml; the built-in clock as no file. Music of the theme's own or the

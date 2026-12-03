@@ -37,8 +37,16 @@
 #include "agentpictures.h"
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
+#include "webpreview.h"
+
+// The logon screen's own reader of the machine and its network (overlay/src/machinefeed.h).
+class MachineFeed;
 
 namespace app {
+
+// A folder the person picks, starting where they last picked one through a dialog of the same
+// `client`, else in `start`; empty when they pick none.
+std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &client, const GUID &start);
 
 class Host {
 public:
@@ -104,13 +112,16 @@ private:
         long long updated = 0, fileTime = 0;
         // A plugin (.alplugin) to install rather than a theme to import.
         bool plugin = false;
-        // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`.
-        bool web = false, wallpaperEngine = false;
+        // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`;
+        // `interactive` when the theme it comes as takes clicks on the logon screen.
+        bool web = false, wallpaperEngine = false, interactive = false;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
     // for the open theme.
     void Import(bool wallpaper, importable::Kind kind = importable::Kind::Any);
+    // A web wallpaper from a folder the person picks, as a new theme that takes clicks when `interactive`.
+    void ImportWebFolder(bool interactive);
     // A plugin the person picks on the settings page, installed as a double click on it installs it;
     // with `expect`, as the update of that installed plugin, so that a file of another is refused.
     void PickPlugin(const std::wstring &expect = L"");
@@ -162,11 +173,12 @@ private:
         bool add = false;  // added to the open theme once it is in
     };
     void CommitComponent(const PendingComponent &pending);
-    // Wallpaper Engine's video wallpapers (workshop.h): found on `scanner_`, then shown to the
-    // page, which plays them from a host name per folder of them.
+    // Wallpaper Engine's video and web wallpapers (workshop.h): found on `scanner_`, then shown to the
+    // page, which plays the videos from a host name per folder of them. The web wallpapers among those
+    // imported come as themes that take clicks when `interactive`.
     void FindWorkshop();
     void FoundWorkshop();
-    void ImportWorkshop(const json::Value &ids, bool wallpaper);
+    void ImportWorkshop(const json::Value &ids, bool wallpaper, bool interactive);
     // A component the person picks, or `path`, as a double click on an .alcomp file gives it:
     // staged, its capabilities confirmed if it has any, then installed; with `add`, also added to
     // the theme that is open.
@@ -298,10 +310,21 @@ private:
     // preview's (`lock`) is apart from the theme page's, and one with sound (`audio`) from one without.
     std::wstring SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio,
                           const animelogon::WallpaperInfo **plugin = nullptr);
-    // What the lock-screen preview draws components with, as this person's own lock screen would:
-    // the battery now, and what is playing in this session if settings.ini's `media` allows it.
-    // `ready` is false until what is playing has been read once (it is read on a thread of its own).
+    // What the lock-screen preview draws components with, format 1 and format 2 alike, as this
+    // person's own lock screen would: the battery now; what is playing in this session, with its
+    // cover, if settings.ini's `media` allows it; Caps Lock and the input language; their account
+    // picture; and the machine's counters and network as far as the theme shown reads them
+    // (LockReads). What this window does not read is as previews make it up (LockSnapshot): the
+    // volume, the brightness and the wallpaper's music, which the preview only plays at changing
+    // (locksession.h); and the notifications, the calendar and focus, which Windows gives only where
+    // the person allowed it under Privacy & security, and which a preview does not ask for. `ready`
+    // is false until what is playing and what the theme reads of the machine have been read once
+    // (each on a thread of its own).
     animelogon::data::Snapshot LockData(bool *ready);
+    // What the lock-screen preview's theme reads of the machine (its counters; when Windows started
+    // and whether a restart waits) and of its network, for LockData to read it: from the theme's
+    // entrance.json, which the preview asks for first. Starts reading afresh when that changes.
+    void LockReads(bool machine, bool network, bool boot);
     // The lock-screen preview's components that take input (locksession.h) for theme `id` at the size
     // `query` names (w=, h=, and r= the theme's revision), made the first time the page asks for one
     // of their frames or sends an input, and given the machine's data again every half second. Null
@@ -362,18 +385,20 @@ private:
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
-    // A scene or a plugin wallpaper drawn for a preview of one theme at one size.
+    // A scene, a plugin or a web wallpaper drawn for a preview of one theme at one size.
     struct SceneEntry {
         std::unique_ptr<animelogon::scene::Preview> preview;
         std::unique_ptr<animelogon::plugin::Preview> plugin;
+        std::unique_ptr<WebPreview> web;
+        animelogon::websettings::Document webDocument;  // a web wallpaper's settings
         animelogon::plugin::Manifest manifest;  // a plugin's
-        animelogon::skin::Values given;         // the theme's values a plugin was last given
+        animelogon::skin::Values given;         // the theme's values a plugin or a page was last given
         std::wstring signature;
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
         // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
-        // page last gave them.
+        // page last gave them; a web wallpaper's pointer.
         bool credential = false;
         std::wstring mock, point;
         bool sent = false;  // a plugin's: its newest frame has been sent to the page
@@ -393,6 +418,12 @@ private:
     bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, UINT asked,
                      const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                      std::wstring *headers, size_t *pictureBytes);
+    // SceneFrame for a theme whose wallpaper is the web wallpaper `wallpaper`: its page in web.exe,
+    // given the theme's values and the pointer the page passes on (`point`), or the theme's still
+    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions).
+    bool WebFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
+                  const std::wstring &query, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                  std::wstring *headers, size_t *pictureBytes);
     // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
     // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.
     bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,
@@ -407,6 +438,13 @@ private:
     // The account picture the lock-screen preview shows (LockData), and the file it was read from.
     userpictures::Stamp accountStamp_;
     animelogon::data::Picture accountPicture_;
+    // The machine and its network as the lock-screen preview's theme reads them (LockReads), what of
+    // that has been read (data::Part bits: kMachinePart, kBootPart, kNetworkPart), and when LockData
+    // was last asked for: let go once nothing has asked for half a minute.
+    std::unique_ptr<MachineFeed> machineFeed_;
+    bool readsMachine_ = false, readsNetwork_ = false, readsBoot_ = false;
+    unsigned machineKnown_ = 0;
+    ULONGLONG lockAsked_ = 0;
 
     // An import: staged on `worker_`, installed by the elevated helper afterwards. The worker
     // writes only the atomics and, before it says it is done, importResults_.

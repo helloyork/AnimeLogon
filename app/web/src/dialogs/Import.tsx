@@ -1,5 +1,6 @@
 // What to import, asked before anything is opened. First a theme or a component. A theme then asks
-// which kind: a video, a picture, a theme package, or Wallpaper Engine's wallpapers; a component goes
+// which kind: a video, a picture, a theme package, Wallpaper Engine's wallpapers, or a web wallpaper's
+// folder -- which first asks whether it takes clicks on the logon screen; a component goes
 // straight to the component library's own import (a file dialog, then the administrator's approval).
 // Opened from a dialog that makes a theme (`from`), only the theme's kinds are asked about. Each
 // kind says what it makes and which file types it takes; the types are the ones the native side's
@@ -13,6 +14,7 @@ import {
   ArrowLeft16Regular,
   Box20Regular,
   ChevronRight20Regular,
+  Globe20Regular,
   Image20Regular,
   ImageMultiple20Regular,
   PuzzlePiece20Regular,
@@ -22,9 +24,9 @@ import {
 import { list, t as tr } from '../i18n';
 import { UacShield } from '../icons';
 import { send } from '../native';
-import { closeDialog, importKind, useStore, type Dialog as DialogState } from '../store';
+import { closeDialog, importKind, importWebFolder, useStore, type Dialog as DialogState } from '../store';
 import type { ImportKind } from '../types';
-import { Button, IconButton, cx } from '../ui/controls';
+import { Button, IconButton, Switch, cx } from '../ui/controls';
 
 const ICONS: Record<ImportKind, ReactNode> = { video: <Video20Regular />, picture: <Image20Regular />, package: <Box20Regular /> };
 const KINDS: ImportKind[] = ['video', 'picture', 'package'];
@@ -32,7 +34,8 @@ const KINDS: ImportKind[] = ['video', 'picture', 'package'];
 export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }> }) {
   const s = useStore();
   const asked = d.from !== undefined;
-  const [step, setStep] = useState<'what' | 'theme'>(asked ? 'theme' : 'what');
+  const [step, setStep] = useState<'what' | 'theme' | 'web'>(asked ? 'theme' : 'what');
+  const [interactive, setInteractive] = useState(false);
   const close = () => closeDialog(d.id);
   const choose = (kind: ImportKind | 'workshop') => {
     close();
@@ -45,7 +48,12 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
       <DialogSurface className="dialog" style={{ maxWidth: '480px' }}>
         <DialogBody>
           <DialogTitle>
-            {step === 'theme' && !asked ? (
+            {step === 'web' ? (
+              <span className="kinds-title">
+                <IconButton size="sm" label={tr('nav.back')} icon={<ArrowLeft16Regular />} onClick={() => setStep('theme')} />
+                {tr('dialog.import.web.title')}
+              </span>
+            ) : step === 'theme' && !asked ? (
               <span className="kinds-title">
                 <IconButton size="sm" label={tr('nav.back')} icon={<ArrowLeft16Regular />} onClick={() => setStep('what')} />
                 {tr('dialog.import.theme.title')}
@@ -62,6 +70,11 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
                   types={types(s.env.importable.component ?? [])} unavailable={busy}
                   onChoose={() => { close(); send('importComponent', { add: false }); }} />
               </div>
+            ) : step === 'web' ? (
+              <div className="web-import">
+                <p>{tr('dialog.import.web.about')}</p>
+                <InteractiveSwitch value={interactive} onChange={setInteractive} />
+              </div>
             ) : (
               <div className="kinds">
                 {KINDS.map(k => (
@@ -72,15 +85,44 @@ export function ImportDialog({ d }: { d: Extract<DialogState, { kind: 'import' }
                 {/* Its own dialog follows, whose Import asks for the approval. */}
                 <Kind icon={<VideoClipMultiple20Regular />} name="Wallpaper Engine" detail={tr(we ? 'dialog.import.we.detail' : 'dialog.import.we.missing')}
                   types={tr('dialog.import.we.types')} unavailable={!we || busy} onChoose={() => choose('workshop')} />
+                {/* Whether it takes clicks is asked first; the folder dialog follows, then the approval. */}
+                {s.env.web && (
+                  <Kind icon={<Globe20Regular />} name={tr('dialog.import.web')} detail={tr('dialog.import.web.detail')}
+                    types={tr('dialog.import.web.types')} unavailable={busy} more onChoose={() => setStep('web')} />
+                )}
               </div>
             )}
           </DialogContent>
           <DialogActions>
             <Button onClick={close}>{tr('button.cancel')}</Button>
+            {step === 'web' && (
+              <Button variant="primary" shield disabled={busy} onClick={() => {
+                close();
+                if (d.from !== undefined) closeDialog(d.from);
+                importWebFolder(interactive);
+              }}>{tr('dialog.import.web.pick')}</Button>
+            )}
           </DialogActions>
         </DialogBody>
       </DialogSurface>
     </Dialog>
+  );
+}
+
+// Whether a web wallpaper takes clicks on the logon screen, as importing one asks it: off unless the
+// person turns it on, and saying what a click does either way -- or that no click goes to it while the
+// lock screen's content takes no input. The theme page has the same switch.
+export function InteractiveSwitch({ value, onChange }: { value: boolean; onChange: (on: boolean) => void }) {
+  const id = useId();
+  const blocked = !useStore().lib?.settings.componentInput;
+  return (
+    <div className="interactive">
+      <div className="ptoggle">
+        <label className="plabel" htmlFor={id}>{tr('web.interactive')}</label>
+        <Switch id={id} checked={value} onChange={onChange} />
+      </div>
+      <p className="t-cap3">{tr(blocked ? 'web.interactive.blocked' : value ? 'web.interactive.on' : 'web.interactive.off')}</p>
+    </div>
   );
 }
 

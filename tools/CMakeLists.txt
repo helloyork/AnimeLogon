@@ -16,8 +16,13 @@ add_executable(import_cli import_cli.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
-target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host animelogon_lua mfplat mfreadwrite mfuuid ole32)
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
+# A theme package's web wallpaper is staged as the settings app stages it, drawn once by web.exe.
+target_include_directories(import_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host animelogon_lua animelogon_web_host
+                      mfplat mfreadwrite mfuuid ole32 d3d11 dxgi)
 # The importer's messages come from res/locales.
 animelogon_locales_rc(tool_locales)
 target_sources(import_cli PRIVATE ${tool_locales})
@@ -91,8 +96,12 @@ add_executable(scene_preview scene_preview.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp)
-target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua mfplat mfreadwrite mfuuid ole32)
+    ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
+    ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
+target_include_directories(scene_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(scene_preview PRIVATE animelogon_scene_preview animelogon_render animelogon_lua animelogon_web_host mfplat mfreadwrite
+                      mfuuid ole32 d3d11 dxgi)
 target_sources(scene_preview PRIVATE ${tool_locales})
 target_link_libraries(theme_fixture PRIVATE animelogon_common bcrypt)
 

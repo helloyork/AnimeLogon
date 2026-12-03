@@ -136,6 +136,8 @@
 .ibody { padding: 0 10px var(--s4); }
 .inote { color: var(--text-3); font-size: 12px; line-height: 18px; }
 .inote .link { font-size: 12px; margin: 0 2px; }
+/* A web wallpaper's note among its settings, across the whole row, as its lines are. */
+.pnote { grid-column: 1 / -1; white-space: pre-line; overflow-wrap: anywhere; }
 .ifoot { padding: var(--s1) 10px var(--s5); }
 
 /* Sections that fold, each a card. Folded, a card is its heading alone, the values inside it said

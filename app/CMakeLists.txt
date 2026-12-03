@@ -62,6 +62,8 @@ animelogon_add_executable(app WIN32 LOCALES
         src/locksession.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
         ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+        ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
+        ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
         src/pictures.cpp
         src/placesearch.cpp
         src/callcli.cpp
@@ -74,6 +76,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/themepreview.cpp
         src/tray.cpp
         src/traymenu.cpp
+        src/webpreview.cpp
         src/workshop.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/web.rc
         ${config_src}/commit.cpp
@@ -91,7 +94,7 @@ animelogon_add_executable(app WIN32 LOCALES
         ${config_src}/fonts.cpp
     DESCRIPTION "AnimeLogon"
     LIBS animelogon_render animelogon_scene_preview animelogon_web_host animelogon_lua animelogon_frontend_link webview2::loader mfplat mfreadwrite mfuuid mmdevapi ole32 shell32 shlwapi comdlg32 secur32 advapi32 wtsapi32
-         dwmapi delayimp windowsapp shcore dxgi)
+         dwmapi delayimp windowsapp shcore dxgi pdh iphlpapi ws2_32)
 # steam/src for the app id the Steam helper is started with (appid.h), the only file of it used here.
 target_include_directories(app PRIVATE src ${config_src} ${PROJECT_SOURCE_DIR}/steam/src)
 # A theme's preview loops a video and its sound, and reads decoded frames, as the logon screen does:
@@ -101,6 +104,11 @@ set_source_files_properties(src/themepreview.cpp PROPERTIES INCLUDE_DIRECTORIES 
 # and press router (locksession.h), as the parser's development session runs them.
 set_source_files_properties(src/locksession.cpp ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp
                             ${PROJECT_SOURCE_DIR}/overlay/src/storefeed.cpp
+                            PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
+# The lock-screen preview reads the machine and its network for format 2 components with the logon
+# screen's own reader (machinefeed.h), only while its theme's components read them.
+set_source_files_properties(src/host.cpp ${PROJECT_SOURCE_DIR}/overlay/src/machinefeed.cpp
+                            ${PROJECT_SOURCE_DIR}/overlay/src/readings.cpp
                             PROPERTIES INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/overlay/src)
 add_dependencies(app app_web)
 # A web wallpaper is drawn once on import, by web.exe in its sandbox, for its still (webimport.h).

@@ -40,7 +40,7 @@ inline constexpr bool kTakesScenes = false;
 // with a page, and theme packages whose wallpaper is one. While this is false all of them are turned
 // away with a message, and the settings app counts Wallpaper Engine's web wallpapers among those it
 // cannot import. The web wallpaper code is built and tested as before (WebForTests).
-inline constexpr bool kTakesWeb = false;
+inline constexpr bool kTakesWeb = true;
 
 // A new, empty import directory, %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits>, by its real
 // path (junctions on the way followed); empty if it cannot be made. `onInstallDrive`, for a web

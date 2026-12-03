@@ -359,6 +359,17 @@ bool Library::LoadPlugin(const std::wstring &id, plugin::Manifest *out, Wallpape
     return true;
 }
 
+bool Library::LoadWeb(const std::wstring &id, websettings::Document *out, WallpaperInfo *where) const {
+    WallpaperInfo info;
+    std::vector<uint8_t> bytes;
+    if (!stores_.Store().LoadWallpaper(Edited(id).wallpaper, &info, nullptr) || info.kind != WallpaperKind::Web ||
+        info.webSettingsPath.empty() || !secure::ReadFileBytes(info.webSettingsPath, &bytes, websettings::kMaxBytes) ||
+        !websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), out, nullptr))
+        return false;
+    if (where) *where = std::move(info);
+    return true;
+}
+
 // --- the library -----------------------------------------------------------------------
 
 bool Library::Apply(const std::wstring &id, const std::wstring &monitor) {
@@ -646,6 +657,25 @@ bool Library::SetValue(const std::wstring &instance, const std::wstring &key, co
         Tidy();
         return true;
     }
+    if (websettings::Document d; instance == L"wallpaper" && LoadWeb(open_, &d)) {
+        // A web wallpaper's setting (websettings.h), as the page's controls write it: a switch "on" or
+        // "off", a colour with an opaque alpha.
+        const websettings::Setting *s = d.Find(key);
+        if (!s || s->kind == websettings::Kind::Note) return false;
+        std::wstring v = value;
+        if (s->kind == websettings::Kind::Toggle && (v == L"on" || v == L"off")) v = v == L"on" ? L"true" : L"false";
+        if (s->kind == websettings::Kind::Color) {
+            if (v.size() == 9 && (v.compare(7, 2, L"ff") == 0 || v.compare(7, 2, L"FF") == 0)) v.resize(7);
+            std::transform(v.begin(), v.end(), v.begin(), [](wchar_t c) { return (wchar_t)towupper(c); });
+        }
+        if (!websettings::Accepts(*s, v)) return false;
+        Step(gesture);
+        auto &values = Overrides().wallpaperValues;
+        if (v == s->fallback) values.erase(key);
+        else values[key] = v;
+        Tidy();
+        return true;
+    }
     if (instance == L"wallpaper") {
         scenegraph::Document doc; if (!LoadScene(open_,&doc) || !scenegraph::Accepts(doc,key,value)) return false;
         // A picture setting takes the scene's own picture or one of the library's picture wallpapers.
@@ -739,7 +769,8 @@ bool Library::ClearValues(const std::wstring &instance, const std::vector<std::w
         return true;
     }
     if (instance == L"wallpaper") {
-        scenegraph::Document doc; if (!LoadScene(open_,&doc)) return false;
+        scenegraph::Document doc;
+        if (websettings::Document d; !LoadScene(open_, &doc) && !LoadWeb(open_, &d)) return false;
         Step(gesture); for (const auto &key : keys) Overrides().wallpaperValues.erase(key);
         Tidy(); return true;
     }
@@ -1115,6 +1146,19 @@ bool Library::SetCrossfade(float seconds, int gesture) {
     else Overrides().crossfade = seconds;
     Tidy();
     return true;
+}
+
+bool Library::SetInteractive(bool on) {
+    if (open_.empty()) return false;
+    Step(0);
+    if (on) Overrides().wallpaperInteractive = true;
+    else Overrides().wallpaperInteractive.reset();
+    Tidy();
+    return true;
+}
+
+void Library::MakeInteractive(const std::wstring &id) {
+    if (Entry(id)) set_.themeOverrides[id].wallpaperInteractive = true;
 }
 
 animelogon::greeting::Greeting Library::Greeting(const std::wstring &id) const {
@@ -1743,6 +1787,9 @@ void Library::WriteLibrary(json::Writer &w) const {
         const auto *wallpaper=Wallpaper(edited.wallpaper);
         const bool tooSlow = wallpaper && wallpaper->sceneFps == 0 && set_.render.quality == RenderQuality::Auto;
         w.Member(L"sceneStatic",wallpaper && wallpaper->kind == WallpaperKind::Scene && (tooSlow || wallpaper->sceneLegacy));
+        // A web wallpaper the theme lets take clicks on the logon screen.
+        w.Member(L"interactive", wallpaper && wallpaper->kind == WallpaperKind::Web &&
+                                     set_.OverridesFor(e.id).wallpaperInteractive.value_or(false));
         w.Member(L"summary", summary.empty() ? i18n::Tr("theme.summary.none") : summary);
         w.Member(L"modifications", Modifications(e.id)).Key(L"revision").Int(Revision(e.id));
         w.EndObject();
@@ -1932,6 +1979,46 @@ void Library::WriteOpen(json::Writer &w) const {
             if (plugin::NextInstance(m, given, part.id, nullptr, nullptr))
                 w.BeginObject().Member(L"part", part.id).Member(L"label", plugin::LabelOf(part, lang))
                     .Member(L"page", part.page == plugin::Page::Lock ? L"lock" : L"sign-in").EndObject();
+        w.EndArray().EndObject();
+    } else if (websettings::Document d; LoadWeb(open_, &d)) {
+        // A web wallpaper's settings (websettings.h) as a scene's are shown, in the window's language:
+        // a switch as on or off, a note as words with nothing to set. And whether its theme lets it
+        // take clicks on the logon screen.
+        namespace ws = websettings;
+        const i18n::Lang lang = i18n::Current();
+        const skin::Values &given = o.wallpaperValues;
+        w.Key(L"scene").BeginObject().Member(L"id", L"wallpaper").Member(L"label", i18n::Tr("inspector.wallpaper"));
+        w.Member(L"static", false).Member(L"panels", 0).Member(L"web", true);
+        w.Member(L"interactive", o.wallpaperInteractive.value_or(false));
+        w.Key(L"settings").BeginArray();
+        for (size_t k = 0; k < d.settings.size(); ++k) {
+            const ws::Setting &s = d.settings[k];
+            // A file the page reads is not offered yet: the page has its own.
+            if (s.kind == ws::Kind::File) continue;
+            const std::wstring label = s.label.In(lang);
+            const std::wstring value = ws::ValueOf(s, given);
+            const wchar_t *kind = s.kind == ws::Kind::Toggle   ? L"toggle"
+                                  : s.kind == ws::Kind::Number ? L"number"
+                                  : s.kind == ws::Kind::Color  ? L"color"
+                                  : s.kind == ws::Kind::Text   ? L"text"
+                                  : s.kind == ws::Kind::Note   ? L"note"
+                                                               : L"choice";
+            const double step = s.step > 0 ? s.step : std::pow(10.0, -s.precision);
+            w.BeginObject().Member(L"id", s.kind == ws::Kind::Note ? L"note." + std::to_wstring(k) : s.id).Member(L"kind", kind);
+            w.Member(L"label", label.empty() ? s.name : label).Member(L"detail", L"");
+            w.Member(L"value", s.kind == ws::Kind::Toggle ? (value == L"true" ? L"on" : L"off") : value);
+            w.Member(L"modified", !s.id.empty() && given.count(s.id) > 0);
+            w.Member(L"min", s.min).Member(L"max", s.max).Member(L"step", step);
+            w.Member(L"group", s.group >= 0 && (size_t)s.group < d.groups.size() ? d.groups[(size_t)s.group].label.In(lang) : L"");
+            w.Member(L"shown", ws::Shown(d, given, s));
+            w.Key(L"options").BeginArray();
+            for (const ws::Option &option : s.options) {
+                const std::wstring shown = option.label.In(lang);
+                w.BeginObject().Member(L"value", option.value).Member(L"label", shown.empty() ? option.value : shown).EndObject();
+            }
+            w.EndArray().EndObject();
+        }
+        w.EndArray().Key(L"parts").BeginArray();
         w.EndArray().EndObject();
     }
     w.EndObject();

@@ -348,10 +348,19 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const slices = ratio ? [] : wallSlices();
   const query = `w=${w}${ratio ? '&h=' + h : ''}&r=${t?.revision ?? 0}.${s.tick}`;
   const video = !!t && t.wallpaperKind === 'video' && motion();
-  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin');
+  const web = !!t && t.wallpaperKind === 'web';
+  const scene = !!t && (t.wallpaperKind === 'scene' || t.wallpaperKind === 'plugin' || web);
   const plugin = !!t && t.wallpaperKind === 'plugin';
-  // Its pointer and its sound only where things may move.
-  const live = plugin && motion();
+  // Its pointer and its sound only where things may move; a web wallpaper's page has the pointer while
+  // the lock screen's content takes input.
+  const live = (plugin || (web && !!s.lib?.settings.componentInput)) && motion();
+  // A web wallpaper whose theme lets it take clicks, while the lock screen's content takes input at
+  // all: a press no component takes goes to its page where the page takes clicks (`regions`, in
+  // fractions of the frame; none: anywhere), and does not wake it. Touch and a pen near the bottom
+  // still wake it, as their swipe up does on the logon screen. `pageHas` while the page has a press.
+  const takesClicks = web && !!t?.interactive && !!s.lib?.settings.componentInput;
+  const regions = useRef<number[][]>([]);
+  const pageHas = useRef(false);
   const [started, setStarted] = useState(!(video || scene));
   const [woke, setWoke] = useState(false);
   // A plugin's program, woken, draws the sign-in screen from its next frames on. Until the first of
@@ -388,6 +397,18 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   const point = () => {
     const p = pointer.current.shift();
     return p ? `&point=${p}` : '';
+  };
+  const forPage = (e: ReactPointerEvent) => {
+    if (!takesClicks || e.button !== 0 || !e.isPrimary) return false;
+    const r = frame.current?.getBoundingClientRect();
+    if (!r || !r.width || !r.height) return false;
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    if (x < 0 || y < 0 || x > 1 || y > 1 || (e.pointerType !== 'mouse' && y > 0.9)) return false;
+    return !regions.current.length || regions.current.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1);
+  };
+  const toPage = (e: ReactPointerEvent) => {
+    pageHas.current = true;
+    tell(e, true);
   };
   const parts = useEntering(id, query, slices.length > 1);
   // As the logon screen does: the components start coming in once the wallpaper is up (moving,
@@ -490,13 +511,14 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       onPointerDown={e => {
         if (woke) return tell(e, true);
         if (dark) return setDark(false);  // a press at a dark display only lights it
-        if (!input || e.button !== 0 || !e.isPrimary) return wakeNow();
+        const page = forPage(e);
+        if (!input || e.button !== 0 || !e.isPrimary) return page ? toPage(e) : wakeNow();
         lastInput = performance.now();
         root.current?.setPointerCapture?.(e.pointerId);  // a slider dragged off the frame goes on
-        void inputs('down', { ...where(e), device: deviceOf(e) }).then(answer);
+        void inputs('down', { ...where(e), device: deviceOf(e) }).then(a => (a.wake && page && !state.current.woke ? toPage(e) : answer(a)));
       }}
       onPointerMove={e => {
-        tell(e, woke && e.buttons !== 0);
+        tell(e, (woke || pageHas.current) && e.buttons !== 0);
         if (!input || woke || !e.isPrimary) return;
         lastInput = performance.now();
         moved.current = { ...where(e), device: deviceOf(e) };
@@ -504,6 +526,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       }}
       onPointerUp={e => {
         tell(e, false);
+        pageHas.current = false;
         if (!input || woke || !e.isPrimary) return;
         lastInput = performance.now();
         if (moving.current) {
@@ -545,8 +568,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           )}
           {scene && (
             <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} lock={plugin} audio={live && sound} paused={plugin && woke} front={plugin ? characters : undefined}
-              query={plugin ? point : undefined} />
+              style={fade(started, 0)} lock={plugin} audio={plugin && live && sound} paused={plugin && woke} front={plugin ? characters : undefined}
+              query={live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the
               other components as its panels do. */}
@@ -565,8 +588,9 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       </div>
       <div className="lock-hint">{woke ? tr('lock.hint.awake') : tr('lock.hint.wake')}</div>
       <div className="lock-actions">
-        {/* Turning it on or off starts the program again: it can only be asked for at its start. */}
-        {live && (
+        {/* Turning it on or off starts the program again: it can only be asked for at its start. A
+            web wallpaper's page plays no sound here. */}
+        {plugin && live && (
           <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
             onPointerDown={e => e.stopPropagation()} onClick={() => { soundChosen = !sound; setSound(soundChosen); }}>
             {tr(sound ? 'lock.sound.off' : 'lock.sound.on')}

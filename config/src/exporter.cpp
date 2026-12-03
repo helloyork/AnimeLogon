@@ -18,6 +18,7 @@
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+#include "animelogon/websettings.h"
 #include "animelogon/scenegraph.h"
 
 #include "remux.h"
@@ -125,10 +126,25 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         WallpaperInfo w;
         if (!store.LoadWallpaper(t.wallpaper, &w, &why))
             return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": " + why);
-        // How a theme package carries a web wallpaper is still to be settled.
-        if (w.kind == WallpaperKind::Web)
-            return Fail(error, animelogon::i18n::Tr("export.error.web"), L"wallpaper " + t.wallpaper + L" is a web wallpaper");
-        if (w.kind == WallpaperKind::Scene && !w.sceneLegacy) {
+        if (w.kind == WallpaperKind::Web) {
+            // Its own archive (package.h .alweb): its web.pak as it is, and its settings with the
+            // theme's values as their defaults, as a scene is baked with them. One that cannot fit in
+            // a package with its theme is refused before anything is copied.
+            namespace ws = websettings;
+            std::vector<uint8_t> xml;
+            ws::Document stored;
+            if (!secure::ReadFileBytes(w.webSettingsPath, &xml, ws::kMaxBytes) ||
+                !ws::Parse(std::string_view((const char *)xml.data(), xml.size()), &stored, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": settings.xml: " + why);
+            if (w.webBytes + ws::kMaxBytes + (1u << 20) > package::kMaxArchiveBytes)
+                return Fail(error, animelogon::i18n::Tr("export.error.web"),
+                            L"wallpaper " + t.wallpaper + Format(L": web.pak is %llu bytes", (unsigned long long)w.webBytes));
+            const std::string baked = ws::Write(ws::Baked(stored, settings.OverridesFor(themeId).wallpaperValues));
+            wallpaperFile = L"wallpaper.alweb";
+            wallpaper.file = workDir + L"\\wallpaper.alweb";
+            if (!package::Write({{"web.pak", w.webPakPath, {}}, {"settings.xml", L"", Bytes(baked)}}, wallpaper.file, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.wallpaper"), L"wallpaper " + t.wallpaper + L": " + why);
+        } else if (w.kind == WallpaperKind::Scene && !w.sceneLegacy) {
             namespace sg = scenegraph;
             sg::Document stored, d; std::vector<uint8_t> xml;
             if (!secure::ReadFileBytes(w.scenePath,&xml,sg::kMaxTextBytes) ||

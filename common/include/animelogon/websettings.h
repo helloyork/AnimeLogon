@@ -114,6 +114,10 @@ bool Shown(const Document &document, const Values &values, const Setting &settin
 // The values among `values` that a setting takes and that differ from its default: what a theme
 // changes of the page. `rejected` receives the ids of the others.
 Values Changed(const Document &document, const Values &values, std::vector<std::wstring> *rejected = nullptr);
+// The document with each setting's default made its value among `values`, where it takes one: what a
+// theme package carries of a web wallpaper, so that the theme's values come with it as defaults. A
+// file setting keeps its own: the library file a value names is not the package's to carry.
+Document Baked(const Document &document, const Values &values);
 
 // The properties as applyUserProperties hands them to the page, a JSON object (UTF-8):
 // {"<name>": {"value": ...}, ...} for every setting but notes, with the values given, where taken,

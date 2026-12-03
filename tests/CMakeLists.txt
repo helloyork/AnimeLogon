@@ -196,6 +196,8 @@ target_sources(animelogon_tests PRIVATE app_tests.cpp ${PROJECT_SOURCE_DIR}/app/
                                         ${PROJECT_SOURCE_DIR}/app/src/library.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/feedcards.cpp
                                         ${PROJECT_SOURCE_DIR}/app/src/traymenu.cpp)
+# The settings app's preview of a web wallpaper, in the sandbox where the CEF runtime is there.
+target_sources(animelogon_tests PRIVATE webpreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/webpreview.cpp)
 # Finding Wallpaper Engine's video wallpapers, in folders the test lays out as Steam does.
 target_sources(animelogon_tests PRIVATE workshop_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/workshop.cpp)
 # The diagnostics' handling of text, and the zip they are written in.

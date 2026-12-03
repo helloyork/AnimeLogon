@@ -71,6 +71,12 @@
 .kind.off .kind-name,
 .kind.off .t-cap3 { opacity: .4; }
 
+/* A web wallpaper's folder: what it takes, and whether it takes clicks. */
+.web-import { display: flex; flex-direction: column; gap: var(--s4); }
+.interactive { display: flex; flex-direction: column; gap: var(--s1); }
+.interactive .ptoggle { display: flex; align-items: center; gap: var(--s3); min-height: var(--h-sm); }
+.interactive .plabel { flex: 1; }
+
 /* Wallpapers to choose from. */
 .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 148px), 1fr)); gap: var(--s4) var(--s3); }
 .pick {

@@ -447,6 +447,96 @@ std::wstring ThemeName(const std::wstring &text) {
     return name.empty() ? i18n::Tr("theme.untitled") : name;
 }
 
+// How many of the files `paths` names are video or sound web.exe cannot play: MP4 and QuickTime files
+// with an H.264, HEVC or AAC track, which `track` says of the file it is given, and ADTS .aac files.
+template <typename Track>
+size_t CountUnplayable(const std::vector<std::string> &paths, const Track &track) {
+    size_t found = 0;
+    for (const std::string &path : paths) {
+        const std::string ext = path.substr(path.find_last_of('.') + 1);
+        std::string lower;
+        for (char c : ext) lower += (char)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
+        const bool mp4 = lower == "mp4" || lower == "m4v" || lower == "m4a" || lower == "mov" || lower == "3gp" || lower == "f4v";
+        if (lower == "aac") ++found;
+        else if (mp4 && track(path)) ++found;
+    }
+    return found;
+}
+
+// The rest of a web wallpaper's staging once wallpaperDir\web.pak is there and `index` is its index,
+// the page `entry` in it: the warning for media it cannot play, its settings (settings.xml), its still
+// drawn by web.exe with them (or `standIn`'s picture, when the page draws nothing), and wallpaper.ini.
+Result StagePack(const std::wstring &wallpaperDir, const webpak::Index &index, const webpak::Entry &entry,
+                 const ws::Document &settings, const std::wstring &name, const std::wstring &sourceName, const wchar_t *origin,
+                 const std::function<std::vector<uint8_t>(int, int)> &standIn, const std::atomic<bool> &cancel,
+                 const Progress &progress) {
+    std::wstring why;
+    std::vector<std::wstring> warnings;
+    const std::wstring pak = wallpaperDir + L"\\web.pak";
+    {
+        HANDLE h = OpenRead(pak);
+        if (h == INVALID_HANDLE_VALUE) return Error(i18n::Tr("error.temp_file"));
+        std::vector<std::string> paths;
+        for (const webpak::Entry &e : index.entries) paths.push_back(e.path);
+        const size_t n = CountUnplayable(paths, [&](const std::string &path) {
+            const webpak::Entry *e = webpak::Find(index, path);
+            return e && HasUnplayableTrack(h, e->offset, e->offset + e->size, 0);
+        });
+        CloseHandle(h);
+        if (n) {
+            ALOG(L"import: %s has %zu video or sound file(s) web.exe cannot play", sourceName.c_str(), n);
+            warnings.push_back(i18n::Tr("web_import.codecs", {{L"n", std::to_wstring(n)}}));
+        }
+    }
+
+    // Its settings, written as the elevated side will read them.
+    const std::string settingsXml = ws::Write(settings);
+    ws::Document check;
+    if (!ws::Parse(settingsXml, &check, &why)) {
+        ALOG(L"import: %s: its settings do not read back: %s", sourceName.c_str(), why.c_str());
+        return Error(i18n::Tr("web_import.project"));
+    }
+    if (!WriteNew(wallpaperDir + L"\\settings.xml", settingsXml)) return Error(i18n::Tr("error.temp_file"));
+
+    // The still: the page with every setting at its default.
+    int width = 0, height = 0;
+    float scale = 1;
+    TrialSize(&width, &height, &scale);
+    std::vector<uint8_t> still;
+    bool drawn = false;
+    if (!Trial(pak, FromUtf8(entry.path), ws::Properties(check, {}), width, height, scale, cancel, &still, &drawn, &why))
+        ALOG(L"import: %s was not drawn: %s", sourceName.c_str(), why.c_str());
+    if (cancel) return Error(i18n::Tr("error.cancelled"));
+    if (!drawn) {
+        if (still.empty()) still = standIn(width, height);
+        warnings.push_back(i18n::Tr("web_import.no_still"));
+    }
+    if (still.empty() || !WriteNew(wallpaperDir + L"\\still.bmp", still.data(), still.size()))
+        return Error(i18n::Tr("error.temp_file"));
+    if (progress) progress(0.9);
+
+    WallpaperInfo info;
+    info.kind = WallpaperKind::Web;
+    info.name = name;
+    info.sourceName = sourceName;
+    info.importedAt = Now();
+    info.width = width;
+    info.height = height;
+    info.webEntry = FromUtf8(entry.path);
+    info.webFiles = (uint32_t)index.entries.size();
+    info.webBytes = index.bytes;
+    info.webOrigin = origin;
+    if (!WriteNew(wallpaperDir + L"\\wallpaper.ini", ToUtf8(SerializeWallpaperInfo(info)))) return Error(i18n::Tr("error.temp_file"));
+    ALOG(L"import: web wallpaper %s: %u file(s), %llu bytes, page %s, %zu setting(s), still %dx%d%s", sourceName.c_str(),
+         info.webFiles, (unsigned long long)info.webBytes, info.webEntry.c_str(), check.settings.size(), width, height,
+         drawn ? L"" : L" (not the page)");
+    Result r;
+    r.ok = true;
+    r.name = name;
+    for (const std::wstring &w : warnings) r.warning += (r.warning.empty() ? L"" : L" ") + w;
+    return r;
+}
+
 Result WebOf(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir, const std::atomic<bool> &cancel,
              const Progress &progress, const std::wstring &named) {
     std::wstring why;
@@ -492,54 +582,11 @@ Result WebOf(const std::wstring &folder, bool fromWallpaperEngine, const std::ws
     if (cancel) return Error(i18n::Tr("error.cancelled"));
     if (progress) progress(0.4);
 
-    std::vector<std::wstring> warnings;
-    std::vector<std::string> paths;
-    for (const webpak::Entry &e : index.entries) paths.push_back(e.path);
-    if (const size_t n = UnplayableMedia(folder, paths)) {
-        ALOG(L"import: %s has %zu video or sound file(s) web.exe cannot play", folder.c_str(), n);
-        warnings.push_back(i18n::Tr("web_import.codecs", {{L"n", std::to_wstring(n)}}));
-    }
-
-    // Its settings, written as the elevated side will read them.
-    const std::string settingsXml = ws::Write(project.settings);
-    ws::Document check;
-    if (!ws::Parse(settingsXml, &check, &why)) {
-        ALOG(L"import: %s: the settings made from project.json do not read back: %s", folder.c_str(), why.c_str());
-        return Error(i18n::Tr("web_import.project"));
-    }
-    if (!WriteNew(wallpaperDir + L"\\settings.xml", settingsXml)) return Error(i18n::Tr("error.temp_file"));
-
-    // The still: the page with every setting at its default.
-    int width = 0, height = 0;
-    float scale = 1;
-    TrialSize(&width, &height, &scale);
-    std::vector<uint8_t> still;
-    bool drawn = false;
-    if (!Trial(wallpaperDir + L"\\web.pak", FromUtf8(entry->path), ws::Properties(check, {}), width, height, scale, cancel,
-               &still, &drawn, &why))
-        ALOG(L"import: %s was not drawn: %s", folder.c_str(), why.c_str());
-    if (cancel) return Error(i18n::Tr("error.cancelled"));
-    if (!drawn) {
-        if (still.empty()) still = StandIn(folder, project.preview, width, height);
-        warnings.push_back(i18n::Tr("web_import.no_still"));
-    }
-    if (still.empty() || !WriteNew(wallpaperDir + L"\\still.bmp", still.data(), still.size()))
-        return Error(i18n::Tr("error.temp_file"));
-    if (progress) progress(0.9);
-
     const std::wstring name = ThemeName(!named.empty() ? named : !project.title.empty() ? project.title : folderName);
-    WallpaperInfo info;
-    info.kind = WallpaperKind::Web;
-    info.name = name;
-    info.sourceName = folderName;
-    info.importedAt = Now();
-    info.width = width;
-    info.height = height;
-    info.webEntry = FromUtf8(entry->path);
-    info.webFiles = (uint32_t)index.entries.size();
-    info.webBytes = index.bytes;
-    info.webOrigin = fromWallpaperEngine || project.wallpaperEngine ? kWebFromWallpaperEngine : kWebFromFolder;
-    if (!WriteNew(wallpaperDir + L"\\wallpaper.ini", ToUtf8(SerializeWallpaperInfo(info)))) return Error(i18n::Tr("error.temp_file"));
+    Result staged = StagePack(wallpaperDir, index, *entry, project.settings, name, folderName,
+                              fromWallpaperEngine || project.wallpaperEngine ? kWebFromWallpaperEngine : kWebFromFolder,
+                              [&](int width, int height) { return StandIn(folder, project.preview, width, height); }, cancel, progress);
+    if (!staged.ok) return staged;
 
     // A theme of its own, with the clock coloured for the still as Media colours it for a picture.
     theme::Theme t;
@@ -555,14 +602,7 @@ Result WebOf(const std::wstring &folder, bool fromWallpaperEngine, const std::ws
     }
     if (!WriteNew(dir + L"\\theme.xml", theme::Normalize(t))) return Error(i18n::Tr("error.temp_file"));
     if (progress) progress(1.0);
-    ALOG(L"import: web wallpaper %s: %u file(s), %llu bytes, page %s, %zu setting(s), still %dx%d%s", folder.c_str(),
-         info.webFiles, (unsigned long long)info.webBytes, info.webEntry.c_str(), check.settings.size(), width, height,
-         drawn ? L"" : L" (not the page)");
-    Result r;
-    r.ok = true;
-    r.name = name;
-    for (const std::wstring &w : warnings) r.warning += (r.warning.empty() ? L"" : L" ") + w;
-    return r;
+    return staged;
 }
 
 }  // namespace
@@ -667,26 +707,75 @@ bool ReadWebProject(std::string_view text, WebProject *out, std::wstring *type, 
 }
 
 size_t UnplayableMedia(const std::wstring &folder, const std::vector<std::string> &paths) {
-    size_t found = 0;
-    for (const std::string &path : paths) {
-        const std::string ext = path.substr(path.find_last_of('.') + 1);
-        std::string lower;
-        for (char c : ext) lower += (char)((c >= 'A' && c <= 'Z') ? c - 'A' + 'a' : c);
-        const bool mp4 = lower == "mp4" || lower == "m4v" || lower == "m4a" || lower == "mov" || lower == "3gp" || lower == "f4v";
-        if (lower == "aac") {
-            ++found;
-            continue;
-        }
-        if (!mp4) continue;
+    return CountUnplayable(paths, [&](const std::string &path) {
         std::wstring native = FromUtf8(path);
         std::replace(native.begin(), native.end(), L'/', L'\\');
         HANDLE h = OpenRead(folder + L"\\" + native);
-        if (h == INVALID_HANDLE_VALUE) continue;
+        if (h == INVALID_HANDLE_VALUE) return false;
         LARGE_INTEGER size{};
-        if (GetFileSizeEx(h, &size) && HasUnplayableTrack(h, 0, (uint64_t)size.QuadPart, 0)) ++found;
+        const bool found = GetFileSizeEx(h, &size) && HasUnplayableTrack(h, 0, (uint64_t)size.QuadPart, 0);
         CloseHandle(h);
+        return found;
+    });
+}
+
+Result WebFromPackage(const package::Reader &reader, const package::Entry &entry, const std::wstring &dir,
+                      const std::wstring &name, const std::atomic<bool> &cancel, const Progress &progress) {
+    std::wstring why;
+    const std::wstring wallpaperDir = dir + L"\\wallpaper", archive = dir + L"\\wallpaper.alweb";
+    if (!paths::CreateDirectories(wallpaperDir)) return Error(i18n::Tr("error.temp_file"));
+    // Its archive taken out of the package, then its two files out of that, which is removed again:
+    // the staging holds only what is committed.
+    ws::Document settings;
+    {
+        package::Reader inner;
+        std::vector<uint8_t> xml;
+        const package::Entry *pak = nullptr, *xmlEntry = nullptr;
+        const bool read = reader.Extract(entry, archive, &why) && inner.Open(archive, &why) &&
+                          (pak = inner.Find("web.pak")) != nullptr && (xmlEntry = inner.Find("settings.xml")) != nullptr &&
+                          inner.Read(*xmlEntry, ws::kMaxBytes, &xml, &why) &&
+                          ws::Parse(std::string_view((const char *)xml.data(), xml.size()), &settings, &why) &&
+                          (!cancel && inner.Extract(*pak, wallpaperDir + L"\\web.pak", &why));
+        inner.Close();
+        DeleteFileW(archive.c_str());
+        if (cancel) return Error(i18n::Tr("error.cancelled"));
+        if (!read) {
+            ALOG(L"import: wallpaper.alweb: %s", why.c_str());
+            return Error(i18n::Tr("package.error.web", {{L"why", why.empty() ? L"web.pak or settings.xml is missing" : why}}));
+        }
     }
-    return found;
+    if (progress) progress(0.4);
+
+    // The pack's index, and the page it opens.
+    webpak::Index index;
+    WebProject project;
+    project.page = L"index.html";
+    {
+        HANDLE h = OpenRead(wallpaperDir + L"\\web.pak");
+        if (h == INVALID_HANDLE_VALUE) return Error(i18n::Tr("error.temp_file"));
+        bool ok = webpak::ReadIndex(h, &index, &why);
+        if (const webpak::Entry *json = ok ? webpak::Find(index, "project.json") : nullptr) {
+            std::vector<uint8_t> text((size_t)std::min<uint64_t>(json->size, kMaxProjectBytes));
+            uint32_t got = 0;
+            std::wstring type;
+            WebProject read;
+            if (json->size <= kMaxProjectBytes && webpak::ReadAt(h, json->offset, text.data(), (uint32_t)text.size(), &got) &&
+                got == text.size() && ReadWebProject(std::string_view((const char *)text.data(), text.size()), &read, &type, &why))
+                project = std::move(read);
+            else
+                ok = false, why = L"its project.json cannot be read: " + why;
+        }
+        CloseHandle(h);
+        if (!ok) {
+            ALOG(L"import: wallpaper.alweb: web.pak: %s", why.c_str());
+            return Error(i18n::Tr("package.error.web", {{L"why", why}}));
+        }
+    }
+    const webpak::Entry *page = webpak::Find(index, ToUtf8(project.page));
+    if (!page) return Error(i18n::Tr("web_import.no_page", {{L"page", project.page}}));
+    return StagePack(wallpaperDir, index, *page, settings, name, L"wallpaper.alweb",
+                     project.wallpaperEngine ? kWebFromWallpaperEngine : kWebFromFolder,
+                     [](int width, int height) { return StandIn(L"", L"", width, height); }, cancel, progress);
 }
 
 Result Web(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir, const std::atomic<bool> &cancel,

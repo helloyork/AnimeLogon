@@ -39,6 +39,7 @@
 #include "fonts.h"
 #include "transcode.h"
 #include "sceneimport.h"
+#include "webimport.h"
 #include "animelogon/scenehost.h"
 
 using namespace animelogon;
@@ -537,9 +538,8 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     }
     if (!kTakesScenes && t.wallpaper == L"wallpaper.alscene")
         return Error(animelogon::i18n::Tr("package.error.scene_wallpaper"));
-    // A web wallpaper in a theme package: not before the settings app takes web wallpapers, and not
-    // yet in any case, as how a package carries one is still to be settled.
-    if (t.wallpaper == L"wallpaper.alweb") return Error(animelogon::i18n::Tr("package.error.web_wallpaper"));
+    // A web wallpaper in a theme package: not before the settings app takes web wallpapers.
+    if (!kTakesWeb && t.wallpaper == L"wallpaper.alweb") return Error(animelogon::i18n::Tr("package.error.web_wallpaper"));
     if (!title.empty()) {
         const std::wstring name = ThemeName(title);
         if (!name.empty()) t.name = name;
@@ -611,11 +611,15 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         if (!WriteNew(out, skin::Normalize(parsed))) return Error(animelogon::i18n::Tr("error.temp_file"));
     }
 
-    // The wallpaper, through the same normalisation as a file imported on its own.
+    // The wallpaper, through the same normalisation as a file imported on its own. What a web
+    // wallpaper's staging says the person should know comes along.
+    std::wstring warning;
     if (namesWallpaper) {
         const std::wstring wallpaperDir = dir + L"\\wallpaper";
         Result r;
-        if (t.wallpaper == L"wallpaper.alscene") {
+        if (t.wallpaper == L"wallpaper.alweb") {
+            r = WebFromPackage(reader, *wallpaper, dir, t.name, cancel, progress);
+        } else if (t.wallpaper == L"wallpaper.alscene") {
             package::Reader sceneReader;
             if (!reader.Read(*wallpaper,package::kMaxPictureBytes,&bytes,&why) || !sceneReader.OpenBytes(std::move(bytes),&why)) return Error(animelogon::i18n::Tr("package.error.scene", {{L"why", why}}));
             r = SceneWallpaper(sceneReader,wallpaperDir,t.name,cancel,progress);
@@ -646,6 +650,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
             r = StageImage(p, wallpaperDir, t.name, FileName(source));
         }
         if (!r.ok) return r;
+        warning = r.warning;
     }
 
     // The music, as a sound file chosen for the library is: decoded into the library's form in
@@ -691,6 +696,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     Result r;
     r.ok = true;
     r.name = t.name;
+    r.warning = warning;
     return r;
 }
 
