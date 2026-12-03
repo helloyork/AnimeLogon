@@ -78,20 +78,20 @@ TEST(WorkBudgetStopsATurnWhenItsShareIsSpent) {
 }
 
 // 64 components that take 0.11 s each, every second, cannot keep up: no turn holds the loop much past
-// its share, and once each has been weighed, the screen keeps what fits in half a second of every
-// second -- the ones placed first.
+// its share, and once each has been weighed, the screen keeps what fits in 0.8 s of every second --
+// the ones placed first.
 TEST(WorkBudgetHidesWhatCannotKeepUp) {
     Screen screen(64, [](size_t) { return 0.11; });
     const WorkBudget::Shed shed = screen.RunFor(30.0);
-    CHECK(shed.hide.size() == 60);
+    CHECK(shed.hide.size() == 57);
     CHECK(shed.behind >= WorkBudget::kBehindSeconds);
-    CHECK(std::fabs(shed.needed - 7.04) < 0.01 && std::fabs(shed.left - 0.44) < 0.01);
+    CHECK(std::fabs(shed.needed - 7.04) < 0.01 && std::fabs(shed.left - 0.77) < 0.01);
     CHECK(screen.longest < 0.35);
     // Not before every one of them had been evaluated once: 64 of them at three a turn.
     CHECK(screen.now > 6.0);
-    for (size_t i = 0; i < 4; ++i) CHECK(screen.live[i]);
-    for (size_t i = 4; i < 64; ++i) CHECK(!screen.live[i]);
-    // The four left keep up: nothing more goes.
+    for (size_t i = 0; i < 7; ++i) CHECK(screen.live[i]);
+    for (size_t i = 7; i < 64; ++i) CHECK(!screen.live[i]);
+    // The seven left keep up: nothing more goes.
     CHECK(screen.RunFor(30.0).hide.empty());
 }
 
@@ -99,13 +99,13 @@ TEST(WorkBudgetHidesWhatCannotKeepUp) {
 TEST(WorkBudgetHidesTheCostliestFirst) {
     Screen screen(64, [](size_t i) { return i % 2 == 0 ? 0.2 : 0.03; });
     const WorkBudget::Shed shed = screen.RunFor(60.0);
-    // 32 x 0.2 s and 32 x 0.03 s: all the heavy ones, then light ones until 0.96 s comes under 0.5 s.
-    CHECK(shed.hide.size() == 48);
+    // 32 x 0.2 s and 32 x 0.03 s: all the heavy ones, then light ones until 0.96 s comes under 0.8 s.
+    CHECK(shed.hide.size() == 38);
     for (size_t k = 0; k < 32 && k < shed.hide.size(); ++k) CHECK(shed.hide[k] % 2 == 0);
     size_t lightKept = 0;
     for (size_t i = 1; i < 64; i += 2)
         if (screen.live[i]) ++lightKept;
-    CHECK(lightKept == 16);
+    CHECK(lightKept == 26);
     for (size_t i = 1; i < 32; i += 2) CHECK(screen.live[i]);
     CHECK(screen.longest < 0.5);
 }
@@ -116,7 +116,7 @@ TEST(WorkBudgetWeighsOnlyLiveComponents) {
     Screen screen(64, [](size_t) { return 0.11; });
     screen.live[0] = false;
     const WorkBudget::Shed shed = screen.RunFor(30.0);
-    CHECK(shed.hide.size() == 59);
+    CHECK(shed.hide.size() == 56);
     for (size_t i : shed.hide) CHECK(i != 0);
 }
 
@@ -126,7 +126,7 @@ TEST(WorkBudgetWeighsFormat1ComponentsFromTheirFirstLook) {
     Screen screen(64, [](size_t i) { return i == 0 ? 0.001 : 0.11; });
     screen.format1[0] = true;
     const WorkBudget::Shed shed = screen.RunFor(30.0);
-    CHECK(shed.hide.size() == 59);
+    CHECK(shed.hide.size() == 56);
     CHECK(screen.live[0]);
 }
 
