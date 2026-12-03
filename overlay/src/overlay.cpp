@@ -1439,6 +1439,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (!any) return;
         if (!layerReady) {
             layerReady = layer.Init(presenter.device()) ? 1 : -1;
+            // The components share the frame loop with everything else on the screen, the watchdog's
+            // heartbeat and a press that wakes it included: they keep to a budget (workbudget.h).
+            if (layerReady > 0) layer.LimitWork();
             // Format 2 components show what they choose for the lock screen or the start-up screen.
             const screen::Session at = screen::ReadSession(g_overlay.session);
             layer.SetSession(at.signedIn, at.user);

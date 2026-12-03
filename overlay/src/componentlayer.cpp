@@ -72,6 +72,9 @@ void ComponentLayer::Release() {
     rate_.clear();
     heldAt_.clear();
     heardStep_.clear();
+    budget_ = WorkBudget();
+    changes_.clear();
+    drawnChange_.clear();
     chosen_.clear();
     sharedPictures_.reset();
     unshown_.clear();
@@ -119,7 +122,8 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     view->SetPictures(std::move(chosen));
     const int pages = instance->component().pages;
     const animelogon::alc::Paused paused = instance->component().paused;
-    view->Set(std::move(instance), style, format);
+    // Under the budget its first evaluation is a Tick's, with its data, store and secrets given.
+    view->Set(std::move(instance), style, format, !limited_);
     if (data_) view->SetData(*data_);
     if (const auto it = stores_.find(component); it != stores_.end()) view->SetStore(it->second, storePictures_[component]);
     if (const auto it = secrets_.find(component); it != secrets_.end()) view->SetSecrets(it->second);
@@ -172,6 +176,9 @@ void ComponentLayer::Added(size_t view, animelogon::alc::Paused paused) {
     rate_.push_back(animelogon::kFpsDisplay);
     heldAt_.push_back(0.0);
     heardStep_.push_back(-1);
+    budget_.Add();
+    changes_.push_back(0);
+    drawnChange_.emplace_back();
     views_[view]->SetClock([this, view] { return Clock(view); });
 }
 
@@ -193,7 +200,11 @@ void ComponentLayer::SetRates(const std::function<int(animelogon::alc::Paused)> 
 
 std::wstring ComponentLayer::DescribeRates() const {
     std::map<int, int> count;  // by cap
-    for (int rate : rate_) ++count[rate];
+    int hidden = 0;
+    for (size_t i = 0; i < views_.size(); ++i) {
+        if (views_[i]) ++count[rate_[i]];
+        else ++hidden;
+    }
     std::wstring out;
     for (auto it = count.rbegin(); it != count.rend(); ++it) {
         if (!out.empty()) out += L", ";
@@ -202,13 +213,14 @@ std::wstring ComponentLayer::DescribeRates() const {
                : it->first == animelogon::kFpsDisplay ? L" at the display's rate"
                                                       : L" at " + std::to_wstring(it->first) + L" fps";
     }
+    if (hidden) out += (out.empty() ? L"" : L", ") + std::to_wstring(hidden) + L" hidden";
     return out.empty() ? L"none" : out;
 }
 
 int ComponentLayer::MotionRate() const {
     int fastest = animelogon::kFpsStill;
     for (size_t i = 0; i < views_.size(); ++i) {
-        if (rate_[i] == animelogon::kFpsStill || !(views_[i]->Moving() || views_[i]->Animating())) continue;
+        if (!views_[i] || rate_[i] == animelogon::kFpsStill || !(views_[i]->Moving() || views_[i]->Animating())) continue;
         if (rate_[i] == animelogon::kFpsDisplay) return animelogon::kFpsDisplay;
         fastest = std::max(fastest, rate_[i]);
     }
@@ -217,7 +229,7 @@ int ComponentLayer::MotionRate() const {
 
 std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y, const std::vector<size_t> &which) const {
     for (auto it = which.rbegin(); it != which.rend(); ++it) {
-        if (*it >= views_.size()) continue;
+        if (*it >= views_.size() || !views_[*it]) continue;
         const std::vector<animelogon::SkinView::Region> regions = views_[*it]->Regions(slot);
         for (auto r = regions.rbegin(); r != regions.rend(); ++r)
             if (r->button.presses && x >= r->rect.left && x < r->rect.right && y >= r->rect.top && y < r->rect.bottom)
@@ -229,7 +241,7 @@ std::optional<press::Hit> ComponentLayer::HitTest(size_t slot, float x, float y,
 std::vector<press::Hit> ComponentLayer::HoversAt(size_t slot, float x, float y, const std::vector<size_t> &which) const {
     std::vector<press::Hit> out;
     for (const size_t i : which) {
-        if (i >= views_.size()) continue;
+        if (i >= views_.size() || !views_[i]) continue;
         for (const animelogon::SkinView::Region &r : views_[i]->Regions(slot)) {
             if (!(x >= r.rect.left && x < r.rect.right && y >= r.rect.top && y < r.rect.bottom)) continue;
             // A button drawn in two panels is one button: it is over it once.
@@ -246,7 +258,7 @@ void ComponentLayer::SetPointerAt(std::optional<size_t> slot, float x, float y, 
     pointer_.assign(views_.size(), {});
     if (!slot) return;
     for (const size_t i : which) {
-        if (i >= views_.size()) continue;
+        if (i >= views_.size() || !views_[i]) continue;
         // The pointer in each panel's own box: in a turned one, turned back about its middle first.
         const std::vector<animelogon::SkinView::Bound> boxes = views_[i]->PanelBoxes(*slot);
         std::vector<D2D1_POINT_2F> own;
@@ -276,12 +288,14 @@ void ComponentLayer::SetPointerAt(std::optional<size_t> slot, float x, float y, 
 
 void ComponentLayer::SetPointer(const press::Router &router) {
     if (pointer_.size() != views_.size()) pointer_.resize(views_.size());
-    for (size_t i = 0; i < views_.size(); ++i) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i), pointer_[i]);
+    for (size_t i = 0; i < views_.size(); ++i)
+        if (views_[i]) views_[i]->SetPointer(page_[i], router.Hovered(i), router.Pressed(i), pointer_[i]);
 }
 
 std::vector<ComponentLayer::Sound> ComponentLayer::TakeSounds(const std::vector<size_t> &which) {
     std::vector<Sound> out;
     for (size_t i = 0; i < views_.size(); ++i) {
+        if (!views_[i]) continue;
         const std::vector<animelogon::skin::Sound> came = views_[i]->TakeSounds();
         if (std::find(which.begin(), which.end(), i) == which.end()) continue;
         for (const animelogon::skin::Sound &s : came) {
@@ -293,7 +307,7 @@ std::vector<ComponentLayer::Sound> ComponentLayer::TakeSounds(const std::vector<
 }
 
 std::wstring ComponentLayer::SoundPath(size_t instance, const std::wstring &asset) const {
-    return instance < views_.size() && !asset.empty() ? views_[instance]->SoundPath(asset) : std::wstring();
+    return instance < views_.size() && views_[instance] && !asset.empty() ? views_[instance]->SoundPath(asset) : std::wstring();
 }
 
 bool ComponentLayer::Turn(size_t instance, const std::wstring &action) {
@@ -305,46 +319,48 @@ bool ComponentLayer::Turn(size_t instance, const std::wstring &action) {
 }
 
 bool ComponentLayer::Reach(size_t instance, size_t slot, D2D1_RECT_F *area) const {
-    return instance < views_.size() && views_[instance]->Reach(slot, area);
+    return instance < views_.size() && views_[instance] && views_[instance]->Reach(slot, area);
 }
 
 std::vector<animelogon::SkinView::Glass> ComponentLayer::Glasses(size_t instance, size_t slot) const {
-    if (instance >= views_.size()) return {};
+    if (instance >= views_.size() || !views_[instance]) return {};
     return views_[instance]->Glasses(slot);
 }
 
 bool ComponentLayer::Moving(size_t instance) const {
-    return instance < views_.size() && rate_[instance] != animelogon::kFpsStill &&
+    return instance < views_.size() && views_[instance] && rate_[instance] != animelogon::kFpsStill &&
            (views_[instance]->Moving() || views_[instance]->Animating());
 }
 
 void ComponentLayer::SetSession(bool locked, const std::wstring &user) {
     locked_ = locked;
     user_ = user;
-    for (auto &view : views_) view->SetSession(locked, user);
+    for (auto &view : views_)
+        if (view) view->SetSession(locked, user);
 }
 
 void ComponentLayer::SetData(const animelogon::data::Snapshot &snapshot) {
     data_ = snapshot;
-    for (auto &view : views_) view->SetData(snapshot);
+    for (auto &view : views_)
+        if (view) view->SetData(snapshot);
 }
 
 void ComponentLayer::SetReady(const std::wstring &component, bool ready) {
     if (component.empty()) return;
     ready_[component] = ready;
     for (size_t i = 0; i < views_.size(); ++i)
-        if (components_[i] == component) views_[i]->SetService(ready, pending_[i]);
+        if (views_[i] && components_[i] == component) views_[i]->SetService(ready, pending_[i]);
 }
 
 void ComponentLayer::SetPending(size_t instance, const std::vector<std::wstring> &keys) {
     if (instance >= views_.size()) return;
     pending_[instance] = keys;
     const auto it = ready_.find(components_[instance]);
-    views_[instance]->SetService(it != ready_.end() && it->second, keys);
+    if (views_[instance]) views_[instance]->SetService(it != ready_.end() && it->second, keys);
 }
 
 void ComponentLayer::SetScript(size_t instance, const animelogon::expr::Value &variables) {
-    if (instance < views_.size()) views_[instance]->SetScript(variables);
+    if (instance < views_.size() && views_[instance]) views_[instance]->SetScript(variables);
 }
 
 void ComponentLayer::SetStore(const std::wstring &component, const animelogon::expr::Value &store) {
@@ -354,20 +370,20 @@ void ComponentLayer::SetStore(const std::wstring &component, const animelogon::e
     const auto pictures = pictureFiles_.For(component, store);
     storePictures_[component] = pictures;
     for (size_t i = 0; i < views_.size(); ++i)
-        if (components_[i] == component) views_[i]->SetStore(store, pictures);
+        if (views_[i] && components_[i] == component) views_[i]->SetStore(store, pictures);
 }
 
 void ComponentLayer::SetSecrets(const std::wstring &component, const std::vector<std::wstring> &secrets) {
     if (component.empty()) return;
     secrets_[component] = secrets;
     for (size_t i = 0; i < views_.size(); ++i)
-        if (components_[i] == component) views_[i]->SetSecrets(secrets);
+        if (views_[i] && components_[i] == component) views_[i]->SetSecrets(secrets);
 }
 
 void ComponentLayer::SetAudio(const animelogon::spectrum::Frame &frame) {
     const double now = Seconds();
     for (size_t i = 0; i < views_.size(); ++i) {
-        if (!views_[i]->Listens() || rate_[i] == animelogon::kFpsStill) continue;
+        if (!views_[i] || !views_[i]->Listens() || rate_[i] == animelogon::kFpsStill) continue;
         // Once a step of its cap: its bands move no more often than that.
         if (rate_[i] > 0) {
             const long long step = Step(rate_[i], now);
@@ -380,40 +396,108 @@ void ComponentLayer::SetAudio(const animelogon::spectrum::Frame &frame) {
 
 bool ComponentLayer::Listens() const {
     for (const auto &view : views_)
-        if (view->Listens()) return true;
+        if (view && view->Listens()) return true;
     return false;
 }
 
 bool ComponentLayer::Tick() {
     bool changed = false;
-    for (size_t i = 0; i < views_.size(); ++i)
-        if (rate_[i] != animelogon::kFpsStill) changed = views_[i]->Tick() || changed;
-    return changed;
+    if (!limited_) {
+        for (size_t i = 0; i < views_.size(); ++i)
+            if (views_[i] && rate_[i] != animelogon::kFpsStill) changed = views_[i]->Tick() || changed;
+        return changed;
+    }
+    // In turn from where the last Tick stopped, until this one's share is spent: an evaluation, and
+    // the laying out a change brings, is timed as it goes; the rest wait for the next Tick, which
+    // evaluates them for the moment it comes.
+    const size_t n = views_.size();
+    double spent = 0.0;
+    size_t looked = 0;
+    for (; looked < n && WorkBudget::More(spent); ++looked) {
+        const size_t i = (budget_.Start() + looked) % n;
+        if (!views_[i] || rate_[i] == animelogon::kFpsStill) continue;
+        const unsigned evaluations = views_[i]->Evaluations();
+        const double from = Seconds();
+        const bool differs = views_[i]->Tick();
+        const double took = Seconds() - from;
+        if (differs) ++changes_[i];
+        spent += budget_.Looked(i, took, views_[i]->Evaluations() != evaluations, differs);
+        changed = differs || changed;
+    }
+    std::vector<bool> live(n), everySecond(n);
+    for (size_t i = 0; i < n; ++i) {
+        live[i] = views_[i] && rate_[i] != animelogon::kFpsStill;
+        everySecond[i] = live[i] && views_[i]->EverySecond();
+    }
+    const WorkBudget::Shed shed = budget_.Ended(looked, Seconds(), live, everySecond);
+    if (shed.hide.empty()) return changed;
+    Hide(shed);
+    return true;
+}
+
+void ComponentLayer::Hide(const WorkBudget::Shed &shed) {
+    size_t shown = 0;
+    for (const auto &view : views_)
+        if (view) ++shown;
+    // Which went, the costliest first, by their place in the layer and their component.
+    std::wstring which;
+    for (size_t k = 0; k < shed.hide.size() && k < 8; ++k) {
+        const size_t i = shed.hide[k];
+        which += (k ? L", #" : L"#") + std::to_wstring(i) + L" (" +
+                 (components_[i].empty() ? std::wstring(L"format 1") : components_[i].substr(0, 8)) + L")";
+    }
+    if (shed.hide.size() > 8) which += L" and " + std::to_wstring(shed.hide.size() - 8) + L" more";
+    ALOG(L"components: behind on every frame for %.1f s, needing %.2f s of every second -- %zu of %zu hidden for the rest of "
+         L"this screen, leaving %.2f s: %s",
+         shed.behind, shed.needed, shed.hide.size(), shown, shed.left, which.c_str());
+    // Letting go of what it laid out returns its memory; Direct2D's resources go under the lock the
+    // decoders share the device context with, as drawing does.
+    DeviceLock lock(device_.Get());
+    for (size_t i : shed.hide) views_[i].reset();
 }
 
 void ComponentLayer::SetEntrance(float seconds) {
-    for (auto &view : views_) view->SetEntrance(seconds);
+    for (auto &view : views_)
+        if (view) view->SetEntrance(seconds);
 }
 
 bool ComponentLayer::Entering() const {
     for (const auto &view : views_)
-        if (view->Entering()) return true;
+        if (view && view->Entering()) return true;
     return false;
 }
 
 bool ComponentLayer::Draw(IDXGISurface *surface, UINT width, UINT height, size_t slot, const std::vector<size_t> &which,
                           float opacity, bool coverage) {
-    if (which.empty()) return true;
-    for (size_t k : which)
-        if (k >= views_.size() || !views_[k]->context()) return false;
+    // Those the budget hid are left out.
+    const animelogon::SkinView *first = nullptr;
+    for (size_t k : which) {
+        if (k >= views_.size()) return false;
+        if (!views_[k]) continue;
+        if (!views_[k]->context()) return false;
+        if (!first) first = views_[k].get();
+    }
+    if (!first) return true;
     DeviceLock lock(device_.Get());
     const D2D1_BITMAP_PROPERTIES1 props =
         D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                                 D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
                                                   coverage ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE));
     ComPtr<ID2D1Bitmap1> target;
-    if (FAILED(views_[which.front()]->context()->CreateBitmapFromDxgiSurface(surface, &props, &target))) return false;
+    if (FAILED(first->context()->CreateBitmapFromDxgiSurface(surface, &props, &target))) return false;
     bool ok = true;
-    for (size_t k : which) ok = views_[k]->Draw(target.Get(), width, height, slot, opacity) && ok;
+    for (size_t k : which) {
+        if (!views_[k]) continue;
+        // Under the budget, the first draw in this slot since a Tick changed the view lays it out
+        // again, which the budget counts against the view.
+        std::vector<unsigned> &drawn = drawnChange_[k];
+        const bool laysOut = limited_ && (slot >= drawn.size() || drawn[slot] != changes_[k]);
+        const double from = laysOut ? Seconds() : 0.0;
+        ok = views_[k]->Draw(target.Get(), width, height, slot, opacity) && ok;
+        if (!laysOut) continue;
+        budget_.Laid(k, Seconds() - from);
+        if (slot >= drawn.size()) drawn.resize(slot + 1, ~0u);  // a slot not drawn in yet lays it out
+        drawn[slot] = changes_[k];
+    }
     return ok;
 }

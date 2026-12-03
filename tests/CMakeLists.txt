@@ -230,6 +230,9 @@ target_link_libraries(animelogon_tests PRIVATE animelogon_render animelogon_scen
 # and press router.
 target_sources(animelogon_tests PRIVATE lock_session_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/locksession.cpp
                                         ${PROJECT_SOURCE_DIR}/overlay/src/componentlayer.cpp)
+# How much of the logon screen's frame loop its components may take, and which are hidden when they
+# cannot keep up (overlay/src/workbudget.h, header-only).
+target_sources(animelogon_tests PRIVATE workbudget_tests.cpp)
 # A theme's preview: the cover the Steam Workshop takes, and the clip with the wallpaper's video and
 # sound, drawn by the same renderer and encoded on the processor.
 target_sources(animelogon_tests PRIVATE themepreview_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/themepreview.cpp)

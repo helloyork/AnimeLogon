@@ -1016,6 +1016,30 @@ static void DrawnFromItsImage(bool coverage) {
     CHECK(canvas.view.ComposedBytes() > 0);
 }
 
+// Set can leave the first evaluation to the first Tick (the logon screen spreads them over its
+// frames), and the view says whether a Tick each second evaluates it again, which the screen's budget
+// weighs it by.
+TEST(alcmotion_set_can_leave_the_first_evaluation_to_a_tick) {
+    Canvas canvas;
+    CHECK(canvas.Ready());
+    if (!canvas.Ready()) return;
+    SkinView &view = canvas.view;
+    const auto clock = Compile(L"<settings><toggle id=\"sec\" label=\"S\" default=\"false\"/></settings>"
+                               L"<div><p>{Time.hour}:{Time.minute}{#if Settings.sec}:{Time.second}{/if}</p></div>");
+    CHECK(clock != nullptr);
+    if (!clock) return;
+    view.Set(std::make_shared<alc::Instance>(clock, std::map<std::wstring, std::wstring>{}), ClockStyle{}, kUs, false);
+    CHECK(view.Evaluations() == 0 && view.Drawn().panels.empty());
+    // Before its first evaluation, what it can read: under a setting, the seconds.
+    CHECK(view.EverySecond());
+    view.Tick(Friday(), 1);
+    CHECK(view.Evaluations() == 1 && !view.Drawn().panels.empty());
+    // The setting is off: it read the minute alone.
+    CHECK(!view.EverySecond());
+    view.Set(std::make_shared<alc::Instance>(clock, std::map<std::wstring, std::wstring>{{L"sec", L"true"}}), ClockStyle{}, kUs);
+    CHECK(view.Evaluations() == 2 && view.EverySecond());
+}
+
 TEST(alcmotion_a_panel_at_rest_is_drawn_from_its_image_as_it_was_drawn_afresh) {
     DrawnFromItsImage(false);
     DrawnFromItsImage(true);
