@@ -6,7 +6,7 @@
 //              [--media "title|artist|position|duration|album"] [--audio <sound.wav>|silence [--at seconds]]
 //              [--pick [white|dark-words|neutral]] [--light 0.18] [--busy 6] [--motion seconds] [--store store.json]
 //              [--vars vars.json] [--user name] [--cover none|<image>] [--battery percent] [--with key=value ...]
-//              [setting=value ...] [p1.l1.t1.weight=300 ...]
+//              [--picture setting=<image> ...] [--sample-pictures] [setting=value ...] [p1.l1.t1.weight=300 ...]
 // Without --skin or --component it draws the built-in clock. A built-in component also takes the keys
 // AnimeLogon 1.0 kept its values under (components.h, Migrated). A component.alc (format 2) is drawn as
 // on a lock screen, or with --startup as on the start-up screen nobody is signed in to. --locale
@@ -40,7 +40,11 @@
 // cellular, other), .name, .signal; keyboard.caps (1, 0, -1), .language; notifications.count,
 // .latest (how many of the newest to keep), and the newest one's .app, .title, .text and .at (minutes
 // ago); calendar.has, .title, .location, .start and .end (minutes from now), .allDay; focus.active,
-// .dnd; user.picture=none.
+// .dnd; user.picture=none. --picture gives a component.alc's <picture> setting an image file, decoded
+// here as the settings app decodes a picture chosen for one (files.h: its first frame, upright, its
+// transparency kept, its longer side at most 2048), drawn as the lock screen draws the library's;
+// without it the setting has none, as on a lock screen. --sample-pictures draws a <picture> with none
+// chosen with the sample picture, as the component library and the theme page's stage do.
 #include <windows.h>
 
 #include <fcntl.h>
@@ -63,6 +67,7 @@
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
 #include "animelogon/data.h"
+#include "animelogon/image.h"
 #include "animelogon/lottiebake.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
@@ -233,6 +238,8 @@ int wmain(int argc, wchar_t **argv) {
     std::wstring coverFile;  // --cover <image>: the cover, in place of the sample's
     int charge = -1;  // --battery
     std::vector<std::pair<std::wstring, std::wstring>> changes;  // --with
+    std::vector<std::pair<std::wstring, std::wstring>> chosenFiles;  // --picture: setting, image file
+    bool samplePictures = false;                                     // --sample-pictures
     for (int i = 3; i < argc; ++i) {
         const std::wstring arg = argv[i];
         const bool more = i + 1 < argc;
@@ -264,6 +271,16 @@ int wmain(int argc, wchar_t **argv) {
             coverFile = argv[++i];
             noCover = coverFile == L"none";
             if (noCover) coverFile.clear();
+        } else if (arg == L"--picture" && more) {
+            const std::wstring given = argv[++i];
+            const size_t eq = given.find(L'=');
+            if (eq == std::wstring::npos || eq == 0) {
+                std::fwprintf(stderr, L"--picture %s: not <setting>=<image file>\n", given.c_str());
+                return 2;
+            }
+            chosenFiles.emplace_back(given.substr(0, eq), given.substr(eq + 1));
+        } else if (arg == L"--sample-pictures") {
+            samplePictures = true;
         } else if (arg == L"--store" && more) {
             std::ifstream in(argv[++i], std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -421,6 +438,29 @@ int wmain(int argc, wchar_t **argv) {
                 return 2;
             }
     }
+    // The pictures chosen for <picture> settings, decoded here as the settings app decodes a picture
+    // chosen (files.h): each setting takes the id the library would keep it under, and the drawing its
+    // pixels under that id, as the lock screen reads them from the library.
+    auto chosen = std::make_shared<std::map<std::wstring, data::Picture>>();
+    for (const auto &[setting, file] : chosenFiles) {
+        std::vector<uint8_t> bytes, kept;
+        std::wstring id, why;
+        image::Picture p;
+        std::ifstream in(file, std::ios::binary);
+        bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        if (bytes.empty() || image::DecodeChosenPicture(bytes.data(), bytes.size(), &kept, &id, &p, &why) != image::Status::Ok) {
+            std::fwprintf(stderr, L"--picture %s=%s: not a picture Windows decodes %s\n", setting.c_str(), file.c_str(), why.c_str());
+            return 1;
+        }
+        data::Picture picture;
+        picture.width = p.width;
+        picture.height = p.height;
+        picture.id = data::PictureId(p.width, p.height, p.bgra.data(), p.bgra.size());
+        picture.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(p.bgra));
+        (*chosen)[alc::PictureValue(id)] = std::move(picture);
+        values[setting] = id;
+    }
+    if (samplePictures) (*chosen)[alc::kSamplePicture] = data::SamplePhoto();
     for (const auto &[id, value] : values) {
         const skin::Setting *setting = s.Find(id);
         if (s.format2 ? !skin::Accepts(s, id, value)
@@ -443,6 +483,7 @@ int wmain(int argc, wchar_t **argv) {
     if (moving) preview.SetMotion(motion);
     preview.SetUser(account);
     preview.SetScript(variables);
+    preview.SetPictures(chosen, samplePictures);
     // A Lottie animation drawn here, for the author, as the import draws it in the sandboxed renderer.
     const LottieBaker lottie = [](const std::vector<uint8_t> &json, int side, Animation *into, std::wstring *why) {
         scene::LottieFrames f;

@@ -7,9 +7,13 @@
 #include <cmath>
 #include <cwctype>
 
+#include <filesystem>
+
 #include "animelogon/alc.h"
 #include "animelogon/alctext.h"
 #include "animelogon/clock.h"
+#include "animelogon/files.h"
+#include "animelogon/image.h"
 #include "animelogon/netpolicy.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -191,6 +195,14 @@ bool DevHost::Load(std::wstring *why) {
     hash_ = Sha256Of(bytes.data(), bytes.size()).substr(0, 16);
     // Values a setting cannot take fall back to its default (alc::Instance), but are kept for later.
     component_ = c;
+    // An image file given for a <picture> setting: the picture it decodes to, by its id.
+    for (const alc::Setting &s : component_->settings) {
+        const auto it = s.kind == alc::SettingKind::Picture ? values_.find(s.id) : values_.end();
+        if (it == values_.end()) continue;
+        std::wstring value = it->second, wrong;
+        if (PictureValue(s, &value, &wrong)) it->second = value;
+        else Log(L"tool", L"setting " + s.id + L": " + wrong, true);
+    }
     images_ = SourceImages(options_.folder, options_.lottie);
     instance_ = std::make_shared<alc::Instance>(component_, values_, images_);
     Log(L"tool", L"loaded " + component_->name + L" (component.alc " + hash_ + L")", true);
@@ -898,7 +910,48 @@ bool DevHost::SetValue(const std::wstring &setting, const std::wstring &value, s
         if (why) *why = L"the component has no setting " + setting;
         return false;
     }
-    if (!value.empty() && !alc::IsValue(*it, value)) {
+    std::wstring given = value;
+    if (it->kind == alc::SettingKind::Picture && !PictureValue(*it, &given, why)) return false;
+    return SetValueOf(*it, given, why);
+}
+
+bool DevHost::PictureValue(const alc::Setting &setting, std::wstring *value, std::wstring *why) {
+    if (setting.kind != alc::SettingKind::Picture || value->empty() || files::IsFileId(*value)) return true;
+    const std::wstring path = std::filesystem::absolute(*value).wstring();
+    if (const auto known = chosenFiles_.find(path); known != chosenFiles_.end()) return *value = known->second, true;
+    std::vector<uint8_t> bytes, file;
+    std::wstring id, problem;
+    image::Picture p;
+    if (!secure::ReadFileBytes(path, &bytes, (size_t)image::kMaxSourceBytes) ||
+        image::DecodeChosenPicture(bytes.data(), bytes.size(), &file, &id, &p, &problem) != image::Status::Ok) {
+        if (why) *why = path + L" is not a picture Windows decodes" + (problem.empty() ? L"" : L": " + problem);
+        return false;
+    }
+    data::Picture picture;
+    picture.width = p.width;
+    picture.height = p.height;
+    picture.id = data::PictureId(p.width, p.height, p.bgra.data(), p.bgra.size());
+    picture.bgra = std::make_shared<const std::vector<uint8_t>>(std::move(p.bgra));
+    chosen_[id] = std::move(picture);
+    chosenFiles_[path] = id;
+    Log(L"tool", L"picture " + path + Format(L": %dx%d, as ", p.width, p.height) + id.substr(0, 8), true);
+    *value = id;
+    return true;
+}
+
+bool DevHost::ChosenPicture(const std::wstring &id, data::Picture *out, std::wstring *why) const {
+    const auto it = chosen_.find(id);
+    if (it == chosen_.end()) {
+        if (why) *why = L"no image file was given for it";
+        return false;
+    }
+    *out = it->second;
+    return true;
+}
+
+bool DevHost::SetValueOf(const alc::Setting &s, const std::wstring &value, std::wstring *why) {
+    const std::wstring setting = s.id;
+    if (!value.empty() && !alc::IsValue(s, value)) {
         if (why) *why = L"not a value of " + setting;
         return false;
     }

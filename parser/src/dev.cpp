@@ -202,6 +202,10 @@ public:
         layer.SetPictureLoader([dir = host.picturesDir()](const std::wstring &, uint64_t id, data::Picture *out, std::wstring *why) {
             return componentdata::LoadPictureFrom(dir, id, out, why);
         });
+        // The pictures its <picture> settings name, from the image files given for them, never the library.
+        layer.SetChosenLoader([host = &host](const std::wstring &id, data::Picture *out, std::wstring *why) {
+            return host->ChosenPicture(id, out, why);
+        });
         layer.SetStore(host.id(), host.store());
         layer.SetSecrets(host.id(), host.FilledSecrets());
         layer.SetReady(host.id(), host.ready());
@@ -374,6 +378,8 @@ const wchar_t *KindName(alc::SettingKind k) {
         case alc::SettingKind::Text: return L"text";
         case alc::SettingKind::Font: return L"font";
         case alc::SettingKind::Place: return L"place";
+        case alc::SettingKind::Picture: return L"picture";
+        default: break;
     }
     return L"text";
 }
