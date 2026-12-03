@@ -847,6 +847,11 @@ std::wstring Library::AddInstanceTo(const std::wstring &target, const std::wstri
     if (target == open_) Step(0);
     ThemeOverrides &mine = set_.themeOverrides[target];
     mine.instances[id].ref = component;
+    // What it starts with over its defaults, as of today: a countdown's date still ahead.
+    SYSTEMTIME today{};
+    GetLocalTime(&today);
+    for (const auto &[key, value] : StartingValues(component, today))
+        if (skin::Accepts(skin, key, value)) mine.instances[id].values[key] = value;
     // Over all the others. Tidy drops the order again where it is the one they have anyway.
     std::vector<std::wstring> order;
     for (const theme::Instance &i : edited.components) order.push_back(i.id);

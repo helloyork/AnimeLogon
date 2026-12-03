@@ -396,6 +396,36 @@ TEST(AppPicturesLayerIsTheComponentsAlone) {
     if (SUCCEEDED(co)) CoUninitialize();
 }
 
+// The component library's picture of the countdown shows its days, drawn with the date a countdown
+// added today starts with (components.h StartingValues), which is always ahead; on a fixed day long
+// after its default date, CountdownStartsWithADayAhead.
+TEST(AppPicturesShowTheCountdown) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    struct BuiltIns : ThemeStore {
+        bool LoadTheme(const std::wstring &id, theme::Theme *t, std::wstring *) const override {
+            return id == kDefaultTheme && (*t = theme::Default(), true);
+        }
+        bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    };
+    struct BuiltInStores : app::Stores {
+        BuiltIns store;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {}; }
+        std::vector<ComponentEntry> Components() const override { return {{L"countdown", L"倒计时", L"AnimeLogon", true}}; }
+        Settings ReadSettings() const override { return {}; }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    Picture p;
+    CHECK(pictures.Component(L"countdown", 480, 270, &p));
+    const RECT drawn = app::Visible(p.bgra.data(), p.width, p.height);
+    CHECK(!IsRectEmpty(&drawn));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 // The settings app's pictures of a theme -- the library's, the theme page's stage, the lock-screen
 // preview's -- draw the built-in clock and the quote of the day as the logon screen draws them with
 // the same clock settings, whatever this computer's own regional format is: 24-hour in Chinese,

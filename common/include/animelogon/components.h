@@ -60,6 +60,13 @@ skin::Values Migrated(const std::wstring &id, const skin::Values &values);
 // The old keys whose values Migrated moves to `key`, for the component `id`.
 std::vector<std::wstring> OldKeys(const std::wstring &id, const std::wstring &key);
 
+// The values the settings app gives the component `id` when it is added to a theme on `today` (the
+// local date), over its defaults. The countdown counts down to the next 1 January after `today`: its
+// default date is fixed and passes, and a countdown whose date has passed shows nothing. The component
+// library's pictures draw a component with these too, as it will look once added. Empty for every
+// other component. Placements that rely on the default keep it.
+skin::Values StartingValues(const std::wstring &id, const SYSTEMTIME &today);
+
 // A built-in id or 16 lowercase hex digits: what a theme's component may name once installed.
 bool IsComponentId(const std::wstring &id);
 std::wstring NewComponentId();
