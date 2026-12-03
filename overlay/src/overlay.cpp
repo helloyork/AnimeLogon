@@ -29,6 +29,7 @@
 #include "animelogon/backendhost.h"
 #include "animelogon/components.h"
 #include "animelogon/fronthost.h"
+#include "animelogon/hanforms.h"
 #include "animelogon/instance.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
@@ -1334,6 +1335,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
     // The components' backends, run by the service while the screen is up.
     ServiceCalls calls;
     const animelogon::RegionalFormat format = clocktext::UserFormat();
+    // Where the clock's language writes no Han characters, the components' Han characters are drawn in
+    // the forms of the signed-in person's own Chinese, Japanese or Korean language (hanforms.h).
+    animelogon::han::Use(clocktext::HanLanguage());
     // Their frontend scripts, run here in the sandbox while the screen is up (fronthost.h). What they
     // keep is written only on the logon screen, as SYSTEM, never from the ordinary desktop. They read
     // the lock screen's language, the clock's, as Locale.

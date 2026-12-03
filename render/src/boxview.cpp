@@ -305,8 +305,9 @@ class Layout {
 public:
     using FontOf = std::function<SkinView::Font(const std::wstring &)>;
 
-    Layout(IDWriteFactory *write, FontOf font, const std::wstring &locale, Units units, std::function<D2D1_SIZE_F(const skin::Box &)> natural)
-        : write_(write), font_(std::move(font)), locale_(locale), u_(units), natural_(std::move(natural)) {
+    Layout(IDWriteFactory *write, FontOf font, const std::wstring &locale, const std::wstring &han, Units units,
+           std::function<D2D1_SIZE_F(const skin::Box &)> natural)
+        : write_(write), font_(std::move(font)), locale_(locale), han_(han), u_(units), natural_(std::move(natural)) {
         config_ = YGConfigNew();
         YGConfigSetPointScaleFactor(config_, 0.0f);
         YGConfigSetErrata(config_, YGErrataNone);
@@ -857,6 +858,7 @@ private:
     IDWriteFactory *write_;
     FontOf font_;
     std::wstring locale_;
+    std::wstring han_;  // the language Han characters are laid out in, where locale_ writes none (HanForms)
     Units u_;
     std::function<D2D1_SIZE_F(const skin::Box &)> natural_;
     YGConfigRef config_ = nullptr;
@@ -964,6 +966,7 @@ void Layout::Lay(Paragraph &p, float width, size_t cut) {
         p.layout.Reset();
         return;
     }
+    HanForms(p.layout.Get(), text, han_);
     ComPtr<IDWriteTextLayout1> spaced;
     p.layout.As(&spaced);
     for (const Paragraph::Run &r : p.runs) {
@@ -2793,7 +2796,7 @@ bool SkinView::BuildBoxes(Built &built, size_t index, UINT width, UINT height, c
     std::unique_ptr<Layout> layout;
     Item *laid = nullptr;
     for (int pass = 0; pass < 3; ++pass) {
-        layout = std::make_unique<Layout>(write_.Get(), font, format_.locale, u, natural);
+        layout = std::make_unique<Layout>(write_.Get(), font, format_.locale, han_, u, natural);
         laid = layout->Run(root, w - 2.0f * margin);
         if (!laid) return false;
         // A panel that holds a spectrum may be as wide as the display, as format 1's spectra may;
