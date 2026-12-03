@@ -156,6 +156,13 @@ private:
     void Do(UINT command);
     void Put(const TrayTheme &choice);
     void Warn(const std::wstring &title, const std::wstring &text);
+    // The library, read afresh: the settings app, or another account, may have changed what is in use.
+    // Kept between, so that while settings.ini cannot be read it shows what the file held when last
+    // read here rather than the defaults that stand in for it.
+    Library &Fresh() {
+        library_.Reload();
+        return library_;
+    }
 
     HWND hwnd_ = nullptr;
     UINT taskbarCreated_ = 0;
@@ -166,6 +173,7 @@ private:
     ULONGLONG tipAt_ = 0;
     std::wstring tip_;
     std::vector<TrayTheme> choices_;  // the themes of the menu last shown
+    Library library_{DiskStores()};
 };
 
 bool Tray::Create() {
@@ -288,7 +296,7 @@ void Tray::Tip(bool now) {
     tipAt_ = tick;
     std::wstring text = WindowTitle();
     if (paths::Sandbox().empty() && !machine::InstallDir().empty() && !machine::IsOn()) text += i18n::Tr("tray.off");
-    const Library library(DiskStores());
+    const Library &library = Fresh();
     const std::wstring showing = ShowingNow(library, EnumerateMonitors());
     if (!showing.empty()) text += L"\n" + showing;
     if (text == tip_) return;
@@ -299,8 +307,7 @@ void Tray::Tip(bool now) {
 }
 
 void Tray::ShowMenu(POINT at) {
-    // Read afresh: the settings app, or another account, may have changed what is in use.
-    const Library library(DiskStores());
+    const Library &library = Fresh();
     const TrayMenu model = MenuFor(library, EnumerateMonitors());
     choices_.clear();
 
@@ -373,7 +380,7 @@ void Tray::Do(UINT command) {
 
 // Puts the theme on the logon screen, as the settings app does, and tells the app if it is open.
 void Tray::Put(const TrayTheme &choice) {
-    Library library(DiskStores());
+    Library &library = Fresh();
     if (!library.Apply(choice.id, choice.monitor) || !library.Save()) {
         ALOG(L"tray: %s could not be put on the logon screen", choice.id.c_str());
         // settings.ini that could not be read, or would grow too large, is left as it is (Library::Save).
