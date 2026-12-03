@@ -316,7 +316,7 @@ const std::map<std::wstring, std::wstring> kCssNotes = {
      L"an inline element with them."},
     {L"-webkit-background-clip", L"The same as `background-clip`."},
     {L"mix-blend-mode", L"On a panel, lays it over the wallpaper; inside one, over what the panel drew beneath it, at most 8 a panel."},
-    {L"backdrop-filter", L"`blur()`: what is under the box, the wallpaper included."},
+    {L"backdrop-filter", L"`blur()` and the other functions of `filter`, on what is under the box -- the wallpaper and the panels drawn before -- cut to its border box, every corner rounded as its top left one. With a translucent background over it, `blur()` and `saturate()` make acrylic."},
     {L"filter", L"`blur()` `brightness()` `contrast()` `grayscale()` `hue-rotate()` `invert()` `opacity()` `saturate()` `sepia()` `drop-shadow()`."},
     {L"transform", L"`translate()` `rotate()` `scale()` `skew()` `matrix()` and their one-axis forms, `perspective()`; applied right to left."},
     {L"transition", L"Eases a property's computed value when an expression or a state changes it."},
