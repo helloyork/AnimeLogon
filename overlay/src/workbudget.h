@@ -15,9 +15,12 @@ public:
     // much is spent; the rest wait for the next turn, which starts where this one stopped.
     static constexpr double kTurnSeconds = 0.25;
     // When every turn has stopped short for this long, the components cannot keep up: the costliest are
-    // hidden, until what those left need of every second is no more than kShareSeconds.
-    static constexpr double kBehindSeconds = 2.0;
-    static constexpr double kShareSeconds = 0.5;
+    // hidden, until what those left need of every second is no more than kShareSeconds. How many
+    // components a theme shows, and how heavy, is its owner's choice, so this leaves them most of each
+    // second and some seconds to catch up: what it keeps is the screen being drawn at all and answering
+    // a key, not its frame rate.
+    static constexpr double kBehindSeconds = 5.0;
+    static constexpr double kShareSeconds = 0.8;
 
     // One more instance, at the end.
     void Add() { costs_.emplace_back(); }
