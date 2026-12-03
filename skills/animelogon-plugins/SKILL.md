@@ -41,7 +41,8 @@ Read these as you need them:
 4. **Write the engine.** Follow engine.md: open the inherited mappings and textures, give frames
    with the keyed mutexes, keep the heartbeat moving, take the screen over when woken, and leave
    with the right exit code. Draw the room prepare mode picked first.
-5. **Check and pack.** `plugin_check <folder>` checks the manifest and every file;
+5. **Check and pack.** `plugin_check <folder>` checks the manifest and every file, and stages the
+   theme the plugin comes with (`theme/`) as installing the plugin stages it;
    `plugin_check --pack <folder> <out.alplugin>` writes the archive and checks it as AnimeLogon's
    installer does.
 6. **Try it.** In a test machine or virtual machine, never on a computer you depend on: install the
@@ -62,4 +63,5 @@ It uses AnimeLogon's own reader, so what it accepts is what AnimeLogon accepts.
 | `version ... is older than the installed ...` | Raise `version`. The same version is left as it is. |
 | `it lists a file named still.bmp` | `still.bmp` and `wallpaper.ini` at the top are AnimeLogon's; rename yours. |
 | An archive error (compression, folder entries, names) | Repack with `plugin_check --pack`, which writes stored entries only. |
+| `theme/: installing the plugin would leave out the theme it comes with` | The reason follows. A component package without `manifest.json` was not packed by `alc pack`: pack the component's folder with it. Otherwise mend `theme/theme.xml` or the component it names. The plugin would install, but with a theme of the clock alone. |
 | The still shows, but frames never come | See the plugin's lines in `overlay.log`: the engine failed, gave no first frame in 60 s, stopped giving frames for 2 s, or its files changed after installation (`is not the one that was installed`). |

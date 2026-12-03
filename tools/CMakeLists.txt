@@ -5,27 +5,30 @@ animelogon_locales_rc(tool_locales)
 target_sources(transcode_cli PRIVATE ${tool_locales})
 target_link_libraries(transcode_cli PRIVATE animelogon_common mfplat mfreadwrite mfuuid ole32)
 
-# The settings app's importer and exporter without its window, for testing them on a machine.
-add_executable(import_cli import_cli.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/remux.cpp
+# The settings app's importer (config/src/staging.cpp) and what it stages with, for the tools that
+# stage a file as the settings app does. A theme package's web wallpaper is staged as the settings
+# app stages it, drawn once by web.exe; the importer's messages come from res/locales.
+set(staging_sources
     ${PROJECT_SOURCE_DIR}/config/src/staging.cpp
     ${PROJECT_SOURCE_DIR}/config/src/fonts.cpp
     ${PROJECT_SOURCE_DIR}/config/src/sceneimport.cpp
-    ${PROJECT_SOURCE_DIR}/config/src/store.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcode.cpp
     ${PROJECT_SOURCE_DIR}/config/src/h264.cpp
     ${PROJECT_SOURCE_DIR}/config/src/mp4copy.cpp
     ${PROJECT_SOURCE_DIR}/config/src/transcodeapart.cpp
     ${PROJECT_SOURCE_DIR}/config/src/webimport.cpp
     ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
-# A theme package's web wallpaper is staged as the settings app stages it, drawn once by web.exe.
+set(staging_libraries animelogon_common animelogon_render animelogon_scene_host animelogon_lua animelogon_web_host
+    mfplat mfreadwrite mfuuid ole32 d3d11 dxgi)
+
+# The settings app's importer and exporter without its window, for testing them on a machine.
+add_executable(import_cli import_cli.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/exporter.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/remux.cpp
+    ${PROJECT_SOURCE_DIR}/config/src/store.cpp
+    ${staging_sources} ${tool_locales})
 target_include_directories(import_cli PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
-target_link_libraries(import_cli PRIVATE animelogon_common animelogon_render animelogon_scene_host animelogon_lua animelogon_web_host
-                      mfplat mfreadwrite mfuuid ole32 d3d11 dxgi)
-# The importer's messages come from res/locales.
-animelogon_locales_rc(tool_locales)
-target_sources(import_cli PRIVATE ${tool_locales})
+target_link_libraries(import_cli PRIVATE ${staging_libraries})
 
 add_executable(skin_preview skin_preview.cpp ${PROJECT_SOURCE_DIR}/app/src/json.cpp)
 target_include_directories(skin_preview PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
@@ -50,9 +53,11 @@ add_test(NAME component_css_reference COMMAND parser reference --css --check ${c
 add_test(NAME component_builtins COMMAND parser builtin --check)
 
 # Plugins checked by AnimeLogon's own reader, their file lists written and plugin folders packed
-# (skills/animelogon-plugins). The skill's example manifest is one AnimeLogon accepts.
-add_executable(plugin_check plugin_check.cpp)
-target_link_libraries(plugin_check PRIVATE animelogon_common)
+# (skills/animelogon-plugins); the theme a plugin comes with is staged by the settings app's
+# importer, as installing the plugin stages it. The skill's example manifest is one AnimeLogon accepts.
+add_executable(plugin_check plugin_check.cpp ${staging_sources} ${tool_locales})
+target_include_directories(plugin_check PRIVATE ${PROJECT_SOURCE_DIR}/app/src)
+target_link_libraries(plugin_check PRIVATE ${staging_libraries})
 set(plugin_skill ${PROJECT_SOURCE_DIR}/skills/animelogon-plugins)
 add_test(NAME plugin_examples COMMAND plugin_check ${plugin_skill}/examples/plugin.xml)
 

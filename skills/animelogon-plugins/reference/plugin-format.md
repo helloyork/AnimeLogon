@@ -230,13 +230,15 @@ theme/components/date.xml
   name is not used; the theme takes the plugin's name.
 - Each component file it names is under `theme/`, as `theme/components/<name>.xml` or
   `theme/components/<name>.alcomp`; nothing else is under `theme/`. They are listed in `<files>`
-  like every other file.
+  like every other file. An `.alcomp` is packed by `alc pack`, which writes the `manifest.json` the
+  import requires, as in any theme package.
 - A font value (`<set key="font" value="..."/>`) that is the SHA-256 of a `.ttf`, `.otf` or `.ttc`
   file the plugin lists names that file, so a plugin can give its components a face it already
   carries for its engine. On install, AnimeLogon keeps that font in its library, where it stays as
   any imported font does.
 - If the theme does not read, the plugin is still installed, with the theme it would have had
-  without one (the clock), and the settings app's log says why.
+  without one (the clock), and the settings app's log says why. `plugin_check` stages the theme as
+  installing the plugin does, and refuses the plugin with the reason.
 
 ## Installing, updating and removing
 
