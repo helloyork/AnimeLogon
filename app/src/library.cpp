@@ -73,7 +73,7 @@ bool Empty(const InstanceOverrides &o) { return !o.ref && !o.visible && o.values
 bool Empty(const ThemeOverrides &o) {
     return !o.wallpaper && !o.fit && !o.focus && !o.wake && !o.wakeSeconds && !o.brightness && !o.blur && !o.crossfade &&
            !o.greeting && !o.greetingVolume && !o.greetingSounds && !o.music && !o.musicVolume && !o.musicCrossfade &&
-           !o.order && o.wallpaperValues.empty() && o.instances.empty();
+           !o.order && !o.wallpaperInteractive && o.wallpaperValues.empty() && o.instances.empty();
 }
 
 // The value `key` has, given `values`: a setting's, or an adjustment's as the page shows it.
@@ -315,7 +315,7 @@ int Library::Modifications(const std::wstring &id) const {
     int n = (o.wallpaper ? 1 : 0) + (o.fit ? 1 : 0) + (o.focus ? 1 : 0) + (o.wake ? 1 : 0) + (o.wakeSeconds ? 1 : 0) +
             (o.brightness ? 1 : 0) + (o.blur ? 1 : 0) + (o.crossfade ? 1 : 0) + (o.greeting ? 1 : 0) +
             (o.greetingVolume ? 1 : 0) + (o.greetingSounds ? 1 : 0) + (o.music ? 1 : 0) + (o.musicVolume ? 1 : 0) +
-            (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (int)o.wallpaperValues.size();
+            (o.musicCrossfade ? 1 : 0) + (o.order ? 1 : 0) + (o.wallpaperInteractive ? 1 : 0) + (int)o.wallpaperValues.size();
     for (const auto &[instance, io] : o.instances) n += (io.ref ? 1 : 0) + (io.visible ? 1 : 0) + (int)io.values.size();
     return n;
 }

@@ -3,6 +3,7 @@
 namespace animelogon::music {
 
 std::wstring SoundTrackOf(const WallpaperInfo &w) {
+    if (w.kind == WallpaperKind::Web) return w.webPakPath;
     const bool video = w.kind == WallpaperKind::Video || (w.kind == WallpaperKind::Scene && w.sceneVideo);
     return video && w.hasAudio ? w.audioPath : std::wstring();
 }

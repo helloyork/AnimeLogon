@@ -15,13 +15,16 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "animelogon/alcrender.h"
 #include "animelogon/bitmap.h"
 #include "animelogon/blur.h"
 #include "animelogon/clock.h"
 #include "animelogon/components.h"
+#include "animelogon/data.h"
 #include "animelogon/monitors.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -253,6 +256,116 @@ TEST(AppPicturesLayerIsTheComponentsAlone) {
     CHECK(premultiplied);
     const std::vector<uint8_t> png = app::Png(layer);
     CHECK(png.size() > 8 && png[0] == 0x89 && png[1] == 'P' && png[2] == 'N' && png[3] == 'G');
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// The settings app's pictures of a theme -- the library's, the theme page's stage, the lock-screen
+// preview's -- draw the built-in clock and the quote of the day as the logon screen draws them with
+// the same clock settings, whatever this computer's own regional format is: 24-hour in Chinese,
+// 12-hour in Japanese with the long date, 12-hour in English with neither the marker nor a date. The
+// logon screen evaluates a format 2 component where it draws it, with the clock settings and the
+// signed-in person's format; so must the pictures.
+TEST(AppPicturesDrawTheClockAsTheClockSettingsSay) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    const std::wstring id = L"c2c2c2c2c2c2c2c2";
+    struct ClockStore : ThemeStore {
+        std::wstring id;
+        bool LoadTheme(const std::wstring &theme, theme::Theme *t, std::wstring *why) const override {
+            if (theme == kDefaultTheme) return *t = theme::Default(), true;
+            if (theme != id) return false;
+            return theme::Parse("<theme format=\"1\" name=\"C\"><wallpaper ref=\"default\" fit=\"fill\"/>"
+                                "<component id=\"clock\" ref=\"clock\"/>"
+                                "<component id=\"quote\" ref=\"quote\"><set key=\"p1.anchor\" value=\"bottom\"/></component>"
+                                "</theme>",
+                                theme::Form::Installed, t, why);
+        }
+        bool LoadWallpaper(const std::wstring &, WallpaperInfo *, std::wstring *) const override { return false; }
+        bool LoadComponent(const std::wstring &c, skin::Skin *s, std::wstring *) const override { return BuiltInComponent(c, s); }
+    };
+    struct ClockStores : app::Stores {
+        ClockStore store;
+        std::wstring settings;
+        const ThemeStore &Store() const override { return store; }
+        std::vector<ThemeEntry> Themes() const override { return {{kDefaultTheme, L"D", L"", true}, {store.id, L"C", L"", false}}; }
+        std::vector<WallpaperInfo> Wallpapers() const override { return {}; }
+        std::vector<ComponentEntry> Components() const override {
+            return {{kClockComponent, L"时钟", L"AnimeLogon", true}, {L"quote", L"每日一句", L"AnimeLogon", true}};
+        }
+        Settings ReadSettings() const override { return ParseSettings(settings); }
+        bool WriteSettings(const std::wstring &) const override { return true; }
+    } stores;
+    stores.store.id = id;
+    struct Case {
+        const char *name;
+        const wchar_t *clock;  // settings.ini's clock keys
+    };
+    const Case cases[] = {
+        {"24-hour, Chinese", L"clock_hours = 24\r\nclock_language = zh-CN\r\n"},
+        {"12-hour, Japanese, long date", L"clock_hours = 12\r\nclock_date = long\r\nclock_language = ja-JP\r\n"},
+        {"12-hour, English, no marker, no date", L"clock_hours = 12\r\nclock_ampm = false\r\nclock_date = none\r\nclock_language = en-US\r\n"},
+    };
+    constexpr UINT W = 640, H = 360;
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    const data::Snapshot sample = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+    stores.settings = L"theme = " + id + L"\r\n";
+    app::Library library(stores);
+    app::Pictures pictures(library);
+    std::vector<Picture> drawn;
+    for (const Case &c : cases) {
+        stores.settings = L"theme = " + id + L"\r\n" + c.clock;
+        library.Reload();
+        const theme::Theme t = library.Edited(id);
+        CHECK(t.components.size() == 2);
+        // As the logon screen draws the same placements: each evaluated where it is drawn, at `now`,
+        // with the clock settings and this person's regional format.
+        auto locked = [&](const SYSTEMTIME &now, Picture *out) {
+            SkinPreview preview;
+            Picture part;
+            part.width = W;
+            part.height = H;
+            part.bgra.assign((size_t)W * H * 4, 0);
+            for (const theme::Instance &i : t.components) {
+                skin::Skin s;
+                if (!library.LoadSkin(i.ref, &s) || !s.format2) return false;
+                skin::Values values;
+                for (const auto &[key, value] : i.sets)
+                    if (skin::Accepts(s, key, value)) values[key] = value;
+                Picture next;
+                if (!preview.Render(part, std::make_shared<const alc::Instance>(s.format2, values), true, library.settings().clock,
+                                    app::UserFormat(), now, &next, nullptr, true, &sample))
+                    return false;
+                part = std::move(next);
+            }
+            *out = std::move(part);
+            return true;
+        };
+        // The picture reads the clock itself: compared with the logon screen's at a time of the same
+        // minute, drawing again should the minute turn while it is drawn.
+        Picture shown, lock;
+        bool compared = false;
+        for (int attempt = 0; attempt < 3 && !compared; ++attempt) {
+            SYSTEMTIME before{}, after{};
+            GetLocalTime(&before);
+            CHECK(pictures.Theme(t, W, H, app::Draw::ComponentsOnly, &shown, nullptr, nullptr, L"", &sample));
+            GetLocalTime(&after);
+            if (before.wMinute != after.wMinute || before.wHour != after.wHour || before.wDay != after.wDay) continue;
+            CHECK(locked(before, &lock));
+            compared = true;
+        }
+        CHECK(compared && shown.bgra.size() == (size_t)W * H * 4 && lock.bgra.size() == shown.bgra.size());
+        size_t apart = 0;
+        for (size_t k = 0; k + 3 < shown.bgra.size() && k + 3 < lock.bgra.size(); k += 4) {
+            bool differs = false;
+            for (size_t ch = 0; ch < 4; ++ch) differs = differs || std::abs((int)shown.bgra[k + ch] - (int)lock.bgra[k + ch]) > 12;
+            apart += differs;
+        }
+        if (apart) std::printf("  %s: %zu pixels apart from the logon screen's\n", c.name, apart);
+        CHECK(apart == 0);
+        drawn.push_back(std::move(shown));
+    }
+    // And the settings make a difference: no two of these pictures are the same.
+    CHECK(drawn.size() == 3 && drawn[0].bgra != drawn[1].bgra && drawn[1].bgra != drawn[2].bgra && drawn[0].bgra != drawn[2].bgra);
     if (SUCCEEDED(co)) CoUninitialize();
 }
 

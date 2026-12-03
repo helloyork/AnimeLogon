@@ -105,7 +105,7 @@ struct Instance {
     std::wstring theme;      // the theme it is in
     std::wstring display;    // the display it is on (its monitor key)
     std::map<std::wstring, std::wstring> values;  // its settings as settings.ini keeps them
-    expr::Value settings;    // the same as the markup reads them (alc::ValueOf), for a host
+    expr::Value settings;    // the same as the markup reads them (backendhost.h SettingsOf), for a host
 };
 
 // A component's secrets the person filled in on the Feed page: id -> value.

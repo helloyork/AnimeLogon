@@ -7,7 +7,8 @@
 //      file, files.h), the wallpaper's sound track, or none;
 //   2. the theme's own <music> (theme.h): a file it carries, which importing it kept in the library,
 //      the wallpaper's sound track, or none;
-//   3. the wallpaper's sound track, when it has one -- a video wallpaper's, or the video of a scene.
+//   3. the wallpaper's sound track, when it has one -- a video wallpaper's, the video of a scene's, or
+//      a web wallpaper's page's own sound, which any page may make.
 // A file that is not in the library (any more) counts as not chosen, so the next one applies. The
 // volume is settings.ini's theme.<id>.music-volume, else the theme's own, else 1; AnimeLogon's own
 // volume and the music's (settings.h AudioSettings) come on top of it.
@@ -58,7 +59,8 @@ struct Music {
     bool Plays() const { return source != Source::None && !path.empty() && volume > 0.0f; }
 };
 
-// The wallpaper's sound track, when it has one.
+// The wallpaper's sound track, when it has one: a WAV; for a web wallpaper its web.pak, whose page
+// makes its sound as it plays (the overlay takes it from web.exe, overlay/src/webwalls.h).
 std::wstring SoundTrackOf(const WallpaperInfo &wallpaper);
 
 // From the theme as it is installed (not with the overrides applied), its overrides (null for none),

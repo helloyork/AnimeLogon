@@ -621,6 +621,9 @@ bool Sound(const Stage &stage, uint64_t frames, std::vector<int16_t> *pcm) {
     pcm->clear();
     const music::Music &m = stage.theme().music;
     if (!m.Plays()) return true;
+    // A web wallpaper's sound is its page's as it plays, which the clip, showing its still, has not.
+    const auto &wallpaper = stage.theme().wallpaper;
+    if (m.source == music::Source::Video && wallpaper && wallpaper->kind == WallpaperKind::Web) return true;
     HANDLE file = CreateFileW(m.path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (file == INVALID_HANDLE_VALUE) return false;
     LARGE_INTEGER size{};

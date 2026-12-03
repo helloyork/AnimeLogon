@@ -30,6 +30,7 @@
 #include "animelogon/components.h"
 #include "animelogon/fronthost.h"
 #include "animelogon/instance.h"
+#include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
 #include "animelogon/monitors.h"
@@ -64,6 +65,9 @@
 #include "presenter.h"
 #include "scenes.h"
 #include "scenestills.h"
+#include "wallhealth.h"
+#include "webstills.h"
+#include "webwalls.h"
 #include "staticcover.h"
 #include "screen.h"
 #include "mediacontrol.h"
@@ -159,6 +163,8 @@ OtherDisplays g_otherDisplays;
 // Scenes' stills with their themes' settings, drawn while parked at the desktop.
 SceneStills g_sceneStills;
 PluginStills g_pluginStills;
+// Web wallpapers' stills with their themes' values, drawn while parked at the desktop.
+WebStills g_webStills;
 const GUID kConsoleDisplayState = {0x6fe69556, 0x704a, 0x47a0, {0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47}};
 
 // The background music (audio.h). It outlives an appearance: after a wake it plays on through the
@@ -266,6 +272,22 @@ std::map<DWORD, press::Outcome> g_pressKeys;
 // The components' frontend scripts while the screen is up (fronthost.h): their buttons' handlers,
 // keys and sliders go to them.
 animelogon::front::Screen *g_pressFronts = nullptr;
+// The web wallpapers while the screen is up and the settings let what is on it be used: the pointer
+// reaches the page under it, and a press the page takes there goes to it (webwalls.h). The pen or
+// finger a page has, until it lifts.
+WebWalls *g_webs = nullptr;
+UINT32 g_webPointer = 0;
+
+WebWalls *Webs() { return g_overlay.woke ? nullptr : g_webs; }
+
+// Whether `at` is where a pen or finger starts the swipe up that wakes the screen whatever is under
+// it: near the bottom edge of its display (press.h).
+bool SwipeStartsAt(POINT at) {
+    MONITORINFO mi{sizeof(mi)};
+    if (!GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mi)) return true;
+    const LONG height = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    return at.y >= mi.rcMonitor.bottom - (LONG)(press::kSwipeStarts * height);
+}
 
 bool Pressing() { return g_pressPresenter && g_pressLayer && !g_overlay.woke; }
 
@@ -394,7 +416,9 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
         flags &= ~kDowns;
         return false;
     }
-    if (!Pressing()) return false;
+    const bool pressing = Pressing();
+    WebWalls *webs = Webs();
+    if (!pressing && !webs) return false;
     POINT at{};
     if (input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE) {
         const bool all = (input.data.mouse.usFlags & MOUSE_VIRTUAL_DESKTOP) != 0;
@@ -410,9 +434,14 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
     }
     RECT display{};
     const std::optional<press::Hit> hit = PressableAt(at, &display);
-    PointTo(&at);
-    Act(g_press.Move(press::Device::Mouse, at, hit), L"");
-    if ((flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding()) {
+    if (pressing) {
+        PointTo(&at);
+        Act(g_press.Move(press::Device::Mouse, at, hit), L"");
+    }
+    // A component's element over the wallpaper has the pointer there: the page under it hears the
+    // pointer leave.
+    if (webs) webs->Move(hit ? nullptr : &at);
+    if (pressing && (flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding()) {
         const press::Outcome o = g_press.Down(press::Device::Mouse, at, hit, display, PreciseSeconds());
         if (!o.wake) {
             flags &= ~RI_MOUSE_LEFT_BUTTON_DOWN;  // the button has it
@@ -421,14 +450,24 @@ bool RouteRaw(RAWINPUT &input, DWORD tick) {
             Act(o, L"");
         }
     }
+    // A press no component has goes to the web wallpaper under it, if it takes clicks there.
+    if (webs && !hit && (flags & RI_MOUSE_LEFT_BUTTON_DOWN) && !g_press.Holding() && webs->Down(at))
+        flags &= ~RI_MOUSE_LEFT_BUTTON_DOWN;  // the page has it
     if (flags & RI_MOUSE_LEFT_BUTTON_UP) {
-        const press::Outcome o = g_press.Up(press::Device::Mouse, at, hit);
-        ActEvents();  // the on:pointerup of what was pressed, before the press counts
-        Act(o, L"");
-        PointTo(&at);  // nothing is held now: Pointer is only where the pointer is
+        if (pressing) {
+            const press::Outcome o = g_press.Up(press::Device::Mouse, at, hit);
+            ActEvents();  // the on:pointerup of what was pressed, before the press counts
+            Act(o, L"");
+            PointTo(&at);  // nothing is held now: Pointer is only where the pointer is
+        }
+        if (webs && webs->Holding() && g_webPointer == 0) webs->Up(at);
     }
-    if (flags & RI_MOUSE_WHEEL) Act(g_press.Wheel(hit, (SHORT)input.data.mouse.usButtonData), L"");
-    if (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN)) g_press.Cancel();
+    if (flags & RI_MOUSE_WHEEL) {
+        const SHORT turned = (SHORT)input.data.mouse.usButtonData;
+        if (hit || !webs || !webs->Wheel(at, (float)turned / WHEEL_DELTA))
+            if (pressing) Act(g_press.Wheel(hit, turned), L"");
+    }
+    if (pressing && (flags & (kDowns & ~RI_MOUSE_LEFT_BUTTON_DOWN))) g_press.Cancel();
     return false;
 }
 
@@ -438,11 +477,15 @@ void SettlePointer() {
     if (!g_pointerUnsettled) return;
     g_pointerUnsettled = false;
     POINT at{};
-    if (!Pressing() || !GetCursorPos(&at)) return;
+    WebWalls *webs = Webs();
+    if ((!Pressing() && !webs) || !GetCursorPos(&at)) return;
     RECT display{};
     const std::optional<press::Hit> hit = PressableAt(at, &display);
-    PointTo(&at);
-    Act(g_press.Move(press::Device::Mouse, at, hit), L"");
+    if (Pressing()) {
+        PointTo(&at);
+        Act(g_press.Move(press::Device::Mouse, at, hit), L"");
+    }
+    if (webs) webs->Move(hit ? nullptr : &at);
 }
 
 // A pen or finger on the screen (WM_POINTERDOWN, -UPDATE, -UP): where it is, and which device.
@@ -491,6 +534,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     Act(o, L"");
                     return DefWindowProcW(hwnd, msg, wp, lp);
                 }
+            // On a web wallpaper that takes clicks there, away from the bottom edge where the swipe up
+            // starts, the pen or finger is the page's until it lifts.
+            WebWalls *webs = Webs();
+            if (webs && !webs->Holding() && !g_press.Holding() && PointerAt(wp, &at, &device) && !SwipeStartsAt(at) &&
+                !PressableAt(at, nullptr) && webs->Down(at)) {
+                g_webPointer = GET_POINTERID_WPARAM(wp);
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
         }
         if (g_overlay.intent.ObservePointer(penOrTouch, tick))
             Wake(type == PT_PEN ? L"a pen touching the screen" : L"a touch on the screen");
@@ -502,6 +553,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // or let go.
         POINT at{};
         press::Device device = press::Device::Touch;
+        // The pen or finger a web wallpaper's page has goes on to it until it lifts.
+        if (g_webPointer && GET_POINTERID_WPARAM(wp) == g_webPointer) {
+            WebWalls *webs = Webs();
+            if (webs && PointerAt(wp, &at, &device)) {
+                webs->Move(&at);
+                if (msg == WM_POINTERUP) webs->Up(at);
+            }
+            if (msg == WM_POINTERUP || !webs) g_webPointer = 0;
+            return DefWindowProcW(hwnd, msg, wp, lp);
+        }
         if (g_press.Holding() && g_pressDevice != press::Device::Mouse && GET_POINTERID_WPARAM(wp) == g_pressPointer &&
             PointerAt(wp, &at, &device)) {
             const std::optional<press::Hit> hit = PressableAt(at, nullptr);
@@ -516,13 +577,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 PointTo(&at);
                 Act(g_press.Move(g_pressDevice, at, hit), L"a swipe up from the bottom edge");
             }
-        } else if (msg == WM_POINTERUPDATE && !g_press.Holding() && Pressing()) {
+        } else if (msg == WM_POINTERUPDATE && !g_press.Holding() && (Pressing() || Webs())) {
             // A pen hovering over the screen, not touching it, hovers as the mouse does; it never wakes.
             POINTER_INFO info{};
             if (GetPointerInfo(GET_POINTERID_WPARAM(wp), &info) && info.pointerType == PT_PEN &&
                 !(info.pointerFlags & POINTER_FLAG_INCONTACT)) {
                 at = info.ptPixelLocation;
-                PointTo(&at);
+                if (Pressing()) PointTo(&at);
+                if (WebWalls *webs = Webs()) webs->Move(PressableAt(at, nullptr) ? nullptr : &at);
             }
         }
         return DefWindowProcW(hwnd, msg, wp, lp);
@@ -531,6 +593,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // A hovering pen gone out of range is over nothing any more.
         POINTER_INPUT_TYPE type = PT_POINTER;
         if (!g_press.Holding() && Pressing() && GetPointerType(GET_POINTERID_WPARAM(wp), &type) && type == PT_PEN) PointTo(nullptr);
+        if (WebWalls *webs = Webs(); webs && !g_webPointer && GetPointerType(GET_POINTERID_WPARAM(wp), &type) && type == PT_PEN)
+            webs->Move(nullptr);
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
     case keyhook::kWakeMessage:  // a withheld wake key, from the hook thread
@@ -811,7 +875,8 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
                                                  animelogon::DiskStore());
             const bool scene = g_sceneStills.Want(shown, presenter.device());
             const bool plugin = g_pluginStills.Want(shown, plugins.Watching());
-            if (!scene && !plugin) {
+            const bool web = g_webStills.Want(shown, presenter.device());
+            if (!scene && !plugin && !web) {
                 bake::Refresh();
                 LoadStill(presenter);
             }
@@ -819,6 +884,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
         }
         if (g_sceneStills.Tick(atDesktop)) bakedAt = 0;  // drawn: the background follows it now
         if (g_pluginStills.Tick(atDesktop)) bakedAt = 0;
+        if (g_webStills.Tick(atDesktop)) bakedAt = 0;
 
         // The screen is used: somebody is at their desktop, or the logon desktop is gone. The music a
         // wake left playing goes on until then (or until Windows shuts down), and fades out there.
@@ -938,7 +1004,8 @@ plan::Plan WindowedPlan(plan::Plan plan) {
 
 // One appearance: resolve each display's theme, cover the screen, and show the wallpapers and
 // their components until somebody arrives or the screen is handed back. Returns why it ended.
-LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const Options &opt, HINSTANCE instance) {
+LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWalls &webs, const Options &opt,
+                   HINSTANCE instance) {
     using Kind = Presenter::Picture::Kind;
 
     // Fresh state for this appearance.
@@ -1000,6 +1067,12 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     std::vector<RECT> madeFor = displaylayout::Current();
     if (opt.windowed) plan = WindowedPlan(std::move(plan));
     scenes.Prepare(presenter,plan);
+    webs.Prepare(plan);
+    // However this returns, no page runs on.
+    struct EndWebs {
+        WebWalls &webs;
+        ~EndWebs() { webs.End(); }
+    } endWebs{webs};
     plugins.Prepare(plan);
     g_pluginStills.Shown(plan);  // its next screen shows another room
     // However this returns, an engine that did not take the screen over does not stay.
@@ -1012,6 +1085,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         // once as the lock starts.
         const animelogon::data::Battery power = animelogon::data::ReadBattery();
         scenes.Power(power.state == animelogon::data::BatteryState::Discharging, power.saver);
+        webs.Power(power.state == animelogon::data::BatteryState::Discharging, power.saver);
     }
     for (const std::wstring &p : plan.problems) ALOG(L"theme: %s", p.c_str());
     for (const plan::Display &d : plan.displays) ALOG(L"theme: %s", plan::Describe(d).c_str());
@@ -1093,7 +1167,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         std::set<std::wstring> images;
         for (const Presenter::Target &t : targets)
             if ((t.wallpaper.source == plan::Source::Image || t.wallpaper.source == plan::Source::Scene ||
-                 t.wallpaper.source == plan::Source::Plugin) && images.insert(t.wallpaper.path).second)
+                 t.wallpaper.source == plan::Source::Plugin || t.wallpaper.source == plan::Source::Web) &&
+                images.insert(t.wallpaper.path).second)
                 presenter.RequestImage(t.wallpaper.path, t.wallpaper.path, t.wallpaper.coverGain, t.wallpaper.coverOffset);
         presenter.KeepImages(images);
     };
@@ -1105,7 +1180,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // which the wallpaper replaces when it is ready. Without a still, nothing is shown until
     // there is a wallpaper to show.
     bool allReady = !targets.empty();
-    for (const auto &target : targets) if (target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin)
+    for (const auto &target : targets)
+        if (target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin ||
+            target.wallpaper.source == plan::Source::Web)
         presenter.LoadImageNow(target.wallpaper.path, target.wallpaper.path, target.wallpaper.coverGain, target.wallpaper.coverOffset);
     for (const Presenter::Target &t : targets) {
         const plan::Source s = t.wallpaper.source;
@@ -1165,6 +1242,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             case plan::Source::Plugin:
                 p = plugins.Picture(w);
                 break;
+            case plan::Source::Web:
+                p = webs.Picture(w);
+                break;
             case plan::Source::Video: {
                 const auto it = players.find(w.id);
                 bool fresh = false;
@@ -1219,6 +1299,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     Beat();
     scenes.Begin();
     replaceUnplayable();
+    // A web wallpaper's page starts once the screen is covered with its still, in the language the
+    // machine's AnimeLogon speaks.
+    {
+        const animelogon::i18n::Lang lang = animelogon::i18n::Preferred();
+        webs.Begin(presenter.device(), lang == animelogon::i18n::Lang::ZhHans || lang == animelogon::i18n::Lang::ZhHant
+                                           ? animelogon::web::kChinese
+                                           : animelogon::web::kEnglish);
+        Beat();
+    }
     // A plugin's engine starts once the screen is covered: its first frame can be a while coming, and
     // its still stays up until then. On the ordinary desktop (--windowed) it would draw nothing.
     if (!opt.windowed) {
@@ -1422,6 +1511,16 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         g_pressLayer = &layer;
         g_pressFronts = &fronts;
     }
+    // The web wallpapers have the pointer, and the clicks their themes let them take, under the same
+    // setting; never past this scope.
+    struct WebInput {
+        ~WebInput() {
+            g_webs = nullptr;
+            g_webPointer = 0;
+        }
+    } webInput;
+    webs.SetInput(settings.componentInput);
+    if (settings.componentInput) g_webs = &webs;
     if (withComponents && feed.Poll(&snapshot)) layer.SetData(snapshot);
     if (withComponents) {
         presenter.SetComponentOpacity(0.0f);
@@ -1516,7 +1615,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // while its bands move (animelogon/audiocapture.h). It listens to the signed-in person's output.
     // A scene that follows the sound (audio.*) hears the same, as four smoothed measures.
     const bool componentsListen = withComponents && layer.Listens(), scenesListen = scenes.Listens();
-    const bool listening = componentsListen || scenesListen;
+    // A web wallpaper's page asks to hear what plays once it has loaded (below).
+    bool listening = componentsListen || scenesListen;
     if (scenesListen) ALOG(L"scene: a scene follows the sound, so the output device is listened to");
     animelogon::AudioCapture capture;
     animelogon::spectrum::Analyzer analyzer;
@@ -1531,7 +1631,15 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // The plan's background music, a sound track from `position` seconds, where its video is.
     auto startMusic = [&](double position) {
         const plan::Wallpaper &first = targets.front().wallpaper;
-        if (plan.music.soundTrack) {
+        if (plan.music.soundTrack && first.source == plan::Source::Web) {
+            // The page's own sound, as it makes it.
+            if (webs.Sounds(first.id)) {
+                const std::wstring id = first.id;
+                audio.PlayStream([&webs, id](float *out, size_t frames) { return webs.Audio(id, out, frames); }, kFadeSeconds,
+                                 plan.music.volume);
+                track = first.id;
+            }
+        } else if (plan.music.soundTrack) {
             if ((first.source == plan::Source::Video || (first.source == plan::Source::Scene && !scenes.Static(first.id))) &&
                 !first.audioPath.empty()) {
                 // Looped at the video's own length and crossfaded as it is, so that sound and picture
@@ -1583,9 +1691,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     auto staticAfterReset = [&] {
         bool scene = false;
         for (const auto &target : targets)
-            scene = scene || target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin;
+            scene = scene || target.wallpaper.source == plan::Source::Scene || target.wallpaper.source == plan::Source::Plugin ||
+                    target.wallpaper.source == plan::Source::Web;
         if (!scene) return false;
         scenes.FailAll(L"graphics device was reset");
+        webs.FailAll(L"graphics device was reset");
         plugins.FailAll(L"graphics device was reset");
         std::vector<Presenter::Target> cpuTargets;
         const auto monitors = animelogon::EnumerateMonitors();
@@ -1629,6 +1739,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         bool ready = true, changed = false;
         scenes.Tick({},true,(float)(1/refresh),animelogon::kFpsDisplay);
         plugins.Tick(true);
+        webs.Tick(true, animelogon::kFpsDisplay);
         const std::vector<Presenter::Picture> pictures = compose(0.0, &ready, &changed, nullptr);
         if (ready || GetTickCount64() >= until) {
             if (!presenter.Render(pictures, 0.0f, 1.0f) && presenter.DeviceLost() && !staticAfterReset()) done = true;
@@ -1674,7 +1785,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
     // A scene's renderer and a plugin's engine are made for the layout they started with.
     auto anyScene = [](const plan::Plan &p) {
         return std::any_of(p.displays.begin(), p.displays.end(), [](const plan::Display &d) {
-            return d.wallpaper.source == plan::Source::Scene || d.wallpaper.source == plan::Source::Plugin;
+            return d.wallpaper.source == plan::Source::Scene || d.wallpaper.source == plan::Source::Plugin ||
+                   d.wallpaper.source == plan::Source::Web;
         });
     };
 
@@ -1995,6 +2107,11 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (withComponents && !emergency)
             for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))
                 if (draw && !g_overlay.woke) audio.PlayEffect(sound.path, sound.volume);
+        if (!listening && !emergency && webs.Listens()) {
+            listening = true;
+            capture.Start(AudioSystem::ListeningDevice);
+            ALOG(L"web: a page follows the sound, so the output device is listened to");
+        }
         // The spectra take the latest sound while the screen is lit, each no more often than its
         // component's cap (ComponentLayer::SetAudio); until the device is open they hear silence.
         if (listening && draw && !emergency) {
@@ -2021,12 +2138,18 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             }
             if (componentsListen) layer.SetAudio(heard);
             if (scenesListen) sceneSound.Follow(heard);
+            if (webs.Listens()) webs.Hear(heard);
         }
 
         // Once its sound track plays, the video follows the track's clock instead.
         double t = pictureClock;
         audio.TrackClock(&t);
 
+        // A web wallpaper's sound leaves with the screen: its page ends once the wake is over.
+        if (g_overlay.woke && !track.empty() && webs.Sounds(track)) {
+            audio.FadeOut(WakeSeconds(plan));
+            track.clear();
+        }
         if (g_overlay.woke && handing == Handing::NotYet) {
             handing = Handing::Over;
             if (plugins.Wake(presenter)) {
@@ -2111,7 +2234,8 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
             // A scene held still stops where it is.
             fresh = scenes.Tick(sceneInputs,draw,(float)(1/refresh),wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
             fresh = plugins.Tick(g_overlay.displayOn) || fresh;
-            if (!track.empty() && scenes.Static(track)) { audio.FadeOut(.2f); track.clear(); }
+            fresh = webs.Tick(draw, wallpaperHeld ? animelogon::kFpsStill : fpsCap) || fresh;
+            if (!track.empty() && (scenes.Static(track) || webs.Static(track))) { audio.FadeOut(.2f); track.clear(); }
             if (entranceHeld && (!plugins.FirstFrameDue() || shownAt - entranceStart >= Plugins::kEntranceWaitMs / 1000.0)) {
                 ALOG(L"overlay: the components come in %.0f ms after the screen, with %s", (shownAt - entranceStart) * 1000.0,
                      plugins.FirstFrameDue() ? L"the plugin's first frame still to come" : L"its picture");
@@ -2173,6 +2297,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
         if (!draw) {
             scenes.Tick({},false,(float)(1/refresh),animelogon::kFpsDisplay);
             plugins.Tick(false);
+            webs.Tick(false, animelogon::kFpsDisplay);
         }
 
         if (now - lastKeepTop > 500) {
@@ -2318,6 +2443,7 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, const
 
     // --- tear the appearance down ------------------------------------------------------
     scenes.End();
+    webs.End();
     presenter.Hide();
     // After the windows: an engine that took the screen over is beneath them, and is kept.
     plugins.End();
@@ -2444,6 +2570,9 @@ int wmain(int argc, wchar_t **argv) {
         return ok ? 0 : 1;
     }
     animelogon::log::Open(animelogon::paths::LogPath(L"overlay.log"));
+    // Windows tells energy saver's state shortly after asking: asked now, it is known by the time
+    // the first lock screen reads the battery for its frame rates.
+    animelogon::data::WatchEnergySaver();
     DeclareDpi();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     const HRESULT mfStart = MFStartup(MF_VERSION, MFSTARTUP_LITE);
@@ -2475,7 +2604,10 @@ int wmain(int argc, wchar_t **argv) {
         ALOG(L"overlay: no display power notifications between appearances (%lu)", GetLastError());
 
     Presenter presenter;
-    Scenes scenes;
+    // How scenes and web wallpapers have fared, which both count failures in.
+    WallpaperHealth health;
+    Scenes scenes(health);
+    WebWalls webs(health);
     Plugins plugins;
     if (!presenter.CreateDevice()) return (int)overlayexit::kNoDevice;
     if (!opt.windowed) LoadStill(presenter);
@@ -2488,7 +2620,7 @@ int wmain(int argc, wchar_t **argv) {
     for (;;) {
         if (!opt.windowed && !opt.now && !WaitForLogonScreen(presenter, scenes, plugins, &dismissed)) break;
 
-        LiveEnd end = GoLiveOnce(presenter, scenes, plugins, opt, wc.hInstance);
+        LiveEnd end = GoLiveOnce(presenter, scenes, plugins, webs, opt, wc.hInstance);
         while (end == LiveEnd::Rebuild) {
             Sleep(300);  // let the mode change settle
             // A display change can come in the middle of a shutdown (drivers unloading), so the
@@ -2498,7 +2630,7 @@ int wmain(int argc, wchar_t **argv) {
                 end = LiveEnd::Dismissed;
                 break;
             }
-            end = GoLiveOnce(presenter, scenes, plugins, opt, wc.hInstance);
+            end = GoLiveOnce(presenter, scenes, plugins, webs, opt, wc.hInstance);
         }
 
         if (opt.windowed || opt.now) break;  // development runs are one-shot

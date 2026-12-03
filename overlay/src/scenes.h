@@ -4,10 +4,12 @@
 #include <set>
 #include "animelogon/scenehost.h"
 #include "presenter.h"
-// Renderers survive an appearance. A failure is counted once per lock, and stored so a
+#include "wallhealth.h"
+// Renderers survive an appearance. A failure is counted once per lock, and stored (wallhealth.h) so a
 // graphics reset followed by a new overlay does not erase the consecutive-failure limit.
 class Scenes {
 public:
+    explicit Scenes(WallpaperHealth &health) : health_(health) {}
     void Prepare(Presenter &presenter, const plan::Plan &plan);
     // Which of the user's frame rate caps applies for this lock, read as it starts: a still picture
     // chosen for it holds for the whole lock. Before anything asks Static().
@@ -47,9 +49,6 @@ private:
     animelogon::RenderSettings render_;
     // The power state at the start of this lock asked for the still picture.
     bool stillThisLock_ = false;
-    bool live_ = false, healthRead_ = false;
-    std::map<std::wstring, int> saved_;
-    std::set<std::wstring> savedBlocked_;
-    std::string savedText_;
-    void Save();
+    bool live_ = false;
+    WallpaperHealth &health_;
 };

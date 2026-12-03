@@ -16,8 +16,11 @@
   }
 
   // Wallpaper Engine's audio listener: 128 levels between 0 and 1, the first 64 the left channel.
+  // The first one tells AnimeLogon to listen to what plays.
   window.wallpaperRegisterAudioListener = function (callback) {
-    if (typeof callback === 'function') audioListeners.push(callback);
+    if (typeof callback !== 'function') return;
+    if (!audioListeners.length) console.debug(token + 'listens');
+    audioListeners.push(callback);
   };
   // What AnimeLogon does not give: media sessions, files picked at random from a folder.
   ['wallpaperRegisterMediaStatusListener', 'wallpaperRegisterMediaPropertiesListener',

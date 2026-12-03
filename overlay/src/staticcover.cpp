@@ -30,7 +30,7 @@ bool StaticCover::Show(const std::vector<Presenter::Target> &targets, WNDPROC ha
         if (w->width <= 0 || w->height <= 0 || (uint64_t)w->width*w->height > 64*1024*1024) return false;
         picture::Image image; std::wstring why;
         const bool loaded = (t.wallpaper.source == plan::Source::Scene || t.wallpaper.source == plan::Source::Image ||
-                             t.wallpaper.source == plan::Source::Plugin) &&
+                             t.wallpaper.source == plan::Source::Plugin || t.wallpaper.source == plan::Source::Web) &&
             picture::ReadImage(t.wallpaper.path,&image,&why);
         if (!loaded) image = picture::GradientColumn(w->height);
         const auto m = layout::Map(image.width,image.height,t.canvas,t.rect,loaded ? t.wallpaper.fit : animelogon::Scaling::Stretch,t.wallpaper.focus);

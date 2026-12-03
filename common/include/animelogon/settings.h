@@ -293,6 +293,10 @@ struct ThemeOverrides {
     // instance it leaves out is drawn over those it names, in the theme's own order; an id that names
     // no instance of the theme is passed over (theme::Edited).
     std::optional<std::vector<std::wstring>> order;
+    // theme.<theme id>.wallpaper_interactive: whether a web wallpaper takes clicks on the logon screen
+    // -- in the regions it declares, or anywhere on it when it declares none -- instead of being woken
+    // by them. Off unless set; `component_input` off turns it off for every theme.
+    std::optional<bool> wallpaperInteractive;
     skin::Values wallpaperValues;  // scene settings and pN layer adjustments
     std::map<std::wstring, InstanceOverrides> instances;  // by instance id
 };

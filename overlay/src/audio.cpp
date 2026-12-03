@@ -30,6 +30,13 @@ constexpr WORD kChannels = 2;
 constexpr DWORD kFrameBytes = 4;
 constexpr DWORD kBufferBytes = kRate * kFrameBytes / 4;  // a quarter of a second
 constexpr int kBuffers = 3;
+// A web wallpaper's sound comes as the screen's ticks take it: in buffers of what came, up to a tenth
+// of a second each, with up to kStreamBuffers queued. After the queue has run dry it waits for a
+// twentieth of a second's worth, so that a late tick does not chop it into bursts.
+constexpr size_t kStreamFrames = kRate / 10;
+constexpr int kStreamBuffers = 16;
+constexpr size_t kStreamCushion = kRate / 20;
+constexpr size_t kStreamHistory = 16384;  // what Recent can look back on
 // How long the boot screen waits for the chosen device to appear (USB audio enumerates late).
 constexpr ULONGLONG kDeviceWaitMs = 12000;
 // What counts as another program making sound: one of its sessions on the device peaking above
@@ -234,6 +241,14 @@ struct AudioSystem::Track {
     uint64_t startFrame = 0;
     // Whether the picture follows its clock: the video's sound track does, a music file does not.
     bool follows = true;
+    // A web wallpaper's sound, taken as it comes (PlayStream) instead of read from a file: what has
+    // come and is not queued yet, the buffers it is queued in, and the latest of it, mixed to one
+    // channel, for Recent.
+    AudioSystem::Pull stream;
+    std::vector<float> waiting;
+    std::vector<uint8_t> streamBuffers[kStreamBuffers];
+    int nextStream = 0;
+    std::vector<float> history;
     float volume = 1.0f;  // the theme's own for its music
     IXAudio2SourceVoice *voice = nullptr;
     std::vector<uint8_t> buffers[kBuffers];
@@ -280,7 +295,36 @@ struct AudioSystem::Track {
         });
     }
 
+    bool FeedStream() {
+        float in[2048 * 2];
+        for (size_t n; (n = stream(in, 2048)) > 0;) waiting.insert(waiting.end(), in, in + n * 2);
+        // A screen that stopped ticking for a while does not play it all back late: a second at most.
+        if (waiting.size() > (size_t)kRate * 2) waiting.erase(waiting.begin(), waiting.end() - (size_t)kRate * 2);
+        XAUDIO2_VOICE_STATE st{};
+        voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        if (st.BuffersQueued == 0 && waiting.size() < kStreamCushion * 2) return true;
+        while (!waiting.empty() && st.BuffersQueued < (UINT32)kStreamBuffers) {
+            const size_t frames = std::min(waiting.size() / 2, kStreamFrames);
+            std::vector<uint8_t> &buf = streamBuffers[nextStream];
+            buf.resize(frames * kFrameBytes);
+            int16_t *out = reinterpret_cast<int16_t *>(buf.data());
+            for (size_t i = 0; i < frames * 2; ++i)
+                out[i] = (int16_t)std::lround(std::clamp(waiting[i], -1.0f, 1.0f) * 32767.0f);
+            for (size_t i = 0; i < frames; ++i) history.push_back((waiting[i * 2] + waiting[i * 2 + 1]) * 0.5f);
+            if (history.size() > kStreamHistory) history.erase(history.begin(), history.end() - kStreamHistory);
+            waiting.erase(waiting.begin(), waiting.begin() + frames * 2);
+            XAUDIO2_BUFFER b{};
+            b.AudioBytes = (UINT32)buf.size();
+            b.pAudioData = buf.data();
+            if (FAILED(voice->SubmitSourceBuffer(&b))) return false;
+            nextStream = (nextStream + 1) % kStreamBuffers;
+            ++st.BuffersQueued;
+        }
+        return true;
+    }
+
     bool Feed() {
+        if (stream) return FeedStream();
         XAUDIO2_VOICE_STATE st{};
         voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
         while (st.BuffersQueued < (UINT32)kBuffers) {
@@ -498,9 +542,53 @@ void AudioSystem::Opened(double pictureClock) {
         // Where the picture is now: the sound joins it there, so that from here on the video,
         // which follows the sound's clock, carries on without a jump.
         wantPlay_ = false;
-        if (wantFollows_) PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantCrossfade_, wantVolume_);
+        if (wantStream_) PlayStream(std::move(wantStream_), wantFade_, wantVolume_);
+        else if (wantFollows_) PlayVideoTrack(wantTrack_, pictureClock, wantFade_, wantLoop_, wantCrossfade_, wantVolume_);
         else PlayMusic(wantTrack_, wantFade_, wantCrossfade_, wantVolume_);
+        wantStream_ = nullptr;
     }
+}
+
+bool AudioSystem::PlayStream(Pull pull, float fadeInSeconds, float volume) {
+    if (!settings_.enabled || !settings_.music.enabled || settings_.music.volume <= 0 || volume <= 0.0f || !pull) return false;
+    if (!engine_) {
+        wantStream_ = std::move(pull);
+        wantFade_ = fadeInSeconds;
+        wantVolume_ = volume;
+        wantPlay_ = pending_ != nullptr;
+        return false;
+    }
+    wantStream_ = nullptr;
+    auto t = std::make_unique<Track>();
+    t->stream = std::move(pull);
+    t->follows = false;
+    WAVEFORMATEX wfx{};
+    wfx.wFormatTag = WAVE_FORMAT_PCM;
+    wfx.nChannels = kChannels;
+    wfx.nSamplesPerSec = kRate;
+    wfx.wBitsPerSample = 16;
+    wfx.nBlockAlign = kFrameBytes;
+    wfx.nAvgBytesPerSec = kRate * kFrameBytes;
+    if (HRESULT hr = engine_->CreateSourceVoice(&t->voice, &wfx); FAILED(hr)) {
+        ALOG(L"audio: the web wallpaper's sound could not start: no voice (0x%08X)", hr);
+        return false;
+    }
+    t->volume = std::clamp(volume, 0.0f, 1.0f);
+    t->voice->SetVolume(0.0f);
+    if (HRESULT hr = t->voice->Start(0); FAILED(hr)) {
+        ALOG(L"audio: the web wallpaper's sound could not start: the voice would not start (0x%08X)", hr);
+        return false;
+    }
+    ALOG(L"audio: the web wallpaper's sound plays as it comes, at %g", t->volume);
+    t->Fade(1.0f, fadeInSeconds);
+    t->duck = t->duckFrom = t->duckTo = yield_.yielding() ? 0.0f : 1.0f;
+    if (yield_.yielding()) ALOG(L"audio: other sound is playing -- the sound track starts muted");
+    track_ = std::move(t);
+    if (paused_) {
+        track_->voice->Stop(0);
+        track_->paused = true;
+    }
+    return true;
 }
 
 bool AudioSystem::PlayMusic(const std::wstring &wavPath, float fadeInSeconds, double crossfadeSeconds, float volume) {
@@ -596,6 +684,18 @@ void AudioSystem::Resume() {
 bool AudioSystem::Recent(std::vector<float> *mono, size_t count, float *rate) {
     if (!track_ || track_->stopping || track_->paused || !master_ || !count) return false;
     Track &t = *track_;
+    // As loud as it reaches the device: its fade, its volume and the output's.
+    const float loudness =
+        t.gain * t.duck * t.volume * level_ * (float)settings_.music.volume / 100.0f * (float)settings_.volume / 100.0f;
+    if (t.stream) {
+        // A web wallpaper's: the latest it was handed, a moment ahead of what plays.
+        if (t.history.empty()) return false;
+        count = std::min(count, t.history.size());
+        mono->assign(t.history.end() - count, t.history.end());
+        for (float &x : *mono) x *= loudness;
+        *rate = (float)kRate;
+        return true;
+    }
     XAUDIO2_VOICE_STATE st{};
     t.voice->GetState(&st, 0);
     const uint64_t period = t.loop.period();

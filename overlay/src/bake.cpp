@@ -281,7 +281,7 @@ bool Refresh(const std::wstring &preview) {
     if (wallpaper.source == plan::Source::None) return false;
     const bool video = wallpaper.source == plan::Source::Video;
     const bool image = wallpaper.source == plan::Source::Image || wallpaper.source == plan::Source::Scene ||
-                       wallpaper.source == plan::Source::Plugin;
+                       wallpaper.source == plan::Source::Plugin || wallpaper.source == plan::Source::Web;
     // Where the wallpaper sits on the primary display, as it is drawn there. A fill around a focal
     // point other than the middle says so; one around the middle keeps the key it always had.
     const bool focused = wallpaper.fit == animelogon::Scaling::Fill && wallpaper.focus != animelogon::Focus{};
@@ -304,11 +304,12 @@ bool Refresh(const std::wstring &preview) {
     const bool blurred = wallpaper.blur > 0.0f;
     if (blurred) dimmed += animelogon::Format(L"|blur %g", wallpaper.blur);
     const bool plain = !darker && !blurred;
-    // A scene drawn with its theme's values is another picture than its own still.bmp; a scene that
-    // is not keeps the key it always had.
+    // A scene or a web page drawn with its theme's values is another picture than its own still.bmp;
+    // one that is not keeps the key it always had.
     const bool own = !wallpaper.ownStill.empty() && wallpaper.path == wallpaper.ownStill;
     const std::wstring file = own ? L" " + wallpaper.path.substr(wallpaper.path.find_last_of(L'\\') + 1) : std::wstring();
-    std::wstring drawn = wallpaper.source == plan::Source::Scene ? file : std::wstring();
+    std::wstring drawn =
+        wallpaper.source == plan::Source::Scene || wallpaper.source == plan::Source::Web ? file : std::wstring();
     // A plugin's still is its version's, and the room its engine queued (pluginstills.h): a newer
     // version, or another room, is baked again.
     if (wallpaper.source == plan::Source::Plugin) drawn = L" plugin " + wallpaper.pluginVersion + file;

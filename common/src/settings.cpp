@@ -160,6 +160,12 @@ bool ParseThemeOverride(std::wstring_view rest, std::wstring_view value, Setting
         s->themeOverrides[themeId].crossfade = seconds;
         return true;
     }
+    if (what == L"wallpaper_interactive") {
+        bool on = false;
+        if (!ParseBool(value, &on)) return false;
+        s->themeOverrides[themeId].wallpaperInteractive = on;
+        return true;
+    }
     if (what == L"greeting") {
         bool on = false;
         if (!ParseBool(value, &on)) return false;
@@ -730,6 +736,8 @@ void AppendOverrides(const Settings &s, std::wstring *out) {
         if (o.brightness) *out += prefix + L"brightness = " + Format(L"%g", *o.brightness) + L"\r\n";
         if (o.blur) *out += prefix + L"blur = " + Format(L"%g", *o.blur) + L"\r\n";
         if (o.crossfade) *out += prefix + L"crossfade = " + Format(L"%g", *o.crossfade) + L"\r\n";
+        if (o.wallpaperInteractive)
+            *out += prefix + L"wallpaper_interactive = " + (*o.wallpaperInteractive ? L"true" : L"false") + L"\r\n";
         if (o.greeting) *out += prefix + L"greeting = " + (*o.greeting ? L"true" : L"false") + L"\r\n";
         if (o.greetingVolume) *out += prefix + L"greeting-volume = " + Format(L"%g", *o.greetingVolume) + L"\r\n";
         if (o.greetingSounds) {

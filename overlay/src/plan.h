@@ -38,6 +38,9 @@ enum class Source {
     // room it queued), then its engine's frames (plugins.h). Woken, the engine takes the primary
     // display over itself.
     Plugin,
+    // A web wallpaper: its still (still.bmp, or the one drawn with the theme's values), then the
+    // page's frames from web.exe in the sandbox (webwalls.h) once it shows something.
+    Web,
 };
 
 struct Wallpaper {
@@ -52,11 +55,16 @@ struct Wallpaper {
     int sceneTrialWidth = 0, sceneTrialHeight = 0, sceneFps = 60, sceneScale = 100;
     int sceneWidth = 0, sceneHeight = 0;  // the scene's own size, still.bmp's; a plugin's, as plugin.xml says
     std::wstring pluginDir, pluginVersion;  // a plugin's installed directory, and its version
+    // A web wallpaper's web.pak, the page in it, and its settings.xml; whether the theme lets it take
+    // clicks (resolve.h ResolvedTheme::wallpaperInteractive).
+    std::wstring webPak, webEntry, webSettings;
+    bool interactive = false;
     // A plugin's still in the light its engine's first frame starts at (plugin.h <scene cover>): the
     // light the screen is covered with it in, here and on the other displays, as its engine draws it.
     float coverGain = 1.0f, coverOffset = 0.0f;
     // A scene whose theme gives its settings values: its still drawn with them (wallpaper.h
-    // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A
+    // SceneStillPath), which scenestills.h draws. Empty while the scene is shown as it comes. A web
+    // wallpaper's: its page drawn with them (WebStillPath), which webstills.h draws. A
     // plugin's: the still its engine draws for the room it has queued for the theme's next screen
     // (PluginStillPath), which pluginstills.h has drawn.
     std::wstring ownStill;

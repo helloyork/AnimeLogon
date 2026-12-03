@@ -236,10 +236,14 @@ public:
     void OnAudioStreamStopped(CefRefPtr<CefBrowser>) override {}
     void OnAudioStreamError(CefRefPtr<CefBrowser>, const CefString &) override {}
 
-    // The page's clickable regions come as a console line that starts with this run's token
-    // (shim.js); everything else the page logs is dropped.
+    // The page's clickable regions, and that it listens to what plays, come as console lines that
+    // start with this run's token (shim.js); everything else the page logs is dropped.
     bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString &message, const CefString &, int) override {
         const std::string m = message.ToString();
+        if (m == token_ + "listens") {
+            InterlockedExchange(&g_block->listens, 1);
+            return true;
+        }
         const std::string prefix = token_ + "regions ";
         if (m.compare(0, prefix.size(), prefix) != 0) return true;
         CefRefPtr<CefValue> v = CefParseJSON(m.substr(prefix.size()), JSON_PARSER_RFC);

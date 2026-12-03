@@ -658,6 +658,8 @@ std::wstring DataPictureValue(const std::wstring &name, uint64_t id) {
 namespace {
 
 // What a setting or Feed part of a source puts in, as words; false when there is no such value.
+// `settings` is a table as the markup reads it (SettingsTable): a source names only settings at its
+// top level (CheckSources), each there under its id.
 bool PartText(const SourcePart &p, const expr::Value &settings, const expr::Value &store, std::wstring *out) {
     const expr::Value &from = p.kind == SourcePart::Kind::Setting ? settings : store;
     expr::Value v = from.table() ? from.table()->Field(p.text) : expr::Value();

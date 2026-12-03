@@ -121,6 +121,11 @@ std::wstring SceneStillPath(const std::wstring &themeId, const std::wstring &wal
 // pluginstills.h). Empty when an id is not one.
 std::wstring PluginStillPath(const std::wstring &themeId, const std::wstring &wallpaperId, const std::wstring &version,
                              long revision, const std::map<std::wstring, std::wstring> &values);
+// A web wallpaper's page drawn with the values a theme gives its properties (settings.xml), which
+// still.bmp does not show: named as a scene's is, from a hash of the wallpaper and the values. Written
+// by the overlay (overlay/src/webstills.h). Empty when there are no values or an id is not one.
+std::wstring WebStillPath(const std::wstring &themeId, const std::wstring &wallpaperId,
+                          const std::map<std::wstring, std::wstring> &values);
 
 // wallpaper.ini: one `key = value` per line, unknown keys ignored. `type`, `width` and `height`
 // are required, and for a video also `frame_rate` and `duration_ms`; for a web wallpaper `web_entry`,

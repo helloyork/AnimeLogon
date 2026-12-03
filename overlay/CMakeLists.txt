@@ -16,6 +16,9 @@ animelogon_add_executable(overlay
         src/clocktext.cpp
         src/datafeed.cpp
         src/scenes.cpp
+        src/wallhealth.cpp
+        src/webwalls.cpp
+        src/webstills.cpp
         src/plugins.cpp
         src/scenestills.cpp
         src/pluginstills.cpp
@@ -30,7 +33,7 @@ animelogon_add_executable(overlay
         src/storefeed.cpp
         src/servicecalls.cpp
     DESCRIPTION "AnimeLogon Lock Screen"
-    LIBS animelogon_render animelogon_scene_host animelogon_backend_link animelogon_frontend_link d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
+    LIBS animelogon_render animelogon_scene_host animelogon_web_host animelogon_backend_link animelogon_frontend_link d3d11 dxgi dcomp dwmapi d2d1 dwrite dxguid mf mfplat mfreadwrite mfuuid windowscodecs xaudio2 mmdevapi
          wtsapi32 shcore runtimeobject pdh iphlpapi ws2_32)
 
 animelogon_compile_shader(overlay ${CMAKE_CURRENT_SOURCE_DIR}/shaders/video.hlsl

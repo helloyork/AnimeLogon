@@ -782,7 +782,6 @@ const Offer kTextEffectOffers[] = {
     {L"text", L"glow-opacity", L"外发光不透明度", L"", Control::Slider, 0, 1, 0.01, L"0.8"},
 };
 
-// A moment as on a lock screen, now, with the battery and music the previews show.
 // UsePreviewStores's source, and what it gives for `folder`.
 std::mutex g_storesLock;
 std::function<std::shared_ptr<const expr::Value>(const std::wstring &)> g_stores;
@@ -796,23 +795,33 @@ std::shared_ptr<const expr::Value> PreviewStore(const std::wstring &folder) {
     return source && !folder.empty() ? source(folder) : nullptr;
 }
 
+// This computer's own regional format, as it comes for its language.
+RegionalFormat OwnFormat() {
+    wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
+    GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
+    return StandardFormat(locale);
+}
+
+// A moment as on a lock screen, now, with the battery and music the previews show: by default with
+// the clock settings as they come in this computer's own format, or with the clock settings `style`
+// in `format`, which is already in their language (FormatFor).
 struct Sampled {
     data::Snapshot sample;
     alc::Moment moment;
 
-    Sampled() {
+    Sampled() : Sampled(ClockStyle{}, OwnFormat()) {}
+    Sampled(const ClockStyle &style, const RegionalFormat &format) {
         SYSTEMTIME local{};
         GetLocalTime(&local);
         FILETIME ft{};
         GetSystemTimeAsFileTime(&ft);
         const uint64_t utc = (uint64_t)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
         sample = data::Sample(utc);
-        wchar_t locale[LOCALE_NAME_MAX_LENGTH] = L"en-US";
-        GetUserDefaultLocaleName(locale, LOCALE_NAME_MAX_LENGTH);
         moment.local = local;
         moment.utc = utc;
         moment.data = &sample;
-        moment.format = StandardFormat(locale);
+        moment.style = style;
+        moment.format = format;
         moment.locked = true;
     }
     Sampled(const Sampled &) = delete;
@@ -2225,21 +2234,39 @@ std::string Normalize(const Skin &skin) {
     return xml::Write(root);
 }
 
+namespace {
+
+// A format 2 component evaluated once, at `now`: with its images, and with its own data where it
+// reads it, as previews show them.
+Resolved Previewed(const Skin &skin, const Values &values, Sampled &now) {
+    const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
+    const alc::Instance instance(skin.format2, values, images);
+    // The component's own data, as the service keeps it, where the settings app gives it.
+    const std::shared_ptr<const expr::Value> store =
+        !instance.reads().store ? nullptr
+        : skin.sampled          ? std::make_shared<const expr::Value>(alc::SampleStore(skin.format2->feed))
+                                : PreviewStore(skin.folder);
+    now.moment.store = store.get();
+    Resolved out = instance.Render(now.moment);
+    out.images = images;
+    return out;
+}
+
+}  // namespace
+
+Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format) {
+    if (!skin.format2) return Resolve(skin, values);
+    // Its words are written when it is evaluated, not where it is drawn: in the clock settings'
+    // style and language from the start, as the logon screen's SkinView evaluates it.
+    Sampled now(style, FormatFor(format, style.locale));
+    return Previewed(skin, values, now);
+}
+
 Resolved Resolve(const Skin &skin, const Values &values) {
     if (skin.format2) {
         // Evaluated once, now, as on a lock screen with the battery and music previews show.
         Sampled now;
-        const std::shared_ptr<const alc::Images> images = skin.folder.empty() ? nullptr : alc::FolderImages(skin.folder);
-        const alc::Instance instance(skin.format2, values, images);
-        // The component's own data, as the service keeps it, where the settings app gives it.
-        const std::shared_ptr<const expr::Value> store =
-            !instance.reads().store ? nullptr
-            : skin.sampled          ? std::make_shared<const expr::Value>(alc::SampleStore(skin.format2->feed))
-                                    : PreviewStore(skin.folder);
-        now.moment.store = store.get();
-        Resolved out = instance.Render(now.moment);
-        out.images = images;
-        return out;
+        return Previewed(skin, values, now);
     }
     Resolved out;
     size_t panels = 0;

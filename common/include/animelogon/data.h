@@ -180,8 +180,16 @@ enum Part : unsigned {
 // Which parts of `a` and `b` differ, as Part bits.
 unsigned Differences(const Snapshot &a, const Snapshot &b);
 
-// The battery as Windows reports it now.
+// The battery as Windows reports it now. Energy saver (Battery::saver) is on when Windows' legacy
+// battery saver flag says so, or when energy saver as Windows 11 24H2 and later report it does: that
+// one Windows only tells as a notification, which the first call starts watching (WatchEnergySaver).
 Battery ReadBattery();
+// Starts watching energy saver as Windows 11 24H2 and later report it, once for the process: Windows
+// answers with the state it is in on a thread of its own shortly after, and again each time it
+// changes. A program reading the battery soon after it starts calls this first, so that the first
+// read already knows. With a window, Windows' every answer also posts `message` to it, after
+// ReadBattery has taken it. Earlier Windows never answer; their battery saver is the legacy flag.
+void WatchEnergySaver(HWND tell = nullptr, UINT message = 0);
 // What previews show in place of the real thing: a battery at 76% with 3:25 left, a song partway
 // through, read at `now` (UTC FILETIME ticks), with a cover, the volume at 60%, the brightness at
 // 80%, the wallpaper's music at its full level, a machine a little busy and up for three days, a
