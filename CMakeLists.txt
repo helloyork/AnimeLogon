@@ -29,6 +29,10 @@ set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT ProgramDatabase)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin)
 
 add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/utf-8;/W4;/permissive-;/Zc:__cplusplus>")
+# MSBuild runs separate targets at once but compiles the files of one target one after another, so
+# a large target (the CEF wrapper, the tests) would hold the build to a single core. /MP has the
+# compiler take a target's files in parallel; it also serializes the shared PDB writes (/FS).
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS
                         WINVER=0x0A00 _WIN32_WINNT=0x0A00)
 # Execution levels come from res/*.manifest, so the linker must not add its own.
