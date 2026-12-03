@@ -10,6 +10,7 @@
 #include "animelogon/alc.h"
 #include "animelogon/i18n.h"
 #include "animelogon/background.h"
+#include "animelogon/gpu.h"
 #include "animelogon/others.h"
 #include "animelogon/paths.h"
 #include "animelogon/secure.h"
@@ -386,6 +387,72 @@ TEST(SettingsKeepHowScenesAreDrawn) {
     CHECK(problems.size() == 6 && bad.render.quality == RenderQuality::Auto && bad.render.fps == kRenderFps);
     CHECK(bad.render.videoMemory == 0 && bad.render.particles == 100);
     CHECK(bad.render.fpsOnBattery == kRenderFpsBattery && bad.render.fpsOnSaver == kFpsStill);
+}
+
+TEST(SettingsNameTheGraphicsCardByItsIds) {
+    CHECK(ParseSettings(L"theme = default\r\n").render.gpu.empty());
+    CHECK(SerializeSettings(Settings{}).find(L"render_gpu = auto\r\n") != std::wstring::npos);
+    std::vector<std::wstring> problems;
+    const Settings t = ParseSettings(L"theme = default\r\nrender_gpu = 10DE:2C02:16F11458\r\n", &problems);
+    CHECK(problems.empty() && t.render.gpu == L"10de:2c02:16f11458");
+    CHECK(SerializeSettings(t).find(L"render_gpu = 10de:2c02:16f11458\r\n") != std::wstring::npos);
+    CHECK(ParseSettings(L"theme = default\r\nrender_gpu = auto\r\n").render.gpu.empty());
+    // A card's name, or ids of another shape, are not taken: the card stays automatic.
+    const Settings bad = ParseSettings(L"theme = default\r\nrender_gpu = NVIDIA GeForce RTX 5080\r\nrender_gpu = 10de-2c02-16f11458\r\n", &problems);
+    CHECK(problems.size() == 2 && bad.render.gpu.empty());
+}
+
+TEST(WindowsGraphicsSettingsForAnimeLogonAreReadFromThePersonsHive) {
+    using gpu::Preference;
+    // One entry's data: `name=value;` after one another, as Windows writes them.
+    CHECK(gpu::ParsePreference(L"GpuPreference=2;") == Preference::HighPerformance);
+    CHECK(gpu::ParsePreference(L"AutoHDREnable=2097;GpuPreference=1;") == Preference::PowerSaving);
+    CHECK(gpu::ParsePreference(L"GpuPreference=2") == Preference::HighPerformance);
+    CHECK(gpu::ParsePreference(L"GpuPreference=0;") == Preference::None);
+    CHECK(gpu::ParsePreference(L"GpuPreference=7;") == Preference::None);
+    CHECK(gpu::ParsePreference(L"AutoHDREnable=2097;") == Preference::None);
+    CHECK(gpu::ParsePreference(L"XGpuPreference=2;") == Preference::None);
+    for (const Preference p : {Preference::None, Preference::PowerSaving, Preference::HighPerformance}) {
+        Preference q = Preference::None;
+        CHECK(gpu::Parse(gpu::ToString(p), &q) && q == p);
+    }
+    // A card's id: PCI vendor, device and subsystem.
+    DXGI_ADAPTER_DESC1 d{};
+    d.VendorId = 0x10DE, d.DeviceId = 0x2C02, d.SubSysId = 0x16F11458;
+    CHECK(gpu::IdOf(d) == L"10de:2c02:16f11458" && gpu::IsId(gpu::IdOf(d)));
+    CHECK(!gpu::IsId(L"10de:2c02") && !gpu::IsId(L"10DE:2C02:16F11458") && !gpu::IsId(L"10de-2c02-16f11458"));
+
+    // The entries are named by the program's full path: the lock screen's first, then the settings
+    // app's; one that keeps only other settings says nothing about the card.
+    const std::wstring scratch = L"Software\\AnimeLogonTests\\gpu";
+    RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+    HKEY hive = nullptr, entries = nullptr;
+    CHECK(RegCreateKeyExW(HKEY_CURRENT_USER, scratch.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &hive, nullptr) == ERROR_SUCCESS);
+    CHECK(gpu::WindowsPreference(hive) == Preference::None);
+    CHECK(RegCreateKeyExW(hive, L"Software\\Microsoft\\DirectX\\UserGpuPreferences", 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &entries, nullptr) == ERROR_SUCCESS);
+    auto put = [&](const wchar_t *program, const std::wstring &data) {
+        const std::wstring name = paths::ModuleDir() + program;  // ModuleDir ends with a backslash
+        RegSetValueExW(entries, name.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE *>(data.c_str()), (DWORD)((data.size() + 1) * sizeof(wchar_t)));
+    };
+    put(L"animelogon.exe", L"GpuPreference=2;");
+    CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
+    put(L"overlay.exe", L"AutoHDREnable=2097;");
+    CHECK(gpu::WindowsPreference(hive) == Preference::HighPerformance);
+    put(L"overlay.exe", L"GpuPreference=1;");
+    CHECK(gpu::WindowsPreference(hive) == Preference::PowerSaving);
+    RegCloseKey(entries);
+    RegCloseKey(hive);
+    RegDeleteTreeW(HKEY_CURRENT_USER, scratch.c_str());
+
+    // A card this computer does not have is passed over for what Windows' settings ask.
+    std::wstring why;
+    gpu::Pick(L"ffff:ffff:ffffffff", Preference::None, &why);
+    CHECK(why.find(L"is not in this computer") != std::wstring::npos);
+    // Every card listed is found again by its id.
+    for (const gpu::Card &c : gpu::Cards()) {
+        CHECK(gpu::IsId(c.id) && !c.name.empty());
+        CHECK(gpu::NameOf(gpu::Pick(c.id, Preference::None).Get()) == c.name);
+    }
 }
 
 TEST(SettingsKeepTheComponentsFrameRatesApartFromTheWallpapers) {

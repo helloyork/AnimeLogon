@@ -115,6 +115,39 @@ const POWER_ROWS: { power: Environment['power']; title: Key; detail?: Key; wallp
   { power: 'saver', title: 'settings.render.power.saver', detail: 'settings.render.power.saver.detail', wallpaper: 'fpsSaver', components: 'componentFpsSaver' },
 ];
 
+// The graphics card the lock screen, the sign-in screen at startup and the previews here draw on
+// (`render_gpu`): automatic, following Windows' graphics settings for AnimeLogon, or one of the
+// cards here. A card chosen before that this computer does not have just now stays chosen and is
+// said to be missing; meanwhile the card is chosen as automatic chooses it.
+function GraphicsCard() {
+  const { lib, env } = useStore();
+  const chosen = lib!.settings.render.gpu;
+  const here = env.gpus.some(g => g.id === chosen);
+  const gone = chosen !== 'auto' && !here;
+  const options: Choice[] = [
+    { value: 'auto', label: t('settings.render.gpu.auto') },
+    ...env.gpus.map(g => ({ value: g.id, label: g.name })),
+    ...(gone ? [{ value: chosen, label: t('settings.render.gpu.gone') }] : []),
+  ];
+  const detail = chosen === 'auto'
+    ? env.gpuWindows === 'none'
+      ? t('settings.render.gpu.detail.auto', { name: env.gpuAuto })
+      : t('settings.render.gpu.detail.windows', { name: env.gpuAuto, choice: t(`settings.render.gpu.${env.gpuWindows}` as Key) })
+    : gone ? t('settings.render.gpu.detail.gone', { name: env.gpuAuto }) : t('settings.render.gpu.detail.card');
+  return (
+    <>
+      <Row title={t('settings.render.gpu')} description={detail} anchor="gpu">
+        {() => <Select label={t('settings.render.gpu')} value={chosen} onChange={v => global('render.gpu', v)} options={options} />}
+      </Row>
+      {chosen === 'auto' && (
+        <Row sub title={t('settings.render.gpu.windows')}>
+          {() => <Button size="sm" onClick={() => openLink('graphics')}>{t('settings.render.gpu.windows.open')}</Button>}
+        </Row>
+      )}
+    </>
+  );
+}
+
 // How the wallpapers and components are drawn: what the person trades between looks, power
 // and memory. The frame rate caps hold for a video wallpaper, a plugin's engine and components that
 // move on their own, so they are always shown: a row for each power state, the wallpaper's cap and
@@ -126,6 +159,7 @@ function Performance({ scenes }: { scenes: boolean }) {
   const r = lib!.settings.render;
   return (
     <Group title={t('settings.performance')}>
+      <GraphicsCard />
       {scenes && <Row title={t('settings.render.quality')} description={t(`settings.render.quality.${r.quality}.detail` as Key)}>
         {() => (
           <Select label={t('settings.render.quality')} value={r.quality} onChange={v => global('render.quality', v)}

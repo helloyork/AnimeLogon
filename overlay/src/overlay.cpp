@@ -55,6 +55,7 @@
 #include "events.h"
 #include "inputsink.h"
 #include "keyhook.h"
+#include "lockgpu.h"
 #include "otherdisplays.h"
 #include "overlayexit.h"
 #include "parkedplan.h"
@@ -172,6 +173,7 @@ struct Overlay {
     float wallpaperLevel = 1.0f;
     bool wallpaperMute = false;
     int themeSteps = 0;
+    LUID card{};  // the graphics card the device was asked for (lockgpu.h); zero for Windows' default
 };
 
 Overlay g_overlay;
@@ -705,6 +707,15 @@ bool PumpMessages() {
     return true;
 }
 
+// The device, on the graphics card to draw on now (lockgpu.h): settings.ini's `render_gpu`, else
+// what Windows' graphics settings give AnimeLogon.
+bool MakeDevice(Presenter &presenter) {
+    const lockgpu::Pick pick = lockgpu::Now(animelogon::LoadSettings(false).render.gpu);
+    ALOG(L"present: graphics card: %s", pick.why.c_str());
+    g_overlay.card = pick.luid;
+    return presenter.CreateDevice(pick.adapter.Get());
+}
+
 // The baked sign-in background, ready on the device. It is written by this process into the
 // administrators-only data directory, and checked like everything else read as SYSTEM.
 bool LoadStill(Presenter &presenter) {
@@ -826,6 +837,7 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
     screen::Session s;
     ULONGLONG sessionAt = 0;
     int returnAfter = -1;  // `password_return` once read; -1 not yet
+    lockgpu::Watch card;
     for (;;) {
         Beat();
         if (events::IsSet(events::kStop) || animelogon::machine::Paused()) return false;
@@ -842,6 +854,14 @@ bool WaitForLogonScreen(Presenter &presenter, Scenes &scenes, Plugins &plugins, 
             if (!screen::InputDesktopIsSecure() && presenter.DeviceLost()) {
                 ALOG(L"overlay: the graphics device was lost while parked at the desktop -- exiting now so a fresh "
                      L"one is ready before the next lock");
+                return false;
+            }
+            // Another graphics card to draw on (render_gpu, another person signed in, or Windows'
+            // graphics settings changed): the same, so that the fresh process makes its device, and
+            // every scene and web wallpaper, on that card before the next lock.
+            std::wstring why;
+            if (!screen::InputDesktopIsSecure() && card.Changed(g_overlay.card, &why)) {
+                ALOG(L"overlay: another graphics card to draw on, %s -- exiting now so a fresh one starts on it", why.c_str());
                 return false;
             }
             if (replan.Due(ShownStamp(), displaylayout::Current(), planCheck)) {
@@ -2692,7 +2712,7 @@ int wmain(int argc, wchar_t **argv) {
     Scenes scenes(health);
     WebWalls webs(health);
     Plugins plugins;
-    if (!presenter.CreateDevice()) return (int)overlayexit::kNoDevice;
+    if (!MakeDevice(presenter)) return (int)overlayexit::kNoDevice;
     if (!opt.windowed) LoadStill(presenter);
     g_overlay.seenAt = GetTickCount64();
     StartWatchdog();
@@ -2728,7 +2748,7 @@ int wmain(int argc, wchar_t **argv) {
         if (end == LiveEnd::Dismissed) {
             if (presenter.DeviceLost()) {
                 presenter.ReleaseDevice();
-                if (!presenter.CreateDevice()) break;
+                if (!MakeDevice(presenter)) break;
                 LoadStill(presenter);
             }
             dismissed = true;
@@ -2738,7 +2758,7 @@ int wmain(int argc, wchar_t **argv) {
         if (end == LiveEnd::LogonGone) {
             if (presenter.DeviceLost()) {
                 presenter.ReleaseDevice();
-                if (!presenter.CreateDevice()) break;
+                if (!MakeDevice(presenter)) break;
                 LoadStill(presenter);
             }
             dismissed = false;

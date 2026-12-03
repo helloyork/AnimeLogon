@@ -712,7 +712,26 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
     // entry are given instead: one with transparency need not decode to the bytes it was exported from,
     // while an opaque one does and keeps its id.
     std::map<std::wstring, std::wstring> pictureIds;  // the entry's id -> the id it is staged under
-    for (const package::Entry *picture : reader.Pictures()) {
+    // Each is shown as the theme's name (as text, files.h) with the format it came in; when the package
+    // carries more than one, numbered in the order the theme's placements name them (the archive's own
+    // order follows their ids), so that its photos can be told apart by name.
+    std::wstring stem = t.name;
+    stem.erase(std::remove_if(stem.begin(), stem.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
+               stem.end());
+    stem = stem.empty() ? std::wstring(L"picture") : stem.substr(0, 120);
+    const std::vector<const package::Entry *> pictures = reader.Pictures();
+    std::set<std::wstring> carried;
+    for (const package::Entry *picture : pictures) {
+        std::wstring entryId;
+        if (package::IsPictureEntry(picture->name, &entryId)) carried.insert(entryId);
+    }
+    std::map<std::wstring, int> number;  // the entry's id -> its number
+    for (const theme::Instance &i : t.components)
+        for (const auto &[key, value] : i.sets)
+            if (carried.count(value) && !number.count(value)) number.emplace(value, (int)number.size() + 1);
+    for (const std::wstring &id : carried)  // one no value names is refused below; numbered all the same
+        if (!number.count(id)) number.emplace(id, (int)number.size() + 1);
+    for (const package::Entry *picture : pictures) {
         std::wstring named;
         package::IsPictureEntry(picture->name, &named);
         const std::wstring shown = FromUtf8(picture->name);
@@ -732,11 +751,7 @@ Result PackageOf(const package::Reader &reader, const std::wstring &source, cons
         if (GetFileAttributesW(sub.c_str()) != INVALID_FILE_ATTRIBUTES) continue;  // another entry decoded the same
         files::File f;
         f.kind = files::Kind::Picture;
-        // Shown as the picture's name: the theme's, as text (files.h), with the format it came in.
-        std::wstring stem = t.name;
-        stem.erase(std::remove_if(stem.begin(), stem.end(), [](wchar_t c) { return c < 32 || c == 127 || c == L'\\' || c == L'/'; }),
-                   stem.end());
-        f.name = (stem.empty() ? std::wstring(L"picture") : stem.substr(0, 120)) + L".png";
+        f.name = stem + (carried.size() > 1 ? L" " + std::to_wstring(number[named]) : std::wstring()) + L".png";
         f.width = p.width;
         f.height = p.height;
         if (!paths::CreateDirectories(sub) || !WriteNew(sub + L"\\picture.bmp", bmp.data(), bmp.size()) ||

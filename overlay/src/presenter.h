@@ -38,8 +38,9 @@ public:
     Presenter(const Presenter &) = delete;
     Presenter &operator=(const Presenter &) = delete;
 
-    // The device, created while parked. Hardware, else WARP.
-    bool CreateDevice();
+    // The device, created while parked: on `adapter` (lockgpu.h) when one is given and it can make
+    // one, else on Windows' default card, else WARP.
+    bool CreateDevice(IDXGIAdapter1 *adapter = nullptr);
     void ReleaseDevice();
     ID3D11Device *device() const { return device_.Get(); }
     IMFDXGIDeviceManager *videoManager() const { return manager_.Get(); }

@@ -24,6 +24,7 @@
 #include "animelogon/components.h"
 #include "animelogon/data.h"
 #include "animelogon/files.h"
+#include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
@@ -580,12 +581,16 @@ private:
         return picture->width > 0;
     }
 
-    // A Direct3D device to draw on, and the picture's texture: the graphics card's, else WARP's.
+    // A Direct3D device to draw on, and the picture's texture: on the graphics card the lock screen
+    // draws on (gpu.h), else Windows' default, else WARP's.
     bool Device() {
+        if (const ComPtr<IDXGIAdapter1> card = animelogon::gpu::ForThisPerson())
+            D3D11CreateDevice(card.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                              D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr, context_.ReleaseAndGetAddressOf());
         for (const D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
-            if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
-                                            D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
-                                            context_.ReleaseAndGetAddressOf())))
+            if (device_ || SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+                                                       D3D11_SDK_VERSION, device_.ReleaseAndGetAddressOf(), nullptr,
+                                                       context_.ReleaseAndGetAddressOf())))
                 break;
         ComPtr<IDXGIDevice> dxgi;
         const D2D1_FACTORY_OPTIONS options{};

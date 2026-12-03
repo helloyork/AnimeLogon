@@ -31,6 +31,7 @@
 #include "animelogon/alcrender.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/gpu.h"
 #include "animelogon/i18n.h"
 #include "animelogon/library.h"
 #include "animelogon/log.h"
@@ -1096,6 +1097,17 @@ void Host::SendEnvironment() {
     for (const fonts::Family &f : fonts::MachineFamilies())
         w.BeginObject().Member(L"name", f.name).Member(L"stored", f.stored).EndObject();
     w.EndArray();
+    // The graphics cards `render_gpu` may name (gpu.h), and the one automatic gives this person now:
+    // its name, and what Windows' graphics settings ask for AnimeLogon (`none` when they leave it to
+    // Windows).
+    w.Key(L"gpus").BeginArray();
+    for (const gpu::Card &c : gpu::Cards()) w.BeginObject().Member(L"id", c.id).Member(L"name", c.name).EndObject();
+    w.EndArray();
+    {
+        const gpu::Preference preference = gpu::WindowsPreference(HKEY_CURRENT_USER);
+        const Microsoft::WRL::ComPtr<IDXGIAdapter1> card = gpu::Pick(L"", preference);
+        w.Member(L"gpuAuto", gpu::NameOf(card.Get())).Member(L"gpuWindows", gpu::ToString(preference));
+    }
     w.Key(L"devices").BeginArray();
     for (const devices::Output &d : devices::ListOutputs())
         w.BeginObject().Member(L"id", d.id).Member(L"name", d.name).EndObject();
@@ -2576,6 +2588,7 @@ void Host::OnMessage(const json::Value &m) {
             target = !dir.empty() && GetFileAttributesW((dir + L"\\licenses").c_str()) != INVALID_FILE_ATTRIBUTES
                          ? dir + L"\\licenses" : project + L"/tree/master/vendor";
         else if (to == L"geonames") target = L"https://www.geonames.org/";  // where the place list comes from (places.h)
+        else if (to == L"graphics") target = L"ms-settings:display-advancedgraphics";  // Windows' graphics settings (gpu.h)
         if (!target.empty()) ShellExecuteW(hwnd_, L"open", target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     } else if (op == L"checkUpdates") {
         // The person's switch for the check; turned on, it asks now.

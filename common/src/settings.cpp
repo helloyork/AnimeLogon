@@ -4,12 +4,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cwchar>
+#include <cwctype>
 #include <mutex>
 
 #include <windows.h>
 
 #include "animelogon/alc.h"
 #include "animelogon/components.h"
+#include "animelogon/gpu.h"
 #include "animelogon/log.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
@@ -701,6 +703,11 @@ void Read(const std::wstring &text, Settings *out, bool *namesTheme, std::vector
             long long n = 0;
             ok = ParseInt(value, &n) && n >= kParticlesMin && n <= kParticlesMax;
             if (ok) s.render.particles = (int)n;
+        } else if (key == L"render_gpu") {
+            std::wstring id(value);
+            for (wchar_t &c : id) c = (wchar_t)towlower(c);
+            if (EqualsNoCase(value, L"auto")) s.render.gpu.clear(), ok = true;
+            else if ((ok = gpu::IsId(id))) s.render.gpu = id;
         } else if (key == L"clock_hours") {
             ok = Parse(std::wstring(value), &s.clock.hours);
         } else if (key == L"clock_ampm") {
@@ -842,6 +849,7 @@ std::wstring SerializeSettings(const Settings &s) {
     out += L"render_component_fps_saver = " + FrameRateText(r.componentFpsOnSaver) + L"\r\n";
     out += L"render_video_memory = " + (r.videoMemory ? std::to_wstring(r.videoMemory) : std::wstring(L"auto")) + L"\r\n";
     out += L"render_particles = " + std::to_wstring(r.particles) + L"\r\n";
+    out += L"render_gpu = " + (r.gpu.empty() ? std::wstring(L"auto") : r.gpu) + L"\r\n";
     AppendOverrides(s, &out);
     return out;
 }

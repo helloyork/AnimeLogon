@@ -79,25 +79,32 @@ Presenter::~Presenter() {
     ReleaseDevice();
 }
 
-bool Presenter::CreateDevice() {
+bool Presenter::CreateDevice(IDXGIAdapter1 *chosen) {
     ReleaseDevice();
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1,
                                         D3D_FEATURE_LEVEL_10_0};
     struct Attempt {
+        IDXGIAdapter *adapter;
         D3D_DRIVER_TYPE type;
         UINT flags;
         const wchar_t *name;
     };
+    // The chosen card first; a device made on a named card takes the driver type `unknown`.
     const Attempt attempts[] = {
-        {D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, L"hardware"},
-        {D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"hardware, no video"},
-        {D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"WARP"},
+        {chosen, D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, L"chosen card"},
+        {chosen, D3D_DRIVER_TYPE_UNKNOWN, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"chosen card, no video"},
+        {nullptr, D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, L"hardware"},
+        {nullptr, D3D_DRIVER_TYPE_HARDWARE, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"hardware, no video"},
+        {nullptr, D3D_DRIVER_TYPE_WARP, D3D11_CREATE_DEVICE_BGRA_SUPPORT, L"WARP"},
     };
     const wchar_t *used = nullptr;
     bool video = false;
     for (const Attempt &a : attempts) {
+        if (a.type == D3D_DRIVER_TYPE_UNKNOWN && !a.adapter) continue;
+        if (chosen && a.type == D3D_DRIVER_TYPE_HARDWARE && (a.flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT))
+            ALOG(L"present: the chosen card made no device -- Windows' default card instead");
         D3D_FEATURE_LEVEL got{};
-        if (SUCCEEDED(D3D11CreateDevice(nullptr, a.type, nullptr, a.flags, levels, ARRAYSIZE(levels),
+        if (SUCCEEDED(D3D11CreateDevice(a.adapter, a.type, nullptr, a.flags, levels, ARRAYSIZE(levels),
                                         D3D11_SDK_VERSION, &device_, &got, &context_))) {
             used = a.name;
             video = (a.flags & D3D11_CREATE_DEVICE_VIDEO_SUPPORT) != 0;

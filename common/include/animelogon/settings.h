@@ -162,6 +162,11 @@ struct RenderSettings {
     int componentFps = kRenderFps;                  // `render_component_fps`: never `still`
     int componentFpsOnBattery = kRenderFpsBattery;  // `render_component_fps_battery`: never `still`
     int componentFpsOnSaver = kFpsStill;            // `render_component_fps_saver`
+    // `render_gpu`: the graphics card the lock screen, the start-up screen and the settings app's
+    // previews draw on, by its ids (gpu.h); empty is `auto`, the card Windows' graphics settings give
+    // AnimeLogon for the person at the console, else Windows' default. A card the computer no longer
+    // has counts as `auto` until it is back.
+    std::wstring gpu;
 };
 // The wallpaper's cap in the given power state.
 int FrameRateNow(const RenderSettings &render, bool onBattery, bool energySaver);
@@ -375,8 +380,8 @@ struct Settings {
     bool rotationPeriodsOn = true;
     // `render_quality`, `render_fps`, `render_fps_battery`, `render_fps_saver`, `render_component_fps`,
     // `render_component_fps_battery`, `render_component_fps_saver`, `render_video_memory`,
-    // `render_particles`: how every scene is drawn, and the frame rate caps of the wallpaper and the
-    // components.
+    // `render_particles`, `render_gpu`: how every scene is drawn, the frame rate caps of the wallpaper
+    // and the components, and the graphics card that draws them.
     RenderSettings render;
 
     // --- Themes --------------------------------------------------------------------------
