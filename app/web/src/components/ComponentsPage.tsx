@@ -10,7 +10,7 @@ import { send, thumbUrl } from '../native';
 import { copyText, favoritesFirst, getState, openDialog, openFeed, openTheme, setState, themeOf, useStore } from '../store';
 import type { ComponentEntry, ComponentLog } from '../types';
 import { Button, cx, IconButton, Select } from '../ui/controls';
-import { capabilityDetail } from '../dialogs/Capabilities';
+import { AuthorWords, byAuthor, capabilityDetail } from '../dialogs/Capabilities';
 import { byline, ComponentPicture, countLabel, type Filter, isRecent, KINDS, kindName, kindOf, matches, passes, type Sort, sorted, SOURCES, sourceName } from './shared';
 
 export function ComponentsPage() {
@@ -218,18 +218,24 @@ function Details({ c, close }: { c: ComponentEntry; close: () => void }) {
         <section className="cdetails-sec">
           <h3>{tr('complib.can')}</h3>
           <ul className="ccan">
-            {lines.map(x => (
-              <li key={x.id}>
-                <span>
-                  {tr(`capability.${x.id}` as Key)}
-                  {/* What each detail names (an address, a key), or the author's words where it names nothing. */}
-                  {x.details.length > 0 && (
-                    <span className="t-cap"> · {joined(x.details.map(d => capabilityDetail(x.id, d)).map(({ what, words }) => what || words))}</span>
-                  )}
-                </span>
-                <span className="t-cap">{tr(`capability.${x.id}.detail` as Key)}</span>
-              </li>
-            ))}
+            {lines.map(x => {
+              const parts = x.details.map(d => capabilityDetail(x.id, d));
+              const author = byAuthor(x.id);
+              // What each detail names (an address, a key); the author's words, all of them, behind
+              // the dots, as in the install confirmation. A token's label is no such words.
+              const named = parts.map(p => p.what || (author ? '' : p.words)).filter(Boolean);
+              const words = author ? parts.filter(p => p.words).map(p => ({ what: p.what, words: p.words })) : [];
+              return (
+                <li key={x.id}>
+                  <span>
+                    {tr(`capability.${x.id}` as Key)}
+                    {named.length > 0 && <span className="t-cap"> · {joined(named)}</span>}
+                    <AuthorWords items={words} />
+                  </span>
+                  <span className="t-cap">{tr(`capability.${x.id}.detail` as Key)}</span>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

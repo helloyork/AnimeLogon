@@ -63,6 +63,8 @@
   "capabilities.lead.theme": "これらのテーマのコンポーネントはインストール後、ロック画面で次の操作を行えます。",
   "capabilities.lead.theme.one": "このテーマのコンポーネントはインストール後、ロック画面で次の操作を行えます。",
   "capabilities.install": "インストール",
+  "capabilities.author": "コンポーネントの作成者による説明",
+  "capabilities.author.show": "作成者による説明を表示",
   "capability.media": "再生中のメディア",
   "capability.media.detail": "サインインしているユーザーのセッションで再生中のタイトル、アーティスト、アルバムを読み取ります。そのユーザーが自分のアカウントをロックしたときにのみ表示されます。",
   "capability.cover": "アルバム アート",

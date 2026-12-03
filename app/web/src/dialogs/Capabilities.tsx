@@ -4,7 +4,7 @@
 // component. Install goes on to the administrator's prompt; closing the dialog any other way
 // installs nothing (app/src/host.cpp ConfirmCapabilities).
 import { useRef } from 'react';
-import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
+import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Popover, PopoverSurface, PopoverTrigger } from '@fluentui/react-components';
 // The words of each line are under capability.<id> and capability.<id>.detail, one pair a row of
 // capabilities.cpp's table: a new row needs only its words.
 import { t, tn, type Key } from '../i18n';
@@ -22,6 +22,36 @@ export function capabilityDetail(id: string, detail: string): { what: string; wo
   const tab = detail.indexOf('\t');
   const what = tab < 0 ? '' : detail.slice(0, tab);
   return { what: id === 'keys' ? keyName(what) : what, words: tab < 0 ? detail : detail.slice(tab + 1) };
+}
+
+// Whether a capability's detail words are the component author's: what <permissions>, <keys> and
+// <namespace> say each thing is for. A token's are not words about it but the label of the Feed
+// module it is filled in on.
+export const byAuthor = (id: string) => id !== 'secret';
+
+// A component author's words about a permission, behind a small "⋯": shown with AnimeLogon's own
+// text, they could pass for it ("checked by AnimeLogon", "reads nothing"). A click shows them in a
+// bubble that says whose they are, each after what it is about when that is not beside the dots.
+export function AuthorWords({ items }: { items: { what?: string; words: string }[] }) {
+  if (!items.length) return null;
+  return (
+    <Popover withArrow positioning={{ position: 'above', align: 'start', offset: 4 }}>
+      <PopoverTrigger disableButtonEnhancement>
+        <button type="button" className="author-dots" aria-label={t('capabilities.author.show')} title={t('capabilities.author.show')}>
+          ⋯
+        </button>
+      </PopoverTrigger>
+      <PopoverSurface className="pop author-words" aria-label={t('capabilities.author')}>
+        <span className="t-cap">{t('capabilities.author')}</span>
+        {items.map((x, i) => (
+          <p key={i} className="selectable">
+            {x.what && <span className="author-what">{x.what}</span>}
+            {x.words}
+          </p>
+        ))}
+      </PopoverSurface>
+    </Popover>
+  );
 }
 
 export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'capabilities' }> }) {
@@ -45,27 +75,35 @@ export function CapabilitiesDialog({ d }: { d: Extract<DialogState, { kind: 'cap
                   <h3 className="selectable">{c.name}</h3>
                   {c.description && <p className="capabilities-desc selectable">{c.description}</p>}
                   <ul>
-                    {c.items.map(item => (
-                      <li key={item.id}>
-                        <span className="capability-name">{t(`capability.${item.id}` as Key)}</span>
-                        <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
-                        {/* A detail each line: what it is (an address, a key) and the author's words for why. */}
-                        {item.details.length > 0 && (
-                          <ul className="capability-list">
-                            {item.details.map((d, i) => {
-                              const { what, words } = capabilityDetail(item.id, d);
-                              const address = item.id.startsWith('network') && item.id !== 'network_feed';
-                              return (
+                    {c.items.map(item => {
+                      const parts = item.details.map(d => capabilityDetail(item.id, d));
+                      const author = byAuthor(item.id);
+                      const address = item.id.startsWith('network') && item.id !== 'network_feed';
+                      // The author's words about the row as a whole (a <permissions> entry's own) go
+                      // behind dots beside its name; those about an address, a key or an action, beside it.
+                      const loose = author ? parts.filter(p => !p.what && p.words) : [];
+                      const listed = author ? parts.filter(p => p.what) : parts;
+                      return (
+                        <li key={item.id}>
+                          <span className="capability-name">
+                            {t(`capability.${item.id}` as Key)}
+                            <AuthorWords items={loose.map(p => ({ words: p.words }))} />
+                          </span>
+                          <span className="t-cap">{t(`capability.${item.id}.detail` as Key)}</span>
+                          {listed.length > 0 && (
+                            <ul className="capability-list">
+                              {listed.map((p, i) => (
                                 <li key={i}>
-                                  {what && <span className={cx('selectable', address && 'capability-addr')}>{what}</span>}
-                                  {words && <span className="t-cap selectable">{words}</span>}
+                                  {p.what && <span className={cx('selectable', address && 'capability-addr')}>{p.what}</span>}
+                                  {p.words &&
+                                    (author ? <AuthorWords items={[{ words: p.words }]} /> : <span className="t-cap selectable">{p.words}</span>)}
                                 </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-                      </li>
-                    ))}
+                              ))}
+                            </ul>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </section>
               ))}

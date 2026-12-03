@@ -179,7 +179,41 @@
 .capabilities li + li { border-top: 1px solid var(--border); }
 .capability-name { font-size: 14px; line-height: 20px; }
 .capability-keys { margin-left: var(--s2); color: var(--text-2); }
-/* The addresses a component connects to, one a line: the address, then the author's words for it. */
+/* What a capability names, one a line: an address, a key, an action, then the dots that hold the
+   author's words for it. */
 .capability-list { margin: 2px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
-.capabilities .capability-list li { padding: 0; border: 0; flex-direction: row; flex-wrap: wrap; gap: 0 var(--s2); }
+.capabilities .capability-list li { padding: 0; border: 0; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 0 var(--s2); }
 .capability-addr { font-family: var(--mono, Consolas, monospace); font-size: 12px; overflow-wrap: anywhere; }
+
+/* The dots that keep a component author's words about a permission apart from AnimeLogon's own
+   text, and the bubble that shows them, headed with whose they are. */
+.author-dots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 16px;
+  margin-left: var(--s1);
+  padding: 0 0 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1;
+  vertical-align: 1px;
+  cursor: pointer;
+}
+.capability-list .author-dots { margin-left: 0; }
+.author-dots:hover { background: var(--surface-hover); color: var(--text-1); }
+.author-dots[aria-expanded='true'] { border-color: var(--accent); color: var(--text-1); }
+.pop.author-words {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  max-width: 320px;
+  padding: var(--s3) var(--s4);
+}
+.pop.author-words p { margin: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.author-what { margin-right: var(--s2); font-family: var(--mono, Consolas, monospace); font-size: 12px; color: var(--text-2); }
