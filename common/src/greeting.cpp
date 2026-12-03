@@ -40,7 +40,7 @@ Greeting Resolve(const scenegraph::Document *scene, const std::wstring &sceneDir
     }
     // The theme's own greeting, as its theme.xml gives it, over what its scene suggests.
     if (own && own->declared) {
-        g.ownOn = true;
+        g.ownOn = own->on;
         g.ownVolume = own->volume;
         g.ownSounds.clear();
         for (const theme::GreetingSound &s : own->sounds) g.ownSounds.push_back(s.ref);

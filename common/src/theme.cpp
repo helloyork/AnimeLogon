@@ -228,6 +228,9 @@ private:
         for (const auto &[name, value] : e.attributes) {
             if (name == L"volume") {
                 if (!ParseThemeVolume(value, &g.volume)) return Fail(e, L"a bad greeting volume " + value);
+            } else if (name == L"on") {
+                if (value != L"true" && value != L"false") return Fail(e, L"on must be true or false");
+                g.on = value == L"true";
             } else {
                 return Fail(e, L"unknown attribute " + name + L" on <greeting>");
             }
@@ -635,6 +638,7 @@ std::string Normalize(const Theme &theme) {
     if (greeting) {
         xml::Element g;
         g.name = L"greeting";
+        if (!theme.greeting.on) g.attributes.emplace_back(L"on", L"false");
         if (theme.greeting.volume != 1.0f) g.attributes.emplace_back(L"volume", Format(L"%g", theme.greeting.volume));
         for (const GreetingSound &s : theme.greeting.sounds) {
             xml::Element sound;

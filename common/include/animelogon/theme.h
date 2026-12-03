@@ -31,9 +31,9 @@
 //   .flac. `volume`, from 0 to 1, how loud it plays, 1 without it. `crossfade`, from 0 to 5 seconds,
 //   how a sound file goes back to its start, 0 for a cut, 1 without it; the wallpaper's sound track loops as its
 //   picture does instead. Without <music>, the wallpaper's sound track at full volume.
-// - <greeting volume?>, at most once, holding 1 to 16 <sound ref name?>: the greeting AnimeLogon plays
-//   at the desktop after each sign-in and unlock (greeting.h), on, drawing one of these sounds each
-//   time. `ref` names a sound file -- installed, a library file id (files.h); in a package,
+// - <greeting on? volume?>, at most once, holding 1 to 16 <sound ref name?>: the greeting AnimeLogon
+//   plays at the desktop after each sign-in and unlock (greeting.h), drawing one of these sounds each
+//   time. `on`, true or false, whether it plays until the person says otherwise; true without it. `ref` names a sound file -- installed, a library file id (files.h); in a package,
 //   greeting/<name>.wav, .mp3, .m4a or .flac, <name> matching [a-z0-9][a-z0-9_-]{0,31} -- each once.
 //   `name`, only in a package, is what the sound is shown as once imported (1 to 128 characters; the
 //   file's name without it). `volume`, from 0 to 1, 1 without it. Without <greeting>, the theme's
@@ -101,6 +101,7 @@ struct GreetingSound {
 // What <greeting> says. `declared` is false for a theme without it.
 struct Greeting {
     bool declared = false;
+    bool on = true;  // false: the theme has these sounds for a greeting, which it leaves off
     float volume = 1.0f;
     std::vector<GreetingSound> sounds;  // 1 to kMaxGreetingSounds when declared
 };

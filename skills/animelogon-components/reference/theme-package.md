@@ -67,7 +67,7 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
     loops with its video instead.
   - Without `<music>`, the wallpaper's own audio plays, if it has any. The person can always choose
     other music, or none, for the theme in AnimeLogon.
-- `<greeting volume?>`, at most once, format 2 only: the greeting AnimeLogon plays once the person
+- `<greeting on? volume?>`, at most once, format 2 only: the greeting AnimeLogon plays once the person
   reaches the desktop, after every sign-in and every unlock, while the theme is the one shown. Each
   time it plays one of its sounds at random, never the same one twice in a row.
   - It holds 1 to 16 `<sound ref name?>`. `ref` is a file in the package,
@@ -75,10 +75,11 @@ with its wallpaper, component, music, greeting and font files, for sharing. Anim
     letters, digits, `_` and `-`, starting with a letter or digit; each at most 30 seconds, and named
     once. `name` is what AnimeLogon shows the sound as once it is imported, up to 128 characters; without
     it, the file's name.
+  - `on`: `true` (default) or `false`. With `false` the theme comes with these sounds but its greeting
+    is off until the person turns it on.
   - `volume`: 0 to 1, default 1.
-  - With `<greeting>` the greeting is on for the theme; without it, off (or what a scene wallpaper
-    suggests). The person can turn it off, change its volume, and add or remove sounds for the theme
-    in AnimeLogon.
+  - Without `<greeting>`, the theme has no greeting (or what a scene wallpaper suggests). The person can
+    turn it on or off, change its volume, and add or remove sounds for the theme in AnimeLogon.
 - `<component id ref visible?>`, up to 64.
   - `id` names this placement: a lowercase letter, then up to 15 lowercase letters, digits or `-`.
     It is unique in the theme and is not `wallpaper` or `fit`. One component may be placed twice
@@ -278,9 +279,9 @@ that it does not decode the wallpaper; it also reports `<set>` values the compon
 - To share a theme as it is now, open its menu in the theme library and select **Export theme
   package…**. The
   user's changes are written into `theme.xml` as `<set>` values, and the wallpaper and the
-  components it uses go with it. So do its music and, when the greeting is on, the greeting as it
-  plays: `<greeting>` with its volume, and each of its sounds as `greeting/<n>.wav`, named as the
-  theme page shows it. Font files do not: the values still name them, so share a font
+  components it uses go with it. So do its music and, when the greeting has sounds, the greeting as
+  the theme page shows it: `<greeting>`, on or off, with its volume, and each of its sounds as
+  `greeting/<n>.wav`, named as the theme page shows it. Font files do not: the values still name them, so share a font
   file alongside the package for others to import, or put it in `fonts/` yourself and pack the
   package with `parser pack`. A theme published to the Steam Workshop from AnimeLogon
   (planned) carries its font files. Pictures the person chose for `<picture>` settings go with it

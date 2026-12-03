@@ -651,6 +651,15 @@ TEST(AppLibraryGreetingFollowsTheThemesOwn) {
     CHECK(library.AddGreetingSound(other) && library.SetGreeting(false) && library.Modifications(kThemeT) == 2);
     CHECK(!library.Greeting(kThemeT).Plays());
     CHECK(library.ResetGreeting() && library.Modifications(kThemeT) == 0 && library.Greeting(kThemeT).Plays());
+    // A theme that leaves its greeting off starts off, its sounds listed; turning it on is the change.
+    stores.store.themes[kThemeU] = "<theme format=\"2\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                                   "<greeting on=\"false\"><sound ref=\"" + ToUtf8(other) + "\"/></greeting></theme>";
+    app::Library offLibrary(stores);
+    CHECK(offLibrary.Open(kThemeU));
+    g = offLibrary.Greeting(kThemeU);
+    CHECK(!g.on && !g.ownOn && g.sounds.size() == 1 && g.sounds[0].label == L"Night.wav" && !g.Plays());
+    CHECK(offLibrary.SetGreeting(true) && offLibrary.Modifications(kThemeU) == 1 && offLibrary.Greeting(kThemeU).Plays());
+    CHECK(offLibrary.SetGreeting(false) && offLibrary.Modifications(kThemeU) == 0);
 }
 
 // A theme's background music follows the theme until changed: only what differs is kept, only music

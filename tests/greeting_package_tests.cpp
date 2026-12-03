@@ -170,7 +170,8 @@ TEST(GreetingInTheThemeFormat) {
     CHECK(Parses(ThemeText("2", "<greeting>" + Sound("greeting/a.wav", " name=\"" + std::string(128, 'x') + "\"") + "</greeting>"),
                  theme::Form::Package));
     CHECK(!Parses(ThemeText("2", "<greeting volume=\"1.5\">" + Sound(a) + "</greeting>"), theme::Form::Installed));
-    CHECK(!Parses(ThemeText("2", "<greeting on=\"true\">" + Sound(a) + "</greeting>"), theme::Form::Installed));
+    CHECK(!Parses(ThemeText("2", "<greeting on=\"yes\">" + Sound(a) + "</greeting>"), theme::Form::Installed));
+    CHECK(!Parses(ThemeText("2", "<greeting enabled=\"true\">" + Sound(a) + "</greeting>"), theme::Form::Installed));
     CHECK(!Parses(ThemeText("2", "<greeting>" + Sound(a, " volume=\"1\"") + "</greeting>"), theme::Form::Installed));
     CHECK(!Parses(ThemeText("2", "<greeting><set key=\"a\" value=\"1\"/></greeting>"), theme::Form::Installed));
     CHECK(!Parses(ThemeText("2", "<greeting><sound ref=\"" + a + "\"><sound ref=\"" + b + "\"/></sound></greeting>"), theme::Form::Installed));
@@ -188,6 +189,13 @@ TEST(GreetingInTheThemeFormat) {
     theme::Theme plain;
     CHECK(Parses(ThemeText("2", ""), theme::Form::Installed, &plain) && theme::Normalize(plain).find("format=\"1\"") != npos &&
           theme::Normalize(plain).find("<greeting") == npos);
+    // On unless it says otherwise; a greeting the theme leaves off keeps its sounds, and says so.
+    CHECK(back.greeting.on && text.find(" on=") == npos);
+    CHECK(Parses(ThemeText("2", "<greeting on=\"true\">" + Sound(a) + "</greeting>"), theme::Form::Installed, &t) && t.greeting.on);
+    CHECK(Parses(ThemeText("2", "<greeting on=\"false\" volume=\"0.5\">" + Sound(a) + Sound(b) + "</greeting>"), theme::Form::Installed, &t));
+    CHECK(!t.greeting.on && t.greeting.sounds.size() == 2 && std::abs(t.greeting.volume - 0.5f) < 1e-6);
+    CHECK(theme::Normalize(t).find("<greeting on=\"false\" volume=\"0.5\">") != npos);
+    CHECK(!Parses(ThemeText("2", "<greeting on=\"false\"/>"), theme::Form::Installed));
 }
 
 TEST(GreetingRefsBetweenPackageAndLibrary) {
@@ -240,6 +248,14 @@ TEST(GreetingOfTheThemeComesBeforeItsScenes) {
     CHECK(greeting::Resolve(&d, L"", nullptr, files, &none).ownSounds == std::vector<std::wstring>{L"hello"});
     CHECK(greeting::Resolve(nullptr, L"", nullptr, files, &own).Plays());
     CHECK(!greeting::Resolve(nullptr, L"", nullptr, files, &none).ownOn);
+    // One the theme leaves off has its sounds there for the person to turn on.
+    theme::Greeting off = own;
+    off.on = false;
+    g = greeting::Resolve(&d, L"", nullptr, files, &off);
+    CHECK(!g.on && !g.ownOn && !g.Plays() && g.sounds.size() == 1 && g.ownSounds == std::vector<std::wstring>{kA});
+    ThemeOverrides turned;
+    turned.greeting = true;
+    CHECK(greeting::Resolve(&d, L"", &turned, files, &off).Plays());
     // The person's choices over the theme's.
     ThemeOverrides o;
     o.greeting = false;
@@ -298,6 +314,14 @@ TEST(GreetingCommitKeepsAPackagesSoundsInTheLibrary) {
     files::File f;
     CHECK(files::Parse(scratch::ReadText(store::In(t, files::InfoPath(idTwo)), files::kMaxInfoBytes), &f) && f.name == L"Sound 2" &&
           std::abs(f.seconds - 0.5) < 1e-6);
+    CHECK(back.greeting.on);
+    // One the theme leaves off is kept off, with its sounds.
+    theme::Theme offTheme = th;
+    offTheme.greeting.on = false;
+    CHECK(store::CommitPackage(t, Stage(root, offTheme, {one, two}), &r) == commit::kOk);
+    CHECK(Parses(scratch::ReadText(store::In(t, ThemeFilePath(r.themeId)), theme::kMaxBytes), theme::Form::Installed, &back) &&
+          !back.greeting.on && back.greeting.sounds.size() == 2);
+    CHECK(store::RemoveTheme(t, r.themeId) == commit::kOk);
     // The same sound twice is one sound.
     CHECK(store::CommitPackage(t, Stage(root, th, {one, one}), &r) == commit::kOk);
     CHECK(Parses(scratch::ReadText(store::In(t, ThemeFilePath(r.themeId)), theme::kMaxBytes), theme::Form::Installed, &back) &&
@@ -335,8 +359,9 @@ TEST(GreetingCommitKeepsAPackagesSoundsInTheLibrary) {
     secure::RemoveTree(root);
 }
 
-// A theme goes out with the greeting it plays -- the theme's own, or the person's choice over it -- each
-// sound as the library's WAV byte for byte, and comes back in as the same library files.
+// A theme goes out with its greeting as the theme page shows it -- the theme's own, or the person's
+// choice over it, on or off -- each sound as the library's WAV byte for byte, and comes back in as the
+// same library files.
 TEST(AThemeIsExportedWithTheGreetingItPlaysAndImportedAgain) {
     const std::wstring root = ScratchDir();
     scratch::PlainTarget t(root + L"\\store");
@@ -366,14 +391,19 @@ TEST(AThemeIsExportedWithTheGreetingItPlaysAndImportedAgain) {
     xml.assign(items[0].bytes.begin(), items[0].bytes.end());
     CHECK(items.size() == 2 && items[1].file == store::In(t, files::SoundPath(idTwo)) && xml.find("<greeting>") != npos &&
           xml.find("name=\"Sound 2\"") != npos);
-    // Turned off, or left with no sound: none.
+    // Turned off: its sounds all the same, and off.
+    o.greeting = false;
+    CHECK(exporter::Build(r.themeId, settings, disk, work, &items, &error) && items.size() == 2);
+    xml.assign(items[0].bytes.begin(), items[0].bytes.end());
+    CHECK(xml.find("<greeting on=\"false\">") != npos && items[1].file == store::In(t, files::SoundPath(idTwo)));
+    // Left with no sound: none.
+    o.greeting = true;
+    o.greetingSounds = std::vector<std::wstring>{kB};
+    CHECK(exporter::Build(r.themeId, settings, disk, work, &items, &error) && items.size() == 1);
     o.greeting = false;
     CHECK(exporter::Build(r.themeId, settings, disk, work, &items, &error) && items.size() == 1);
     xml.assign(items[0].bytes.begin(), items[0].bytes.end());
     CHECK(xml.find("<greeting") == npos);
-    o.greeting = true;
-    o.greetingSounds = std::vector<std::wstring>{kB};
-    CHECK(exporter::Build(r.themeId, settings, disk, work, &items, &error) && items.size() == 1);
 
     // Imported again, the same sounds are the same library files.
     o = ThemeOverrides{};

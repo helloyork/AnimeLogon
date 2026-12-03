@@ -229,15 +229,16 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         }
     }
 
-    // The greeting as it plays: settings.ini's choices over the theme's own and its scene's. Each sound
-    // goes in as the WAV the library (or the scene) keeps, so that importing the package keeps the same
-    // file; one longer than a greeting's sound may be, which only a hand-written settings.ini names, is
-    // left out, as is a greeting left with no sound.
+    // The greeting as the theme page shows it: settings.ini's choices over the theme's own and its
+    // scene's, on or off, with its sounds. Each sound goes in as the WAV the library (or the scene)
+    // keeps, so that importing the package keeps the same file; one longer than a greeting's sound may
+    // be, which only a hand-written settings.ini names, is left out, as is a greeting left with no sound.
     std::vector<package::Item> greetingItems;
     t.greeting = {};
-    if (const greeting::Greeting g = greeting::ForTheme(settings, themeId, store); g.Plays()) {
+    if (const greeting::Greeting g = greeting::ForTheme(settings, themeId, store); !g.sounds.empty()) {
         theme::Greeting packed;
         packed.declared = true;
+        packed.on = g.on;
         packed.volume = g.volume;
         for (const greeting::Sound &s : g.sounds) {
             if (s.seconds > scenegraph::kMaxSoundSeconds + 0.001 || s.path.empty()) {
