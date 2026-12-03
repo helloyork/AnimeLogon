@@ -19,6 +19,7 @@
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
 #include "animelogon/wallpaper.h"
+#include "animelogon/websettings.h"
 
 #include "json.h"
 
@@ -106,6 +107,9 @@ public:
     // for anything else. Only shown and checked against here; whatever starts the plugin's program
     // checks the whole plugin again.
     bool LoadPlugin(const std::wstring &theme, animelogon::plugin::Manifest *out, animelogon::WallpaperInfo *info = nullptr) const;
+    // The theme's web wallpaper (wallpaper.h): its settings.xml as installed, and its wallpaper. False
+    // for anything else.
+    bool LoadWeb(const std::wstring &theme, animelogon::websettings::Document *out, animelogon::WallpaperInfo *info = nullptr) const;
 
     // Writes settings.ini. False when it could not; the edits stay in memory.
     bool Save();
@@ -205,6 +209,12 @@ public:
     // How the open theme's video wallpaper goes back to its start: a crossfade of 0 (a cut) to
     // kCrossfadeMax seconds, in tenths.
     bool SetCrossfade(float seconds, int gesture);
+    // Whether the open theme's web wallpaper takes clicks on the logon screen
+    // (theme.<id>.wallpaper_interactive): kept only while on, off being what every theme starts with.
+    bool SetInteractive(bool on);
+    // The same for theme `id`, open or not, as one more edit of whatever step is being made: a web
+    // wallpaper imported with clicks allowed.
+    void MakeInteractive(const std::wstring &id);
     // The open theme's greeting (greeting.h): on or off, its volume (0 to 1) and its sounds, each kept
     // as an override only where it differs from what the theme's scene suggests. Adding a sound to a
     // greeting that is off with none turns it on, in the same step.

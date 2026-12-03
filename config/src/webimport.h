@@ -11,6 +11,7 @@
 #include <string_view>
 #include <vector>
 
+#include "animelogon/package.h"
 #include "animelogon/websettings.h"
 #include "staging.h"
 
@@ -43,6 +44,14 @@ bool ReadWebProject(std::string_view json, WebProject *out, std::wstring *type, 
 // folder. Needs COM on the calling thread (for the still's colours).
 Result Web(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir, const std::atomic<bool> &cancel,
            const Progress &progress, const std::wstring &name = L"");
+// A web wallpaper a theme package carries (`entry`, its wallpaper.alweb, package.h), staged as Web
+// stages a folder's, in dir\wallpaper\: its web.pak as it is, its settings as the package's
+// settings.xml gives them, and its still drawn afresh. The page is the one the pack's project.json
+// names, or index.html, as when its folder was first imported; the pack is marked as Wallpaper
+// Engine's when that project.json names a Steam Workshop item. `name` names the wallpaper. theme.xml
+// is the package's to write.
+Result WebFromPackage(const animelogon::package::Reader &reader, const animelogon::package::Entry &entry, const std::wstring &dir,
+                      const std::wstring &name, const std::atomic<bool> &cancel, const Progress &progress);
 // The same whether or not the settings app takes web wallpapers yet (kTakesWeb): for tests and tools.
 Result WebForTests(const std::wstring &folder, bool fromWallpaperEngine, const std::wstring &dir,
                    const std::atomic<bool> &cancel, const Progress &progress, const std::wstring &name = L"");

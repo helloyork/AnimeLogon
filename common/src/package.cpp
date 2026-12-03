@@ -10,6 +10,7 @@
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "animelogon/scenegraph.h"
+#include "animelogon/websettings.h"
 
 namespace animelogon::package {
 
@@ -149,7 +150,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Component: return extension == "alcomp" ? kMaxPackedComponentBytes : kMaxXmlBytes;
     case Kind::Scene: return scenegraph::kMaxTextBytes;
     case Kind::Preview: return kMaxPreviewBytes;
-    case Kind::Wallpaper: return extension == "mp4" ? kMaxArchiveBytes : kMaxPictureBytes;
+    case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
     case Kind::Font: return files::kMaxFontBytes;
     case Kind::Alc: return alc::kMaxBytes;
@@ -164,6 +165,8 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::PluginManifest: return kMaxPluginManifestBytes;
     case Kind::PluginSignature: return kPluginSignatureBytes;
     case Kind::PluginFile: return kMaxPluginFileBytes;
+    case Kind::WebPak: return kMaxArchiveBytes;
+    case Kind::WebSettings: return websettings::kMaxBytes;
     }
     return 0;
 }
@@ -184,6 +187,8 @@ int Rank(Kind kind) {
     case Kind::PluginManifest: return 0;
     case Kind::PluginSignature: return 1;
     case Kind::PluginFile: return 2;
+    case Kind::WebPak: return 0;
+    case Kind::WebSettings: return 1;
     }
     return 4;
 }
@@ -248,6 +253,13 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         assets += k == Kind::Asset;
         music += k == Kind::Music;
         fonts += k == Kind::Font;
+    }
+    const size_t webPaks = (size_t)std::count(kinds.begin(), kinds.end(), Kind::WebPak);
+    const size_t webSettings = (size_t)std::count(kinds.begin(), kinds.end(), Kind::WebSettings);
+    if (webPaks || webSettings) {
+        if (webPaks == 1 && webSettings == 1 && kinds.size() == 2) return true;
+        *why = L"a web wallpaper archive holds only web.pak and settings.xml";
+        return false;
     }
     if (alcs || parts || manifests) {
         const size_t previews = (size_t)std::count(kinds.begin(), kinds.end(), Kind::Preview);
@@ -563,6 +575,8 @@ bool Classify(std::string_view name, Kind *kind) {
     else if (IsModuleName(wide)) k = Kind::Part;
     else if (wide == L"theme.xml") k = Kind::Theme;
     else if (wide == L"scene.xml") k = Kind::Scene;
+    else if (wide == L"web.pak") k = Kind::WebPak;
+    else if (wide == L"settings.xml") k = Kind::WebSettings;
     else if (theme::IsPackageWallpaperRef(wide)) k = Kind::Wallpaper;
     else if (wide == L"preview.png") k = Kind::Preview;
     else if (theme::IsPackageComponentRef(wide)) k = Kind::Component;

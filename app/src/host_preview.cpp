@@ -15,23 +15,17 @@ using namespace animelogon;
 
 namespace app {
 
-namespace {
-
-// A folder the person picks, starting where they last picked one for a preview (else their Videos
-// folder); empty when they pick none.
-std::wstring PickFolder(HWND owner, const std::wstring &title) {
-    // Its own memory of where it was last, apart from the program's other file dialogs.
-    static constexpr GUID kClient = {0x5f1d0c62, 0x8f3a, 0x4c0e, {0x9b, 0x1e, 0x2d, 0x6a, 0x41, 0x7c, 0x93, 0x05}};
+std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &client, const GUID &start) {
     ComPtr<IFileOpenDialog> dialog;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return L"";
     FILEOPENDIALOGOPTIONS options = 0;
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
-    dialog->SetClientGuid(kClient);
+    dialog->SetClientGuid(client);
     dialog->SetTitle(title.c_str());
-    ComPtr<IShellItem> videos;
-    if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_Videos, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&videos))))
-        dialog->SetDefaultFolder(videos.Get());
+    ComPtr<IShellItem> first;
+    if (SUCCEEDED(SHGetKnownFolderItem(start, KF_FLAG_DEFAULT, nullptr, IID_PPV_ARGS(&first))))
+        dialog->SetDefaultFolder(first.Get());
     ComPtr<IShellItem> picked;
     wchar_t *path = nullptr;
     if (FAILED(dialog->Show(owner)) || FAILED(dialog->GetResult(&picked)) ||
@@ -41,8 +35,6 @@ std::wstring PickFolder(HWND owner, const std::wstring &title) {
     CoTaskMemFree(path);
     return folder;
 }
-
-}  // namespace
 
 std::wstring Host::PreviewLabel() const { return i18n::Tr("busy.previewing", {{L"name", previewName_}}); }
 
@@ -58,7 +50,10 @@ void Host::ExportPreview(const std::wstring &id) {
     case themepreview::Refusal::None: break;
     }
     const std::wstring name = e->builtIn ? i18n::Label(e->name) : e->name;
-    const std::wstring folder = PickFolder(hwnd_, i18n::Tr("preview.pick_folder"));
+    // Its own memory of where it was last, apart from the program's other file dialogs: else the
+    // person's Videos folder.
+    static constexpr GUID kPreviewFolder = {0x5f1d0c62, 0x8f3a, 0x4c0e, {0x9b, 0x1e, 0x2d, 0x6a, 0x41, 0x7c, 0x93, 0x05}};
+    const std::wstring folder = PickFolder(hwnd_, i18n::Tr("preview.pick_folder"), kPreviewFolder, FOLDERID_Videos);
     if (folder.empty() || RefuseWhileBusy()) return;
     themepreview::NamesIn(folder, name, &previewCover_, &previewClip_);
     previewName_ = name;

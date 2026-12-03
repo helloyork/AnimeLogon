@@ -225,6 +225,12 @@ bool IsPlugin(const Library &library, const std::wstring &ref) {
     return false;
 }
 
+bool IsWeb(const Library &library, const std::wstring &ref) {
+    for (const WallpaperInfo &w : library.wallpapers())
+        if (w.id == ref) return w.kind == WallpaperKind::Web;
+    return false;
+}
+
 // What the clock says now, in the words the logon screen will use.
 std::wstring ClockNow(const ClockStyle &style) {
     SYSTEMTIME now{};
@@ -1089,7 +1095,7 @@ void Host::RenderPreview(bool live) {
     // A video wallpaper plays in the page itself, under the components drawn here.
     scenegraph::Document sceneDoc;
     // So does a scene's or a plugin's, drawn by its own program (SceneFrame).
-    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) ||
+    previewLayer_ = library_.LoadScene(library_.open(),&sceneDoc) || IsPlugin(library_, t.wallpaper) || IsWeb(library_, t.wallpaper) ||
                     (previewMotion_ && IsVideo(library_, t.wallpaper));
     screens_ = Wall(drawnW_, drawnH_);
     // While the page may move things, the panels that hold a spectrum are left out of the picture
@@ -1131,12 +1137,16 @@ void Host::Shape(const std::wstring &themeId, UINT width, UINT *height) const {
 std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, bool lock, bool audio, const WallpaperInfo **plugin) {
     const std::wstring signature = library_.Edited(id).wallpaper;
     const WallpaperInfo *plugged = nullptr;
-    for (const WallpaperInfo &w : library_.wallpapers())
+    bool web = false;
+    for (const WallpaperInfo &w : library_.wallpapers()) {
         if (w.id == signature && w.kind == WallpaperKind::Plugin) plugged = &w;
+        if (w.id == signature && w.kind == WallpaperKind::Web) web = true;
+    }
     if (plugin) *plugin = plugged;
     // A plugin's program draws at one of a few widths, which the page scales to its own: one that
-    // loads its whole room is not started again for every size the window passes through.
-    if (plugged && *width) {
+    // loads its whole room is not started again for every size the window passes through. So does a
+    // web wallpaper's page.
+    if ((plugged || web) && *width) {
         static constexpr UINT kWidths[] = {640, 960, 1280, 1600, 1920, 2560};
         UINT drawn = kWidths[std::size(kWidths) - 1];
         for (UINT w : kWidths)
@@ -1148,7 +1158,7 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
     // Only a plugin's program has a sign-in screen to show and sound to play.
     lock = lock && plugged;
     audio = audio && lock;
-    return id + (plugged ? L"/plugin/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
+    return id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
            (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
 }
 
@@ -1173,6 +1183,9 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
     if (plugged)
         return PluginFrame(id, *plugged, width, height, asked, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds,
                            headers, pictureBytes);
+    for (const WallpaperInfo &w : library_.wallpapers())
+        if (w.id == signature && w.kind == WallpaperKind::Web)
+            return WebFrame(id, w, width, height, query, &entry, bytes, bounds, headers, pictureBytes);
     *pictureBytes = 0;
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
@@ -1429,6 +1442,78 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     if (!front.empty()) {
         *headers = Format(L"X-Scene-Front: %zu ", bytes->size()) + box(r);
         bytes->insert(bytes->end(), front.begin(), front.end());
+    }
+    return true;
+}
+
+bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query,
+                    SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
+                    size_t *pictureBytes) {
+    *pictureBytes = 0;
+    *bounds = L"[]";
+    // Started again for another version of the wallpaper, which installs over the same id.
+    const std::wstring signature = w.id + L"|" + w.sha256;
+    const skin::Values &given = library_.settings().OverridesFor(id).wallpaperValues;
+    std::wstring why;
+    if (entry->signature != signature) {
+        const ULONGLONG used = entry->used;
+        *entry = SceneEntry{};
+        entry->used = used;
+        entry->signature = signature;
+        entry->wallpaper = w;
+        entry->given = given;
+        entry->web = std::make_unique<WebPreview>();
+        // Laid out as on the main display, at the preview's size.
+        const float scale = (float)PreviewDpi(monitors_, height) / 96.0f;
+        if (!library_.LoadWeb(id, &entry->webDocument)) {
+            why = L"its settings.xml cannot be read";
+            entry->failed = true;
+        } else {
+            entry->failed = !entry->web->Open(w, entry->webDocument, given, (int)width, (int)height, scale, &why);
+        }
+        if (entry->failed) ALOG(L"preview: web wallpaper %s could not start (%s)", w.id.c_str(), why.c_str());
+        else ALOG(L"preview: web wallpaper %s draws %ux%u", w.id.c_str(), width, height);
+    } else if (!entry->failed && entry->given != given) {
+        entry->given = given;
+        entry->web->SetValues(given);
+    }
+    // The pointer over the frame, "x,y,down" in ten-thousandths of it, x -1 outside it: what the page
+    // passes on of it, which the lock-screen preview does.
+    const std::wstring point = Param(query, L"point");
+    if (!entry->failed && !point.empty() && point != entry->point) {
+        entry->point = point;
+        int v[3] = {-1, -1, 0};
+        Numbers(point, v, 3);
+        const bool in = v[0] >= 0 && v[1] >= 0;
+        entry->web->Point(in ? v[0] / 10000.0f : -1.0f, in ? v[1] / 10000.0f : -1.0f, v[2] != 0);
+    }
+    if (!entry->failed && entry->web->Failed(&why)) {
+        entry->failed = true;
+        ALOG(L"preview: web wallpaper %s stopped (%s)", w.id.c_str(), why.c_str());
+    }
+    // What the logon screen shows when the page cannot draw: the theme's still.
+    if (entry->failed) {
+        Picture still;
+        const theme::Theme look = library_.Edited(id);
+        if (pictures_.Wallpaper(w.id, look.fit, width, height, &still, id, look.focus)) *bytes = Bmp(still);
+        *pictureBytes = bytes->size();
+        return !bytes->empty();
+    }
+    // Until the page has drawn, and between its frames, the page asks again shortly; the still shows.
+    bool fresh = false;
+    if (!entry->web->Frame(bytes, &fresh, &why) || !fresh) {
+        bytes->clear();
+        *headers = kSameFrame;
+        return true;
+    }
+    *pictureBytes = bytes->size();
+    // Where the page takes clicks, for the lock-screen preview to give it those there and wake elsewhere.
+    const std::vector<float> regions = entry->web->Regions();
+    if (!regions.empty()) {
+        std::wstring list;
+        for (size_t i = 0; i + 3 < regions.size(); i += 4)
+            list += (list.empty() ? L"" : L",") + Format(L"[%.5f,%.5f,%.5f,%.5f]", regions[i], regions[i + 1], regions[i + 2], regions[i + 3]);
+        *headers = L"X-Web-Regions: [" + list + L"]";
     }
     return true;
 }
@@ -2123,6 +2208,8 @@ void Host::OnMessage(const json::Value &m) {
         Edited(library_.SetBlur((float)m[L"value"].Num(), gesture), false, seq);
     } else if (op == L"crossfade") {
         Edited(library_.SetCrossfade((float)m[L"value"].Num(), gesture), false, seq);
+    } else if (op == L"interactive") {
+        Edited(library_.SetInteractive(m[L"on"].Bool()), false, seq);
     } else if (op == L"greeting") {
         Edited(library_.SetGreeting(m[L"on"].Bool()), false, seq);
     } else if (op == L"greetingVolume") {
@@ -2176,6 +2263,8 @@ void Host::OnMessage(const json::Value &m) {
         Import(false, importable::KindNamed(m[L"kind"].Str()));
     } else if (op == L"importWallpaper") {
         Import(true);
+    } else if (op == L"importWeb") {
+        ImportWebFolder(m[L"interactive"].Bool());
     } else if (op == L"installPlugin") {
         PickPlugin();
     } else if (op == L"updatePlugin") {
@@ -2197,7 +2286,7 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"workshop") {
         FindWorkshop();
     } else if (op == L"importWorkshop") {
-        ImportWorkshop(m[L"items"], m[L"wallpaper"].Bool());
+        ImportWorkshop(m[L"items"], m[L"wallpaper"].Bool(), m[L"interactive"].Bool());
     } else if (op == L"importComponent") {
         ImportComponent(m[L"add"].Bool());
     } else if (op == L"removeComponent") {
@@ -2328,6 +2417,19 @@ void Host::Import(bool wallpaper, importable::Kind kind) {
     const std::wstring source = PickFile(hwnd_, FiltersOf(filters).c_str(), nullptr, false, L"");
     if (source.empty()) return;
     StartImport({{source, L"", L""}}, wallpaper);
+}
+
+void Host::ImportWebFolder(bool interactive) {
+    if (RefuseWhileBusy()) return;
+    // Its own memory of where it was last, apart from the program's other file dialogs.
+    static constexpr GUID kWebFolder = {0x3b8e6a41, 0x27d4, 0x4f19, {0x8c, 0x52, 0x6e, 0x0d, 0x93, 0xa7, 0x1f, 0x48}};
+    const std::wstring folder = PickFolder(hwnd_, i18n::Tr("web_import.pick_folder"), kWebFolder, FOLDERID_Downloads);
+    if (folder.empty()) return;
+    ALOG(L"import: %s, picked as a web wallpaper%s", folder.c_str(), interactive ? L" that takes clicks" : L"");
+    ImportJob j{folder, L"", L""};
+    j.web = true;
+    j.interactive = interactive;
+    StartImport({std::move(j)}, false);
 }
 
 void Host::OpenPackages() {
@@ -2596,6 +2698,13 @@ void Host::FinishImport() {
                 if (!before.count(id)) added.push_back(id);
             library_.Reload();
             pictures_.Forget();
+            // A web wallpaper brought in to take clicks: each new theme of one does. One import
+            // asks once, for all it brings in.
+            if (std::any_of(staged.begin(), staged.end(), [&](size_t k) { return importJobs_[k].web && importJobs_[k].interactive; })) {
+                for (const std::wstring &id : added)
+                    if (IsWeb(library_, library_.Edited(id).wallpaper)) library_.MakeInteractive(id);
+                Save();
+            }
             const bool fromSteam = !importJobs_[staged[0]].item.empty();
             const int updates = fromSteam ? RecordSteamInstalls(staged, added, results) : 0;
             if (fromSteam) {
@@ -2957,17 +3066,25 @@ void Host::FoundWorkshop() {
         w.BeginObject().Member(L"id", v.id).Member(L"title", v.title).Member(L"kind", v.web ? L"web" : L"video");
         w.Member(L"base", L"https://" + WorkshopHost(v.folder) + L"/").Member(L"dir", v.dir);
         w.Member(L"video", v.video).Member(L"preview", v.preview).Member(L"bytes", (double)v.bytes);
+        if (v.web) w.Member(L"page", v.page);
         w.Member(L"source", workshop_.folders[v.folder].source == workshop::Source::Mine ? L"mine" : L"workshop");
         w.EndObject();
     };
-    for (const workshop::Item &v : workshop_.videos) item(v);
+    // Videos and web wallpapers together, in title order as each of them is.
+    std::vector<const workshop::Item *> all;
+    for (const workshop::Item &v : workshop_.videos) all.push_back(&v);
     if (staging::kTakesWeb)
-        for (const workshop::Item &v : workshop_.webs) item(v);
+        for (const workshop::Item &v : workshop_.webs) all.push_back(&v);
+    std::stable_sort(all.begin(), all.end(), [](const workshop::Item *a, const workshop::Item *b) {
+        return CompareStringEx(LOCALE_NAME_USER_DEFAULT, LINGUISTIC_IGNORECASE, a->title.c_str(), -1, b->title.c_str(), -1, nullptr,
+                               nullptr, 0) == CSTR_LESS_THAN;
+    });
+    for (const workshop::Item *v : all) item(*v);
     w.EndArray().EndObject();
     Send(w);
 }
 
-void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
+void Host::ImportWorkshop(const json::Value &ids, bool wallpaper, bool interactive) {
     // Only what the last look found: the page names wallpapers, never paths.
     std::vector<ImportJob> jobs;
     for (const json::Value &id : ids.Items()) {
@@ -2983,6 +3100,7 @@ void Host::ImportWorkshop(const json::Value &ids, bool wallpaper) {
             if (!found && staging::kTakesWeb && v.id == id.Str()) {
                 ImportJob j{workshop_.folders[v.folder].path + L"\\" + v.dir, v.title, L""};
                 j.web = j.wallpaperEngine = true;
+                j.interactive = interactive;
                 jobs.push_back(std::move(j));
                 break;
             }

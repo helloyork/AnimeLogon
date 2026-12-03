@@ -79,7 +79,7 @@ export interface State {
 }
 
 let state: State = {
-  env: { on: false, installed: false, setupPending: false, others: [], version: '', scenes: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], feedLocked: false, elevated: false },
+  env: { on: false, installed: false, setupPending: false, others: [], version: '', scenes: false, web: false, battery: true, power: 'mains', user: '', accountPicture: false, lang: '', langChoice: '', library: { dir: '', away: false }, wallpaperEngine: false, steam: false, importable: { video: [], picture: [], package: [] }, monitors: [], fonts: [], devices: [], feedLocked: false, elevated: false },
   lib: null,
   open: null,
   clock: '',
@@ -597,6 +597,10 @@ export function importKind(kind: ImportKind | 'workshop', from?: number) {
   if (kind === 'workshop') workshopFlow(false);
   else send('import', { kind });
 }
+
+// A web wallpaper from a folder the person picks (app/src/host.cpp ImportWebFolder), as a new theme
+// that takes clicks on the logon screen when `interactive`.
+export const importWebFolder = (interactive: boolean) => send('importWeb', { interactive });
 
 /* --- the switch --- */
 // The other programs drawing the logon screen that are on now, by name.

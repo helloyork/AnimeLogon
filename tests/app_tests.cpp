@@ -311,6 +311,87 @@ TEST(AppScenePictureSettingsTakeLibraryPictures) {
     CHECK(library.SetValue(L"wallpaper",L"hero",L"pic") && library.settings().OverridesFor(kThemeT).wallpaperValues.empty());
 }
 
+// A web wallpaper's settings (websettings.h) are offered as a scene's: a switch as on or off, a note as
+// words with nothing to set, a group's heading and labels in the window's language; a file the page
+// reads not yet. They take what settings.xml says they take, and its theme says whether it takes clicks.
+TEST(AppOffersAWebWallpapersSettings) {
+    wchar_t temp[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring path = std::wstring(temp) + L"web-settings-" + RandomHex(6) + L".xml";
+    const std::string xml =
+        "<web-settings format=\"1\"><group label=\"Look\" label.zh-Hans=\"外观\">"
+        "<toggle id=\"on\" name=\"on\" label=\"On\" default=\"true\"/>"
+        "<color id=\"tint\" name=\"tint\" label=\"Tint\" default=\"#0000FF\" when=\"on\"/></group>"
+        "<note label=\"Made for the lock screen\"/>"
+        "<number id=\"speed\" name=\"speed\" label=\"Speed\" min=\"0\" max=\"10\" step=\"0.5\" precision=\"1\" default=\"2.5\"/>"
+        "<file id=\"picture\" name=\"picture\" label=\"Picture\" accept=\"image\"/></web-settings>";
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(file != INVALID_HANDLE_VALUE);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD n = 0;
+    CHECK(WriteFile(file, xml.data(), (DWORD)xml.size(), &n, nullptr) && n == xml.size());
+    CloseHandle(file);
+    struct Remove {
+        std::wstring path;
+        ~Remove() { DeleteFileW(path.c_str()); }
+    } remove{path};
+    auto stores = Stores();
+    auto &wp = stores.store.wallpapers[kWallpaperX];
+    wp.kind = WallpaperKind::Web;
+    wp.webSettingsPath = path;
+    wp.webPakPath = path;
+    app::Library library(stores);
+    CHECK(library.Open(kThemeT));
+    const auto values = [&] { return library.settings().OverridesFor(kThemeT).wallpaperValues; };
+
+    // A switch as the page's controls write it; a colour with its alpha opaque; nothing else.
+    CHECK(library.SetValue(L"wallpaper", L"on", L"off") && values().at(L"on") == L"false");
+    CHECK(library.SetValue(L"wallpaper", L"tint", L"#ff8000ff") && values().at(L"tint") == L"#FF8000");
+    CHECK(!library.SetValue(L"wallpaper", L"tint", L"#ff800080") && !library.SetValue(L"wallpaper", L"speed", L"11"));
+    CHECK(!library.SetValue(L"wallpaper", L"note.2", L"x") && !library.SetValue(L"wallpaper", L"nobody", L"1"));
+    CHECK(library.SetValue(L"wallpaper", L"speed", L"2.5") && !values().count(L"speed"));  // the default is no value
+    CHECK(library.SetValue(L"wallpaper", L"speed", L"7.5") && values().at(L"speed") == L"7.5");
+    CHECK(library.ClearValues(L"wallpaper", {L"speed"}) && !values().count(L"speed"));
+
+    // Taking clicks: kept only while on.
+    CHECK(library.SetInteractive(true) && library.settings().OverridesFor(kThemeT).wallpaperInteractive == true);
+
+    i18n::UseText(i18n::Lang::ZhHans, "{}", "{}");
+    json::Writer writer;
+    library.WriteOpen(writer);
+    i18n::Use(i18n::Lang::ZhHans);
+    json::Value opened;
+    CHECK(json::Parse(writer.text(), &opened));
+    const auto &scene = opened[L"wallpaper"][L"scene"];
+    CHECK(opened[L"wallpaper"][L"kind"].Str() == L"web" && scene[L"web"].Bool() && scene[L"interactive"].Bool());
+    const auto &settings = scene[L"settings"];
+    CHECK(settings.size() == 4);
+    if (settings.size() == 4) {
+        CHECK(settings[0][L"kind"].Str() == L"toggle" && settings[0][L"value"].Str() == L"off" && settings[0][L"modified"].Bool());
+        CHECK(settings[0][L"group"].Str() == L"外观");
+        // Its switch is off: the colour is not shown, as its condition says.
+        CHECK(settings[1][L"kind"].Str() == L"color" && settings[1][L"value"].Str() == L"#FF8000" && !settings[1][L"shown"].Bool());
+        CHECK(settings[2][L"kind"].Str() == L"note" && settings[2][L"label"].Str() == L"Made for the lock screen" &&
+              settings[2][L"id"].Str() == L"note.2");
+        CHECK(settings[3][L"kind"].Str() == L"number" && settings[3][L"value"].Str() == L"2.5" && settings[3][L"step"].Num() == 0.5);
+    }
+    // In the library's list too, for the lock-screen preview.
+    json::Writer listed;
+    listed.BeginObject();
+    library.WriteLibrary(listed);
+    listed.EndObject();
+    json::Value lib;
+    CHECK(json::Parse(listed.text(), &lib));
+    bool interactive = false;
+    for (size_t i = 0; i < lib[L"themes"].size(); ++i)
+        if (lib[L"themes"][i][L"id"].Str() == kThemeT) interactive = lib[L"themes"][i][L"interactive"].Bool();
+    CHECK(interactive);
+    CHECK(library.SetInteractive(false) && !library.settings().OverridesFor(kThemeT).wallpaperInteractive.has_value());
+    // A theme brought in to take clicks.
+    library.MakeInteractive(kThemeU);
+    CHECK(library.settings().OverridesFor(kThemeU).wallpaperInteractive == true);
+}
+
 // A plugin wallpaper's settings (plugin.h) are offered as a scene's, in the window's language, and
 // take what the plugin takes: its file settings a library file of their kind, or none for its own.
 TEST(AppOffersAPluginsSettings) {

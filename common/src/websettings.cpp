@@ -707,6 +707,13 @@ Values Changed(const Document &d, const Values &values, std::vector<std::wstring
     return out;
 }
 
+Document Baked(const Document &d, const Values &values) {
+    Document out = d;
+    for (Setting &s : out.settings)
+        if (s.kind != Kind::Note && s.kind != Kind::File) s.fallback = ValueOf(s, values);
+    return out;
+}
+
 std::string Properties(const Document &d, const Values &values, FileUrl file) {
     std::string out = "{";
     for (const Setting &s : d.settings) {

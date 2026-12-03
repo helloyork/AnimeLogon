@@ -1,7 +1,9 @@
-// Wallpaper Engine's video wallpapers on this computer (app/src/workshop.h), to look at before they
-// are brought in: as new themes, any number at once, or one as the open theme's wallpaper. A
-// wallpaper plays while it is pointed at, and the one chosen last plays large beside the list, in
-// the shape of the main display, filling it as the logon screen fills it by default.
+// Wallpaper Engine's video and web wallpapers on this computer (app/src/workshop.h), to look at before
+// they are brought in: as new themes, any number at once, or one video as the open theme's wallpaper
+// (a web wallpaper always comes as a theme of its own). A video plays while it is pointed at, and the
+// one chosen last plays large beside the list, in the shape of the main display, filling it as the
+// logon screen fills it by default; a web wallpaper shows its preview picture. With web wallpapers
+// chosen, the dialog asks whether they take clicks on the logon screen.
 import { useState, type CSSProperties } from 'react';
 import { t as tr, tn } from '../i18n';
 import { Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle } from '@fluentui/react-components';
@@ -11,6 +13,7 @@ import { send } from '../native';
 import { closeDialog, mainMonitor, useStore, type Dialog as DialogState } from '../store';
 import type { WorkshopItem } from '../types';
 import { Button, cx } from '../ui/controls';
+import { InteractiveSwitch } from './Import';
 
 const fileUrl = (w: WorkshopItem, file: string) => `${w.base}${encodeURIComponent(w.dir)}/${encodeURIComponent(file)}`;
 
@@ -36,9 +39,10 @@ export function WorkshopDialog({ d }: { d: Extract<DialogState, { kind: 'worksho
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<string[]>([]);
   const [shown, setShown] = useState<string | null>(null);
+  const [interactive, setInteractive] = useState(false);
   const close = () => closeDialog(d.id);
 
-  const items = found?.items ?? [];
+  const items = (found?.items ?? []).filter(w => !d.wallpaper || w.kind !== 'web');
   const byId = new Map(items.map(w => [w.id, w]));
   const words = query.trim().toLowerCase();
   const visible = words ? items.filter(w => w.title.toLowerCase().includes(words)) : items;
@@ -46,6 +50,8 @@ export function WorkshopDialog({ d }: { d: Extract<DialogState, { kind: 'worksho
   const picked = chosen.filter(id => byId.has(id));
   const current = (shown && byId.get(shown)) || visible[0] || null;
   const bytes = picked.reduce((n, id) => n + (byId.get(id)?.bytes ?? 0), 0);
+  // A web wallpaper's size is not counted: its folder is, once imported.
+  const webs = picked.some(id => byId.get(id)?.kind === 'web');
   const allPicked = visible.length > 0 && visible.every(w => picked.includes(w.id));
 
   // One import at a time: while another runs (the busy bar is up), these wait for it.
@@ -53,7 +59,7 @@ export function WorkshopDialog({ d }: { d: Extract<DialogState, { kind: 'worksho
   const bring = (ids: string[]) => {
     if (!ids.length || busy) return;
     close();
-    send('importWorkshop', { items: ids, wallpaper: d.wallpaper });
+    send('importWorkshop', { items: ids, wallpaper: d.wallpaper, interactive: webs && interactive });
   };
   const choose = (w: WorkshopItem) => {
     setShown(w.id);
@@ -67,7 +73,8 @@ export function WorkshopDialog({ d }: { d: Extract<DialogState, { kind: 'worksho
 
   let summary: string;
   if (d.wallpaper) summary = picked.length ? tr('we.summary.wallpaper', { name: byId.get(picked[0])!.title }) : tr('we.summary.wallpaper.none');
-  else summary = picked.length ? tn('we.summary.picked', picked.length, { size: sizeText(bytes) }) : tr('we.summary.none');
+  else if (!picked.length) summary = tr('we.summary.none');
+  else summary = webs ? tn('we.summary.picked_web', picked.length) : tn('we.summary.picked', picked.length, { size: sizeText(bytes) });
 
   return (
     <Dialog open onOpenChange={(_, data) => !data.open && close()}>
@@ -115,6 +122,7 @@ export function WorkshopDialog({ d }: { d: Extract<DialogState, { kind: 'worksho
                     {current && <Detail key={current.id} w={current} />}
                   </aside>
                 </div>
+                {webs && <InteractiveSwitch value={interactive} onChange={setInteractive} />}
               </div>
             )}
           </DialogContent>
@@ -138,7 +146,7 @@ export function WorkshopDialog({ d }: { d: Extract<DialogState, { kind: 'worksho
 function Card({ w, chosen, multi, onChoose, onBring }: { w: WorkshopItem; chosen: boolean; multi: boolean; onChoose: () => void; onBring?: () => void }) {
   const [hover, setHover] = useState(false);
   const [, redraw] = useState(0);
-  const play = hover && !calm() && !unplayable.has(w.id);
+  const play = hover && !calm() && w.kind !== 'web' && !unplayable.has(w.id);
   return (
     <button type="button" role="option" aria-selected={chosen} className={cx('we-card', chosen && 'on')} title={w.title}
       onClick={onChoose} onDoubleClick={onBring} onPointerEnter={() => setHover(true)} onPointerLeave={() => setHover(false)}>
@@ -151,17 +159,18 @@ function Card({ w, chosen, multi, onChoose, onBring }: { w: WorkshopItem; chosen
         {multi && <span className="we-check" aria-hidden="true">{chosen && <Checkmark12Filled />}</span>}
       </span>
       <span className="ellipsis">{w.title}</span>
-      <span className="t-cap3 ellipsis num">{`${sourceText(w)} · ${sizeText(w.bytes)}`}</span>
+      <span className="t-cap3 ellipsis num">{`${sourceText(w)} · ${w.kind === 'web' ? tr('we.web') : sizeText(w.bytes)}`}</span>
     </button>
   );
 }
 
 // The wallpaper chosen last, large: playing as the main display would show it, and what it is.
 function Detail({ w }: { w: WorkshopItem }) {
+  const web = w.kind === 'web';
   const [failed, setFailed] = useState(unplayable.has(w.id));
   const [shape, setShape] = useState<{ width: number; height: number; seconds: number } | null>(null);
   const m = mainMonitor();
-  const play = !calm() && !failed;
+  const play = !calm() && !failed && !web;
   return (
     <>
       <div className="we-big" style={{ aspectRatio: `${m.width} / ${m.height}` } as CSSProperties}>
@@ -185,10 +194,20 @@ function Detail({ w }: { w: WorkshopItem }) {
             <dd className="num">{`${shape.width}×${shape.height}` + (isFinite(shape.seconds) ? ` · ${duration(shape.seconds)}` : '')}</dd>
           </>
         )}
-        <dt>{tr('we.fact.file')}</dt>
-        <dd className="ellipsis selectable" title={w.video}>{w.video}</dd>
-        <dt>{tr('we.fact.size')}</dt>
-        <dd className="num">{sizeText(w.bytes)}</dd>
+        {web && (
+          <>
+            <dt>{tr('we.fact.kind')}</dt>
+            <dd>{tr('we.fact.web')}</dd>
+          </>
+        )}
+        <dt>{tr(web ? 'we.fact.page' : 'we.fact.file')}</dt>
+        <dd className="ellipsis selectable" title={web ? w.page : w.video}>{web ? w.page : w.video}</dd>
+        {!web && (
+          <>
+            <dt>{tr('we.fact.size')}</dt>
+            <dd className="num">{sizeText(w.bytes)}</dd>
+          </>
+        )}
       </dl>
       {failed && <p className="t-cap3">{tr('we.cannot_play')}</p>}
     </>

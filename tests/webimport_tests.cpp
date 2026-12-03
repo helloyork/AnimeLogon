@@ -30,7 +30,9 @@
 #include "animelogon/webpak.h"
 #include "animelogon/websettings.h"
 
+#include "animelogon/package.h"
 #include "commit.h"
+#include "exporter.h"
 #include "scratch.h"
 #include "staging.h"
 #include "store.h"
@@ -295,6 +297,63 @@ TEST(CommitWebWallpaperChecksThePackAndWritesItsSettingsAfresh) {
         FindClose(find);
     }
     CHECK(wallpapers == 2);
+    secure::RemoveTree(root);
+}
+
+// A web wallpaper in a theme package (package.h .alweb): its web.pak as installed and its settings with
+// the theme's values as their defaults; imported again, the same pack with those settings, the page and
+// where it came from as the pack's project.json says, ready to install.
+TEST(WebWallpaperGoesIntoAThemePackageAndComesBack) {
+    const std::wstring root = Scratch(), folder = root + L"\\page", dir = ImportDir(root);
+    CHECK(Put(folder + L"\\index.html", "<!doctype html><p>Packed</p>"));
+    CHECK(Put(folder + L"\\project.json", R"({"title": "Packed", "type": "web", "file": "index.html", "workshopid": "12"})"));
+    StageByHand(dir, folder, kSettings, 4, 3);
+    scratch::PlainTarget t(root + L"\\store");
+    store::PackageResult installed;
+    CHECK(store::CommitPackage(t, dir, &installed) == commit::kOk);
+    const scratch::ScratchStore disk(t);
+    Settings settings;
+    settings.themeOverrides[installed.themeId].wallpaperValues = {{L"tint", L"#FF0000"}, {L"nobody", L"x"}};
+    const std::wstring work = root + L"\\work", packed = root + L"\\Packed.altheme";
+    CHECK(paths::CreateDirectories(work));
+    std::vector<package::Item> items;
+    std::wstring error, why;
+    CHECK(exporter::Build(installed.themeId, settings, disk, work, &items, &error) && package::Write(items, packed, &why));
+    if (!error.empty() || !why.empty()) std::printf("  %ls%ls\n", error.c_str(), why.c_str());
+    {
+        package::Reader reader;
+        CHECK(reader.Open(packed, &why) && reader.Wallpaper() && reader.Wallpaper()->name == "wallpaper.alweb");
+        package::Reader inner;
+        CHECK(inner.Open(work + L"\\wallpaper.alweb", &why) && inner.Entries().size() == 2 && inner.Find("web.pak") &&
+              inner.Find("settings.xml"));
+    }
+
+    const std::wstring again = ImportDir(root);
+    std::atomic<bool> cancel{false};
+    const staging::Result r = staging::Package(packed, again, cancel, nullptr);
+    CHECK(r.ok && r.name == L"By hand");
+    if (!r.ok) std::printf("  %ls\n", r.error.c_str());
+    CHECK(Get(again + L"\\wallpaper\\web.pak") == Get(dir + L"\\wallpaper\\web.pak"));
+    ws::Document d;
+    CHECK(ws::Parse(Text(Get(again + L"\\wallpaper\\settings.xml")), &d, &why) && d.Find(L"tint") &&
+          d.Find(L"tint")->fallback == L"#FF0000" && d.Find(L"on") && d.Find(L"on")->fallback == L"true");
+    WallpaperInfo info;
+    CHECK(ParseWallpaperInfo(FromUtf8(Text(Get(again + L"\\wallpaper\\wallpaper.ini"))), &info, &why) &&
+          info.webEntry == L"index.html" && info.webOrigin == kWebFromWallpaperEngine && info.webFiles == 2);
+    // Only what is committed is staged.
+    CHECK(GetFileAttributesW((again + L"\\wallpaper.alweb").c_str()) == INVALID_FILE_ATTRIBUTES);
+    scratch::PlainTarget elsewhere(root + L"\\elsewhere");
+    store::PackageResult second;
+    CHECK(store::CommitPackage(elsewhere, again, &second) == commit::kOk && !second.wallpaperId.empty());
+
+    // The archive holds exactly its two files, and no other archive holds them.
+    package::Kind kind{};
+    CHECK(package::Classify("web.pak", &kind) && kind == package::Kind::WebPak);
+    CHECK(package::Classify("settings.xml", &kind) && kind == package::Kind::WebSettings);
+    std::vector<uint8_t> out;
+    CHECK(!package::WriteToMemory({{"web.pak", L"", {1}}}, &out, &why));
+    CHECK(!package::WriteToMemory({{"theme.xml", L"", {'x'}}, {"web.pak", L"", {1}}, {"settings.xml", L"", {1}}}, &out, &why));
+    CHECK(package::WriteToMemory({{"web.pak", L"", {1}}, {"settings.xml", L"", {1}}}, &out, &why));
     secure::RemoveTree(root);
 }
 

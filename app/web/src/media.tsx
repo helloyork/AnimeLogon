@@ -311,9 +311,11 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
 //   sound when `audio`;
 // - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer;
 // - when it has drawn nothing new, the answer is 204, and the page asks again shortly.
+// A web wallpaper's page is drawn by web.exe (host.cpp WebFrame), whose frames say where the page takes
+// clicks: `onRegions` hears of them, in fractions of the frame (none: anywhere).
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
-export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, style, front, lock, audio, query, paused, still = true }: {
+export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
   theme: string;
   width: number;
   height?: number;
@@ -321,6 +323,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   refresh?: number;
   onBounds?: (bounds: Bound[]) => void;
   onFrame?: (asked: string) => void;
+  onRegions?: (regions: number[][]) => void;
   style?: CSSProperties;
   front?: RefObject<HTMLCanvasElement | null>;
   lock?: boolean;
@@ -332,8 +335,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const img = useRef<HTMLImageElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const kick = useRef<() => void>(() => {});
-  const callbacks = useRef({ onBounds, onFrame, query, front });
-  callbacks.current = { onBounds, onFrame, query, front };
+  const callbacks = useRef({ onBounds, onFrame, onRegions, query, front });
+  callbacks.current = { onBounds, onFrame, onRegions, query, front };
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
@@ -433,6 +436,8 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
         if (response.ok) {
           const rectangles = response.headers.get('X-Scene-Bounds');
           if (rectangles) callbacks.current.onBounds?.(JSON.parse(rectangles));
+          const regions = response.headers.get('X-Web-Regions');
+          callbacks.current.onRegions?.(regions ? JSON.parse(regions) : []);
           attempts = 0;
           if (!moving) return;
         }

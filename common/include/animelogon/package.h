@@ -8,11 +8,12 @@
 // An archive holds these names, exactly (lowercase, '/' between directory and file), and
 // nothing else:
 //   theme.xml                       exactly one; at most kMaxXmlBytes
-//   wallpaper.mp4, wallpaper.png,   at most one of the four (none when theme.xml names a
-//   wallpaper.jpg, wallpaper.webp   built-in wallpaper or none); a picture at most
-//                                   kMaxPictureBytes, a video up to the archive's limit.
-//                                   Whether theme.xml and the entries agree is the
-//                                   importer's check, not the reader's.
+//   wallpaper.mp4, wallpaper.png,   at most one of these (none when theme.xml names a
+//   wallpaper.jpg, wallpaper.webp,  built-in wallpaper or none); a picture at most
+//   wallpaper.alscene,              kMaxPictureBytes, a video and a web wallpaper up to the
+//   wallpaper.alweb                 archive's limit. .alscene is a scene's own archive, .alweb a
+//                                   web wallpaper's (below). Whether theme.xml and the entries
+//                                   agree is the importer's check, not the reader's.
 //   music.wav, music.mp3,           at most one of the four, the one theme.xml's <music> names;
 //   music.m4a, music.flac           at most kMaxMusicBytes
 //   fonts/<sha256>.ttf, .otf, .ttc  0 to kMaxFonts: font files (files.h), each named by the SHA-256
@@ -41,6 +42,15 @@
 //                                   The reader takes an archive without one; an import does not.
 //   preview.png                     optional
 // with at most kMaxComponentEntries entries. Neither kind of archive may hold the other's files.
+//
+// .alweb, a web wallpaper (wallpaper.h) packed for a theme package, is the same kind of archive
+// holding exactly:
+//   web.pak                         the wallpaper's web.pak byte for byte (webpak.h), up to the
+//                                   archive's limit
+//   settings.xml                    its settings (websettings.h), with the values of the theme it
+//                                   was exported with as their defaults; at most websettings::kMaxBytes
+// The page it opens is the one its project.json names, or index.html, as when its folder was first
+// imported. No other archive may hold either file.
 //
 // .alplugin, a plugin (plugin.h), is read only through OpenPlugin, and no other archive may hold
 // any of its files:
@@ -102,7 +112,9 @@ constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
 // Font: a theme package's font file.
-enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font, Manifest };
+// WebPak and WebSettings: a web wallpaper archive's web.pak and settings.xml.
+enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font, Manifest,
+                  WebPak, WebSettings };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;

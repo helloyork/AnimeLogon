@@ -173,6 +173,7 @@ const describe = (i: Instance) =>
 const brief = (i: Instance) => (i.missing ? tr('inspector.missing') : '');
 
 // A scene's settings under the headings of its own groups, leaving out those another setting hides.
+// A web wallpaper's notes are words among them, with nothing to set.
 // Switches with a picture (a plugin's rooms) next to each other are one grid of tiles, ticked while on,
 // as pictures are chosen elsewhere (dialogs.css .pick).
 function sceneFields(settings: Setting[]) {
@@ -196,6 +197,10 @@ function sceneFields(settings: Setting[]) {
       continue;
     }
     flush();
+    if (st.kind === 'note') {
+      out.push(<p key={st.id} className="inote pnote selectable">{st.label}</p>);
+      continue;
+    }
     out.push(<SettingField key={st.id} instId="wallpaper" setting={st} onReset={() => clearValues('wallpaper', [st.id])} />);
   }
   flush();
@@ -416,6 +421,18 @@ function MusicView({ m }: { m: Music }) {
   );
 }
 
+// Whether the theme's web wallpaper takes clicks on the logon screen: what a click does then, or that
+// the lock screen's content takes no input at all while that setting is off.
+function InteractiveField({ on }: { on: boolean }) {
+  const s = useStore();
+  const blocked = !s.lib?.settings.componentInput;
+  return (
+    <ToggleField id="wp-interactive" label={tr('web.interactive')} value={on} modified={on}
+      detail={tr(blocked ? 'web.interactive.blocked' : on ? 'web.interactive.on' : 'web.interactive.off')}
+      write={v => edit('interactive', { on: v })} onReset={() => edit('interactive', { on: false })} />
+  );
+}
+
 function Overview() {
   const s = useStore();
   const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'music', 'greeting']);
@@ -461,6 +478,7 @@ function Overview() {
                 write={(v, gesture) => edit('crossfade', { value: v, ...(gesture ? { gesture } : {}) })}
                 onReset={() => edit('crossfade', { value: t.ownCrossfade })} />
             )}
+            {scene?.web && <InteractiveField on={!!scene.interactive} />}
             {scene && sceneFields(scene.settings)}
           </div>
         )}

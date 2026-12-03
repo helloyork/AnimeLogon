@@ -74,6 +74,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/themepreview.cpp
         src/tray.cpp
         src/traymenu.cpp
+        src/webpreview.cpp
         src/workshop.cpp
         ${CMAKE_CURRENT_BINARY_DIR}/web.rc
         ${config_src}/commit.cpp

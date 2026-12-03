@@ -37,8 +37,13 @@
 #include "agentpictures.h"
 #include "animelogon/pluginpreview.h"
 #include "animelogon/scenepreview.h"
+#include "webpreview.h"
 
 namespace app {
+
+// A folder the person picks, starting where they last picked one through a dialog of the same
+// `client`, else in `start`; empty when they pick none.
+std::wstring PickFolder(HWND owner, const std::wstring &title, const GUID &client, const GUID &start);
 
 class Host {
 public:
@@ -104,13 +109,16 @@ private:
         long long updated = 0, fileTime = 0;
         // A plugin (.alplugin) to install rather than a theme to import.
         bool plugin = false;
-        // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`.
-        bool web = false, wallpaperEngine = false;
+        // A web wallpaper: `source` is its folder, a Wallpaper Engine project when `wallpaperEngine`;
+        // `interactive` when the theme it comes as takes clicks on the logon screen.
+        bool web = false, wallpaperEngine = false, interactive = false;
     };
     // A theme from a picture, video or .altheme the person picks, the file dialog listing the
     // types of `kind` (importable.h); with `wallpaper`, a picture or video as a wallpaper alone,
     // for the open theme.
     void Import(bool wallpaper, importable::Kind kind = importable::Kind::Any);
+    // A web wallpaper from a folder the person picks, as a new theme that takes clicks when `interactive`.
+    void ImportWebFolder(bool interactive);
     // A plugin the person picks on the settings page, installed as a double click on it installs it;
     // with `expect`, as the update of that installed plugin, so that a file of another is refused.
     void PickPlugin(const std::wstring &expect = L"");
@@ -162,11 +170,12 @@ private:
         bool add = false;  // added to the open theme once it is in
     };
     void CommitComponent(const PendingComponent &pending);
-    // Wallpaper Engine's video wallpapers (workshop.h): found on `scanner_`, then shown to the
-    // page, which plays them from a host name per folder of them.
+    // Wallpaper Engine's video and web wallpapers (workshop.h): found on `scanner_`, then shown to the
+    // page, which plays the videos from a host name per folder of them. The web wallpapers among those
+    // imported come as themes that take clicks when `interactive`.
     void FindWorkshop();
     void FoundWorkshop();
-    void ImportWorkshop(const json::Value &ids, bool wallpaper);
+    void ImportWorkshop(const json::Value &ids, bool wallpaper, bool interactive);
     // A component the person picks, or `path`, as a double click on an .alcomp file gives it:
     // staged, its capabilities confirmed if it has any, then installed; with `add`, also added to
     // the theme that is open.
@@ -362,18 +371,20 @@ private:
     std::vector<Screen> screens_;
     unsigned previewRev_ = 0;
     bool saveFailed_ = false;
-    // A scene or a plugin wallpaper drawn for a preview of one theme at one size.
+    // A scene, a plugin or a web wallpaper drawn for a preview of one theme at one size.
     struct SceneEntry {
         std::unique_ptr<animelogon::scene::Preview> preview;
         std::unique_ptr<animelogon::plugin::Preview> plugin;
+        std::unique_ptr<WebPreview> web;
+        animelogon::websettings::Document webDocument;  // a web wallpaper's settings
         animelogon::plugin::Manifest manifest;  // a plugin's
-        animelogon::skin::Values given;         // the theme's values a plugin was last given
+        animelogon::skin::Values given;         // the theme's values a plugin or a page was last given
         std::wstring signature;
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
         // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
-        // page last gave them.
+        // page last gave them; a web wallpaper's pointer.
         bool credential = false;
         std::wstring mock, point;
         bool sent = false;  // a plugin's: its newest frame has been sent to the page
@@ -393,6 +404,12 @@ private:
     bool PluginFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height, UINT asked,
                      const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                      std::wstring *headers, size_t *pictureBytes);
+    // SceneFrame for a theme whose wallpaper is the web wallpaper `wallpaper`: its page in web.exe,
+    // given the theme's values and the pointer the page passes on (`point`), or the theme's still
+    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions).
+    bool WebFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
+                  const std::wstring &query, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                  std::wstring *headers, size_t *pictureBytes);
     // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
     // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.
     bool SharedFrame(const std::wstring &id, const std::wstring &query, const animelogon::plugin::Layers &frame, bool credential,

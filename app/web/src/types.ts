@@ -21,6 +21,7 @@ export interface Environment {
   others: { name: string; on: boolean }[];
   version: string;     // this program's version, as its version resource gives it
   scenes: boolean;     // this build takes scene wallpapers, so the settings only they use are shown
+  web: boolean;        // this build takes web wallpapers: from Wallpaper Engine and from a folder
   battery: boolean;    // the machine has a battery
   power: 'mains' | 'battery' | 'saver';  // the frame rate row in force now: energy saver's wins over the battery's
   user: string;        // the name Windows' sign-in screen greets this person by
@@ -134,6 +135,7 @@ export interface ThemeEntry {
   wake: Wake;
   wakeSeconds: number;
   sceneStatic: boolean;
+  interactive: boolean;     // a web wallpaper that takes clicks on the logon screen (theme.<id>.wallpaper_interactive)
   summary: string;          // the visible components, or a word saying there are none
   modifications: number;
   revision: number;
@@ -234,7 +236,8 @@ export interface Setting {
   // colors: "#RRGGBB[AA] P%, ..."; image (a scene's): the scene's own picture, its default, or a picture wallpaper's id;
   // sound (a plugin's): a library sound file's id, or empty for the plugin's own; place (a format 2
   // component's): "lat,lon"
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place';
+  // note (a web wallpaper's): words shown among the settings, `label`, with nothing to set
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place' | 'note';
   label: string;
   detail: string;
   value: string;
@@ -349,6 +352,10 @@ export interface SceneControls {
   settings: Setting[];
   parts: Part[];
   plugin?: boolean;  // the settings of a plugin wallpaper, which are shown as a scene's
+  // A web wallpaper's (its page's properties), and whether the theme lets it take clicks on the logon
+  // screen (theme.<id>.wallpaper_interactive).
+  web?: boolean;
+  interactive?: boolean;
   // The plugin's parts there is room to add another instance of, by page (Inspector.tsx SignInList).
   addable?: { part: string; label: string; page: ThemePage }[];
 }
@@ -552,6 +559,9 @@ export interface WorkshopItem {
   preview: string;  // a picture, or empty
   bytes: number;
   source: 'workshop' | 'mine';  // downloaded from the Steam Workshop, or made in Wallpaper Engine
+  // A web wallpaper: its whole folder, with no `video` and no size counted, opening `page`.
+  kind: 'video' | 'web';
+  page?: string;
 }
 
 // What a look for Wallpaper Engine's wallpapers found.
