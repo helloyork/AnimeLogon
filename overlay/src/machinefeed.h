@@ -32,6 +32,9 @@ public:
 
     // What components read now. True, setting both, when either changed since the last call.
     bool Read(animelogon::data::Machine *machine, animelogon::data::Network *network);
+    // Whether the network has been read since the thread started: until then Read gives no network,
+    // which a machine without one gives as well.
+    bool NetworkRead() const { return networkRead_; }
 
 private:
     void Run();
@@ -40,6 +43,7 @@ private:
     HANDLE wake_ = nullptr;  // auto reset: stop, or something more is wanted
     std::atomic<bool> stop_{false};
     std::atomic<bool> wantMachine_{false}, wantNetwork_{false}, wantBoot_{false};
+    std::atomic<bool> networkRead_{false};
 
     std::mutex lock_;
     animelogon::data::Machine machine_;

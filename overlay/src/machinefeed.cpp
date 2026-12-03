@@ -322,6 +322,7 @@ void MachineFeed::Stop() {
     thread_.join();
     if (wake_) CloseHandle(wake_);
     wake_ = nullptr;
+    networkRead_ = false;
 }
 
 bool MachineFeed::Read(data::Machine *machine, data::Network *network) {
@@ -405,6 +406,7 @@ void MachineFeed::Run() {
             if (readMachine && !SameMachine(nextMachine, machine_)) machine_ = nextMachine, changed_ = true;
             if (readNetwork && !SameNetwork(nextNetwork, network_)) network_ = nextNetwork, changed_ = true;
         }
+        if (readNetwork) networkRead_ = true;
         // The first processor reading needs a second one to compare with: soon after starting. With
         // neither the counters nor the network wanted, the restart's half minute is all there is to wait for.
         wait = machineStarted && m.cpu < 0.0f ? 250 : ((wantMachine_ || wantNetwork_) ? kTickMs : (DWORD)kRestartMs);

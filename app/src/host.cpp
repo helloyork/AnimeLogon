@@ -49,6 +49,7 @@
 #include "exporter.h"
 #include "fonts.h"
 #include "lockscreen.h"
+#include "machinefeed.h"
 #include "placesearch.h"
 #include "resources.h"
 #include "stagedcapabilities.h"
@@ -81,6 +82,7 @@ constexpr UINT kExportDone = WM_APP + 17;
 constexpr UINT kOpen = WM_APP + 18;  // a later start of the program asked to import a theme package
 constexpr UINT kDiagnosticsDone = WM_APP + 22;
 constexpr UINT kEnergySaver = WM_APP + 23;  // Windows' energy saver went on or off (data::WatchEnergySaver)
+constexpr UINT kWarm = WM_APP + 24;  // the browser is starting: time to get the renderer ready
 // How many theme packages may wait for the page at once; later starts of the program asking for more
 // are not answered, and bring the window forward without them.
 constexpr size_t kMaxOpening = 64;
@@ -399,7 +401,14 @@ void Host::DisplaysChanged() {
     SendEnvironment();
 }
 
-Host::Host() : library_(DiskStores()), pictures_(library_) { monitors_ = Displays(); }
+Host::Host() : library_(DiskStores()), pictures_(library_) {
+    monitors_ = Displays();
+    // The library shows every theme's picture as soon as the page is there: their wallpapers' stills
+    // are read meanwhile, the one in use first, while the browser starts. A video's first frame is kept
+    // in this person's own directory for the next start -- but not by a window run as an administrator,
+    // which writes nothing there (log.cpp).
+    pictures_.Preload(library_.Current(), machine::IsElevated() ? L"" : paths::UserDataDir() + L"\\cache\\stills");
+}
 
 Host::~Host() {
     if (worker_.joinable()) {
@@ -562,6 +571,8 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
             lock_.reset();
             lockKey_.clear();
         }
+        // Its reading of the machine likewise.
+        if (machineFeed_ && GetTickCount64() - lockAsked_ > 30000) LockReads(false, false, false);
         // The logon screen moved on through the theme list: the library shows the theme it is at.
         if (paths::Sandbox().empty()) {
             WIN32_FILE_ATTRIBUTE_DATA a{};
@@ -590,6 +601,9 @@ LRESULT Host::Handle(UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     case kEnergySaver:
         SendEnvironment();
+        return 0;
+    case kWarm:
+        if (library_.settings().components) pictures_.Warm(library_.Edited(library_.Current()));
         return 0;
     case WM_DISPLAYCHANGE:
         // A display plugged in or taken away, moved, made the main one or set to another resolution.
@@ -715,6 +729,9 @@ void Host::StartWebView() {
                     return S_OK;
                 }
                 env_ = env;
+                // While the browser makes its view, which takes a moment, this thread has nothing to
+                // do: the renderer gets ready for the first pictures meanwhile.
+                PostMessageW(hwnd_, kWarm, 0, 0);
                 return env_->CreateCoreWebView2Controller(
                     hwnd_, Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
                                [this](HRESULT result, ICoreWebView2Controller *controller) -> HRESULT {
@@ -1583,22 +1600,59 @@ bool Host::SharedFrame(const std::wstring &id, const std::wstring &query, const 
 }
 
 data::Snapshot Host::LockData(bool *ready) {
+    lockAsked_ = GetTickCount64();
     data::Snapshot s;
+    unsigned known = data::kBatteryPart | data::kMediaPart | data::kCoverPart | data::kKeyboardPart | data::kPicturePart;
     s.battery = data::ReadBattery();
-    s.media = previewMedia_.Get(library_.settings().media, ready);
-    // The volume, the brightness and the wallpaper's music as the samples have them: a picture of a
-    // slider, not this machine's.
-    s.system = data::Sample(0).system;
-    s.wallpaper = data::Sample(0).wallpaper;
+    bool mediaRead = true;
+    s.media = previewMedia_.Get(library_.settings().media, &mediaRead, &s.cover);
+    // The keyboard as typing in this window would find it: Caps Lock, and its input language (the
+    // logon screen reads that of the box the password is typed into).
+    s.keyboard.caps = (GetKeyState(VK_CAPITAL) & 1) ? 1 : 0;
+    wchar_t language[LOCALE_NAME_MAX_LENGTH] = L"";
+    if (const HKL layout = GetKeyboardLayout(0);
+        layout && LCIDToLocaleName(MAKELCID(LOWORD((UINT_PTR)layout), SORT_DEFAULT), language, ARRAYSIZE(language), 0) > 0)
+        s.keyboard.language = language;
     // The person's own account picture, as their lock screen has it (user.picture), read again when
-    // its file changes; no cover, as what plays is read here without its metadata.
+    // its file changes.
     const userpictures::Stamp stamp = userpictures::AccountPicture();
     if (!(stamp == accountStamp_)) {
         accountStamp_ = stamp;
         accountPicture_ = userpictures::ReadAccountPicture(stamp, nullptr);
     }
     s.picture = accountPicture_;
-    return s;
+    // The machine's counters, when Windows started and the network, as the theme reads them, once
+    // each has been read: the first processor reading needs a second one to compare with.
+    if (machineFeed_) {
+        machineFeed_->Read(&s.machine, &s.network);
+        if (readsMachine_ && s.machine.cpu >= 0.0f) machineKnown_ |= data::kMachinePart;
+        if ((readsMachine_ || readsBoot_) && s.machine.bootAt) machineKnown_ |= data::kBootPart;
+        if (readsNetwork_ && machineFeed_->NetworkRead()) machineKnown_ |= data::kNetworkPart;
+        known |= machineKnown_;
+    }
+    if (ready) {
+        unsigned wanted = 0;
+        if (readsMachine_) wanted |= data::kMachinePart | data::kBootPart;
+        if (readsBoot_) wanted |= data::kBootPart;
+        if (readsNetwork_) wanted |= data::kNetworkPart;
+        *ready = mediaRead && (machineKnown_ & wanted) == wanted;
+    }
+    // The rest -- the volume, the brightness and the wallpaper's music, a picture of a slider; the
+    // notifications, the calendar and focus -- as the samples have them (host.h).
+    FILETIME utc{};
+    GetSystemTimeAsFileTime(&utc);
+    return LockSnapshot(s, known, (uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
+}
+
+void Host::LockReads(bool machine, bool network, bool boot) {
+    if (machineFeed_ && machine == readsMachine_ && network == readsNetwork_ && boot == readsBoot_) return;
+    // A feed only ever adds to what it reads: one that reads something else starts again.
+    machineFeed_.reset();
+    machineKnown_ = 0;
+    readsMachine_ = machine, readsNetwork_ = network, readsBoot_ = boot;
+    if (!machine && !network && !boot) return;
+    machineFeed_ = std::make_unique<MachineFeed>();
+    machineFeed_->Want(machine, network, boot);
 }
 
 LockSession *Host::LockFor(const std::wstring &id, const std::wstring &query) {
@@ -1898,18 +1952,18 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
     } else if (path.rfind(L"lock/", 0) == 0 && EndsWith(path, L"/entrance.json")) {
         // How each panel of a theme's visible components comes in, for the lock-screen preview
         // to play with one picture per panel (below): the same values the logon screen reads.
-        // `ready` is false until what is playing has been read, and the pictures would not yet
-        // show it: the page asks again. A panel of a component that shows what is playing is
-        // `live`: the page draws it again every second, as the logon screen moves its progress
-        // bar and follows a song starting, changing or stopping. A panel of a component that takes
-        // input (locksession.h) `takes` it: once in, the page shows that component live instead
-        // (lock/<theme>/live/<instance>.bmp, below), and sends it the pointer and keys -- unless the
-        // settings say components take no input.
+        // `ready` is false until what is playing, and what the components read of the machine,
+        // have been read, and the pictures would not yet show them: the page asks again. A panel of
+        // a component that shows what is playing, or reads the machine, its network or the keyboard,
+        // is `live`: the page draws it again every second, as the logon screen moves its progress
+        // bar, follows a song starting, changing or stopping, and reads the rest again. A panel of
+        // a component that takes input (locksession.h) `takes` it: once in, the page shows that
+        // component live instead (lock/<theme>/live/<instance>.bmp, below), and sends it the pointer
+        // and keys -- unless the settings say components take no input.
         const std::wstring id = path.substr(5, path.size() - 5 - 14);
-        bool ready = false;
-        LockData(&ready);
+        bool machine = false, network = false, boot = false;
         json::Writer w;
-        w.BeginObject().Member(L"ready", ready).Key(L"parts").BeginArray();
+        w.BeginObject().Key(L"parts").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const theme::Theme t = library_.Edited(id);
             // With the clock settings, as the pictures of its panels are drawn (Pictures::Theme).
@@ -1922,8 +1976,17 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     if (skin::Accepts(skin, key, value)) values[key] = value;
                 const skin::Resolved r = skin::Resolve(skin, values, library_.settings().clock, format);
                 const std::vector<data::Source> sources = skin::SourcesOf(skin);
-                const bool live = std::find(sources.begin(), sources.end(), data::Source::Media) != sources.end();
+                auto reads = [&](data::Source s) { return std::find(sources.begin(), sources.end(), s) != sources.end(); };
+                const bool live = reads(data::Source::Media) || reads(data::Source::Machine) || reads(data::Source::Network) ||
+                                  reads(data::Source::Keyboard);
                 const bool takes = skin.format2 && TakesInput(*skin.format2);
+                if (skin.format2) {
+                    // What LockData reads of the machine for it.
+                    const alc::Reads of = alc::Instance(skin.format2, values).reads();
+                    machine = machine || of.machine;
+                    network = network || of.network;
+                    boot = boot || of.restart || of.uptime;
+                }
                 for (size_t k = 0; k < r.panels.size(); ++k) {
                     const skin::Panel &panel = r.panels[k];
                     // A panel that holds a spectrum the page draws from frames that follow the sound
@@ -1940,7 +2003,10 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                 }
             }
         }
-        w.EndArray().EndObject();
+        LockReads(machine, network, boot);
+        bool ready = false;
+        LockData(&ready);
+        w.EndArray().Member(L"ready", ready).EndObject();
         const std::string text = ToUtf8(w.text());
         body.assign(text.begin(), text.end());
         type = L"application/json";
@@ -1955,7 +2021,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             std::vector<Bound> placed;
-            const data::Snapshot now = LockData(nullptr);
+            const LockMoment now{LockData(nullptr), AccountName()};
             if (pictures_.Theme(library_.Edited(id), w, h, Draw::ComponentsOnly, &p, &placed, &wall, part, &now)) {
                 body = Png(p);
                 for (const Bound &b : placed)
@@ -2052,7 +2118,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             if (shaped) Shape(id, w, &h);
             const std::vector<Screen> wall = shaped ? Wall(w, h) : std::vector<Screen>();
             const theme::Theme t = library_.Edited(id);
-            const data::Snapshot now = LockData(nullptr);
+            const LockMoment now{LockData(nullptr), AccountName()};
             if (pictures_.Theme(t, w, h, full && library_.settings().components ? Draw::Everything : Draw::WallpaperOnly, &p,
                                 nullptr, &wall, L"", &now, id))
                 body = Bmp(p);
@@ -2091,7 +2157,9 @@ void Host::OnMessage(const json::Value &m) {
     if (op.rfind(L"feed", 0) == 0 && OnFeedMessage(op, m)) return;
     if (op == L"lockInput") return LockInput(m);
     if (op == L"lockEnd") {
-        // The lock-screen preview closed: its live components go.
+        // The lock-screen preview closed: its live components go. Its reading of the machine stops
+        // once nothing has asked for it in a while (WM_TIMER): a preview opened next may already
+        // have asked for it again, as this message and its requests come apart.
         lock_.reset();
         lockKey_.clear();
         return;
