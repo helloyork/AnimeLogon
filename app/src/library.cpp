@@ -2169,10 +2169,21 @@ void Library::WriteOpen(json::Writer &w) const {
         const auto io = o.instances.find(i.id);
         // What the person set, a built-in component's old keys read as its keys now (Migrated).
         const skin::Values mine = io != o.instances.end() ? Migrated(i.ref, io->second.values) : skin::Values{};
+        // Of those, the values the component does not take: kept under keys it no longer has (1.0's
+        // built-in components had keys theirs now do not), or out of its range now, they change nothing
+        // (ResolveTheme leaves them out). They do not make it modified, and resetting it takes them away
+        // (the page adds them to the keys it clears).
+        std::vector<std::wstring> stale;
+        if (loaded)
+            for (const auto &[key, value] : mine)
+                if (!skin::Accepts(skin, key, value)) stale.push_back(key);
         w.BeginObject();
         w.Member(L"id", i.id).Member(L"ref", i.ref).Member(L"label", InstanceLabel(edited, i));
         w.Member(L"base", own.Find(i.id) != nullptr).Member(L"visible", i.visible).Member(L"missing", !loaded);
-        w.Member(L"modified", !mine.empty()).Member(L"builtIn", IsBuiltInComponent(i.ref));
+        w.Member(L"modified", mine.size() > stale.size()).Member(L"builtIn", IsBuiltInComponent(i.ref));
+        w.Key(L"stale").BeginArray();
+        for (const std::wstring &key : stale) w.String(key);
+        w.EndArray();
         w.Member(L"author", loaded ? skin.author : L"");
         // A format 2 component that keeps data on the Feed page, which its panel links to.
         w.Member(L"feed", loaded && skin.format2 && !skin.format2->feed.empty());

@@ -336,6 +336,9 @@ export interface Instance {
   visible: boolean;
   missing: boolean;
   modified: boolean;
+  // Keys of the person's values the component does not take (left from a version that had them, or
+  // out of its range): they change nothing and do not count as modified; resetting it clears them.
+  stale?: string[];
   builtIn: boolean;
   author: string;
   sources: string[];  // what it shows besides the clock: the battery, what is playing, a countdown

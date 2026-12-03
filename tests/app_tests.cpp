@@ -1928,3 +1928,36 @@ TEST(AppCopyOfAThemeKeepsWhatOnlySettingsHold) {
     // A theme with none of them gives nothing.
     CHECK(!l.CarrySettingsOnly(l.settings().OverridesFor(kThemeU), L"dddddddddddddddd"));
 }
+
+// Values a component no longer takes -- kept under keys 1.0's built-in components had and theirs now do
+// not, or out of their range now -- change nothing: they do not make it modified, and resetting it, with
+// the keys the page clears, takes them away.
+TEST(AppInstanceIsNotModifiedByValuesItNoLongerTakes) {
+    FakeStores s = Stores();
+    s.store.themes[kThemeU] = "<theme format=\"1\" name=\"U\"><wallpaper ref=\"2222222222222222\" fit=\"fill\"/>"
+                              "<component id=\"clock\" ref=\"clock\"/></theme>";
+    const std::wstring prefix = L"theme." + kThemeU + L".clock.";
+    s.settings += prefix + L"p1.l1.t1.hang = true\r\n" + prefix + L"p1.l1.t1.size = 3\r\n";
+    app::Library l(s);
+    CHECK(l.Open(kThemeU));
+    auto clock = [&] {
+        const json::Value opened = Opened(l);
+        const json::Value *found = ById(opened[L"instances"], L"id", L"clock");
+        CHECK(found);
+        return found ? *found : json::Value{};
+    };
+    json::Value c = clock();
+    std::vector<std::wstring> stale;
+    for (const json::Value &k : c[L"stale"].Items()) stale.push_back(k.Str());
+    CHECK(!c[L"modified"].Bool() && stale == (std::vector<std::wstring>{L"p1.l1.t1.hang", L"time.size"}));
+    // A value it takes makes it modified; the others are still apart.
+    CHECK(l.SetValue(L"clock", L"color", L"#FF0000"));
+    c = clock();
+    CHECK(c[L"modified"].Bool() && c[L"stale"].size() == 2);
+    // The page's reset: its settings and parts, and the stale keys, which go with their old ones.
+    std::vector<std::wstring> keys = stale;
+    for (const json::Value &st : c[L"settings"].Items()) keys.push_back(st[L"id"].Str());
+    CHECK(l.ClearValues(L"clock", keys) && Own(l, kThemeU, L"clock").empty());
+    c = clock();
+    CHECK(!c[L"modified"].Bool() && c[L"stale"].size() == 0);
+}
