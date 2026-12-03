@@ -4,7 +4,7 @@
 
 Components are what sits over a theme's wallpaper: a clock, the date, the battery, the music playing, tasks, the weather. This reference describes the component format (format 2) and how to write, debug and publish components.
 
-AnimeLogon's five built-in components, the clock, countdown, spectrum, battery and now playing, use nothing but the public format this reference describes, and make good starting points. Their source files are in the `common/components/` folder of the AnimeLogon repository.
+AnimeLogon's built-in components use nothing but the public format this reference describes, and make good starting points: `parser builtin` lists them all, and `parser builtin clock` prints the clock's `component.alc`. Their source files are in the `common/components/` folder of the AnimeLogon repository.
 
 > Components in AnimeLogon 1.0's format (`component.xml`) can still be imported and used. Write new components in format 2, as described here.
 
@@ -357,7 +357,7 @@ The exceptions: the markup's attributes and CSS properties are written as in HTM
 </feed>
 ```
 
-- `file` is a literal: an `.alc` file in the same folder as `component.alc`, named with lowercase letters, digits, `-` and `_`. It is never `component.alc` itself and never a path.
+- `file` is a literal: an `.alc` file in the same folder as `component.alc`, named with lowercase letters, digits, `-` and `_`. It is never `component.alc` itself, never a path, and never a name Windows keeps for a device (such as `con.alc` or `nul.alc`; see [Packing an .alcomp](#packaging-alcomp)).
 - `<import>` may be written wherever an element may, in declarations and in the markup. One in a script, a comment or an expression is not an import.
 - The imported file holds whole elements. All the files share one context, as if they were one file.
 - A `<strings>` table is imported whole: the `<import>` is at the top level, and the file it reads holds the whole `<strings lang="…">`. See [Translation](#translation-strings).
@@ -615,7 +615,7 @@ An image's size and look are CSS:
 - Without a size, an image is 1em tall and as wide as its proportions make it. `width` and `height` set its box.
 - `object-fit` says how it fills the box: `contain` (all of it shown), `cover` (the whole box, cut at the sides) or `fill` (stretched).
 - `border-radius` rounds its corners; a square box with `object-fit: cover; border-radius: 50%` gives a round picture.
-- File names are letters, digits, `.`, `_` and `-`, folders joined by `/`.
+- File names are letters, digits, `.`, `_` and `-`, folders joined by `/`. Neither a file nor a folder has a name Windows keeps for a device (such as `con.png` or `nul`; see [Packing an .alcomp](#packaging-alcomp)).
 - PNG, JPEG, WebP, BMP, GIF and SVG are read. An SVG is drawn 512 pixels on its longer side; any image is kept at 2048 pixels on its longer side at most. WebP needs Windows' WebP Image Extension.
 
 **Pictures from data.** `src` may also be a value from data:
@@ -816,7 +816,7 @@ A `{…}` in the markup is an expression, written as the expression part of Lua 
 
 **`nil`.** Data without a value is `nil`. `nil` in arithmetic or concatenation gives `nil`, and `nil` draws nothing: `{wx.current.temperature_2m .. "°"}` shows nothing until there is a temperature. Fall back with `or`: `{Battery.percent or "--"}%`.
 
-AnimeLogon evaluates expressions itself, with a bound on the work one evaluation may do.
+AnimeLogon evaluates expressions itself, with a bound on the work one evaluation may do; see [Limits of one evaluation](#expressions-limits).
 
 <a id="expressions-functions"></a>
 
@@ -904,6 +904,19 @@ Two values are the same when their type and what they hold are: the number `1` a
 {@const width = (Battery.level or 0) * 4}
 <span class="bar" style:width={width .. "em"}></span>
 ```
+<a id="expressions-limits"></a>
+
+### Limits of one evaluation
+
+These limits keep a component from running away; a normal component comes nowhere near them:
+
+- One evaluation takes at most 200,000 steps. Each step of an expression, each time an `{#each}` repeats, and each element and each run of words in the markup count as one. Once the steps run out, the rest is not evaluated and not shown.
+- An `{#each}` repeats at most 1000 times; the items after that are not shown.
+- A string an expression makes holds at most 4096 characters: the result of `..`, `string.format` or `t()` that would be longer is `nil`.
+- The words one evaluation shows hold at most 65,536 characters together, the `content` of `::before` and `::after` included; the rest are not shown.
+
+The limits of CSS are in the [CSS reference](css.md).
+
 
 <a id="expressions-updates"></a>
 
@@ -2847,6 +2860,8 @@ A Feed module gives its sample as `sample`, and a list as `<item>`s whose attrib
     <item title="Call home"/>
   </list>
 </feed>
+No file name in a component or theme package, and no part of its path, is a name Windows keeps for a device: `con`, `prn`, `aux`, `nul`, `com1` to `com9` and `lpt1` to `lpt9`, in any case, with or without an extension (such as `nul.png` or `components/con.alcomp`). Windows 10 cannot make such a file, so the import refuses it and says why.
+
 ```
 
 - A sample is written as the value it stands for: a toggle's `true` or `false`, a number, a place's `"lat,lon"` or `"lat,lon,name"`, any other module's text as it is.
@@ -2949,13 +2964,13 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
 
 - `<component id ref visible?>`, at most 64 in a theme.
   - `id` names this placement: a lowercase letter, then lowercase letters, digits and `-`, at most 16 characters, unique in the theme, and never `wallpaper` or `fit`. One component may be placed several times under different ids.
-  - `ref` is a built-in component (`clock`, `battery`, `media`, `countdown`, `spectrum`) or a file in the package, `components/<name>.alcomp`, where `<name>` is 1 to 32 characters of lowercase letters, digits, `_` and `-`, starting with a letter or digit. A theme that places a format 2 component says `format="2"`.
+  - `ref` is a built-in component's id (`parser builtin` lists them all) or a file in the package, `components/<name>.alcomp`, where `<name>` is 1 to 32 characters of lowercase letters, digits, `_` and `-`, starting with a letter or digit. A theme that places a format 2 component, or a built-in component other than the five AnimeLogon 1.0 has (`clock`, `battery`, `media`, `countdown`, `spectrum`), says `format="2"`.
   - `visible`: `true` (the default) or `false`.
 - `<set key value>`, at most 128 for a component. `key` is:
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
   - a panel's place, size and rotation: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
-  Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`.
+  Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`. A theme that gives a key of format 2's own (a setting in a group, `<group>.<id>`, or an id with `_`) says `format="2"` too: AnimeLogon 1.0 does not know those keys.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.
 
 Pack the theme's folder into a theme package:
@@ -3484,4 +3499,4 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-weather` | The weather from a background script, with an optional token |
 | `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key |
 
-The five built-in components are good references too: `parser builtin clock` (`battery`, `media`, `countdown`, `spectrum`) prints their `component.alc`.
+The built-in components are good references too: `parser builtin` lists them all, and `parser builtin <id>` (`parser builtin clock`, for one) prints its `component.alc`.
