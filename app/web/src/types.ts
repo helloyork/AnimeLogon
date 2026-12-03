@@ -460,6 +460,11 @@ export interface Bound {
   // one: where the logon screen puts the anchor's point, which hanging texts and the last
   // line's baseline keep from being the box's edge or middle.
   hold?: number[];
+  // A turned panel (p1.rotate): its box as if it were not turned, [left, top, right, bottom], and
+  // the degrees it is turned clockwise about the middle of that box. Left, top, right and bottom are
+  // then all it covers.
+  frame?: number[];
+  rotate?: number;
 }
 
 export interface ScreenRect {
@@ -484,6 +489,7 @@ export interface Glass {
   ry: number;
   opacity: number;
   filter: string;  // CSS, its lengths in the picture's pixels
+  rotate?: number;  // degrees clockwise about its middle
 }
 
 export type FromNative =

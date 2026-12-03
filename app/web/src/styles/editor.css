@@ -90,6 +90,20 @@
 }
 /* A larger place to grab than the mark itself. */
 .handle::before { content: ""; position: absolute; inset: -5px; }
+/* The knob a component's panel is turned by, above the middle of its box on a stem; it turns with
+   the box. */
+.handle.turn { left: calc(50% - 5px); top: -34px; width: 10px; height: 10px; border-radius: 50%; cursor: grab; }
+.handle.turn:active { cursor: grabbing; }
+.turn-stem {
+  position: absolute;
+  left: calc(50% - .5px);
+  top: -24px;
+  width: 1px;
+  height: 24px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
 .marks { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .readout {
   position: absolute;

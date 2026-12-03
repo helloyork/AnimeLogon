@@ -40,6 +40,7 @@ export function GlassLayer({ glass, width, height, fade, style }: {
             width: `${(((g.right - g.left) / width) * 100).toFixed(4)}%`,
             height: `${(((g.bottom - g.top) / height) * 100).toFixed(4)}%`,
             borderRadius: `${unit(g.rx, height)} / ${unit(g.ry, height)}`,
+            transform: g.rotate ? `rotate(${g.rotate}deg)` : undefined,
             backdropFilter: filter,
             opacity: g.opacity * (fade ? fade.shown : 1),
             transition: fade?.transition,
