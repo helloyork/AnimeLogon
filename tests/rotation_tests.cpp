@@ -635,10 +635,17 @@ TEST(LockScreenRestoreStepIsPlainAndShort) {
     CHECK(script.find("SetImageFileAsync") != std::string::npos);
     CHECK(script.find("HKLM:\\SOFTWARE\\AnimeLogon") != std::string::npos);  // left alone when installed again
     CHECK(script.find("Remove-Item -LiteralPath $PSCommandPath") != std::string::npos);
+    // With -Purge it also takes AnimeLogon's sandboxes, settings and folder out of the account, and
+    // only while AnimeLogon is not installed again.
+    CHECK(script.find("param([switch] $Purge)") != std::string::npos);
+    CHECK(script.find("DeleteAppContainerProfile") != std::string::npos);
+    CHECK(script.find("-like 'animelogon.*'") != std::string::npos);
+    CHECK(script.find("if ($Purge -and -not $installed)") != std::string::npos);
     // RunOnce takes command lines up to 260 characters.
-    const std::wstring command = animelogon::lockrestore::CommandFor(
-        L"C:\\Users\\a-rather-long-account-name\\AppData\\Local\\AnimeLogon\\restore-lock-screen.ps1");
-    CHECK(command.size() < 260);
+    const std::wstring path = L"C:\\Users\\a-rather-long-account-name\\AppData\\Local\\AnimeLogon\\restore-lock-screen.ps1";
+    const std::wstring command = animelogon::lockrestore::CommandFor(path), purge = animelogon::lockrestore::CommandFor(path, true);
+    CHECK(command.size() < 260 && purge.size() < 260);
     CHECK(command.find(L"powershell.exe\" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"C:\\Users\\") !=
           std::wstring::npos);
+    CHECK(command.back() == L'"' && purge == command + L" -Purge");
 }

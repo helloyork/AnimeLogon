@@ -1136,12 +1136,13 @@ Report Uninstall(bool keepData, const Progress &progress) {
     const DWORD signIn = machine::AskServiceToRestore();
     if (signIn != ERROR_SUCCESS) problem("uninstall.problem.sign_in", signIn);
     // The service put back the lock screen picture of everyone signed in; every other account that
-    // still has one of AnimeLogon's gets its own back at its next sign-in (lockrestore.h).
+    // still has one of AnimeLogon's gets its own back at its next sign-in (lockrestore.h). With the
+    // data going too, so does what AnimeLogon left in each account: at once where it can, and the
+    // rest at that account's next sign-in.
     int unreachable = 0;
-    const int scheduled = lockrestore::ScheduleForAccounts(&unreachable);
+    const int scheduled = lockrestore::ScheduleForAccounts(&unreachable, !keepData);
     if (scheduled || unreachable)
-        ALOG(L"uninstall: %d account(s) get their lock screen picture back at their next sign-in, %d could not be reached",
-             scheduled, unreachable);
+        ALOG(L"uninstall: %d account(s) get a one-time step at their next sign-in, %d could not be reached", scheduled, unreachable);
 
     e = machine::RemoveService();
     if (e != ERROR_SUCCESS) problem("uninstall.problem.service", e);
