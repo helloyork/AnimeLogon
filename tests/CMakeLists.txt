@@ -106,6 +106,9 @@ target_sources(animelogon_tests PRIVATE loop_tests.cpp)
 target_sources(animelogon_tests PRIVATE videocap_tests.cpp)
 # Font files the library keeps: what is shown of one, and the component renderer drawing with one.
 target_sources(animelogon_tests PRIVATE font_file_tests.cpp)
+# Han characters drawn in the forms of a Chinese, Japanese or Korean language where the lock screen's
+# writes none: which language, the fonts DirectWrite picks for them, and components drawn with them.
+target_sources(animelogon_tests PRIVATE hanforms_tests.cpp)
 # Font files in theme packages: their entries, importing them into the library, exporting them when asked.
 target_sources(animelogon_tests PRIVATE package_font_tests.cpp)
 # What the logon screen sets for components: the volume, mute and brightness, read back without
