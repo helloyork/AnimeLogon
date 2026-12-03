@@ -1256,7 +1256,8 @@ bool Values::ImageValue(Image *out) {
         std::wstring address;
         if (!in.String(&address) || !in.AtEnd()) return Fail(L"url() holds an address: url(assets/stripes.png)");
         if (address.rfind(L"assets/", 0) != 0 || address.find(L"..") != std::wstring::npos || address.find(L'\\') != std::wstring::npos)
-            return Fail(L"url() names a picture of the component's assets: url(assets/stripes.png)");
+            return Fail(L"url() names a picture of the component's assets: url(assets/stripes.png); a picture from data "
+                        L"(Media.cover, User.picture, the Store) goes in an <img>'s src");
         out->kind = Image::Kind::Url;
         out->url = address;
         pos_ = close + 1;
