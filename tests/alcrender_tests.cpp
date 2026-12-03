@@ -1,6 +1,8 @@
 // Drawing format 2 components: markup evaluated into panels and the boxes they hold (alcrender.h), and
 // drawn by the component renderer.
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <memory>
 #include <string>
 
@@ -174,6 +176,99 @@ TEST(alcrender_limits_a_runaway_component) {
                                     L"<span>{a * b}</span>{/each}{/each}</p></div>");
     const size_t spans = boxes::All(r, L"span").size();
     CHECK(r.panels.size() == 1 && spans > 0 && spans < 1600);
+}
+
+namespace {
+
+// A list of `n` ones, as an expression.
+std::wstring Ones(size_t n) {
+    std::wstring list = L"{";
+    for (size_t i = 0; i < n; ++i) list += i ? L",1" : L"1";
+    return list + L"}";
+}
+
+// Seconds `f` takes.
+template <class F>
+double Seconds(F &&f) {
+    const auto start = std::chrono::steady_clock::now();
+    f();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+}  // namespace
+
+// Each time an {#each} goes round and each element or words it reaches cost a step of the
+// evaluation's budget, as an expression's steps do: loops inside loops with nothing to evaluate in
+// them (a thousand times a thousand times a thousand) stop when the budget does, instead of going
+// round for minutes.
+TEST(alcrender_each_counts_against_the_budget) {
+    const std::wstring list = L"{@const L = " + Ones(1000) + L"}";
+    skin::Resolved r;
+    double took = Seconds([&] { r = Render(L"<div><p>" + list + L"{#each L as a}{#each L as b}{#each L as c}x{/each}{/each}{/each}</p></div>"); });
+    std::printf("  three loops of words: %.3f s\n", took);
+    CHECK(took < 2.0);
+    const std::wstring words = Words(r);
+    CHECK(r.panels.size() == 1 && !words.empty() && words.size() <= 2048);  // at most the boxes of one evaluation
+    // An element as the body, and panels made in a loop: the same.
+    took = Seconds([&] { r = Render(L"<div><p>" + list + L"{#each L as a}{#each L as b}{#each L as c}<span>x</span>{/each}{/each}{/each}</p></div>"); });
+    std::printf("  three loops of elements: %.3f s\n", took);
+    CHECK(took < 2.0 && r.panels.size() == 1 && !boxes::All(r, L"span").empty());
+    took = Seconds([&] { r = Render(list + L"{#each L as a}{#each L as b}{#each L as c}<div><p>x</p></div>{/each}{/each}{/each}"); });
+    std::printf("  three loops of panels: %.3f s\n", took);
+    CHECK(took < 2.0 && r.panels.size() == alc::kMaxPanels);
+    // What fits the budget is all drawn: a thousand rounds of an element with words in it.
+    r = Render(L"<div><p>" + list + L"{#each L as a, i}<span>{i}</span>{/each}</p></div>");
+    const std::vector<const skin::Box *> spans = boxes::All(r, L"span");
+    CHECK(spans.size() == 1000 && boxes::TextOf(*spans.back()) == L"1000");
+}
+
+// Selectors whose combinators look at many elements for each of many elements stop matching once the
+// evaluation's matching budget (css::kMatchSteps) is spent: sixteen parts joined by ~ over a thousand
+// siblings took seconds even with each part tried once a match.
+TEST(alcrender_matching_selectors_is_bounded) {
+    std::wstring spans, rule = L".a";
+    for (int i = 0; i < 2000; ++i) spans += L"<span>x</span>";
+    for (int i = 0; i < 15; ++i) rule += L" ~ span";
+    skin::Resolved r;
+    const double took = Seconds([&] { r = Render(L"<div><p>" + spans + L"</p></div>\n<style>\n" + rule + L" { color: red; }\n</style>\n"); });
+    std::printf("  sixteen parts joined by ~ over the siblings: %.3f s\n", took);
+    CHECK(took < 2.0 && r.panels.size() == 1 && !boxes::All(r, L"span").empty());
+}
+
+// A sheet of twenty thousand declarations over a thousand elements, words of four thousand
+// characters a thousand times: styling stops when the evaluation's style budget (css::kStyleSteps)
+// is spent, and the words laid out stop at kMaxAllWords characters.
+TEST(alcrender_styles_and_words_are_bounded) {
+    std::wstring spans, declarations;
+    for (int i = 0; i < 1000; ++i) spans += L"<span>x</span>";
+    for (int i = 0; i < 20000; ++i) declarations += L"color: red; ";
+    skin::Resolved r;
+    double took = Seconds([&] { r = Render(L"<div><p>" + spans + L"</p></div>\n<style>\nspan { " + declarations + L"}\n</style>\n"); });
+    std::printf("  twenty thousand declarations over a thousand spans: %.3f s\n", took);
+    const std::vector<const skin::Box *> styled = boxes::All(r, L"span");
+    CHECK(took < 2.0 && styled.size() == 1000);
+    CHECK(styled.front()->style.color.Argb() == 0xFFFF0000u && styled.back()->style.color.Argb() != 0xFFFF0000u);
+    took = Seconds([&] {
+        r = Render(L"<div><p>{@const W = \"" + std::wstring(4000, L'w') + L"\"}{@const L = " + Ones(1000) + L"}{#each L as a}<span>{W}</span>{/each}</p></div>");
+    });
+    std::printf("  a thousand words of four thousand characters: %.3f s\n", took);
+    CHECK(took < 2.0 && Words(r).size() == alc::kMaxAllWords);
+}
+
+// t() makes a string as .. and string.format do: past 4096 characters it is nil. Placeholders filled
+// with what another t() made (each a hundred times over) no longer build tens of millions of them.
+TEST(alcrender_long_words_from_t_are_nil) {
+    std::wstring key;
+    for (int i = 0; i < 100; ++i) key += L"{a}";
+    const std::wstring markup = L"<div><p>{@const K = \"" + key + L"\"}{@const W = \"" + std::wstring(4000, L'x') + L"\"}"
+                                L"[{len(t(K, {a = t(K, {a = W})}))}][{len(t(K, {a = \"xy\"}))}][{len(t(\"{a}{a}\", {a = sub(W, 1, 2048)}))}]"
+                                L"[{len(t(\"{a}{a}x\", {a = sub(W, 1, 2048)}))}]</p></div>";
+    skin::Resolved r;
+    const double took = Seconds([&] { r = Render(markup); });
+    std::printf("  t() inside t(): %.3f s\n", took);
+    CHECK(took < 2.0);
+    // The inner t() is nil, so the outer one leaves its placeholders as written: 300 characters.
+    CHECK(Words(r) == L"[300][200][4096][]");
 }
 
 TEST(alcrender_draws_on_a_picture) {

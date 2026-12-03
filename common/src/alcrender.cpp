@@ -611,6 +611,18 @@ private:
 
     bool Spent() const { return budget_.exhausted; }
 
+    // Takes one step of the evaluation's budget, as an expression's step does; false once it has run
+    // out. Each time an {#each} goes round and each element or words the walk reaches costs one, so
+    // that a body with nothing to evaluate in it is bounded too, and loops inside loops cannot
+    // multiply past the budget.
+    bool Step() {
+        if (budget_.exhausted || --budget_.steps < 0) {
+            budget_.exhausted = true;
+            return false;
+        }
+        return true;
+    }
+
     // The element as it is known from one evaluation to the next: where it is written, and for
     // each {#each} around it which time round, for each {#key} its value.
     std::wstring Key(const Node &n) const {
@@ -723,7 +735,10 @@ private:
             if (Spent()) return;
             switch (n.kind) {
             case Node::Kind::Element:
-            case Node::Kind::Text: visit(n, frame); break;
+            case Node::Kind::Text:
+                if (!Step()) return;
+                visit(n, frame);
+                break;
             case Node::Kind::Const: frame.Set(n.item, Eval(n.expression, frame)); break;
             case Node::Kind::If: {
                 bool taken = false;
@@ -743,7 +758,7 @@ private:
                     Walk(n.otherwise, frame, visit);
                     break;
                 }
-                for (size_t i = 0; i < t->list.size() && i < kMaxRepeats && !Spent(); ++i) {
+                for (size_t i = 0; i < t->list.size() && i < kMaxRepeats && Step(); ++i) {
                     Frame item(&frame);
                     item.Set(n.item, t->list[i]);
                     if (!n.index.empty()) item.Set(n.index, Value::Number((double)(i + 1)));
@@ -1131,6 +1146,10 @@ private:
                     words.words += child.texts[i];
                     if (i < child.expressions.size()) words.words += expr::ToText(Eval(child.expressions[i], s));
                 }
+                // All the words of one evaluation are laid out with each drawing: past kMaxAllWords
+                // characters the rest are left out.
+                words.words.resize(std::min(words.words.size(), kMaxAllWords - std::min(words_, kMaxAllWords)));
+                words_ += words.words.size();
                 // Words that are one number in tween() or spring() count their way to each new value.
                 if (child.expressions.size() == 1 && child.texts.size() == 2 && child.texts[0].empty() && child.texts[1].empty()) {
                     const int index = child.expressions[0];
@@ -1183,11 +1202,15 @@ private:
             made.animation = a;
             for (const css::Keyframe &frame : k->frames)
                 for (float offset : frame.offsets) {
+                    // Each keyframe made, and each declaration applied to it, takes its steps
+                    // (css::StyleBudget); past them the animation has the keyframes made so far.
+                    if (!style_.Take(css::kKeyframeSteps)) break;
                     skin::BoxKeyframe f;
                     f.offset = offset;
                     f.timing = frame.timing.value_or(a.timing);
                     f.style = style;
                     for (const css::Declaration &d : frame.declarations) {
+                        if (!style_.Take(css::kDeclarationSteps)) break;
                         if (css::Apply(&f.style, d, parent ? *parent : css::InitialStyle()) &&
                             std::find(made.properties.begin(), made.properties.end(), d.property) == made.properties.end())
                             made.properties.push_back(d.property);
@@ -1276,7 +1299,7 @@ private:
                         continue;
                     }
                     skin::SvgShape s;
-                    css::Sources sources{&c_.sheet, m.presentation, m.own};
+                    css::Sources sources{&c_.sheet, m.presentation, m.own, &style_};
                     s.style = css::Compute(e, css::Pseudo::None, sources, &inherited, false, 0);
                     for (const auto &[n, v] : m.attributes) {
                         if (n == L"transform") skin::ParseSvgTransform(v, s.transform);
@@ -1315,7 +1338,7 @@ private:
         css::Element e = ElementOf(m, parent, index, count);
         e.previous = previous;
         if (self) *self = e;
-        css::Sources sources{&c_.sheet, m.presentation, m.own};
+        css::Sources sources{&c_.sheet, m.presentation, m.own, &style_};
         out->kind = skin::Box::Kind::Element;
         out->tag = m.tag;
         out->style = css::Compute(e, css::Pseudo::None, sources, parentStyle, top, column);
@@ -1343,7 +1366,8 @@ private:
             skin::Box words;
             words.kind = skin::Box::Kind::Text;
             words.style = s;
-            words.text = s.content;
+            words.text = s.content.substr(0, kMaxAllWords - std::min(words_, kMaxAllWords));  // as the markup's words
+            words_ += words.text.size();
             box.children.push_back(std::move(words));
             out->children.push_back(std::move(box));
         };
@@ -1510,8 +1534,10 @@ private:
     // {#each}'s time round ("/1" for the first), a {#key}'s value ("#" and its hash).
     std::vector<std::wstring> rounds_;
     size_t boxes_ = 0;            // elements and words made, against kMaxBoxes
+    size_t words_ = 0;            // characters of words made, against kMaxAllWords
     bool pseudos_ = false;        // the sheet has ::before or ::after rules
     expr::Budget budget_;
+    css::StyleBudget style_;  // what styling the elements may take (css::StyleBudget)
     skin::Resolved out_;
 };
 

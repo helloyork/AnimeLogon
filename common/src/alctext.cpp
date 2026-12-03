@@ -325,16 +325,28 @@ bool FindText(const Component &component, std::wstring_view language, const std:
     return FindText(component, TableOrder(component, language), key, out);
 }
 
-std::wstring Words(const Component &component, const std::vector<int> &order, const std::wstring &key, const expr::Value &args) {
+namespace {
+
+// The words Words gives, filled in by Fill with `most` as its limit.
+bool WordsAtMost(const Component &component, const std::vector<int> &order, const std::wstring &key, const expr::Value &args, size_t most,
+                 std::wstring *out) {
     Found found;
-    if (!FindText(component, order, key, &found)) return Fill(key, args);
+    if (!FindText(component, order, key, &found)) return Fill(key, args, most, out);
     const std::wstring *form = &found.entry->text;
     double count = 0;
     if (!found.entry->forms.empty() && CountOf(args, &count)) {
         const auto it = found.entry->forms.find(PluralCategory(found.lang, count));
         if (it != found.entry->forms.end()) form = &it->second;
     }
-    return Fill(*form, args);
+    return Fill(*form, args, most, out);
+}
+
+}  // namespace
+
+std::wstring Words(const Component &component, const std::vector<int> &order, const std::wstring &key, const expr::Value &args) {
+    std::wstring out;
+    WordsAtMost(component, order, key, args, std::wstring::npos, &out);
+    return out;
 }
 
 std::wstring Words(const Component &component, std::wstring_view language, const std::wstring &key, const expr::Value &args) {
@@ -343,7 +355,11 @@ std::wstring Words(const Component &component, std::wstring_view language, const
 
 expr::Value Translate(const Component &component, const std::vector<int> &order, const expr::Value &key, const expr::Value &args) {
     if (key.type() != expr::Value::Type::String && key.type() != expr::Value::Type::Number) return {};
-    return expr::Value::String(Words(component, order, expr::ToText(key), args));
+    // As every string an expression makes: nil past expr::kMaxString, found out while it is being
+    // filled in, so that placeholders filled with long values (t() inside t()) never build more.
+    std::wstring words;
+    if (!WordsAtMost(component, order, expr::ToText(key), args, expr::kMaxString, &words)) return {};
+    return expr::Value::String(std::move(words));
 }
 
 expr::Value Translate(const Component &component, std::wstring_view language, const expr::Value &key, const expr::Value &args) {
@@ -375,23 +391,32 @@ std::vector<std::wstring> Placeholders(std::wstring_view text) {
 }
 
 std::wstring Fill(std::wstring_view text, const expr::Value &args) {
-    const expr::Table *t = args.table();
     std::wstring out;
-    out.reserve(text.size());
+    Fill(text, args, std::wstring::npos, &out);
+    return out;
+}
+
+bool Fill(std::wstring_view text, const expr::Value &args, size_t most, std::wstring *out) {
+    const expr::Table *t = args.table();
+    out->clear();
+    out->reserve(std::min(text.size(), most));
     for (size_t i = 0; i < text.size();) {
         std::wstring_view name;
         size_t end = 0;
         if (t && PlaceholderAt(text, i, &name, &end)) {
             const expr::Value v = t->Field(name);
             if (v.type() == expr::Value::Type::String || v.type() == expr::Value::Type::Number || v.type() == expr::Value::Type::Boolean) {
-                out += expr::ToText(v);
+                const std::wstring value = expr::ToText(v);
+                if (value.size() > most - out->size()) return false;
+                *out += value;
                 i = end;
                 continue;
             }
         }
-        out.push_back(text[i++]);
+        if (out->size() >= most) return false;
+        out->push_back(text[i++]);
     }
-    return out;
+    return true;
 }
 
 bool IsPluralCategory(std::wstring_view word) {

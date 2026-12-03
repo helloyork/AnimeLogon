@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <functional>
 #include <set>
+#include <unordered_map>
+#include <vector>
 
 #include "css_internal.h"
 
@@ -55,19 +58,86 @@ namespace {
 
 bool MatchCompound(const Compound &c, const Element &e);
 
-bool MatchFrom(const Selector &s, size_t k, const Element &e) {
-    if (!MatchCompound(s.parts[k], e)) return false;
-    if (k == 0) return true;
-    if (s.combinators[k - 1] == L'>') return e.parent && MatchFrom(s, k - 1, *e.parent);
-    if (s.combinators[k - 1] == L'+') return e.previous && MatchFrom(s, k - 1, *e.previous);
-    if (s.combinators[k - 1] == L'~') {
-        for (const Element *b = e.previous; b; b = b->previous)
-            if (MatchFrom(s, k - 1, *b)) return true;
-        return false;
+// Matches one selector against an element, its parts from the last to the first along the
+// combinators. A descendant or later-sibling combinator may try every element above or before; tried
+// afresh for every way the parts after it fell, that grows exponentially with the parts (".a span
+// span ... span" over deeply nested spans took seconds for one element). So what each part gives at
+// each element is worked out once for the match, as is whether some element above or before one
+// gives it: a match costs at most the parts times the elements it reaches.
+class Matcher {
+public:
+    Matcher(const Selector &s, StyleBudget *budget) : s_(s), budget_(budget) {}
+
+    // Whether the parts before part k match from `e`, where part k matched, along the combinator
+    // between them.
+    bool Rest(size_t k, const Element &e) {
+        switch (s_.combinators[k - 1]) {
+            case L'>': return e.parent && At(k - 1, *e.parent);
+            case L'+': return e.previous && At(k - 1, *e.previous);
+            case L'~': return Some(k - 1, e, &Element::previous, Kind::Before);
+            default: return Some(k - 1, e, &Element::parent, Kind::Above);
+        }
     }
-    for (const Element *a = e.parent; a; a = a->parent)
-        if (MatchFrom(s, k - 1, *a)) return true;
-    return false;
+
+private:
+    enum class Kind : uint8_t { At, Above, Before };
+    struct Key {
+        const Element *e;
+        size_t k;
+        Kind kind;
+        bool operator==(const Key &o) const { return e == o.e && k == o.k && kind == o.kind; }
+    };
+    struct Hash {
+        size_t operator()(const Key &key) const {
+            return std::hash<const void *>()(key.e) ^ (key.k * 0x9E3779B97F4A7C15ull) ^ ((size_t)key.kind << 7);
+        }
+    };
+
+    // Whether parts 0 to k match with part k at `e`; false once the evaluation's budget is spent.
+    bool At(size_t k, const Element &e) {
+        const Key key{&e, k, Kind::At};
+        if (const auto known = memo_.find(key); known != memo_.end()) return known->second;
+        if (budget_ && !budget_->Take(1)) return false;
+        const bool yes = MatchCompound(s_.parts[k], e) && (k == 0 || Rest(k, e));
+        memo_[key] = yes;
+        return yes;
+    }
+
+    // Whether At(k, ...) holds at some element reached from `e` by following `link` once or more:
+    // some element above it, or before it among its parent's. Walked one element at a time until the
+    // answer is known, which then holds for every element passed on the way.
+    bool Some(size_t k, const Element &e, const Element *Element::*link, Kind kind) {
+        std::vector<const Element *> passed;
+        bool found = false;
+        for (const Element *x = &e;;) {
+            if (const auto known = memo_.find(Key{x, k, kind}); known != memo_.end()) {
+                found = known->second;
+                break;
+            }
+            passed.push_back(x);
+            const Element *next = x->*link;
+            if (!next) break;
+            if (At(k, *next)) {
+                found = true;
+                break;
+            }
+            x = next;
+        }
+        for (const Element *x : passed) memo_[Key{x, k, kind}] = found;
+        return found;
+    }
+
+    const Selector &s_;
+    StyleBudget *budget_;
+    std::unordered_map<Key, bool, Hash> memo_;
+};
+
+// Whether a whole selector matches at `e`, whatever pseudo-element it names.
+bool MatchWhole(const Selector &s, const Element &e, StyleBudget *budget) {
+    if (s.parts.empty() || (budget && !budget->Take(1))) return false;
+    const size_t last = s.parts.size() - 1;
+    if (!MatchCompound(s.parts[last], e)) return false;
+    return last == 0 || Matcher(s, budget).Rest(last, e);
 }
 
 bool Nth(int a, int b, size_t index) {
@@ -110,7 +180,7 @@ bool MatchCompound(const Compound &c, const Element &e) {
                 break;
             case PseudoClass::Kind::Not:
                 for (const auto &n : p.not_)
-                    if (MatchFrom(*n, n->parts.size() - 1, e)) return false;
+                    if (MatchWhole(*n, e, nullptr)) return false;  // :not() holds compound selectors alone
                 break;
         }
     }
@@ -119,8 +189,8 @@ bool MatchCompound(const Compound &c, const Element &e) {
 
 }  // namespace
 
-bool Matches(const Selector &selector, const Element &element, Pseudo pseudo) {
-    return selector.pseudo == pseudo && !selector.parts.empty() && MatchFrom(selector, selector.parts.size() - 1, element);
+bool Matches(const Selector &selector, const Element &element, Pseudo pseudo, StyleBudget *budget) {
+    return selector.pseudo == pseudo && MatchWhole(selector, element, budget);
 }
 
 Specificity SpecificityOf(const Selector &selector) { return selector.specificity; }
@@ -367,6 +437,8 @@ private:
             if (!CompoundSelector(k, end, &c, &s->pseudo, inNot)) return false;
             if (!s->parts.empty()) s->combinators.push_back(pending ? pending : L' ');
             s->parts.push_back(std::move(c));
+            if (s->parts.size() > kMaxCompounds)
+                return Fail(line, L"a selector chains at most " + std::to_wstring(kMaxCompounds) + L" compound selectors");
             pending = 0;
             bool space = false;
             while (k < end && t_[k].type == Type::Whitespace) ++k, space = true;
@@ -726,10 +798,23 @@ const Sheet &UserAgentSheet() {
 
 namespace {
 
-// var() in `value` filled in from `custom`, with fallbacks; false when one names nothing and has no
-// fallback, or the custom properties refer to each other round in a circle.
-bool Substitute(const std::wstring &value, const std::map<std::wstring, std::wstring> &custom, std::wstring *out, int depth) {
-    if (depth > 16) return false;
+// A value with its var() filled in, and how many var() filling it in replaced, those met filling in
+// the custom properties it reads counted too.
+struct Filled {
+    std::wstring text;
+    int fills = 0;
+};
+
+// What var(--name) finds: a custom property it reads, its value filled in (`out`); none, so that its
+// fallback stands in; or one whose value cannot be filled in, which makes the var() invalid too.
+enum class Found { Value, None, Invalid };
+using Reader = std::function<Found(const std::wstring &name, int depth, Filled *out)>;
+
+// var() in `value` filled in through `read`, with fallbacks; false when one names nothing and has no
+// fallback, when what it reads cannot be filled in (the custom properties refer to each other round
+// in a circle, say), or when the value goes past kMaxFilled characters or kMaxFills var().
+bool Substitute(const std::wstring &value, const Reader &read, Filled *out, int depth) {
+    if (depth > 16 || value.size() > kMaxFilled) return false;
     std::vector<Token> t = detail::Tokenize(value, 1);
     std::wstring result;
     size_t from = 0;
@@ -749,22 +834,82 @@ bool Substitute(const std::wstring &value, const std::map<std::wstring, std::wst
         const std::wstring name = t[k].text;
         ++k;
         while (k < close && t[k].type == Type::Whitespace) ++k;
-        std::wstring replacement;
-        const auto found = custom.find(name);
-        if (found != custom.end() && !found->second.empty()) {
-            if (!Substitute(found->second, custom, &replacement, depth + 1)) return false;
-        } else if (k < close && t[k].type == Type::Comma) {
-            if (!Substitute(detail::Serialize(t, k + 1, close), custom, &replacement, depth + 1)) return false;
-        } else {
-            return false;
+        if (++out->fills > kMaxFills) return false;
+        Filled replacement;
+        switch (read(name, depth + 1, &replacement)) {
+            case Found::Value: break;
+            case Found::Invalid: return false;
+            case Found::None:
+                if (k >= close || t[k].type != Type::Comma) return false;
+                if (!Substitute(detail::Serialize(t, k + 1, close), read, &replacement, depth + 1)) return false;
+                break;
         }
-        result += detail::Serialize(t, from, i) + L" " + replacement + L" ";
+        if ((out->fills += replacement.fills) > kMaxFills) return false;
+        result += detail::Serialize(t, from, i) + L" " + replacement.text + L" ";
+        if (result.size() > kMaxFilled) return false;
         from = close + 1;
         i = close;
     }
     result += detail::Serialize(t, from, t.size());
-    *out = result;
+    if (result.size() > kMaxFilled) return false;
+    out->text = std::move(result);
     return true;
+}
+
+// var() reading custom properties already filled in (a style's): what one holds, written again from
+// its tokens as filling it in once more gives.
+Found ReadFilled(const std::map<std::wstring, std::wstring> &vars, const std::wstring &name, int depth, Filled *out) {
+    const auto found = vars.find(name);
+    if (found == vars.end() || found->second.empty()) return Found::None;
+    const Reader again = [&](const std::wstring &n, int d, Filled *o) { return ReadFilled(vars, n, d, o); };
+    return Substitute(found->second, again, out, depth) ? Found::Value : Found::Invalid;
+}
+
+// A value of a property with var() in it filled in from `vars`, already filled in (FillIn).
+bool SubstituteFilled(const std::wstring &value, const std::map<std::wstring, std::wstring> &vars, std::wstring *out) {
+    const Reader read = [&](const std::wstring &n, int d, Filled *o) { return ReadFilled(vars, n, d, o); };
+    Filled filled;
+    if (!Substitute(value, read, &filled, 0)) return false;
+    *out = std::move(filled.text);
+    return true;
+}
+
+// The custom properties an element has -- what it inherits, `custom` holding what it declares over
+// that as written -- with var() in them filled in. Each is filled in once, those it reads first and
+// once for all that read them, so that a property read many times by others costs no more; one that
+// cannot be filled in, or once `budget` is spent, has no value.
+std::map<std::wstring, std::wstring> FillIn(const std::map<std::wstring, std::wstring> &custom, StyleBudget *budget) {
+    std::map<std::wstring, Filled> filled;
+    std::set<std::wstring> invalid, busy;
+    Reader read;
+    read = [&](const std::wstring &name, int depth, Filled *out) {
+        const auto raw = custom.find(name);
+        if (raw == custom.end() || raw->second.empty()) return Found::None;
+        if (const auto done = filled.find(name); done != filled.end()) return *out = done->second, Found::Value;
+        // One being filled in reads itself through others: they go round in a circle.
+        if (invalid.count(name) || busy.count(name)) return Found::Invalid;
+        busy.insert(name);
+        Filled f;
+        const bool ok = Substitute(raw->second, read, &f, depth) && (!budget || budget->Take(1 + (int64_t)f.text.size() / 16));
+        busy.erase(name);
+        if (!ok) {
+            invalid.insert(name);
+            return Found::Invalid;
+        }
+        *out = f;
+        filled.emplace(name, std::move(f));
+        return Found::Value;
+    };
+    std::map<std::wstring, std::wstring> resolved;
+    for (const auto &[name, value] : custom) {
+        if (!HasVar(value)) {
+            resolved[name] = value;
+            continue;
+        }
+        Filled f;
+        if (read(name, 0, &f) == Found::Value) resolved[name] = std::move(f.text);
+    }
+    return resolved;
 }
 
 bool IsSvgElement(const std::wstring &tag) {
@@ -791,12 +936,17 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
 
     std::vector<Item> items;
     size_t order = 0;
+    // What styles it takes steps from the evaluation's budget (StyleBudget), the user agent's own
+    // sheet aside; a declaration the budget has no steps left for does not apply.
+    StyleBudget *const budget = sources.budget;
+    auto applies = [&]() { return !budget || budget->Take(kDeclarationSteps); };
     auto rules = [&](const Sheet &sheet, int origin) {
+        StyleBudget *const b = origin == 0 ? nullptr : budget;
         for (const Rule &r : sheet.rules) {
             Specificity best;
             bool matched = false;
             for (const auto &sel : r.selectors) {
-                if (!Matches(*sel, element, pseudo)) continue;
+                if (!Matches(*sel, element, pseudo, b)) continue;
                 if (!matched || best < sel->specificity) best = sel->specificity;
                 matched = true;
             }
@@ -804,15 +954,18 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
                 order += r.declarations.size();
                 continue;
             }
-            for (const Declaration &d : r.declarations) items.push_back({&d, origin, best, order++});
+            for (const Declaration &d : r.declarations)
+                if (!b || applies()) items.push_back({&d, origin, best, order++});
         }
     };
     rules(UserAgentSheet(), 0);
     if (pseudo == Pseudo::None)
-        for (const Declaration &d : sources.presentation) items.push_back({&d, 1, {}, order++});
+        for (const Declaration &d : sources.presentation)
+            if (applies()) items.push_back({&d, 1, {}, order++});
     if (sources.sheet) rules(*sources.sheet, 2);
     if (pseudo == Pseudo::None)
-        for (const Declaration &d : sources.inlineStyle) items.push_back({&d, 3, {1000, 0, 0}, order++});
+        for (const Declaration &d : sources.inlineStyle)
+            if (applies()) items.push_back({&d, 3, {1000, 0, 0}, order++});
     std::stable_sort(items.begin(), items.end(), [](const Item &a, const Item &b) {
         if (a.origin != b.origin) return a.origin < b.origin;
         if (a.specificity < b.specificity) return true;
@@ -826,34 +979,31 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
 
     // Custom properties first: what this element declares, over what it inherits, var() in them
     // filled in once all are known.
-    bool declaresCustom = false;
-    std::map<std::wstring, std::wstring> custom = parent && parent->custom ? *parent->custom : std::map<std::wstring, std::wstring>{};
-    for (const Item &it : items) {
-        const Declaration &d = *it.declaration;
-        if (d.property.rfind(L"--", 0) != 0) continue;
-        std::wstring word;
-        if (CssWide(d.value, &word)) {
-            if (word == L"initial") custom.erase(d.property);
-            else if (parent && parent->custom && parent->custom->count(d.property)) custom[d.property] = parent->custom->at(d.property);
-            else custom.erase(d.property);
-        } else {
-            custom[d.property] = d.value;
-        }
-        declaresCustom = true;
-    }
+    // An element that declares none has what it inherits (Inherit), which is not copied.
+    const bool declaresCustom =
+        std::any_of(items.begin(), items.end(), [](const Item &it) { return it.declaration->property.rfind(L"--", 0) == 0; });
     if (declaresCustom) {
-        std::map<std::wstring, std::wstring> resolved;
-        for (const auto &[name, value] : custom) {
-            std::wstring filled;
-            if (HasVar(value)) {
-                if (Substitute(value, custom, &filled, 0)) resolved[name] = filled;
+        std::map<std::wstring, std::wstring> custom = parent && parent->custom ? *parent->custom : std::map<std::wstring, std::wstring>{};
+        for (const Item &it : items) {
+            const Declaration &d = *it.declaration;
+            if (d.property.rfind(L"--", 0) != 0) continue;
+            std::wstring word;
+            if (CssWide(d.value, &word)) {
+                if (word == L"initial") custom.erase(d.property);
+                else if (parent && parent->custom && parent->custom->count(d.property)) custom[d.property] = parent->custom->at(d.property);
+                else custom.erase(d.property);
             } else {
-                resolved[name] = value;
+                custom[d.property] = d.value;
             }
         }
-        s.custom = std::make_shared<const std::map<std::wstring, std::wstring>>(std::move(resolved));
+        // All it then has takes steps, as each element that declares one keeps a map of its own.
+        int64_t characters = 0;
+        for (const auto &[name, value] : custom) characters += (int64_t)(name.size() + value.size());
+        if (!budget || budget->Take(1 + characters / 16))
+            s.custom = std::make_shared<const std::map<std::wstring, std::wstring>>(FillIn(custom, budget));
     }
-    const std::map<std::wstring, std::wstring> &vars = s.custom ? *s.custom : custom;
+    static const std::map<std::wstring, std::wstring> kNoCustom;
+    const std::map<std::wstring, std::wstring> &vars = s.custom ? *s.custom : kNoCustom;
 
     Context context;
     context.parent = parent ? parent : &InitialStyle();
@@ -864,7 +1014,7 @@ Style Compute(const Element &element, Pseudo pseudo, const Sources &sources, con
     // A declaration's value with var() filled in; false when it does not fill in.
     auto valueOf = [&](const Declaration &d, std::wstring *out) {
         if (!HasVar(d.value)) return *out = d.value, true;
-        return Substitute(d.value, vars, out, 0);
+        return SubstituteFilled(d.value, vars, out) && (!budget || budget->Take((int64_t)out->size() / 16));
     };
     const Style &inheritFrom = parent ? *parent : InitialStyle();
     Style uaStyle;
@@ -942,7 +1092,7 @@ bool Apply(Style *style, const Declaration &d, const Style &parent, std::wstring
     std::wstring value = d.value;
     if (HasVar(value)) {
         static const std::map<std::wstring, std::wstring> kNone;
-        if (!Substitute(d.value, style->custom ? *style->custom : kNone, &value, 0))
+        if (!SubstituteFilled(d.value, style->custom ? *style->custom : kNone, &value))
             return why && (*why = L"a var() it reads has no value", false), false;
     }
     std::wstring word;

@@ -1,8 +1,12 @@
 // The styles of format 2 components (css.h): reading sheets and values as CSS does, refusing what is
 // not supported where it is written, selectors and specificity, the cascade and inheritance, var(),
 // and values in between for motion.
+#include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "animelogon/css.h"
 #include "check.h"
@@ -45,6 +49,16 @@ Element Make(const wchar_t *tag, std::initializer_list<const wchar_t *> classes 
     for (const wchar_t *c : classes) e.classes.push_back(c);
     e.parent = parent;
     return e;
+}
+
+double SecondsSince(std::chrono::steady_clock::time_point start) {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+std::wstring Repeat(const std::wstring &text, size_t n) {
+    std::wstring out;
+    for (size_t i = 0; i < n; ++i) out += text;
+    return out;
 }
 
 }  // namespace
@@ -163,6 +177,132 @@ TEST(css_sibling_combinators_match_what_comes_before) {
     CHECK(Refusal(L".a + { color: red }").find(L"ends with '+'") != std::wstring::npos);
 }
 
+namespace {
+
+// The selector a sheet of one rule holds.
+std::shared_ptr<const Selector> SelectorOf(const Sheet &sheet) {
+    return sheet.rules.empty() || sheet.rules[0].selectors.empty() ? nullptr : sheet.rules[0].selectors[0];
+}
+
+// A selector written as parts that are a tag or a class (empty for *), and the combinators between
+// them, matched the way every way the parts could fall is tried: the answer the selectors must give.
+struct Part {
+    std::wstring tag, cls;
+};
+bool Reference(const std::vector<Part> &parts, const std::wstring &combinators, size_t k, const Element &e) {
+    if ((!parts[k].tag.empty() && parts[k].tag != e.tag) || (!parts[k].cls.empty() && !e.HasClass(parts[k].cls))) return false;
+    if (k == 0) return true;
+    switch (combinators[k - 1]) {
+        case L'>': return e.parent && Reference(parts, combinators, k - 1, *e.parent);
+        case L'+': return e.previous && Reference(parts, combinators, k - 1, *e.previous);
+        case L'~':
+            for (const Element *b = e.previous; b; b = b->previous)
+                if (Reference(parts, combinators, k - 1, *b)) return true;
+            return false;
+        default:
+            for (const Element *a = e.parent; a; a = a->parent)
+                if (Reference(parts, combinators, k - 1, *a)) return true;
+            return false;
+    }
+}
+
+}  // namespace
+
+// A descendant or later-sibling combinator tried every way the parts could fall on the elements
+// above or before: ".a span ... span" of 16 parts over 29 nested spans took seconds for each rule.
+// Each part is now tried at each element once a match, with the same answers as before.
+TEST(css_long_selectors_match_in_time_and_as_before) {
+    std::vector<Element> chain(30);
+    chain[0] = Make(L"div");
+    for (size_t i = 1; i < chain.size(); ++i) chain[i] = Make(L"span", {}, &chain[i - 1]);
+    const Sheet nested = Read(L".a" + Repeat(L" span", 15) + L" { color: red }");
+    const auto deep = SelectorOf(nested);
+    auto start = std::chrono::steady_clock::now();
+    CHECK(deep && !Matches(*deep, chain.back(), Pseudo::None));
+    std::printf("  sixteen parts over 29 spans: %.3f s\n", SecondsSince(start));
+    CHECK(SecondsSince(start) < 2.0);
+    chain[0].classes.push_back(L"a");
+    CHECK(deep && Matches(*deep, chain.back(), Pseudo::None) && !Matches(*deep, chain[14], Pseudo::None));
+
+    std::vector<Element> row(2000);
+    const Element parent = Make(L"div");
+    for (size_t i = 0; i < row.size(); ++i) {
+        row[i] = Make(L"span", {}, &parent);
+        row[i].previous = i ? &row[i - 1] : nullptr;
+    }
+    const Sheet siblings = Read(L".a" + Repeat(L" ~ span", 15) + L" { color: red }");
+    const auto later = SelectorOf(siblings);
+    start = std::chrono::steady_clock::now();
+    CHECK(later && !Matches(*later, row.back(), Pseudo::None));
+    std::printf("  sixteen parts over 2000 siblings: %.3f s\n", SecondsSince(start));
+    CHECK(SecondsSince(start) < 2.0);
+    row[0].classes.push_back(L"a");
+    CHECK(later && Matches(*later, row.back(), Pseudo::None) && Matches(*later, row[15], Pseudo::None) && !Matches(*later, row[14], Pseudo::None));
+    // An evaluation's budget: the match takes a step, as does each part tried at another element;
+    // once they are spent, no selector matches any more.
+    StyleBudget budget;
+    CHECK(later && Matches(*later, row[15], Pseudo::None, &budget) && budget.left == kStyleSteps - 16);
+    budget.left = 15;
+    CHECK(later && !Matches(*later, row[15], Pseudo::None, &budget) && budget.left == 0);
+    const Sheet plain = Read(L"span { color: red }");
+    CHECK(SelectorOf(plain) && Matches(*SelectorOf(plain), row[15], Pseudo::None) && !Matches(*SelectorOf(plain), row[15], Pseudo::None, &budget));
+    // At most kMaxCompounds compound selectors in one selector.
+    CHECK(Refusal(L"span" + Repeat(L" > span", kMaxCompounds - 1) + L" { color: red }").empty());
+    CHECK(Refusal(L".a" + Repeat(L" span", kMaxCompounds) + L" { color: red }").find(L"at most 16 compound selectors") != std::wstring::npos);
+
+    // Small trees and selectors of every combinator, against trying every way.
+    uint32_t seed = 12345;
+    auto next = [&](uint32_t n) {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % n;
+    };
+    const wchar_t *const tags[] = {L"span", L"p", L"b"};
+    const wchar_t *const classes[] = {L"", L"x", L"y"};
+    int compared = 0, matched = 0;
+    for (int tree = 0; tree < 60; ++tree) {
+        std::vector<Element> nodes(24);
+        std::vector<const Element *> last(nodes.size(), nullptr);  // each node's last child so far
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            const Element *up = i ? &nodes[next((uint32_t)i)] : nullptr;
+            nodes[i] = Make(tags[next(3)], {}, up);
+            if (const wchar_t *c = classes[next(3)]; *c) nodes[i].classes.push_back(c);
+            if (up) {
+                const size_t at = (size_t)(up - nodes.data());
+                nodes[i].previous = last[at];
+                last[at] = &nodes[i];
+            }
+        }
+        for (int k = 0; k < 40; ++k) {
+            std::vector<Part> parts(1 + next(4));
+            std::wstring combinators, written;
+            for (size_t p = 0; p < parts.size(); ++p) {
+                if (p) {
+                    combinators += L" >+~"[next(4)];
+                    written += combinators.back() == L' ' ? L" " : std::wstring(L" ") + combinators.back() + L" ";
+                }
+                parts[p].tag = next(2) ? tags[next(3)] : L"";
+                parts[p].cls = classes[next(3)];
+                const std::wstring compound = parts[p].tag + (parts[p].cls.empty() ? L"" : L"." + parts[p].cls);
+                written += compound.empty() ? L"*" : compound;
+            }
+            const Sheet one = Read(written + L" { color: red }");
+            const auto selector = SelectorOf(one);
+            if (!selector) {
+                CHECK(false);
+                continue;
+            }
+            for (const Element &e : nodes) {
+                const bool want = Reference(parts, combinators, parts.size() - 1, e);
+                CHECK(Matches(*selector, e, Pseudo::None) == want);
+                ++compared;
+                matched += want;
+            }
+        }
+    }
+    std::printf("  %d element and selector pairs compared, %d matching\n", compared, matched);
+    CHECK(compared == 60 * 40 * 24 && matched > 100);
+}
+
 TEST(css_states_match_hover_active_and_pending) {
     const Sheet s = Read(L"button { opacity: 0.75 } button:hover { opacity: 1 } button:active { scale: 0.9 } button:state(pending) { opacity: 0.4 }");
     Element b = Make(L"button");
@@ -215,6 +355,77 @@ TEST(css_custom_properties_carry_values_down) {
     const Style si = Styled(s, row, L"--ink: #FF00FF", &sp);
     CHECK(si.color == Color::Rgba(1, 0, 1));
 }
+
+// Styling an element takes steps from the evaluation's budget: each selector of the sheet tried, each
+// declaration applied, its own custom properties. Once they are spent nothing from the sheet or the
+// element's own style applies, and the user agent's sheet still does.
+TEST(css_styling_takes_from_the_evaluations_budget) {
+    const Sheet s = Read(L"span, p { color: red; opacity: 0.5; --ink: blue; }");
+    Sources sources;
+    sources.sheet = &s;
+    StyleBudget budget;
+    sources.budget = &budget;
+    const Style a = Compute(Make(L"span"), Pseudo::None, sources, nullptr, false, 0);
+    CHECK(a.color == Color::Rgba(1, 0, 0) && Near(a.opacity, 0.5f) && a.custom && a.custom->count(L"--ink"));
+    // Two selectors tried, three declarations, and nine characters of custom properties.
+    CHECK(budget.left == kStyleSteps - 2 - 3 * kDeclarationSteps - 1);
+    budget.left = 2 + kDeclarationSteps;  // the selectors and the first declaration
+    const Style b = Compute(Make(L"span"), Pseudo::None, sources, nullptr, false, 0);
+    CHECK(b.color == Color::Rgba(1, 0, 0) && b.opacity == 1.0f && !b.custom && budget.left == 0);
+    const Style c = Compute(Make(L"p"), Pseudo::None, sources, nullptr, false, 0);
+    CHECK(c.display == Display::Block && !(c.color == Color::Rgba(1, 0, 0)));
+}
+
+// var() filled in level by level, each level using the one before ten times, grew a value tenfold a
+// level: six levels took 19 s and 1.5 GB for one element. A value past kMaxFilled characters or
+// kMaxFills var() is now invalid at computed-value time, as one whose var() names nothing, and each
+// custom property is filled in once however many read it.
+TEST(css_filling_in_var_is_bounded) {
+    std::wstring text = L".b { --v0: 1px 1px 1px 1px 1px 1px 1px 1px;";
+    for (int i = 1; i <= 6; ++i) text += L" --v" + std::to_wstring(i) + L":" + Repeat(L" var(--v" + std::to_wstring(i - 1) + L")", 10) + L";";
+    text += L" width: var(--v6); }";
+    const Sheet s = Read(text);
+    Sources sources;
+    sources.sheet = &s;
+    std::vector<Error> invalid;
+    auto start = std::chrono::steady_clock::now();
+    const Style b = Compute(Make(L"div", {L"b"}), Pseudo::None, sources, nullptr, false, 0, &invalid);
+    std::printf("  six levels of var(): %.3f s\n", SecondsSince(start));
+    CHECK(SecondsSince(start) < 2.0);
+    // --v2 is 800 lengths after 110 var(); --v3 would take 1110, and be 8000 lengths long.
+    CHECK(b.custom && b.custom->count(L"--v1") && b.custom->count(L"--v2") && !b.custom->count(L"--v3") && !b.custom->count(L"--v6"));
+    CHECK(invalid.size() == 1 && invalid[0].message.find(L"width") == 0);
+
+    // The limits themselves: a value of at most kMaxFilled characters, filled in with at most
+    // kMaxFills var().
+    const std::wstring word(4000, L'a');
+    const Sheet limits = Read(L".c { --a: " + word + L"; --three: " + Repeat(L"var(--a) ", 3) + L"; --five: " + Repeat(L"var(--a) ", 5) +
+                              L"; --one: 1; --many: " + Repeat(L"var(--one) ", kMaxFills) + L"; --more: " + Repeat(L"var(--one) ", kMaxFills + 1) +
+                              L"; --again: var(--many) var(--one); }");
+    sources.sheet = &limits;
+    const Style c = Compute(Make(L"div", {L"c"}), Pseudo::None, sources, nullptr, false, 0);
+    CHECK(c.custom && c.custom->count(L"--three") && c.custom->at(L"--three").size() <= kMaxFilled && !c.custom->count(L"--five"));
+    CHECK(c.custom && c.custom->count(L"--many") && !c.custom->count(L"--more"));
+    CHECK(c.custom && !c.custom->count(L"--again"));  // the var() of what it reads count too
+
+    // Custom properties that read each other round in a circle have no value, nor does one that reads
+    // them, whatever its fallback; one that reads a property not declared takes its fallback.
+    const Sheet circle = Read(L".d { --x: var(--y); --y: var(--x); --z: var(--x, 1px); --w: var(--none, 2px); }");
+    sources.sheet = &circle;
+    const Style d = Compute(Make(L"div", {L"d"}), Pseudo::None, sources, nullptr, false, 0);
+    CHECK(d.custom && !d.custom->count(L"--x") && !d.custom->count(L"--y") && !d.custom->count(L"--z") && d.custom->count(L"--w"));
+
+    // Four hundred properties each reading one of four thousand characters, on one element.
+    std::wstring wide = L".e { --big: " + Repeat(L"1px ", 1000) + L";";
+    for (int i = 0; i < 400; ++i) wide += L" --p" + std::to_wstring(i) + L": var(--big);";
+    const Sheet many = Read(wide + L" width: var(--p1); }");
+    sources.sheet = &many;
+    start = std::chrono::steady_clock::now();
+    const Style e = Compute(Make(L"div", {L"e"}), Pseudo::None, sources, nullptr, false, 0);
+    std::printf("  four hundred var() of one long value: %.3f s\n", SecondsSince(start));
+    CHECK(SecondsSince(start) < 2.0 && e.custom && e.custom->count(L"--p399"));
+}
+
 
 TEST(css_shorthands_expand_and_keywords_reset) {
     const Sheet s = Read(L".a { margin: 1em 2em; border: 0.1em solid red; border-radius: 50%; flex: 1; background: linear-gradient(red, blue), #000; }\n"
