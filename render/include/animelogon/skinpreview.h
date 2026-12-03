@@ -53,6 +53,12 @@ public:
     // the script would have left them; none (nil) unless given, as in the app's previews, which run no
     // scripts (authors' tools and tests, to draw what a script works out).
     void SetScript(const expr::Value &variables) { script_ = variables; }
+    // The pictures a format 2 placement's <picture> settings name, by their "file#..." value, and
+    // whether one with none chosen shows the sample (SkinView::SetPictures): none unless given, so that
+    // such a setting reads as nil (authors' tools and tests, which decode a picture of their own).
+    void SetPictures(std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures, bool samples = false) {
+        pictures_ = std::move(pictures), samples_ = samples;
+    }
     // The glass of the last picture drawn (SkinView::Glasses), in its pixels: over a transparent
     // background it shows nothing of what will be under it, for the caller to draw there.
     const std::vector<SkinView::Glass> &Glasses() const { return glasses_; }
@@ -72,6 +78,8 @@ private:
     bool moving_ = false;
     std::wstring user_;
     expr::Value script_;
+    std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures_;
+    bool samples_ = false;
     std::vector<SkinView::Glass> glasses_;
 };
 

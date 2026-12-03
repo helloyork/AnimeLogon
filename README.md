@@ -16,6 +16,7 @@ can place videos, widgets and other content on it.
 - [x] Custom clock styles
 - [x] Widgets
 - [x] Theme rotation
+- [x] Web wallpapers, Wallpaper Engine's included
 - [ ] Scene wallpapers (HLSL and Lottie)
 
 ## Requirements
@@ -43,8 +44,9 @@ For silent installation and uninstallation, see [Command line](#command-line).
 Lock the computer (<kbd>Win</kbd>+<kbd>L</kbd>) or restart it. The lock screen shows the theme in use
 until you press a key or click, and the Windows sign-in screen appears.
 
-To change it, click a theme in the theme library. Videos, pictures and theme packages
-(.altheme) are added with **Import… > Theme**, and an imported theme is put in use at once.
+To change it, click a theme in the theme library. Videos, pictures, web pages, Wallpaper Engine's
+video and web wallpapers, and theme packages (.altheme) are added with **Import… > Theme**, and an
+imported theme is put in use at once.
 Double-clicking a .altheme file imports it the same way. Widgets are added with
 **Import… > Component** or in the component library, and double-clicking a .alcomp file
 imports one the same way. Select **Customize** on a theme to change its wallpaper and widgets.
@@ -79,7 +81,15 @@ and the number of themes in its menu changed.
 - **Imported videos, pictures and themes are stored on the drive AnimeLogon is installed on:** in
   `%ProgramData%\AnimeLogon` on the drive Windows is on, and in `<drive>:\AnimeLogon\Library` on
   another drive. To use another drive, uninstall AnimeLogon and install it again on that drive.
-  Themes the uninstall keeps stay on the drive they are on.
+  Themes the uninstall keeps stay on the drive they are on. Installed on another drive, AnimeLogon
+  also prepares a web wallpaper being imported there, in `<drive>:\AnimeLogon\Import\`, in a folder
+  of each account's own.
+- **Web wallpapers run web pages on the lock screen and the sign-in screen.** A web wallpaper's page,
+  which may come from the internet as Wallpaper Engine's do, runs in `web.exe`, in a sandbox the lock
+  screen starts for it: an app container with no network access and no access to files but its own,
+  on a desktop of its own, with at most 3 GB of memory and half the processor. The installer puts
+  what draws it, `web.exe` and the Chromium Embedded Framework runtime (about 355 MB), in `web\` in
+  the install folder and lets app containers read it; uninstalling removes it.
 - **The sign-in screen shows after a restart.** **Settings > General > Show the sign-in screen
   after a restart** is on by default: after a restart, such as for a Windows update, Windows no longer
   signs in and locks automatically. The setting is the Windows policy
@@ -112,6 +122,7 @@ programs.
 | Component (format 2: `component.alc` in a folder, packed as `.alcomp`) | What a theme draws over its wallpaper: clocks, dates, battery, now playing, tasks and more. Written as HTML elements styled with CSS, with scripts, network access and interaction. See [Format 2](skills/animelogon-components/reference/format-2.md) and [CSS](skills/animelogon-components/reference/css.md). |
 | Component (format 1: `.xml`, root element `<component>`) | The component format of AnimeLogon 1.0, still imported and used. See [Component format](skills/animelogon-components/reference/component-format.md) and [Component attributes](skills/animelogon-components/reference/attributes.md). |
 | Theme (`theme.xml`) and theme package (`.altheme`) | A theme is a wallpaper and up to 64 components. A theme package is an uncompressed zip file that carries a theme with its wallpaper, component, music and font files. See [Themes and theme packages](skills/animelogon-components/reference/theme-package.md). |
+| Web wallpaper (a folder with a web page; `wallpaper.alweb` in a theme package) | A web page shown live as the wallpaper, as Wallpaper Engine's web wallpapers are, imported from its folder. The page gets its settings as Wallpaper Engine gives them (`settings.xml`, made from Wallpaper Engine's `project.json`) and runs in a sandbox with no network. See [Web wallpapers](skills/animelogon-components/reference/theme-package.md#web-wallpapers-wallpaperalweb). |
 | Scene wallpaper (`.alscene`) | Not imported by the current version. |
 | Plug-in (`.alplugin`) | A scene drawn by a program of its own, which runs as SYSTEM on the sign-in screen and can take over the whole PC. Installed from **Settings › Plug-ins** after a warning and an administrator's approval; nothing verifies who made one. See [Plug-in format](skills/animelogon-plugins/reference/plugin-format.md) and [The engine](skills/animelogon-plugins/reference/engine.md). Contract `1`. |
 
@@ -233,9 +244,10 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 | `%ProgramData%\AnimeLogon\web-runs\` (`<drive>:\AnimeLogon\Library\web-runs\` when installed on another drive) | What a web wallpaper's `web.exe` writes while it runs on the lock screen, a folder for each run, removed when the run ends. |
 | `%ProgramData%\AnimeLogon\settings.ini` | Machine-wide settings: the theme in use, multiple displays, the clock, sound, and the changes made to each theme. One `key = value` per line, holding only ids, choices and typed values, never a path or free text. The keys are described in [settings.h](common/include/animelogon/settings.h). |
 | `%ProgramData%\AnimeLogon\themes\`, `components\`, `wallpapers\` (`<drive>:\AnimeLogon\Library\…` when installed on another drive) | Imported themes, components and wallpapers, and the default theme's wallpaper, which the installer writes. Only administrators can write there, and AnimeLogon writes them in normalized form. |
-| `%ProgramData%\AnimeLogon\files\` (`<drive>:\AnimeLogon\Library\files\` when installed on another drive) | Sound and font files chosen in the app for background music, greetings and text, each kept once under the SHA-256 of its bytes (`<sha256>.wav`, or `.ttf`, `.otf` or `.ttc` as the font file was) with `<sha256>.ini` describing it. A font setting names a font file by that SHA-256. Sound files no theme uses any more are removed; font files stay, for every theme to use, until they are deleted under **Settings › Fonts**, and the themes that used one show the default font instead. Only administrators can write there. |
-| `%ProgramData%\AnimeLogon\stills\` (`<drive>:\AnimeLogon\Library\stills\` when installed on another drive) | For each theme that changes its scene's settings, a still of the scene drawn with them, `<theme id>-<hash>.bmp`, which the lock screen and the sign-in background show before the scene starts. The lock screen draws them itself; only administrators can write there. |
+| `%ProgramData%\AnimeLogon\files\` (`<drive>:\AnimeLogon\Library\files\` when installed on another drive) | Sound, font, picture and video files chosen in the app for background music, greetings, text and web wallpapers' file settings, each kept once under the SHA-256 of its bytes (`<sha256>.wav`; `.ttf`, `.otf` or `.ttc` as the font file was; `.png`, `.jpg`, `.gif`, `.webp`, `.bmp`, `.mp4` or `.webm` as the picture or video was) with `<sha256>.ini` describing it. A font setting, and a web wallpaper's file setting, names a file by that SHA-256; only the web wallpaper's page ever opens a picture or a video there. Sound, picture and video files no theme uses any more are removed; font files stay, for every theme to use, until they are deleted under **Settings › Fonts**, and the themes that used one show the default font instead. Only administrators can write there. |
+| `%ProgramData%\AnimeLogon\stills\` (`<drive>:\AnimeLogon\Library\stills\` when installed on another drive) | For each theme that changes its scene's or web wallpaper's settings, a still of the scene or page drawn with them, `<theme id>-<hash>.bmp`, which the lock screen and the sign-in background show before the scene starts. The lock screen draws them itself; only administrators can write there. |
 | `%ProgramData%\AnimeLogon\plugins\`, `%ProgramData%\AnimeLogon\plugin-runs.ini` | What each installed plug-in's program keeps between screens, a folder for each of its themes (`plugins\<plug-in id>\<theme id>\`), and how each plug-in's program last ended on the lock screen. Written on the lock screen only. |
+| `%ProgramData%\AnimeLogon\scene-health.ini` | How each scene and web wallpaper has fared on the lock screen, `<wallpaper id>=<locks in a row it failed on>,<1 if it failed since someone was last at the desktop, else 0>`. One that failed shows its still until someone has been at the desktop; at 3, until another wallpaper has been shown in its place. Written by the lock screen. |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | How many times in a row each component's backend crashed or ran too long, `<component id>=<count>,<hash>`; at 3 it is not started again until the component changes. Written by the service. |
 | `%ProgramData%\AnimeLogon\frontend-health.ini` | The same for each component's frontend script. Written by the lock screen. |
 | `components\<component id>\keep.data` (in the components folder above) | What a component's frontend script keeps for the next lock screen (`keep`), for each of its placements. Only SYSTEM can read it; written by the lock screen, and removed with the component. |

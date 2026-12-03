@@ -26,7 +26,7 @@ public:
     // The rate the page asks for frames at, which web.exe need not exceed.
     static constexpr int kFps = 30;
 
-    WebPreview() = default;
+    WebPreview();
     ~WebPreview();
     WebPreview(const WebPreview &) = delete;
     WebPreview &operator=(const WebPreview &) = delete;
@@ -51,13 +51,20 @@ public:
     // The areas the page takes clicks in, in fractions of the frame: left, top, right, bottom. None
     // when it declares none (Wallpaper Engine's pages, which take them anywhere).
     std::vector<float> Regions() const;
+    // Plays the page's sound on the default output at `volume`, 0..1 (the lock-screen preview's, as the
+    // logon screen would play it); 0 stops it. False, saying why, when there is no output to play on.
+    bool Hear(float volume, std::wstring *why);
     bool open() const { return host_ != nullptr; }
 
 private:
+    struct Sound;
+
     void Close();
+    void Quiet();
 
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     std::unique_ptr<animelogon::web::Host> host_;
+    std::unique_ptr<Sound> sound_;  // while the page's sound plays; ends before host_ does
     std::wstring scratch_;
     animelogon::websettings::Document document_;
     animelogon::websettings::Values values_;

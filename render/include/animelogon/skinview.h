@@ -75,6 +75,11 @@ public:
     // reads store.* is evaluated again when it is another block than the last given. `pictures` are
     // those its backend made that the block names, by their "picture#..." value (alc::Moment::pictures).
     void SetStore(const expr::Value &store, std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures = nullptr);
+    // The pictures a format 2 placement's <picture> settings name, by their "file#..." value
+    // (alc::Moment::pictures), as the screen read them from the library (files.h LoadPicture); and
+    // whether a <picture> with none chosen shows the sample, which `pictures` then holds under
+    // alc::kSamplePicture (alc::Moment::samples). For the next Tick: it is evaluated again.
+    void SetPictures(std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures, bool samples = false);
     // The ids of the component's secrets filled in (alc::Moment::secrets), for the next Tick.
     void SetSecrets(const std::vector<std::wstring> &secrets);
     // Whether the component's backend is up (service.ready), and the buttons whose call of it has
@@ -625,6 +630,10 @@ private:
     unsigned sessionVersion_ = 0;
     expr::Value store_;
     std::shared_ptr<const std::map<std::wstring, data::Picture>> storePictures_;
+    // SetPictures's, and those and storePictures_ together as an evaluation reads them (Pictures).
+    std::shared_ptr<const std::map<std::wstring, data::Picture>> chosenPictures_, allPictures_;
+    bool samples_ = false;
+    const std::map<std::wstring, data::Picture> *Pictures();
     std::vector<std::wstring> secrets_;
     unsigned storeVersion_ = 0, storeEvaluated_ = 0;
     bool ready_ = false;

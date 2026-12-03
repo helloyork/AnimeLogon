@@ -47,6 +47,7 @@ const Spec kSpecs[] = {
     {L"--switch-off", {}},
     {L"--lock-feed", {}},
     {L"--unlock-feed", {}},
+    {L"--retry-wallpaper", {Arg::WallpaperId}},
 };
 
 // Component and theme ids an import gets: 16 lowercase hex digits, never a built-in's name.
@@ -57,7 +58,7 @@ bool Fits(Arg kind, const std::wstring &value) {
     case Arg::WallpaperId: return IsWallpaperId(value);
     case Arg::ImportedId: return IsImportedId(value);
     case Arg::Dir: return store::IsImportDir(value);
-    case Arg::FileKind: return value == L"audio" || value == L"font" || value == L"image" || value == L"video";
+    case Arg::FileKind: return value == L"audio" || value == L"font" || value == L"image" || value == L"video" || value == L"picture";
     case Arg::FileId: return files::IsFileId(value);
     }
     return false;
@@ -148,6 +149,7 @@ int Execute(const Command &c, const store::Target &t) {
     if (n == L"--switch-on") return SwitchOn();
     if (n == L"--switch-off") return SwitchOff();
     if (n == L"--lock-feed" || n == L"--unlock-feed") return store::SetFeedLock(t, n == L"--lock-feed");
+    if (n == L"--retry-wallpaper") return store::RetryWallpaper(t, c.args.at(0));
     return kBadArgs;
 }
 

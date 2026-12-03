@@ -150,6 +150,11 @@
 .ibody { padding: 0 10px var(--s4); }
 .inote { color: var(--text-3); font-size: 12px; line-height: 18px; }
 .inote .link { font-size: 12px; margin: 0 2px; }
+/* A wallpaper the logon screen stopped after it failed there: what happened, when and why, and a retry. */
+.ihealth { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s2); }
+.ihealth p { margin: 0; overflow-wrap: anywhere; }
+.ihealth .warn { display: flex; align-items: flex-start; gap: var(--s1); color: var(--danger); font-size: 12px; line-height: 18px; }
+.ihealth .warn svg { flex: none; margin-top: 1px; }
 /* A web wallpaper's note among its settings, across the whole row, as its lines are. */
 .pnote { grid-column: 1 / -1; white-space: pre-line; overflow-wrap: anywhere; }
 .ifoot { padding: var(--s1) 10px var(--s5); }

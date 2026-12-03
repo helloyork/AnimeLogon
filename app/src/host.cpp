@@ -1177,8 +1177,9 @@ void Host::RenderPreview(bool live) {
     // displays, where one component can be drawn on several of them.
     if (previewMotion_ && screens_.empty() && library_.settings().components) previewSpectra_ = spectra_.Panels(t);
     Picture p;
+    // The stage: a <picture> with none chosen shows the sample picture.
     if (pictures_.Theme(t, drawnW_, drawnH_, previewLayer_ ? Draw::ComponentsOnly : Draw::Everything, &p, &bounds_,
-                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_))
+                        &screens_, L"", nullptr, L"", &previewSpectra_, &glasses_, true))
         previewBytes_ = previewLayer_ ? Png(p) : Bmp(p);
     ++previewRev_;
 }
@@ -1229,9 +1230,10 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
         *height = std::max<UINT>(16, 4 * (UINT)std::lround((double)*height * drawn / *width / 4));
         *width = drawn;
     }
-    // Only a plugin's program has a sign-in screen to show and sound to play.
+    // Only a plugin's program has a sign-in screen to show; it and a web wallpaper's page have sound to
+    // play, and one that plays it is a preview of its own.
     lock = lock && plugged;
-    audio = audio && lock;
+    audio = audio && (lock || web);
     return id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
            (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
 }
@@ -1259,7 +1261,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
                            headers, pictureBytes);
     for (const WallpaperInfo &w : library_.wallpapers())
         if (w.id == signature && w.kind == WallpaperKind::Web)
-            return WebFrame(id, w, width, height, query, &entry, bytes, bounds, headers, pictureBytes);
+            return WebFrame(id, w, width, height, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds, headers, pictureBytes);
     *pictureBytes = 0;
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
@@ -1520,7 +1522,7 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     return true;
 }
 
-bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query,
+bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query, bool audio,
                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
                     size_t *pictureBytes) {
     *pictureBytes = 0;
@@ -1569,6 +1571,19 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     if (!entry->failed && entry->web->Failed(&why)) {
         entry->failed = true;
         ALOG(L"preview: web wallpaper %s stopped (%s)", w.id.c_str(), why.c_str());
+    }
+    // Its sound, when the theme's music is the wallpaper's own: at the theme's music volume under the
+    // settings' volumes, whether or not the logon screen's sound is on, which the preview's own switch
+    // stands in for.
+    if (audio) {
+        const music::Music m = library_.Music(id);
+        AudioSettings heard = library_.settings().audio;
+        heard.enabled = true;
+        const float gain = !entry->failed && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        if (!entry->web->Hear(gain, &why) && !entry->unheard) {
+            entry->unheard = true;
+            ALOG(L"preview: web wallpaper %s cannot be heard (%s)", w.id.c_str(), why.c_str());
+        }
     }
     // What the logon screen shows when the page cannot draw: the theme's still.
     if (entry->failed) {
@@ -1895,7 +1910,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
             // As the stage shows it: without the panels the page draws moving (RenderPreview).
             if (at < t.components.size() &&
                 pictures_.Theme(t, previewW_, previewH_, layer ? Draw::ComponentsOnly : Draw::Everything, &p, nullptr, &wall,
-                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_))
+                                L"", nullptr, L"", what == L"only" ? nullptr : &previewSpectra_, nullptr, true))
                 body = layer ? Png(p) : Bmp(p);
         }
         type = layer ? L"image/png" : L"image/bmp";
@@ -2385,6 +2400,8 @@ void Host::OnMessage(const json::Value &m) {
         ImportFont(instance, m[L"key"].Str());
     } else if (op == L"removeFont") {
         RemoveFont(m[L"id"].Str());
+    } else if (op == L"retryWallpaper") {
+        RetryWallpaper(m[L"id"].Str());
     } else if (op == L"reset") {
         Edited(library_.Reset(), false, seq);
     } else if (op == L"undo") {
@@ -2675,8 +2692,9 @@ void Host::PickPlugin(const std::wstring &expect) {
 void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     if (jobs.empty() || RefuseWhileBusy()) return;
     for (ImportJob &j : jobs) {
-        // A web wallpaper's staging is as large as its folder: on the install drive where it can be.
-        j.dir = staging::NewImportDir(j.web);
+        // A web wallpaper's staging is as large as its folder, and a theme package may hold one (its
+        // wallpaper.alweb is known only once the package is open): on the install drive where it can be.
+        j.dir = staging::NewImportDir(j.web || IsPackagePath(j.source));
         if (j.dir.empty()) {
             for (const ImportJob &made : jobs)
                 if (!made.dir.empty()) secure::RemoveTree(made.dir);
@@ -3548,6 +3566,17 @@ void Host::RemoveFont(const std::wstring &id) {
             SendPreview(0);
         }
     }
+    SendState();
+}
+
+// A scene or web wallpaper the logon screen stopped after failing there: its failures are forgotten,
+// and the next lock tries it again.
+void Host::RetryWallpaper(const std::wstring &id) {
+    if (RefuseWhileBusy() || !IsWallpaperId(id)) return;
+    const int code = commit::RunElevated(hwnd_, L"--retry-wallpaper " + id);
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.cancelled"));
+    else if (code == commit::kOk) Toast(i18n::Tr("msg.wallpaper_retry"));
+    else Problem(i18n::Tr("msg.wallpaper_retry_failed"));
     SendState();
 }
 

@@ -13,6 +13,7 @@
 #include "animelogon/alcplaces.h"
 #include "animelogon/alctext.h"
 #include "animelogon/bitmap.h"
+#include "animelogon/files.h"
 #include "animelogon/secure.h"
 #include "animelogon/zones.h"
 
@@ -204,8 +205,9 @@ Value FocusTable(const Moment &m) {
 const data::Picture *PictureFor(const std::wstring &value, const Moment &m) {
     std::wstring name;
     if (!IsDataPicture(value, &name)) return nullptr;
-    if (name == L"picture") {
-        // One the component's backend made: the screen loaded the pictures its store names.
+    if (name == L"picture" || name == L"file") {
+        // One the component's backend made, or one the person chose for a <picture> setting: the
+        // screen loaded the pictures its store names and those its settings name.
         if (!m.pictures) return nullptr;
         const auto it = m.pictures->find(value);
         return it != m.pictures->end() && it->second.has() ? &it->second : nullptr;
@@ -216,6 +218,44 @@ const data::Picture *PictureFor(const std::wstring &value, const Moment &m) {
     if (!cover && !m.locked) return nullptr;
     const data::Picture &p = cover ? m.data->cover : m.data->picture;
     return p.has() && DataPictureValue(name, p.id) == value ? &p : nullptr;
+}
+
+// `settings` (a table as SettingsTable makes it) with each <picture> setting as the moment shows it:
+// its "file#..." value while the moment carries that picture's pixels, kSamplePicture for one with
+// none chosen where the moment shows samples and carries the sample's, nil otherwise. The same table
+// when nothing changes.
+Value WithPictures(const Component &c, const Value &settings, const Moment &m) {
+    const expr::Table *top = settings.table();
+    if (!top) return settings;
+    auto carried = [&](const std::wstring &value) {
+        if (!m.pictures) return false;
+        const auto it = m.pictures->find(value);
+        return it != m.pictures->end() && it->second.has();
+    };
+    std::shared_ptr<expr::Table> out;                                // made once a value changes
+    std::map<std::wstring, std::shared_ptr<expr::Table>> groups;    // likewise, each group's table
+    for (const Setting &s : c.settings) {
+        if (s.kind != SettingKind::Picture) continue;
+        const expr::Table *in = s.group.empty() ? top : top->Field(s.group).table();
+        if (!in) continue;
+        const Value v = in->Field(s.name);
+        Value shown;
+        if (v.type() == Value::Type::String && carried(v.string())) shown = v;
+        else if (v.nil() && m.samples && carried(kSamplePicture)) shown = Value::String(kSamplePicture);
+        if (shown.nil() && v.nil()) continue;
+        if (shown.type() == Value::Type::String && v.type() == Value::Type::String && shown.string() == v.string()) continue;
+        if (!out) out = std::make_shared<expr::Table>(*top);
+        if (s.group.empty()) {
+            out->fields[s.name] = shown;
+        } else {
+            std::shared_ptr<expr::Table> &g = groups[s.group];
+            if (!g) g = std::make_shared<expr::Table>(*in);
+            g->fields[s.name] = shown;
+        }
+    }
+    if (!out) return settings;
+    for (auto &[id, g] : groups) out->fields[id] = Value::Of(std::move(g));
+    return Value::Of(std::move(out));
 }
 
 // System's fields by where they come from: the sound and the screen (Reads::system), and the
@@ -321,8 +361,9 @@ public:
         roots_[L"Power"] = PowerTable(m);
         roots_[L"Media"] = MediaTable(m);
         roots_[L"Session"] = SessionTable(m);
-        // A place, in Settings or the Feed, named in the lock screen's language (alcplaces.h).
-        roots_[L"Settings"] = NamedPlaces(c, settings, m.format.locale);
+        // A place, in Settings or the Feed, named in the lock screen's language (alcplaces.h); a
+        // picture there only while the moment carries its pixels.
+        roots_[L"Settings"] = WithPictures(c, NamedPlaces(c, settings, m.format.locale), m);
         // The store block holds what the person fills in on the Feed page, by module id, the
         // component's own data and what its <fetch>es fetched; the markup reads them as Feed, Store
         // and each fetch's id. A fetch made once per setting keeps one entry for each; the placement
@@ -1655,6 +1696,9 @@ Instance::Instance(std::shared_ptr<const Component> component, const std::map<st
                    std::shared_ptr<const Images> images)
     : component_(std::move(component)), images_(std::move(images)) {
     settings_ = SettingsTable(*component_, values);
+    pictures_ = PicturesOf(*component_, settings_);
+    for (const Setting &s : component_->settings)
+        if (s.kind == SettingKind::Picture && !files::IsFileId(EffectiveText(*component_, values, s))) unchosen_ = true;
     for (const Group &g : component_->groups) {
         if (g.preset == Preset::None) continue;
         ReadyMade &made = placements_.presets[g.id];

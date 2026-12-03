@@ -80,7 +80,7 @@ void WebWalls::Prepare(const plan::Plan &plan) {
         r.height = std::max(1, (int)std::lround(r.canvasH * size));
         r.scale = std::clamp((float)(std::max(1u, GetDpiForSystem()) / 96.0 * size), 0.5f, 4.0f);
         if (r.failures >= WallpaperHealth::kMaxFailures)
-            ALOG(L"web: %s disabled after three consecutive failed locks; waiting for a wallpaper change", r.id.c_str());
+            ALOG(L"web: %s disabled after three consecutive failed locks, until another wallpaper takes its place or it is tried again", r.id.c_str());
     }
 }
 
@@ -210,7 +210,7 @@ void WebWalls::Fail(const std::wstring &id, const std::wstring &why) {
         if (r.id == id && r.active && !r.failed) active = true;
     if (!active) return;
     // Counted once a lock, whichever of its runs fails first.
-    const int failures = health_.Blocked(id) ? health_.Failures(id) : health_.Fail(id);
+    const int failures = health_.Blocked(id) ? health_.Failures(id) : health_.Fail(id, why);
     for (size_t i = 0; i < runs_.size(); ++i) {
         Run &r = runs_[i];
         if (r.id != id) continue;
@@ -223,7 +223,7 @@ void WebWalls::Fail(const std::wstring &id, const std::wstring &why) {
     }
     ALOG(L"web: %s stopped (%s); its still for this lock, consecutive failures %d", id.c_str(), why.c_str(), failures);
     if (failures >= WallpaperHealth::kMaxFailures)
-        ALOG(L"web: %s disabled after three consecutive failed locks; waiting for a wallpaper change", id.c_str());
+        ALOG(L"web: %s disabled after three consecutive failed locks, until another wallpaper takes its place or it is tried again", id.c_str());
 }
 
 void WebWalls::FailAll(const std::wstring &why) {

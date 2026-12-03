@@ -10,6 +10,8 @@
 #include "animelogon/alc.h"
 #include "animelogon/alcrender.h"
 #include "animelogon/clock.h"
+#include "animelogon/data.h"
+#include "animelogon/files.h"
 #include "animelogon/text.h"
 
 namespace animelogon::skin {
@@ -423,6 +425,8 @@ bool Suits(const Setting &setting, const AttributeSpec &spec) {
     case SettingKind::Font: return spec.type == Type::Font;
     case SettingKind::Date: return spec.type == Type::Date;
     case SettingKind::Colors: return spec.type == Type::Stops;
+    // Format 1 has no attribute a picture suits.
+    case SettingKind::Picture: return false;
     }
     return false;
 }
@@ -796,6 +800,33 @@ std::shared_ptr<const expr::Value> PreviewStore(const std::wstring &folder) {
         source = g_stores;
     }
     return source && !folder.empty() ? source(folder) : nullptr;
+}
+
+// The picture the library keeps as `id`, for previews (files.h LoadPicture). A library file's id is
+// the hash of its bytes, so a picture read once is kept, and given again while its file is there:
+// the settings app draws its pictures again and again as the person edits.
+bool PreviewPicture(const std::wstring &id, data::Picture *out) {
+    constexpr size_t kKept = 16;  // as many as one theme names at most
+    static std::mutex lock;
+    static std::map<std::wstring, data::Picture> kept;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        const auto it = kept.find(id);
+        if (it != kept.end()) {
+            if (GetFileAttributesW(files::PicturePath(id).c_str()) != INVALID_FILE_ATTRIBUTES) {
+                *out = it->second;
+                return true;
+            }
+            kept.erase(it);
+        }
+    }
+    data::Picture read;
+    if (!files::LoadPicture(id, &read)) return false;
+    std::lock_guard<std::mutex> hold(lock);
+    if (kept.size() >= kKept) kept.clear();
+    kept[id] = read;
+    *out = std::move(read);
+    return true;
 }
 
 // This computer's own regional format, as it comes for its language.
@@ -1893,6 +1924,7 @@ bool IsValue(const Setting &setting, const std::wstring &value) {
     }
     case SettingKind::Text:
         return value.size() <= 128 && std::none_of(value.begin(), value.end(), [](wchar_t c) { return c < 0x20 || c == 0x7F; });
+    case SettingKind::Picture: return value.empty() || files::IsFileId(value);
     }
     return false;
 }
@@ -2214,6 +2246,7 @@ Skin FromFormat2(std::shared_ptr<const alc::Component> component, const std::wst
         case alc::SettingKind::Font: b.kind = SettingKind::Font; break;
         case alc::SettingKind::Date: b.kind = SettingKind::Date; break;
         case alc::SettingKind::Colors: b.kind = SettingKind::Colors; break;
+        case alc::SettingKind::Picture: b.kind = SettingKind::Picture; break;
         case alc::SettingKind::Text:
         case alc::SettingKind::Place: b.kind = SettingKind::Text; break;
         }
@@ -2260,6 +2293,16 @@ Resolved Previewed(const Skin &skin, const Values &values, Sampled &now) {
         : skin.sampled          ? std::make_shared<const expr::Value>(alc::SampleStore(skin.format2->feed))
                                 : PreviewStore(skin.folder);
     now.moment.store = store.get();
+    // The pictures its <picture> settings name, read from the library as the lock screen reads them;
+    // where the skin shows samples, the sample for one with none chosen.
+    std::map<std::wstring, data::Picture> pictures;
+    for (const std::wstring &id : instance.pictures()) {
+        data::Picture p;
+        if (PreviewPicture(id, &p)) pictures[alc::PictureValue(id)] = std::move(p);
+    }
+    if (skin.samples && instance.unchosen()) pictures[alc::kSamplePicture] = data::SamplePhoto();
+    if (!pictures.empty()) now.moment.pictures = &pictures;
+    now.moment.samples = skin.samples;
     Resolved out = instance.Render(now.moment);
     out.images = images;
     return out;

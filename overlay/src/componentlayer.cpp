@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "animelogon/files.h"
 #include "animelogon/log.h"
 #include "animelogon/settings.h"
 
@@ -69,6 +70,9 @@ void ComponentLayer::Release() {
     rate_.clear();
     heldAt_.clear();
     heardStep_.clear();
+    chosen_.clear();
+    unshown_.clear();
+    toldTooMany_ = false;
     d2d_.Reset();
     factory_.Reset();
     device_.Reset();
@@ -99,6 +103,15 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
     view->SetSession(locked_, user_);
+    // The pictures its <picture> settings name, read from the library once for the screen, before
+    // it is first evaluated: what they name never changes while the screen is up.
+    std::shared_ptr<std::map<std::wstring, animelogon::data::Picture>> chosen;
+    for (const std::wstring &id : instance->pictures())
+        if (const animelogon::data::Picture *p = Chosen(id)) {
+            if (!chosen) chosen = std::make_shared<std::map<std::wstring, animelogon::data::Picture>>();
+            (*chosen)[animelogon::alc::PictureValue(id)] = *p;
+        }
+    view->SetPictures(std::move(chosen));
     const int pages = instance->component().pages;
     const animelogon::alc::Paused paused = instance->component().paused;
     view->Set(std::move(instance), style, format);
@@ -114,6 +127,30 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     pending_.emplace_back();
     Added(*index, paused);
     return true;
+}
+
+const animelogon::data::Picture *ComponentLayer::Chosen(const std::wstring &id) {
+    const auto kept = chosen_.find(id);
+    if (kept != chosen_.end()) return &kept->second;
+    if (unshown_.count(id)) return nullptr;
+    const std::wstring shortId = id.substr(0, 8);
+    if (chosen_.size() >= kMaxChosenPictures) {
+        unshown_.insert(id);
+        if (!toldTooMany_)
+            ALOG(L"component: photo %s and any after it are not shown -- the screen shows at most %zu different photos", shortId.c_str(),
+                 kMaxChosenPictures);
+        toldTooMany_ = true;
+        return nullptr;
+    }
+    animelogon::data::Picture p;
+    std::wstring why;
+    if (!(chosenLoader_ ? chosenLoader_(id, &p, &why) : animelogon::files::LoadPicture(id, &p, &why)) || !p.has()) {
+        unshown_.insert(id);
+        ALOG(L"component: photo %s cannot be read (%s)", shortId.c_str(), why.c_str());
+        return nullptr;
+    }
+    ALOG(L"component: photo %s %dx%d from the library", shortId.c_str(), p.width, p.height);
+    return &(chosen_[id] = std::move(p));
 }
 
 void ComponentLayer::Added(size_t view, animelogon::alc::Paused paused) {

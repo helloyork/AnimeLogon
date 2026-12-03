@@ -9,6 +9,8 @@
 #include <cstring>
 
 #include "animelogon/bitmap.h"
+#include "animelogon/files.h"
+#include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
 using Microsoft::WRL::ComPtr;
@@ -337,24 +339,30 @@ Status DecodeImage(const uint8_t *bytes, size_t size, int maxSide, Picture *out,
     return FromBytes(bytes, size, out, why, Keep{true, maxSide, maxPixels});
 }
 
-bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
-               std::wstring *why) {
+Status DecodeChosenPicture(const uint8_t *bytes, size_t size, std::vector<uint8_t> *file, std::wstring *id, Picture *pixels,
+                           std::wstring *why) {
     std::wstring local;
     if (!why) why = &local;
-    png->clear();
-    if (!bgra || width < 1 || height < 1 || width > (int)kMaxSourceSide || height > (int)kMaxSourceSide ||
-        bgraBytes != (size_t)width * (size_t)height * 4) {
-        *why = L"has no pixels of the size it says";
-        return false;
+    file->clear();
+    Picture p;
+    const Status status = DecodeImage(bytes, size, files::kMaxPictureSide, &p, why);
+    if (status != Status::Ok) return status;
+    *file = bitmap::BuildPremultiplied(p.width, p.height, p.bgra.data(), p.bgra.size());
+    if (file->empty() || !files::IsPictureFile(file->data(), file->size(), nullptr, nullptr, why)) {
+        file->clear();
+        if (why->empty()) *why = L"could not be made into a picture the library keeps";
+        return Status::Failed;
     }
-    // Three bytes a pixel: the pictures are opaque, so the fourth would only make the file larger.
-    const size_t rowBytes = (size_t)width * 3;
-    std::vector<uint8_t> bgr(rowBytes * (size_t)height);
-    for (size_t i = 0, o = 0; i < bgraBytes; i += 4, o += 3) {
-        bgr[o] = bgra[i];
-        bgr[o + 1] = bgra[i + 1];
-        bgr[o + 2] = bgra[i + 2];
-    }
+    if (id) *id = Sha256Of(file->data(), file->size());
+    if (pixels) *pixels = std::move(p);
+    return Status::Ok;
+}
+
+namespace {
+
+// `pixels`, rows of `rowBytes` in `format` (24bppBGR or 32bppBGRA), as a PNG.
+bool WritePng(int width, int height, const std::vector<uint8_t> &pixels, size_t rowBytes, WICPixelFormatGUID wanted,
+              std::vector<uint8_t> *png, std::wstring *why) {
     ComScope com;
     const ComPtr<IWICImagingFactory> wic = Factory(why);
     if (!wic) return false;
@@ -362,7 +370,7 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
     ComPtr<IWICBitmapEncoder> encoder;
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> options;
-    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    WICPixelFormatGUID format = wanted;
     if (FAILED(CreateStreamOnHGlobal(nullptr, TRUE, &stream)) ||
         FAILED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) ||
         FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) ||
@@ -383,8 +391,8 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
     values[1].bVal = WICPngFilterAdaptive;
     if (options) options->Write(2, names, values);
     const bool ok = SUCCEEDED(frame->Initialize(options.Get())) && SUCCEEDED(frame->SetSize((UINT)width, (UINT)height)) &&
-                    SUCCEEDED(frame->SetPixelFormat(&format)) && format == GUID_WICPixelFormat24bppBGR &&
-                    SUCCEEDED(frame->WritePixels((UINT)height, (UINT)rowBytes, (UINT)bgr.size(), bgr.data())) &&
+                    SUCCEEDED(frame->SetPixelFormat(&format)) && format == wanted &&
+                    SUCCEEDED(frame->WritePixels((UINT)height, (UINT)rowBytes, (UINT)pixels.size(), const_cast<BYTE *>(pixels.data()))) &&
                     SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
     if (!ok) {
         *why = L"could not be encoded as PNG";
@@ -405,6 +413,57 @@ bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std
     }
     *png = std::move(bytes);
     return true;
+}
+
+bool Sized(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::wstring *why) {
+    if (bgra && width >= 1 && height >= 1 && width <= (int)kMaxSourceSide && height <= (int)kMaxSourceSide &&
+        bgraBytes == (size_t)width * (size_t)height * 4)
+        return true;
+    *why = L"has no pixels of the size it says";
+    return false;
+}
+
+// Three bytes a pixel, the fourth left out: for opaque pictures, which it would only make larger.
+std::vector<uint8_t> Bgr(const uint8_t *bgra, size_t bgraBytes) {
+    std::vector<uint8_t> bgr(bgraBytes / 4 * 3);
+    for (size_t i = 0, o = 0; i < bgraBytes; i += 4, o += 3) {
+        bgr[o] = bgra[i];
+        bgr[o + 1] = bgra[i + 1];
+        bgr[o + 2] = bgra[i + 2];
+    }
+    return bgr;
+}
+
+}  // namespace
+
+bool EncodePng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
+               std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (!Sized(width, height, bgra, bgraBytes, why)) return false;
+    return WritePng(width, height, Bgr(bgra, bgraBytes), (size_t)width * 3, GUID_WICPixelFormat24bppBGR, png, why);
+}
+
+bool EncodePremultipliedPng(int width, int height, const uint8_t *bgra, size_t bgraBytes, std::vector<uint8_t> *png,
+                            std::wstring *why) {
+    std::wstring local;
+    if (!why) why = &local;
+    png->clear();
+    if (!Sized(width, height, bgra, bgraBytes, why)) return false;
+    bool opaque = true;
+    for (size_t i = 3; i < bgraBytes && opaque; i += 4) opaque = bgra[i] == 255;
+    if (opaque) return WritePng(width, height, Bgr(bgra, bgraBytes), (size_t)width * 3, GUID_WICPixelFormat24bppBGR, png, why);
+    // Straight alpha, as PNG holds it: each colour divided by its alpha again, rounded; a wholly
+    // transparent pixel is all zeros.
+    std::vector<uint8_t> straight(bgraBytes);
+    for (size_t i = 0; i < bgraBytes; i += 4) {
+        const unsigned a = bgra[i + 3];
+        for (size_t c = 0; c < 3; ++c)
+            straight[i + c] = a ? (uint8_t)std::min(255u, (bgra[i + c] * 255u + a / 2) / a) : 0;
+        straight[i + 3] = (uint8_t)a;
+    }
+    return WritePng(width, height, straight, (size_t)width * 4, GUID_WICPixelFormat32bppBGRA, png, why);
 }
 
 }  // namespace animelogon::image

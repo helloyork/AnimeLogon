@@ -340,9 +340,9 @@ function LiveComponent({ theme, instance, query, active, onShown, onAnswer }: {
   );
 }
 
-// A plugin's sound in its preview: as the settings' Play sound says, as on the logon screen, until
-// it is turned on or off here; then as it was left while the app is open. Without sound the plugin
-// still talks, with its subtitles, only nothing is heard.
+// A plugin's or a web wallpaper's sound in its preview: as the settings' Play sound says, as on the
+// logon screen, until it is turned on or off here; then as it was left while the app is open. Without
+// sound the plugin still talks, with its subtitles, only nothing is heard.
 let soundChosen: boolean | null = null;
 
 // Where the sketch's controls are in `frame`, for a plugin's program to keep clear of them as it
@@ -383,6 +383,8 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
   // Its pointer and its sound only where things may move; a web wallpaper's page has the pointer while
   // the lock screen's content takes input.
   const live = (plugin || (web && !!s.lib?.settings.componentInput)) && motion();
+  // A web wallpaper's page plays its sound wherever it moves, whether or not it has the pointer.
+  const hears = (plugin && live) || (web && motion());
   // A web wallpaper whose theme lets it take clicks, while the lock screen's content takes input at
   // all: a press no component takes goes to its page where the page takes clicks (`regions`, in
   // fractions of the frame; none: anywhere), and does not wake it. Touch and a pen near the bottom
@@ -592,7 +594,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           )}
           {scene && (
             <SceneFrames theme={id} width={w} height={ratio ? h : 0} moving={motion() && !t.sceneStatic} onFrame={() => setStarted(true)}
-              style={fade(started, 0)} lock={plugin} audio={plugin && live && sound} paused={plugin && woke} front={plugin ? characters : undefined}
+              style={fade(started, 0)} lock={plugin} audio={hears && sound} paused={plugin && woke} front={plugin ? characters : undefined}
               query={live ? point : undefined} onRegions={web ? r => { regions.current = r; } : undefined} />
           )}
           {/* A component shown live goes where its first panel is, so that it lies under and over the
@@ -611,9 +613,9 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       </div>
       <div className="lock-hint">{woke ? tr('lock.hint.awake') : tr('lock.hint.wake')}</div>
       <div className="lock-actions">
-        {/* Turning it on or off starts the program again: it can only be asked for at its start. A
-            web wallpaper's page plays no sound here. */}
-        {plugin && live && (
+        {/* Turning it on or off starts the program, or the page, again: a plugin's program can only be
+            asked for it at its start. */}
+        {hears && (
           <Button size="sm" icon={sound ? <Speaker216Regular /> : <SpeakerMute16Regular />} aria-pressed={sound}
             onPointerDown={e => e.stopPropagation()} onClick={() => { soundChosen = !sound; setSound(soundChosen); }}>
             {tr(sound ? 'lock.sound.off' : 'lock.sound.on')}

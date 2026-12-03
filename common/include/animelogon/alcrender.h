@@ -26,7 +26,9 @@
 //             in the clock's style; not for an all-day one), dayname, today; while locked.
 //   Focus     active (a focus session runs) and doNotDisturb; while locked.
 //   Settings  the placement's values for the component's settings (alc::ValueOf); a place, here and
-//             in the Feed, named in the clock's language (alcplaces.h).
+//             in the Feed, named in the clock's language (alcplaces.h). A <picture> is the data
+//             picture "file#<id>" while the moment carries its pixels (Moment::pictures), nil
+//             otherwise.
 //   Component page, the placement's page on the screen (from 1), and pages (<meta pages>).
 //   Pointer   inside a panel: x and y, where the pointer is as shares of that panel's box (0,0 its
 //             top left, 1,1 its bottom right, beyond them outside it). Only while the pointer is
@@ -85,8 +87,15 @@ struct Moment {
     // the rest; null: none filled in.
     const std::vector<std::wstring> *secrets = nullptr;
     // The pictures its backend made that the store names ("picture#..." values, IsDataPicture), as the
-    // screen read them (componentdata.h ReadPictureFile), by that value; null: none.
+    // screen read them (componentdata.h ReadPictureFile), and those its <picture> settings name
+    // ("file#<library id>", PictureValue), as the screen read them from the library (files.h
+    // LoadPicture), by that value; null: none. A <picture> setting whose picture is not among them reads
+    // as nil.
     const std::map<std::wstring, data::Picture> *pictures = nullptr;
+    // Whether a <picture> setting with none chosen reads as kSamplePicture, whose pixels `pictures`
+    // then holds under that value: the component library's card and the theme page's stage, which show
+    // a component before a picture is chosen for it. Never on the lock screen or its previews.
+    bool samples = false;
     // Whether its backend is up (service.ready), and the <button>s whose call has not been answered
     // yet, by key: they take their pending: attributes.
     bool ready = false;
@@ -203,6 +212,12 @@ public:
     const Reads &reads() const { return reads_; }
     const Component &component() const { return *component_; }
     const Images *images() const { return images_.get(); }
+    // The library ids of the pictures this placement's <picture> settings name (PicturesOf): what the
+    // screen reads from the library for it, under their "file#..." values (Moment::pictures).
+    const std::vector<std::wstring> &pictures() const { return pictures_; }
+    // Whether it has a <picture> setting with none chosen, which the component library's card and the
+    // theme page's stage show the sample in (Moment::samples).
+    bool unchosen() const { return unchosen_; }
 
     // A ready-made group as this placement has it: what it is, and each of its settings' values in
     // effect by the attribute it is drawn as (PresetAttribute).
@@ -222,6 +237,8 @@ private:
     std::shared_ptr<const Component> component_;
     std::shared_ptr<const Images> images_;
     expr::Value settings_;  // a table, as SettingsTable makes it
+    std::vector<std::wstring> pictures_;
+    bool unchosen_ = false;
     // For each <fetch> made once per setting, the entry under its id this placement reads
     // (SourceKeys, StoreView).
     std::vector<std::pair<std::wstring, std::wstring>> views_;

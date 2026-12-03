@@ -26,7 +26,7 @@ with sliders, `format2-media` plays, pauses and seeks,
 `format2-chime` chimes on the hour and clicks when pressed, `format2-system` shows how busy the machine is, with a chart of the last minute, its network and Caps Lock,
 `format2-reflection` stands a spectrum on glass with a reflection the person can change,
 `format2-animated` plays one part of a Lottie animation while music plays and another while it is paused,
-`format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer,
+`format2-cover` shows the cover of what plays cut to a circle and the account picture of the person who locked the computer; a picture the person chooses for a placement is a `<picture>` setting, see Kinds of setting in the reference,
 `format2-battery-ring` fills an SVG ring with the charge,
 `format2-todo` shows tasks the person writes on the Component data page: data the person keeps belongs in `<feed>`, not in settings,
 `format2-todo-backend` lets the lock screen tick those tasks through a background script; write one only when the lock screen must change data or fetch it, see The background script in the reference,
@@ -177,7 +177,8 @@ skin_preview wallpaper.jpg out.png --skin my-clock.xml --data sample size=12
 `skin_preview` draws the component over any picture. `--data sample` fills battery and media with
 sample values (`paused`, `charging`, `mains`, `idle` show other states); `--time 21:41`,
 `--date 2027-01-01`, `--hours 12` and `--locale ja-JP` set the clock; `setting=value` and
-`p1.l1.t1.weight=300` set settings and adjustments. Look at the picture before you deliver.
+`p1.l1.t1.weight=300` set settings and adjustments; `--picture photo=me.jpg` gives a format 2
+`<picture>` setting an image file, as if the person had chosen it. Look at the picture before you deliver.
 
 A format 2 component with a background script, `<fetch>` sources, an interface script, Feed modules,
 a namespace or network addresses is developed with `alc dev`: it runs the scripts and the sources in
