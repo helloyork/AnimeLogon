@@ -2945,10 +2945,13 @@ std::vector<SkinView::Bound> SkinView::Bounds(size_t slot) const {
     return out;
 }
 
-std::vector<D2D1_RECT_F> SkinView::PanelBoxes(size_t slot) const {
-    std::vector<D2D1_RECT_F> out;
+std::vector<SkinView::Bound> SkinView::PanelBoxes(size_t slot) const {
+    std::vector<Bound> out;
     if (slot < slots_.size())
-        for (const Built &b : slots_[slot].panels) out.push_back(b.bounds.empty() ? D2D1_RECT_F{} : b.bounds.front().rect);
+        for (const Built &b : slots_[slot].panels) {
+            out.push_back(b.bounds.empty() ? Bound{} : b.bounds.front());
+            if (out.back().rotate == 0.0f) out.back().frame = out.back().rect;
+        }
     return out;
 }
 

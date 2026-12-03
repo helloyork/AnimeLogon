@@ -186,9 +186,10 @@ public:
         bool drawn = false;
     };
     std::vector<Region> Regions(size_t slot) const;
-    // Each panel last drawn in `slot`, in the order drawn (skin::Resolved::panels), as its whole box
-    // in the target's pixels; an empty rectangle for one that drew nothing.
-    std::vector<D2D1_RECT_F> PanelBoxes(size_t slot) const;
+    // Each panel last drawn in `slot`, in the order drawn (skin::Resolved::panels), as its bound in
+    // the target's pixels: all it covers, and its box as if not turned with how far it is turned
+    // (Bound::frame, rotate); an empty one for a panel that drew nothing.
+    std::vector<Bound> PanelBoxes(size_t slot) const;
     // Everything the panels last drawn in `slot` can touch -- their ink, shadows and backdrops --
     // in the target's pixels. False when nothing was drawn.
     bool Reach(size_t slot, D2D1_RECT_F *area) const;
