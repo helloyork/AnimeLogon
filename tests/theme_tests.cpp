@@ -330,6 +330,81 @@ TEST(ThemeEditedByOverrides) {
     CHECK(theme::Parse(text, theme::Form::Installed, &back, nullptr) && back.components.size() == 64);
 }
 
+// AnimeLogon 1.0 reads format 1 alone, and calls anything else in theme.xml damaged: a theme it cannot
+// read says format 2, so that it says the theme needs a newer AnimeLogon instead.
+TEST(ThemeSaysFormat2WhereverOneDotZeroCannotReadIt) {
+    auto format = [](const theme::Theme &t, theme::Form form = theme::Form::Package) {
+        const std::string text = theme::Normalize(t);
+        theme::Theme back;
+        // Whatever it says, it is read back as it was.
+        CHECK(theme::Parse(text, form, &back, nullptr) && theme::Normalize(back) == text);
+        return text.find("format=\"2\"") != std::string::npos ? 2 : text.find("format=\"1\"") != std::string::npos ? 1 : 0;
+    };
+    auto instance = [](const std::wstring &id, const std::wstring &ref, skin::Values sets = {}) {
+        return theme::Instance{id, ref, true, std::move(sets)};
+    };
+    // What 1.0 reads: its five built-in components, a format 1 component file, an installed one, and
+    // keys that are setting ids or adjustment keys of a format 1 component.
+    theme::Theme plain;
+    plain.name = L"plain";
+    plain.wallpaper = L"wallpaper.png";
+    plain.components = {instance(L"clock", L"clock", {{L"color", L"#FFFFFF"}, {L"shade", L"off"}, {L"p1.anchor", L"top"},
+                                                      {L"p1.l1.t1.size", L"1.2"}, {L"p1.s1.blur", L"0.1"}, {L"p1.b.padding-x", L"1"},
+                                                      {L"p12.l3.r2.track-opacity", L"0.5"}, {L"p1.l1.a1.idle-opacity", L"0"},
+                                                      {L"p1.l2.gap", L"1"}, {L"size", L"8"}, {L"position", L"bottom-left"}}),
+                        instance(L"battery", L"battery"), instance(L"media", L"media"), instance(L"countdown", L"countdown"),
+                        instance(L"spectrum", L"spectrum"), instance(L"mine", L"components/mine.xml", {{L"words-2", L"x"}})};
+    CHECK(format(plain) == 1);
+    // The scene 1.0 refuses with a message of its own, and goes on saying 1.
+    theme::Theme scene = plain;
+    scene.wallpaper = L"wallpaper.alscene";
+    CHECK(format(scene) == 1);
+
+    // A web wallpaper.
+    theme::Theme web = plain;
+    web.wallpaper = L"wallpaper.alweb";
+    CHECK(format(web) == 2);
+    // A format 2 component.
+    theme::Theme alcomp = plain;
+    alcomp.components.push_back(instance(L"new", L"components/new.alcomp"));
+    CHECK(format(alcomp) == 2);
+    // Every built-in component but 1.0's five.
+    int others = 0;
+    for (const std::wstring &id : BuiltInComponents()) {
+        theme::Theme t = plain;
+        t.components = {instance(L"one", id)};
+        const bool known = id == L"clock" || id == L"battery" || id == L"media" || id == L"countdown" || id == L"spectrum";
+        CHECK(format(t) == (known ? 1 : 2));
+        others += !known;
+    }
+    CHECK(others > 0);
+    // A key 1.0 does not take: format 2's setting keys, with a group before them or a `_` in them, which
+    // are all a theme takes that 1.0 does not.
+    for (const wchar_t *key : {L"time.size", L"shade_strength", L"shadow.opacity", L"animation.delay", L"q1.size",
+                               L"backdrop.padding_x", L"a_b"}) {
+        CHECK(theme::IsSetKey(key));
+        theme::Theme t = plain;
+        t.components[0].sets[key] = L"1";
+        CHECK(format(t) == 2);
+        // The same key on a component that is not built in.
+        t = plain;
+        t.components[5].sets[key] = L"1";
+        CHECK(format(t) == 2);
+    }
+    // What 1.0 refused as a key no theme holds now either.
+    const std::wstring tooLong(33, L'a');
+    for (const wchar_t *key : {L"p1.width", L"p1.l1.t1.outline", L"p1.b.blur", L"p1.l1.t1.value", L"p1.when", L"p0.size",
+                               L"p100.size", L"p1.l1.x1.size", L"p1.s1.spread", L"Size", L"p1.l1.t1.size.x", tooLong.c_str()})
+        CHECK(!theme::IsSetKey(key));
+    theme::Theme longest = plain;
+    longest.components[0].sets[std::wstring(32, L'a')] = L"1";
+    CHECK(format(longest) == 1);
+    // The theme that comes with AnimeLogon, which sets the clock's shadow, and so any copy of it.
+    CHECK(format(theme::Default(), theme::Form::Installed) == 2);
+    // Format 1 itself is not narrowed: a theme that says 1 with any of these is read as before.
+    CHECK(Parses(Theme(kWallpaper + "<component id=\"c\" ref=\"clock\"><set key=\"time.size\" value=\"1\"/></component>")));
+}
+
 // theme.<id>.order puts a theme's instances in another order, the one drawn at the bottom first.
 TEST(ThemeEditedDrawsInstancesInTheOrderGiven) {
     theme::Theme t;

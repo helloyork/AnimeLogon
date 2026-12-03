@@ -82,7 +82,7 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 | 场景壁纸（`.alscene`） | 当前版本不导入。 |
 | 插件（`.alplugin`） | 由插件自己的程序绘制的场景。该程序在登录界面上以 SYSTEM 身份运行，可以控制整台电脑。在「设置 › 插件」中经过警告和管理员批准后安装；AnimeLogon 不验证插件由谁制作。见[插件格式](skills/animelogon-plugins/reference/plugin-format.md)和[插件程序](skills/animelogon-plugins/reference/engine.md)（英文）。契约版本 `1`。 |
 
-格式 2 的组件，以及带背景音乐、焦点、非默认交叉淡化或超过 8 个组件的主题，写作 `format="2"`；其余格式的版本为 `format="1"`。AnimeLogon 拒绝无法识别的元素和属性，因此使用了较新版本所增加内容的文件，无法在较早的版本中导入。
+格式 2 的组件，以及带背景音乐、焦点、非默认交叉淡化或超过 8 个组件的主题，写作 `format="2"`。AnimeLogon 1.0 无法读取的主题也写作 `format="2"`：使用网页壁纸、格式 2 的组件、1.0 的五个内置组件（`clock`、`battery`、`media`、`countdown`、`spectrum`）以外的内置组件（`parser builtin` 列出全部内置组件），或格式 2 组件的设置键的主题。其余文件写作 `format="1"`。AnimeLogon 拒绝无法识别的元素和属性，因此使用了较新版本所增加内容的文件，无法在较早的版本中导入。
 
 ### 编写组件
 

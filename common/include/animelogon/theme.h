@@ -36,7 +36,11 @@
 //   Whether the component takes it is checked when the theme is resolved, not here.
 // - `format` is 1, or 2 for a theme with <music>, a focal point, a wallpaper crossfade other than 1 or more than 8
 //   components: a theme written with any of them says 2, so that an AnimeLogon from before them
-//   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads. `name` (1 to 40 characters) and `author` (0 to
+//   calls it a theme for a newer AnimeLogon rather than a damaged one; one without says 1, which every AnimeLogon reads.
+//   Normalize also writes 2 for anything else AnimeLogon 1.0 cannot read: a web wallpaper, a format 2
+//   component, a built-in component other than its five (clock, battery, media, countdown, spectrum),
+//   or a <set> key that is neither a setting id nor an adjustment key of a format 1 component as 1.0
+//   knew them. Parse takes either format with any of these. `name` (1 to 40 characters) and `author` (0 to
 //   40) are shown only in the settings app, never on the logon screen.
 // - The file is at most 64 KB, and so is its normalised form; unknown elements and attributes
 //   are refused.

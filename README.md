@@ -127,7 +127,10 @@ programs.
 | Plug-in (`.alplugin`) | A scene drawn by a program of its own, which runs as SYSTEM on the sign-in screen and can take over the whole PC. Installed from **Settings › Plug-ins** after a warning and an administrator's approval; nothing verifies who made one. See [Plug-in format](skills/animelogon-plugins/reference/plugin-format.md) and [The engine](skills/animelogon-plugins/reference/engine.md). Contract `1`. |
 
 A format 2 component, and a theme with background music, a focal point, a crossfade other than the
-default or more than 8 components, say `format="2"`; every other file says `format="1"`. AnimeLogon refuses elements and attributes it does not
+default or more than 8 components, say `format="2"`. So does a theme AnimeLogon 1.0 cannot read: one
+with a web wallpaper, a format 2 component, a built-in component other than 1.0's five (`clock`,
+`battery`, `media`, `countdown`, `spectrum`; `parser builtin` lists them all) or a setting key of a
+format 2 component. Every other file says `format="1"`. AnimeLogon refuses elements and attributes it does not
 recognize, so a file that uses something added in a later version cannot be imported by an
 earlier one.
 
