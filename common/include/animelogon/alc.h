@@ -232,6 +232,8 @@ constexpr size_t kMaxListSamples = 20;
 //   <var><number id="page" default="1"/></var> each placement's variables, read and written by name
 //                                             in its frontend script and read by name in its markup,
 //                                             kept across lock screens
+// A <fetch> in <var> declares a variable too, one that holds what it fetches (Source::variable); it is
+// one of the component's sources, not one of these entries.
 // A key holds what its entry declares, nothing else: a write of another type, or of a key no entry
 // declares, is refused (IsEntryValue). A Store key and a Feed module never share an id.
 struct Entry {
@@ -445,11 +447,19 @@ constexpr size_t kMaxSignals = 32;
 // Data a component fetches without a script of its author's. AnimeLogon's own backend program fetches
 // each while a signed-in person's lock screen is up -- never on the start-up screen -- from an address
 // the component declares in <permissions>, through the same network process as a script's fetch:
-//   <fetch id="wx" type="json" every="30m" url="https://...?lat={Settings.where.lat}">
+//   <fetch id="wx" type="json" every="30m" url="https://...?lat={Settings.where.lat}" handler={onWeather}>
 //     <header name="Authorization" value="Bearer {Secret.token}"/>
 //   </fetch>
-// The whole result is read by its id, in the markup and in both scripts: {wx.current.temperature_2m}.
-// What it is, by type:
+// Its id is no name of its own. The result goes where the component says:
+//   handler={fn}   a function of the frontend script, which each placement calls with its own result:
+//                  once its script's first run ends (with the result kept from before, if any), then
+//                  each time a new one comes. It keeps what it needs in <var> or the Store.
+//   in <var>       <var><fetch id="wx" .../></var> declares a variable, wx, that holds the result: the
+//                  markup and the frontend script read it by name, nothing sets it, and it needs no
+//                  script. It may have a handler too.
+// One with neither is the backend script's, which reads it with Fetch.<id>.of(instance); without a
+// backend script nothing would read it, and the file is refused.
+// What a result is, by type:
 //   json    the answer as Lua tables
 //   text    the answer as text, cut to `max` characters (64 KB at most)
 //   xml     the document as xml.decode gives it
@@ -490,6 +500,8 @@ struct SourcePart {
 struct Source {
     SourceKind kind = SourceKind::Json;
     std::wstring id;
+    std::wstring handler;   // a function of the frontend script, by its name; empty for none
+    bool variable = false;  // written in <var>: the variable `id` holds its result
     std::wstring url;  // as written
     std::vector<SourcePart> address;
     std::vector<std::pair<std::wstring, std::vector<SourcePart>>> headers;  // name, value

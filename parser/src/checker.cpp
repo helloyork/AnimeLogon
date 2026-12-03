@@ -777,8 +777,13 @@ void CheckFormat2Files(const Files &files, Report *r, std::wstring *summary, std
         const std::wstring often = every >= 86400 && std::fmod(every, 86400) == 0 ? Format(L"%gd", every / 86400)
                                    : every >= 3600 && std::fmod(every, 3600) == 0  ? Format(L"%gh", every / 3600)
                                                                                    : Format(L"%gm", every / 60);
+        // Where what it fetched goes: its variable, its handler, the backend script.
+        std::wstring to;
+        if (src.variable) to = L"read as " + src.id;
+        if (!src.handler.empty()) to += (to.empty() ? L"given to " : L" and given to ") + src.handler;
+        if (to.empty()) to = L"read by the backend script with Fetch." + src.id + L".of(instance)";
         std::wstring line = L"its <fetch> " + src.id + L" fetches " + kKinds[(int)src.kind] + L" from " + src.url + L" every " + often +
-                            L" while a person's lock screen is up (never on the start-up screen), read as " + src.id;
+                            L" while a person's lock screen is up (never on the start-up screen), " + to;
         if (alc::UsesSettings(src)) line += L", once for each different setting among the placements (each placement reads its own)";
         r->Note(L"component.alc", line + L"; Fetch." + src.id + L" says when it was updated and checked, and why it failed");
     }

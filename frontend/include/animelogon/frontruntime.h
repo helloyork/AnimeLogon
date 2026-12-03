@@ -25,6 +25,11 @@
 //                        not declare fails where it is called
 //   a <signal>'s handler    the function it names, handler(value), when the backend sends
 //                        Signals.<name>(value) to this placement or to all
+//   a <fetch>'s handler     the function it names, handler(result), with this placement's result:
+//                        once the script's first run ends (the result kept from before, if there is
+//                        one), then once for each new result
+//   a <fetch> in <var>   the variable it is, read by its id, which the script cannot set; Fetch.<id>
+//                        says how fetching went, for every <fetch>
 //   onChange(fn)         fn(object) when "Feed", "Store", "Session" or a data part ("Battery") changed
 //   every(s, fn), after(s, fn)   fn every s seconds, or once after s seconds (s at least 1)
 //   json.decode/encode; xml.decode, rss.decode, ics.decode (luaenv.h)
@@ -146,9 +151,12 @@ private:
     static int ServiceCall(lua_State *L);
     static int ReadOnly(lua_State *L);
     static int ProxyIndex(lua_State *L);
-    // Sets the globals of the <fetch>es' results, each by its id, and Fetch, from this placement's
+    // Sets Fetch and the variables of the <fetch>es in <var>, each by its id, from this placement's
     // entries of the store block.
     void SetFetches();
+    // Calls each <fetch>'s handler with this placement's result, once for each result (handled_),
+    // once the script has started.
+    void FetchHandlers();
     static int MethodCall(lua_State *L);
     static int Pairs(lua_State *L);
     static int Length(lua_State *L);
@@ -175,6 +183,8 @@ private:
     luaenv::WriteCheck feedCheck_, storeCheck_, varCheck_;
     expr::Value data_, store_;  // the data and the store block as last given, to see what changed
     expr::Value settings_;      // the placement's settings, which pick its entry of a fetch made per setting
+    expr::Value fetched_;       // this placement's entry of each <fetch>, by id: {value, updated, checked, error}
+    std::map<std::wstring, expr::Value> handled_;  // by <fetch> id, `updated` of the result its handler last had
     bool ready_ = false;
     std::map<std::string, int> proxies_;               // global name -> the proxy, by reference
     std::vector<Timer> timers_;
