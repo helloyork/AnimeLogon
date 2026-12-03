@@ -228,6 +228,20 @@ TEST(WebImportCountsVideoAndSoundItCannotPlay) {
     CHECK(Put(root + L"\\g.mp4", Mp4With("hvc1").substr(0, 30)));  // cut short: read as far as it goes
     const std::vector<std::string> paths = {"a.mp4", "b/c.MP4", "d.m4a", "e.aac", "f.webm", "g.mp4", "missing.mp4"};
     CHECK(staging::UnplayableMedia(root, paths) == 3);
+    // Empty boxes before the movie: a few are looked past; a file of nothing but them is not read to
+    // its end (a hundred million reads for a gigabyte of them), and what is past the limit is taken
+    // as playable.
+    const std::string empty("\0\0\0\x08" "free", 8);
+    std::string few, many;
+    for (int i = 0; i < 1000; ++i) few += empty;
+    many.reserve(150000 * 8 + 200);
+    for (int i = 0; i < 150000; ++i) many += empty;
+    CHECK(Put(root + L"\\few.mp4", few + Mp4With("avc1")));
+    CHECK(Put(root + L"\\many.mp4", many + Mp4With("avc1")));
+    const ULONGLONG t0 = GetTickCount64();
+    CHECK(staging::UnplayableMedia(root, {"few.mp4"}) == 1);
+    CHECK(staging::UnplayableMedia(root, {"many.mp4"}) == 0);
+    CHECK(GetTickCount64() - t0 < 10000);
     secure::RemoveTree(root);
 }
 
@@ -483,7 +497,13 @@ window.wallpaperPropertyListener = { applyUserProperties: function (p) {
     uint8_t b = 0, g = 0, rr = 0;
     CHECK(Middle(Get(dir + L"\\wallpaper\\still.bmp"), &b, &g, &rr));
     if (r.warning.empty()) CHECK(b > 240 && g < 16 && rr < 16);
-    else CHECK(b < 16 && g < 16 && rr > 240 && r.warning == i18n::Tr("web_import.no_still"));
+    // Told why: without the runtime, that it is not there; with it, that the page drew nothing in time,
+    // that web.exe stopped, or that there was no graphics card to draw with.
+    else if (!canDraw) CHECK(b < 16 && g < 16 && rr > 240 && r.warning == i18n::Tr("web_import.no_still_runtime"));
+    else
+        CHECK(b < 16 && g < 16 && rr > 240 &&
+              (r.warning == i18n::Tr("web_import.no_still") || r.warning == i18n::Tr("web_import.no_still_stopped") ||
+               r.warning == i18n::Tr("web_import.no_still_device")));
     if (canDraw && !r.warning.empty()) std::printf("  web.exe did not draw the page (a machine without a graphics card?)\n");
     if (!(b > 240 && g < 16 && rr < 16) && !(b < 16 && g < 16 && rr > 240)) std::printf("  the still shows %u,%u,%u (B,G,R)\n", b, g, rr);
     WallpaperInfo info;
@@ -575,11 +595,16 @@ TEST(WallpaperEnginesWebWallpapersImportAndReadBack) {
         const std::vector<uint8_t> still = Get(at + L"\\still.bmp");
         CHECK(bitmap::ReadSize(still.data(), still.size(), still.size(), &width, &height) && width == info.width && height == info.height);
         ++imported;
-        drawn += r.warning.find(i18n::Tr("web_import.no_still")) == std::wstring::npos;
+        // Not drawn, the warning says why: one of the web_import.no_still* texts.
+        const bool shown = r.warning.find(i18n::Tr("web_import.no_still")) == std::wstring::npos &&
+                           r.warning.find(i18n::Tr("web_import.no_still_stopped")) == std::wstring::npos &&
+                           r.warning.find(i18n::Tr("web_import.no_still_device")) == std::wstring::npos &&
+                           r.warning.find(i18n::Tr("web_import.no_still_runtime")) == std::wstring::npos;
+        drawn += shown;
         // Names and warnings as UTF-8: the C runtime's %ls stops at the first character its locale lacks.
         std::printf("  %-12ls %5u files %8.1f MB, %3zu settings, %dx%d %s, %5.1f s  %s%s\n", fd.cFileName, info.webFiles,
                     info.webBytes / 1048576.0, d.settings.size(), width, height,
-                    r.warning.find(i18n::Tr("web_import.no_still")) == std::wstring::npos ? "drawn" : "NOT drawn", took / 1000.0,
+                    shown ? "drawn" : "NOT drawn", took / 1000.0,
                     ToUtf8(info.name).c_str(), r.warning.empty() ? "" : ToUtf8(L" -- " + r.warning).c_str());
         // The stills, to look at, where the run asks for them (ANIMELOGON_WEB_IMPORT_STILLS).
         wchar_t keep[MAX_PATH]{};

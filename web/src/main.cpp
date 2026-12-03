@@ -73,6 +73,7 @@ struct Handoff {
     ComPtr<ID3D11Query> done;
     LONG64 sequence = 0;
     UINT next = 0;
+    unsigned unopened = 0;  // Chromium's frames that could not be opened here
 
     bool Open(LUID luid, HANDLE textures[ipc::kTextures]) {
         ComPtr<IDXGIFactory1> factory;
@@ -118,7 +119,17 @@ struct Handoff {
     // the graphics card first.
     void Accelerated(HANDLE shared) {
         ComPtr<ID3D11Texture2D> source;
-        if (FAILED(device1->OpenSharedResource1(shared, IID_PPV_ARGS(&source)))) return;
+        if (const HRESULT hr = device1->OpenSharedResource1(shared, IID_PPV_ARGS(&source)); FAILED(hr)) {
+            // Chromium drew on another graphics card than the parent's (it did not take the one
+            // --use-adapter-luid names): no frame of it can reach the parent. Said once, so that the
+            // parent's log can tell why the page shows nothing.
+            if (!unopened++) {
+                wchar_t text[96];
+                swprintf_s(text, L"Chromium's frames could not be opened on the parent's graphics card (0x%08lX)", (unsigned long)hr);
+                Error(text);
+            }
+            return;
+        }
         const UINT i = Take();
         if (i == ipc::kTextures) {
             InterlockedIncrement64(&g_block->dropped);
