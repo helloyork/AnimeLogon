@@ -90,6 +90,20 @@
 }
 /* A larger place to grab than the mark itself. */
 .handle::before { content: ""; position: absolute; inset: -5px; }
+/* The knob a component's panel is turned by, above the middle of its box on a stem; it turns with
+   the box. */
+.handle.turn { left: calc(50% - 5px); top: -34px; width: 10px; height: 10px; border-radius: 50%; cursor: grab; }
+.handle.turn:active { cursor: grabbing; }
+.turn-stem {
+  position: absolute;
+  left: calc(50% - .5px);
+  top: -24px;
+  width: 1px;
+  height: 24px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, .35);
+  pointer-events: none;
+}
 .marks { position: absolute; inset: 0; z-index: 3; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .readout {
   position: absolute;
@@ -136,6 +150,11 @@
 .ibody { padding: 0 10px var(--s4); }
 .inote { color: var(--text-3); font-size: 12px; line-height: 18px; }
 .inote .link { font-size: 12px; margin: 0 2px; }
+/* A wallpaper the logon screen stopped after it failed there: what happened, when and why, and a retry. */
+.ihealth { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s2); }
+.ihealth p { margin: 0; overflow-wrap: anywhere; }
+.ihealth .warn { display: flex; align-items: flex-start; gap: var(--s1); color: var(--danger); font-size: 12px; line-height: 18px; }
+.ihealth .warn svg { flex: none; margin-top: 1px; }
 /* A web wallpaper's note among its settings, across the whole row, as its lines are. */
 .pnote { grid-column: 1 / -1; white-space: pre-line; overflow-wrap: anywhere; }
 .ifoot { padding: var(--s1) 10px var(--s5); }
@@ -209,6 +228,30 @@
 .pmore { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: 12px; }
 .pmore .link { font-size: 12px; }
 .quietlink { color: var(--text-2); }
+
+/* A component's picture: a small copy of it beside its name, its size and the button that removes it;
+   the button that chooses one under them, and a line saying what shows while there is none. The copy
+   is cut to a square, as the picture lists of Windows' settings show pictures; a picture with
+   transparency shows over the card's own grey. */
+.ppicture { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }
+.ppicture-row { display: flex; align-items: center; gap: var(--s3); min-width: 0; }
+.ppicture-thumb {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-3);
+}
+.ppicture-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.ppicture-thumb.empty { border: 1px dashed var(--border-strong); background: transparent; box-shadow: none; }
+.ppicture-what { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ppicture-what .quiet { color: var(--text-2); }
+.ppicture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1); }
 
 /* A colour: the chip opens the picker. */
 .pcolor { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--s2); }

@@ -277,13 +277,21 @@ std::wstring NewWorkDir() {
 }
 
 bool Export(const std::wstring &themeId, const Settings &settings, const std::wstring &path, std::wstring *error, bool pictures) {
+    static const std::atomic<bool> never{false};
+    return Export(themeId, settings, DiskStore(), path, error, pictures, never);
+}
+
+bool Export(const std::wstring &themeId, const Settings &settings, const ThemeStore &store, const std::wstring &path,
+            std::wstring *error, bool pictures, const std::atomic<bool> &cancel) {
     // Where a video with its sound is put together; gone once the archive is written.
     const std::wstring work = NewWorkDir();
     if (work.empty()) return Fail(error, animelogon::i18n::Tr("error.temp_dir"), L"no directory under %TEMP%");
     std::vector<package::Item> items;
     std::wstring why;
-    bool ok = Build(themeId, settings, DiskStore(), work, &items, error, false, pictures);
-    if (ok && !package::Write(items, path, &why)) ok = Fail(error, animelogon::i18n::Tr("export.error.write", {{L"path", path}}), why);
+    bool ok = Build(themeId, settings, store, work, &items, error, false, pictures);
+    // Gathering the files (a video's sound encoded into it) is what takes long: a cancel stops here.
+    if (ok && cancel) ok = false;
+    else if (ok && !package::Write(items, path, &why)) ok = Fail(error, animelogon::i18n::Tr("export.error.write", {{L"path", path}}), why);
     secure::RemoveTree(work);
     return ok;
 }

@@ -310,3 +310,6 @@ target_sources(animelogon_tests PRIVATE channels_tests.cpp ${PROJECT_SOURCE_DIR}
 # A component's <picture> setting: its value, the library's pictures and their reader, the elevated
 # helper's --commit-file picture, pictures in theme packages, and the picture drawn.
 target_sources(animelogon_tests PRIVATE picture_setting_tests.cpp)
+# The settings app's side of it: how many pictures a theme may show, the page's small copy of one, an
+# export with or without them as the person answered, and a theme's preview shared without them.
+target_sources(animelogon_tests PRIVATE photo_settings_tests.cpp)

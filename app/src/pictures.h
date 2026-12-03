@@ -31,6 +31,10 @@ struct Bound {
     // one (SkinView::Bound).
     bool holds = false;
     float holdX[3]{}, holdY[3]{};
+    // A turned panel's box as if it were not turned, and how far it is turned clockwise about its
+    // middle (SkinView::Bound); `rect` is then all it covers.
+    D2D1_RECT_F frame{};
+    float rotate = 0.0f;
 };
 
 // A component's glass -- a box with a backdrop-filter, a ready-made backdrop's blurred plate -- in the
@@ -44,6 +48,7 @@ struct Glass {
     float opacity = 1.0f;
     size_t screen = 0;
     std::wstring filter;
+    float rotate = 0.0f;  // degrees clockwise about the middle of `rect` (SkinView::Glass)
 };
 
 // What the lock-screen preview shows its components besides the clock, as this person's own lock
@@ -168,6 +173,11 @@ void BlurWallpaper(uint8_t *bgra, UINT width, UINT height, float percent, const 
 // (themepreview.h) places each frame so.
 bool PlaceWallpaper(const animelogon::Picture &still, animelogon::Scaling fit, UINT width, UINT height,
                     animelogon::Picture *out, animelogon::Focus focus = {});
+
+// A picture the library keeps for a <picture> setting (files.h LoadPicture), premultiplied, made small:
+// its longer side at most `maxSide`, never enlarged, each pixel the mean of the pixels it stands for --
+// premultiplied, so that the mean is right where it is partly transparent. False for no picture.
+bool Thumbnail(const animelogon::data::Picture &picture, UINT maxSide, animelogon::Picture *out);
 
 // The picture as a BMP file: 32-bit, top-down, opaque.
 std::vector<uint8_t> Bmp(const animelogon::Picture &picture);

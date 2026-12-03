@@ -18,6 +18,7 @@
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallhealth.h"
 #include "animelogon/wallpaper.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/texture.h"
@@ -861,6 +862,17 @@ bool ReadInstalled(const Target &t, const std::wstring &file, size_t limit, std:
     return true;
 }
 
+// Whether installed web wallpaper `id` has the settings `xml` (as websettings::Write writes them). A
+// theme package exported here carries its theme's values as its settings' defaults: with the same
+// pack but other defaults, it is another wallpaper, or those values would be lost.
+bool SameWebSettings(const Target &t, const std::wstring &id, const std::string &xml) {
+    std::vector<uint8_t> bytes;
+    std::wstring why;
+    websettings::Document d;
+    return ReadInstalled(t, In(t, WallpaperDir(id)) + L"\\" + kWebSettingsName, websettings::kMaxBytes, &bytes, &why) &&
+           websettings::Parse(std::string_view((const char *)bytes.data(), bytes.size()), &d, &why) && websettings::Write(d) == xml;
+}
+
 // An installed wallpaper: wallpaper.ini parses and every payload file is trusted and not empty.
 bool InstalledWallpaper(const Target &t, const std::wstring &id, WallpaperInfo *info, std::wstring *why) {
     std::vector<uint8_t> bytes;
@@ -1320,6 +1332,33 @@ int SetFeedLock(const Target &t, bool locked) {
     return commit::kOk;
 }
 
+int RetryWallpaper(const Target &t, const std::wstring &id) {
+    if (!IsWallpaperId(id)) return commit::kBadArgs;
+    std::wstring why;
+    if (!t.Ready(&why)) return Refused(L"retry: data directory", why);
+    const std::wstring file = In(t, wallhealth::Path());
+    if (GetFileAttributesW(file.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        ALOG(L"retry: %s has no failures to forget", id.c_str());
+        return commit::kOk;
+    }
+    std::vector<uint8_t> bytes;
+    if (!t.Trusted(file, &why)) return Refused(L"retry: scene-health.ini", why);
+    if (!secure::ReadFileBytes(file, &bytes, 64 * 1024)) return Refused(L"retry: scene-health.ini", L"it could not be read");
+    std::map<std::wstring, wallhealth::Entry> entries = wallhealth::Parse(std::string_view((const char *)bytes.data(), bytes.size()));
+    if (!entries.erase(id)) {
+        ALOG(L"retry: %s has no failures to forget", id.c_str());
+        return commit::kOk;
+    }
+    const std::string text = wallhealth::Serialize(entries);
+    const DWORD e = t.WriteBytes(file, text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        ALOG(L"retry: scene-health.ini could not be written (%lu)", e);
+        return commit::kFailed;
+    }
+    ALOG(L"retry: the logon screen will try %s again", id.c_str());
+    return commit::kOk;
+}
+
 int CommitPlugin(const Target &t, const std::wstring &dir, PluginResult *result) {
     if (!IsImportDir(dir)) return commit::kBadArgs;
     constexpr const wchar_t *kArchiveName = L"plugin.alplugin";
@@ -1588,7 +1627,7 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
             WallpaperInfo installed;
             std::wstring reason;
             if (InstalledWallpaper(t, id, &installed, &reason) && installed.kind == w.info.kind &&
-                installed.sha256 == w.info.sha256) {
+                installed.sha256 == w.info.sha256 && (installed.kind != WallpaperKind::Web || SameWebSettings(t, id, w.settingsXml))) {
                 r.wallpaperId = id;
                 r.wallpaperReused = true;
                 break;

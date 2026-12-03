@@ -12,6 +12,7 @@
 #include "animelogon/capabilities.h"
 #include "animelogon/clock.h"
 #include "animelogon/i18n.h"
+#include "animelogon/package.h"
 #include "animelogon/paths.h"
 #include "animelogon/plugin.h"
 #include "animelogon/secure.h"
@@ -255,6 +256,25 @@ bool SameValue(const std::wstring &a, const std::wstring &b) {
     double x = 0, y = 0;
     if (Number(a, &x) && Number(b, &y)) return std::fabs(x - y) < 1e-9;
     return _wcsicmp(a.c_str(), b.c_str()) == 0;
+}
+
+Settings WithoutPictures(const Settings &settings, const std::wstring &themeId, const ThemeStore &store) {
+    Settings out = settings;
+    theme::Theme own;
+    if (themeId == kDefaultTheme) own = theme::Default();
+    else if (!store.LoadTheme(themeId, &own, nullptr)) return out;
+    // Every value that names one, the theme's own as well as the person's: an empty value of the
+    // person's stands in front of the theme's.
+    for (const theme::Instance &i : theme::Edited(own, settings.OverridesFor(themeId)).components) {
+        skin::Skin skin;
+        if (!store.LoadComponent(i.ref, &skin, nullptr)) continue;
+        for (const skin::Setting &s : skin.settings) {
+            const auto value = i.sets.find(s.id);
+            if (s.kind == skin::SettingKind::Picture && value != i.sets.end() && !value->second.empty())
+                out.themeOverrides[themeId].instances[i.id].values[s.id] = L"";
+        }
+    }
+    return out;
 }
 
 Library::Library(const Stores &stores) : stores_(stores) { Reload(); }
@@ -567,6 +587,37 @@ std::map<std::wstring, std::vector<std::wstring>> Library::FileUsers() const {
         for (const std::wstring &id : named) users[id].push_back(e.id);
     }
     return users;
+}
+
+std::vector<std::wstring> Library::PicturesOf(const std::wstring &id, const std::wstring &exceptInstance,
+                                              const std::wstring &exceptKey) const {
+    std::vector<std::wstring> named;
+    for (const theme::Instance &i : Edited(id).components) {
+        skin::Skin skin;
+        if (!LoadSkin(i.ref, &skin)) continue;
+        for (const skin::Setting &s : skin.settings) {
+            if (s.kind != skin::SettingKind::Picture || (i.id == exceptInstance && s.id == exceptKey)) continue;
+            const auto value = i.sets.find(s.id);
+            if (value != i.sets.end() && files::IsFileId(value->second) &&
+                std::find(named.begin(), named.end(), value->second) == named.end())
+                named.push_back(value->second);
+        }
+    }
+    return named;
+}
+
+bool Library::RoomForPicture(const std::wstring &instance, const std::wstring &key, const std::wstring &picture) const {
+    const std::vector<std::wstring> others = PicturesOf(open_, instance, key);
+    return std::find(others.begin(), others.end(), picture) != others.end() || others.size() < package::kMaxPictures;
+}
+
+size_t Library::PicturesKept(const std::wstring &id) const {
+    size_t kept = 0;
+    for (const std::wstring &picture : PicturesOf(id)) {
+        files::File f;
+        kept += stores_.LoadPicture(picture, &f) ? 1 : 0;
+    }
+    return kept;
 }
 
 int Library::ForgetFont(const std::wstring &id) {
@@ -1873,6 +1924,16 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"ref", edited.wallpaper).Member(L"name", WallpaperName(edited.wallpaper));
     w.Member(L"kind", WallpaperKindName(*this, edited.wallpaper)).Member(L"meta", WallpaperMeta(edited.wallpaper));
     w.Member(L"modified", o.wallpaper.has_value()).Member(L"audio", wp && wp->hasAudio);
+    // A scene or web wallpaper the logon screen stopped after it failed there: how many locks in a row,
+    // the last one's time and reason. At wallhealth::kMaxFailures it shows only its still picture
+    // until it is tried again (--retry-wallpaper) or another wallpaper takes its place.
+    if (wp && (wp->kind == WallpaperKind::Web || wp->kind == WallpaperKind::Scene)) {
+        const std::map<std::wstring, wallhealth::Entry> health = stores_.WallpaperHealth();
+        if (const auto it = health.find(wp->id); it != health.end() && it->second.failures > 0) {
+            w.Key(L"health").BeginObject().Member(L"failures", it->second.failures).Member(L"stopped", it->second.failures >= wallhealth::kMaxFailures);
+            w.Member(L"when", it->second.when).Member(L"why", it->second.why).EndObject();
+        }
+    }
     // Its own size in pixels, which the page places it by (the focal point's marker).
     w.Member(L"width", wp ? wp->width : 0).Member(L"height", wp ? wp->height : 0);
     scenegraph::Document doc;

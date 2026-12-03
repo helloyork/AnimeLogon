@@ -242,8 +242,9 @@ export interface Setting {
   // sound (a plugin's): a library sound file's id, or empty for the plugin's own; place (a format 2
   // component's): "lat,lon"
   // note (a web wallpaper's): words shown among the settings, `label`, with nothing to set; file (a web
-  // wallpaper's): a library file's id for its page, or empty for its own, taking what `accept` says
-  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place' | 'note' | 'file';
+  // wallpaper's): a library file's id for its page, or empty for its own, taking what `accept` says;
+  // picture (a format 2 component's): the id of a picture the library keeps for it, or empty for none
+  kind: 'toggle' | 'number' | 'color' | 'colors' | 'font' | 'date' | 'choice' | 'image' | 'text' | 'sound' | 'place' | 'note' | 'file' | 'picture';
   accept?: '' | 'image' | 'video';  // a web wallpaper's file setting: a picture, a video or a sound, or any
   label: string;
   detail: string;
@@ -278,10 +279,12 @@ export interface Setting {
   zeroNone?: boolean;
   // A plugin's file setting: only the library's files (a font: its font files, not the installed
   // families); empty is the plugin's own file. A sound's chosen file by name, or missing; a web
-  // wallpaper's file setting's likewise.
+  // wallpaper's file setting's likewise, and a picture setting's, with the picture's size in pixels.
   files?: boolean;
   fileName?: string;
   missing?: boolean;
+  width?: number;
+  height?: number;
   // A plugin's toggle with a picture (plugin.h <toggle image>): where the window serves it, from ORIGIN.
   image?: string;
 }
@@ -368,6 +371,16 @@ export interface SceneControls {
   addable?: { part: string; label: string; page: ThemePage }[];
 }
 
+// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini): how many
+// locks in a row, and the last one's time (2026-12-03T09:30:00, or empty) and reason, in English.
+// `stopped` at three: it shows only its still picture until it is tried again.
+export interface WallpaperHealth {
+  failures: number;
+  stopped: boolean;
+  when: string;
+  why: string;
+}
+
 export interface OpenTheme {
   id: string;
   name: string;
@@ -377,7 +390,7 @@ export interface OpenTheme {
   canUndo: boolean;
   canRedo: boolean;
   revision: number;
-  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls };
+  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
   fit: Fit;
   fitModified: boolean;
   focus: Focus;
@@ -465,6 +478,11 @@ export interface Bound {
   // one: where the logon screen puts the anchor's point, which hanging texts and the last
   // line's baseline keep from being the box's edge or middle.
   hold?: number[];
+  // A turned panel (p1.rotate): its box as if it were not turned, [left, top, right, bottom], and
+  // the degrees it is turned clockwise about the middle of that box. Left, top, right and bottom are
+  // then all it covers.
+  frame?: number[];
+  rotate?: number;
 }
 
 export interface ScreenRect {
@@ -489,6 +507,7 @@ export interface Glass {
   ry: number;
   opacity: number;
   filter: string;  // CSS, its lengths in the picture's pixels
+  rotate?: number;  // degrees clockwise about its middle
 }
 
 export type FromNative =
@@ -506,6 +525,9 @@ export type FromNative =
   | { type: 'pluginWarning'; plugins: PluginArriving[] }  // answered with the op pluginWarning
   // Before a component, or themes that bring components, come in (`count` of them): answered with the op capabilities
   | { type: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }
+  // Before a theme whose components show `count` pictures the person chose goes where `purpose` says:
+  // answered with the op `op`, the theme and whether its pictures go with it (`pictures`)
+  | { type: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }
   | ({ type: 'workshop' } & Workshop)
   | ({ type: 'frame' } & WindowFrame)
   | { type: 'snapshot'; seq: number; ok: boolean }  // the window captured for the eyedropper (editor/eyedropper.ts)

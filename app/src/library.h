@@ -18,6 +18,7 @@
 #include "animelogon/scenegraph.h"
 #include "animelogon/skin.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallhealth.h"
 #include "animelogon/wallpaper.h"
 #include "animelogon/websettings.h"
 
@@ -51,12 +52,21 @@ public:
     virtual std::vector<animelogon::files::File> Fonts() const { return animelogon::files::Fonts(); }
     // How each plugin's program last ended on the logon screen (plugin.h ReadRuns).
     virtual std::map<std::wstring, animelogon::plugin::Run> PluginRuns() const { return animelogon::plugin::ReadRuns(); }
+    // How scenes and web wallpapers have fared on the logon screen (wallhealth.h Read).
+    virtual std::map<std::wstring, animelogon::wallhealth::Entry> WallpaperHealth() const { return animelogon::wallhealth::Read(); }
 };
 const Stores &DiskStores();
 
 // Two values a setting or adjustment may take, compared as the logon screen reads them:
 // numbers by value, everything else ignoring case.
 bool SameValue(const std::wstring &a, const std::wstring &b);
+
+// `settings` with every <picture> setting of theme `themeId`'s components given no picture, as the
+// person's own values: the theme as it is shared without its pictures. A theme's preview
+// (themepreview.h) draws whatever picture a value names, so a preview of a theme shared without its
+// pictures is drawn from these settings, and shows none either.
+animelogon::Settings WithoutPictures(const animelogon::Settings &settings, const std::wstring &themeId,
+                                     const animelogon::ThemeStore &store);
 
 // The colours, shadows and shades chosen for the open theme's components from a wallpaper (render
 // autocolor.h), by instance: under the theme's own wallpaper, which tells the values its theme.xml
@@ -141,6 +151,18 @@ public:
     // instead (the empty value), as the user's value. Returns how many themes changed; on the open
     // theme it is a step to undo.
     int ForgetFont(const std::wstring &id);
+    // The pictures (files.h, by library id) theme `id`'s components' <picture> settings name, as the
+    // theme is shown, hidden instances too: each once, in the order of the instances. The value that
+    // `exceptInstance` gives its setting `exceptKey` is left out: the one a new picture is chosen for.
+    std::vector<std::wstring> PicturesOf(const std::wstring &id, const std::wstring &exceptInstance = L"",
+                                         const std::wstring &exceptKey = L"") const;
+    // Whether picture `picture` may be chosen for setting `key` of the open theme's `instance`. A theme
+    // shows at most package::kMaxPictures different pictures, as many as a theme package carries; the
+    // same picture in several places counts once.
+    bool RoomForPicture(const std::wstring &instance, const std::wstring &key, const std::wstring &picture) const;
+    // How many of the pictures theme `id` names the library has: those an export with its pictures
+    // carries (exporter.h).
+    size_t PicturesKept(const std::wstring &id) const;
 
     // --- the theme open on its page ----------------------------------------------------------
     bool Open(const std::wstring &id);

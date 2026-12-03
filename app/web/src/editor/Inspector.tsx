@@ -7,6 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, 
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger, Tooltip } from '@fluentui/react-components';
 import {
   Add16Regular,
+  ArrowClockwise16Regular,
   Dismiss16Regular,
   Play16Regular,
   Stop16Regular,
@@ -31,7 +32,7 @@ import { greetingUrl, musicUrl, ORIGIN, send, wallpaperUrl } from '../native';
 import { clearValues, edit, liveSet, pv, setValue, setValues, subscribePreview } from '../preview';
 import { t as tr } from '../i18n';
 import { getState, instOf, openDialog, openFeed, partsOn, select, setState, showSoundSettings, useStore } from '../store';
-import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting } from '../types';
+import type { Greeting, Group, Instance, Music, Part, SceneControls, Setting, WallpaperHealth } from '../types';
 import { Button, Crumbs, cx, IconButton, ResetButton, Select, Switch } from '../ui/controls';
 import { useDraft } from './draft';
 import { AdjustmentField, ChoiceField, NumberField, Prop, SettingField, ToggleField, writer, type View } from './fields';
@@ -433,6 +434,25 @@ function InteractiveField({ on }: { on: boolean }) {
   );
 }
 
+// A scene or web wallpaper the logon screen stopped after it failed there: whether that was the last
+// lock or three in a row, when and why; once it shows only its still picture, a way to have the next
+// lock try it again (the administrator's prompt, --retry-wallpaper).
+function HealthNote({ id, health }: { id: string; health: WallpaperHealth }) {
+  const when = health.when.replace('T', ' ').slice(0, 16);
+  const detail = [when, health.why].filter(Boolean).join(' · ');
+  return (
+    <div className="ihealth">
+      <p className="warn"><Warning16Regular />{health.stopped ? tr('inspector.health.stopped') : tr('inspector.health.failed', { n: health.failures })}</p>
+      {detail && <p className="t-cap selectable">{detail}</p>}
+      {health.stopped && (
+        <div className="adds">
+          <Button size="sm" variant="ghost" icon={<ArrowClockwise16Regular />} onClick={() => send('retryWallpaper', { id })}>{tr('inspector.health.retry')}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Overview() {
   const s = useStore();
   const sections = useSections('overview', ['wallpaper', 'components', 'wake', 'music', 'greeting']);
@@ -456,6 +476,7 @@ function Overview() {
           {/* A plugin's theme keeps its plugin (app/src/library.h PluginOf). */}
           {!t.plugin && <Button size="sm" onClick={() => openDialog({ kind: 'wallpaper' })}>{tr('inspector.wallpaper.change')}</Button>}
         </div>
+        {wp.health && <HealthNote id={wp.ref} health={wp.health} />}
         {wp.kind !== 'none' && (
           <div className="props">
             {(wp.kind === 'video' || wp.kind === 'image') && (
@@ -991,12 +1012,13 @@ function EnterFields({ instId, pk }: { instId: string; pk: string }) {
 
 const POSITION_VIEW = (unit: string): View => ({ factor: 1, digits: 1, unit: () => unit });
 
-// Where a panel is: where the middle of its box is, in percent of its display. The anchor
-// follows the position, as it does for a drag, and is never shown; lining a panel up with the
+// Where a panel is: where the middle of its box is, in percent of its display, and for a component's
+// panel how far it is turned about that middle (p1.rotate, also set by the knob on the stage). The
+// anchor follows the position, as it does for a drag, and is never shown; lining a panel up with the
 // display or with other panels is what the stage's snap lines are for. The margin from the
-// display's edges is folded under a link. While the panel is dragged or resized on the stage, the fields
-// show where it is going. A position may carry it partly past the display's edges, as long as a
-// quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
+// display's edges is folded under a link. While the panel is dragged, resized or turned on the stage,
+// the fields show where it is going. A position may carry it partly past the display's edges, as long
+// as a quarter of its box stays on the display in each direction (geometry.ts, edgeRange).
 function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   const draft = useDraft(instId);
   const [, redraw] = useReducer((x: number) => x + 1, 0);
@@ -1018,6 +1040,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
   };
   const reset = () => clearValues(instId, [pk + '.anchor', pk + '.offset-x', pk + '.offset-y', ...(plugged ? [pk + '.size'] : [])]);
   const margin = adjustment(instId, pk + '.margin');
+  const turn = instId !== 'wallpaper' ? adjustment(instId, pk + '.rotate') : null;
   return (
     <div className="props">
       {instId === 'wallpaper' && !plugged && (
@@ -1034,6 +1057,7 @@ function PlaceFields({ instId, pk }: { instId: string; pk: string }) {
             write={(v, gesture) => put(null, v, gesture)} onReset={reset} />
         </>
       )}
+      {turn && <AdjustmentField instId={instId} a={{ ...turn, value: draft?.[turn.key] ?? turn.value }} onReset={() => clearValues(instId, [turn.key])} />}
       {!full && (margin || modified) && (
         <div className="pmore">
           {margin && (

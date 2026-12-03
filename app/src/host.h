@@ -204,8 +204,17 @@ private:
     // theme's `instance`, a font setting or adjustment; with no `instance`, only into the library
     // (the settings page's list of fonts).
     void ImportFont(const std::wstring &instance, const std::wstring &key);
+    // A picture the person picks for the <picture> setting `key` of the open theme's `instance`: decoded
+    // here as the person (staging::Picture), kept in the library's files\ by the elevated helper unless
+    // the library has it already, and made the setting's value. Refused before anything is written when
+    // it would be the theme's seventeenth different picture (Library::RoomForPicture).
+    void ImportPicture(const std::wstring &instance, const std::wstring &key);
+    // A picture the library keeps, as a PNG at most kThumbnailSide on its longer side, for the page's
+    // row of a <picture> setting (photo/<id>.png); empty when it cannot be read.
+    const std::vector<uint8_t> &PictureThumbnail(const std::wstring &id);
     // Removes a font file from the library, then shows the default font wherever a theme showed it.
     void RemoveFont(const std::wstring &id);
+    void RetryWallpaper(const std::wstring &id);
     void NewTheme(const std::wstring &name, const std::wstring &wallpaper);
     // The pictures the colours of components over wallpaper `ref` are chosen by
     // (staging::WallpaperFrames): its own picture, a video's few frames, the built-in wallpaper drawn.
@@ -218,8 +227,15 @@ private:
     void RenameTheme(const std::wstring &id, const std::wstring &name);
     void RemoveTheme(const std::wstring &id);
     // Writes the theme as an .altheme on `exporter_` (the video's sound encoded, everything packed),
-    // the busy bar up meanwhile; FinishExport says how it went.
-    void ExportTheme(const std::wstring &id);
+    // the busy bar up meanwhile; FinishExport says how it went. A theme whose components show pictures
+    // the person chose is not exported until the person has said whether the pictures go with it:
+    // `pictures` is that answer (a bool), and without one the page is asked (AskPictures).
+    void ExportTheme(const std::wstring &id, const json::Value &pictures);
+    // Asks the page whether the `count` pictures theme `id` names go with it where it is going -- an
+    // export, or the Steam Workshop for everyone to see (`purpose` "export" or "workshop") -- or it
+    // does not go at all. The answer comes back as the page message `op`, with the theme and the bool
+    // `pictures`.
+    void AskPictures(const std::wstring &id, size_t count, const wchar_t *purpose, const wchar_t *op);
     void FinishExport();
     // Makes the theme's preview -- its cover picture and its clip (themepreview.h) -- into a folder the
     // person picks, on `previewer_` in a child process (host_preview.cpp). It counts as an export: one
@@ -392,6 +408,10 @@ private:
     bool previewMotion_ = false, previewLayer_ = false;
     std::vector<uint8_t> previewBytes_;
     std::vector<uint8_t> snapshot_;  // Snapshot's PNG until the page has fetched it
+    // PictureThumbnail's PNGs, by picture id: a picture's id is its content, so one never changes.
+    // A theme names at most 16; a few themes' worth are kept.
+    static constexpr UINT kThumbnailSide = 256;
+    std::map<std::wstring, std::vector<uint8_t>> thumbnails_;
     std::vector<Bound> bounds_;
     std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
@@ -409,6 +429,7 @@ private:
         animelogon::WallpaperInfo wallpaper;
         ULONGLONG used = 0;
         bool failed = false;
+        bool unheard = false;  // a web wallpaper's sound has no output to play on: said once
         // A plugin's: showing the sign-in screen, and the stand-in controls and the pointer as the
         // page last gave them; a web wallpaper's pointer.
         bool credential = false;
@@ -432,9 +453,10 @@ private:
                      std::wstring *headers, size_t *pictureBytes);
     // SceneFrame for a theme whose wallpaper is the web wallpaper `wallpaper`: its page in web.exe,
     // given the theme's values and the pointer the page passes on (`point`), or the theme's still
-    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions).
+    // where it cannot draw. Its frames say where the page takes clicks (X-Web-Regions). With `audio`
+    // (the lock-screen preview's sound), the page's sound plays as the logon screen would play it.
     bool WebFrame(const std::wstring &id, const animelogon::WallpaperInfo &wallpaper, UINT width, UINT height,
-                  const std::wstring &query, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
+                  const std::wstring &query, bool audio, SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds,
                   std::wstring *headers, size_t *pictureBytes);
     // A plugin's frame `frame` through memory shared with the page, `bytes` then saying where in it
     // (JSON). False where memory cannot be shared, and PluginFrame sends bitmaps.
