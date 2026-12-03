@@ -217,6 +217,12 @@ private:
     // A picture the library keeps, as a PNG at most kThumbnailSide on its longer side, for the page's
     // row of a <picture> setting (photo/<id>.png); empty when it cannot be read.
     const std::vector<uint8_t> &PictureThumbnail(const std::wstring &id);
+    // After an edit is saved (D249): a picture for a <picture> setting that the library's names
+    // (Library::NamedFiles) held before it and no longer do is kept in bin_ and removed from the
+    // library by the elevated helper (`--remove-file`), and one they hold again that bin_ kept is put
+    // back (`--commit-file ... picture`), as undoing or redoing the edit asks. A prompt declined
+    // leaves the library as it is: a picture no one names then goes with its usual tidying.
+    void MovePictures();
     // Removes a font file from the library, then shows the default font wherever a theme showed it.
     void RemoveFont(const std::wstring &id);
     void RetryWallpaper(const std::wstring &id);
@@ -417,6 +423,11 @@ private:
     // A theme names at most 16; a few themes' worth are kept.
     static constexpr UINT kThumbnailSide = 256;
     std::map<std::wstring, std::vector<uint8_t>> thumbnails_;
+    // The library's names as the page was last sent them, which the next saved edit is compared with
+    // (MovePictures); whether they are known yet. The pictures this window took out of the library.
+    std::set<std::wstring> named_;
+    bool namedKnown_ = false;
+    PictureBin bin_;
     std::vector<Bound> bounds_;
     std::vector<Glass> glasses_;  // the preview's glass, for the page to draw where it is a layer
     std::vector<Screen> screens_;
