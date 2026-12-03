@@ -2,7 +2,7 @@
 // left, as pictures in a grid. A click opens its details in a panel laid over the right of the page,
 // so the grid under it never moves; another click shows another component there, and Esc or the
 // close button puts it away. From the details a component is added to any theme, or deleted.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Menu, MenuDivider, MenuItem, MenuList, MenuPopover, MenuTrigger } from '@fluentui/react-components';
 import { Add16Regular, Copy16Regular, Delete16Regular, Dismiss16Regular, Search16Regular } from '@fluentui/react-icons';
 import { t as tr, tn, list as joined, type Key } from '../i18n';
@@ -62,8 +62,7 @@ export function ComponentsPage() {
                   <ComponentPicture c={c} />
                   <span className="nm ellipsis">{c.name}</span>
                   <span className="by ellipsis">{byline(c)}</span>
-                  {/* What it is, its first two lines; the details show it whole. */}
-                  {c.description && <span className="ds">{c.description}</span>}
+                  {c.description && <Description text={c.description} />}
                 </button>
               ))}
             </div>
@@ -75,6 +74,24 @@ export function ComponentsPage() {
       {chosen && <Details key={chosen.id} c={chosen} close={() => setOpen(null)} />}
     </main>
   );
+}
+
+// What a component is, under its name: whole in up to four lines (components.css), which every
+// built-in component's description takes in each language at the narrowest a card gets. A longer one
+// is cut there and says the whole of it when pointed at, as the details do.
+function Description({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [text]);
+  return <span ref={ref} className="ds" title={cut ? text : undefined}>{text}</span>;
 }
 
 // Down the left: everything, what is in use, what came lately, then each kind and each source that
