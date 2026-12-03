@@ -69,22 +69,50 @@ bool VideoOf(const WallpaperInfo &w, const std::wstring &workDir, std::wstring *
 }  // namespace
 
 bool Build(const std::wstring &themeId, const Settings &settings, const ThemeStore &store, const std::wstring &workDir,
-           std::vector<package::Item> *items, std::wstring *error, bool fonts) {
+           std::vector<package::Item> *items, std::wstring *error, bool fonts, bool pictures) {
     items->clear();
     theme::Theme own;
     std::wstring why;
     if (!store.LoadTheme(themeId, &own, &why)) return Fail(error, animelogon::i18n::Tr("export.error.theme"), L"theme " + themeId + L": " + why);
     theme::Theme t = theme::Edited(own, settings.OverridesFor(themeId));
 
-    // Components: only the values each takes, and a file for each imported one.
+    // Components: only the values each takes, and a file for each imported one. The pictures their
+    // <picture> settings name, as PNGs when asked for and the library has them; otherwise those
+    // settings go without a value.
     std::map<std::wstring, std::wstring> componentFiles;  // component id -> package file
-    std::vector<package::Item> components;
+    std::vector<package::Item> components, pictureItems;
+    std::set<std::wstring> pictureIds;
     for (theme::Instance &i : t.components) {
         skin::Skin c;
         if (!store.LoadComponent(i.ref, &c, &why))
             return Fail(error, animelogon::i18n::Tr("export.error.component"), L"component " + i.ref + L": " + why);
         for (auto it = i.sets.begin(); it != i.sets.end();)
             it = skin::Accepts(c, it->first, it->second) ? std::next(it) : i.sets.erase(it);
+        for (const skin::Setting &s : c.settings) {
+            const auto it = i.sets.find(s.id);
+            if (s.kind != skin::SettingKind::Picture || it == i.sets.end()) continue;
+            const std::wstring id = it->second;
+            data::Picture p;
+            if (!files::IsFileId(id) || !pictures) {
+                i.sets.erase(it);
+                continue;
+            }
+            if (pictureIds.count(id)) continue;
+            if (!store.LoadPicture(id, &p, &why)) {
+                // A picture no longer there is not shown either: the setting goes without it.
+                ALOG(L"export: theme %s: picture %s: %s -- left out", themeId.c_str(), id.c_str(), why.c_str());
+                i.sets.erase(it);
+                continue;
+            }
+            if (pictureItems.size() == package::kMaxPictures)
+                return Fail(error, animelogon::i18n::Tr("export.error.pictures", {{L"n", std::to_wstring(package::kMaxPictures)}}),
+                            L"theme " + themeId + L" names more pictures than a package holds");
+            package::Item item{"pictures/" + ToUtf8(id) + ".png", L"", {}};
+            if (!image::EncodePremultipliedPng(p.width, p.height, p.bgra->data(), p.bgra->size(), &item.bytes, &why))
+                return Fail(error, animelogon::i18n::Tr("export.error.photo"), L"picture " + id + L": " + why);
+            pictureIds.insert(id);
+            pictureItems.push_back(std::move(item));
+        }
         if (IsBuiltInComponent(i.ref) || componentFiles.count(i.ref)) continue;
         if (c.format2) {
             // A format 2 component goes in as its own archive: component.alc with its assets and
@@ -208,7 +236,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
         for (const theme::Instance &i : t.components)
             for (const auto &[key, value] : i.sets) {
                 files::File f;
-                if (!files::IsFileId(value) || !seen.insert(value).second) continue;
+                if (!files::IsFileId(value) || pictureIds.count(value) || !seen.insert(value).second) continue;
                 if (!store.LoadFont(value, &f, &why)) {
                     ALOG(L"export: theme %s: font %s: %s -- left out", themeId.c_str(), value.c_str(), why.c_str());
                     continue;
@@ -233,6 +261,7 @@ bool Build(const std::wstring &themeId, const Settings &settings, const ThemeSto
     for (package::Item &c : components) items->push_back(std::move(c));
     if (!music.name.empty()) items->push_back(std::move(music));
     for (package::Item &f : fontItems) items->push_back(std::move(f));
+    for (package::Item &p : pictureItems) items->push_back(std::move(p));
     return true;
 }
 
@@ -247,13 +276,13 @@ std::wstring NewWorkDir() {
     return L"";
 }
 
-bool Export(const std::wstring &themeId, const Settings &settings, const std::wstring &path, std::wstring *error) {
+bool Export(const std::wstring &themeId, const Settings &settings, const std::wstring &path, std::wstring *error, bool pictures) {
     // Where a video with its sound is put together; gone once the archive is written.
     const std::wstring work = NewWorkDir();
     if (work.empty()) return Fail(error, animelogon::i18n::Tr("error.temp_dir"), L"no directory under %TEMP%");
     std::vector<package::Item> items;
     std::wstring why;
-    bool ok = Build(themeId, settings, DiskStore(), work, &items, error);
+    bool ok = Build(themeId, settings, DiskStore(), work, &items, error, false, pictures);
     if (ok && !package::Write(items, path, &why)) ok = Fail(error, animelogon::i18n::Tr("export.error.write", {{L"path", path}}), why);
     secure::RemoveTree(work);
     return ok;

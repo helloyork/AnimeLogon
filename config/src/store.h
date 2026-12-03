@@ -27,6 +27,13 @@
 //                       comes. font: font.bin (a TTF, OTF or TTC file of at most 32 MB that DirectWrite
 //                       reads a family from, checked here) and file.ini (its name); kept byte for byte
 //                       as files\<sha256>.<ttf|otf|ttc>, its format and family worked out here.
+//                       image or video: media.bin (a picture or video for a web wallpaper's page, of
+//                       the format its first bytes say) and file.ini; kept byte for byte.
+//                       picture: picture.bmp (a picture for a component's <picture> setting: the
+//                       canonical bitmap layout, bitmap.h, each side 1 to 2048, every colour at most its
+//                       alpha, every byte checked here) and file.ini (its name); kept as
+//                       files\<sha256 of picture.bmp>.picture, its size worked out here.
+//                       Each is kept once however often it comes: the same file again writes nothing.
 //   --commit-package    theme.xml in package form (theme.h);
 //                       wallpaper\, staged as for --commit-wallpaper, exactly when theme.xml
 //                       names a wallpaper file, and of the kind its name says (wallpaper.mp4 a
@@ -38,7 +45,11 @@
 //                       fonts\<sha256>\, each staged as for --commit-file font, one for each font
 //                       file the package carried, which a value of theme.xml's components names and
 //                       whose bytes are what the folder's name says; kept in files\ as --commit-file
-//                       keeps one.
+//                       keeps one;
+//                       pictures\<sha256>\, each staged as for --commit-file picture, one for each
+//                       picture the package carried (at most package::kMaxPictures), which a value of
+//                       theme.xml's components names and whose picture.bmp's SHA-256 is the folder's
+//                       name; kept in files\ as --commit-file keeps one.
 //   --commit-plugin     plugin.alplugin, a plugin (plugin.h), checked in full here: its contract and
 //                       architecture, and every file against the manifest. Nothing says who made it:
 //                       the settings app has warned the person and asked them to confirm before this
@@ -110,8 +121,9 @@ int RemoveComponent(const Target &t, const std::wstring &id);
 int CommitTheme(const Target &t, const std::wstring &id, const std::wstring &dir);
 // Also removes the sound files no theme names any more (RemoveUnnamedFiles).
 int RemoveTheme(const Target &t, const std::wstring &id);
-// A staged sound or font file into the library's files\ (`kind` is "audio" or "font"). Its id is
-// the SHA-256 of sound.wav or font.bin, which the settings app works out as well; `id` receives it.
+// A staged file into the library's files\ (`kind` is "audio", "font", "image", "video" or "picture").
+// Its id is the SHA-256 of sound.wav, font.bin, media.bin or picture.bmp, which the settings app works
+// out as well; `id` receives it.
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *id = nullptr);
 // Removes the library file with this id, the file and its .ini, whatever names it: the settings app
 // has put the settings that named it back first (`--remove-file`). kOk when nothing of it is left,
@@ -140,11 +152,12 @@ std::set<std::wstring> FilesNamedBy(const animelogon::Settings &settings);
 // Adds the library files the installed themes name (their music) to `named`; false when a theme
 // cannot be read, which might have named one.
 bool FilesNamedByThemes(const Target &t, std::set<std::wstring> *named);
-// Removes the sound files that neither settings.ini (Target::ReadSettings) nor an installed theme
-// names, except `keep` and files written in the last ten minutes -- a file just committed that the
-// settings app has yet to name. Does nothing when settings.ini or a theme could not be read without a
-// problem: what could not be read might have named a file. Font files stay until RemoveFile: the user
-// keeps them to choose from.
+// Removes the library files that neither settings.ini (Target::ReadSettings) nor an installed theme
+// names -- sounds, pictures for components, pictures and videos for pages -- except `keep` and files
+// written in the last ten minutes -- a file just committed that the settings app has yet to name. Any
+// value shaped like a file id counts as naming one. Does nothing when settings.ini or a theme could not
+// be read without a problem: what could not be read might have named a file. Font files stay until
+// RemoveFile: the user keeps them to choose from.
 void RemoveUnnamedFiles(const Target &t, const std::wstring &keep = {});
 
 // What --commit-package did.

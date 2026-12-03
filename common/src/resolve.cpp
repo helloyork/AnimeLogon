@@ -30,6 +30,9 @@ public:
     bool LoadFont(const std::wstring &id, files::File *file, std::wstring *why) const override {
         return files::LoadFont(id, file, why);
     }
+    bool LoadPicture(const std::wstring &id, data::Picture *picture, std::wstring *why) const override {
+        return files::LoadPicture(id, picture, why);
+    }
     bool PluginRoom(const std::wstring &pluginId, const std::wstring &themeId, long *revision) const override {
         plugin::Room room;
         if (!plugin::ReadRoom(pluginId, themeId, &room)) return false;

@@ -20,6 +20,7 @@
 #include "animelogon/componentimages.h"
 #include "animelogon/components.h"
 #include "animelogon/files.h"
+#include "animelogon/image.h"
 #include "animelogon/lottiebake.h"
 #include "animelogon/luascan.h"
 #include "animelogon/netallow.h"
@@ -152,6 +153,7 @@ struct Contents {
     std::string wallpaper;                                  // its entry name, if there is one
     std::string music;                                      // likewise
     std::map<std::string, std::vector<uint8_t>> fonts;      // fonts/<sha256>.<format>, by entry name
+    std::map<std::string, std::vector<uint8_t>> pictures;   // pictures/<library id>.png, by entry name
 };
 
 bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
@@ -160,7 +162,7 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         if (IsAuthorsOwn(e.path())) continue;
         const std::wstring name = e.path().filename().wstring();
         if (e.is_directory()) {
-            if (name != L"components" && name != L"fonts") {
+            if (name != L"components" && name != L"fonts" && name != L"pictures") {
                 r->Error(name + L"\\", name + L"\\ is not part of a theme package");
                 continue;
             }
@@ -184,13 +186,18 @@ bool FromFolder(const fs::path &folder, Contents *c, Report *r) {
         if (!package::Classify(name, &kind) || kind == package::Kind::Scene || kind == package::Kind::Asset) {
             r->Error(wide, wide + L" is not part of a theme package (names are lowercase: theme.xml, "
                                   L"components/<name>.xml or .alcomp, wallpaper.<ext>, music.<ext>, "
-                                  L"fonts/<sha256>.<ttf|otf|ttc>, preview.png)");
+                                  L"fonts/<sha256>.<ttf|otf|ttc>, pictures/<library id>.png, preview.png)");
             continue;
         }
         if (kind == package::Kind::Font) {
             std::string bytes;
             if (!ReadFile(path, (size_t)files::kMaxFontBytes, &bytes)) r->Error(wide, wide + L" cannot be read, or is larger than 32 MB");
             else c->fonts[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
+        }
+        if (kind == package::Kind::Picture) {
+            std::string bytes;
+            if (!ReadFile(path, package::kMaxPictureBytes, &bytes)) r->Error(wide, wide + L" cannot be read, or is larger than 256 MB");
+            else c->pictures[name] = std::vector<uint8_t>(bytes.begin(), bytes.end());
         }
         if (kind == package::Kind::Wallpaper) {
             if (!c->wallpaper.empty()) r->Error(wide, L"more than one wallpaper file");
@@ -235,6 +242,11 @@ bool FromArchive(const fs::path &file, Contents *c, Report *r) {
             std::vector<uint8_t> bytes;
             if (!reader.Read(e, (size_t)files::kMaxFontBytes, &bytes, &why)) r->Error(wide, why);
             else c->fonts[e.name] = std::move(bytes);
+        }
+        if (e.kind == package::Kind::Picture) {
+            std::vector<uint8_t> bytes;
+            if (!reader.Read(e, package::kMaxPictureBytes, &bytes, &why)) r->Error(wide, why);
+            else c->pictures[e.name] = std::move(bytes);
         }
         if (e.kind == package::Kind::Component && theme::IsPackageFormat2Ref(wide)) {
             std::vector<uint8_t> bytes;
@@ -307,10 +319,25 @@ void CheckContents(const Contents &c, Report *r, std::wstring *summary) {
         else
             r->Note(wide, wide + L" holds the font family " + family);
     }
+    // Pictures for <picture> settings: each one a value names, and a picture Windows decodes; it is
+    // decoded only when AnimeLogon imports the package, as the person importing it.
+    for (const auto &[name, bytes] : c.pictures) {
+        const std::wstring wide = FromUtf8(name);
+        std::wstring id;
+        package::IsPictureEntry(name, &id);
+        carried.insert(id);
+        if (!namedFonts.count(id)) r->Error(wide, wide + L" is not used: no value in theme.xml names " + id);
+        image::Picture p;
+        std::wstring problem;
+        if (image::DecodeImage(bytes.data(), bytes.size(), files::kMaxPictureSide, &p, &problem) != image::Status::Ok)
+            r->Error(wide, wide + L" is not a picture Windows decodes: " + problem);
+        else
+            r->Note(wide, wide + Format(L" is a picture of %dx%d, decoded only when AnimeLogon imports the package", p.width, p.height));
+    }
     for (const std::wstring &id : namedFonts)
         if (!carried.count(id))
-            r->Note(L"theme.xml", L"theme.xml names the font file " + id + L", which the package does not carry: a PC whose "
-                                   L"library lacks it draws that text in the default font");
+            r->Note(L"theme.xml", L"theme.xml names the library file " + id + L", which the package does not carry: a PC whose "
+                                   L"library lacks it draws that text in the default font, or shows no picture there");
 
     std::vector<std::wstring> named;
     for (const std::wstring &file : theme::PackageFiles(t))

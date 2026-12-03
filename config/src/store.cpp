@@ -50,6 +50,7 @@ constexpr const wchar_t *kWallpaperDirName = L"wallpaper";
 constexpr const wchar_t *kComponentsDirName = L"components";
 constexpr const wchar_t *kMusicDirName = L"music";
 constexpr const wchar_t *kFontsDirName = L"fonts";
+constexpr const wchar_t *kPicturesDirName = L"pictures";
 
 class Disk_ : public Target {
 public:
@@ -765,6 +766,70 @@ bool KeepMedia(const Target &t, const StagedMedia &s, std::wstring *why) {
     return true;
 }
 
+// A picture staged for a component's <picture> setting (files.h): picture.bmp, a canonical bitmap of
+// premultiplied pixels each side 1 to files::kMaxPictureSide (files::IsPictureFile, every byte read
+// here), and file.ini, of which only the name is taken. Its id is the SHA-256 of picture.bmp and its
+// size the bitmap's, both worked out here.
+struct StagedPicture {
+    std::vector<uint8_t> bytes;
+    files::File info;
+};
+
+bool ReadStagedPicture(const std::wstring &dir, StagedPicture *s, std::wstring *why) {
+    if (!HoldsExactly(dir, {L"picture.bmp", L"file.ini"}, {}, why)) return false;
+    Handle picture = OpenSource(dir + L"\\picture.bmp", why);
+    if (!picture) return false;
+    if (SizeOf(picture.get()) > files::kMaxPictureFileBytes ||
+        !secure::ReadHandleBytes(picture.get(), &s->bytes, (size_t)files::kMaxPictureFileBytes))
+        return Fail(why, L"picture.bmp is larger than the library keeps, or cannot be read");
+    std::wstring reason;
+    int width = 0, height = 0;
+    if (!files::IsPictureFile(s->bytes.data(), s->bytes.size(), &width, &height, &reason)) return Fail(why, L"picture.bmp: " + reason);
+    Handle infoFile = OpenSource(dir + L"\\file.ini", why);
+    if (!infoFile) return false;
+    std::vector<uint8_t> info;
+    if (!secure::ReadHandleBytes(infoFile.get(), &info, files::kMaxInfoBytes) ||
+        !files::Parse(std::string_view((const char *)info.data(), info.size()), &s->info, &reason))
+        return Fail(why, L"file.ini: " + reason);
+    if (s->info.kind != files::Kind::Picture) return Fail(why, L"file.ini does not describe a picture");
+    s->info.id = Sha256Of(s->bytes.data(), s->bytes.size());
+    s->info.width = width;
+    s->info.height = height;
+    return true;
+}
+
+// Keeps a staged picture in files\ unless the library has it already; `wrote` says whether it was
+// written here, so that a command that fails later can take it out again.
+bool KeepPicture(const Target &t, const StagedPicture &s, bool *wrote, std::wstring *why) {
+    *wrote = false;
+    const std::wstring &id = s.info.id;
+    const std::wstring picture = In(t, files::PicturePath(id)), ini = In(t, files::InfoPath(id));
+    if (HasFile(t, id, files::PicturePath(id))) {
+        ALOG(L"file: %s is in the library already", id.c_str());
+        return true;
+    }
+    DWORD e = t.MakeDirectory(In(t, files::Dir()));
+    t.RemoveTree(picture);
+    t.RemoveTree(ini);
+    // The picture first, then what is shown of it: until both are there nothing names it.
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(picture, s.bytes.data(), s.bytes.size());
+    const std::string text = files::Serialize(s.info);
+    if (e == ERROR_SUCCESS) e = t.WriteBytes(ini, text.data(), text.size());
+    if (e != ERROR_SUCCESS) {
+        t.RemoveTree(picture);
+        t.RemoveTree(ini);
+        return Fail(why, Format(L"writing %s failed (%lu)", id.c_str(), e));
+    }
+    ALOG(L"file: %s (a picture, %dx%d) is in the library as %s", s.info.name.c_str(), s.info.width, s.info.height, id.c_str());
+    *wrote = true;
+    return true;
+}
+
+void RemovePicture(const Target &t, const std::wstring &id) {
+    t.RemoveTree(In(t, files::PicturePath(id)));
+    t.RemoveTree(In(t, files::InfoPath(id)));
+}
+
 void RemoveFont(const Target &t, const files::File &info) {
     t.RemoveTree(In(t, files::FontPath(info.id, info.format)));
     t.RemoveTree(In(t, files::InfoPath(info.id)));
@@ -1150,9 +1215,19 @@ int RemoveFile(const Target &t, const std::wstring &id) {
 }
 
 int CommitFile(const Target &t, const std::wstring &dir, const std::wstring &kind, std::wstring *idOut) {
-    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font" && kind != L"image" && kind != L"video")) return commit::kBadArgs;
+    if (!IsImportDir(dir) || (kind != L"audio" && kind != L"font" && kind != L"image" && kind != L"video" && kind != L"picture"))
+        return commit::kBadArgs;
     std::wstring why;
     if (!t.Ready(&why)) return Refused(L"file: data directory", why);
+    if (kind == L"picture") {
+        StagedPicture p;
+        bool wrote = false;
+        if (!ReadStagedPicture(dir, &p, &why)) return Refused(L"file: refused", why);
+        if (!KeepPicture(t, p, &wrote, &why)) return Refused(L"file", why);
+        RemoveUnnamedFiles(t, p.info.id);
+        if (idOut) *idOut = p.info.id;
+        return commit::kOk;
+    }
     if (kind == L"image" || kind == L"video") {
         StagedMedia m;
         if (!ReadStagedMedia(dir, kind == L"image" ? files::Kind::Image : files::Kind::Video, &m, &why))
@@ -1438,14 +1513,19 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     const std::wstring fontsDir = dir + L"\\" + kFontsDirName;
     const bool hasFonts = GetFileAttributesW(fontsDir.c_str()) != INVALID_FILE_ATTRIBUTES;
     const std::vector<std::wstring> fontIds = hasFonts ? FileIdDirs(fontsDir) : std::vector<std::wstring>();
+    // Pictures for <picture> settings likewise, in pictures\<its id>\.
+    const std::wstring picturesDir = dir + L"\\" + kPicturesDirName;
+    const bool hasPictures = GetFileAttributesW(picturesDir.c_str()) != INVALID_FILE_ATTRIBUTES;
+    const std::vector<std::wstring> pictureIds = hasPictures ? FileIdDirs(picturesDir) : std::vector<std::wstring>();
     std::vector<std::wstring> dirs;
     if (hasWallpaper) dirs.push_back(kWallpaperDirName);
     if (hasComponents) dirs.push_back(kComponentsDirName);
     if (hasMusic) dirs.push_back(kMusicDirName);
     if (hasFonts) dirs.push_back(kFontsDirName);
+    if (hasPictures) dirs.push_back(kPicturesDirName);
     if (!HoldsExactly(dir, {kThemeName}, dirs, &why) ||
         (hasComponents && !HoldsExactly(dir + L"\\" + kComponentsDirName, componentFiles, format2Dirs, &why)) ||
-        (hasFonts && !HoldsExactly(fontsDir, {}, fontIds, &why)))
+        (hasFonts && !HoldsExactly(fontsDir, {}, fontIds, &why)) || (hasPictures && !HoldsExactly(picturesDir, {}, pictureIds, &why)))
         return Refused(L"package: refused", why);
     // The music, staged as for --commit-file: kept in the library's files\, once however often it comes.
     StagedSound music;
@@ -1461,6 +1541,16 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         if (!namedFonts.count(fontIds[n])) return Refused(L"package: refused", L"font " + fontIds[n] + L" is not one the theme names");
         if (!ReadStagedFont(fontsDir + L"\\" + fontIds[n], &fonts[n], &why)) return Refused(L"package: refused", L"font " + fontIds[n] + L": " + why);
         if (fonts[n].info.id != fontIds[n]) return Refused(L"package: refused", L"font " + fontIds[n] + L" holds another font's bytes");
+    }
+    // The pictures: each one a value names, and its picture.bmp what its folder's name says.
+    if (hasPictures && (pictureIds.empty() || pictureIds.size() > package::kMaxPictures))
+        return Refused(L"package: refused", L"pictures\\ holds no picture, or more than a package may");
+    std::vector<StagedPicture> pictures(pictureIds.size());
+    for (size_t n = 0; n < pictureIds.size(); ++n) {
+        const std::wstring &id = pictureIds[n];
+        if (!namedFonts.count(id)) return Refused(L"package: refused", L"picture " + id + L" is not one the theme names");
+        if (!ReadStagedPicture(picturesDir + L"\\" + id, &pictures[n], &why)) return Refused(L"package: refused", L"picture " + id + L": " + why);
+        if (pictures[n].info.id != id) return Refused(L"package: refused", L"picture " + id + L" holds another picture's bytes");
     }
 
     StagedWallpaper w;
@@ -1538,10 +1628,12 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
     std::vector<std::wstring> written;
     bool musicWritten = false;
     std::vector<const files::File *> fontsWritten;
+    std::vector<std::wstring> picturesWritten;
     auto undo = [&](const std::wstring &what) {
         for (auto it = written.rbegin(); it != written.rend(); ++it) t.RemoveTree(*it);
         if (musicWritten) RemoveSound(t, r.musicId);
         for (const files::File *f : fontsWritten) RemoveFont(t, *f);
+        for (const std::wstring &id : picturesWritten) RemovePicture(t, id);
         return Refused(L"package", what);
     };
     if (hasMusic && !KeepSound(t, music, &musicWritten, &why)) return undo(why);
@@ -1549,6 +1641,11 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         bool wrote = false;
         if (!KeepFont(t, f, &wrote, &why)) return undo(why);
         if (wrote) fontsWritten.push_back(&f.info);
+    }
+    for (const StagedPicture &p : pictures) {
+        bool wrote = false;
+        if (!KeepPicture(t, p, &wrote, &why)) return undo(why);
+        if (wrote) picturesWritten.push_back(p.info.id);
     }
     for (const auto &[id, component] : toWrite) {
         const bool ok = component->format2 ? WriteFormat2(t, id, component->files, &why) : WriteComponent(t, id, component->key, &why);
@@ -1560,9 +1657,9 @@ int CommitPackage(const Target &t, const std::wstring &dir, PackageResult *resul
         written.push_back(In(t, WallpaperDir(r.wallpaperId)));
     }
     if (!WriteTheme(t, r.themeId, th, &why)) return undo(why);
-    ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s, %zu font file(s)", r.themeId.c_str(),
-         r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",
-         toWrite.size(), r.componentsReused.size(), th.music.c_str(), fonts.size());
+    ALOG(L"package: theme %s, wallpaper %s%s, %zu new component(s), %zu reused, music %s, %zu font file(s), %zu picture(s)",
+         r.themeId.c_str(), r.wallpaperId.empty() ? th.wallpaper.c_str() : r.wallpaperId.c_str(), r.wallpaperReused ? L" (reused)" : L"",
+         toWrite.size(), r.componentsReused.size(), th.music.c_str(), fonts.size(), pictures.size());
     if (result) *result = std::move(r);
     return commit::kOk;
 }

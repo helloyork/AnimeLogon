@@ -21,6 +21,13 @@
 //                                   values name it, and of the format its extension says; each at
 //                                   most files::kMaxFontBytes. That theme.xml names each and that
 //                                   its bytes are what its name says is the importer's check.
+//   pictures/<64 hex>.png           0 to kMaxPictures: pictures a component's <picture> setting names
+//                                   (files.h), as PNG with straight alpha, each named by the library id
+//                                   theme.xml's component values name it by, in lowercase hex; each at
+//                                   most kMaxPictureBytes. That theme.xml names each is the importer's
+//                                   check; the importer decodes it again as the person (a picture with
+//                                   transparency may then be kept under another id, which the values it
+//                                   names take).
 //   components/<name>.xml           0 to kMaxComponents in all, <name> matching
 //   components/<name>.alcomp        [a-z0-9][a-z0-9_-]{0,31}; each .xml at most kMaxXmlBytes,
 //                                   each .alcomp (a format 2 component's own archive,
@@ -97,8 +104,10 @@ constexpr uint64_t kMaxArchiveBytes = 1ull << 30;  // 1 GiB, the whole file
 constexpr size_t kMaxSceneEntries = 4096;
 constexpr size_t kMaxComponents = 64;
 constexpr size_t kMaxFonts = 16;
-// A theme package: theme.xml, a wallpaper, music and a preview besides its component and font files.
-constexpr size_t kMaxEntries = 4 + kMaxComponents + kMaxFonts;
+constexpr size_t kMaxPictures = 16;  // pictures for <picture> settings: as many as one theme names at most
+// A theme package: theme.xml, a wallpaper, music and a preview besides its component, font and picture
+// files.
+constexpr size_t kMaxEntries = 4 + kMaxComponents + kMaxFonts + kMaxPictures;
 constexpr uint32_t kMaxXmlBytes = 64 * 1024;
 constexpr uint32_t kMaxPreviewBytes = 16 * 1024 * 1024;
 constexpr uint32_t kMaxPictureBytes = 256 * 1024 * 1024;  // the same as image::kMaxSourceBytes
@@ -111,10 +120,10 @@ constexpr uint32_t kMaxPackedComponentBytes = 256 * 1024 * 1024;
 // Manifest its manifest.json.
 // PluginManifest, PluginSignature and PluginFile: a plugin archive's plugin.xml, plugin.sig and
 // the rest.
-// Font: a theme package's font file.
+// Font: a theme package's font file; Picture: its picture for a <picture> setting.
 // WebPak and WebSettings: a web wallpaper archive's web.pak and settings.xml.
 enum class Kind { Theme, Wallpaper, Component, Preview, Scene, Asset, Music, Alc, Part, PluginManifest, PluginSignature, PluginFile, Font, Manifest,
-                  WebPak, WebSettings };
+                  WebPak, WebSettings, Picture };
 constexpr size_t kMaxComponentEntries = 512;
 constexpr uint32_t kMaxPartBytes = 32 * 1024 * 1024;
 constexpr uint32_t kMaxLuaBytes = 256 * 1024;
@@ -128,6 +137,8 @@ bool Classify(std::string_view name, Kind *kind);
 // Is `name` a font file's entry, fonts/<sha256>.<ttf|otf|ttc>? `id` and `format` (optional) receive
 // its two parts.
 bool IsFontEntry(std::string_view name, std::wstring *id = nullptr, std::wstring *format = nullptr);
+// Is `name` a picture's entry, pictures/<64 lowercase hex>.png? `id` (optional) receives the hex.
+bool IsPictureEntry(std::string_view name, std::wstring *id = nullptr);
 
 // CRC-32 as ZIP (and PNG) use it: polynomial 0xEDB88320, reflected, inverted. Pass the
 // previous result as `crc` to continue over more bytes.
@@ -174,6 +185,7 @@ public:
     const Entry *Wallpaper() const;
     const Entry *Music() const;  // the music file, or nullptr when the archive carries none
     std::vector<const Entry *> Fonts() const;  // the font files, in central directory order
+    std::vector<const Entry *> Pictures() const;  // the pictures, likewise
 
     // Reads an entry into memory, refusing one larger than `limit`, and checks its CRC
     // again.

@@ -153,6 +153,7 @@ uint64_t CapFor(Kind kind, std::string_view extension) {
     case Kind::Wallpaper: return extension == "mp4" || extension == "alweb" ? kMaxArchiveBytes : kMaxPictureBytes;
     case Kind::Music: return kMaxMusicBytes;
     case Kind::Font: return files::kMaxFontBytes;
+    case Kind::Picture: return kMaxPictureBytes;
     case Kind::Alc: return alc::kMaxBytes;
     case Kind::Part: return extension == "lua" ? kMaxLuaBytes : extension == "alc" ? alc::kMaxBytes : kMaxPartBytes;
     case Kind::Manifest: return manifest::kMaxBytes;
@@ -179,6 +180,7 @@ int Rank(Kind kind) {
     case Kind::Preview: return 3;
     case Kind::Music: return 4;
     case Kind::Font: return 5;
+    case Kind::Picture: return 6;
     case Kind::Scene: return 0;
     case Kind::Asset: return 1;
     case Kind::Alc: return 0;
@@ -241,8 +243,10 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
         else return true;
         return false;
     }
-    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0, manifests = 0;
+    size_t themes = 0, wallpapers = 0, components = 0, scenes = 0, assets = 0, music = 0, alcs = 0, parts = 0, fonts = 0, manifests = 0,
+           pictures = 0;
     for (Kind k : kinds) {
+        pictures += k == Kind::Picture;
         alcs += k == Kind::Alc;
         manifests += k == Kind::Manifest;
         parts += k == Kind::Part;
@@ -272,7 +276,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
                                                        L"manifest.json and preview.png";
         return false;
     }
-    if (scenes == 1 && themes == 0 && components == 0 && fonts == 0) return true;
+    if (scenes == 1 && themes == 0 && components == 0 && fonts == 0 && pictures == 0) return true;
     if (kinds.size() > kMaxEntries) { *why = Format(L"has %zu entries, more than %zu",kinds.size(),kMaxEntries); return false; }
     if (scenes || assets) *why = L"scene assets require a standalone scene.xml archive";
     else if (themes != 1) *why = L"has no theme.xml";
@@ -280,6 +284,7 @@ bool CountsFit(const std::vector<Kind> &kinds, std::wstring *why, bool plugin = 
     else if (music > 1) *why = L"has more than one music file";
     else if (components > kMaxComponents) *why = Format(L"has %zu components, more than %zu", components, kMaxComponents);
     else if (fonts > kMaxFonts) *why = Format(L"has %zu font files, more than %zu", fonts, kMaxFonts);
+    else if (pictures > kMaxPictures) *why = Format(L"has %zu pictures, more than %zu", pictures, kMaxPictures);
     else return true;
     return false;
 }
@@ -566,8 +571,9 @@ bool Classify(std::string_view name, Kind *kind) {
         if ((unsigned char)c < 32 || (unsigned char)c > 126) return false;
     const std::wstring wide(name.begin(), name.end());
     Kind k = Kind::Theme;
-    if (alc::IsAssetPath(wide)) k = Kind::Part;  // a component archive's, the only names past 64 but fonts'
+    if (alc::IsAssetPath(wide)) k = Kind::Part;  // a component archive's, the only names past 64 but fonts' and pictures'
     else if (IsFontEntry(name)) k = Kind::Font;
+    else if (IsPictureEntry(name)) k = Kind::Picture;
     else if (name.size() > 64) return false;
     else if (wide == L"component.alc") k = Kind::Alc;
     else if (wide == L"manifest.json") k = Kind::Manifest;
@@ -595,6 +601,17 @@ bool IsFontEntry(std::string_view name, std::wstring *id, std::wstring *format) 
     if (!files::IsFileId(hex) || (extension != ".ttf" && extension != ".otf" && extension != ".ttc")) return false;
     if (id) *id = hex;
     if (format) *format = std::wstring(extension.begin() + 1, extension.end());
+    return true;
+}
+
+bool IsPictureEntry(std::string_view name, std::wstring *id) {
+    constexpr std::string_view kDir = "pictures/", kExtension = ".png";
+    if (name.size() != kDir.size() + 64 + kExtension.size() || name.substr(0, kDir.size()) != kDir ||
+        name.substr(kDir.size() + 64) != kExtension)
+        return false;
+    const std::wstring hex(name.begin() + kDir.size(), name.begin() + kDir.size() + 64);
+    if (!files::IsFileId(hex)) return false;
+    if (id) *id = hex;
     return true;
 }
 
@@ -964,6 +981,13 @@ std::vector<const Entry *> Reader::Fonts() const {
     std::vector<const Entry *> out;
     for (const Entry &e : entries_)
         if (e.kind == Kind::Font) out.push_back(&e);
+    return out;
+}
+
+std::vector<const Entry *> Reader::Pictures() const {
+    std::vector<const Entry *> out;
+    for (const Entry &e : entries_)
+        if (e.kind == Kind::Picture) out.push_back(&e);
     return out;
 }
 
