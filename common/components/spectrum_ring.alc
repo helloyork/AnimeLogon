@@ -69,6 +69,7 @@
       <number id="size" label="大小" detail="中心的直径，以内圆直径的比例计。" default="0.86" min="0.2" max="1" step="0.01" unit="percent"/>
       <color id="color" label="颜色" detail="纯色圆的颜色，以及显示封面但没有封面时的颜色。" default="#101218"/>
       <number id="opacity" label="不透明度" detail="纯色圆的不透明度；封面始终不透明。" default="0.85" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="blur" label="模糊" detail="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。" default="0" min="0" max="1" step="0.01" unit="em" zero="none"/>
       <number id="border" label="边框宽度" detail="为 0 时不显示边框。相对于组件大小。" default="0" min="0" max="0.3" step="0.005" unit="em" zero="none"/>
       <color id="border_color" label="边框颜色" default="#FFFFFF"/>
       <number id="border_opacity" label="边框不透明度" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
@@ -118,6 +119,7 @@
     {#if center ~= "none"}
       <span class="middle"
             style="width: {middle}rem; height: {middle}rem; background: color-mix(in srgb, {Settings.center.color} {round(Settings.center.opacity * 100)}%, transparent)"
+            style:backdrop-filter={Settings.center.blur > 0 and ('blur(' .. Settings.center.blur / 2 .. 'rem) saturate(1.6)') or nil}
             style:border={Settings.center.border > 0 and (Settings.center.border .. 'rem solid color-mix(in srgb, ' .. Settings.center.border_color .. ' ' .. round(Settings.center.border_opacity * 100) .. '%, transparent)') or nil}>
         {#if cover}
           <img class="cover" src={cover}/>
@@ -203,6 +205,8 @@
   <string key="纯色圆的颜色，以及显示封面但没有封面时的颜色。">The color of the solid circle, and of the center when Cover is chosen but there is no cover.</string>
   <string key="纯色圆的不透明度；封面始终不透明。">The opacity of the solid circle; the cover is always fully opaque.</string>
   <string key="在频谱中心显示正在播放的封面">Shows the cover of what is playing at the center of the spectrum</string>
+  <string key="模糊">Blur</string>
+  <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">Blurs what is under the plain circle, like frosted glass; none at 0. Relative to the component's size.</string>
 </strings>
 
 <strings lang="ja">
@@ -270,6 +274,8 @@
   <string key="纯色圆的颜色，以及显示封面但没有封面时的颜色。">単色の円の色と、「カバー画像」を選択していてもカバー画像がないときの色です。</string>
   <string key="纯色圆的不透明度；封面始终不透明。">単色の円の不透明度です。カバー画像は常に不透明です。</string>
   <string key="在频谱中心显示正在播放的封面">スペクトラムの中心に再生中のカバー画像を表示</string>
+  <string key="模糊">ぼかし</string>
+  <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">単色の円の下の画面をすりガラスのようにぼかします。0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -337,4 +343,6 @@
   <string key="纯色圆的颜色，以及显示封面但没有封面时的颜色。">純色圓的顏色，以及顯示封面但沒有封面時的顏色。</string>
   <string key="纯色圆的不透明度；封面始终不透明。">純色圓的不透明度；封面始終不透明。</string>
   <string key="在频谱中心显示正在播放的封面">在頻譜中心顯示正在播放的封面</string>
+  <string key="模糊">模糊</string>
+  <string key="模糊纯色圆下方的画面，像毛玻璃；为 0 时不模糊。相对于组件大小。">模糊純色圓下方的畫面，像毛玻璃；為 0 時不模糊。相對於元件大小。</string>
 </strings>

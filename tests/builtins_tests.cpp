@@ -66,6 +66,28 @@ bool Alike(const Apartness &a) { return a.edge <= 8 && a.ink <= 0.30; }
 // The format 1 component `before` drawn with `old`, against the built-in `id` drawn with the same values
 // moved to its keys now. The new one is evaluated at the same moment, in the same language, with the same
 // data and clock settings, as the lock screen does.
+// The looks the four components 1.0 had came with until 1.1 gave them new ones (a card, the date above
+// the time, thinner figures): the values that draw each as 1.0 drew it, under what a theme gives.
+skin::Values AsIn10(const std::wstring &id) {
+    // A plate of one colour, without the card's light edge and shadow, as large as it was.
+    skin::Values out = {{L"backdrop.fill", L"color"}, {L"backdrop.outline", L"0"}, {L"backdrop.drop", L"0"},
+                        {L"backdrop.radius", L"0.45"},  {L"backdrop.padding_x", L"0.7"}, {L"backdrop.padding_y", L"0.5"},
+                        {L"backdrop.blur", L"0"}};
+    if (id == L"clock") {
+        out.insert_or_assign(L"backdrop.radius", L"0.35");
+        out.insert_or_assign(L"backdrop.padding_x", L"0.6");
+        out.insert_or_assign(L"backdrop.padding_y", L"0.4");
+        out.insert({{L"shade", L"on"}, {L"layout.date_position", L"below"}, {L"time.tracking", L"-0.01"}, {L"date.size", L"0.2"},
+                    {L"date.opacity", L"1"}, {L"shadow.opacity", L"0"}});
+    } else if (id == L"battery" || id == L"media") {
+        out.insert({{L"plate", L"off"}, {L"plate_strength", L"0.4"}, {L"shadow.opacity", L"0.5"}, {L"halo.opacity", L"0.22"}});
+    } else if (id == L"countdown") {
+        out.insert({{L"prefix.weight", L"400"}, {L"prefix.opacity", L"0.85"}, {L"days.weight", L"600"}, {L"unit.weight", L"400"},
+                    {L"unit.opacity", L"0.85"}});
+    }
+    return out;
+}
+
 Apartness Apart(const std::wstring &id, const wchar_t *before, const skin::Values &old, const SYSTEMTIME &when,
                 const RegionalFormat &format, const data::Snapshot *data = nullptr, const ClockStyle &style = {}) {
     skin::Skin now, then;
@@ -84,7 +106,9 @@ Apartness Apart(const std::wstring &id, const wchar_t *before, const skin::Value
     m.data = data;
     m.style = style;
     m.locked = true;
-    const skin::Resolved drawn = alc::Instance(now.format2, Migrated(id, old)).Render(m);
+    skin::Values values = AsIn10(id);
+    for (const auto &[key, value] : Migrated(id, old)) values[key] = value;
+    const skin::Resolved drawn = alc::Instance(now.format2, values).Render(m);
     if (!preview.Render(background, skin::Resolve(then, old), style, format, when, &a, nullptr, false, data) ||
         !preview.Render(background, drawn, style, format, when, &b, nullptr, false, data) || a.bgra.size() != b.bgra.size())
         return {};
@@ -424,7 +448,7 @@ TEST(ClockLooksAsIn10) {
 }
 
 // Each built-in component takes format 2's ready-made reflection, off as it comes; those with a plate
-// or a shade take a frosted glass under it, and the spectrum the ready-made backdrop, off as it comes.
+// or a shade take a frosted glass under it, the spectrum too, its plate off as it comes.
 TEST(BuiltInsTakeAReflectionAndGlass) {
     const data::Snapshot paused = Paused(false);
     auto drawn = [&](const std::wstring &id, const skin::Values &values) {
@@ -456,23 +480,25 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
             if (b.tag == L"::before") return &b;
         return nullptr;
     };
+    // The blur of the card's backdrop filter (made more vivid too, with saturate()).
     auto blur = [](const skin::Box *b) {
-        return b && b->style.backdropFilter.size() == 1 && b->style.backdropFilter[0].kind == css::Filter::Kind::Blur
-                   ? b->style.backdropFilter[0].radius.rem
-                   : 0.0f;
+        if (b)
+            for (const css::Filter &f : b->style.backdropFilter)
+                if (f.kind == css::Filter::Kind::Blur) return f.radius.rem;
+        return 0.0f;
     };
     for (const wchar_t *id : {L"battery", L"media", L"countdown"}) {
-        const skin::Box *flat = plate(drawn(id, {{L"plate", L"on"}}));
+        const skin::Box *flat = plate(drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0"}}));
         CHECK(flat && flat->style.opacity > 0.0f && blur(flat) == 0.0f);
         const skin::Panel glassy = drawn(id, {{L"plate", L"on"}, {L"backdrop.blur", L"0.5"}});
         CHECK(plate(glassy) && plate(glassy)->style.opacity > 0.0f && blur(plate(glassy)) == 0.25f);
     }
-    const skin::Panel shaded = drawn(L"clock", {{L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.3"}});
+    const skin::Panel shaded = drawn(L"clock", {{L"shade", L"on"}, {L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.3"}});
     CHECK(plate(shaded) && plate(shaded)->style.opacity > 0.0f && std::fabs(blur(plate(shaded)) - 0.15f) < 1e-5f &&
           plate(shaded)->style.radius[0][0].rem > 0.0f);
-    CHECK(drawn(L"spectrum", {}).backdrop == 0.0f);
+    CHECK(skin::Backdrop(drawn(L"spectrum", {})) == 0.0f);
     const skin::Panel plated = drawn(L"spectrum", {{L"backdrop.opacity", L"0.4"}, {L"backdrop.shape", L"plate"}, {L"backdrop.blur", L"0.2"}});
-    CHECK(plated.backdrop == 0.4f && plated.glass == 0.2f);
+    CHECK(plate(plated) && std::fabs(plate(plated)->style.opacity - 0.4f) < 1e-5f && std::fabs(blur(plate(plated)) - 0.1f) < 1e-5f);
 }
 
 // The four built-in components with words take format 2's ready-made text effects, off as they come:

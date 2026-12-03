@@ -116,15 +116,40 @@
         <option value="glow" label="柔光"/>
         <option value="plate" label="圆角矩形"/>
       </choice>
+      <choice id="fill" label="填充" detail="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。" default="acrylic">
+        <option value="acrylic" label="亚克力">
+          <number id="tint" label="底色浓度" detail="填充为亚克力时，盖在模糊画面上的底色有多浓。" default="0.4" min="0" max="1" step="0.01" unit="percent"/>
+        </option>
+        <option value="clear" label="通透玻璃"/>
+        <option value="light" label="浅色亚克力">
+          <color id="ink" label="浅色卡片文字颜色" detail="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。" default="#16181D"/>
+        </option>
+        <option value="color" label="纯色"/>
+      </choice>
       <color id="color" label="颜色" default="#000000"/>
-      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.25" min="0" max="2" step="0.01" unit="em"/>
-      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.45" min="0" max="3" step="0.01" unit="em"/>
+      <number id="radius" label="圆角" detail="相对于组件大小。" default="0.6" min="0" max="2" step="0.01" unit="em"/>
+      <number id="padding_x" label="水平内边距" detail="文字到底板左右边缘的距离，相对于组件大小。" default="0.4" min="0" max="3" step="0.01" unit="em"/>
       <number id="padding_y" label="垂直内边距" detail="文字到底板上下边缘的距离，相对于组件大小。" default="0.3" min="0" max="3" step="0.01" unit="em"/>
-      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="blur" label="模糊" detail="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。" default="0.75" min="0" max="2" step="0.01" unit="em" zero="none"/>
+      <number id="saturation" label="饱和度" detail="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。" default="1.6" min="1" max="3" step="0.05" unit="times"/>
+      <number id="outline" label="描边" detail="底板边缘一圈细亮线的浓度，像玻璃的边。" default="0.14" min="0" max="1" step="0.01" unit="percent"/>
+      <number id="drop" label="投影" detail="底板下方阴影的浓度。" default="0.3" min="0" max="1" step="0.01" unit="percent"/>
     </group>
     <reflection/>
   </properties>
 </settings>
+
+<!-- The plate as a card: its fill (acrylic: what is under it blurred, made more vivid and veiled in the
+     base colour; clear glass; a light, milky card; or the base colour alone), its light edge, the shadow
+     under it, how vivid the blur is and the light falling from its top. On the light card, whatever
+     follows the component's colour takes the light card's text colour (cardInk) instead. -->
+{@const cardKind = Settings.backdrop.fill}
+{@const cardInk = Settings.plate and Settings.backdrop.shape == 'plate' and cardKind == 'light' and Settings.backdrop.ink or nil}
+{@const cardFill = cardKind == 'clear' and 'rgb(255 255 255 / 0.1)' or cardKind == 'light' and 'rgb(246 247 250 / 0.8)' or cardKind == 'acrylic' and ('color-mix(in srgb, ' .. Settings.backdrop.color .. ' ' .. round(Settings.backdrop.tint * 100) .. '%, transparent)') or Settings.backdrop.color}
+{@const cardEdge = 'color-mix(in srgb, #FFFFFF ' .. round(math.min(1, Settings.backdrop.outline * (cardKind == 'clear' and 2.4 or cardKind == 'light' and 4.3 or 1)) * 100) .. '%, transparent)'}
+{@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
+{@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
+{@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
 
 <!-- The clock's language, as the greeting's words need it. -->
 {@const lang = Time.language or ""}
@@ -147,23 +172,23 @@
      margin="25"
      style:text-align={Settings.layout.align ~= 'auto' and Settings.layout.align or nil}
      extend="animation texteffects shadow halo reflection"
-     class:glow={Settings.backdrop.shape == 'glow' and Settings.backdrop.blur == 0}
-     class:plate={Settings.backdrop.shape == 'plate' or Settings.backdrop.blur > 0}
-     class:glass={Settings.backdrop.blur > 0}
-     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem">
+     class:glow={Settings.backdrop.shape == 'glow'}
+     class:plate={Settings.backdrop.shape == 'plate'}
+     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
   <div class="row">
     <span class="text" class:capped={Settings.greeting.max > 0} style:max-width={Settings.greeting.max > 0 and (Settings.greeting.max .. 'rem') or nil} style:font-family={Settings.greeting.font ~= '' and ('"' .. Settings.greeting.font .. '"') or nil}
-        style="font-weight: {Settings.greeting.weight}; font-size: {Settings.greeting.size}rem; color: {Settings.greeting.color}; opacity: {Settings.greeting.opacity}; letter-spacing: {Settings.greeting.tracking}em; vertical-align: {Settings.greeting.rise}rem; font-variant-numeric: {Settings.greeting.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.greeting.style}; text-transform: {Settings.greeting.case == 'upper' and 'uppercase' or Settings.greeting.case == 'lower' and 'lowercase' or 'none'}">{words[part] .. (name and comma or "")}</span>
+        style="font-weight: {Settings.greeting.weight}; font-size: {Settings.greeting.size}rem; color: {(cardInk and Settings.greeting.color == Settings.color and cardInk or Settings.greeting.color)}; opacity: {Settings.greeting.opacity}; letter-spacing: {Settings.greeting.tracking}em; vertical-align: {Settings.greeting.rise}rem; font-variant-numeric: {Settings.greeting.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.greeting.style}; text-transform: {Settings.greeting.case == 'upper' and 'uppercase' or Settings.greeting.case == 'lower' and 'lowercase' or 'none'}">{words[part] .. (name and comma or "")}</span>
     {#if name}
       <!-- A space after an English comma; the Chinese and Japanese commas hold their own. -->
       <span class="text" class:capped={Settings.user.max > 0} style:max-width={Settings.user.max > 0 and (Settings.user.max .. 'rem') or nil} style:font-family={Settings.user.font ~= '' and ('"' .. Settings.user.font .. '"') or nil}
-        style="font-weight: {Settings.user.weight}; font-size: {Settings.user.size}rem; color: {Settings.user.color}; opacity: {Settings.user.opacity}; letter-spacing: {Settings.user.tracking}em; vertical-align: {Settings.user.rise}rem; font-variant-numeric: {Settings.user.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.user.style}; text-transform: {Settings.user.case == 'upper' and 'uppercase' or Settings.user.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.user.space}rem">{(zh or ja) and name or " " .. name}</span>
+        style="font-weight: {Settings.user.weight}; font-size: {Settings.user.size}rem; color: {(cardInk and Settings.user.color == Settings.color and cardInk or Settings.user.color)}; opacity: {Settings.user.opacity}; letter-spacing: {Settings.user.tracking}em; vertical-align: {Settings.user.rise}rem; font-variant-numeric: {Settings.user.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.user.style}; text-transform: {Settings.user.case == 'upper' and 'uppercase' or Settings.user.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.user.space}rem">{(zh or ja) and name or " " .. name}</span>
     {/if}
   </div>
   {#if (Settings.content.line or '') ~= ''}
     <div class="row" style="--gap: {Settings.line.gap}rem">
       <span class="text" class:capped={Settings.line.max > 0} style:max-width={Settings.line.max > 0 and (Settings.line.max .. 'rem') or nil} style:font-family={Settings.line.font ~= '' and ('"' .. Settings.line.font .. '"') or nil}
-        style="font-weight: {Settings.line.weight}; font-size: {Settings.line.size}rem; color: {Settings.line.color}; opacity: {Settings.line.opacity}; letter-spacing: {Settings.line.tracking}em; vertical-align: {Settings.line.rise}rem; font-variant-numeric: {Settings.line.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.line.style}; text-transform: {Settings.line.case == 'upper' and 'uppercase' or Settings.line.case == 'lower' and 'lowercase' or 'none'}">{Settings.content.line}</span>
+        style="font-weight: {Settings.line.weight}; font-size: {Settings.line.size}rem; color: {(cardInk and Settings.line.color == Settings.color and cardInk or Settings.line.color)}; opacity: {Settings.line.opacity}; letter-spacing: {Settings.line.tracking}em; vertical-align: {Settings.line.rise}rem; font-variant-numeric: {Settings.line.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.line.style}; text-transform: {Settings.line.case == 'upper' and 'uppercase' or Settings.line.case == 'lower' and 'lowercase' or 'none'}">{Settings.content.line}</span>
     </div>
   {/if}
 </div>
@@ -193,9 +218,18 @@
   .plate::before {
     inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
     border-radius: var(--radius);
-    background: var(--shade-color);
+    background: var(--fill);
+    border: max(1px, 0.03rem) solid var(--edge);
+    box-shadow: 0 0.55vh 2.4vh var(--drop);
   }
-  .glass::before { backdrop-filter: blur(var(--blur)); }
+  /* A light that falls from the plate's top, as on glass. */
+  .plate::after {
+    content: ""; position: absolute; z-index: -1; opacity: var(--shade);
+    inset: calc(-1 * var(--pad-y)) calc(-1 * var(--pad-x));
+    border-radius: var(--radius);
+    background: linear-gradient(to bottom, var(--sheen), transparent 55%);
+  }
+  .glass::before { backdrop-filter: blur(var(--blur)) saturate(var(--vivid)); }
 </style>
 
 <!-- The words above in other languages: the settings app shows them in its own language, and t() draws
@@ -269,6 +303,22 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">Blurs what is under the plate, like frosted glass; only for a rounded rectangle, and none at 0. Relative to the component's size.</string>
   <string key="阴影">Shadow</string>
   <string key="外围阴影">Ambient shadow</string>
+  <string key="填充">Fill</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">How a rounded-rectangle plate is filled. Acrylic: what is under it blurred and made more vivid, with the base color over it. Clear glass: glass that is almost clear. Light acrylic: a milky card, on which the text and graphics that follow Color take the light card text color. Solid: the base color alone.</string>
+  <string key="亚克力">Acrylic</string>
+  <string key="通透玻璃">Clear glass</string>
+  <string key="浅色亚克力">Light acrylic</string>
+  <string key="纯色">Solid</string>
+  <string key="底色浓度">Base color strength</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">How strongly the base color lies over the blurred picture with the acrylic fill.</string>
+  <string key="饱和度">Saturation</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">How vivid the blurred picture's colors are with the acrylic, clear glass and light acrylic fills; 1 leaves them as they are.</string>
+  <string key="描边">Edge</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">How bright the thin line round the plate's edge is, like the edge of glass.</string>
+  <string key="投影">Drop shadow</string>
+  <string key="底板下方阴影的浓度。">How dark the shadow under the plate is.</string>
+  <string key="浅色卡片文字颜色">Light card text color</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">With the light acrylic fill, the text and graphics that follow Color take this color instead.</string>
 </strings>
 
 <strings lang="ja">
@@ -339,6 +389,22 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">プレートの下の画面をすりガラスのようにぼかします。角丸四角形のときだけ働き、0 ではぼかしません。コンポーネントのサイズを基準とします。</string>
   <string key="阴影">影</string>
   <string key="外围阴影">外側の影</string>
+  <string key="填充">塗りつぶし</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">角丸四角形のプレートの塗りつぶしです。アクリル: 下の画面をぼかして鮮やかにし、ベースの色を重ねます。クリア ガラス: ほぼ透明なガラスです。ライト アクリル: 乳白色のカードで、「色」に従う文字と図形は「ライト カードの文字の色」になります。単色: ベースの色だけです。</string>
+  <string key="亚克力">アクリル</string>
+  <string key="通透玻璃">クリア ガラス</string>
+  <string key="浅色亚克力">ライト アクリル</string>
+  <string key="纯色">単色</string>
+  <string key="底色浓度">ベースの色の濃さ</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">アクリルのとき、ぼかした画面に重ねるベースの色の濃さです。</string>
+  <string key="饱和度">彩度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">アクリル、クリア ガラス、ライト アクリルのとき、ぼかした画面の色の鮮やかさです。1 でそのままです。</string>
+  <string key="描边">縁取り</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">プレートの縁の細い明るい線の濃さです。ガラスの縁のように見えます。</string>
+  <string key="投影">ドロップ シャドウ</string>
+  <string key="底板下方阴影的浓度。">プレートの下の影の濃さです。</string>
+  <string key="浅色卡片文字颜色">ライト カードの文字の色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">ライト アクリルのとき、「色」に従う文字と図形はこの色になります。</string>
 </strings>
 
 <strings lang="zh-Hant">
@@ -409,4 +475,20 @@
   <string key="模糊底板下方的画面，像毛玻璃；只对圆角矩形起作用，为 0 时不模糊。相对于组件大小。">模糊底板下方的畫面，像毛玻璃；只對圓角矩形起作用，為 0 時不模糊。相對於元件大小。</string>
   <string key="阴影">陰影</string>
   <string key="外围阴影">外圍陰影</string>
+  <string key="填充">填充</string>
+  <string key="圆角矩形底板的填充。亚克力：模糊下方画面、提高色彩饱和度，再叠上底色；通透玻璃：几乎透明的玻璃；浅色亚克力：乳白卡片，原本跟随「颜色」的文字和图形改用「浅色卡片文字颜色」；纯色：只用底色。">圓角矩形底板的填充。壓克力：模糊下方畫面、提高色彩飽和度，再疊上底色；通透玻璃：幾乎透明的玻璃；淺色壓克力：乳白卡片，原本跟隨「顏色」的文字和圖形改用「淺色卡片文字顏色」；純色：只用底色。</string>
+  <string key="亚克力">壓克力</string>
+  <string key="通透玻璃">通透玻璃</string>
+  <string key="浅色亚克力">淺色壓克力</string>
+  <string key="纯色">純色</string>
+  <string key="底色浓度">底色濃度</string>
+  <string key="填充为亚克力时，盖在模糊画面上的底色有多浓。">填充為壓克力時，蓋在模糊畫面上的底色有多濃。</string>
+  <string key="饱和度">飽和度</string>
+  <string key="亚克力、通透玻璃和浅色亚克力时模糊画面的色彩鲜艳程度；1 为原样。">壓克力、通透玻璃和淺色壓克力時模糊畫面的色彩鮮豔程度；1 為原樣。</string>
+  <string key="描边">描邊</string>
+  <string key="底板边缘一圈细亮线的浓度，像玻璃的边。">底板邊緣一圈細亮線的濃度，像玻璃的邊。</string>
+  <string key="投影">投影</string>
+  <string key="底板下方阴影的浓度。">底板下方陰影的濃度。</string>
+  <string key="浅色卡片文字颜色">淺色卡片文字顏色</string>
+  <string key="填充为浅色亚克力时，原本跟随「颜色」的文字和图形改用这个颜色。">填充為淺色壓克力時，原本跟隨「顏色」的文字和圖形改用這個顏色。</string>
 </strings>
