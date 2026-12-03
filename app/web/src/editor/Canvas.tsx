@@ -59,6 +59,7 @@ import {
   boundOf,
   clamp,
   copiesOf,
+  cornerOf,
   fixedCorner,
   geometry,
   hangsOff,
@@ -72,6 +73,7 @@ import {
   roundTo,
   scaleRange,
   shownOffset,
+  turnPoint,
   unionOf,
   valueOf,
   wholePlacement,
@@ -94,6 +96,16 @@ const SIDES: [string, CSSProperties][] = [
   ['w', { left: -5, top: 'calc(50% - 4px)', cursor: 'ew-resize' }],
   ['e', { right: -5, top: 'calc(50% - 4px)', cursor: 'ew-resize' }],
 ];
+// A handle's resize cursor on a box turned `turn` degrees: the one of the four nearest the way the
+// handle points once turned (e at 0 degrees, s at 90, clockwise).
+const POINTS: Record<string, number> = { e: 0, se: 45, s: 90, sw: 135, w: 180, nw: 225, n: 270, ne: 315 };
+const CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'];
+const cursorAt = (name: string, turn: number) => CURSORS[((Math.round((POINTS[name] + turn) / 45) % 4) + 4) % 4];
+// Degrees from -180 to 180.
+const wrapTurn = (d: number) => {
+  const w = d - 360 * Math.round(d / 360);
+  return w === -180 ? 180 : w + 0;
+};
 
 // A drag or resize under way, or one that has ended and waits for its exact picture.
 interface Drag {
@@ -115,15 +127,31 @@ interface Drag {
   // A resize: how much larger the panel is drawn than it was, about which point.
   scale?: number;
   origin?: { x: number; y: number };
-  // A side moved: the box it makes.
+  // A side moved: the box it makes, as if not turned (the panel's turn is g.turn).
   box?: Rect;
+  // A turn: the degrees the panel is turned to, about the middle of its box.
+  turn?: number;
+  about?: { x: number; y: number };
   readout: string;
   settling?: number;  // the request whose picture ends it
 }
 
 // Where the middle of the moving box is, as the panel's horizontal and vertical position say it.
 const centreText = (x: number, y: number) => tr('canvas.position', { x: x.toFixed(1), y: y.toFixed(1) });
-const pad = (r: Rect, p: number): CSSProperties => ({ left: r.left - p, top: r.top - p, width: r.width + p * 2, height: r.height + p * 2 });
+const pad = (r: Rect, p: number, turn = 0): CSSProperties => ({
+  left: r.left - p, top: r.top - p, width: r.width + p * 2, height: r.height + p * 2,
+  ...(turn ? { transform: `rotate(${turn}deg)` } : {}),
+});
+// A bound's box as if it were not turned: its frame where it is turned (types.ts Bound).
+const frameBox = (b: Bound) => (b.rotate && b.frame ? { left: b.frame[0], top: b.frame[1], right: b.frame[2], bottom: b.frame[3] } : b);
+// All a box turned `turn` degrees about its middle covers.
+function covered(r: Rect, turn: number): Rect {
+  if (!turn) return r;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const ps = [[r.left, r.top], [r.left + r.width, r.top], [r.left, r.top + r.height], [r.left + r.width, r.top + r.height]].map(([x, y]) => turnPoint(x, y, cx, cy, turn));
+  const xs = ps.map(p => p.x), ys = ps.map(p => p.y);
+  return { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+}
 
 export function Canvas() {
   const s = useStore();
@@ -236,7 +264,8 @@ export function Canvas() {
     const handle = (e.target as HTMLElement).dataset.handle;
     if (handle) {
       e.preventDefault();
-      if (handle.length === 1) startSide(e, handle);
+      if (handle === 'turn') startTurn(e);
+      else if (handle.length === 1) startSide(e, handle);
       else startResize(e, handle);
       return;
     }
@@ -372,7 +401,7 @@ export function Canvas() {
     const bottom = full ? lo : Math.min(s0, Math.max(lo, Math.ceil(s0 * least * 2) / 2));
     // How far along the box's diagonal the pointer is, from the fixed corner; the size follows it.
     const rs = stageRef.current!.getBoundingClientRect();
-    const far = { x: origin.x === g.r.left ? g.r.left + g.r.width : g.r.left, y: origin.y === g.r.top ? g.r.top + g.r.height : g.r.top };
+    const far = full ? { x: origin.x === g.r.left ? g.r.left + g.r.width : g.r.left, y: origin.y === g.r.top ? g.r.top + g.r.height : g.r.top } : cornerOf(g, handle);
     const dx0 = far.x - origin.x || 1, dy0 = far.y - origin.y || 1, len = dx0 * dx0 + dy0 * dy0;
     const along = (x: number, y: number) => ((x - rs.left - origin.x) * dx0 + (y - rs.top - origin.y) * dy0) / len;
     const t0 = Math.max(0.05, along(e.clientX, e.clientY));
@@ -403,7 +432,8 @@ export function Canvas() {
 
   // A side of a box moved: the panel's width or height changes, the side across from it stays
   // where it is, and what the panel holds is laid out again in the new box. Not lifted, as the
-  // picture changes rather than moves: the logon screen's drawing follows the pointer.
+  // picture changes rather than moves: the logon screen's drawing follows the pointer. On a turned
+  // panel the side moves along the way it faces once turned.
   function startSide(e: ReactPointerEvent, handle: string) {
     const sel = getState().sel, inst = sel.inst;
     if (!inst || !instOf(inst)) return;
@@ -414,25 +444,33 @@ export function Canvas() {
     if (!a) return;
     // 1 em on the stage: the panel's size is in percent of its display's height.
     const em = ((+valueOf(inst, pk + '.size') || 10) / 100) * g.H;
-    const length = across ? g.r.width : g.r.height;
+    const length = across ? g.fr.width : g.fr.height;
     // A box as large as what it holds (0) starts from how large that is drawn.
     const v0 = +a.value > 0 ? +a.value : em > 0 ? roundTo(length / em, 0.1) : 1;
     // Where the point the panel is held by sits along the box: its start, middle or end.
     const share = (across ? g.col : g.row) / 2;
     const near = handle === 'e' || handle === 's';  // the left or top edge stays
     const shown = shownOffset(g);
+    // The way the box's width runs once turned (cos, sin); its height runs a quarter turn on.
+    const c = Math.cos((g.turn * Math.PI) / 180), sn = Math.sin((g.turn * Math.PI) / 180);
     const gesture = newGesture();
     let last: Record<string, string> | null = null;
     track((dx, dy) => {
-      const d = handle === 'e' ? dx : handle === 'w' ? -dx : handle === 's' ? dy : -dy;
+      const along = across ? dx * c + dy * sn : -dx * sn + dy * c;
+      const d = near ? along : -along;
       const v = clamp(roundTo(v0 + d / (em || 1), 0.1), Math.max(a.min, 0.1), a.max);
-      const grown = (v - v0) * em, shift = near ? share * grown : -(1 - share) * grown;
+      const grown = (v - v0) * em;
+      // The side across stays: the middle moves half the growth the way the side faces. The native
+      // side grows the box as if not turned, from the point it is held by, so the offsets move the
+      // rest of the way.
+      const half = ((near ? 1 : -1) * grown) / 2, own = (0.5 - share) * grown;
+      const mx = across ? half * c : -half * sn, my = across ? half * sn : half * c;
+      const sx = mx - (across ? own : 0), sy = my - (across ? 0 : own);
       last = { [pk + '.' + attr]: String(v) };
-      if (across) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (shift / g.W) * 100, 0.1), -50, 50));
-      else last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (shift / g.H) * 100, 0.1), -50, 50));
-      const r = g.r, box = across
-        ? { left: near ? r.left : r.left - grown, top: r.top, width: Math.max(1, r.width + grown), height: r.height }
-        : { left: r.left, top: near ? r.top : r.top - grown, width: r.width, height: Math.max(1, r.height + grown) };
+      if (across || g.turn) last[pk + '.offset-x'] = String(clamp(roundTo(shown.ox + (sx / g.W) * 100, 0.1), -50, 50));
+      if (!across || g.turn) last[pk + '.offset-y'] = String(clamp(roundTo(shown.oy + (sy / g.H) * 100, 0.1), -50, 50));
+      const r = g.fr, w = Math.max(1, r.width + (across ? grown : 0)), h = Math.max(1, r.height + (across ? 0 : grown));
+      const box = { left: r.left + r.width / 2 + mx - w / 2, top: r.top + r.height / 2 + my - h / 2, width: w, height: h };
       setDrag({ inst, pk, g, lift: null, left: box.left, top: box.top, box, readout: tr(across ? 'canvas.width' : 'canvas.height', { value: v.toFixed(1) }) });
       setDraft({ inst, values: last });
       liveSet(inst, last, gesture);
@@ -442,11 +480,48 @@ export function Canvas() {
     }, e.clientX, e.clientY);
   }
 
+  // The knob above a panel turns it about the middle of its box, following the pointer round. Shift
+  // keeps to steps of 15 degrees; otherwise it stops at the quarter turns it comes within 3 degrees
+  // of, unless Ctrl is held. Lifted where it can be, as a move is: the stage turns the component's own
+  // layer at once, and the native side draws it turned exactly when the turn ends.
+  function startTurn(e: ReactPointerEvent) {
+    const sel = getState().sel, inst = sel.inst;
+    if (!inst || !instOf(inst)) return;
+    const pk = panelKey(sel), g = geometry(inst, pk, k, stage, getState().screen);
+    if (!g || !adjustment(inst, pk + '.rotate')) return;
+    const rs = stageRef.current!.getBoundingClientRect();
+    const about = { x: g.fr.left + g.fr.width / 2, y: g.fr.top + g.fr.height / 2 };
+    const angle = (ev: { clientX: number; clientY: number }) => (Math.atan2(ev.clientY - rs.top - about.y, ev.clientX - rs.left - about.x) * 180) / Math.PI;
+    const a0 = angle(e), t0 = g.turn;
+    const lift = copiesOf(inst, pk) === 1 && !hangsOff(g) ? liftFor(inst) : null;
+    const gesture = newGesture();
+    let last: Record<string, string> | null = null;
+    track((_dx, _dy, ev) => {
+      let turn = t0 + angle(ev) - a0;
+      if (ev.shiftKey) turn = Math.round(turn / 15) * 15;
+      else {
+        turn = Math.round(turn);
+        const quarter = Math.round(turn / 90) * 90;
+        if (!ev.ctrlKey && Math.abs(turn - quarter) <= 3) turn = quarter;
+      }
+      turn = wrapTurn(turn);
+      last = { [pk + '.rotate']: String(turn) };
+      if (lift) hold(lift);
+      setDrag({ inst, pk, g, lift, left: g.r.left, top: g.r.top, turn, about, readout: tr('canvas.rotate', { value: String(turn) }) });
+      setDraft({ inst, values: last });
+      if (!lift) liveSet(inst, last, gesture);
+    }, moved => {
+      if (!moved) return settle();
+      finish(inst, last, lift, gesture);
+    }, e.clientX, e.clientY);
+  }
+
   /* --- the marks --- */
   const sel = s.sel;
   const whole = !!sel.inst && multiPanel(sel.inst) && !panelOf(sel);
   const pk = panelKey(sel);
-  let selRect: Rect | null = null, partRect: Rect | null = null;
+  // The selected panel's box as if not turned, and how far it is turned about its middle.
+  let selRect: Rect | null = null, partRect: Rect | null = null, selTurn = 0;
   if (sel.inst && k) {
     if (whole) {
       const all = panelBounds(sel.inst);
@@ -454,7 +529,8 @@ export function Canvas() {
     } else {
       const b = boundOf(sel.inst, pk, s.screen);
       if (b) {
-        selRect = rectOf(b, k);
+        selRect = rectOf(frameBox(b), k);
+        selTurn = b.rotate ?? 0;
         const pb = sel.part && sel.part.includes('.') ? boundOf(sel.inst, sel.part, s.screen) : undefined;
         if (pb) partRect = rectOf(pb, k);
       }
@@ -462,24 +538,33 @@ export function Canvas() {
   }
   // While dragging, the box is where the panel is going.
   if (drag && selRect && drag.inst === sel.inst) {
+    const fr = drag.g.fr;
+    selTurn = drag.g.turn;
     if (drag.box) selRect = drag.box;
-    else if (drag.scale != null) {
-      const sc = drag.scale, o = drag.origin ?? { x: drag.g.rx, y: drag.g.ry }, r = drag.g.r;
-      selRect = { left: o.x + (r.left - o.x) * sc, top: o.y + (r.top - o.y) * sc, width: r.width * sc, height: r.height * sc };
-    } else selRect = { ...selRect, left: drag.left, top: drag.top };
+    else if (drag.turn != null) {
+      selRect = fr;
+      selTurn = drag.turn;
+    } else if (drag.scale != null) {
+      // Scaled about a point, its box keeps its turn about its middle, which moves with the rest.
+      const sc = drag.scale, o = drag.origin ?? { x: drag.g.rx, y: drag.g.ry };
+      const cx = o.x + (fr.left + fr.width / 2 - o.x) * sc, cy = o.y + (fr.top + fr.height / 2 - o.y) * sc;
+      selRect = { left: cx - (fr.width * sc) / 2, top: cy - (fr.height * sc) / 2, width: fr.width * sc, height: fr.height * sc };
+    } else selRect = { ...fr, left: fr.left + drag.left - drag.g.r.left, top: fr.top + drag.top - drag.g.r.top };
     partRect = null;
   }
   // Corners scale a panel unless it says it cannot be resized (a format 2 panel without a size
   // to set); sides change the width or height of one whose box changes apart.
   const scales = !!sel.inst && (sel.inst === 'wallpaper' || !!adjustment(sel.inst, pk + '.size'));
   const sides = !!sel.inst && !!adjustment(sel.inst, pk + '.width');
+  // A component's panel can be turned (p1.rotate): a knob above its box.
+  const turns = !!sel.inst && sel.inst !== 'wallpaper' && !!adjustment(sel.inst, pk + '.rotate');
   const hover = s.hover;
-  const hoverRects: Rect[] = [];
+  const hoverRects: { r: Rect; turn: number }[] = [];
   if (hover && !drag && instOf(hover.inst) && k) {
     for (const b of panelBounds(hover.inst)) {
       if (!onPage(b) || (hover.pk && b.key !== hover.pk)) continue;
       if (sel.inst === hover.inst && (!multiPanel(hover.inst) || !panelOf(sel) || panelKey(sel) === b.key)) continue;
-      hoverRects.push(rectOf(b, k));
+      hoverRects.push({ r: rectOf(frameBox(b), k), turn: b.rotate ?? 0 });
     }
   }
   // Above the box, or below it near the top; from its left edge, or from its right edge on the
@@ -498,11 +583,13 @@ export function Canvas() {
     const f = drag.g.f;
     cut = { clipPath: `inset(${f.top}px ${stage.width - f.left - f.width}px ${stage.height - f.top - f.height}px ${f.left}px)` };
     const multi = multiPanel(drag.inst), r = drag.g.r, W = stage.width, H = stage.height, m = 8;
-    const transform = drag.scale != null ? `scale(${drag.scale})` : `translate(${drag.left - r.left}px, ${drag.top - r.top}px)`;
+    const transform = drag.turn != null ? `rotate(${drag.turn - drag.g.turn}deg)`
+      : drag.scale != null ? `scale(${drag.scale})` : `translate(${drag.left - r.left}px, ${drag.top - r.top}px)`;
+    const origin = drag.turn != null && drag.about ? drag.about : drag.origin ?? { x: drag.g.rx, y: drag.g.ry };
     sprite = {
       backgroundImage: `url(${lifted.only})`,
       transform,
-      transformOrigin: `${(drag.origin ?? { x: drag.g.rx }).x}px ${(drag.origin ?? { y: drag.g.ry }).y}px`,
+      transformOrigin: `${origin.x}px ${origin.y}px`,
       ...(multi ? { clipPath: `inset(${r.top - m}px ${W - r.left - r.width - m}px ${H - r.top - r.height - m}px ${r.left - m}px)` } : {}),
     };
     if (multi) {
@@ -631,15 +718,21 @@ export function Canvas() {
               {drag && !drag.settling && drag.lines?.map((l, i) => <Guide key={i} {...l} />)}
             </svg>}
 
-            {!picking && hoverRects.map((r, i) => <div key={i} className="box hov" style={pad(r, 4)} />)}
+            {!picking && hoverRects.map((h, i) => <div key={i} className="box hov" style={pad(h.r, 4, h.turn)} />)}
             {!picking && partRect && <div className="box part" style={pad(partRect, 2)} />}
             {!picking && selRect && (
-              <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6)}>
-                {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
-                {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={at} />)}
+              <div className={cx('box', 'sel', (drag || calm()) && 'still')} style={pad(selRect, 6, selTurn)}>
+                {!whole && !drag?.settling && scales && HANDLES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={{ ...at, cursor: cursorAt(name, selTurn) }} />)}
+                {!whole && !drag?.settling && sides && SIDES.map(([name, at]) => <span key={name} data-handle={name} className="handle" style={{ ...at, cursor: cursorAt(name, selTurn) }} />)}
+                {!whole && !drag?.settling && turns && (
+                  <>
+                    <span className="turn-stem" />
+                    <span data-handle="turn" className="handle turn" title={tr('canvas.rotate_hint')} />
+                  </>
+                )}
               </div>
             )}
-            {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(selRect)}>{drag.readout}</div>}
+            {drag && !drag.settling && selRect && <div className="readout num" style={readoutStyle(covered(selRect, selTurn))}>{drag.readout}</div>}
             {!picking && lockShown && <FocusMark width={stage.width} height={stage.height} />}
             {picking && <PickVeil picking={picking} width={stage.width} height={stage.height} />}
           </div>

@@ -1376,7 +1376,8 @@ private:
     void BoxPanel(const Node &n, const expr::Scope &scope) {
         if (out_.panels.size() >= kMaxPanels) return;
         skin::Panel panel;
-        static const wchar_t *const kPlacing[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"enter", L"enter-delay", L"enter-duration"};
+        static const wchar_t *const kPlacing[] = {L"anchor", L"size", L"margin", L"offset-x", L"offset-y", L"rotate",
+                                                  L"enter", L"enter-delay", L"enter-duration"};
         skin::Evaluated attributes;
         for (const Attribute &a : n.attributes) {
             if (std::none_of(std::begin(kPlacing), std::end(kPlacing), [&](const wchar_t *p) { return a.name == p; })) continue;
