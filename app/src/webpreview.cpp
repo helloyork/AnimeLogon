@@ -55,7 +55,8 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     web::Options options;
     options.pak = wallpaper.webPakPath;
     options.page = ToUtf8(wallpaper.webEntry);
-    options.properties = ws::Properties(document, values);
+    options.properties = ws::Properties(document, values, web::PageFileUrl);
+    options.files = web::PageFiles(document, values);
     options.scratch = scratch_;
     options.width = width;
     options.height = height;
@@ -70,6 +71,7 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
     }
     document_ = document;
     values_ = values;
+    files_ = options.files;
     width_ = width;
     height_ = height;
     scale_ = scale;
@@ -93,14 +95,16 @@ void WebPreview::Close() {
     scratch_.clear();
 }
 
-void WebPreview::SetValues(const ws::Values &values) {
-    if (!host_ || values == values_) return;
+bool WebPreview::SetValues(const ws::Values &values) {
+    if (!host_ || values == values_) return true;
+    if (web::PageFiles(document_, values) != files_) return false;
     // Only the properties whose value changed, as Wallpaper Engine gives a page a change.
     ws::Document changed;
     for (const ws::Setting &s : document_.settings)
         if (s.kind != ws::Kind::Note && ws::ValueOf(s, values) != ws::ValueOf(s, values_)) changed.settings.push_back(s);
     values_ = values;
-    if (!changed.settings.empty()) host_->SetProperties(ws::Properties(changed, values));
+    if (!changed.settings.empty()) host_->SetProperties(ws::Properties(changed, values, web::PageFileUrl));
+    return true;
 }
 
 void WebPreview::Point(float x, float y, bool down) {

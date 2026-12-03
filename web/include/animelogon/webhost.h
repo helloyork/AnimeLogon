@@ -13,7 +13,10 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "animelogon/websettings.h"
 
 namespace animelogon::web {
 
@@ -25,6 +28,10 @@ constexpr size_t kSpectrumBands = 128;    // Host::Spectrum's levels: 64 for the
 // Locale codes web.exe knows; anything else is taken as English.
 constexpr const char *kEnglish = "en-US";
 constexpr const char *kChinese = "zh-CN";
+
+// The library's files a page is given (Options::files): by the name the page knows each by (files.h
+// PageName), and where it is.
+using Files = std::vector<std::pair<std::string, std::wstring>>;
 
 struct Options {
     std::wstring pak;               // the wallpaper's web.pak
@@ -39,7 +46,18 @@ struct Options {
     int processes = 10;
     unsigned long long memory = 3ull << 30;
     std::wstring program;           // web.exe; empty: web\web.exe beside the running program
+    // What the page's file properties name (PageFiles), at most 16, which it reads at
+    // animelogon-files/<name> beside its page or at file:///animelogon-files/<name> (PageFileUrl).
+    Files files;
 };
+
+// The library's files the values give a page's file properties (websettings.h): each one the library
+// keeps for a page (files.h LoadForPage), once.
+Files PageFiles(const websettings::Document &document, const websettings::Values &values);
+// What a file property's value becomes for the page (websettings.h Properties): "animelogon-files/<name>"
+// for a file the library keeps for a page, which the page may open as it is, beside its page, or
+// after "file:///", as Wallpaper Engine's pages open a file's path; empty for anything else.
+std::wstring PageFileUrl(const std::wstring &fileId);
 
 struct Region {
     float x = 0, y = 0, width = 0, height = 0;  // CSS pixels

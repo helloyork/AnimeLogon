@@ -132,4 +132,12 @@ Result Sound(const std::wstring &source, const std::wstring &dir, double maxSeco
 // SHA-256 of its bytes), `family` the family it holds; Result::name is the file's name.
 Result Font(const std::wstring &source, const std::wstring &dir, std::wstring *id, std::wstring *family);
 
+// A picture or a video for a web wallpaper's page (files.h), staged for `--commit-file <dir> image` or
+// `video` as dir\media.bin, its bytes as they are, and dir\file.ini. Refused when its first bytes say
+// it is no picture (PNG, JPEG, GIF, WebP, BMP) or video (MP4, WebM), when it is of a kind `images` and
+// `videos` do not take, or when it is larger than the library keeps. `id` receives the id the library
+// will keep it under (the SHA-256 of its bytes), `kind` "image" or "video"; Result::name is its name.
+Result PageFile(const std::wstring &source, const std::wstring &dir, bool images, bool videos, std::wstring *id,
+                std::wstring *kind);
+
 }  // namespace staging

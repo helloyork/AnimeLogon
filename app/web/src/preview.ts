@@ -152,6 +152,8 @@ export const setValue = (inst: string, key: string, value: string | number) => e
 export const importFont = (inst: string, key: string) => edit('importFont', { instance: inst, key });
 // A sound file the person picks, kept in the library and made the value of a plugin's sound setting.
 export const importSound = (inst: string, key: string) => edit('importSound', { instance: inst, key });
+// A picture, video or sound the person picks for a web wallpaper's file setting (app/src/host.cpp ImportPageFile).
+export const importPageFile = (key: string) => edit('importPageFile', { key });
 export const setValues = (inst: string, values: Record<string, string>, gesture?: number) => edit('setMany', { instance: inst, values, ...(gesture ? { gesture } : {}) });
 export const clearValues = (inst: string, keys: string[]) => edit('clear', { instance: inst, keys });
 

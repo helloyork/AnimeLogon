@@ -57,7 +57,7 @@ bool Fits(Arg kind, const std::wstring &value) {
     case Arg::WallpaperId: return IsWallpaperId(value);
     case Arg::ImportedId: return IsImportedId(value);
     case Arg::Dir: return store::IsImportDir(value);
-    case Arg::FileKind: return value == L"audio" || value == L"font";
+    case Arg::FileKind: return value == L"audio" || value == L"font" || value == L"image" || value == L"video";
     case Arg::FileId: return files::IsFileId(value);
     }
     return false;

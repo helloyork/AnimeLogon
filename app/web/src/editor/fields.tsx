@@ -4,7 +4,7 @@
 // switch saves at once.
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { AlphaSlider, ColorArea, ColorPicker, ColorSlider, Popover, PopoverSurface, PopoverTrigger, Tooltip } from '@fluentui/react-components';
-import { endGesture, importFont, importSound, liveSet, newGesture, setValue } from '../preview';
+import { endGesture, importFont, importPageFile, importSound, liveSet, newGesture, setValue } from '../preview';
 import { t, type Key } from '../i18n';
 import { useStore } from '../store';
 import type { Adjustment, Setting } from '../types';
@@ -650,6 +650,8 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
       return <GradientField {...common} value={s.value} write={write} />;
     case 'font':
       return <FontField {...common} value={s.value} write={write} onImport={() => importFont(instId, s.id)} filesOnly={s.files} />;
+    case 'file':
+      return <PageFileField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} write={write} onImport={() => importPageFile(s.id)} />;
     case 'sound':
       return <SoundField {...common} value={s.value} fileName={s.fileName ?? ''} missing={!!s.missing} write={write} onImport={() => importSound(instId, s.id)} />;
     case 'date':
@@ -661,6 +663,28 @@ export function SettingField({ instId, setting: s, onReset, sub, viewKey }: {
     default:
       return <ChoiceField {...common} options={s.options} value={s.value} write={write} />;
   }
+}
+
+/* --- a web wallpaper's file --- */
+// What its page shows or plays of its own, or a file the person chose, kept in the library; the button
+// beside it picks another.
+function PageFileField({ id, label, detail, value, fileName, missing, modified, write, onReset, onImport }: Common & {
+  value: string;
+  fileName: string;
+  missing: boolean;
+  write: (v: string) => void;
+  onImport: () => void;
+}) {
+  const options: Choice[] = [
+    { value: '', label: t('inspector.page_file.own') },
+    ...(value ? [{ value, label: missing ? t('inspector.page_file.missing') : fileName || value }] : []),
+  ];
+  return (
+    <Prop id={id} label={label} detail={detail} modified={modified} onReset={onReset} summary={options.find(o => o.value === value)?.label}>
+      <Select id={id} label={label} size="sm" options={options} value={value} onChange={write} />
+      <IconButton size="sm" label={t('inspector.page_file.choose')} icon={<FolderOpen16Regular />} onClick={onImport} />
+    </Prop>
+  );
 }
 
 /* --- a plugin's sound file --- */

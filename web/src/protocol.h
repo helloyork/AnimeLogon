@@ -4,7 +4,8 @@
 //   - this block, a file mapping web.exe may read and write;
 //   - two textures (B8G8R8A8, NT handles, keyed mutex) on the parent's graphics card, which web.exe
 //     draws the page's frames into in turn;
-//   - the wallpaper's web.pak, open for reading.
+//   - the wallpaper's web.pak, open for reading;
+//   - the library's files the page's properties name (Block::files), each open for reading.
 // Their handle values are on web.exe's command line: --al-block=<h> --al-textures=<h>,<h> --al-pak=<h>,
 // with --al-cache=<directory> where Chromium may keep what it writes while it runs.
 //
@@ -23,7 +24,7 @@
 namespace animelogon::web::ipc {
 
 // web.exe and its parents are installed together; web.exe refuses a block of another version.
-constexpr uint32_t kVersion = 2;
+constexpr uint32_t kVersion = 3;
 constexpr uint32_t kTextures = 2;
 constexpr uint32_t kRingFrames = 48000 * 2;  // two seconds of sound at 48 kHz
 constexpr uint32_t kRingChannels = 2;
@@ -33,6 +34,8 @@ constexpr uint32_t kSpectrumBands = 128;  // as Wallpaper Engine's audio listene
 constexpr uint32_t kMaxProperties = 256 * 1024;
 constexpr uint32_t kMaxEntryBytes = 512;
 constexpr int kMaxFps = 60;  // Chromium's own limit for windowless frames
+constexpr uint32_t kMaxFiles = 16;
+constexpr uint32_t kMaxFileName = 80;
 
 // Block::flags.
 constexpr uint32_t kIgnoreGpuBlocklist = 1;  // use the graphics card even where Chromium refuses it
@@ -49,6 +52,14 @@ struct Pointer {
     float delta = 0;     // kWheel: how far, in wheel notches (positive: away from the user)
 };
 
+// One of the library's files the page is given (files.h): its handle in web.exe, how long it is, and
+// the name the page asks for it by, "<sha256>.<extension>" (files.h PageName).
+struct File {
+    uint64_t handle = 0;
+    uint64_t size = 0;
+    char name[kMaxFileName]{};
+};
+
 struct Region {
     float x = 0, y = 0, width = 0, height = 0;  // CSS pixels of the view
 };
@@ -62,6 +73,8 @@ struct Block {
     uint32_t flags = 0;
     char entry[kMaxEntryBytes]{};    // the page: a path in the pack, UTF-8
     char locale[16]{};               // "en-US" or "zh-CN"
+    uint32_t fileCount = 0;
+    File files[kMaxFiles];
 
     // Written by the parent at any time.
     volatile LONG stop = 0;    // 1: close and end
