@@ -916,6 +916,8 @@ These limits keep a component from running away; a normal component comes nowher
 - A string an expression makes holds at most 4096 characters: the result of `..`, `string.format` or `t()` that would be longer is `nil`.
 - The words one evaluation shows hold at most 65,536 characters together, the `content` of `::before` and `::after` included; the rest are not shown.
 
+On the lock screen, the components shown together also share its time. Each frame works out as many of them as fit in a quarter of a second and leaves the rest to the frames after it, so that the screen keeps answering a key or a click. When they cannot keep up for two seconds on end (dozens of placements of a component that takes long to work out and is worked out each second, say), the ones that take longest are hidden, until those left need no more than half a second of every second; they stay hidden for as long as that lock screen is up. Previews in the settings app hide none.
+
 The limits of CSS are in the [CSS reference](css.md).
 
 <a id="expressions-updates"></a>

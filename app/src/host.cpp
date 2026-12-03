@@ -948,6 +948,8 @@ void Host::Snapshot(int seq) {
 }
 
 void Host::SendState() {
+    named_ = library_.NamedFiles();
+    namedKnown_ = true;
     json::Writer w;
     w.BeginObject().Member(L"type", L"state").Member(L"clock", ClockNow(library_.settings().clock));
     w.Key(L"library").BeginObject();
@@ -1246,7 +1248,8 @@ void Host::RenderPreview(bool live) {
 void Host::Edited(bool ok, bool live, int seq) {
     // The page's controls show the state, so it goes before the picture, which takes longer.
     if (!ok || !live) {
-        if (ok) Save();
+        // Only once settings.ini says so: a refused save names the pictures it did before.
+        if (ok && Save()) MovePictures();
         SendState();
     }
     if (ok) RenderPreview(live);
@@ -3705,6 +3708,39 @@ const std::vector<uint8_t> &Host::PictureThumbnail(const std::wstring &id) {
     if (!files::LoadPicture(id, &whole) || !Thumbnail(whole, kThumbnailSide, &shrunk)) return none;
     if (thumbnails_.size() >= 64) thumbnails_.clear();
     return thumbnails_[id] = Png(shrunk);
+}
+
+void Host::MovePictures() {
+    const std::set<std::wstring> now = library_.NamedFiles();
+    if (!namedKnown_) {
+        named_ = now;
+        namedKnown_ = true;
+        return;
+    }
+    const PictureMoves moves = PicturesMoved(named_, now, [this](const std::wstring &id) {
+        files::File f;
+        return library_.stores().LoadPicture(id, &f);
+    }, bin_);
+    named_ = now;
+    // Put back first: an undo that brings one picture back often lets go of the one chosen after it.
+    for (const std::wstring &id : moves.restore) {
+        const std::wstring dir = staging::NewImportDir();
+        const int code = !dir.empty() && bin_.Stage(id, dir) ? commit::RunElevated(hwnd_, L"--commit-file " + commit::Quote(dir) + L" picture")
+                                                              : commit::kFailed;
+        if (!dir.empty()) secure::RemoveTree(dir);
+        if (code == commit::kOk) bin_.Drop(id);
+        ALOG(L"picture: %s, named again, %s", id.c_str(), code == commit::kOk ? L"is back in the library" : L"could not be put back");
+    }
+    for (const std::wstring &id : moves.remove) {
+        if (!bin_.Keep(id)) ALOG(L"picture: %s could not be read before it goes -- undoing will not bring it back", id.c_str());
+        const int code = commit::RunElevated(hwnd_, L"--remove-file " + id);
+        if (code == commit::kOk) thumbnails_.erase(id);
+        else bin_.Drop(id);
+        ALOG(L"picture: %s, which nothing names any more, %s", id.c_str(),
+             code == commit::kOk          ? L"is removed from the library"
+             : code == commit::kDeclined ? L"stays: the prompt was declined"
+                                         : L"could not be removed");
+    }
 }
 
 void Host::RemoveFont(const std::wstring &id) {

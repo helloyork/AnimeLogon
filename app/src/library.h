@@ -3,7 +3,10 @@
 // shares. Edits are overrides in settings.ini (settings.h), so none of this needs elevation.
 #pragma once
 
+#include <cstdint>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -194,6 +197,11 @@ public:
     // How many of the pictures theme `id` names the library has: those an export with its pictures
     // carries (exporter.h).
     size_t PicturesKept(const std::wstring &id) const;
+    // Every library file id (files.h) a theme or settings.ini names, as the elevated side's tidying
+    // counts them (store.h RemoveUnnamedFiles): each installed theme's component values as it is
+    // shown and its music, and every value settings.ini holds for any theme, installed or not, its
+    // wallpaper's, greeting sounds and music included.
+    std::set<std::wstring> NamedFiles() const;
 
     // --- the theme open on its page ----------------------------------------------------------
     bool Open(const std::wstring &id);
@@ -356,5 +364,38 @@ private:
     std::vector<animelogon::ThemeOverrides> undo_, redo_;
     int gesture_ = 0;
 };
+
+// The pictures for <picture> settings this window took out of the library (D249: one that no theme or
+// settings.ini names any more after an edit goes at once), as the library kept them, so that undoing
+// the edit can put them back. At most kMaxKept, the oldest let go first.
+class PictureBin {
+public:
+    static constexpr size_t kMaxKept = 16;
+    // Reads picture `id` as the library keeps it (files::LoadPictureInfo, its bitmap checked again and
+    // its bytes what its id says); false when it cannot.
+    bool Keep(const std::wstring &id);
+    bool Has(const std::wstring &id) const;
+    // Stages it in `dir` as `--commit-file <dir> picture` takes it (config/src/store.h): picture.bmp
+    // and file.ini. False when it is not kept here or cannot be written.
+    bool Stage(const std::wstring &id, const std::wstring &dir) const;
+    void Drop(const std::wstring &id);
+
+private:
+    struct Kept {
+        std::wstring id;
+        std::vector<uint8_t> bitmap;
+        animelogon::files::File info;
+    };
+    std::vector<Kept> kept_;  // oldest first
+};
+
+// What an edit that took the library's names from `before` to `after` (Library::NamedFiles) asks of
+// it (D249): `remove`, the files no longer named that the library keeps as pictures for <picture>
+// settings (`picture`); `restore`, those named again that it no longer keeps but `bin` does.
+struct PictureMoves {
+    std::vector<std::wstring> remove, restore;
+};
+PictureMoves PicturesMoved(const std::set<std::wstring> &before, const std::set<std::wstring> &after,
+                           const std::function<bool(const std::wstring &)> &picture, const PictureBin &bin);
 
 }  // namespace app

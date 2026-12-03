@@ -77,8 +77,11 @@ public:
     // `format` is the regional format; the style may put the words in another language.
     void Set(const skin::Resolved &skin, const ClockStyle &style, const RegionalFormat &format);
     // A format 2 component's placement, evaluated again on each Tick that finds something it reads
-    // changed (alc::Instance).
-    void Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format);
+    // changed (alc::Instance). It is evaluated at once, unless `evaluate` is false: then the first
+    // Tick evaluates it, and until then it draws nothing (the logon screen spreads its components'
+    // first evaluations over its first frames).
+    void Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format,
+             bool evaluate = true);
     // Who is at the screen, for a format 2 component's session.*: somebody signed in has locked
     // it (`locked`, with their name), or nobody is signed in.
     void SetSession(bool locked, const std::wstring &user);
@@ -121,6 +124,10 @@ public:
     // How many times the format 2 component has been evaluated, since this view was made (tests,
     // measurements).
     unsigned Evaluations() const { return evaluations_; }
+    // Whether a Tick each second evaluates the format 2 component again: its last evaluation read the
+    // seconds, the uptime, or where playback is while something plays (before its first, whether it
+    // can read them). False for format 1.
+    bool EverySecond() const;
     // How many times a panel has been laid out and painted, in any slot, since this view was made
     // (tests, measurements).
     unsigned Builds() const { return builds_; }

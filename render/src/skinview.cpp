@@ -1358,7 +1358,8 @@ void SkinView::SetPosters(bool posters) {
     ++version_;
 }
 
-void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format) {
+void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockStyle &style, const RegionalFormat &format,
+                   bool evaluate) {
     if (instance != instance_) images_.clear(), playing_.clear();
     instance_ = std::move(instance);
     style_ = style;
@@ -1369,7 +1370,13 @@ void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockSty
     born_.clear();
     arrived_.clear();
     Apply({}, false);
-    Tick();
+    if (evaluate) Tick();
+}
+
+bool SkinView::EverySecond() const {
+    if (!instance_) return false;
+    const alc::Reads &reads = evaluated_ ? read_ : instance_->reads();
+    return reads.seconds || reads.uptime || (reads.playback && data_.media.state == data::MediaState::Playing);
 }
 
 void SkinView::SetSession(bool locked, const std::wstring &user) {
@@ -1450,12 +1457,10 @@ bool SkinView::Evaluate(const SYSTEMTIME &now, uint64_t utc) {
     // Each second while the last evaluation read what changes each second: the seconds, uptime, or
     // where playback is while something plays. Anything that could make it read them -- a setting,
     // the data it read, the session, the store, the minute -- evaluates it again first.
-    const alc::Reads &reads = evaluated_ ? read_ : instance_->reads();
     const bool sameMinute = now.wMinute == evaluatedAt_.wMinute && now.wHour == evaluatedAt_.wHour &&
                             now.wDay == evaluatedAt_.wDay && now.wMonth == evaluatedAt_.wMonth &&
                             now.wYear == evaluatedAt_.wYear;
-    const bool everySecond =
-        reads.seconds || reads.uptime || (reads.playback && data_.media.state == data::MediaState::Playing);
+    const bool everySecond = EverySecond();
     if (evaluated_ && (everySecond ? sameMinute && now.wSecond == evaluatedAt_.wSecond : sameMinute) &&
         dataEvaluated_ == dataVersion_ && sessionEvaluated_ == sessionVersion_ && storeEvaluated_ == storeVersion_)
         return false;

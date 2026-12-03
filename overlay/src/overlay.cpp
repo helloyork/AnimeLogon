@@ -1459,6 +1459,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
         if (!any) return;
         if (!layerReady) {
             layerReady = layer.Init(presenter.device()) ? 1 : -1;
+            // The components share the frame loop with everything else on the screen, the watchdog's
+            // heartbeat and a press that wakes it included: they keep to a budget (workbudget.h).
+            if (layerReady > 0) layer.LimitWork();
             // Format 2 components show what they choose for the lock screen or the start-up screen.
             const screen::Session at = screen::ReadSession(g_overlay.session);
             layer.SetSession(at.signedIn, at.user);
@@ -2171,7 +2174,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             for (const animelogon::front::Out::Act &a : said.acts)
                 if (Pressing()) Act(press::Outcome{false, a.action, a.view}, L"", false, true);
         }
-        const bool componentsChanged = withComponents && !emergency && layer.Tick();
+        // Once woken they are not evaluated again: they leave with the screen, whose way out is then
+        // drawn at the display's rate however much they cost.
+        const bool componentsChanged = withComponents && !emergency && !g_overlay.woke && layer.Tick();
         // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.
         if (withComponents && !emergency)
             for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))

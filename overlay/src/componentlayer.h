@@ -21,12 +21,19 @@
 #include "animelogon/skinview.h"
 #include "press.h"
 #include "storefeed.h"
+#include "workbudget.h"
 
 class ComponentLayer {
 public:
     // False leaves the wallpaper without components.
     bool Init(ID3D11Device *device);
     void Release();
+    // Keeps the components to the logon screen's budget (workbudget.h), after Init and before Add:
+    // each Tick evaluates them in turn until its share is spent and leaves the rest for the next, and
+    // when they cannot keep up, the costliest are hidden for as long as this layer lives. An instance
+    // added is first evaluated by a Tick, not by Add. Without it (previews, tools), every Tick
+    // evaluates every instance.
+    void LimitWork() { limited_ = true; }
 
     // Adds one instance as it is drawn, with the global clock style and regional format;
     // `index` is how Draw names it. False if it cannot be drawn.
@@ -84,7 +91,8 @@ public:
     int MotionRate() const;
     // What SetRates gave them, for the log: "2 at 60 fps, 1 held still".
     std::wstring DescribeRates() const;
-    // Reads the time; returns true when the words of any instance that is not holding still changed.
+    // Reads the time; returns true when the words of any instance that is not holding still changed,
+    // or when the budget hid some (LimitWork).
     bool Tick();
 
     // How long ago the wallpaper came up, for each panel's way in (SkinView::SetEntrance), and
@@ -142,8 +150,16 @@ private:
     Microsoft::WRL::ComPtr<ID2D1Factory1> factory_;
     Microsoft::WRL::ComPtr<ID2D1Device> d2d_;
     // Each instance has its own device context; Direct2D shares the target between them, as
-    // they come from one device.
+    // they come from one device. Null for an instance the budget hid: it is drawn, evaluated and
+    // pressed no more, and what it had laid out is let go.
     std::vector<std::unique_ptr<animelogon::SkinView>> views_;
+    // LimitWork's: the budget; for each view, how often a Tick changed it, and for each slot the
+    // change its last draw there was for, so that the draw that lays a change out is counted.
+    bool limited_ = false;
+    WorkBudget budget_;
+    std::vector<unsigned> changes_;
+    std::vector<std::vector<unsigned>> drawnChange_;
+    void Hide(const WorkBudget::Shed &shed);
     // For each view: how many pages its component has (format 1's one), and the page it shows.
     std::vector<int> pages_, page_;
     // SetPointerAt's, by instance: where the pointer is over each of its panels, empty for nowhere.
