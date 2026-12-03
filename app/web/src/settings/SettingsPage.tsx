@@ -11,7 +11,7 @@ import { send } from '../native';
 import { DisplaySketch } from '../displays';
 import { fontStack, useFileFaces } from '../editor/fields';
 import { size } from '../steam/format';
-import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, removeFontFlow, removePluginFlow, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
+import { displayName, favoritesFirst, global, openLink, perMonitor, placeOf, removeFontFlow, removePluginFlow, setCheckUpdates, setLanguage, setState, switchOn, themeOf, useStore } from '../store';
 import type { Environment, Library, PluginEntry } from '../types';
 import { Button, cx, IconButton, Select, Slider, Switch, type Choice } from '../ui/controls';
 
@@ -277,8 +277,20 @@ function Plugins() {
   );
 }
 
+// What the check for a newer version found, said under its switch; turned off, what it would do.
+function updateLine(u: Environment['update']): string {
+  switch (u.state) {
+    case 'off': return t('settings.updates.off');
+    case 'checking': return t('settings.updates.checking');
+    case 'current': return t('settings.updates.current');
+    case 'failed': return t('settings.updates.failed');
+    case 'newer': return u.link ? t('settings.updates.newer', { version: u.version, host: u.host }) : t('settings.updates.unreachable', { version: u.version });
+  }
+}
+
 export function SettingsPage() {
   const s = useStore();
+  const u = s.env.update;
   const set = s.lib!.settings, c = set.clock;
   const several = s.env.monitors.length > 1;
   const others = list(s.env.others.filter(o => o.on).map(o => o.name));
@@ -493,8 +505,19 @@ export function SettingsPage() {
         </Group>
 
         <Group title={t('settings.about')}>
+          {/* With a newer version out and a place that sends it, its setup program and its notes;
+              otherwise every release, where the check last found them. */}
           <Row title="AnimeLogon" description={t('settings.about.version', { version: s.env.version })}>
-            {() => <Button size="sm" onClick={() => openLink('releases')}>{t('settings.about.updates')}</Button>}
+            {() => (u.state === 'newer' && u.link ? (
+              <>
+                <Button size="sm" onClick={() => openLink('updatePage')}>{t('settings.about.notes')}</Button>
+                <Button size="sm" variant="primary" onClick={() => openLink('update')}>{t('settings.about.download', { version: u.version })}</Button>
+              </>
+            ) : <Button size="sm" onClick={() => openLink('releases')}>{t('settings.about.updates')}</Button>)}
+          </Row>
+          {/* Asked each time this window opens (app/src/updates.h), unless turned off here. */}
+          <Row title={t('settings.updates.check')} description={updateLine(u)}>
+            {() => <Switch label={t('settings.updates.check')} checked={u.state !== 'off'} onChange={setCheckUpdates} />}
           </Row>
           {/* A .zip to attach to a problem report, saved where the person chooses. */}
           <Row title={t('settings.diagnostics')} description={t('settings.diagnostics.detail')}>
