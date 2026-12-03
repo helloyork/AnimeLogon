@@ -29,6 +29,10 @@
 #include "animelogon/expr.h"
 #include "animelogon/xml.h"
 
+namespace animelogon {
+struct ClockStyle;
+struct RegionalFormat;
+}
 namespace animelogon::alc {
 struct Component;
 class Images;
@@ -83,7 +87,8 @@ struct Skin {
     // A format 2 component (alc.h) in place of the document. `settings` then offers its settings
     // to the settings app in format 1's kinds (FromFormat2), while Accepts checks values by its own;
     // the logon screen evaluates it (alcrender.h), and Resolve evaluates it once, at the moment it
-    // is called, for previews. `folder` is where it is installed, for its images and its own data
+    // is called and with the clock settings it is given, for previews. `folder` is where it is
+    // installed, for its images and its own data
     // (UsePreviewStores); a built-in component's is its data folder in the library, which holds no
     // images (components.h).
     std::shared_ptr<const alc::Component> format2;
@@ -637,6 +642,14 @@ struct Resolved {
 };
 
 Resolved Resolve(const Skin &skin, const Values &values);
+// The same, with a format 2 component evaluated as the logon screen evaluates it: with the clock
+// settings `style`, in the signed-in person's regional format `format` as Windows has it (FormatFor
+// puts it in the clock settings' language, as SkinView::Set does). What it writes of the time and
+// the date, the words t() gives and Locale, and anything it picks by Time.language follow them.
+// Without them, Resolve evaluates it with the clock settings as they come and this computer's own
+// format: a picture that does not show the clock settings someone chose. Format 1 fills in its
+// words where it is drawn, from the style and format given there, and resolves the same either way.
+Resolved Resolve(const Skin &skin, const Values &values, const ClockStyle &style, const RegionalFormat &format);
 bool operator==(const Resolved &a, const Resolved &b);
 bool SamePanel(const Panel &a, const Panel &b);
 inline bool operator!=(const Resolved &a, const Resolved &b) { return !(a == b); }

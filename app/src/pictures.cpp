@@ -297,13 +297,15 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
     skin::Skin skin;
     if (!width || !height || !library_.LoadSkin(ref, &skin)) return false;
     skin.sampled = true;
-    const skin::Resolved resolved = skin::Resolve(skin, {});
+    // Its words as the logon screen writes them, with the clock settings and this person's format.
+    const RegionalFormat format = UserFormat();
+    const skin::Resolved resolved = skin::Resolve(skin, {}, library_.settings().clock, format);
     SYSTEMTIME now{};
     GetLocalTime(&now);
     FILETIME utc{};
     GetSystemTimeAsFileTime(&utc);
     const data::Snapshot sample = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);
-    return preview_.Render(Clear(width, height), resolved, library_.settings().clock, UserFormat(), now, out, nullptr, true, &sample);
+    return preview_.Render(Clear(width, height), resolved, library_.settings().clock, format, now, out, nullptr, true, &sample);
 }
 
 bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw draw, Picture *out,
@@ -343,11 +345,12 @@ bool Pictures::Theme(const theme::Theme &theme, UINT width, UINT height, Draw dr
             for (const theme::Instance &i : theme.components) {
                 skin::Skin skin;
                 if (!i.visible || (!only.empty() && i.id != onlyInstance) || !library_.LoadSkin(i.ref, &skin)) continue;
-                // Only the values the component takes, as the logon screen resolves them.
+                // Only the values the component takes, as the logon screen resolves them; a format 2
+                // component's words written with the clock settings, as it writes them.
                 skin::Values values;
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
-                skin::Resolved resolved = skin::Resolve(skin, values);
+                skin::Resolved resolved = skin::Resolve(skin, values, library_.settings().clock, format);
                 // The panels the page draws itself: in their places, bounded, but not seen.
                 if (unseen)
                     for (size_t k = 0; k < resolved.panels.size(); ++k) {

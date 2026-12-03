@@ -1827,13 +1827,15 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
         w.BeginObject().Member(L"ready", ready).Key(L"parts").BeginArray();
         if (library_.Entry(id) && library_.settings().components) {
             const theme::Theme t = library_.Edited(id);
+            // With the clock settings, as the pictures of its panels are drawn (Pictures::Theme).
+            const RegionalFormat format = UserFormat();
             for (const theme::Instance &i : t.components) {
                 skin::Skin skin;
                 if (!i.visible || !library_.LoadSkin(i.ref, &skin)) continue;
                 skin::Values values;
                 for (const auto &[key, value] : i.sets)
                     if (skin::Accepts(skin, key, value)) values[key] = value;
-                const skin::Resolved r = skin::Resolve(skin, values);
+                const skin::Resolved r = skin::Resolve(skin, values, library_.settings().clock, format);
                 const std::vector<data::Source> sources = skin::SourcesOf(skin);
                 const bool live = std::find(sources.begin(), sources.end(), data::Source::Media) != sources.end();
                 const bool takes = skin.format2 && TakesInput(*skin.format2);

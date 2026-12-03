@@ -18,14 +18,15 @@ constexpr ULONGLONG kListenMs = 3000, kKeepMs = 5000;
 // Frames asked for closer together than this share one look at the sound.
 constexpr ULONGLONG kAnalyseMs = 8;
 
-// An instance's component with the values it takes, as the logon screen resolves it.
+// An instance's component with the values it takes, as the logon screen resolves it: a format 2
+// component's words written with the clock settings, as the pictures of the theme write them.
 bool ResolveInstance(const Library &library, const theme::Instance &i, skin::Resolved *out) {
     skin::Skin skin;
     if (!library.LoadSkin(i.ref, &skin)) return false;
     skin::Values values;
     for (const auto &[key, value] : i.sets)
         if (skin::Accepts(skin, key, value)) values[key] = value;
-    *out = skin::Resolve(skin, values);
+    *out = skin::Resolve(skin, values, library.settings().clock, UserFormat());
     return true;
 }
 
@@ -70,10 +71,14 @@ bool LiveSpectrum::Frame(const std::wstring &stream, const theme::Theme &theme, 
         analysed_ = now;
     }
 
-    // Another component, other values or another size start the bands afresh.
+    // Another component, other values or another size start the bands afresh; so do other clock
+    // settings, which a format 2 panel's words were written with.
     std::wstring signature = found->ref + L"|" + std::to_wstring(panel) + L"|" + std::to_wstring(width) + L"x" +
                              std::to_wstring(height);
     for (const auto &[key, value] : found->sets) signature += L"|" + key + L"=" + value;
+    const ClockStyle &clock = library_.settings().clock;
+    signature += std::wstring(L"|clock=") + ToString(clock.hours) + (clock.ampm ? L",ampm," : L",,") + ToString(clock.date) +
+                 L"," + clock.locale;
     Entry &entry = views_[stream + L"/" + instance + L".p" + std::to_wstring(panel)];
     if (!entry.view) entry.view = std::make_unique<LivePreview>();
     entry.used = now;
