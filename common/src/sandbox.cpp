@@ -82,6 +82,25 @@ bool GrantWriting(const std::wstring &dir, PSID sid) {
     return ok;
 }
 
+// Whether a process with this id runs now. One Windows cannot open for want of rights runs; one
+// that has ended but is still held open by somebody does not.
+bool Runs(DWORD pid) {
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return GetLastError() != ERROR_INVALID_PARAMETER;
+    DWORD code = 0;
+    const bool running = !GetExitCodeProcess(p, &code) || code == STILL_ACTIVE;
+    CloseHandle(p);
+    return running;
+}
+
+// Where Windows keeps the account's AppContainer profiles: one key per container, named by its SID,
+// whose Moniker value is the profile's name.
+constexpr const wchar_t *kMappings = L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppContainer\\Mappings";
+
+HRESULT MakeProfile(const std::wstring &name, const Options &options, PSID *sid) {
+    return CreateAppContainerProfile(name.c_str(), options.displayName.c_str(), options.description.c_str(), nullptr, 0, sid);
+}
+
 std::atomic<unsigned> serial{0};
 // Making a desktop selects another window station for the whole process for a moment.
 std::mutex stationMutex;
@@ -105,6 +124,53 @@ std::wstring SharedSddl() {
         CloseHandle(token);
     }
     return L"D:(A;;GA;;;SY)(A;;GA;;;" + sid + L")(A;;GA;;;AC)S:(ML;;NW;;;LW)";
+}
+
+DWORD MakerOf(const std::wstring &profile) {
+    static const std::wstring kPrefix = L"animelogon.";
+    if (profile.size() <= kPrefix.size() || _wcsnicmp(profile.c_str(), kPrefix.c_str(), kPrefix.size()) != 0) return 0;
+    // The last two parts are the process id and the serial; a kind of at least one character
+    // stands between them and the prefix.
+    const size_t serialAt = profile.rfind(L'.') + 1;
+    if (serialAt <= kPrefix.size() + 2) return 0;
+    const size_t pidAt = profile.rfind(L'.', serialAt - 2) + 1;
+    if (pidAt <= kPrefix.size() + 1) return 0;
+    auto digits = [&](size_t from, size_t to) {
+        if (from >= to || to - from > 10) return false;
+        for (size_t i = from; i < to; ++i)
+            if (profile[i] < L'0' || profile[i] > L'9') return false;
+        return true;
+    };
+    if (!digits(pidAt, serialAt - 1) || !digits(serialAt, profile.size())) return 0;
+    const unsigned long long pid = std::stoull(profile.substr(pidAt, serialAt - 1 - pidAt));
+    return pid <= 0xFFFFFFFFull ? (DWORD)pid : 0;
+}
+
+int SweepLeftovers() {
+    HKEY key = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, kMappings, 0, KEY_READ, &key) != ERROR_SUCCESS) return 0;
+    // Read first and deleted after: deleting a profile removes its key from the list being read.
+    std::vector<std::wstring> left;
+    for (DWORD i = 0;; ++i) {
+        wchar_t container[256];
+        DWORD length = (DWORD)std::size(container);
+        const LSTATUS e = RegEnumKeyExW(key, i, container, &length, nullptr, nullptr, nullptr, nullptr);
+        if (e == ERROR_NO_MORE_ITEMS) break;
+        if (e != ERROR_SUCCESS) continue;
+        wchar_t moniker[256]{};
+        DWORD bytes = sizeof(moniker);
+        if (RegGetValueW(key, container, L"Moniker", RRF_RT_REG_SZ, nullptr, moniker, &bytes) != ERROR_SUCCESS) continue;
+        const DWORD maker = MakerOf(moniker);
+        if (maker && !Runs(maker)) left.push_back(moniker);
+    }
+    RegCloseKey(key);
+    int deleted = 0;
+    for (const std::wstring &name : left) {
+        const HRESULT e = DeleteAppContainerProfile(name.c_str());
+        if (SUCCEEDED(e)) ++deleted;
+        else ALOG(L"sandbox: %s, left behind, could not be deleted (0x%08lX)", name.c_str(), (unsigned long)e);
+    }
+    return deleted;
 }
 
 Process::~Process() {
@@ -199,9 +265,18 @@ bool Process::Start(const Options &options, std::wstring *why) {
     record(ok, L"creating a restricted low-integrity token");
     const std::wstring unique = std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(++serial);
     profile_ = options.profile + L"." + unique;
-    if (ok)
-        ok = SUCCEEDED(CreateAppContainerProfile(profile_.c_str(), options.displayName.c_str(), options.description.c_str(), nullptr,
-                                                 0, &package));
+    if (ok) {
+        HRESULT made = MakeProfile(profile_, options, &package);
+        // A profile of this very name can only have been left by an earlier process that had this
+        // process's id and ended without deleting it (SweepLeftovers): it goes, and this one is made.
+        if (made == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) {
+            ALOG(L"sandbox: %s was left behind by an earlier process with this id -- made again", profile_.c_str());
+            DeleteAppContainerProfile(profile_.c_str());
+            made = MakeProfile(profile_, options, &package);
+        }
+        ok = SUCCEEDED(made);
+        if (!ok) SetLastError(HRESULT_CODE(made));
+    }
     record(ok, L"creating the AppContainer profile");
     for (const std::wstring &dir : options.writable) {
         if (!ok) break;

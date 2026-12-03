@@ -1,6 +1,8 @@
 add_executable(animelogon_tests common_tests.cpp clock_tests.cpp skin_tests.cpp wake_tests.cpp press_tests.cpp data_tests.cpp
                                theme_tests.cpp resolve_tests.cpp motion_tests.cpp)
 target_sources(animelogon_tests PRIVATE image_tests.cpp package_tests.cpp look_tests.cpp)
+# The sandbox's AppContainer profiles: whose they are, and the sweep of those left behind.
+target_sources(animelogon_tests PRIVATE sandbox_tests.cpp)
 # Format 2 components: the expression language their markup is written in, and component.alc.
 target_sources(animelogon_tests PRIVATE expr_tests.cpp alc_tests.cpp alcrender_tests.cpp alcmotion_tests.cpp)
 # Their words in other languages: <strings>, t(), Locale and the settings app's lookups.
