@@ -1,10 +1,11 @@
 <meta format="2" name="Weather without a script" author="AnimeLogon" category="weather"/>
 
 <!-- The temperature where each placement says, with no script: AnimeLogon fetches it while the
-     computer is locked, every half hour, from Open-Meteo, which needs no token. The address names the
-     placement's place and unit, so two placements showing two cities are fetched apart, and each reads
-     its own answer as wx. The start-up screen, which never has the network, shows the last temperature;
-     a failed fetch keeps it too. -->
+     computer is locked, every half hour, from Open-Meteo, which needs no token. Written in <var>, the
+     <fetch> is a variable, wx, that holds the answer. The address names the placement's place and
+     unit, so two placements showing two cities are fetched apart, and each reads its own answer as wx.
+     The start-up screen, which never has the network, shows the last temperature; a failed fetch keeps
+     it too. -->
 <settings>
   <place id="where" label="Place" default="31.23,121.47"/>
   <choice id="units" label="Unit" default="celsius">
@@ -18,8 +19,10 @@
   <http url="https://api.open-meteo.com/v1/*" description="Reads the weather for the places the weather placements show"/>
 </permissions>
 
-<fetch id="wx" type="json" every="30m"
-       url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;temperature_unit={Settings.units}&amp;current=temperature_2m,weather_code,is_day"/>
+<var>
+  <fetch id="wx" type="json" every="30m"
+         url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;temperature_unit={Settings.units}&amp;current=temperature_2m,weather_code,is_day"/>
+</var>
 
 <div anchor="top-right" size="4" margin="6" class="weather" style:color={Settings.ink}>
   {@const w = wx and wx.current}

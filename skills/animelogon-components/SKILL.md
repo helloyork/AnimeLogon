@@ -74,8 +74,8 @@ Read these as you need them:
 | `format2-todo` | Tasks the person writes on the Component data page (`<feed>`). |
 | `format2-todo-backend` | The same tasks ticked on the lock screen through a background script. |
 | `format2-pushed-todo` | Tasks a program on the PC sends through a namespace, with its PowerShell script. |
-| `format2-weather-sources` | The weather for each placement's place with `<fetch>`, no script. |
-| `format2-headlines` | A feed's headlines with `<fetch>`. |
+| `format2-weather-sources` | The weather for each placement's place with a `<fetch>` in `<var>`, no script. |
+| `format2-headlines` | A feed's headlines with `<fetch>` and a handler that keeps them in `<var>`. |
 | `format2-weather` | The weather from a background script, with an optional token. |
 | `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key. |
 | `*.xml`, `theme/` | Format 1 components, and a theme package folder. |
@@ -128,7 +128,8 @@ The full rules are in `format-2.md`; most refusals come from these.
 - Data the person keeps, such as tasks or notes, belongs in `<feed>`, not in settings. A picture the
   person chooses for a placement is a `<picture>` setting.
 - Reach for `<fetch>` before a background script, and for a button's built-in method before an
-  interface script.
+  interface script. A `<fetch>`'s id is not a name: write it in `<var>` to read the result by its
+  id, or give it `handler={fn}` to keep what it needs in `<var>` or the Store.
 - When revising a component people already use, keep its setting ids and add new panels after the
   existing ones: what the person and themes set is kept by setting id, and where they put each panel
   by the panels' order (Revising a published component in the reference).

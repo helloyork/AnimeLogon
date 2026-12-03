@@ -220,7 +220,7 @@ The `.alc\build\corner-clock.alcomp` file is ready to share. Others install it b
 `component.alc` is a UTF-8 text file in three parts:
 
 1. `<meta …/>`, which must be the first element of the file, written once.
-2. Declarations: `<settings>`, `<feed>`, `<store>`, `<var>`, `<permissions>`, `<fetch>`, `<namespace>`, `<signal>`, the two kinds of `<script>`, and `<strings>` translation tables. They are written only at the top level of the file, in any order.
+2. Declarations: `<settings>`, `<feed>`, `<store>`, `<var>`, `<permissions>`, `<fetch>`, `<namespace>`, `<signal>`, the two kinds of `<script>`, and `<strings>` translation tables. They are written only at the top level of the file, in any order; a `<fetch>` may also be written in `<var>`.
 3. Markup: one or more panels (`<div>`s at the top), what the component shows, and an optional `<style>` sheet.
 
 ```svelte
@@ -304,7 +304,7 @@ Rules:
 
 - A script that sets a reserved name (to `nil` too) stops with an error on that line, such as "Store is a reserved name".
 - Every name not on the list is the author's, whatever its case: `Vector = {}`, say.
-- A `<var>` variable, a `<fetch>`'s `id` and a `<signal>`'s handler are never reserved names.
+- A `<var>` variable, a `<fetch>`'s `id`, and the handler of a `<fetch>` or a `<signal>` are never reserved names.
 - In the markup, `t` is the function only where it is called, so `{@const t = …}` and `{#each list as t}` may still name a value `t`. See [Translation](#translation-t).
 - The list is fixed by the format version. When AnimeLogon adds a built-in object, it raises the format number, and the new name is reserved only in files that declare the new version. A file that says `format="2"` keeps its list of reserved names forever, so an AnimeLogon update never makes one of its variables clash with a new name.
 
@@ -316,10 +316,9 @@ A name in the markup is looked up in this order:
 
 1. A reserved name, which is a built-in object.
 2. Names a block defines: an `{#each}`'s item and position, a value `{@const}` names.
-3. The interface script's global variables and the variables in `<var>`.
-4. A `<fetch>`'s `id`, which is what it fetched.
+3. The interface script's global variables and the variables in `<var>`, a `<fetch>` written there among them, which holds what it fetched.
 
-A `<fetch>`'s `id` is never also a `<var>` variable, a Feed module or a store key.
+A `<fetch>` outside `<var>` is not a name: what it fetches goes to its handler. See [Network and fetching](#network-fetch).
 
 <a id="file-camel-case"></a>
 
@@ -1666,7 +1665,7 @@ The Component data page checks what the person types against these rules, and An
 - The defaults are there before any background script runs, so the markup shows them at the first lock screen.
 - A store key never shares an id with a Feed module.
 - When the component is updated, keys taken out of the declaration go, keys whose type changed go back to their defaults, and the rest stay as they are.
-- Data with no fixed shape does not go in the store: use `<fetch type="json">`; see [Network and fetching](#network-fetch).
+- Data with no fixed shape does not go in the store: a `<fetch type="json">` written in `<var>` keeps it whole; see [Network and fetching](#network-fetch).
 
 <a id="data-var"></a>
 
@@ -1684,8 +1683,9 @@ The Component data page checks what the person types against these rules, and An
 - Setting one is checked against its type and saved: `page = "two"` is an error on that line, such as "page holds a number".
 - Each placement has its own, kept from one lock screen to the next, on this computer only; a placement copied into another theme starts from the defaults.
 - The types are the store's; at most 16 variables, 16 KB in all for a placement.
-- `<var>` needs an interface script, and is refused without one. The background script does not see it.
-- A variable is never a reserved name or a `<fetch>`'s `id`. A `local page` in the interface script hides it, by Lua's own scoping.
+- A `<fetch>` written in `<var>` is a variable too, one that holds what it fetched; nothing sets it, and it counts toward neither of those limits. See [Network and fetching](#network-fetch).
+- `<var>` with variables of its own needs an interface script, and is refused without one; one that holds only `<fetch>`es does not. The background script does not see `<var>`.
+- A variable is never a reserved name, nor the `id` of a `<fetch>` outside `<var>`. A `local page` in the interface script hides it, by Lua's own scoping.
 - A plain global variable, not in `<var>`, is read by the markup too, but is not checked, and is gone when the lock screen goes.
 
 <a id="data-private"></a>
@@ -1873,7 +1873,7 @@ The personal data of the person who locked the computer, with values only on tha
 |---|---|
 | `Settings` | This placement's settings; see [Settings](#settings). |
 | `Feed`, `Store` | What the person fills in and the component's own data; see [Data](#data). |
-| a `<fetch>`'s `id`, `Fetch` | What it fetched and how fetching went; see [Network and fetching](#network-fetch). |
+| a `<fetch>` in `<var>`, `Fetch` | What it fetched, by its `id`, and how fetching went; see [Network and fetching](#network-fetch). |
 | `Secret.<id>` | Whether a token is filled in; see [Tokens](#network-secret). |
 | `Service.ready` | `true` while the background script runs and takes calls. |
 
@@ -1974,7 +1974,8 @@ Lua 5.4 with `string` (without `string.dump`), `table`, `math`, `utf8`, `corouti
 | `Settings` | This placement's settings, read-only. |
 | `Session`, `Battery`, `Power`, `Media`, `System`, `Network`, `Keyboard`, `Wallpaper`, `User` | Read-only, as the markup reads them. `Media` and `User` need their declarations. See [Runtime data](#runtime-data). |
 | `Time.at(zone)`, `Time.offset` | The time in a time zone now, and this computer's offset from UTC in minutes, as the markup reads them; see [Other time zones](#runtime-data-time-zones). `Time` has these two alone: for the local time, use `os.date`. |
-| a `<fetch>`'s `id`, `Fetch` | What it fetched and how fetching went, read-only; see [Network and fetching](#network-fetch). |
+| a `<fetch>` in `<var>`, `Fetch` | What it fetched, by its `id`, and how fetching went, read-only; see [Network and fetching](#network-fetch). |
+| a `<fetch>`'s `handler` | The function each new result is given to; see [Network and fetching](#network-fetch). |
 | `Secret.<id>` | A token object once filled in, otherwise `nil`. In the interface script, `:read()` gives the empty string `""`. |
 | `Service.name(…)` | Calls the background script; see [Calling the background script](#frontend-service). `Service.ready` is `true` while it runs. |
 | built-in methods | Such as `Media.pause()` and `Component.nextPage()`: only those declared, at most 10 a second for each placement. See [Built-in methods](#interaction-methods). |
@@ -2132,7 +2133,7 @@ The whole script runs once as it starts, to set up; then it waits for calls, tim
 | `Time.at(zone)`, `Time.offset` | The time in a time zone now, and this computer's offset from UTC in minutes, as the markup reads them; see [Other time zones](#runtime-data-time-zones). For the local time, use `os.date`. |
 | `Secret.<id>` | A token the person filled in; `:read()` gives the value. See [Tokens](#network-secret). |
 | `fetch(url, options)`, `ws.connect(url, options)` | An HTTP request, a WebSocket; see [Network and fetching](#network-fetch-function). On the sign-in screen at startup, always `nil, "offline"`. |
-| a `<fetch>`'s `id`, `Fetch.<id>`, `Fetch.<id>.of(instance)` | What a `<fetch>` fetched and how it went; see [Network and fetching](#network-fetch). |
+| `Fetch.<id>`, `Fetch.<id>.of(instance)` | How a `<fetch>` went, and what it fetched for a placement; a `<fetch>`'s `id` is not a name here. See [Network and fetching](#network-fetch). |
 | `json.decode(text)`, `json.encode(value)` | JSON to Lua values and back; `nil` and why when it cannot. `null` reads as `nil`. |
 | `xml.decode`, `rss.decode`, `ics.decode` | XML, an RSS or Atom feed, an iCalendar file, read into Lua values; see [Decoding text](#network-decode). |
 | `picture(bytes, side)` | An image's bytes made into a picture the markup shows; see [Pictures from the network](#network-picture). |
@@ -2248,7 +2249,7 @@ Many programs offer an interface on this computer itself: hardware monitors, mus
 
 ### fetch: fetching without a script
 
-Most data from the network needs no script: declare where it comes from with `<fetch>`, and AnimeLogon fetches it on a schedule while a lock screen is up and keeps it.
+Most data from the network needs no background script: declare where it comes from with `<fetch>`, and AnimeLogon fetches it on a schedule while a lock screen is up and keeps it. Written in `<var>`, a `<fetch>` is a variable that holds what it fetched, and the component needs no script at all:
 
 ```svelte
 <meta format="2" name="Weather" author="Your name" category="weather"/>
@@ -2261,19 +2262,50 @@ Most data from the network needs no script: declare where it comes from with `<f
   <http url="https://api.open-meteo.com/v1/*" description="Fetches the weather for the place you choose"/>
 </permissions>
 
-<fetch id="wx" type="json" every="30m"
-       url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;current=temperature_2m"/>
+<var>
+  <fetch id="wx" type="json" every="30m"
+         url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;current=temperature_2m"/>
+</var>
 
 <div anchor="top-right" size="4">
   <p>{wx and wx.current and round(wx.current.temperature_2m) .. "°" or "--°"}</p>
 </div>
 ```
 
-What it fetches is kept whole, and read by its `id` in the markup and both scripts, such as `wx.current.temperature_2m`. Scripts cannot set it.
+What a `<fetch>` fetches goes where the component says:
+
+- **Written in `<var>`:** the `<fetch>` is a variable, read by its `id` in the markup and the interface script, such as `wx.current.temperature_2m`. It holds the whole result, and nothing sets it.
+- **`handler={fn}`:** a function of the interface script, which each placement calls with its own result: once the script's first run ends, with the result kept from before if there is one, and then once for each new result. It keeps what it needs in `<var>` or the Store, in the shape their declarations give. A failed try calls nothing. A `<fetch>` in `<var>` may have a handler too.
+- **Neither:** only the background script reads it, with `Fetch.<id>.of(instance)`. Without a background script, a `<fetch>` that nothing reads is refused.
+
+Outside `<var>`, a `<fetch>`'s `id` is not a name: the markup cannot read `news` below, and in a script `news` is an ordinary variable.
+
+```svelte
+<fetch id="news" type="rss" url="https://feeds.bbci.co.uk/news/rss.xml" every="1h" max="10" handler={onNews}/>
+
+<var>
+  <text id="source"/>
+  <list id="headlines" max="10">
+    <text/>
+  </list>
+</var>
+
+<script lang="lua">
+  function onNews(feed)        -- what rss gives: {title, link, items}
+    source = feed.title or ""
+    local titles = {}
+    for i, item in ipairs(feed.items or {}) do
+      titles[i] = item.title or ""
+    end
+    headlines = titles         -- checked against <var>, and kept across lock screens
+  end
+</script>
+```
 
 | Attribute | Description |
 |---|---|
-| `id` | Required. The name its result is read by: a lowercase letter, then lowercase letters, digits and `_`, at most 32 characters; never a reserved name, a `<var>` variable, a Feed module or a store key. |
+| `id` | Required. A lowercase letter, then lowercase letters, digits and `_`, at most 32 characters; never a reserved name, a `<var>` variable, a Feed module or a store key. In `<var>`, the name of the variable that holds the result. |
+| `handler` | A function of the interface script that each placement gives its result to, written `handler={onNews}`. |
 | `type` | Required. `json`, `text`, `xml`, `rss`, `ics` or `image`; see the table below. |
 | `url` | Required. At most 512 characters, an address `<permissions>` declares; see [References in the address](#network-fetch-url). |
 | `every` | How often: a whole number and `s`, `m`, `h` or `d`, from 5 minutes to 7 days, `30m` by default. |
@@ -2291,9 +2323,10 @@ What it fetches is kept whole, and read by its `id` in the markup and both scrip
 | `image` | `{picture, width, height}`; `picture` is for an `<img>`'s `src`. |
 
 - `<header name="…" value="…"/>` children send headers, at most 8. Headers AnimeLogon sends itself, such as `Host`, `Content-Length` and `Connection`, are refused.
-- A component has at most 16 `<fetch>`es.
+- A component has at most 16 `<fetch>`es, those in `<var>` among them.
+- A `<fetch>` made once for each setting (see below) gives each placement's handler that placement's result. Keep it in `<var>`, which each placement has its own of: the Store is one for the whole computer, and two placements writing the same key overwrite each other.
 - The result must fit the store's limits (1 MB, nested 16 deep, 64 KB to a string), or the fetch counts as failed.
-- A component with `<fetch>`es and no script shows no Background script on the install confirmation. With a background script, both run in one background process, the `<fetch>`es first.
+- A component with `<fetch>`es and no script shows no Background script on the install confirmation; a handler needs the interface script, which it lists. With a background script, both run in one background process, the `<fetch>`es first.
 
 **How it went.** `Fetch.<id>.updated` is when it last succeeded and `Fetch.<id>.checked` when it was last tried (both `os.time()` seconds); while the last try failed, `Fetch.<id>.error` says why. A failure leaves the result as it was, and the lock screen goes on showing the last data.
 
@@ -3288,6 +3321,8 @@ Shows the time, the weather and the tasks the person writes on the Component dat
 
 <var>
   <number id="page" default="1"/>
+  <fetch id="wx" type="json" every="30m"
+         url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;current=temperature_2m"/>
 </var>
 
 <permissions>
@@ -3296,9 +3331,6 @@ Shows the time, the weather and the tasks the person writes on the Component dat
   <system allow="volume" description="The bell turns the sound down when nothing plays"/>
   <keys key="space" action={turn(1)} description="Space turns to the next page of tasks"/>
 </permissions>
-
-<fetch id="wx" type="json" every="30m"
-       url="https://api.open-meteo.com/v1/forecast?latitude={Settings.where.lat}&amp;longitude={Settings.where.lon}&amp;current=temperature_2m"/>
 
 <namespace name="you.today">
   <action name="set-tasks" handler={Service.setTasks} description="A sync tool on this computer replaces the task list"/>
@@ -3386,7 +3418,7 @@ Shows the time, the weather and the tasks the person writes on the Component dat
 
 - Ticking needs no background script: the interface script writes `Feed.tasks[i].done` directly, and the Component data page shows it too.
 - The page is kept in `<var>`'s `page`, read and set by its name; each placement has its own, and it is still there at the next lock screen. The markup's `{@const p = page or 1}` covers `page` being `nil` before the script first runs.
-- The weather comes from a `<fetch>`, with no script, fetched for each placement's own Place setting.
+- The weather comes from a `<fetch>` in `<var>`, which no script sets, fetched for each placement's own Place setting.
 - The background script does only what it must: answer calls from outside and send events out. A sync tool uses it like this:
 
   ```powershell
@@ -3518,8 +3550,8 @@ The `skills/animelogon-components/examples/` folder of the AnimeLogon repository
 | `format2-todo` | Tasks from the Component data page |
 | `format2-todo-backend` | Ticking handled by a background script |
 | `format2-pushed-todo` | Tasks synced through a namespace with a PowerShell script |
-| `format2-weather-sources` | The weather for each placement with `<fetch>` |
-| `format2-headlines` | A feed's headlines with `<fetch>` |
+| `format2-weather-sources` | The weather for each placement with a `<fetch>` in `<var>` |
+| `format2-headlines` | A feed's headlines with `<fetch>` and a handler that keeps them in `<var>` |
 | `format2-weather` | The weather from a background script, with an optional token |
 | `format2-flip` | Cards flipped by an interface script that remembers the card and takes a key |
 

@@ -1,8 +1,9 @@
 <meta format="2" name="Headlines" author="AnimeLogon" category="text"/>
 
-<!-- A news feed's latest headlines, with no script: AnimeLogon fetches the RSS feed while the computer
-     is locked, at most once an hour, and keeps its title and items, read as news. The start-up screen
-     shows the headlines fetched last; so does a lock screen whose fetch failed. -->
+<!-- A news feed's latest headlines: AnimeLogon fetches the RSS feed while the computer is locked, at
+     most once an hour, and gives it to onNews, which keeps only what the panel shows, the feed's title
+     and its headlines, in <var>. The handler has the feed kept from before as the script starts, so
+     the start-up screen shows the headlines fetched last; so does a lock screen whose fetch failed. -->
 <settings>
   <number id="rows" label="Headlines" default="5" min="1" max="10"/>
   <color id="ink" label="Colour" default="#FFFFFF"/>
@@ -12,14 +13,33 @@
   <http url="https://feeds.bbci.co.uk/news/*" description="Reads the BBC News headlines"/>
 </permissions>
 
-<fetch id="news" type="rss" url="https://feeds.bbci.co.uk/news/rss.xml" every="1h" max="10"/>
+<fetch id="news" type="rss" url="https://feeds.bbci.co.uk/news/rss.xml" every="1h" max="10" handler={onNews}/>
+
+<var>
+  <text id="source"/>
+  <list id="headlines" max="10">
+    <text/>
+  </list>
+</var>
+
+<script lang="lua">
+  -- The feed as rss.decode reads it: {title, link, items = {{title, link, date, summary, image}...}}.
+  function onNews(feed)
+    source = feed.title or ""
+    local titles = {}
+    for i, item in ipairs(feed.items or {}) do
+      titles[i] = item.title or ""
+    end
+    headlines = titles
+  end
+</script>
 
 <div anchor="bottom-left" size="3" margin="6" class="news" style:color={Settings.ink}>
-  {#if news and news.items}
-    <p class="source">{news.title}</p>
-    {#each news.items as item, i}
+  {#if headlines and #headlines > 0}
+    <p class="source">{source}</p>
+    {#each headlines as title, i}
       {#if i <= Settings.rows}
-        <p class="headline">{item.title}</p>
+        <p class="headline">{title}</p>
       {/if}
     {/each}
   {:else}

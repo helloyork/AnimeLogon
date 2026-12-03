@@ -164,17 +164,20 @@ void Runtime::OpenApi() {
         lua_getglobal(L, "next");
         lua_setfield(L, LUA_REGISTRYINDEX, kNextKey);
         // AnimeLogon's names are reserved: the script reads them and cannot set them; so are the
-        // names its <fetch>es' results are read by.
+        // variables of the <fetch>es in <var>, which hold what those fetched.
+        auto filled = [this](const std::wstring &n) {
+            const alc::Source *src = decl_ ? alc::FindSource(*decl_, n) : nullptr;
+            return src && src->variable;
+        };
         luaenv::GuardGlobals(
             L,
-            [this](std::string_view name) {
+            [filled](std::string_view name) {
                 const std::wstring n = FromUtf8(name);
-                return alc::IsReserved(n) || (decl_ && alc::FindSource(*decl_, n));
+                return alc::IsReserved(n) || filled(n);
             },
-            [this](std::string_view name) {
+            [filled](std::string_view name) {
                 const std::wstring n = FromUtf8(name);
-                return decl_ && alc::FindSource(*decl_, n) ? ToUtf8(n + L" is what <fetch id=\"" + n + L"\"> fetched: a script reads it and cannot set it")
-                                                          : std::string();
+                return filled(n) ? ToUtf8(n + L" is what <fetch id=\"" + n + L"\"> fetched: a script reads it and cannot set it") : std::string();
             });
         // Service: the backend's functions by name, and ready.
         lua_newtable(L);
@@ -285,6 +288,8 @@ bool Runtime::Start(const Message &start, const PlacementScript &placement) {
     state_->Protected([main](lua_State *L) { luaL_unref(L, LUA_REGISTRYINDEX, main); });
     if (!mainError_.empty()) return fail(mainError_);
     started_ = true;
+    // What was fetched before, kept in the store block, goes to the handlers now that they are there.
+    FetchHandlers();
     return true;
 }
 
@@ -409,7 +414,7 @@ bool Runtime::CheckWrite(bool feed, const std::wstring &key, const expr::Value *
         return alc::IsModuleValue(*m, *value, why);
     }
     if (const alc::Entry *e = alc::FindEntry(decl_->store, key)) return !value || alc::IsEntryValue(*e, *value, L"Store." + key, why);
-    if (alc::FindSource(*decl_, key)) return *why = L"Store has no key " + key + L": " + key + L" is what <fetch id=\"" + key + L"\"> fetched, read as " + key, false;
+    if (alc::FindSource(*decl_, key)) return *why = L"Store has no key " + key + L": " + key + L" is a <fetch>'s id; declare the Store's keys in <store>", false;
     if (alc::FindModule(decl_->feed, key)) return *why = key + L" is a Feed module: write it as Feed." + key, false;
     return *why = L"Store has no key " + key + L": the component declares its keys in <store>", false;
 }
@@ -452,6 +457,7 @@ void Runtime::SetTables(const expr::Value &block) {
         luaenv::SetSecrets(L, secrets);
     });
     SetFetches();
+    FetchHandlers();
 }
 
 void Runtime::SetFetches() {
@@ -464,15 +470,43 @@ void Runtime::SetFetches() {
         if (alc::UsesSettings(src)) entry = FieldOf(entry, alc::SourceKey(src, settings_));
         if (entry.table()) mine->fields[src.id] = entry;
     }
+    fetched_ = expr::Value::Of(mine);
     expr::Value results, status;
-    alc::FetchView(*decl_, expr::Value::Of(mine), &results, &status);
+    alc::FetchView(*decl_, fetched_, &results, &status);
     Back("Fetch", status);
     state_->Protected([&](lua_State *L) {
         for (const alc::Source &src : decl_->sources) {
+            if (!src.variable) continue;
             luaenv::Push(L, FieldOf(results, src.id));
             luaenv::SetGlobal(L, ToUtf8(src.id).c_str());
         }
     });
+}
+
+void Runtime::FetchHandlers() {
+    if (!decl_ || !started_ || !state_) return;
+    for (const alc::Source &src : decl_->sources) {
+        if (src.handler.empty()) continue;
+        const expr::Value entry = FieldOf(fetched_, src.id);
+        const expr::Value value = FieldOf(entry, L"value"), updated = FieldOf(entry, L"updated");
+        if (value.nil()) continue;
+        // Once for each result: the one kept from before as the script starts, then each new one. A
+        // failed try leaves the result and its `updated` as they were, and calls nothing.
+        const auto seen = handled_.find(src.id);
+        if (seen != handled_.end() && luaenv::Same(seen->second, updated)) continue;
+        handled_[src.id] = updated;
+        const std::string name = ToUtf8(src.handler);
+        const bool ran = Run([&](lua_State *L) -> int {
+            lua_rawgeti(L, LUA_REGISTRYINDEX, LUA_RIDX_GLOBALS);
+            lua_pushlstring(L, name.data(), name.size());
+            lua_rawget(L, -2);
+            lua_remove(L, -2);
+            if (!lua_isfunction(L, -1)) return -1;
+            luaenv::Push(L, value);
+            return 1;
+        });
+        if (!ran) Log("the <fetch> " + ToUtf8(src.id) + "'s handler " + name + " is not a function of the frontend script");
+    }
 }
 
 void Runtime::FlushWrites() {

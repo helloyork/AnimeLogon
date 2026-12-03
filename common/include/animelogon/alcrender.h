@@ -35,8 +35,9 @@
 //             over one of the placement's panels or holds one of its elements down; nil otherwise,
 //             and always nil where nothing interactive is taken (Moment::pointer).
 //   Feed, Store  the component's own data (componentdata.h), the same for every placement of it:
-//             Feed the keys its Feed modules fill, Store its <store>'s, each <fetch>'s result by
-//             its id and Fetch how fetching went -- for one made once per setting, this placement's.
+//             Feed the keys its Feed modules fill, Store its <store>'s, the result of each <fetch>
+//             in <var> by its id and Fetch how fetching went -- for one made once per setting,
+//             this placement's.
 //             A "picture#..." value in it is a picture the component's backend made, which an
 //             <image src> shows (IsDataPicture, Moment::pictures).
 //   Service   ready: whether the component's backend is up to take calls.

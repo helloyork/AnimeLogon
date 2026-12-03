@@ -366,16 +366,17 @@ public:
         roots_[L"Settings"] = WithPictures(c, NamedPlaces(c, settings, m.format.locale), m);
         // The store block holds what the person fills in on the Feed page, by module id, the
         // component's own data and what its <fetch>es fetched; the markup reads them as Feed, Store
-        // and each fetch's id. A fetch made once per setting keeps one entry for each; the placement
-        // reads its own.
+        // and, for each <fetch> written in <var>, the variable it is. A fetch made once per setting
+        // keeps one entry for each; the placement reads its own.
         Value feed, store, results, status;
         const Value block = m.store && m.store->table() ? StoreView(*m.store, views) : TableOf({});
         SplitStore(c, block, &feed, &store);
         roots_[L"Feed"] = NamedFeedPlaces(c, feed, m.format.locale);
         roots_[L"Store"] = store;
-        // What each <fetch> fetched, by its id, and how fetching went (Fetch.<id>).
+        // What each <fetch> in <var> fetched, as its variable, and how each went (Fetch.<id>).
         FetchView(c, block, &results, &status);
-        for (const Source &src : c.sources) roots_[src.id] = results.table() ? results.table()->Field(src.id) : Value();
+        for (const Source &src : c.sources)
+            if (src.variable) roots_[src.id] = results.table() ? results.table()->Field(src.id) : Value();
         roots_[L"Fetch"] = status;
         // The secrets filled in, never their values: each reads as "<secret id>".
         expr::Table secret;

@@ -119,19 +119,9 @@ void Runtime::OpenApi() {
     state_->Protected([this](lua_State *L) {
         lua_pushlightuserdata(L, this);
         lua_setfield(L, LUA_REGISTRYINDEX, kRuntimeKey);
-        // AnimeLogon's names are reserved: the script reads them and cannot set them; so are the
-        // names its <fetch>es' results are read by.
-        luaenv::GuardGlobals(
-            L,
-            [this](std::string_view name) {
-                const std::wstring n = FromUtf8(name);
-                return alc::IsReserved(n) || (decl_ && alc::FindSource(*decl_, n));
-            },
-            [this](std::string_view name) {
-                const std::wstring n = FromUtf8(name);
-                return decl_ && alc::FindSource(*decl_, n) ? ToUtf8(n + L" is what <fetch id=\"" + n + L"\"> fetched: a script reads it and cannot set it")
-                                                          : std::string();
-            });
+        // AnimeLogon's names are reserved: the script reads them and cannot set them. What its
+        // <fetch>es fetched is read with Fetch.<id>.of(instance), never by a name of its own.
+        luaenv::GuardGlobals(L, [](std::string_view name) { return alc::IsReserved(FromUtf8(name)); });
         // Feed and Store stand for tables of their own, which every write reaches only once it is
         // checked against what the component declares (CheckWrite); Private is a plain table. What
         // the fetches keep is a table of its own too, which only AnimeLogon's program for them gets.
@@ -527,7 +517,8 @@ bool Runtime::CheckWrite(Part part, const std::wstring &key, const expr::Value *
         return alc::IsModuleValue(*m, *value, why);
     }
     if (const alc::Entry *e = alc::FindEntry(decl_->store, key)) return !value || alc::IsEntryValue(*e, *value, L"Store." + key, why);
-    if (alc::FindSource(*decl_, key)) return *why = L"Store has no key " + key + L": " + key + L" is what <fetch id=\"" + key + L"\"> fetched, read as " + key, false;
+    if (alc::FindSource(*decl_, key))
+        return *why = L"Store has no key " + key + L": " + key + L" is a <fetch>'s id; read what it fetched with Fetch." + key + L".of(instance)", false;
     if (alc::FindModule(decl_->feed, key)) return *why = key + L" is a Feed module: write it as Feed." + key, false;
     return *why = L"Store has no key " + key + L": the component declares its keys in <store>", false;
 }
@@ -588,9 +579,6 @@ void Runtime::SetFetches() {
             lua_pushcclosure(L, &Runtime::FetchOf, 1);
             lua_setfield(L, -2, "of");
             lua_setfield(L, -2, id.c_str());
-            // The result by its id; nil for one made once per setting, which is each placement's.
-            luaenv::Push(L, FieldOf(results, src.id));
-            luaenv::SetGlobal(L, id.c_str());
         }
         luaenv::SetGlobal(L, "Fetch");
     });
