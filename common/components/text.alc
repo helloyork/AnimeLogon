@@ -1,4 +1,4 @@
-<meta format="2" lang="zh-CN" description="显示一段标题文字和可选的副标题，可用渐变、描边或滚动。" name="文字" author="AnimeLogon" category="text"/>
+<meta format="2" lang="zh-CN" description="显示一段标题文字和可选的副标题，可用渐变、描边或滚动。" name="文字" author="AnimeLogon" category="text" paused="pause"/>
 <!-- Words of the person's own, large: a title and, if written, a smaller subtitle under it. The title
      may be solid, outlined (an outline round letters left empty) or filled with a gradient of the
      person's colours (background-clip: text). Words wider than the most width set are cut short with
