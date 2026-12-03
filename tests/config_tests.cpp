@@ -31,6 +31,7 @@
 #include "animelogon/skin.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
+#include "animelogon/wallhealth.h"
 #include "animelogon/wallpaper.h"
 #include "animelogon/scenegraph.h"
 #include "animelogon/texture.h"
@@ -1215,6 +1216,31 @@ TEST(TheElevatedHelperLocksAndUnlocksTheFeedPage) {
     CHECK(commit::RunElevated(nullptr, L"--unlock-feed") == commit::kOk);
     CHECK(GetFileAttributesW(paths::FeedLockPath().c_str()) == INVALID_FILE_ATTRIBUTES);
     CHECK(commit::RunElevated(nullptr, L"--unlock-feed") == commit::kOk);
+    paths::UseSandbox(L"");
+    secure::RemoveTree(scratch);
+}
+
+// Another try for a wallpaper the logon screen stopped: the elevated helper takes its line out of
+// scene-health.ini and leaves the others; asked again, or with no file, there is nothing to do.
+TEST(TheElevatedHelperLetsTheLogonScreenTryAWallpaperAgain) {
+    const std::wstring scratch = ScratchDir(), box = scratch + L"\\box";
+    const std::wstring a = L"7f00000000000001", b = L"7f00000000000002";
+    paths::UseSandbox(box + L"\\");
+    CHECK(paths::CreateDirectories(paths::DataDir()));
+    std::vector<commit::Command> commands;
+    CHECK(commit::Parse({L"--retry-wallpaper", a}, &commands) == commit::kOk && commands.size() == 1);
+    CHECK(commit::Parse({L"--retry-wallpaper", L"default"}, &commands) == commit::kBadArgs);
+    CHECK(commit::Parse({L"--retry-wallpaper"}, &commands) == commit::kBadArgs);
+    CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + a) == commit::kOk);
+    std::map<std::wstring, wallhealth::Entry> entries;
+    entries[a] = {3, false, L"2026-12-03T09:30:00", L"the page showed nothing within fifteen seconds"};
+    entries[b] = {1, true, L"2026-12-03T09:31:00", L"web.exe reached its memory limit"};
+    const std::string text = wallhealth::Serialize(entries);
+    CHECK(WriteAll(wallhealth::Path(), text));
+    CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + a) == commit::kOk);
+    const auto left = wallhealth::Read();
+    CHECK(left.size() == 1 && left.count(b) && left.at(b).failures == 1 && left.at(b).why == L"web.exe reached its memory limit");
+    CHECK(commit::RunElevated(nullptr, L"--retry-wallpaper " + a) == commit::kOk && wallhealth::Read().size() == 1);
     paths::UseSandbox(L"");
     secure::RemoveTree(scratch);
 }

@@ -312,7 +312,8 @@ function paintCharacters(canvas: HTMLCanvasElement, frameWidth: number, frameHei
 // - `query` adds to each request as it is made: the phase, the stand-in controls, the pointer;
 // - when it has drawn nothing new, the answer is 204, and the page asks again shortly.
 // A web wallpaper's page is drawn by web.exe (host.cpp WebFrame), whose frames say where the page takes
-// clicks: `onRegions` hears of them, in fractions of the frame (none: anywhere).
+// clicks: `onRegions` hears of them, in fractions of the frame (none: anywhere). With `audio` its sound
+// plays as well, from a page of its own.
 // `paused` keeps the frame shown and fetches no more until it is false again. Without `still`,
 // nothing shows until the first frame. `onFrame` is told what `query` added to the request it answers.
 export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onBounds, onFrame, onRegions, style, front, lock, audio, query, paused, still = true }: {
@@ -340,7 +341,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
   const hold = useRef(!!paused);
   hold.current = !!paused;
   const size = `w=${width}${height ? '&h=' + height : ''}`;
-  const own = `${lock ? '&for=lock' : ''}${lock && audio ? '&audio=1' : ''}`;
+  const own = `${lock ? '&for=lock' : ''}${audio ? '&audio=1' : ''}`;
 
   useEffect(() => {
     let active = true, timer = 0, urls: string[] = [], attempts = 0, serial = 0, reading = 0;
@@ -458,7 +459,7 @@ export function SceneFrames({ theme, width, height = 0, moving, refresh = 0, onB
       characters(null);
       urls.forEach(u => URL.revokeObjectURL(u));
       if (reading) readShared(reading, -1);
-      send('sceneStop', { theme, width, height, lock: !!lock, audio: !!(lock && audio) });
+      send('sceneStop', { theme, width, height, lock: !!lock, audio: !!audio });
     };
   }, [theme, size, own, moving]);
 
