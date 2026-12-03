@@ -45,7 +45,7 @@ void Scenes::Prepare(Presenter &presenter, const plan::Plan &plan) {
             continue;
         }
         if (e.failures >= 3) {
-            if (added) ALOG(L"scene: %s disabled after three consecutive failed locks; waiting for a wallpaper change",e.id.c_str());
+            if (added) ALOG(L"scene: %s disabled after three consecutive failed locks, until another wallpaper takes its place or it is tried again",e.id.c_str());
             continue;
         }
         if (e.blocked) continue;
@@ -87,12 +87,12 @@ void Scenes::Fail(const std::wstring &id, const std::wstring &why) {
     bool active = false;
     for (const auto &[key,e] : entries_) if (e.id == id && e.active && !e.failed) active = true;
     if (!active) return;
-    const int failures = health_.Fail(id);
+    const int failures = health_.Fail(id, why);
     for (auto &[key,e] : entries_) if (e.id == id) {
         e.failed = true; e.active = false; e.blocked = true; e.host.reset(); e.failures = failures;
     }
     ALOG(L"scene: %s stopped (%s); static image for this lock, consecutive failures %d",id.c_str(),why.c_str(),failures);
-    if (failures == 3) ALOG(L"scene: %s disabled after three consecutive failed locks; waiting for a wallpaper change",id.c_str());
+    if (failures == 3) ALOG(L"scene: %s disabled after three consecutive failed locks, until another wallpaper takes its place or it is tried again",id.c_str());
 }
 void Scenes::FailAll(const std::wstring &why) { for (const auto &[id,e] : entries_) Fail(e.id,why); }
 bool Scenes::Listens() const {

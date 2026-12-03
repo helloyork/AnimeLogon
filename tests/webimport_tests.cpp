@@ -360,6 +360,11 @@ TEST(WebWallpaperGoesIntoAThemePackageAndComesBack) {
     scratch::PlainTarget elsewhere(root + L"\\elsewhere");
     store::PackageResult second;
     CHECK(store::CommitPackage(elsewhere, again, &second) == commit::kOk && !second.wallpaperId.empty());
+    // Back on the computer it came from: the same pack, but settings that carry the theme's tint, so a
+    // wallpaper of its own that keeps them; with the very same settings, the installed one again.
+    store::PackageResult home, same;
+    CHECK(store::CommitPackage(t, again, &home) == commit::kOk && !home.wallpaperReused && home.wallpaperId != installed.wallpaperId);
+    CHECK(store::CommitPackage(t, dir, &same) == commit::kOk && same.wallpaperReused && same.wallpaperId == installed.wallpaperId);
 
     // The archive holds exactly its two files, and no other archive holds them.
     package::Kind kind{};

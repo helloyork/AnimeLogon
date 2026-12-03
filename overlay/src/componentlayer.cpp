@@ -233,13 +233,29 @@ void ComponentLayer::SetPointerAt(std::optional<size_t> slot, float x, float y, 
     if (!slot) return;
     for (const size_t i : which) {
         if (i >= views_.size()) continue;
-        const std::vector<D2D1_RECT_F> boxes = views_[i]->PanelBoxes(*slot);
-        const bool over = std::any_of(boxes.begin(), boxes.end(),
-                                      [&](const D2D1_RECT_F &b) { return x >= b.left && x < b.right && y >= b.top && y < b.bottom; });
+        // The pointer in each panel's own box: in a turned one, turned back about its middle first.
+        const std::vector<animelogon::SkinView::Bound> boxes = views_[i]->PanelBoxes(*slot);
+        std::vector<D2D1_POINT_2F> own;
+        for (const animelogon::SkinView::Bound &b : boxes) {
+            const D2D1_RECT_F &f = b.frame;
+            D2D1_POINT_2F p = D2D1::Point2F(x, y);
+            if (b.rotate != 0.0f) {
+                const float cx = (f.left + f.right) / 2.0f, cy = (f.top + f.bottom) / 2.0f;
+                const float a = -b.rotate * 3.14159265f / 180.0f, c = std::cos(a), s = std::sin(a);
+                p = D2D1::Point2F(cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c);
+            }
+            own.push_back(p);
+        }
+        bool over = false;
+        for (size_t k = 0; k < boxes.size(); ++k) {
+            const D2D1_RECT_F &f = boxes[k].frame;
+            over = over || (own[k].x >= f.left && own[k].x < f.right && own[k].y >= f.top && own[k].y < f.bottom);
+        }
         if (!over && holding != i) continue;
-        for (const D2D1_RECT_F &b : boxes) {
-            const float w = b.right - b.left, h = b.bottom - b.top;
-            pointer_[i].emplace_back(w > 0.0f ? (x - b.left) / w : 0.0f, h > 0.0f ? (y - b.top) / h : 0.0f);
+        for (size_t k = 0; k < boxes.size(); ++k) {
+            const D2D1_RECT_F &f = boxes[k].frame;
+            const float w = f.right - f.left, h = f.bottom - f.top;
+            pointer_[i].emplace_back(w > 0.0f ? (own[k].x - f.left) / w : 0.0f, h > 0.0f ? (own[k].y - f.top) / h : 0.0f);
         }
     }
 }

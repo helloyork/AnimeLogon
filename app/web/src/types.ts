@@ -363,6 +363,16 @@ export interface SceneControls {
   addable?: { part: string; label: string; page: ThemePage }[];
 }
 
+// A scene or web wallpaper the logon screen stopped after it failed there (scene-health.ini): how many
+// locks in a row, and the last one's time (2026-12-03T09:30:00, or empty) and reason, in English.
+// `stopped` at three: it shows only its still picture until it is tried again.
+export interface WallpaperHealth {
+  failures: number;
+  stopped: boolean;
+  when: string;
+  why: string;
+}
+
 export interface OpenTheme {
   id: string;
   name: string;
@@ -372,7 +382,7 @@ export interface OpenTheme {
   canUndo: boolean;
   canRedo: boolean;
   revision: number;
-  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls };
+  wallpaper: { ref: string; name: string; kind: WallpaperKind; meta: string; modified: boolean; audio: boolean; width: number; height: number; scene?: SceneControls; health?: WallpaperHealth };
   fit: Fit;
   fitModified: boolean;
   focus: Focus;
@@ -460,6 +470,11 @@ export interface Bound {
   // one: where the logon screen puts the anchor's point, which hanging texts and the last
   // line's baseline keep from being the box's edge or middle.
   hold?: number[];
+  // A turned panel (p1.rotate): its box as if it were not turned, [left, top, right, bottom], and
+  // the degrees it is turned clockwise about the middle of that box. Left, top, right and bottom are
+  // then all it covers.
+  frame?: number[];
+  rotate?: number;
 }
 
 export interface ScreenRect {
@@ -484,6 +499,7 @@ export interface Glass {
   ry: number;
   opacity: number;
   filter: string;  // CSS, its lengths in the picture's pixels
+  rotate?: number;  // degrees clockwise about its middle
 }
 
 export type FromNative =

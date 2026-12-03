@@ -747,11 +747,14 @@ const Offer *OfferFor(const std::wstring &element, const std::wstring &attribute
     return nullptr;
 }
 
-// A format 2 free panel that lets its width and height change apart (resize="free") offers its
-// box besides its place and size. 0 leaves it as large as what it holds.
+// What a format 2 panel offers besides format 1's place and size: a free panel that lets its width
+// and height change apart (resize="free") its box, 0 leaving it as large as what it holds; and every
+// panel how far it is turned (alc::IsPlacement says which a panel has).
 const Offer kBoxOffers[] = {
     {L"panel", L"width", L"宽度", L"面板的宽度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
     {L"panel", L"height", L"高度", L"面板的高度，以组件大小为单位；为 0 时按内容。", Control::Slider, 0, 80, 0.1, L"0"},
+    // Every format 2 panel can be turned, as it can be moved (alc::IsPlacement).
+    {L"panel", L"rotate", L"旋转", L"绕组件中心旋转的角度，正值为顺时针。", Control::Slider, -180, 180, 1, L"0"},
 };
 
 // A format 2 <reflection/> ready-made group (Reflection): the fallbacks are Reflection's own; the
@@ -1006,6 +1009,7 @@ void ReadPanelOwn(Applied &a, Panel *panel) {
     panel->free = a.String(L"layout") == L"free";
     panel->width = a.Number(L"width", 0.0f);
     panel->height = a.Number(L"height", 0.0f);
+    panel->rotate = a.Number(L"rotate", 0.0f);
     const int blend = IndexOf(kBlends, a.String(L"blend", L"normal"));
     panel->blend = blend < 0 ? Blend::Normal : (Blend)blend;
 }
@@ -1184,6 +1188,7 @@ const AttributeSpec kLine2[] = {{L"opacity", Type::Number, 0, 1}};
 const AttributeSpec kPanel2[] = {{L"layout", Type::Layout},
                                  {L"width", Type::Number, 0, 80},
                                  {L"height", Type::Number, 0, 80},
+                                 {L"rotate", Type::Number, -180, 180},
                                  {L"blend", Type::Blend},
                                  {L"resize", Type::Resize, 0, 0, false},
                                  // What the theme page calls the panel among a component's others.
@@ -2463,7 +2468,7 @@ bool Same(const Panel &a, const Panel &b) {
            a.backdropPaddingY == b.backdropPaddingY && a.opacity == b.opacity && Same(a.when, b.when) &&
            a.until.year == b.until.year && a.until.month == b.until.month && a.until.day == b.until.day &&
            a.enter == b.enter && a.enterDelay == b.enterDelay && a.enterDuration == b.enterDuration && a.free == b.free &&
-           a.width == b.width && a.height == b.height && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
+           a.width == b.width && a.height == b.height && a.rotate == b.rotate && a.glass == b.glass && a.blend == b.blend && Same(a.live, b.live) &&
            a.part == b.part && a.reflection == b.reflection && (a.root == b.root || (a.root && b.root && *a.root == *b.root));
 }
 

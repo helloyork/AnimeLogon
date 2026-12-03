@@ -23,6 +23,7 @@
 #include "animelogon/components.h"
 #include "animelogon/image.h"
 #include "animelogon/skinpreview.h"
+#include "animelogon/settings.h"
 #include "animelogon/skinview.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -1845,9 +1846,10 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
         return out;
     };
     CHECK(parts[0].key == L"p1" && parts[0].label == L"Clock" && parts[1].label == L"面板 2");
-    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size ");
-    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin ");
-    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height ");
+    // Every panel can be turned, as it can be moved, whatever it says about its size.
+    CHECK(keys(parts[0]) == L"anchor offset-x offset-y margin size rotate ");
+    CHECK(keys(parts[1]) == L"anchor offset-x offset-y margin rotate ");
+    CHECK(keys(parts[2]) == L"anchor offset-x offset-y margin size width height rotate ");
     CHECK(skin::Accepts(s, L"p3.width", L"5") && !skin::Accepts(s, L"p3.width", L"500"));
     CHECK(skin::Accepts(s, L"p1.anchor", L"bottom-left") && !skin::Accepts(s, L"p1.anchor", L"middle"));
     CHECK(!skin::Accepts(s, L"p2.size", L"10") && !skin::Accepts(s, L"p1.l1.t1.color", L"#FF0000"));
@@ -1919,6 +1921,111 @@ TEST(alcmotion_panels_take_the_users_place_and_size) {
     second.Draw();
     const D2D1_RECT_F p1 = second.BoundOf(L"p1"), p2 = second.BoundOf(L"p2");
     CHECK(p1.right <= p1.left && p2.right > p2.left);
+}
+
+TEST(alcmotion_panels_turn_about_their_middle) {
+    // A panel's turn is degrees from -180 to 180; an expression is checked when it is drawn.
+    CHECK(Fails(L"<div rotate=\"400\">a</div>", L"is not a value for rotate on a panel"));
+    CHECK(Fails(L"<div rotate=\"10deg\">a</div>", L"is not a value for rotate on a panel"));
+    CHECK(Compile(L"<div rotate=\"-12\">a</div>") != nullptr && Compile(L"<div rotate={3 * 4}>a</div>") != nullptr);
+    // Only a panel takes it: the elements in it are turned by CSS.
+    CHECK(Compile(L"<div><p rotate=\"10\">a</p></div>") == nullptr);
+
+    // Every panel can be turned, one that cannot be resized too; the user's turn wins over the
+    // markup's, which wins over none.
+    const auto c = Compile(L"<div rotate=\"-12\">a</div><div resize=\"none\">b</div>");
+    CHECK(c && c->panels.size() == 2);
+    if (!c || c->panels.size() != 2) return;
+    CHECK(alc::IsPlacement(*c, L"p1.rotate") && alc::IsPlacement(*c, L"p2.rotate"));
+    const skin::Skin s = skin::FromFormat2(c, L"");
+    CHECK(skin::Accepts(s, L"p2.rotate", L"-180") && skin::Accepts(s, L"p2.rotate", L"37.5") && !skin::Accepts(s, L"p2.rotate", L"181"));
+    skin::Adjustment turn1, turn2;
+    for (const skin::Part &p : skin::Parts(s))
+        for (const skin::Adjustment &a : p.adjustments) {
+            if (a.key == L"p1.rotate") turn1 = a;
+            if (a.key == L"p2.rotate") turn2 = a;
+        }
+    CHECK(turn1.min == -180 && turn1.max == 180 && turn1.label == L"旋转");
+    CHECK(skin::Effective(s, {}, turn1) == L"-12" && skin::Effective(s, {}, turn2) == L"0");
+    CHECK(skin::Effective(s, {{L"p1.rotate", L"30"}}, turn1) == L"30");
+    const skin::Resolved r = alc::Instance(c, {{L"p2.rotate", L"45"}}).Render(At());
+    CHECK(r.panels.size() == 2 && r.panels[0].rotate == -12.0f && r.panels[1].rotate == 45.0f);
+
+    // settings.ini keeps a placement's turn, and a free panel's box, as it keeps its place: the lock
+    // screen reads them from there.
+    CHECK(theme::IsSetKey(L"p1.rotate") && theme::IsSetKey(L"p12.width") && theme::IsSetKey(L"p2.height"));
+    CHECK(!theme::IsSetKey(L"p0.rotate") && !theme::IsSetKey(L"p01.rotate") && !theme::IsSetKey(L"p1.l1.rotate") && !theme::IsSetKey(L"p1.rotate.x"));
+    std::vector<std::wstring> problems;
+    const Settings read = ParseSettings(L"theme = default\ntheme.default.clock.p1.rotate = -12\ntheme.default.box.p1.width = 4\n"
+                                        L"theme.default.box.p1.height = 2.5\n", &problems);
+    CHECK(problems.empty());
+    const auto o = read.themeOverrides.find(L"default");
+    CHECK(o != read.themeOverrides.end());
+    if (o != read.themeOverrides.end()) {
+        const auto clock = o->second.instances.find(L"clock"), box = o->second.instances.find(L"box");
+        CHECK(clock != o->second.instances.end() && clock->second.values.count(L"p1.rotate") && clock->second.values.at(L"p1.rotate") == L"-12");
+        CHECK(box != o->second.instances.end() && box->second.values.count(L"p1.width") && box->second.values.count(L"p1.height"));
+    }
+
+    // A bar 4 em wide and 1 em tall stands up when turned a quarter, about the middle of its box,
+    // which stays where its anchor holds it: what it covers is then 1 em wide and 4 em tall, while
+    // its frame, the box as if not turned, stays 4 em wide, and the points held at its anchor are
+    // the frame's.
+    const std::wstring bar = L"<div anchor=\"center\" size=\"20\"><div style=\"width: 4em; height: 1em; background: #FF0000\"></div></div>";
+    const float em = Canvas::kHeight * 0.2f;
+    for (const float degrees : {0.0f, 90.0f, 30.0f}) {
+        Canvas canvas;
+        CHECK(canvas.Show(bar, 50, nullptr, {{L"p1.rotate", std::to_wstring(degrees)}}));
+        const std::vector<uint8_t> px = canvas.Draw();
+        const Spot red = Where(px, Red);
+        const std::vector<SkinView::Bound> bounds = canvas.view.Bounds(0);
+        CHECK(bounds.size() == 1);
+        if (bounds.size() != 1) continue;
+        const SkinView::Bound &b = bounds[0];
+        const float rad = degrees * 3.14159265f / 180.0f;
+        const float wide = 4 * em * std::fabs(std::cos(rad)) + em * std::fabs(std::sin(rad));
+        const float tall = 4 * em * std::fabs(std::sin(rad)) + em * std::fabs(std::cos(rad));
+        CHECK(Near((float)red.Width(), wide, 3.0f) && Near((float)red.Height(), tall, 3.0f));
+        CHECK(Near((red.left + red.right + 1) / 2.0f, Canvas::kWidth / 2.0f, 1.5f) && Near((red.top + red.bottom + 1) / 2.0f, Canvas::kHeight / 2.0f, 1.5f));
+        CHECK(b.rotate == degrees);
+        CHECK(Near(b.rect.right - b.rect.left, wide, 1.5f) && Near(b.rect.bottom - b.rect.top, tall, 1.5f));
+        CHECK(Near(b.frame.right - b.frame.left, 4 * em, 1.5f) && Near(b.frame.bottom - b.frame.top, em, 1.5f));
+        CHECK(Near((b.frame.left + b.frame.right) / 2.0f, Canvas::kWidth / 2.0f, 1.0f) && Near(b.holdX[1], Canvas::kWidth / 2.0f, 1.0f));
+        CHECK(b.holds && Near(b.holdX[0], b.frame.left, 0.01f) && Near(b.holdY[2], b.frame.bottom, 0.01f));
+    }
+
+    // Turned so that it would leave the display, it is kept on as anything is: by what it covers,
+    // not by its frame. A bar 8 em long at the left edge, stood up, covers 1 em across and 8 down,
+    // more than the display's 5 em: it is centred on it from top to bottom, and its frame, which
+    // runs off the left edge, is not what holds it.
+    Canvas edge;
+    CHECK(edge.Show(L"<div anchor=\"left\" margin=\"0\" size=\"20\"><div style=\"width: 8em; height: 1em; background: #FF0000\"></div></div>", 50,
+                    nullptr, {{L"p1.rotate", L"90"}}));
+    const Spot stood = Where(edge.Draw(), Red);
+    CHECK(stood.left >= 0 && Near((float)stood.Width(), em, 3.0f));
+
+    // Glass under a turned box is told turned, about its own middle, as large as the box.
+    Picture background;
+    background.width = 640;
+    background.height = 360;
+    background.bgra.assign((size_t)640 * 360 * 4, 0);
+    for (size_t i = 3; i < background.bgra.size(); i += 4) background.bgra[i] = 255;
+    SkinPreview preview;
+    const auto glass = Compile(L"<div anchor=\"center\" size=\"10\" style=\"width: 6em; height: 2em; border-radius: 0.5em; "
+                               L"backdrop-filter: blur(0.5em)\"></div>");
+    Picture out;
+    std::vector<SkinView::Bound> placed;
+    CHECK(glass && preview.Render(background, std::make_shared<alc::Instance>(glass, std::map<std::wstring, std::wstring>{{L"p1.rotate", L"-30"}}),
+                                  true, ClockStyle{}, kUs, Friday(), &out, &placed));
+    const std::vector<SkinView::Glass> told = preview.Glasses();
+    CHECK(told.size() == 1);
+    if (told.size() == 1) {
+        const D2D1_RECT_F &g = told[0].area.rect;
+        CHECK(Near(told[0].rotate, -30.0f, 0.01f));
+        CHECK(Near(g.right - g.left, 216.0f, 0.5f) && Near(g.bottom - g.top, 72.0f, 0.5f));  // 6 em by 2, at 36 px
+        CHECK(Near((g.left + g.right) / 2.0f, 320.0f, 1.0f) && Near((g.top + g.bottom) / 2.0f, 180.0f, 1.0f));
+        CHECK(Near(told[0].area.radiusX, 18.0f, 0.01f));
+    }
 }
 
 TEST(alcmotion_buttons_press_and_follow_the_pointer) {

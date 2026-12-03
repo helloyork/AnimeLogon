@@ -3,7 +3,10 @@
 #include <windows.h>
 #include <dxgi.h>
 
+#include <xaudio2.h>
+
 #include <algorithm>
+#include <atomic>
 #include <thread>
 
 #include "animelogon/i18n.h"
@@ -25,9 +28,92 @@ constexpr unsigned kHeartbeatMs = 5000;
 // How long the page has to draw its first frame before the preview shows the still instead.
 constexpr unsigned long long kFirstFrameMs = 20000;
 
+// The page's sound goes out in pieces of 20 ms, at most kBuffers - 1 of them waiting to play.
+constexpr size_t kChunkFrames = 960;
+constexpr int kBuffers = 8;
+
 }  // namespace
 
+// The page's sound on its way out: XAudio2 on the default device, fed by a thread of its own with
+// what web.exe has played since it last looked, as the logon screen's audio system is fed
+// (overlay/src/audio.h PlayStream). Chromium mixes at 48 kHz; anything else is dropped.
+struct WebPreview::Sound {
+    ComPtr<IXAudio2> engine;
+    IXAudio2MasteringVoice *master = nullptr;
+    IXAudio2SourceVoice *voice = nullptr;
+    std::thread thread;
+    std::atomic<bool> stop{false};
+    float volume = 0;
+
+    ~Sound() {
+        stop = true;
+        if (thread.joinable()) thread.join();
+        if (voice) voice->DestroyVoice();
+        if (master) master->DestroyVoice();
+    }
+};
+
+WebPreview::WebPreview() = default;
 WebPreview::~WebPreview() { Close(); }
+
+bool WebPreview::Hear(float volume, std::wstring *why) {
+    if (volume <= 0 || !host_ || failed_) {
+        Quiet();
+        return true;
+    }
+    if (sound_) {
+        if (sound_->volume != volume) sound_->voice->SetVolume(sound_->volume = volume);
+        return true;
+    }
+    auto sound = std::make_unique<Sound>();
+    WAVEFORMATEX format{};
+    format.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
+    format.nChannels = 2;
+    format.nSamplesPerSec = 48000;
+    format.wBitsPerSample = 32;
+    format.nBlockAlign = format.nChannels * format.wBitsPerSample / 8;
+    format.nAvgBytesPerSec = format.nSamplesPerSec * format.nBlockAlign;
+    // From System32 only, as the greeting's player takes it (greeting.cpp); it stays loaded.
+    HMODULE dll = LoadLibraryExW(L"xaudio2_9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    using CreateFn = HRESULT(WINAPI *)(IXAudio2 **, UINT32, XAUDIO2_PROCESSOR);
+    const auto create = dll ? reinterpret_cast<CreateFn>(GetProcAddress(dll, "XAudio2Create")) : nullptr;
+    if (!create || FAILED(create(&sound->engine, 0, XAUDIO2_DEFAULT_PROCESSOR)) || FAILED(sound->engine->CreateMasteringVoice(&sound->master)) ||
+        FAILED(sound->engine->CreateSourceVoice(&sound->voice, &format)) || FAILED(sound->voice->SetVolume(volume)) ||
+        FAILED(sound->voice->Start()))
+        return *why = L"no sound output", false;
+    sound->volume = volume;
+    web::Host *host = host_.get();
+    Sound *s = sound.get();
+    sound->thread = std::thread([host, s] {
+        std::vector<float> buffers[kBuffers];
+        int next = 0;
+        while (!s->stop) {
+            XAUDIO2_VOICE_STATE state{};
+            s->voice->GetState(&state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+            for (UINT32 queued = state.BuffersQueued; queued + 1 < (UINT32)kBuffers; ++queued) {
+                if (host->Rate() != 48000) {
+                    host->Discard();
+                    break;
+                }
+                std::vector<float> &b = buffers[next];
+                b.resize(kChunkFrames * 2);
+                const size_t frames = host->Audio(b.data(), kChunkFrames);
+                if (!frames) break;
+                XAUDIO2_BUFFER buffer{};
+                buffer.AudioBytes = (UINT32)(frames * 2 * sizeof(float));
+                buffer.pAudioData = (const BYTE *)b.data();
+                if (FAILED(s->voice->SubmitSourceBuffer(&buffer))) break;
+                next = (next + 1) % kBuffers;
+            }
+            Sleep(10);
+        }
+    });
+    sound_ = std::move(sound);
+    return true;
+}
+
+// Stops the page's sound; the thread that fed it is gone before this returns, so web.exe's host may go.
+void WebPreview::Quiet() { sound_.reset(); }
 
 bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &document, const ws::Values &values, int width,
                       int height, float scale, std::wstring *why) {
@@ -82,6 +168,7 @@ bool WebPreview::Open(const WallpaperInfo &wallpaper, const ws::Document &docume
 }
 
 void WebPreview::Close() {
+    Quiet();
     if (!host_ && scratch_.empty()) return;
     // Ending web.exe waits for its processes; the window does not.
     std::thread([host = std::move(host_), device = std::move(device_), scratch = std::move(scratch_)]() mutable {

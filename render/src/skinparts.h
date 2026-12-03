@@ -26,6 +26,17 @@ void Image(ID2D1DeviceContext *dc, ID2D1Bitmap1 *bitmap, const D2D1_RECT_F &box,
 void Figure(ID2D1DeviceContext *dc, ID2D1Factory *factory, const skin::Text &text, float px, const D2D1_RECT_F &box);
 // Direct2D's blend mode for a CSS one (not Normal).
 D2D1_BLEND_MODE BlendMode(css::BlendMode mode);
+// All of `r` once through `m`: the bounds of its corners.
+D2D1_RECT_F Covered(const D2D1_RECT_F &r, const D2D1_MATRIX_3X2_F &m);
+// A rounded rectangle through `m`, as a rectangle that lands without turning, with its corners, then
+// turned `degrees` clockwise about its middle. Exact through a turn, a scale alike in both directions
+// and a move; through anything else (a skew, a scale that differs across and down) the bounds it
+// covers, not turned.
+struct TurnedArea {
+    D2D1_ROUNDED_RECT area{};
+    float degrees = 0.0f;
+};
+TurnedArea Turned(const D2D1_ROUNDED_RECT &area, const D2D1_MATRIX_3X2_F &m);
 // `input` through CSS `filters` (filter, backdrop-filter), their lengths in pixels by `px`, with
 // `color` as currentColor: the result, the effects it needs kept in `chain` until it is drawn.
 // With `hard`, a blur keeps the input's edges rather than fading them (what is under glass).

@@ -389,6 +389,7 @@ void WriteGlass(json::Writer &w, const Glass &g) {
     w.Member(L"left", (double)g.rect.left).Member(L"top", (double)g.rect.top);
     w.Member(L"right", (double)g.rect.right).Member(L"bottom", (double)g.rect.bottom);
     w.Member(L"rx", (double)g.rx).Member(L"ry", (double)g.ry).Member(L"opacity", (double)g.opacity);
+    if (g.rotate != 0.0f) w.Member(L"rotate", (double)g.rotate);  // degrees clockwise about its middle
     w.Member(L"filter", g.filter).EndObject();
 }
 
@@ -1081,6 +1082,12 @@ void Host::SendPreview(int seq) {
             for (float y : b.holdY) w.Number(y);
             w.EndArray();
         }
+        // A turned panel: its box as if it were not turned, and how far it is turned about its middle;
+        // left, top, right and bottom are then all it covers.
+        if (b.rotate != 0.0f) {
+            w.Key(L"frame").BeginArray().Number(b.frame.left).Number(b.frame.top).Number(b.frame.right).Number(b.frame.bottom).EndArray();
+            w.Member(L"rotate", (double)b.rotate);
+        }
         w.EndObject();
     }
     w.EndArray();
@@ -1223,9 +1230,10 @@ std::wstring Host::SceneKey(const std::wstring &id, UINT *width, UINT *height, b
         *height = std::max<UINT>(16, 4 * (UINT)std::lround((double)*height * drawn / *width / 4));
         *width = drawn;
     }
-    // Only a plugin's program has a sign-in screen to show and sound to play.
+    // Only a plugin's program has a sign-in screen to show; it and a web wallpaper's page have sound to
+    // play, and one that plays it is a preview of its own.
     lock = lock && plugged;
-    audio = audio && lock;
+    audio = audio && (lock || web);
     return id + (plugged ? L"/plugin/" : web ? L"/web/" : L"/") + std::to_wstring(*width) + L"x" + std::to_wstring(*height) +
            (lock ? L"/lock" : L"") + (audio ? L"/audio" : L"");
 }
@@ -1253,7 +1261,7 @@ bool Host::SceneFrame(const std::wstring &id, UINT width, UINT height, const std
                            headers, pictureBytes);
     for (const WallpaperInfo &w : library_.wallpapers())
         if (w.id == signature && w.kind == WallpaperKind::Web)
-            return WebFrame(id, w, width, height, query, &entry, bytes, bounds, headers, pictureBytes);
+            return WebFrame(id, w, width, height, query, audio && EndsWith(key, L"/audio"), &entry, bytes, bounds, headers, pictureBytes);
     *pictureBytes = 0;
     if (entry.signature != signature) {
         if (!library_.stores().Store().LoadWallpaper(signature,&entry.wallpaper,nullptr) || entry.wallpaper.kind != WallpaperKind::Scene) return false;
@@ -1514,7 +1522,7 @@ bool Host::PluginFrame(const std::wstring &id, const WallpaperInfo &w, UINT widt
     return true;
 }
 
-bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query,
+bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, UINT height, const std::wstring &query, bool audio,
                     SceneEntry *entry, std::vector<uint8_t> *bytes, std::wstring *bounds, std::wstring *headers,
                     size_t *pictureBytes) {
     *pictureBytes = 0;
@@ -1563,6 +1571,19 @@ bool Host::WebFrame(const std::wstring &id, const WallpaperInfo &w, UINT width, 
     if (!entry->failed && entry->web->Failed(&why)) {
         entry->failed = true;
         ALOG(L"preview: web wallpaper %s stopped (%s)", w.id.c_str(), why.c_str());
+    }
+    // Its sound, when the theme's music is the wallpaper's own: at the theme's music volume under the
+    // settings' volumes, whether or not the logon screen's sound is on, which the preview's own switch
+    // stands in for.
+    if (audio) {
+        const music::Music m = library_.Music(id);
+        AudioSettings heard = library_.settings().audio;
+        heard.enabled = true;
+        const float gain = !entry->failed && m.source == music::Source::Video ? MusicGain(heard, m.volume) : 0.0f;
+        if (!entry->web->Hear(gain, &why) && !entry->unheard) {
+            entry->unheard = true;
+            ALOG(L"preview: web wallpaper %s cannot be heard (%s)", w.id.c_str(), why.c_str());
+        }
     }
     // What the logon screen shows when the page cannot draw: the theme's still.
     if (entry->failed) {
@@ -2126,7 +2147,7 @@ void Host::OnResource(ICoreWebView2WebResourceRequestedEventArgs *args) {
                     partBox = Format(L"%.5f,%.5f,%.5f,%.5f", where.left / w, where.top / h, where.right / w, where.bottom / h);
                     std::vector<Glass> glasses;
                     for (const SkinView::Glass &g : glass)
-                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter});
+                        glasses.push_back({instance, g.area.rect, g.area.radiusX, g.area.radiusY, g.opacity, 0, g.filter, g.rotate});
                     glassHeader = GlassHeader(glasses, session->width(), session->height());
                 }
             }
@@ -2379,6 +2400,8 @@ void Host::OnMessage(const json::Value &m) {
         ImportFont(instance, m[L"key"].Str());
     } else if (op == L"removeFont") {
         RemoveFont(m[L"id"].Str());
+    } else if (op == L"retryWallpaper") {
+        RetryWallpaper(m[L"id"].Str());
     } else if (op == L"reset") {
         Edited(library_.Reset(), false, seq);
     } else if (op == L"undo") {
@@ -2669,8 +2692,9 @@ void Host::PickPlugin(const std::wstring &expect) {
 void Host::StartImport(std::vector<ImportJob> jobs, bool wallpaper) {
     if (jobs.empty() || RefuseWhileBusy()) return;
     for (ImportJob &j : jobs) {
-        // A web wallpaper's staging is as large as its folder: on the install drive where it can be.
-        j.dir = staging::NewImportDir(j.web);
+        // A web wallpaper's staging is as large as its folder, and a theme package may hold one (its
+        // wallpaper.alweb is known only once the package is open): on the install drive where it can be.
+        j.dir = staging::NewImportDir(j.web || IsPackagePath(j.source));
         if (j.dir.empty()) {
             for (const ImportJob &made : jobs)
                 if (!made.dir.empty()) secure::RemoveTree(made.dir);
@@ -3542,6 +3566,17 @@ void Host::RemoveFont(const std::wstring &id) {
             SendPreview(0);
         }
     }
+    SendState();
+}
+
+// A scene or web wallpaper the logon screen stopped after failing there: its failures are forgotten,
+// and the next lock tries it again.
+void Host::RetryWallpaper(const std::wstring &id) {
+    if (RefuseWhileBusy() || !IsWallpaperId(id)) return;
+    const int code = commit::RunElevated(hwnd_, L"--retry-wallpaper " + id);
+    if (code == commit::kDeclined) Toast(i18n::Tr("msg.cancelled"));
+    else if (code == commit::kOk) Toast(i18n::Tr("msg.wallpaper_retry"));
+    else Problem(i18n::Tr("msg.wallpaper_retry_failed"));
     SendState();
 }
 

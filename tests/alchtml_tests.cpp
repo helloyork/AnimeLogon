@@ -369,9 +369,9 @@ TEST(alchtml_pointer_is_where_it_is_over_each_panel) {
     size_t pressing = 0;
     for (const SkinView::Region &region : regions) pressing += region.button.presses;
     CHECK(pressing == 2);
-    const std::vector<D2D1_RECT_F> boxes = canvas.view.PanelBoxes(0);
+    const std::vector<SkinView::Bound> boxes = canvas.view.PanelBoxes(0);
     const D2D1_RECT_F bound = canvas.BoundOf(L"p1");
-    CHECK(boxes.size() == 1 && boxes[0].left == bound.left && boxes[0].right == bound.right);
+    CHECK(boxes.size() == 1 && boxes[0].frame.left == bound.left && boxes[0].frame.right == bound.right);
 }
 
 TEST(alchtml_mixed_lengths_and_inline_opacity) {
