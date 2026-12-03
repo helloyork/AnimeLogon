@@ -2154,7 +2154,9 @@ LiveEnd GoLiveOnce(Presenter &presenter, Scenes &scenes, Plugins &plugins, WebWa
             for (const animelogon::front::Out::Act &a : said.acts)
                 if (Pressing()) Act(press::Outcome{false, a.action, a.view}, L"", false, true);
         }
-        const bool componentsChanged = withComponents && !emergency && layer.Tick();
+        // Once woken they are not evaluated again: they leave with the screen, whose way out is then
+        // drawn at the display's rate however much they cost.
+        const bool componentsChanged = withComponents && !emergency && !g_overlay.woke && layer.Tick();
         // The components' <sound>s that came in, heard while the screen is lit and nobody has woken it.
         if (withComponents && !emergency)
             for (const ComponentLayer::Sound &sound : layer.TakeSounds(drawnInstances))
