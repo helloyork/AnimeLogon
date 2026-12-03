@@ -63,7 +63,8 @@ struct Found {
 };
 
 // Every file under `dir` (whose path in the pack starts with `prefix`), refusing links.
-bool Walk(const std::wstring &dir, const std::string &prefix, std::vector<Found> *out, std::wstring *why) {
+bool Walk(const std::wstring &dir, const std::string &prefix, std::vector<Found> *out, std::wstring *why, int depth = 0) {
+    if (depth > kMaxDepth) return Fail(why, L"the folder holds folders deeper than a web wallpaper may: " + Wide(prefix));
     WIN32_FIND_DATAW d{};
     HANDLE find = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &d, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
     if (find == INVALID_HANDLE_VALUE) return Fail(why, L"the folder cannot be read: " + dir);
@@ -77,7 +78,7 @@ bool Walk(const std::wstring &dir, const std::string &prefix, std::vector<Found>
             break;
         }
         if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            ok = Walk(dir + L"\\" + name, path + "/", out, why);
+            ok = Walk(dir + L"\\" + name, path + "/", out, why, depth + 1);
         } else if (!IsPath(path)) {
             ok = Fail(why, L"a file name cannot be kept in a web wallpaper: " + name);
         } else if (out->size() >= kMaxFiles) {

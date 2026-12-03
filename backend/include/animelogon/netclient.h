@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -54,12 +55,17 @@ public:
     // and its sockets close.
     void Request(const std::wstring &component, const Message &message);
     // What goes back: the component and the message for its backend (Fetched, WsMessage, WsClosed,
-    // with the backend's own numbers), or Log lines the network process wrote about a component.
+    // with the backend's own numbers), or Log lines the network process wrote about a component --
+    // only one this client was told of (a policy, or a request it passed on), by its id; any other
+    // line is left out. A Log with no component is the client's own (the process ended).
     std::vector<std::pair<std::wstring, Message>> Take();
     // Answers what ran out of time, notices a process that ended.
     void Tick();
     // Signalled when there is something to Take.
     HANDLE Arrived() const { return arrived_; }
+    // A message as if the network process had sent it, for Take to read: what tests hand in, having
+    // no network process that misbehaves.
+    void Receive(Message m);
 
 private:
     enum class Kind { Fetch, Opening, Socket };
@@ -77,6 +83,8 @@ private:
     void Fail(const wchar_t *why, const std::wstring &detail);
     void EndProcess();
     double Now() const;
+    // Whether `component` is a component id this client was told of: a policy, or a request it passed on.
+    bool Knows(const std::wstring &component) const;
 
     Options options_;
     // A new one each time the network process starts, since a sandbox starts one process: one lock
@@ -92,6 +100,7 @@ private:
 
     // The agent thread's own.
     std::map<std::wstring, expr::Value> policies_;
+    std::set<std::wstring> asked_;      // components whose requests were passed on
     std::map<uint64_t, Route> routes_;  // by the network process's number
     uint64_t next_ = 0;
     std::vector<std::pair<std::wstring, Message>> out_;

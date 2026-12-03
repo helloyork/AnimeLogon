@@ -52,13 +52,14 @@ AnimeLogon 在系统托盘中显示一个图标。单击图标打开设置；右
 
 - **关闭 Windows 锁屏。** 这是显示视频的必要条件。安装期间，Windows 聚焦和锁屏小组件不可用。
 - **登录界面背景由 AnimeLogon 设置。** 已登录账户的锁屏图片会被设为当前主题的画面，该账户的 Windows 聚焦随之关闭；在 Windows 设置中更改的锁屏图片会被替换。关闭「启用 AnimeLogon」或卸载时，所有账户的锁屏图片和 Windows 聚焦都会恢复原状：已登录的账户立即恢复，其他账户在下次登录时恢复。
+- **删除隐藏登录界面背景的策略。** 如果开启了 Windows 策略 `DisableLogonBackgroundImage`（登录界面显示纯色而不显示背景），AnimeLogon 会记录它的值并将其删除。关闭「启用 AnimeLogon」或卸载时恢复。
 - **导入的视频、图片和主题保存在 AnimeLogon 所安装的磁盘上：** Windows 所在磁盘为 `%ProgramData%\AnimeLogon`，其他磁盘为 `<盘符>:\AnimeLogon\Library`。要换到其他磁盘，请先卸载 AnimeLogon，再重新安装到该磁盘。卸载时保留的主题会留在原来的磁盘上。
 - **重启后先显示登录界面。** 「设置 › 常规 › 重启后显示登录界面」默认开启：因 Windows 更新等原因重启后，Windows 不再自动登录并锁定。这项设置写入 Windows 策略 `DisableAutomaticRestartSignOn`，关闭该设置时恢复原来的值。
 - **登录时运行系统托盘图标。** 安装程序添加一个对所有账户生效的启动项，卸载时删除。也可以在任务管理器的「启动应用」中禁用。
 - **用 AnimeLogon 打开 .altheme、.alcomp 和 .alplugin 文件。** 安装程序为所有账户注册这些文件类型，卸载时删除。
 - **安装名为 AnimeLogon 的 Windows 服务。** 该服务以本地系统账户运行，随 Windows 启动，负责显示锁屏。关闭「启用 AnimeLogon」后服务停止并改为手动启动，卸载时删除。
 
-安装程序会先说明前两项更改，确认后才开始安装。在设置中关闭「启用 AnimeLogon」或卸载 AnimeLogon 后，以上设置将恢复。
+首次安装时，安装程序会先说明前两项更改，确认后才开始安装；Windows 锁屏已经关闭时（例如更新 AnimeLogon 时）不再说明。在设置中关闭「启用 AnimeLogon」或卸载 AnimeLogon 后，以上设置将恢复。
 
 ## 卸载
 
@@ -242,24 +243,30 @@ cmake --build --preset x64-release
 
 Mozilla Public License 2.0 © 2026 Nomen (helloyork)。详见 [LICENSE](LICENSE)。0.1.0-alpha 及更早的版本以 MIT 许可证发布。
 
-仓库中 `vendor/` 和 `skills/animelogon-components/` 以外的每个文件都适用以下声明：
+仓库中除 `vendor/`、`skills/animelogon-components/`、`skills/animelogon-scenes/` 以及地点列表 `res/places/places.bin` 以外的每个文件都适用以下声明：
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
 > https://mozilla.org/MPL/2.0/.
 
-组件 skill（`skills/animelogon-components/`，包括其中的示例）以 MIT 许可证授权，见其 [LICENSE](skills/animelogon-components/LICENSE)。内置组件的 XML（`common/src/components.cpp`，以及 `common/src/skin.cpp` 中的时钟）也可以按该许可证使用。由它们改出的组件不必采用 MPL。
+组件 skill（`skills/animelogon-components/`，包括其中的示例）以 MIT 许可证授权，见其 [LICENSE](skills/animelogon-components/LICENSE)。内置组件的源码（`common/components/*.alc`）也可以按该许可证使用。由它们改出的组件不必采用 MPL。场景 skill（`skills/animelogon-scenes/`）同样以 MIT 许可证授权，见其 [LICENSE](skills/animelogon-scenes/LICENSE)。
+
+`res/places/places.bin` 是组件的地点设置搜索所用的地点列表，由 [GeoNames](https://www.geonames.org/) 的数据生成，以知识共享署名 4.0（CC BY 4.0）许可证授权。它随 AnimeLogon 一起安装，声明安装为 `licenses\GeoNames.txt`。见 [NOTICE.txt](res/places/NOTICE.txt)。
 
 `vendor/webview2` 中包含 Microsoft Edge WebView2 SDK 的头文件和加载器（BSD 3-Clause），加载器 `WebView2Loader.dll` 随 AnimeLogon 一起安装。
 
-`vendor/thorvg` 包含 ThorVG 1.1.2（MIT）和其内嵌 RapidJSON 的许可证，仅场景沙箱链接 ThorVG。来源与构建范围见 [SOURCE.md](vendor/thorvg/SOURCE.md)。
+`vendor/thorvg` 包含 ThorVG 1.1.2（MIT）和其内嵌 RapidJSON 的许可证。场景沙箱 `scene.exe` 链接 ThorVG，`parser.exe` 也链接它，用来像导入时一样绘制组件中的 Lottie 图片。来源与构建范围见 [SOURCE.md](vendor/thorvg/SOURCE.md)。
 
 `vendor/directxtex` 包含 DirectXTex（MIT）中把图片压缩成 BC7、BC4 的部分，导入场景时用它把场景里的图片转成显卡纹理。来源与构建范围见 [SOURCE.md](vendor/directxtex/SOURCE.md)。
 
 `vendor/lua` 包含 Lua 5.4.9（MIT），在沙箱进程 `backend.exe` 中运行组件的后台脚本、在沙箱进程 `frontend.exe` 中运行组件的前端脚本，设置程序也用它检查组件的脚本能否编译。来源与构建范围见 [SOURCE.md](vendor/lua/SOURCE.md)。
 
+`vendor/yoga` 包含 Yoga 3.2.2（MIT），锁屏、设置程序和 `parser.exe` 用它排列格式 2 组件中的方框。来源见 [SOURCE.md](vendor/yoga/SOURCE.md)。
+
+`vendor/cef` 包含 Chromium Embedded Framework（CEF）的头文件和 C++ 包装层（BSD 3-Clause），在沙箱中绘制网页壁纸的 `web.exe` 由它构建。`web.exe` 加载的运行库（`libcef.dll` 及其旁边的文件）是 CEF 自己构建的 Chromium：它不在仓库中，构建时获取（`ANIMELOGON_WEB_RUNTIME`），安装在 `web\` 中；CEF 的许可证安装为 `licenses\CEF.txt`，Chromium 的第三方声明安装为 `licenses\CREDITS.html`。见 [README.md](vendor/cef/README.md)。
+
 `vendor/psl` 包含公共后缀列表（Public Suffix List，MPL 2.0）。设置程序、`parser` 和联网进程 `fetcher.exe` 用它拒绝通配符覆盖整个公共后缀（例如 `*.com`）的组件网络条目。来源见 [SOURCE.md](vendor/psl/SOURCE.md)。
 
 设置程序的界面打包了 React、Fluent UI 等 npm 包（MIT）。构建时会生成这些包的名称、版本和许可证文本。
 
-以上第三方许可证随程序安装在安装目录的 `licenses` 文件夹中，也可以在 AnimeLogon 的「设置」中打开「第三方声明」查看。
+以上第三方许可证和声明（包括 DirectXTex 和 Yoga 的）随程序安装在安装目录的 `licenses` 文件夹中，也可以在 AnimeLogon 的「设置」中打开「第三方声明」查看。

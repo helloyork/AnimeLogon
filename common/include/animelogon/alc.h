@@ -642,7 +642,7 @@ inline bool HasBackend(const Component &component) { return component.backend.ha
 // What a component asks the lock screen to do is a method of one of AnimeLogon's objects, called from
 // a button (on:press={Media.pause()}), a key (<keys action={...}>) or the frontend script
 // (Media.pause()):
-//   Screen.wake(), Screen.displayOff()
+//   Screen.wake()
 //   Component.nextPage(), .previousPage(), .setPage(n)                     n from 1 to <meta pages>
 //   System.setVolume(v), .stepVolume(d), .toggleMute(), .setBrightness(v), .stepBrightness(d)
 //   Media.play(), .pause(), .toggle(), .next(), .previous(), .seek(seconds), .setProgress(v), .stepProgress(d)
@@ -688,11 +688,12 @@ bool ScriptBind(const std::wstring &action, const expr::Value &current, std::wst
 bool IsAction(const std::wstring &action, int pages);
 
 // What the lock screen does to the machine for a component: system.volume.step:+N or -N and
-// .set:N, system.mute.toggle, system.brightness.step:+N or -N and .set:N, and display.off. N is in
-// percent: a step from 1 to 100, a level from 0 to 100, written without leading zeros.
+// .set:N, system.mute.toggle, and system.brightness.step:+N or -N and .set:N. N is in percent: a step
+// from 1 to 100, a level from 0 to 100, written without leading zeros. Turning the displays off is not
+// one: a component cannot do it.
 struct SystemAction {
-    enum class What { Volume, Mute, Brightness, Display } what = What::Volume;
-    enum class How { Step, Set, Toggle, Off } how = How::Toggle;
+    enum class What { Volume, Mute, Brightness } what = What::Volume;
+    enum class How { Step, Set, Toggle } how = How::Toggle;
     int amount = 0;  // Step: -100..100, never 0; Set: 0..100
 };
 bool ParseSystemAction(const std::wstring &action, SystemAction *out);

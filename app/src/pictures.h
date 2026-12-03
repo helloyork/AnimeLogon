@@ -119,9 +119,9 @@ public:
                std::vector<Glass> *glasses = nullptr, bool samples = false);
 
     // One component alone over nothing, premultiplied, placed as it places itself on a display of
-    // `width` x `height` with its default values: the component library's picture of it. The battery
-    // and what is playing are made up, a format 2 component shows its Feed samples, and a <picture>
-    // setting the sample picture.
+    // `width` x `height` with the values it is added with (components.h StartingValues) over its
+    // defaults: the component library's picture of it. The battery and what is playing are made up,
+    // a format 2 component shows its Feed samples, and a <picture> setting the sample picture.
     bool Component(const std::wstring &ref, UINT width, UINT height, animelogon::Picture *out);
 
     // The themes whose still with their values the lock screen has drawn since a picture of them

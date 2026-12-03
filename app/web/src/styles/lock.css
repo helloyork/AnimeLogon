@@ -64,6 +64,3 @@
    zooming the page. Each shown live where its frame says (LockPreview.tsx LiveComponent). */
 .lock.lock-input { touch-action: none; }
 .lock-live { position: absolute; display: none; max-width: none; pointer-events: none; }
-/* The display a component turned off: dark until the next press or key, as the display stays off
-   until the next input. Under the preview's own words and buttons. */
-.lock-dark { position: absolute; inset: 0; z-index: 2; background: #000; }

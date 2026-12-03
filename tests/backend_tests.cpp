@@ -5,7 +5,10 @@
 #include "check.h"
 
 #include <windows.h>
+#include <psapi.h>
 
+#include <chrono>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -424,6 +427,156 @@ TEST(BackendLinksCarryMessagesBothWaysInOrder) {
     a.Stop();
     CloseHandle(ov.hEvent);
     CloseHandle(server);
+}
+
+TEST(BackendLinkClosesWhenWhatArrivesIsNotTaken) {
+    const std::wstring name = L"\\\\.\\pipe\\AnimeLogon.Test.Inbox." + std::to_wstring(GetCurrentProcessId());
+    HANDLE server = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                                     PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 1 << 16, 1 << 16, 0, nullptr);
+    CHECK(server != INVALID_HANDLE_VALUE);
+    if (server == INVALID_HANDLE_VALUE) return;
+    OVERLAPPED ov{};
+    ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    ConnectNamedPipe(server, &ov);
+    HANDLE client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    CHECK(client != INVALID_HANDLE_VALUE);
+    CHECK(WaitForSingleObject(ov.hEvent, 2000) == WAIT_OBJECT_0);
+    backend::Link a, b;
+    a.Start(server);
+    b.Start(client);
+    // One message more than may wait to be taken, none of them taken: the link closes, the ones it
+    // kept still there to take.
+    for (uint64_t i = 1; i <= backend::Link::kMaxInbox + 1; ++i) {
+        Message m;
+        m.kind = Kind::Reply;
+        m.id = i;
+        a.Send(m);
+    }
+    const ULONGLONG until = GetTickCount64() + 10000;
+    while (b.Open() && GetTickCount64() < until) Sleep(5);
+    CHECK(!b.Open());
+    const std::vector<Message> kept = b.Take();
+    CHECK(kept.size() == backend::Link::kMaxInbox && !kept.empty() && kept.back().id == backend::Link::kMaxInbox);
+    a.Stop();
+    b.Stop();
+    CloseHandle(client);
+    CloseHandle(ov.hEvent);
+    CloseHandle(server);
+}
+
+namespace {
+
+// The bytes a 7-bit varint of `v` takes, as the wire writes it.
+size_t VarintBytes(uint64_t v) {
+    size_t n = 1;
+    while (v >>= 7) ++n;
+    return n;
+}
+
+// `head`, then `levels` tables, each the first value of the one before and each saying it holds one
+// value fewer than there are bytes after its count, then nils to make `size` bytes: what a reader
+// that sizes a list from its count before reading would take for 64 bytes a value at every level.
+std::string NestedCounts(const std::string &head, size_t size, int levels) {
+    std::string s = head;
+    for (int i = 0; i < levels; ++i) {
+        s += 'X';
+        const uint64_t count = size - s.size() - 4;  // three bytes of count, then one byte spare
+        CHECK(VarintBytes(count) == 3);
+        uint64_t v = count;
+        do {
+            uint8_t byte = v & 0x7F;
+            v >>= 7;
+            if (v) byte |= 0x80;
+            s += (char)byte;
+        } while (v);
+    }
+    s.resize(size, '0');
+    return s;
+}
+
+// The most this process has committed at once so far, in bytes.
+size_t PeakCommitted() {
+    PROCESS_MEMORY_COUNTERS_EX c{};
+    c.cb = sizeof(c);
+    return GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&c), sizeof(c)) ? c.PeakPagefileUsage : 0;
+}
+
+}  // namespace
+
+// A count is only what the sender says: a message of tables nested as deep as may be, each claiming
+// as many values as the message has bytes, is refused at once rather than asking for a list of that
+// many values at every level (64 KiB would ask for some 270 MB; 960 KiB for 4 GB).
+TEST(BackendMessagesDoNotTakeACountsWordForWhatToHold) {
+    Message plain;
+    plain.kind = Kind::Write;
+    const std::string encoded = backend::Encode(plain);
+    const std::string head = encoded.substr(0, 11);  // the kind and the empty fields before the store
+    CHECK(encoded.size() > 11 && encoded[11] == '0');
+    // 65 tables: the innermost one's first value is too deep. 64: the innermost one's values are all
+    // read, nils that are really there, and then the message ends early. What may be committed for it
+    // is what the values read take, not what the counts said (before: 270 MB, 4 GB and 4 GB).
+    struct Case {
+        size_t size;
+        int levels;
+        size_t most;  // bytes the decoding may raise the peak by
+    };
+    for (const Case &c : {Case{64 * 1024, backend::kMaxValueDepth + 1, 32ull << 20}, Case{960 * 1024, backend::kMaxValueDepth + 1, 32ull << 20},
+                          Case{960 * 1024, backend::kMaxValueDepth, 256ull << 20}}) {
+        const std::string bytes = NestedCounts(head, c.size, c.levels);
+        const size_t peakBefore = PeakCommitted();
+        const auto started = std::chrono::steady_clock::now();
+        Message back;
+        std::wstring why;
+        const bool read = backend::Decode(bytes, &back, &why);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        const size_t raised = PeakCommitted() - peakBefore;
+        CHECK(!read);
+        CHECK(ms < 1000.0);
+        CHECK(raised < c.most);
+        std::printf("  %zu KiB, %d tables deep: refused in %.1f ms, the peak raised %zu KB (%ls)\n", c.size / 1024, c.levels, ms, raised / 1024,
+                    why.c_str());
+    }
+    // More values than a message may hold, said in one count: refused before any is read.
+    std::string many = head + "00" + std::string(1, '\0');  // store, private, no instances
+    many += std::string(1, '\0') + std::string(1, '\0') + std::string(1, '\0');  // id, function, caller
+    uint64_t v = backend::kMaxValues + 1;
+    do {
+        uint8_t byte = v & 0x7F;
+        v >>= 7;
+        if (v) byte |= 0x80;
+        many += (char)byte;
+    } while (v);
+    many.resize(many.size() + backend::kMaxValues + 8, '0');
+    Message back;
+    std::wstring why;
+    CHECK(!backend::Decode(many, &back, &why) && why.find(L"too many values") != std::wstring::npos);
+}
+
+// What a backend prints is written down at a pace of the parent's: the rest of a second's lines past
+// the pace are left out, with one line saying so; a line is cut at its length.
+TEST(BackendLogLinesAreWrittenAtAPace) {
+    backend::LogPace pace;
+    int written = 0, said = 0, dropped = 0;
+    for (int i = 0; i < 1000; ++i) {
+        switch (pace.Next(100.0 + i * 0.0005)) {
+            case backend::LogPace::Verdict::Write: ++written; break;
+            case backend::LogPace::Verdict::Say: ++said; break;
+            case backend::LogPace::Verdict::Drop: ++dropped; break;
+        }
+    }
+    CHECK(written == backend::LogPace::kLinesPerSecond && said == 1 && dropped == 1000 - backend::LogPace::kLinesPerSecond - 1);
+    // The next second has its lines again.
+    CHECK(pace.Next(101.5) == backend::LogPace::Verdict::Write);
+    std::wstring line(backend::LogPace::kMaxLine + 100, L'a');
+    backend::LogPace::Cut(&line);
+    CHECK(line.size() == backend::LogPace::kMaxLine);
+    std::wstring pair(backend::LogPace::kMaxLine - 1, L'a');
+    pair += L"\U0001F600 and more";
+    backend::LogPace::Cut(&pair);
+    CHECK(pair.size() == backend::LogPace::kMaxLine - 1);  // the pair that would be cut in half goes whole
+    std::wstring shortLine = L"short";
+    backend::LogPace::Cut(&shortLine);
+    CHECK(shortLine == L"short");
 }
 
 // --- the script's API, in this process ------------------------------------------------------------

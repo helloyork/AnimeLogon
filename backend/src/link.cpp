@@ -24,6 +24,7 @@ void Link::Start(HANDLE pipe) {
         std::lock_guard<std::mutex> hold(lock_);
         outbox_.clear();
         inbox_.clear();
+        inboxBytes_ = 0;
         open_ = true;
     }
     thread_ = std::thread([this] { Run(); });
@@ -45,6 +46,7 @@ std::vector<Message> Link::Take() {
     std::lock_guard<std::mutex> hold(lock_);
     std::vector<Message> out(std::make_move_iterator(inbox_.begin()), std::make_move_iterator(inbox_.end()));
     inbox_.clear();
+    inboxBytes_ = 0;
     return out;
 }
 
@@ -90,7 +92,10 @@ void Link::Run() {
             pending.erase(0, 4 + (size_t)n);
             {
                 std::lock_guard<std::mutex> hold(lock_);
+                // More than the owner takes: the other end is not to be kept up with.
+                if (inbox_.size() >= kMaxInbox || inboxBytes_ + n > kMaxInboxBytes) return false;
                 inbox_.push_back(std::move(m));
+                inboxBytes_ += n;
             }
             SetEvent(arrived_);
         }

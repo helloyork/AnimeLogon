@@ -36,7 +36,7 @@ std::wstring Hex(DWORD code) { return Format(L"0x%08X", code); }
 
 }  // namespace
 
-std::wstring Program() { return paths::ModuleDir() + L"\\web\\web.exe"; }
+std::wstring Program() { return paths::ModuleDir() + L"web\\web.exe"; }
 
 Files PageFiles(const websettings::Document &document, const websettings::Values &values) {
     Files out;
@@ -73,7 +73,7 @@ struct Host::State {
     LONG frames = 0;
     LONG beat = 0;
     ULONGLONG beatAt = 0;
-    LONG64 audioRead = 0;
+    unsigned long long audioRead = 0;  // sound frames taken from the ring
 
     ~State() {
         if (block) InterlockedExchange(&block->stop, 1);
@@ -213,6 +213,7 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     so.memory = o.memory;
     so.memoryForWholeJob = true;
     so.processes = std::max(1, o.processes);
+    so.cpuPercent = std::clamp(o.cpuPercent, 0, 100);
     so.writable = {s->run};
     so.profile = L"AnimeLogon.Web";
     so.displayName = L"AnimeLogon Web Wallpaper";
@@ -220,8 +221,8 @@ bool Host::Start(ID3D11Device *device, const Options &o, std::wstring *why) {
     so.stationPrefix = L"AnimeLogonWeb";
     so.desktopPrefix = L"Web";
     if (!s->child.Start(so, why)) return false;
-    ALOG(L"web: AppContainer child %lu, no capabilities, private desktop, up to %d processes and %llu MiB", s->child.id(), so.processes,
-         so.memory >> 20);
+    ALOG(L"web: AppContainer child %lu, no capabilities, private desktop, up to %d processes, %llu MiB and %d%% of the processor",
+         s->child.id(), so.processes, so.memory >> 20, so.cpuPercent ? so.cpuPercent : 100);
     s_ = std::move(s);
     return true;
 }
@@ -277,6 +278,12 @@ std::vector<uint8_t> Host::Bitmap(std::wstring *why) const {
     // The page is opaque: what Chromium leaves in the alpha channel is not the picture's.
     for (size_t i = 3; i < pixels.size(); i += 4) pixels[i] = 255;
     return bitmap::Build(s_->width, s_->height, pixels.data(), pixels.size());
+}
+
+std::wstring Host::Said() const {
+    if (!s_) return {};
+    const ipc::Block &b = *s_->block;
+    return std::wstring(b.error, wcsnlen_s(b.error, std::size(b.error)));
 }
 
 Failure Host::Failed(std::wstring *why, unsigned heartbeatMs) {
@@ -357,19 +364,39 @@ void Host::SetProperties(const std::string &json) {
     });
 }
 
-size_t Host::Audio(float *out, size_t frames) {
-    if (!s_) return 0;
-    const LONG64 written = s_->block->audioWritten;
+size_t TakeSound(const float *ring, size_t ringFrames, long long written, unsigned long long *read, float *out, size_t frames) {
+    if (!ringFrames) return 0;
+    // Counted without sign from here on, so that no index can come out below the ring.
+    const unsigned long long now = written < 0 ? 0 : (unsigned long long)written;
+    if (now < *read) {
+        // The count went back: nothing between, and reading goes on from where it says it is.
+        *read = now;
+        return 0;
+    }
     // Sound the ring has already overwritten is lost; what is left starts at the oldest kept.
-    if (written - s_->audioRead > (LONG64)ipc::kRingFrames) s_->audioRead = written - ipc::kRingFrames;
-    const size_t n = (size_t)std::min<LONG64>(written - s_->audioRead, (LONG64)frames);
+    if (now - *read > ringFrames) *read = now - ringFrames;
+    const size_t n = (size_t)std::min<unsigned long long>(now - *read, frames);
     for (size_t i = 0; i < n; ++i) {
-        const float *from = s_->block->audio + ((s_->audioRead + i) % ipc::kRingFrames) * ipc::kRingChannels;
+        const float *from = ring + (size_t)((*read + i) % ringFrames) * 2;
         out[i * 2] = from[0];
         out[i * 2 + 1] = from[1];
     }
-    s_->audioRead += n;
+    *read += n;
     return n;
+}
+
+size_t Host::Audio(float *out, size_t frames) {
+    if (!s_) return 0;
+    static_assert(ipc::kRingChannels == 2, "TakeSound reads stereo frames");
+    // Read once: web.exe may change it at any time.
+    const LONG64 written = s_->block->audioWritten;
+    return TakeSound(s_->block->audio, ipc::kRingFrames, written, &s_->audioRead, out, frames);
+}
+
+void Host::Discard() {
+    if (!s_) return;
+    const LONG64 written = s_->block->audioWritten;
+    s_->audioRead = written < 0 ? 0 : (unsigned long long)written;
 }
 
 int Host::Rate() const { return s_ ? s_->block->audioRate : 0; }

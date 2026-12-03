@@ -7,6 +7,7 @@
 #include <d3d11.h>
 #include <wrl/client.h>
 
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -141,6 +142,14 @@ TEST(WebPakRefusesWhatItCannotHold) {
     } else {
         std::printf("  (symbolic links cannot be made here; the link case is not checked)\n");
     }
+    // Folders kMaxDepth deep hold a file it keeps; one more, and the folder is refused.
+    std::wstring deep = dir + L"\\deep";
+    for (int i = 0; i < webpak::kMaxDepth; ++i) deep += L"\\d";
+    Put(deep + L"\\index.html", "x");
+    CHECK(webpak::Pack(dir + L"\\deep", dir + L"\\c.pak", nullptr, &why));
+    Put(deep + L"\\d\\index.html", "x");
+    why.clear();
+    CHECK(!webpak::Pack(dir + L"\\deep", dir + L"\\d.pak", nullptr, &why) && why.find(L"deeper") != std::wstring::npos);
     std::error_code ignored;
     std::filesystem::remove_all(dir, ignored);
 }
@@ -191,6 +200,39 @@ TEST(WebExeWarmsItsRuntimeAndEnds) {
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     CloseHandle(job);
+}
+
+// The sound ring as the parent reads it, whatever web.exe says it has written: web.exe runs pages,
+// and a page that took it over could write any count.
+TEST(WebSoundIsTakenFromTheRingWhateverWebExeSays) {
+    constexpr size_t kRing = 8;
+    float ring[kRing * 2];
+    for (size_t i = 0; i < kRing * 2; ++i) ring[i] = (float)i;
+    // `out` with a guard after the frames asked for: nothing may be written there.
+    float out[4 * 2 + 2];
+    auto take = [&](long long written, unsigned long long *read, size_t frames) {
+        for (float &f : out) f = -1;
+        return web::TakeSound(ring, kRing, written, read, out, frames);
+    };
+    unsigned long long read = 0;
+    // As written: three frames, then one more.
+    CHECK(take(3, &read, 4) == 3 && read == 3 && out[0] == 0 && out[5] == 5 && out[6] == -1);
+    CHECK(take(4, &read, 4) == 1 && read == 4 && out[0] == 6 && out[1] == 7);
+    // At most what was asked for.
+    CHECK(take(10, &read, 4) == 4 && read == 8 && out[8] == -1 && out[9] == -1);
+    // Far ahead: what the ring no longer holds is lost, the rest taken from inside the ring.
+    CHECK(take(1000003, &read, 4) == 4 && read == 1000003 - kRing + 4 && out[8] == -1);
+    for (int i = 0; i < 8; ++i) CHECK(out[i] >= 0 && out[i] < kRing * 2);
+    // Back: nothing, and reading goes on from there.
+    CHECK(take(5, &read, 4) == 0 && read == 5 && out[0] == -1);
+    CHECK(take(6, &read, 4) == 1 && read == 6 && out[0] == 10);
+    // Below zero: nothing, from zero.
+    CHECK(take(-7, &read, 4) == 0 && read == 0);
+    CHECK(take(LLONG_MIN, &read, 4) == 0 && read == 0);
+    // The largest count there is: still inside the ring.
+    CHECK(take(LLONG_MAX, &read, 4) == 4 && out[8] == -1);
+    for (int i = 0; i < 8; ++i) CHECK(out[i] >= 0 && out[i] < kRing * 2);
+    CHECK(take(LLONG_MAX, &read, 4) == 4);
 }
 
 // web.exe in the sandbox on a page that answers: the tint property paints it, a click turns it
@@ -294,6 +336,8 @@ addEventListener('load', function () {
     CHECK(heard >= 24000 && host.Rate() == 48000);
     CHECK(peak > 0.3f && peak < 0.7f);
     CHECK(host.Failed(&why) == web::Failure::None);
+    // Every frame of Chromium's reached the parent: web.exe had nothing to say.
+    CHECK(host.Said().empty());
     host.Stop();
     // The run's directory went with it.
     size_t left = 0;

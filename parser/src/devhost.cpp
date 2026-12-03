@@ -674,9 +674,7 @@ void DevHost::Act(const std::wstring &action, const wchar_t *who) {
         using What = alc::SystemAction::What;
         using How = alc::SystemAction::How;
         float *level = system.what == What::Volume ? &data_.system.volume : system.what == What::Brightness ? &data_.system.brightness : nullptr;
-        if (system.what == What::Display) {
-            said += L"the lock screen would turn the displays off";
-        } else if (system.what == What::Mute) {
+        if (system.what == What::Mute) {
             data_.system.mute = !data_.system.mute;
             said += L"shown on the sample data; the lock screen sets the machine's";
             moved = true;

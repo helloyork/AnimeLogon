@@ -162,11 +162,13 @@ alc builtin media            # a built-in component's component.alc, to start fr
 alc new my-clock --template clock   # a new component from a template (alc templates lists them)
 ```
 
-Without alc, a build of AnimeLogon (`cmake --preset x64`, then
+Without alc, run the parser itself. AnimeLogon 1.1 and later install it as `parser.exe` in the
+install folder (`& "C:\Program Files\AnimeLogon\parser.exe" check my-clock.xml`; also
+`parser check theme-folder`, `parser pack theme-folder out.altheme`, `parser builtin media`).
+A build of AnimeLogon (`cmake --preset x64`, then
 `cmake --build --preset x64-release --target parser alc skin_preview`; the programs are in
-`build\x64\bin\Release\`) has the same: set `ALC_PARSER` to that folder's `parser.exe` and use alc,
-or run the parser itself (`parser check my-clock.xml`, `parser check theme-folder`,
-`parser pack theme-folder out.altheme`, `parser builtin media`). The build also has `skin_preview`:
+`build\x64\bin\Release\`) has a parser of its own: set `ALC_PARSER` to that folder's `parser.exe`
+for alc to use it. The build also has `skin_preview`, which is not installed:
 
 ```powershell
 skin_preview wallpaper.jpg out.png --skin my-clock.xml --data sample size=12
@@ -187,7 +189,7 @@ that is down or no network. While it runs, `alc feed`, `alc call` and `alc liste
 another terminal. Without a window, `alc shot` prints the scripts' log and saves what the component
 shows once they have run. See Developing and debugging in [reference/format-2.md](reference/format-2.md).
 
-Without alc or a build, AnimeLogon itself checks the file when it is added (below) and shows the reader's
+AnimeLogon itself also checks the file when it is added (below) and shows the reader's
 message, with its line, when it refuses it. To try components without touching the user's themes,
 open a sandbox: `"C:\Program Files\AnimeLogon\animelogon.exe" --sandbox D:\component-test`. That
 window works on separate data in the folder, adds components without administrator approval, and

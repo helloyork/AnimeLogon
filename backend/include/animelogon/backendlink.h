@@ -29,7 +29,7 @@ public:
     // What arrived since this was last asked, in order.
     std::vector<Message> Take();
     // Whether it still runs: false once the other end went away, broke the rules, stopped reading,
-    // or Stop was called.
+    // sent more than is taken (kMaxInbox), or Stop was called.
     bool Open() const;
     // Set when a message arrives or the link closes.
     HANDLE Arrived() const { return arrived_; }
@@ -38,6 +38,13 @@ public:
 
     // How long a message may wait to be taken by the other end before the link gives up.
     static constexpr DWORD kWriteMs = 5000;
+    // What may have arrived and not been taken yet: messages, and their bytes as sent. The owner takes
+    // them as they come (each frame of the overlay, each wake of the service's and the agent's
+    // threads); an end that sends past either has broken the rules, and the link closes, so that the
+    // other end cannot make this process hold more and more. A link carries every backend of a
+    // screen, so it holds more than one backend's own pipe does (host.cpp: 4096).
+    static constexpr size_t kMaxInbox = 16384;
+    static constexpr size_t kMaxInboxBytes = 256ull * 1024 * 1024;
 
 private:
     void Run();
@@ -47,6 +54,7 @@ private:
     mutable std::mutex lock_;
     std::deque<std::string> outbox_;
     std::deque<Message> inbox_;
+    size_t inboxBytes_ = 0;
     bool open_ = false;
 };
 

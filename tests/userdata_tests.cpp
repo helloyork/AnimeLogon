@@ -409,7 +409,7 @@ TEST(CapabilitiesComeFromWhatAComponentDoes) {
     std::wstring undeclared;
     CHECK(!Compile(kMeta + L"<div><button on:click={Media.toggle()}><span>p</span></button></div>", &undeclared) &&
           undeclared.find(L"Media.toggle is not declared: add toggle to <media allow>") != std::wstring::npos);
-    CHECK(IdsOf(L"<div><button on:click={Screen.displayOff()}><span>o</span></button><button on:click={Component.nextPage()}>"
+    CHECK(IdsOf(L"<div><button on:click={Screen.wake()}><span>o</span></button><button on:click={Component.nextPage()}>"
                 L"<span>n</span></button></div>")
               .empty());
     CHECK(IdsOf(L"<div><sound src=\"assets/a.wav\"/><span>x</span></div>") == std::vector<std::string>{"sounds"});

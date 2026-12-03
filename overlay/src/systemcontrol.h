@@ -1,6 +1,6 @@
 // What the logon screen does to the machine for format 2 components (alc::SystemAction) and reads
 // back for them (data::System): the output device's volume and mute, and the built-in screen's
-// brightness. Turning the display off is the window's to do (overlay.cpp).
+// brightness.
 //
 // The volume is the device the spectrum listens to (AudioSystem::ListeningDevice): the signed-in
 // person's default output, else the one remembered from the last sign-in, else the system's. The
@@ -31,7 +31,7 @@ public:
     void Start();
     void Stop();
 
-    // Queues a volume, mute or brightness action; display.off is not one of these.
+    // Queues a volume, mute or brightness action.
     void Do(const animelogon::alc::SystemAction &action);
     // What components read now. True, setting `out`, when it changed since the last call.
     bool Read(animelogon::data::System *out);

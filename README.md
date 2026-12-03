@@ -72,6 +72,10 @@ and the number of themes in its menu changed.
   that account; a picture chosen in Windows Settings is replaced. Turning off **Enable AnimeLogon**,
   or uninstalling, restores the picture and Windows Spotlight of every account: at once for accounts
   that are signed in, and at the next sign-in for the others.
+- **The policy that hides the sign-in screen background is removed.** If the Windows policy
+  `DisableLogonBackgroundImage` is turned on, which shows a plain colour on the sign-in screen instead
+  of its background, AnimeLogon records its value and removes it. Turning off **Enable AnimeLogon**,
+  or uninstalling, puts it back.
 - **Imported videos, pictures and themes are stored on the drive AnimeLogon is installed on:** in
   `%ProgramData%\AnimeLogon` on the drive Windows is on, and in `<drive>:\AnimeLogon\Library` on
   another drive. To use another drive, uninstall AnimeLogon and install it again on that drive.
@@ -88,8 +92,9 @@ and the number of themes in its menu changed.
   with Windows and shows the lock screen. Turning off **Enable AnimeLogon** stops it and sets it to
   start manually; uninstalling removes it.
 
-The installer describes the first two changes and asks before it makes them. Turning off
-**Enable AnimeLogon** in the settings, or uninstalling AnimeLogon, restores these settings.
+On a first installation, the installer describes the first two changes and asks before it makes
+them. It does not when the Windows lock screen is already off, as when AnimeLogon is updated.
+Turning off **Enable AnimeLogon** in the settings, or uninstalling AnimeLogon, restores these settings.
 
 ## Uninstallation
 
@@ -312,23 +317,31 @@ Planned:
 Mozilla Public License 2.0 © 2026 Nomen (helloyork). See [LICENSE](LICENSE). Releases up to
 0.1.0-alpha were published under the MIT License.
 
-The following notice applies to every file in this repository outside `vendor/` and
-`skills/animelogon-components/`:
+The following notice applies to every file in this repository outside `vendor/`,
+`skills/animelogon-components/` and `skills/animelogon-scenes/`, except the place list
+`res/places/places.bin`:
 
 > This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. If a
 > copy of the MPL was not distributed with this file, You can obtain one at
 > https://mozilla.org/MPL/2.0/.
 
 The component skill in `skills/animelogon-components/`, its examples included, is licensed under
-the MIT License (see its [LICENSE](skills/animelogon-components/LICENSE)). The XML of the
-built-in components, in `common/src/components.cpp` and the clock in `common/src/skin.cpp`, may
-also be used under that licence. Components made from either need not use the MPL.
+the MIT License (see its [LICENSE](skills/animelogon-components/LICENSE)). The sources of the
+built-in components, `common/components/*.alc`, may also be used under that licence. Components
+made from either need not use the MPL. The scene skill in `skills/animelogon-scenes/` is licensed
+under the MIT License as well (see its [LICENSE](skills/animelogon-scenes/LICENSE)).
+
+`res/places/places.bin`, the list of places a component's place setting is searched in, is made
+from [GeoNames](https://www.geonames.org/) data and licensed under the Creative Commons Attribution
+4.0 License. It is installed with AnimeLogon, with its notice as `licenses\GeoNames.txt`. See
+[NOTICE.txt](res/places/NOTICE.txt).
 
 Includes the headers and loader of the Microsoft Edge WebView2 SDK (BSD 3-Clause) in
 `vendor/webview2`. The loader, `WebView2Loader.dll`, is installed with AnimeLogon.
 
 `vendor/thorvg` contains ThorVG 1.1.2 (MIT) and the licence for its embedded RapidJSON.
-Only the sandboxed scene renderer links ThorVG. See [SOURCE.md](vendor/thorvg/SOURCE.md).
+The sandboxed scene renderer `scene.exe` links ThorVG, and so does `parser.exe`, which draws a
+component's Lottie images as the import does. See [SOURCE.md](vendor/thorvg/SOURCE.md).
 
 `vendor/directxtex` contains the parts of DirectXTex (MIT) that compress pictures to BC7 and BC4,
 used when a scene is imported to turn its pictures into textures for the graphics card. See
@@ -339,11 +352,15 @@ used when a scene is imported to turn its pictures into textures for the graphic
 to check that a component's scripts compile. See
 [SOURCE.md](vendor/lua/SOURCE.md).
 
+`vendor/yoga` contains Yoga 3.2.2 (MIT). The lock screen, the settings app and `parser.exe` lay out
+format 2 components' boxes with it. See [SOURCE.md](vendor/yoga/SOURCE.md).
+
 `vendor/cef` contains the headers and C++ wrapper of the Chromium Embedded Framework (BSD 3-Clause).
 `web.exe`, which draws web wallpapers in the sandbox, is built with it. The runtime it loads,
 `libcef.dll` and the files beside it, is CEF's own build of Chromium: it is not in the repository,
-is taken when building (`ANIMELOGON_WEB_RUNTIME`), and is installed in `web\`, with Chromium's
-third-party notices as `licenses\CREDITS.html`. See [README.md](vendor/cef/README.md).
+is taken when building (`ANIMELOGON_WEB_RUNTIME`), and is installed in `web\`, with CEF's licence as
+`licenses\CEF.txt` and Chromium's third-party notices as `licenses\CREDITS.html`. See
+[README.md](vendor/cef/README.md).
 
 `vendor/psl` contains the Public Suffix List (MPL 2.0). The settings app, `parser` and the
 network process `fetcher.exe` use it to refuse a component's network entry whose wildcard would cover a
@@ -352,5 +369,6 @@ public suffix, such as `*.com`. See [SOURCE.md](vendor/psl/SOURCE.md).
 The settings app's page bundles npm packages, among them React and Fluent UI (MIT). The build
 writes the name, version and licence text of each.
 
-These third-party licences are installed in the `licenses` folder of the install directory, and
-**Third-party notices** in AnimeLogon's Settings opens it.
+These third-party licences and notices, DirectXTex's and Yoga's among them, are installed in the
+`licenses` folder of the install directory, and **Third-party notices** in AnimeLogon's Settings
+opens it.

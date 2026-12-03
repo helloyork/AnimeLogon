@@ -8,6 +8,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -407,6 +409,52 @@ TEST(FrontendMessagesReadBackExactly) {
     CHECK(!front::Decode(front::Encode(bad), &back, &why) && why.find(L"deep") != std::wstring::npos);
     CHECK(front::FromHost(front::Kind::Vars) && front::FromHost(front::Kind::Act) && !front::FromHost(front::Kind::Start) &&
           !front::FromHost(front::Kind::Event));
+}
+
+// A count is only what the frontend sandbox says: tables nested as deep as may be, each claiming
+// nearly as many values as a message may hold, are refused without a list of that many values made at
+// every level first (about 270 MB in the SYSTEM overlay before).
+TEST(FrontendMessagesDoNotTakeACountsWordForWhatToHold) {
+    front::Message plain;
+    plain.kind = front::Kind::Vars;
+    const std::string encoded = front::Encode(plain);
+    const size_t at = 13;  // the kind and the empty fields before the store
+    CHECK(encoded.size() > at && encoded[at] == '0');
+    const size_t size = 190 * 1024;  // each count below what a message may hold, as the reader asked before
+    front::Message back;
+    std::wstring why;
+    // One table more than may be nested, so the innermost one's first value is too deep; and as many
+    // as may be, so the innermost one's values -- nils really there -- are read before the end.
+    for (const int levels : {front::kMaxValueDepth + 1, front::kMaxValueDepth}) {
+        std::string bytes = encoded.substr(0, at);
+        for (int i = 0; i < levels; ++i) {
+            bytes += 'X';
+            uint64_t v = size - bytes.size() - 4;  // three bytes of count, then one byte spare
+            do {
+                uint8_t byte = v & 0x7F;
+                v >>= 7;
+                if (v) byte |= 0x80;
+                bytes += (char)byte;
+            } while (v);
+        }
+        bytes.resize(size, '0');
+        const auto started = std::chrono::steady_clock::now();
+        CHECK(!front::Decode(bytes, &back, &why));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        CHECK(ms < 1000.0);
+        std::printf("  %zu KiB, %d tables deep: refused in %.1f ms (%ls)\n", size / 1024, levels, ms, why.c_str());
+    }
+    // A count past the values a message has left is refused as it is read.
+    std::string over = encoded.substr(0, at) + 'X';
+    uint64_t v = front::kMaxValues;  // the store itself is one already
+    do {
+        uint8_t byte = v & 0x7F;
+        v >>= 7;
+        if (v) byte |= 0x80;
+        over += (char)byte;
+    } while (v);
+    over.resize(over.size() + front::kMaxValues + 8, '0');
+    CHECK(!front::Decode(over, &back, &why) && why.find(L"too many") != std::wstring::npos);
 }
 
 // --- the script's API -------------------------------------------------------------------------------

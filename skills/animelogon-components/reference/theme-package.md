@@ -114,8 +114,9 @@ evening\
 
 Then pack it, by one of:
 
-- `parser pack evening Evening.altheme`, from a build of AnimeLogon. It checks the folder first
-  and writes a package AnimeLogon accepts.
+- `parser pack evening Evening.altheme`, with the `parser.exe` AnimeLogon 1.1 and later install
+  in their install folder, or a build's; `alc pack` in the folder does the same. It checks the
+  folder first and writes a package AnimeLogon accepts.
 - In Command Prompt, from inside the folder, name every file (not the `components` folder itself,
   which would add a folder entry):
 

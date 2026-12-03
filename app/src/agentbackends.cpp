@@ -41,8 +41,10 @@ void AgentBackends::Run() {
     backend::Link link;
     HANDLE pipe = nullptr;
     const std::wstring logs = paths::UserDataDir() + L"\\backends";
+    // A component's log is the file named after its id, and nothing else: what names the component may
+    // be a sandbox's word (the network process's), so the name is checked here again.
     auto log = [&](const std::wstring &component, const std::wstring &text) {
-        if (!component.empty() && paths::CreateDirectories(logs)) backend::AppendLog(logs + L"\\" + component + L".log", text);
+        if (IsComponentId(component) && paths::CreateDirectories(logs)) backend::AppendLog(logs + L"\\" + component + L".log", text);
     };
     // The network process, while this person's lock screen is up and components may use the
     // network; it runs from this person's token, as their backends do.
@@ -56,7 +58,7 @@ void AgentBackends::Run() {
         switch (m.kind) {
             case Kind::Log:
                 if (m.ok) ALOG(L"agent: backend %s: %s", m.component.c_str(), m.text.c_str());
-                if (paths::CreateDirectories(logs)) backend::AppendLog(logs + L"\\" + m.component + L".log", m.text);
+                log(m.component, m.text);
                 break;
             case Kind::Strike:
                 // The service counts them; this person's log says why, for the settings app's Last crash.
