@@ -298,8 +298,13 @@ struct Session {
 
     bool Open(const Project &p) {
         root = p.root;
-        if (client.Connect(animelogon::devtool::PipeName(p.root.wstring()), 3000)) return true;
-        Complain(L"No alc dev session is running for " + p.root.wstring() + L": run alc dev first.");
+        bool foreign = false;
+        if (client.Connect(animelogon::devtool::PipeName(p.root.wstring()), 3000, &foreign)) return true;
+        if (foreign)
+            Complain(L"The alc dev pipe for " + p.root.wstring() +
+                     L" is held by a program of another account; nothing was sent to it. Close that program, then run alc dev again.");
+        else
+            Complain(L"No alc dev session is running for " + p.root.wstring() + L": run alc dev first.");
         return false;
     }
     int Send(const std::wstring &method, const std::wstring &params) {

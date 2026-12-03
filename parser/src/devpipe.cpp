@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "animelogon/secure.h"
 #include "animelogon/sha256.h"
 #include "animelogon/text.h"
 
@@ -262,10 +263,31 @@ PipeClient::~PipeClient() {
     if (pipe_ != INVALID_HANDLE_VALUE) CloseHandle(pipe_);
 }
 
-bool PipeClient::Connect(const std::wstring &name, DWORD waitMs) {
+bool ServedByThisUser(HANDLE pipe) {
+    ULONG server = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &server)) return false;
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, server);
+    if (!process) return false;
+    const std::wstring theirs = secure::ProcessUser(process);
+    CloseHandle(process);
+    return !theirs.empty() && theirs == secure::ProcessUser(GetCurrentProcess());
+}
+
+bool PipeClient::Connect(const std::wstring &name, DWORD waitMs, bool *foreign) {
+    if (foreign) *foreign = false;
     for (int attempt = 0; attempt < 2; ++attempt) {
-        pipe_ = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (pipe_ != INVALID_HANDLE_VALUE) return true;
+        // The session never acts as its client: identification is all it may have.
+        pipe_ = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                            nullptr);
+        if (pipe_ != INVALID_HANDLE_VALUE) {
+            // The name follows from the folder's path, so another account could have made the pipe
+            // first: nothing is sent to it, not a request and not a secret.
+            if (ServedByThisUser(pipe_)) return true;
+            CloseHandle(pipe_);
+            pipe_ = INVALID_HANDLE_VALUE;
+            if (foreign) *foreign = true;
+            return false;
+        }
         if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(name.c_str(), waitMs)) return false;
     }
     return false;
