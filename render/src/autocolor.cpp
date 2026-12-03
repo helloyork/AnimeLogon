@@ -126,6 +126,20 @@ bool BackdropSwitch(const skin::Skin &skin, const skin::Values &values, const sk
     return true;
 }
 
+// Whether panel `panel` of `skin` shows a built-in component's card: a backdrop that blurs what is under
+// it. The card is part of how the component looks rather than a shade lifting its words, so the
+// wallpaper's colours leave it on; only a shade without a blur is taken away over a light picture.
+bool Card(const skin::Skin &skin, const skin::Panel &panel) {
+    if (!skin.builtIn || !panel.root) return false;
+    for (const skin::Box &b : panel.root->children) {
+        const css::Style &s = b.style;
+        if (b.kind != skin::Box::Kind::Element || s.display == css::Display::None || s.visibility != css::Visibility::Visible) continue;
+        if (s.position == css::Position::Static || s.zAuto || s.zIndex >= 0) continue;
+        if (!s.backdropFilter.empty() && s.opacity > 0.0f) return true;
+    }
+    return false;
+}
+
 // The toggle that turns panel `p`'s backdrop off, and the value of it that does: in format 1 one that
 // feeds the backdrop's opacity alone, in format 2 a BackdropSwitch.
 bool ShadeToggle(const skin::Skin &skin, const skin::Values &values, size_t p, std::wstring *id, std::wstring *off) {
@@ -339,7 +353,7 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
             // Light, with dark words: no shade under them, and a faint light glow around them.
             darkWords = true;
             if (!lightest.measured || r.level > lightest.level) lightest = r;
-            if (skin::Backdrop(panel) > 0.0f) shadeOff();
+            if (skin::Backdrop(panel) > 0.0f && !Card(skin, panel)) shadeOff();
             for (size_t s = first; s < panel.shadows.size(); ++s) {
                 if (s == first || panel.shadows[s].opacity > 0.01f) {
                     put(shadow(s, L"color"), L"#FFFFFF");
@@ -352,7 +366,7 @@ skin::Values Choose(const skin::Skin &skin, const skin::Values &values, const st
         // Light, with white words: a dark shade under them over a calm picture is a grey smudge, so
         // it goes; over a busy one it is what lets them be read, so it stays. The shadows take a deep
         // shade of the picture's own colour, which lifts the words without greying it.
-        if (!busy && skin::Backdrop(panel) > 0.0f) shadeOff();
+        if (!busy && skin::Backdrop(panel) > 0.0f && !Card(skin, panel)) shadeOff();
         const std::wstring colour = rules.tinted ? Shade(r, 20.0f, 40.0f) : L"#1A1A1A";
         // How strong, from how light it is: 0.35 just past `light`, up to 0.55 over white (0.5 over the
         // bundled wallpaper, as its theme was set by hand), and a tenth more over a busy picture.

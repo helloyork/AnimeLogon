@@ -179,6 +179,7 @@ bool BuiltInComponent(const std::wstring &id, skin::Skin *component) {
     // Its folder is its data folder in the library, which holds no assets: where the settings app's
     // previews find its store (skin::UsePreviewStores), as they find an imported component's.
     *component = skin::FromFormat2(std::move(c), ComponentDir(id));
+    component->builtIn = true;
     return true;
 }
 
