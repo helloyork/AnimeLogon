@@ -18,6 +18,7 @@
 #include "animelogon/log.h"
 #include "animelogon/machine.h"
 #include "animelogon/paths.h"
+#include "animelogon/sandbox.h"
 
 #include "backendservice.h"
 #include "componentdata.h"
@@ -213,6 +214,14 @@ HANDLE SpawnOverlay(DWORD session, bool dismissed, bool hadUser) {
     return child;
 }
 
+// Deletes the sandbox profiles SYSTEM's processes left behind (sandbox::SweepLeftovers): an overlay
+// ended from outside -- here when the console moves, by its watchdog or a crash, by a shutdown --
+// leaves those of its components' and wallpapers' sandboxes. Profiles of processes still running
+// (this service's own backends, a new overlay) stay.
+void SweepSandboxes(const wchar_t *when) {
+    if (const int n = animelogon::sandbox::SweepLeftovers()) ALOG(L"launcher: %d sandbox profiles left behind deleted %s", n, when);
+}
+
 // Keeps one overlay alive in the console session. Returns when the stop event is set.
 void Supervise() {
     animelogon::instance::Guard guard;
@@ -220,6 +229,7 @@ void Supervise() {
         ALOG(L"launcher: another supervisor is already running -- exiting");
         return;
     }
+    SweepSandboxes(L"at start");
     HANDLE child = nullptr;
     DWORD childSession = 0xFFFFFFFF;
     ULONGLONG nextTry = 0;
@@ -353,6 +363,7 @@ void Supervise() {
             CloseHandle(child);
             child = nullptr;
             nextTry = 0;
+            SweepSandboxes(L"after the overlay of the session left behind was ended");
         }
         if (child && WaitForSingleObject(child, 0) == WAIT_OBJECT_0) {
             const ULONGLONG lived = now - spawnedAt;
@@ -367,6 +378,7 @@ void Supervise() {
                  overlayexit::Describe(verdict));
             CloseHandle(child);
             child = nullptr;
+            SweepSandboxes(L"after the overlay exited");
             // A child that exits quickly and repeatedly is a broken build: back off.
             backoff = lived < 3000 ? (backoff ? (backoff * 2 > 30000 ? 30000 : backoff * 2) : 1000) : 0;
             nextTry = now + backoff;
@@ -409,8 +421,10 @@ void Supervise() {
         // Ask the overlay to leave, then wait briefly before ending it.
         WaitForSingleObject(child, 2000);
         if (WaitForSingleObject(child, 0) != WAIT_OBJECT_0) TerminateProcess(child, 0);
+        WaitForSingleObject(child, 2000);
         CloseHandle(child);
     }
+    SweepSandboxes(L"at stop");
 }
 
 DWORD WINAPI HandlerEx(DWORD control, DWORD eventType, LPVOID, LPVOID) {

@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "animelogon/files.h"
+#include "animelogon/hanforms.h"
 #include "animelogon/log.h"
 #include "skinparts.h"
 
@@ -889,6 +890,11 @@ float PanelShift(float lo, float hi, float limit) {
     return 0.0f;
 }
 
+void HanForms(IDWriteTextLayout *layout, std::wstring_view text, const std::wstring &forms) {
+    if (!layout || forms.empty()) return;
+    for (const auto &[start, length] : han::Runs(text)) layout->SetLocaleName(forms.c_str(), {(UINT32)start, (UINT32)length});
+}
+
 bool SkinView::Init(ID2D1Device *device) {
     Release();
     HRESULT hr = device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc_);
@@ -1150,6 +1156,7 @@ void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const Re
     instance_.reset();
     style_ = style;
     format_ = FormatFor(format, style.locale);
+    han_ = han::FormsFor(format_.locale);
     eased_.clear();
     born_.clear();
     arrived_.clear();
@@ -1294,6 +1301,7 @@ void SkinView::Set(std::shared_ptr<const alc::Instance> instance, const ClockSty
     instance_ = std::move(instance);
     style_ = style;
     format_ = FormatFor(format, style.locale);
+    han_ = han::FormsFor(format_.locale);
     evaluated_ = false;
     eased_.clear();
     born_.clear();
@@ -1889,6 +1897,7 @@ ComPtr<IDWriteTextLayout> SkinView::Alone(const skin::Text &t, const std::wstrin
         FAILED(write_->CreateTextLayout(words.c_str(), (UINT32)words.size(), format.Get(), kUnbounded, kUnbounded,
                                         &layout)))
         return nullptr;
+    HanForms(layout.Get(), words, han_);
     const DWRITE_TEXT_RANGE all{0, (UINT32)words.size()};
     ComPtr<IDWriteTextLayout1> spaced;
     if (t.tracking != 0.0f && SUCCEEDED(layout.As(&spaced)))
@@ -1987,6 +1996,7 @@ bool SkinView::Lay(Line &line, const skin::Panel &panel, const skin::Line &sourc
         FAILED(write_->CreateTextLayout(s.c_str(), (UINT32)s.size(), format.Get(), kUnbounded, kUnbounded,
                                         &line.layout)))
         return false;
+    HanForms(line.layout.Get(), s, han_);
     ComPtr<IDWriteTextLayout1> spaced;
     line.layout.As(&spaced);
     // Wrapped lines line up as the panel's do.

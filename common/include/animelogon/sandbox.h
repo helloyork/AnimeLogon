@@ -44,13 +44,26 @@ struct Options {
     // runs; the parent removes them afterwards.
     std::vector<std::wstring> writable;
     std::vector<std::wstring> capabilities;  // SIDs as SDDL strings; empty: none
-    // The AppContainer profile is named <profile>.<pid>.<serial> and deleted again; the window
-    // station and desktop are named the same way after their prefixes.
+    // The AppContainer profile is named <profile>.<pid>.<serial> and deleted again (SweepLeftovers
+    // reads the maker's id from that name); the window station and desktop are named the same way
+    // after their prefixes.
     std::wstring profile = L"AnimeLogon.Sandbox";
     std::wstring displayName = L"AnimeLogon", description = L"Isolated AnimeLogon process";
     std::wstring stationPrefix = L"AnimeLogonSandbox", desktopPrefix = L"Sandbox";
     DWORD priorityClass = 0;       // a creation flag such as BELOW_NORMAL_PRIORITY_CLASS; 0: normal
 };
+
+// The id of the process that made a profile of AnimeLogon's own form, AnimeLogon.<kind>.<pid>.<serial>
+// in any case (Options::profile); 0 for any other name.
+DWORD MakerOf(const std::wstring &profile);
+
+// Deletes the AppContainer profiles this account's processes left behind, and returns how many it
+// deleted. A Process deletes its profile when it goes, but a process ended from outside -- the
+// launcher ending an overlay or an agent when the console moves to another session, the watchdog,
+// a crash, a shutdown -- never gets there, and each sandbox it had leaves its profile (a registry
+// entry and a folder in the account's Packages) for good. Only names of AnimeLogon's own form whose
+// maker no longer runs are deleted, so the sandboxes of processes still running keep theirs.
+int SweepLeftovers();
 
 // What the job has reported since it started.
 struct JobEvents {

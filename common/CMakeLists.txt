@@ -20,6 +20,7 @@ add_library(animelogon_common STATIC
     src/expr.cpp
     src/files.cpp
     src/greeting.cpp
+    src/hanforms.cpp
     src/music.cpp
     src/i18n.cpp
     src/image.cpp
