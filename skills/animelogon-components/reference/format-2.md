@@ -399,6 +399,7 @@ Each `<div>` at the top of the markup is a panel. A panel is what the person dra
 | `margin` | 0 to 40 | `7` | Distance from the screen edges the anchor is next to, in percent of the screen's shorter side. |
 | `offset-x` | -50 to 50 | `0` | Moves the panel right, or left when negative, in percent of the screen's width. |
 | `offset-y` | -50 to 50 | `0` | Moves the panel down, or up when negative, in percent of the screen's height. |
+| `rotate` | -180 to 180 | `0` | Degrees the panel is turned clockwise about the middle of its box, or counterclockwise when negative. |
 | `enter` | `fade` `rise` `zoom` `none` | `fade` | How the panel comes in when the lock screen appears: fades in, rises while fading in, grows while fading in, or appears at once. |
 | `enter-delay` | 0 to 10 | `0` | Seconds after the wallpaper appears before the panel comes in. |
 | `enter-duration` | 0 to 5 | `0.4` | Seconds the panel takes to come in. |
@@ -541,10 +542,11 @@ The functions of `transform` apply right to left: `rotate(30deg) translateY(-1.4
 
 ### Where the person puts it
 
-Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin and size. What they set wins over what the markup writes, an expression included.
+Whatever settings a component offers, the person can drag each of its panels in the theme editor and set its position, offsets, margin, size and rotation. What they set wins over what the markup writes, an expression included.
 
 - The theme editor lists the panels in the order they are written, those in blocks too (a panel an `{#each}` repeats moves as one). Where there is more than one, each is named by its `label`.
 - What the person sets is kept by the panels' order. When changing a component people already use, add new panels after the ones there are.
+- Any panel can be rotated; a component cannot prevent it. A panel turns about the middle of its box, and its anchor and offsets still place the box as if it were not turned, so turning it never moves it. Everything in the panel turns with it, its shadows, glass, backdrop and spectra included; its reflection is drawn below the lowest point of the turned panel. `Pointer` is measured on the panel's box as if it were not turned.
 
 `resize` says how the person may resize a panel:
 
@@ -1113,7 +1115,7 @@ Not only buttons: as on a web page, any element drawn as a box of its own answer
 - There is no pointer move event and no double click. Only the main pointer counts (the left mouse button, a pen, a finger); the right and middle buttons wake the lock screen as before.
 - When the person turns off Interactive lock screen content, pointer events do not fire and `Pointer` is always `nil`.
 
-**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
+**Where the pointer is.** The markup in a panel reads `Pointer.x` and `Pointer.y`: where the pointer is on the panel's box, measured as above; on a panel the person has rotated, on its box as if it were not turned. `Pointer` has a value only while the pointer is over the panel, or while a press or drag that started on it goes on; otherwise it is `nil`. Markup that reads `Pointer` is worked out again as the pointer moves.
 
 ```svelte
 <meta format="2" name="Glow"/>
@@ -2936,7 +2938,7 @@ A theme package (`.altheme`) can carry components, to be shared with the wallpap
   - `visible`: `true` (the default) or `false`.
 - `<set key value>`, at most 128 for a component. `key` is:
   - a setting's key: `<id>` for a top-level setting, `<group>.<id>` for one in a group;
-  - a panel's place and size: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
+  - a panel's place, size and rotation: `p1.anchor`, `p1.offset-x`, `p1.offset-y`, `p1.margin`, `p1.size`, `p1.rotate` (`p1` is the first panel, and so on; a panel with `resize="none"` has no `size`), and `p1.width`, `p1.height` for a panel with `resize="free"`.
 
   Values a component does not take are ignored when the theme is shown. To see a built-in component's setting keys, print its `component.alc` with `parser builtin clock`.
 - In the package, each format 2 component is its own `.alcomp` file in `components/`, stored as it is, at most 256 MB each.
