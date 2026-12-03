@@ -5,6 +5,9 @@
 #include "check.h"
 
 #include <windows.h>
+#include <d2d1_1.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +34,7 @@
 #include "animelogon/sha256.h"
 #include "animelogon/skin.h"
 #include "animelogon/skinpreview.h"
+#include "animelogon/skinview.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
 #include "commit.h"
@@ -716,6 +720,100 @@ TEST(APictureSettingIsDrawnThroughSkinPreview) {
     auto sample = std::make_shared<std::map<std::wstring, data::Picture>>(*red);
     (*sample)[alc::kSamplePicture] = data::SamplePhoto();
     CHECK(reds({}, sample, true, &lit) == 0 && lit > 3 * em * em);
+}
+
+// Photo frames made on one device that show the same photo draw it from one bitmap between them, as
+// the lock screen's views do (SharedPictures): four frames of two photos keep two bitmaps, each frame
+// still drawing its own photo; a bitmap goes once nothing holds its pixels.
+TEST(PhotoFramesShowingOnePhotoShareOneBitmap) {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    for (D3D_DRIVER_TYPE type : {D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP})
+        if (SUCCEEDED(D3D11CreateDevice(nullptr, type, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+                                        device.ReleaseAndGetAddressOf(), nullptr, context.ReleaseAndGetAddressOf())))
+            break;
+    ComPtr<IDXGIDevice> dxgi;
+    ComPtr<ID2D1Factory1> factory;
+    ComPtr<ID2D1Device> d2d;
+    const D2D1_FACTORY_OPTIONS options{};
+    CHECK(device && SUCCEEDED(device.As(&dxgi)) &&
+          SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), &options,
+                                      reinterpret_cast<void **>(factory.GetAddressOf()))) &&
+          SUCCEEDED(factory->CreateDevice(dxgi.Get(), &d2d)));
+    const auto c = Compile(kFrame);
+    CHECK(c != nullptr);
+    if (!d2d || !c) return;
+    const std::wstring redId(64, L'5'), blueId(64, L'4');
+    auto pictures = std::make_shared<std::map<std::wstring, data::Picture>>();
+    (*pictures)[alc::PictureValue(redId)] = PictureOf(40, 30, Pixels(40, 30, 0, 0, 255, 255));
+    (*pictures)[alc::PictureValue(blueId)] = PictureOf(30, 40, Pixels(30, 40, 255, 0, 0, 255));
+    auto shared = std::make_shared<SharedPictures>();
+
+    constexpr UINT kW = 640, kH = 360;
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = kW, desc.Height = kH, desc.MipLevels = desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> texture, staging;
+    ComPtr<IDXGISurface> surface;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &texture)) && SUCCEEDED(texture.As(&surface)));
+    desc.BindFlags = 0, desc.Usage = D3D11_USAGE_STAGING, desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)));
+    if (!surface || !staging) return;
+    const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+                                                                  D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
+    // A frame of photo `id` in a view of its own on the device, drawn over black; its red and blue pixels.
+    std::vector<std::unique_ptr<SkinView>> views;
+    auto frame = [&](const std::wstring &id, int *red, int *blue) {
+        *red = *blue = 0;
+        auto view = std::make_unique<SkinView>();
+        ComPtr<ID2D1Bitmap1> target;
+        if (!view->Init(d2d.Get()) || FAILED(view->context()->CreateBitmapFromDxgiSurface(surface.Get(), &props, &target))) return;
+        view->SharePictures(shared);
+        view->SetClock([] { return 0.0; });
+        view->SetPictures(pictures);
+        view->Set(std::make_shared<alc::Instance>(c, std::map<std::wstring, std::wstring>{{L"photo", id}}), ClockStyle{}, kUs);
+        view->Tick(Noon());
+        ID2D1DeviceContext *dc = view->context();
+        dc->SetTarget(target.Get());
+        dc->BeginDraw();
+        dc->Clear(D2D1::ColorF(0, 0, 0, 1));
+        dc->EndDraw();
+        dc->SetTarget(nullptr);
+        if (!view->Draw(target.Get(), kW, kH, 0)) return;
+        context->CopyResource(staging.Get(), texture.Get());
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &map))) return;
+        for (UINT y = 0; y < kH; ++y) {
+            const uint8_t *row = (const uint8_t *)map.pData + (size_t)y * map.RowPitch;
+            for (UINT x = 0; x < kW; ++x) {
+                const uint8_t *px = row + (size_t)x * 4;
+                *red += px[2] > 200 && px[1] < 40 && px[0] < 40;
+                *blue += px[0] > 200 && px[1] < 40 && px[2] < 40;
+            }
+        }
+        context->Unmap(staging.Get(), 0);
+        views.push_back(std::move(view));
+    };
+    const float em = 72.0f;  // a fifth of 360: the frame is a 2em square
+    int red = 0, blue = 0;
+    for (int i = 0; i < 3; ++i) {
+        frame(redId, &red, &blue);
+        CHECK(std::abs((float)red - 4 * em * em) < 400.0f && blue == 0);
+    }
+    CHECK(shared->Count() == 1);
+    frame(blueId, &red, &blue);
+    CHECK(std::abs((float)blue - 4 * em * em) < 400.0f && red == 0);
+    CHECK(views.size() == 4 && shared->Count() == 2);
+    // Nothing holds those pixels any more: their bitmaps go when the next one is asked for.
+    views.clear();
+    pictures.reset();
+    ComPtr<ID2D1DeviceContext> dc;
+    CHECK(SUCCEEDED(d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc)));
+    const data::Picture green = PictureOf(2, 2, Pixels(2, 2, 0, 255, 0, 255));
+    CHECK(dc && shared->Bitmap(dc.Get(), green) != nullptr && shared->Count() == 1);
 }
 
 // An <img> given both a width and a height is that size whatever the picture's own proportions, in a

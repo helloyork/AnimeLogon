@@ -46,6 +46,28 @@ float PanelShift(float lo, float hi, float limit);
 // when `forms` is empty. `text` is what `layout` was made from.
 void HanForms(IDWriteTextLayout *layout, std::wstring_view text, const std::wstring &forms);
 
+// The bitmaps of pictures from data that the views made on one Direct2D device share, so that
+// placements showing the same pixels -- many photo frames of one photo, say, of the 64 a theme may
+// hold -- keep one bitmap between them rather than one each. A bitmap is found by the pixels it was
+// made from (data::Picture::bgra, which the views showing one picture share) and kept while anything
+// still holds those pixels. It belongs to one device and is used on that device's thread only: whoever
+// makes the device gives one of these to each view it makes on it (SkinView::SharePictures), and a new
+// one with a new device.
+class SharedPictures {
+public:
+    // The bitmap of `picture`'s pixels, made on `dc` the first time; null when it can't be made.
+    Microsoft::WRL::ComPtr<ID2D1Bitmap1> Bitmap(ID2D1DeviceContext *dc, const data::Picture &picture);
+    // How many bitmaps it keeps.
+    size_t Count() const { return entries_.size(); }
+
+private:
+    struct Entry {
+        std::weak_ptr<const std::vector<uint8_t>> pixels;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap1> bitmap;
+    };
+    std::map<const std::vector<uint8_t> *, Entry> entries_;
+};
+
 class SkinView {
 public:
     // Makes its own device context on `device`. False leaves nothing to draw.
@@ -80,6 +102,9 @@ public:
     // whether a <picture> with none chosen shows the sample, which `pictures` then holds under
     // alc::kSamplePicture (alc::Moment::samples). For the next Tick: it is evaluated again.
     void SetPictures(std::shared_ptr<const std::map<std::wstring, data::Picture>> pictures, bool samples = false);
+    // The bitmaps of pictures from data come from `shared`, made on the same device as this view,
+    // rather than being made for this view alone. Before it first draws.
+    void SharePictures(std::shared_ptr<SharedPictures> shared) { shared_ = std::move(shared); }
     // The ids of the component's secrets filled in (alc::Moment::secrets), for the next Tick.
     void SetSecrets(const std::vector<std::wstring> &secrets);
     // Whether the component's backend is up (service.ready), and the buttons whose call of it has
@@ -608,6 +633,7 @@ private:
     std::function<double()> clock_;
     std::shared_ptr<const alc::Instance> instance_;  // format 2: what skin_ is evaluated from
     std::map<std::wstring, Frameset> images_;  // by asset, as Frames made them
+    std::shared_ptr<SharedPictures> shared_;    // where pictures from data are made, if given
     bool posters_ = false;
     // Where each animated image with a segment is in it, by the element's key (skin::Live::key):
     // the segment it plays and when that began, on the clock. Dropped when the element leaves.

@@ -165,6 +165,9 @@ private:
     // read or were past kMaxChosenPictures; whether that was logged.
     ChosenLoader chosenLoader_;
     std::map<std::wstring, animelogon::data::Picture> chosen_;
+    // The bitmaps of pictures from data, one for every view on d2d_ that shows the same pixels: 64
+    // frames of one photo hold one bitmap. A new one with each device.
+    std::shared_ptr<animelogon::SharedPictures> sharedPictures_;
     std::set<std::wstring> unshown_;
     bool toldTooMany_ = false;
     const animelogon::data::Picture *Chosen(const std::wstring &id);

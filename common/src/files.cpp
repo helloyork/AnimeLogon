@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <new>
 #include <set>
 
 #include "animelogon/alc.h"
@@ -305,9 +306,16 @@ bool LoadPicture(const std::wstring &id, data::Picture *out, std::wstring *why) 
     else ok = PictureHeader(header, (uint64_t)size.QuadPart, &w, &h, &reason);
     if (ok && (w != f.width || h != f.height)) ok = false, reason = L"the picture is not of the size its .ini says";
     if (ok) {
-        pixels.resize((size_t)w * h * 4);
-        ok = read(pixels.data(), pixels.size());
-        if (!ok) reason = L"the picture cannot be read";
+        // Up to 16 MB: without the memory for it the picture is not read, and the file is still closed.
+        try {
+            pixels.resize((size_t)w * h * 4);
+        } catch (const std::bad_alloc &) {
+            ok = false, reason = L"there is not the memory to read the picture";
+        }
+        if (ok) {
+            ok = read(pixels.data(), pixels.size());
+            if (!ok) reason = L"the picture cannot be read";
+        }
     }
     CloseHandle(file);
     if (!ok || !Premultiplied(pixels.data(), pixels.size(), &reason)) return fail(reason);

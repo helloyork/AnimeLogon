@@ -1195,6 +1195,23 @@ void SkinView::Set(const skin::Resolved &skin, const ClockStyle &style, const Re
     Tick();
 }
 
+ComPtr<ID2D1Bitmap1> SharedPictures::Bitmap(ID2D1DeviceContext *dc, const data::Picture &picture) {
+    if (!dc || !picture.has() || picture.bgra->size() != (size_t)picture.width * picture.height * 4) return nullptr;
+    // Those whose pixels nothing holds any more go first, so that an address taken again by other
+    // pixels never finds the bitmap of the old ones.
+    for (auto it = entries_.begin(); it != entries_.end();) it = it->second.pixels.expired() ? entries_.erase(it) : std::next(it);
+    const auto found = entries_.find(picture.bgra.get());
+    if (found != entries_.end()) return found->second.bitmap;
+    ComPtr<ID2D1Bitmap1> bitmap;
+    const D2D1_BITMAP_PROPERTIES1 props =
+        D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(dc->CreateBitmap(D2D1::SizeU((UINT32)picture.width, (UINT32)picture.height), picture.bgra->data(), (UINT32)picture.width * 4,
+                                &props, &bitmap)))
+        return nullptr;
+    entries_[picture.bgra.get()] = Entry{picture.bgra, bitmap};
+    return bitmap;
+}
+
 const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
     const auto found = images_.find(asset);
     if (found != images_.end()) return &found->second;
@@ -1206,7 +1223,11 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
     auto make = [&](size_t index) {
         ComPtr<ID2D1Bitmap1> bitmap;
         int w = 0, h = 0;
-        std::vector<uint8_t> bgra;
+        // A picture from data is made from the pixels it carries, never copied (a photo is up to 16 MB);
+        // an asset's frame is read for this view.
+        std::vector<uint8_t> read;
+        const std::vector<uint8_t> *bgra = &read;
+        const data::Picture *given = nullptr;
         if (picture != pictures_.end()) {
             const data::Picture &p = picture->second;
             // As large as its kind may be: a picture the person chose (files.h), one a backend made
@@ -1217,21 +1238,26 @@ const SkinView::Frameset *SkinView::Frames(const std::wstring &asset) {
             if (index == 0 && p.has() && p.width <= most && p.height <= most) {
                 w = p.width;
                 h = p.height;
-                bgra = *p.bgra;
+                bgra = p.bgra.get();
+                given = &p;
             }
         } else if (alc::IsDataPicture(asset)) {
             // One the data no longer has.
         } else if (source && dc_) {
-            source->LoadFrame(asset, index, &w, &h, &bgra);
+            source->LoadFrame(asset, index, &w, &h, &read);
         }
-        if (dc_ && w > 0 && h > 0 && bgra.size() == (size_t)w * h * 4) {
-            const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
-                D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-            if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra.data(), (UINT32)w * 4, &props, &bitmap)))
-                bitmap.Reset();
+        if (dc_ && w > 0 && h > 0 && bgra->size() == (size_t)w * h * 4) {
+            if (given && shared_) {
+                bitmap = shared_->Bitmap(dc_.Get(), *given);
+            } else {
+                const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
+                    D2D1_BITMAP_OPTIONS_NONE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if (FAILED(dc_->CreateBitmap(D2D1::SizeU((UINT32)w, (UINT32)h), bgra->data(), (UINT32)w * 4, &props, &bitmap)))
+                    bitmap.Reset();
+            }
             if (bitmap && posters_) {
                 uint64_t sum = 0;
-                for (size_t at = 3; at < bgra.size(); at += 4) sum += bgra[at];
+                for (size_t at = 3; at < bgra->size(); at += 4) sum += (*bgra)[at];
                 cover.push_back(sum);
             }
         }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <new>
 
 #include "animelogon/files.h"
 #include "animelogon/log.h"
@@ -59,6 +60,7 @@ bool ComponentLayer::Init(ID3D11Device *device) {
         Release();
         return false;
     }
+    sharedPictures_ = std::make_shared<animelogon::SharedPictures>();
     return true;
 }
 
@@ -71,6 +73,7 @@ void ComponentLayer::Release() {
     heldAt_.clear();
     heardStep_.clear();
     chosen_.clear();
+    sharedPictures_.reset();
     unshown_.clear();
     toldTooMany_ = false;
     d2d_.Reset();
@@ -83,6 +86,7 @@ bool ComponentLayer::Add(const animelogon::skin::Resolved &drawing, const animel
     if (!d2d_) return false;
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
+    view->SharePictures(sharedPictures_);
     view->Set(drawing, style, format);
     if (data_) view->SetData(*data_);
     // Format 1 says nothing of it: a spectrum, which only moves with the sound, pauses.
@@ -102,6 +106,7 @@ bool ComponentLayer::Add(std::shared_ptr<const animelogon::alc::Instance> instan
     if (!d2d_ || !instance) return false;
     auto view = std::make_unique<animelogon::SkinView>();
     if (!view->Init(d2d_.Get())) return false;
+    view->SharePictures(sharedPictures_);
     view->SetSession(locked_, user_);
     // The pictures its <picture> settings name, read from the library once for the screen, before
     // it is first evaluated: what they name never changes while the screen is up.
@@ -144,7 +149,16 @@ const animelogon::data::Picture *ComponentLayer::Chosen(const std::wstring &id) 
     }
     animelogon::data::Picture p;
     std::wstring why;
-    if (!(chosenLoader_ ? chosenLoader_(id, &p, &why) : animelogon::files::LoadPicture(id, &p, &why)) || !p.has()) {
+    bool read = false;
+    // A photo is up to 16 MB: without the memory for it, it is not shown, rather than the screen
+    // ending.
+    try {
+        read = chosenLoader_ ? chosenLoader_(id, &p, &why) : animelogon::files::LoadPicture(id, &p, &why);
+    } catch (const std::bad_alloc &) {
+        why = L"out of memory";
+        p = {};
+    }
+    if (!read || !p.has()) {
         unshown_.insert(id);
         ALOG(L"component: photo %s cannot be read (%s)", shortId.c_str(), why.c_str());
         return nullptr;
