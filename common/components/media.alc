@@ -317,6 +317,8 @@
 {@const cardDrop = 'color-mix(in srgb, #000000 ' .. round(Settings.backdrop.drop * 100) .. '%, transparent)'}
 {@const cardVivid = cardKind == 'color' and 1 or Settings.backdrop.saturation}
 {@const cardSheen = 'color-mix(in srgb, #FFFFFF ' .. (cardKind == 'clear' and 16 or cardKind == 'light' and 30 or cardKind == 'acrylic' and 7 or 0) .. '%, transparent)'}
+<!-- Whether it shows anything: a card with nothing in it is not drawn. -->
+{@const cardShown = ((Media.title or '') ~= '' or Settings.content.idle) and true or false}
 
 <div anchor="bottom-left"
      size="2.4"
@@ -325,8 +327,8 @@
      extend="animation texteffects shadow halo reflection"
      class:glow={Settings.backdrop.shape == 'glow'}
      class:plate={Settings.backdrop.shape == 'plate'}
-     class:glass={Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
-     style="opacity: {Settings.opacity}; --shade: {Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
+     class:glass={cardShown and Settings.plate and Settings.plate_strength > 0 and Settings.backdrop.shape == 'plate' and Settings.backdrop.blur > 0}
+     style="opacity: {Settings.opacity}; --shade: {cardShown and Settings.plate and Settings.plate_strength or 0}; --shade-color: {Settings.backdrop.color}; --radius: {Settings.backdrop.radius}rem; --pad-x: {Settings.backdrop.padding_x}rem; --pad-y: {Settings.backdrop.padding_y}rem; --blur: {Settings.backdrop.blur / 2}rem; --fill: {cardFill}; --edge: {cardEdge}; --drop: {cardDrop}; --vivid: {cardVivid}; --sheen: {cardSheen}">
   <div class="row">
     {#if Settings.title_icon.show}
       {#if (Media.glyph or '') ~= ''}<span class="text" class:hang={Settings.title_icon.hang == true or Settings.title_icon.hang == 'true'} class:capped={Settings.title_icon.max > 0} style:max-width={Settings.title_icon.max > 0 and (Settings.title_icon.max .. 'rem') or nil} style:font-family={Settings.title_icon.font ~= '' and ('"' .. Settings.title_icon.font .. '"') or nil}

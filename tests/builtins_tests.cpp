@@ -529,6 +529,25 @@ TEST(BuiltInsTakeAReflectionAndGlass) {
     CHECK(plate(plated) && std::fabs(plate(plated)->style.opacity - 0.4f) < 1e-5f && std::fabs(blur(plate(plated)) - 0.1f) < 1e-5f);
 }
 
+// A card is drawn round what a component shows, never round nothing: the battery on a desktop with no
+// battery, and what is playing while nothing plays, show no card, as they show no words.
+TEST(BuiltInsDrawNoEmptyCard) {
+    const data::Snapshot desktop = Desktop(), quiet = Laptop(), laptop = Laptop(), paused = Paused(false);
+    auto shade = [&](const std::wstring &id, const data::Snapshot &data) {
+        skin::Skin s;
+        if (!BuiltInComponent(id, &s) || !s.format2) return -1.0f;
+        alc::Moment m;
+        m.local = Day(2026, 11, 27);
+        m.format = StandardFormat(L"en-US");
+        m.data = &data;
+        m.locked = true;
+        const skin::Resolved r = alc::Instance(s.format2, {}).Render(m);
+        return r.panels.empty() ? 0.0f : skin::Backdrop(r.panels[0]);
+    };
+    CHECK(shade(L"battery", desktop) == 0.0f && shade(L"battery", laptop) > 0.0f);
+    CHECK(shade(L"media", quiet) == 0.0f && shade(L"media", paused) > 0.0f);
+}
+
 // The four built-in components with words take format 2's ready-made text effects, off as they come:
 // with an outline or a glow set, every text of theirs has it.
 TEST(BuiltInsTakeTextEffects) {
