@@ -275,6 +275,23 @@ TEST(LanguagesComeFromWindowsLocaleNames) {
     CHECK(i18n::FromTag(L"zh-hant", &l) && l == Lang::ZhHant && !i18n::FromTag(L"zh", &l));
 }
 
+TEST(FollowingWindowsOutranksTheInstallersLanguage) {
+    using i18n::Lang;
+    Lang l = Lang::En;
+    // The person's language wins; with none, the installer's for the machine.
+    CHECK(i18n::Resolve(L"ja", L"zh-Hans", &l) && l == Lang::Ja);
+    CHECK(i18n::Resolve(L"", L"zh-Hans", &l) && l == Lang::ZhHans);
+    // Following Windows is a choice of its own: the installer's language no longer applies.
+    CHECK(!i18n::Resolve(i18n::kFollowWindows, L"zh-Hans", &l));
+    CHECK(!i18n::Resolve(L"", L"", &l));
+    CHECK(!i18n::Resolve(L"nonsense", L"", &l));
+    // The settings page shows the language in use as chosen, and "follow Windows" only when it is so.
+    CHECK(i18n::ShownChoice(L"", L"zh-Hans") == L"zh-Hans");
+    CHECK(i18n::ShownChoice(L"en", L"zh-Hans") == L"en");
+    CHECK(i18n::ShownChoice(i18n::kFollowWindows, L"zh-Hans").empty());
+    CHECK(i18n::ShownChoice(L"", L"").empty());
+}
+
 TEST(StringsFallBackToSimplifiedChineseAndFillTheirPlaces) {
     i18n::UseText(i18n::Lang::En, R"({"a": "One {n} of {total}", "esc": "q\"é\n"})",
                   u8R"({"a": "第 {n} 个", "only.zh": "仅中文", "label.面板 {n}": "面板 {n}", "label.颜色": "颜色"})");

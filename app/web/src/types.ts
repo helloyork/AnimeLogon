@@ -35,7 +35,9 @@ export interface Environment {
   // dialog for that kind lists (app/src/importable.h). `component` is the component import's.
   importable: Record<ImportKind, string[]> & { component?: string[] };
   lang: string;        // the language the page is shown in: zh-Hans, zh-Hant, en or ja (i18n.ts)
-  langChoice: string;  // the person's own choice of it, or empty when it follows Windows
+  // The language the list shows as chosen: the person's own, else the one the installer recorded for
+  // the machine (the one in use), or empty when it follows Windows.
+  langChoice: string;
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];

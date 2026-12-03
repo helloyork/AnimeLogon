@@ -280,10 +280,19 @@ DWORD SetUserChoice(const std::wstring &tag) {
 std::wstring MachineChoice() { return ReadString(HKEY_LOCAL_MACHINE, paths::kRegistryKey); }
 DWORD SetMachineChoice(const std::wstring &tag) { return WriteString(HKEY_LOCAL_MACHINE, paths::kRegistryKey, tag); }
 
+bool Resolve(const std::wstring &user, const std::wstring &machine, Lang *lang) {
+    if (user == kFollowWindows) return false;
+    return FromTag(user, lang) || FromTag(machine, lang);
+}
+
+std::wstring ShownChoice(const std::wstring &user, const std::wstring &machine) {
+    Lang lang;
+    return Resolve(user, machine, &lang) ? Tag(lang) : L"";
+}
+
 Lang Preferred() {
     Lang lang;
-    if (FromTag(UserChoice(), &lang)) return lang;
-    if (FromTag(MachineChoice(), &lang)) return lang;
+    if (Resolve(UserChoice(), MachineChoice(), &lang)) return lang;
     return SystemLanguage();
 }
 

@@ -7,8 +7,9 @@
 // animelogon_add_executable); a key a language lacks reads as Simplified Chinese, the language the
 // strings are written in first, and a key no file has reads as itself.
 //
-// Which language: the person's own choice in the settings app (HKCU\Software\AnimeLogon), else
-// the one picked in the installer for the machine (HKLM\SOFTWARE\AnimeLogon), else the first of
+// Which language: the person's own choice in the settings app (HKCU\Software\AnimeLogon), which
+// may be to follow Windows, else the one picked in the installer for the machine
+// (HKLM\SOFTWARE\AnimeLogon, kept by an uninstall that keeps the data), else the first of
 // Windows' display languages that AnimeLogon has, else English. The lock screen itself is not
 // translated here: its clock follows its own language setting, and a theme's words are its own.
 #pragma once
@@ -42,9 +43,20 @@ Lang SystemLanguage();
 // The stored choices, as tags; empty when there is none. The machine's is written by the
 // installer, which runs as an administrator; the person's by the settings app.
 std::wstring UserChoice();
-DWORD SetUserChoice(const std::wstring &tag);  // empty clears it
+DWORD SetUserChoice(const std::wstring &tag);  // a tag, kFollowWindows, or empty to clear it
 std::wstring MachineChoice();
 DWORD SetMachineChoice(const std::wstring &tag);
+
+// The person's choice when it is "follow Windows": stored as such, because an empty choice means
+// "none yet" and takes the machine's, which may not be Windows' own language.
+constexpr const wchar_t kFollowWindows[] = L"windows";
+
+// The language the stored choices name: the person's, else the machine's; false when it is Windows'
+// (the person chose to follow Windows, or neither names one).
+bool Resolve(const std::wstring &user, const std::wstring &machine, Lang *lang);
+// What the settings page shows as chosen: the tag of the language Resolve gives, or empty for
+// "follow Windows". With no choice of the person's this is the machine's, the language in use.
+std::wstring ShownChoice(const std::wstring &user, const std::wstring &machine);
 
 // The person's choice, else the machine's, else the system's.
 Lang Preferred();

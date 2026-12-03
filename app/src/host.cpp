@@ -1015,8 +1015,10 @@ void Host::SendEnvironment() {
         w.Member(L"battery", b.state != data::BatteryState::None);
         w.Member(L"power", b.saver ? L"saver" : b.state == data::BatteryState::Discharging ? L"battery" : L"mains");
     }
-    // The language the page is shown in, and whether the person chose it or it follows Windows.
-    w.Member(L"lang", i18n::Tag(i18n::Current())).Member(L"langChoice", i18n::UserChoice());
+    // The language the page is shown in, and the one its language list shows as chosen: the person's,
+    // else the installer's for the machine (the one in use), else none, for following Windows.
+    w.Member(L"lang", i18n::Tag(i18n::Current()))
+        .Member(L"langChoice", i18n::ShownChoice(i18n::UserChoice(), i18n::MachineChoice()));
     // Who the sign-in screen would greet, for the lock-screen preview.
     w.Member(L"user", AccountName()).Member(L"accountPicture", !AccountPicture().empty());
     // Where the themes are (library.h), and whether that is a drive of its own that is not there just
@@ -2454,11 +2456,12 @@ void Host::OnMessage(const json::Value &m) {
     } else if (op == L"showDiagnostics") {
         ShowDiagnostics();
     } else if (op == L"language") {
-        // The person's own choice, or none to follow Windows again; everything is said again in it.
+        // The person's own choice, or none to follow Windows, which is stored as a choice of its own so
+        // that it outranks the installer's language; everything is said again in it.
         const std::wstring tag = m[L"tag"].Str();
         i18n::Lang lang;
         if (!tag.empty() && !i18n::FromTag(tag, &lang)) return;
-        const DWORD e = i18n::SetUserChoice(tag);
+        const DWORD e = i18n::SetUserChoice(tag.empty() ? std::wstring(i18n::kFollowWindows) : tag);
         if (e != ERROR_SUCCESS) ALOG(L"language: not stored (%lu)", e);
         i18n::Use(i18n::Preferred());
         if (!paths::Sandbox().empty()) {

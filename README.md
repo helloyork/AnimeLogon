@@ -57,8 +57,8 @@ switches between them at the interval you set (at least 5 minutes), after each l
 period. The sign-in screen background changes with them. Themes switch only while someone is signed in and the PC is
 unlocked.
 
-Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English or
-日本語. It follows Windows unless you choose one.
+Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English,
+日本語 or **Same as Windows**. Until you choose, it is the language the installer was shown in.
 
 AnimeLogon shows an icon in the system tray. Click it to open the settings; right-click it to
 switch between recently used themes. Under **System tray** in the settings, the icon can be hidden

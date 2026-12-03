@@ -1116,8 +1116,9 @@ Report Uninstall(bool keepData, const Progress &progress) {
         e = secure::RemoveTree(libraryDir + L"\\web-runs");
         if (e != ERROR_SUCCESS) ALOG(L"uninstall: web-runs not removed (%lu)", e);
     }
-    // A failed restore keeps its recorded originals for the next uninstall.
-    e = machine::RemoveInstallRecord(restored != ERROR_SUCCESS || restart != ERROR_SUCCESS || signIn != ERROR_SUCCESS);
+    // A failed restore keeps its recorded originals for the next uninstall; keeping the data keeps
+    // the installer's language with it, which a quiet install later shows no wizard to pick again.
+    e = machine::RemoveInstallRecord(restored != ERROR_SUCCESS || restart != ERROR_SUCCESS || signIn != ERROR_SUCCESS, keepData);
     if (e != ERROR_SUCCESS) problem("uninstall.problem.record", e);
 
     if (!dir.empty()) {
