@@ -20,6 +20,9 @@ export interface Environment {
   // Other programs that draw the logon screen; switching AnimeLogon on switches them off.
   others: { name: string; on: boolean }[];
   version: string;     // this program's version, as its version resource gives it
+  // Whether a newer version is out (app/src/updates.h): `off` when the person turned the check off;
+  // with `newer`, `link` says a place sent its setup program just now, `host` which one.
+  update: { state: 'off' | 'checking' | 'current' | 'newer' | 'failed'; version: string; host: string; link: boolean };
   scenes: boolean;     // this build takes scene wallpapers, so the settings only they use are shown
   web: boolean;        // this build takes web wallpapers: from Wallpaper Engine and from a folder
   battery: boolean;    // the machine has a battery
@@ -35,7 +38,9 @@ export interface Environment {
   // dialog for that kind lists (app/src/importable.h). `component` is the component import's.
   importable: Record<ImportKind, string[]> & { component?: string[] };
   lang: string;        // the language the page is shown in: zh-Hans, zh-Hant, en or ja (i18n.ts)
-  langChoice: string;  // the person's own choice of it, or empty when it follows Windows
+  // The language the list shows as chosen: the person's own, else the one the installer recorded for
+  // the machine (the one in use), or empty when it follows Windows.
+  langChoice: string;
   monitors: Monitor[];
   fonts: { name: string; stored: string }[];
   devices: { id: string; name: string }[];

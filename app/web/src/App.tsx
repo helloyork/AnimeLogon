@@ -13,7 +13,7 @@ import { ComponentsPage } from './components/ComponentsPage';
 import { SetupPage } from './setup/SetupPage';
 import { send } from './native';
 import { t } from './i18n';
-import { goBack, onToast, setTab, useStore, type Tab } from './store';
+import { goBack, onToast, openLink, setTab, useStore, type Tab } from './store';
 import { darkTheme, lightTheme, useDark } from './theme';
 import { Button, cx, IconButton, Progress } from './ui/controls';
 import { Settings20Regular } from '@fluentui/react-icons';
@@ -81,6 +81,14 @@ function AppBar() {
         </nav>
       )}
       <BusyBar />
+      {/* A newer version is out: its release page, where a check found it answering just now; with
+          no such place, the settings' About, which says so. */}
+      {!s.setup && s.env.update.state === 'newer' && (
+        <Button size="sm" variant="primary" className="update"
+          onClick={() => (s.env.update.link ? openLink('updatePage') : setTab('settings'))}>
+          {t('update.available', { version: s.env.update.version })}
+        </Button>
+      )}
       {!s.setup && (
         <IconButton className={cx('gear', s.tab === 'settings' && 'on')} label={t('nav.settings')} icon={<Settings20Regular />}
           aria-current={s.tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')} />

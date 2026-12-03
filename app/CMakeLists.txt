@@ -75,6 +75,7 @@ animelogon_add_executable(app WIN32 LOCALES
         src/steam_workshop.cpp
         src/themepreview.cpp
         src/tray.cpp
+        src/updates.cpp
         src/traymenu.cpp
         src/webpreview.cpp
         src/workshop.cpp

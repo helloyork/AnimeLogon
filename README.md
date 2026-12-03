@@ -25,7 +25,7 @@ can place videos, widgets and other content on it.
 - ARM64 PCs: Windows 11
 - Administrator rights for installation
 - The Microsoft Edge WebView2 runtime for the AnimeLogon window. Windows 11 includes it;
-  on Windows 10 the installer says so if it is missing.
+  on Windows 10 the installer installs it if it is missing, which takes an internet connection.
 
 Windows N and KN editions are not supported.
 
@@ -57,8 +57,13 @@ switches between them at the interval you set (at least 5 minutes), after each l
 period. The sign-in screen background changes with them. Themes switch only while someone is signed in and the PC is
 unlocked.
 
-Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English or
-日本語. It follows Windows unless you choose one.
+Choose the display language in **Settings > General > Display language**: 简体中文, 繁體中文, English,
+日本語 or **Same as Windows**. Until you choose, it is the language the installer was shown in.
+
+Each time the AnimeLogon window opens, it asks GitHub and the GitCode mirror for the latest version,
+sending only the program's name and version. When a newer one is out, the window says so and links
+to its setup program on whichever of the two answers from your PC. Turn this off under
+**Settings > About > Check for updates**.
 
 AnimeLogon shows an icon in the system tray. Click it to open the settings; right-click it to
 switch between recently used themes. Under **System tray** in the settings, the icon can be hidden
@@ -82,8 +87,8 @@ and the number of themes in its menu changed.
   `%ProgramData%\AnimeLogon` on the drive Windows is on, and in `<drive>:\AnimeLogon\Library` on
   another drive. To use another drive, uninstall AnimeLogon and install it again on that drive.
   Themes the uninstall keeps stay on the drive they are on. Installed on another drive, AnimeLogon
-  also prepares a web wallpaper being imported there, in `<drive>:\AnimeLogon\Import\`, in a folder
-  of each account's own.
+  also prepares a web wallpaper or a theme package being imported there, in
+  `<drive>:\AnimeLogon\Import\`, in a folder of each account's own.
 - **Web wallpapers run web pages on the lock screen and the sign-in screen.** A web wallpaper's page,
   which may come from the internet as Wallpaper Engine's do, runs in `web.exe`, in a sandbox the lock
   screen starts for it: an app container with no network access and no access to files but its own,
@@ -94,6 +99,9 @@ and the number of themes in its menu changed.
   after a restart** is on by default: after a restart, such as for a Windows update, Windows no longer
   signs in and locks automatically. The setting is the Windows policy
   `DisableAutomaticRestartSignOn`; turning it off restores the value it had.
+- **The Microsoft Edge WebView2 runtime may be installed.** If Windows does not have it, the
+  installer downloads Microsoft's installer for it from `go.microsoft.com`, checks that Microsoft
+  signed it and runs it. Other apps use the runtime too, so uninstalling AnimeLogon leaves it.
 - **The system tray icon runs at sign-in.** The installer adds a startup entry for every account
   and uninstalling removes it. It can also be disabled under **Startup apps** in Task Manager.
 - **.altheme, .alcomp and .alplugin files open with AnimeLogon.** The installer registers the
@@ -240,14 +248,14 @@ the Steam edition (planned), `animelogon-steam.exe`, speaks the protocol in
 |---|---|
 | `C:\Program Files\AnimeLogon\`, or `<drive>:\AnimeLogon\` when installed on another drive | The programs, `uninstall.exe` and the third-party licences (`licenses\`). On another drive the installer makes this folder at the drive's root, only administrators can change it, and it holds the themes too (`Library\`). |
 | `web\` in the install folder | What draws web wallpapers: `web.exe` and the Chromium Embedded Framework runtime beside it, about 355 MB. Every app container may read it, as `web.exe` runs in one. |
-| `<drive>:\AnimeLogon\Import\`, when installed on another drive | Where a web wallpaper being imported is prepared, in a folder of each account's own that no other account can open or list. Each install empties it. Installed on the Windows drive, this is `%LOCALAPPDATA%\AnimeLogon\import\`. |
+| `<drive>:\AnimeLogon\Import\`, when installed on another drive | Where a web wallpaper or a theme package being imported is prepared, in a folder of each account's own that no other account can open or list. Each install empties it. Installed on the Windows drive, this is `%LOCALAPPDATA%\AnimeLogon\import\`. |
 | `%ProgramData%\AnimeLogon\web-runs\` (`<drive>:\AnimeLogon\Library\web-runs\` when installed on another drive) | What a web wallpaper's `web.exe` writes while it runs on the lock screen, a folder for each run, removed when the run ends. |
 | `%ProgramData%\AnimeLogon\settings.ini` | Machine-wide settings: the theme in use, multiple displays, the clock, sound, and the changes made to each theme. One `key = value` per line, holding only ids, choices and typed values, never a path or free text. The keys are described in [settings.h](common/include/animelogon/settings.h). |
 | `%ProgramData%\AnimeLogon\themes\`, `components\`, `wallpapers\` (`<drive>:\AnimeLogon\Library\…` when installed on another drive) | Imported themes, components and wallpapers, and the default theme's wallpaper, which the installer writes. Only administrators can write there, and AnimeLogon writes them in normalized form. |
 | `%ProgramData%\AnimeLogon\files\` (`<drive>:\AnimeLogon\Library\files\` when installed on another drive) | Sound, font, picture and video files chosen in the app for background music, greetings, text and web wallpapers' file settings, each kept once under the SHA-256 of its bytes (`<sha256>.wav`; `.ttf`, `.otf` or `.ttc` as the font file was; `.png`, `.jpg`, `.gif`, `.webp`, `.bmp`, `.mp4` or `.webm` as the picture or video was) with `<sha256>.ini` describing it. A font setting, and a web wallpaper's file setting, names a file by that SHA-256; only the web wallpaper's page ever opens a picture or a video there. Sound, picture and video files no theme uses any more are removed; font files stay, for every theme to use, until they are deleted under **Settings › Fonts**, and the themes that used one show the default font instead. Only administrators can write there. |
 | `%ProgramData%\AnimeLogon\stills\` (`<drive>:\AnimeLogon\Library\stills\` when installed on another drive) | For each theme that changes its scene's or web wallpaper's settings, a still of the scene or page drawn with them, `<theme id>-<hash>.bmp`, which the lock screen and the sign-in background show before the scene starts. The lock screen draws them itself; only administrators can write there. |
 | `%ProgramData%\AnimeLogon\plugins\`, `%ProgramData%\AnimeLogon\plugin-runs.ini` | What each installed plug-in's program keeps between screens, a folder for each of its themes (`plugins\<plug-in id>\<theme id>\`), and how each plug-in's program last ended on the lock screen. Written on the lock screen only. |
-| `%ProgramData%\AnimeLogon\scene-health.ini` | How each scene and web wallpaper has fared on the lock screen, `<wallpaper id>=<locks in a row it failed on>,<1 if it failed since someone was last at the desktop, else 0>`. One that failed shows its still until someone has been at the desktop; at 3, until another wallpaper has been shown in its place. Written by the lock screen. |
+| `%ProgramData%\AnimeLogon\scene-health.ini` | How each scene and web wallpaper has fared on the lock screen, `<wallpaper id>=<locks in a row it failed on>,<1 if it failed since someone was last at the desktop, else 0>,<time of the last failure>,<its reason>`. One that failed shows its still until someone has been at the desktop; at 3, until another wallpaper has been shown in its place, or **Try again** on the theme page has the next lock try it. Written by the lock screen; **Try again** takes the wallpaper's line out. |
 | `%ProgramData%\AnimeLogon\backend-health.ini` | How many times in a row each component's backend crashed or ran too long, `<component id>=<count>,<hash>`; at 3 it is not started again until the component changes. Written by the service. |
 | `%ProgramData%\AnimeLogon\frontend-health.ini` | The same for each component's frontend script. Written by the lock screen. |
 | `components\<component id>\keep.data` (in the components folder above) | What a component's frontend script keeps for the next lock screen (`keep`), for each of its placements. Only SYSTEM can read it; written by the lock screen, and removed with the component. |

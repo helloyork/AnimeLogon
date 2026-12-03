@@ -120,8 +120,9 @@ animelogon_add_executable(setup_preview WIN32 LOCALES
         ${PROJECT_SOURCE_DIR}/installer/src/payload.cpp
         ${PROJECT_SOURCE_DIR}/installer/src/restart.cpp
         ${PROJECT_SOURCE_DIR}/installer/src/assoc.cpp
+        ${PROJECT_SOURCE_DIR}/installer/src/webview2.cpp
     DESCRIPTION "AnimeLogon Setup Preview"
-    LIBS mfuuid ole32 oleaut32 shell32 comctl32 d2d1 dwrite dwmapi wbemuuid)
+    LIBS mfuuid ole32 oleaut32 shell32 comctl32 d2d1 dwrite dwmapi wbemuuid winhttp wintrust crypt32)
 # A console program, though its windows need the manifest of a windowed one (common controls 6).
 set_target_properties(setup_preview PROPERTIES WIN32_EXECUTABLE OFF)
 # The installer's list of what it installs (installer/CMakeLists.txt).
