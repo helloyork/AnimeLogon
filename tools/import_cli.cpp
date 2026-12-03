@@ -8,6 +8,10 @@
 //       or a new %LOCALAPPDATA%\AnimeLogon\import\<12 hex digits>, and prints that directory.
 //       The elevated helper then installs it: animelogon.exe --commit-package <dir> (or
 //       --commit-component <id> <dir>).
+//   import_cli web <folder> [<import dir>]
+//       The same for a web wallpaper's folder, into <drive>:\AnimeLogon\Import\<12 hex digits> when
+//       the library is on a drive of its own, as the settings window does; its still is drawn by
+//       the web\web.exe beside this program.
 //   import_cli export <theme id> <out.altheme>
 //       Exports an installed theme with this machine's settings.ini overrides, as the settings
 //       window does. A video wallpaper with sound goes in as one MP4 with its H.264 track and
@@ -39,6 +43,7 @@
 #include "../config/src/staging.h"
 #include "../config/src/sceneimport.h"
 #include "../config/src/store.h"
+#include "../config/src/webimport.h"
 
 using namespace animelogon;
 
@@ -46,7 +51,7 @@ namespace {
 
 int Usage() {
     std::fwprintf(stderr,
-                  L"usage: import_cli media|package|component <file> [<import dir>]\n"
+                  L"usage: import_cli media|package|component|web <file or folder> [<import dir>]\n"
                   L"       import_cli export <theme id> <out.altheme>\n"
                   L"       import_cli commit <import dir> <data dir>\n"
                   L"       import_cli export-from <data dir> <theme id> <out.altheme> [<instance>.<key>=<value> ...]\n");
@@ -59,7 +64,7 @@ int Refused(const std::wstring &why) {
 }
 
 int Stage(const std::wstring &what, const std::wstring &file, std::wstring dir) {
-    if (dir.empty()) dir = staging::NewImportDir();
+    if (dir.empty()) dir = staging::NewImportDir(what == L"web");
     else CreateDirectoryW(dir.c_str(), nullptr);
     if (dir.empty()) return Refused(L"no import directory");
     std::atomic<bool> cancel{false};
@@ -73,6 +78,7 @@ int Stage(const std::wstring &what, const std::wstring &file, std::wstring dir) 
     if (what == L"media") r = staging::Media(file, dir, cancel, progress);
     else if (what == L"package") r = staging::Package(file, dir, cancel, progress);
     else if (what == L"scene") r = staging::Scene(file, dir, cancel, progress);
+    else if (what == L"web") r = staging::Web(file, false, dir, cancel, progress);
     else r = staging::Component(file, dir);
     if (!r.ok) {
         secure::RemoveTree(dir);
@@ -92,7 +98,7 @@ int wmain(int argc, wchar_t **argv) {
     // Media Foundation for videos, WIC for pictures; both want COM.
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     int code = 2;
-    if ((what == L"media" || what == L"package" || what == L"component" || what == L"scene") && argc <= 4) {
+    if ((what == L"media" || what == L"package" || what == L"component" || what == L"scene" || what == L"web") && argc <= 4) {
         code = Stage(what, argv[2], argc == 4 ? argv[3] : L"");
     } else if (what == L"export" && argc == 4) {
         std::wstring error;

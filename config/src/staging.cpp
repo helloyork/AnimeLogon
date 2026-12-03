@@ -337,7 +337,7 @@ std::wstring NewImportDir(bool onInstallDrive) {
         // someone else put there; what is made in it here is this user's alone (CREATOR OWNER). Where
         // there is none, or this user may not make a folder in it, the import goes to the profile.
         const std::wstring library = library::Dir();
-        const std::wstring base = library.substr(0, library.find_last_of(L'\\')) + L"\\Import";
+        const std::wstring base = library::ImportIn(library.substr(0, library.find_last_of(L'\\')));
         const DWORD attributes = GetFileAttributesW(base.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) &&
             !(attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {

@@ -647,6 +647,8 @@
   "install.step.stop": "実行中のサービスを停止しています",
   "install.step.turn_on": "Windows のロック画面をオフにしてサービスを開始しています",
   "install.step.wallpaper": "既定の壁紙を書き込んでいます",
+  "install.step.warm": "Web 壁紙のランタイムを準備しています",
+  "install.step.web": "Web 壁紙のランタイムを書き込んでいます",
 
   "kind.builtin": "組み込みの背景",
   "kind.image": "画像",

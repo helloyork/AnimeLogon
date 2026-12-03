@@ -15,25 +15,29 @@ defaults:
     shell: pwsh
 
 jobs:
-  release:
+  # ARM64 first, in a job of its own: the x64 build's install.exe carries the ARM64 programs and web
+  # wallpaper runtime as well as its own and installs whichever the machine runs
+  # (installer/CMakeLists.txt). Each build takes about half an hour, so one job building both would
+  # run into its limit. Tags are made on master, whose commits the Build workflow has already built
+  # and tested, so the tests and tools are left out here.
+  arm64:
+    name: arm64
     runs-on: windows-latest
-    # Two builds one after the other; anything stuck is ended well before GitHub's six hours.
+    # Anything stuck is ended well before GitHub's six hours.
     timeout-minutes: 60
     env:
       TAG: ${{ github.ref_name }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      suffix: ${{ steps.version.outputs.suffix }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
-
-      # The settings app's page is bundled with esbuild (app/web).
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/web/package-lock.json
 
       # v1.1.0-beta1 is version 1.1.0 with the suffix -beta1. The numbers must be the ones in
       # CMakeLists.txt, so that a tag cannot ship programs that carry another version.
       - name: Read the version from the tag
+        id: version
         run: |
           if ($env:TAG -notmatch '^v(\d+\.\d+\.\d+)(-[0-9A-Za-z.]+)?$') {
             throw "Tag $env:TAG is not v<major>.<minor>.<patch> with an optional -<suffix>"
@@ -42,38 +46,99 @@ jobs:
           $suffix = "$($Matches[2])"
           $project = (Select-String -Path CMakeLists.txt -Pattern 'project\(AnimeLogon VERSION (\d+\.\d+\.\d+)').Matches[0].Groups[1].Value
           if ($project -ne $numbers) { throw "Tag $env:TAG does not match version $project in CMakeLists.txt" }
-          "VERSION=$numbers$suffix" >> $env:GITHUB_ENV
-          "SUFFIX=$suffix" >> $env:GITHUB_ENV
-          "PRERELEASE=$(if ($suffix) { 'true' } else { 'false' })" >> $env:GITHUB_ENV
+          "version=$numbers$suffix" >> $env:GITHUB_OUTPUT
+          "suffix=$suffix" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($suffix) { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
 
-      # ARM64 first: the x64 build's install.exe carries the ARM64 programs as well as its own and
-      # installs whichever the machine runs (installer/CMakeLists.txt). Tags are made on master,
-      # whose commits the Build workflow has already built and tested, so the tests and tools are
-      # left out here.
+      # The settings app's page is bundled with esbuild (app/web).
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      # The CEF runtime web wallpapers run on (cmake/CefRuntime.cmake), shared with the Build workflow.
+      - uses: actions/cache@v6
+        with:
+          path: cef-downloads
+          key: cef-arm64-${{ hashFiles('cmake/CefRuntime.cmake') }}
+
       - name: Build
         run: |
-          $common = @('-DBUILD_TESTING=OFF', "-DANIMELOGON_BUILD=${{ github.run_number }}", "-DANIMELOGON_VERSION_SUFFIX=$env:SUFFIX")
-          cmake --preset arm64 @common
+          cmake --preset arm64 -DBUILD_TESTING=OFF "-DANIMELOGON_BUILD=${{ github.run_number }}" "-DANIMELOGON_VERSION_SUFFIX=${{ steps.version.outputs.suffix }}" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset arm64-release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $arm64 = (Resolve-Path build/arm64/bin/Release).Path
-          cmake --preset x64 @common "-DANIMELOGON_ARM64_PAYLOAD_DIR=$arm64"
+
+      # What install.exe carries for ARM64, and the programs' symbols, for the x64 job.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arm64-release
+          path: |
+            build/arm64/bin/Release/overlay.exe
+            build/arm64/bin/Release/launcher.exe
+            build/arm64/bin/Release/animelogon.exe
+            build/arm64/bin/Release/scene.exe
+            build/arm64/bin/Release/backend.exe
+            build/arm64/bin/Release/fetcher.exe
+            build/arm64/bin/Release/frontend.exe
+            build/arm64/bin/Release/parser.exe
+            build/arm64/bin/Release/WebView2Loader.dll
+            build/arm64/bin/Release/uninstall.exe
+            build/arm64/bin/Release/web/
+            build/arm64/bin/Release/*.pdb
+          retention-days: 1
+          if-no-files-found: error
+
+  x64:
+    name: x64
+    needs: arm64
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.arm64.outputs.version }}
+      SUFFIX: ${{ needs.arm64.outputs.suffix }}
+      PRERELEASE: ${{ needs.arm64.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/web/package-lock.json
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: arm64-release
+          path: arm64-release
+
+      - uses: actions/cache@v6
+        with:
+          path: cef-downloads
+          key: cef-x64-${{ hashFiles('cmake/CefRuntime.cmake') }}
+
+      - name: Build
+        run: |
+          $arm64 = (Resolve-Path arm64-release).Path
+          cmake --preset x64 -DBUILD_TESTING=OFF "-DANIMELOGON_BUILD=${{ github.run_number }}" "-DANIMELOGON_VERSION_SUFFIX=$env:SUFFIX" "-DANIMELOGON_ARM64_PAYLOAD_DIR=$arm64" -DANIMELOGON_WEB_RUNTIME=ON "-DANIMELOGON_CEF_DOWNLOADS=$($env:GITHUB_WORKSPACE -replace '\\', '/')/cef-downloads"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build --preset x64-release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # One setup program: install.exe carries every file it installs for both architectures, the
-      # licences included. Beside it, the programs' symbols of both architectures in one zip, so
-      # that anyone can read a crash reported against this release; the project is open source,
-      # so they are published with it. The log lists every file's SHA-256, as SHA256SUMS.txt does.
+      # licences and the web wallpaper runtimes included. Beside it, the programs' symbols of both
+      # architectures in one zip, so that anyone can read a crash reported against this release;
+      # the project is open source, so they are published with it. The log lists every file's
+      # SHA-256, as SHA256SUMS.txt does.
       - name: Package
         run: |
           $dist = (New-Item -ItemType Directory -Force dist).FullName
           Copy-Item build/x64/bin/Release/install.exe (Join-Path $dist "AnimeLogon-$env:VERSION-setup.exe") -ErrorAction Stop
-          foreach ($arch in 'x64', 'arm64') {
-            $to = (New-Item -ItemType Directory -Force "symbols/$arch").FullName
-            Copy-Item "build/$arch/bin/Release/*.pdb" $to -ErrorAction Stop
+          foreach ($arch in @{ name = 'x64'; from = 'build/x64/bin/Release' }, @{ name = 'arm64'; from = 'arm64-release' }) {
+            $to = (New-Item -ItemType Directory -Force "symbols/$($arch.name)").FullName
+            Copy-Item "$($arch.from)/*.pdb", "$($arch.from)/web/*.pdb" $to -ErrorAction Stop
           }
           Compress-Archive -Path symbols/* -DestinationPath (Join-Path $dist "AnimeLogon-$env:VERSION-symbols.zip") -ErrorAction Stop
           Get-ChildItem $dist -File | Where-Object Name -ne SHA256SUMS.txt | ForEach-Object {

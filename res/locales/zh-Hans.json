@@ -647,6 +647,8 @@
   "install.step.stop": "停止正在运行的服务",
   "install.step.turn_on": "关闭 Windows 锁屏并启动服务",
   "install.step.wallpaper": "写入默认壁纸",
+  "install.step.warm": "准备网页壁纸运行库",
+  "install.step.web": "写入网页壁纸运行库",
 
   "kind.builtin": "内置背景",
   "kind.image": "图片",

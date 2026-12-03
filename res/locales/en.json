@@ -647,6 +647,8 @@
   "install.step.stop": "Stopping the running service",
   "install.step.turn_on": "Turning off the Windows lock screen and starting the service",
   "install.step.wallpaper": "Writing the default wallpaper",
+  "install.step.warm": "Preparing the web wallpaper runtime",
+  "install.step.web": "Writing the web wallpaper runtime",
 
   "kind.builtin": "Built-in background",
   "kind.image": "Picture",

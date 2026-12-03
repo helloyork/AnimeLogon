@@ -477,6 +477,52 @@ std::string Token() {
     return text;
 }
 
+// web.exe --warm, which the installer runs once after writing the runtime: every file beside this
+// program is read through, and each library mapped as an executable image -- as Windows maps it to
+// run it, but with nothing of it run (DONT_RESOLVE_DLL_REFERENCES: no entry point, no imports) --
+// with every page of it touched. The first such mapping of libcef.dll is what is slow: in a
+// virtual machine 8-10 s, against half a second for every later one, and the same in this process
+// as in the sandbox's, while reading the file or mapping it as data does not make it quicker. Done
+// here, it happens while installing rather than while the logon screen waits for the first web
+// wallpaper. Nothing of Chromium starts, and the process ends.
+int Warm() {
+    wchar_t self[MAX_PATH];
+    const DWORD length = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (!length || length >= MAX_PATH) return kBadArguments;
+    const std::wstring dir(self, wcsrchr(self, L'\\'));
+    std::vector<char> buffer(1 << 20);
+    for (const std::wstring &d : {dir, dir + L"\\locales"}) {
+        WIN32_FIND_DATAW fd;
+        HANDLE found = FindFirstFileW((d + L"\\*").c_str(), &fd);
+        if (found == INVALID_HANDLE_VALUE) continue;
+        do {
+            const std::wstring name = fd.cFileName;
+            if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            const std::wstring path = d + L"\\" + name;
+            HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+            if (f != INVALID_HANDLE_VALUE) {
+                DWORD got = 0;
+                while (ReadFile(f, buffer.data(), (DWORD)buffer.size(), &got, nullptr) && got) {}
+                CloseHandle(f);
+            }
+            if (name.size() > 4 && _wcsicmp(name.c_str() + name.size() - 4, L".dll") == 0) {
+                if (HMODULE m = LoadLibraryExW(path.c_str(), nullptr, DONT_RESOLVE_DLL_REFERENCES)) {
+                    const auto *base = reinterpret_cast<const volatile BYTE *>(m);
+                    const auto *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(m);
+                    const auto *nt = reinterpret_cast<const IMAGE_NT_HEADERS *>(reinterpret_cast<const BYTE *>(m) + dos->e_lfanew);
+                    BYTE seen = 0;
+                    for (DWORD at = 0; at < nt->OptionalHeader.SizeOfImage; at += 4096) seen ^= base[at];
+                    (void)seen;
+                    FreeLibrary(m);
+                }
+            }
+        } while (FindNextFileW(found, &fd));
+        FindClose(found);
+    }
+    return 0;
+}
+
 // The properties the parent wrote before the start, for the shim; later changes go through Tend.
 std::string StartingProperties() {
     std::string json;
@@ -490,6 +536,7 @@ std::string StartingProperties() {
 }  // namespace
 
 int APIENTRY wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int) {
+    if (__argc == 2 && wcscmp(__wargv[1], L"--warm") == 0) return Warm();
     // Before anything in libcef.dll runs, in every process this program is.
     if (!animelogon::web::PipesUnderLocal()) return kNoChromium;
     CefMainArgs args(instance);

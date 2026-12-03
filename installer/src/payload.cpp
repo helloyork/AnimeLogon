@@ -1,6 +1,10 @@
 #include "payload.h"
 
+#include <compressapi.h>
+
 #include <algorithm>
+
+#pragma comment(lib, "cabinet.lib")
 
 namespace payload {
 
@@ -64,8 +68,18 @@ namespace {
 
 const File *Find(const wchar_t *name, USHORT machine) {
     for (const File &f : Files())
-        if (_wcsicmp(f.name, name) == 0 && (f.kind != Kind::Program || f.machine == machine)) return &f;
+        if (_wcsicmp(f.name, name) == 0 && (f.machine == 0 || f.machine == machine)) return &f;
     return nullptr;
+}
+
+// Unpacks `packed` into exactly `room` bytes at `into`.
+bool Unpack(const void *packed, DWORD size, void *into, unsigned long long room) {
+    DECOMPRESSOR_HANDLE d = nullptr;
+    if (!CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &d)) return false;
+    SIZE_T got = 0;
+    const bool ok = Decompress(d, packed, size, into, (SIZE_T)room, &got) && got == room;
+    CloseDecompressor(d);
+    return ok;
 }
 
 bool Resource(HMODULE module, int id, const void **data, DWORD *size) {
@@ -119,17 +133,72 @@ bool Has(const wchar_t *name, USHORT machine) {
     return Bytes(name, machine, &data, &size);
 }
 
-DWORD Write(const wchar_t *name, USHORT machine, const std::wstring &path) {
+std::vector<const File *> Runtime(USHORT machine, HMODULE module) {
+    std::vector<const File *> files;
+    for (const File &f : Files()) {
+        if (f.kind != Kind::Runtime || f.machine != machine) continue;
+        const void *data = nullptr;
+        DWORD size = 0;
+        if (!Resource(module, f.id, &data, &size)) return {};
+        files.push_back(&f);
+    }
+    return files;
+}
+
+unsigned long long UnpackedSize(const void *packed, DWORD size) {
+    DECOMPRESSOR_HANDLE d = nullptr;
+    if (!packed || !CreateDecompressor(COMPRESS_ALGORITHM_LZMS, nullptr, &d)) return 0;
+    // Given no room, the API reports the size the data's own header gives.
+    SIZE_T needed = 0;
+    const BOOL ok = Decompress(d, packed, size, nullptr, 0, &needed);
+    const DWORD e = GetLastError();
+    CloseDecompressor(d);
+    return !ok && e == ERROR_INSUFFICIENT_BUFFER ? needed : 0;
+}
+
+bool Unpacked(const wchar_t *name, USHORT machine, std::vector<BYTE> *bytes, HMODULE module) {
+    bytes->clear();
+    const File *f = Find(name, machine);
     const void *data = nullptr;
     DWORD size = 0;
-    if (!Bytes(name, machine, &data, &size)) return ERROR_FILE_NOT_FOUND;
+    if (!f || !Resource(module, f->id, &data, &size)) return false;
+    if (!f->packed) {
+        bytes->assign(static_cast<const BYTE *>(data), static_cast<const BYTE *>(data) + size);
+        return true;
+    }
+    const unsigned long long room = UnpackedSize(data, size);
+    if (!room || room > (1ull << 31)) return false;
+    bytes->resize((size_t)room);
+    if (Unpack(data, size, bytes->data(), room)) return true;
+    bytes->clear();
+    return false;
+}
+
+DWORD Write(const wchar_t *name, USHORT machine, const std::wstring &path) {
+    const File *f = Find(name, machine);
+    const void *data = nullptr;
+    DWORD size = 0;
+    if (!f || !Resource(nullptr, f->id, &data, &size)) return ERROR_FILE_NOT_FOUND;
+    const unsigned long long room = f->packed ? UnpackedSize(data, size) : size;
+    if (f->packed && !room) return ERROR_INVALID_DATA;
     // Written fresh, so nothing comes along that a copy would carry over (the zone a download
     // was marked with, an old file's ACL).
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return GetLastError();
-    DWORD wrote = 0;
-    const BOOL ok = WriteFile(h, data, size, &wrote, nullptr) && wrote == size;
-    const DWORD e = ok ? ERROR_SUCCESS : GetLastError();
+    DWORD e = ERROR_SUCCESS;
+    if (!f->packed) {
+        DWORD wrote = 0;
+        if (!WriteFile(h, data, size, &wrote, nullptr) || wrote != size) e = GetLastError();
+    } else {
+        // Unpacked straight into the file through a mapping of its full size: libcef.dll alone is
+        // some 280 MB, which need not be held in memory a second time.
+        HANDLE map = CreateFileMappingW(h, nullptr, PAGE_READWRITE, (DWORD)(room >> 32), (DWORD)room, nullptr);
+        void *view = map ? MapViewOfFile(map, FILE_MAP_WRITE, 0, 0, (SIZE_T)room) : nullptr;
+        if (!view) e = GetLastError();
+        else if (!Unpack(data, size, view, room)) e = ERROR_INVALID_DATA;
+        if (view) UnmapViewOfFile(view);
+        if (map) CloseHandle(map);
+    }
     CloseHandle(h);
     if (e != ERROR_SUCCESS) DeleteFileW(path.c_str());
     return e;
@@ -138,10 +207,10 @@ DWORD Write(const wchar_t *name, USHORT machine, const std::wstring &path) {
 unsigned long long TotalBytes(USHORT machine) {
     unsigned long long total = 0;
     for (const File &f : Files()) {
-        if (f.kind == Kind::Program && f.machine != machine) continue;
+        if (f.machine != 0 && f.machine != machine) continue;
         const void *data = nullptr;
         DWORD size = 0;
-        if (Resource(nullptr, f.id, &data, &size)) total += size;
+        if (Resource(nullptr, f.id, &data, &size)) total += f.packed ? UnpackedSize(data, size) : size;
     }
     return total;
 }

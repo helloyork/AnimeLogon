@@ -3,9 +3,11 @@
 # It is not in the repository (vendor/cef/README.md). With ANIMELOGON_WEB_RUNTIME on, configuring
 # takes the CEF minimal distribution for the build's architecture -- from ANIMELOGON_CEF_DOWNLOADS
 # when it is already there, otherwise downloaded from CEF's build server -- checks its SHA-256,
-# and unpacks the runtime files into the build directory once. animelogon_web_runtime(<target>)
-# then copies them beside the target after every build. Without it web.exe still builds; what
-# runs it (the tests that start it, the installer) finds no runtime and says so.
+# and unpacks the runtime files into the build directory once, and CEF's licence and Chromium's
+# credits beside them. animelogon_web_runtime(<target>) then copies the runtime beside the target
+# after every build, and install.exe carries it with the notices (installer/CMakeLists.txt).
+# Without it web.exe still builds; the tests that start it say they were skipped, and install.exe
+# installs no runtime.
 option(ANIMELOGON_WEB_RUNTIME "Fetch the CEF runtime web wallpapers run on" OFF)
 set(ANIMELOGON_CEF_DOWNLOADS "${PROJECT_BINARY_DIR}/cef-downloads" CACHE PATH
     "Where CEF distributions are downloaded to, or already are")
@@ -13,7 +15,7 @@ set(ANIMELOGON_CEF_DOWNLOADS "${PROJECT_BINARY_DIR}/cef-downloads" CACHE PATH
 set(ANIMELOGON_CEF_VERSION "150.0.25+g326fdac+chromium-150.0.7871.290")
 # SHA-256 of each architecture's minimal distribution. Empty: not pinned, so not fetched.
 set(cef_sha256_x64 "a07d1cc919bf21c7ac7567592c3efc219cc7da30a69ad1903fc1cfed687b0d20")
-set(cef_sha256_arm64 "")
+set(cef_sha256_arm64 "913560760a2e4de6d853325e415d55cdb40d77d0354bf13c78d4f631bcb68480")
 set(cef_platform_x64 windows64)
 set(cef_platform_arm64 windowsarm64)
 
@@ -26,8 +28,21 @@ set(ANIMELOGON_CEF_RUNTIME_FILES
     Release/vk_swiftshader.dll Release/vk_swiftshader_icd.json Release/vulkan-1.dll
     Resources/chrome_100_percent.pak Resources/chrome_200_percent.pak Resources/resources.pak
     Resources/icudtl.dat Resources/locales/en-US.pak Resources/locales/zh-CN.pak)
+# The same, named as they lie beside web.exe.
+set(ANIMELOGON_CEF_RUNTIME_NAMES)
+foreach(f ${ANIMELOGON_CEF_RUNTIME_FILES})
+    string(REGEX REPLACE "^(Release|Resources)/" "" to ${f})
+    list(APPEND ANIMELOGON_CEF_RUNTIME_NAMES ${to})
+endforeach()
+# The notices that go with it: CEF's licence and Chromium's third-party credits, which the
+# installer puts among the other licences.
+set(ANIMELOGON_CEF_NOTICES LICENSE.txt CREDITS.html)
+# What an unpacked distribution holds: bump it when the files taken out of it change, so that
+# a build directory unpacked before takes them out again.
+set(cef_layout 2)
 
 set(ANIMELOGON_CEF_RUNTIME_DIR "")
+set(ANIMELOGON_CEF_NOTICES_DIR "")
 if(ANIMELOGON_WEB_RUNTIME)
     string(TOLOWER "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}" arch)
     set(sha ${cef_sha256_${arch}})
@@ -42,7 +57,7 @@ if(ANIMELOGON_WEB_RUNTIME)
     if(EXISTS ${stamp})
         file(READ ${stamp} have)
     endif()
-    if(NOT have STREQUAL sha)
+    if(NOT have STREQUAL "${sha} ${cef_layout}")
         if(EXISTS ${archive})
             file(SHA256 ${archive} found)
             if(NOT found STREQUAL sha)
@@ -60,7 +75,7 @@ if(ANIMELOGON_WEB_RUNTIME)
         endif()
         file(REMOVE_RECURSE ${unpacked})
         set(patterns)
-        foreach(f ${ANIMELOGON_CEF_RUNTIME_FILES})
+        foreach(f ${ANIMELOGON_CEF_RUNTIME_FILES} ${ANIMELOGON_CEF_NOTICES})
             list(APPEND patterns "${name}/${f}")
         endforeach()
         file(ARCHIVE_EXTRACT INPUT ${archive} DESTINATION "${unpacked}/archive" PATTERNS ${patterns})
@@ -70,10 +85,15 @@ if(ANIMELOGON_WEB_RUNTIME)
             file(MAKE_DIRECTORY ${dir})
             file(RENAME "${unpacked}/archive/${name}/${f}" "${unpacked}/files/${to}")
         endforeach()
+        file(MAKE_DIRECTORY "${unpacked}/notices")
+        foreach(f ${ANIMELOGON_CEF_NOTICES})
+            file(RENAME "${unpacked}/archive/${name}/${f}" "${unpacked}/notices/${f}")
+        endforeach()
         file(REMOVE_RECURSE "${unpacked}/archive")
-        file(WRITE ${stamp} ${sha})
+        file(WRITE ${stamp} "${sha} ${cef_layout}")
     endif()
     set(ANIMELOGON_CEF_RUNTIME_DIR "${unpacked}/files")
+    set(ANIMELOGON_CEF_NOTICES_DIR "${unpacked}/notices")
 endif()
 
 # Copies the runtime beside `target` after it is built. Nothing when the runtime was not fetched.

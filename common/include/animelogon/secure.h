@@ -20,6 +20,11 @@ constexpr const wchar_t *kPrivateFileSddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
 // plugin's engine, which the settings app starts for its preview). Still nobody but
 // Administrators and SYSTEM may change it.
 constexpr const wchar_t *kProgramFileSddl = L"O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;0x1200a9;;;BU)";
+// A directory Users may make folders in and do nothing else with: not list it, not open what
+// another made. Each folder made in it is its maker's alone, and administrators' (CREATOR OWNER).
+// 0x1000a4 is SYNCHRONIZE, FILE_READ_ATTRIBUTES, FILE_TRAVERSE and FILE_ADD_SUBDIRECTORY. For
+// library::ImportIn.
+constexpr const wchar_t *kImportDirSddl = L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x1000a4;;;BU)(A;OICIIO;FA;;;CO)";
 
 // True when the owner is SYSTEM, Administrators or TrustedInstaller, no other account may
 // write the file or replace it, and none of it is a reparse point. For anything inside
@@ -38,9 +43,10 @@ bool RootIsOpen(const std::wstring &root, std::wstring *who);
 // whatever its DACL. For settings.ini, which Users may rewrite but never create.
 bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why);
 
-// Elevated callers only. Creates `dir` (and parents) or takes it back, then applies kDirSddl.
-// A directory someone else could change is emptied first, without following links.
-DWORD SecureDirectory(const std::wstring &dir);
+// Elevated callers only. Creates `dir` (and parents) or takes it back, then applies `sddl`.
+// A directory someone else could change is emptied first, without following links -- with
+// kImportDirSddl, which lets Users add to it, every time.
+DWORD SecureDirectory(const std::wstring &dir, const wchar_t *sddl = kDirSddl);
 
 // Adds a Users read+write ACE to an existing file, so the unelevated settings app can edit
 // it. For settings.ini only, which holds ids and enums the SYSTEM side never treats as a

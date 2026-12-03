@@ -647,6 +647,8 @@
   "install.step.stop": "停止執行中的服務",
   "install.step.turn_on": "關閉 Windows 鎖定畫面並啟動服務",
   "install.step.wallpaper": "寫入預設桌布",
+  "install.step.warm": "準備網頁桌布執行環境",
+  "install.step.web": "寫入網頁桌布執行環境",
 
   "kind.builtin": "內建背景",
   "kind.image": "圖片",

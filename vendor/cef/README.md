@@ -16,12 +16,17 @@ Taken from the Windows x64 minimal distribution,
 | `libcef.def` | the named exports of `Release/libcef.dll` |
 
 The build makes the import library for its own architecture from `libcef.def` (`lib.exe /def`), so
-the ARM64 build needs no ARM64 files here: libcef.dll exports the same C functions on both.
+the ARM64 build needs no ARM64 files here: libcef.dll exports the same C functions on both. Its
+runtime comes from the Windows ARM64 minimal distribution,
+`cef_binary_150.0.25+g326fdac+chromium-150.0.7871.290_windowsarm64_minimal.tar.bz2` (SHA-256
+`913560760a2e4de6d853325e415d55cdb40d77d0354bf13c78d4f631bcb68480`).
 
 The runtime (`libcef.dll` and the files beside it) is not in the repository. `cmake/CefRuntime.cmake`
 names the distribution of each architecture with its hash, downloads it when a build is configured
 with `-DANIMELOGON_WEB_RUNTIME=ON` (or takes it from `ANIMELOGON_CEF_DOWNLOADS`), and copies the
-files web.exe needs beside it.
+files web.exe needs beside it. `install.exe` carries them compressed and installs them in `web\`,
+with the distribution's `LICENSE.txt` and `CREDITS.html` (Chromium's third-party notices) as
+`licenses\CEF.txt` and `licenses\CREDITS.html`.
 
 ## Updating
 
