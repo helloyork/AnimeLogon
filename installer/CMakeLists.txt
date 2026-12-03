@@ -23,6 +23,7 @@ set(payload_documents
     "licenses/WebView2-NOTICE.txt"   "${PROJECT_SOURCE_DIR}/vendor/webview2/NOTICE"
     "licenses/ThorVG.txt"            "${PROJECT_SOURCE_DIR}/vendor/thorvg/LICENSE"
     "licenses/RapidJSON.txt"         "${PROJECT_SOURCE_DIR}/vendor/thorvg/src/loaders/lottie/rapidjson/LICENSE"
+    "licenses/DirectXTex.txt"        "${PROJECT_SOURCE_DIR}/vendor/directxtex/LICENSE"
     "licenses/Lua.txt"               "${PROJECT_SOURCE_DIR}/vendor/lua/LICENSE"
     "licenses/Yoga.txt"              "${PROJECT_SOURCE_DIR}/vendor/yoga/LICENSE"
     "licenses/PublicSuffixList.txt"  "${PROJECT_SOURCE_DIR}/vendor/psl/LICENSE"
