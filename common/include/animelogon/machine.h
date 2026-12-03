@@ -73,10 +73,8 @@ bool ClearPausedMarker();
 std::wstring InstallDir();        // from HKLM\SOFTWARE\AnimeLogon, empty if not installed
 DWORD WriteInstallRecord(const std::wstring &dir);
 // Removes HKLM\SOFTWARE\AnimeLogon; `keepRestore` keeps the recorded originals of a
-// restore that failed, so a later install and uninstall can still put them back, and
-// `keepLanguage` the language the installer was shown in (i18n::MachineChoice), for an uninstall
-// that keeps the data: installing again, even quietly, then speaks it as before.
-DWORD RemoveInstallRecord(bool keepRestore = false, bool keepLanguage = false);
+// restore that failed, so a later install and uninstall can still put them back.
+DWORD RemoveInstallRecord(bool keepRestore = false);
 
 bool IsElevated();
 

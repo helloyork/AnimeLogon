@@ -9,8 +9,8 @@
 //
 // Which language: the person's own choice in the settings app (HKCU\Software\AnimeLogon), which
 // may be to follow Windows, else the one picked in the installer for the machine
-// (HKLM\SOFTWARE\AnimeLogon, kept by an uninstall that keeps the data), else the first of
-// Windows' display languages that AnimeLogon has, else English. The lock screen itself is not
+// (HKLM\SOFTWARE\AnimeLogon, or after an uninstall that kept the data, the copy it kept), else the
+// first of Windows' display languages that AnimeLogon has, else English. The lock screen itself is not
 // translated here: its clock follows its own language setting, and a theme's words are its own.
 #pragma once
 
@@ -46,6 +46,11 @@ std::wstring UserChoice();
 DWORD SetUserChoice(const std::wstring &tag);  // a tag, kFollowWindows, or empty to clear it
 std::wstring MachineChoice();
 DWORD SetMachineChoice(const std::wstring &tag);
+// The machine's choice as an uninstall that kept the data kept it, the registry key going with the
+// install record: installer-language.txt in the data folder, administrators-only, which the next
+// install takes back and deletes. Empty when there is none or it names no language.
+std::wstring KeptMachineChoicePath();
+std::wstring KeptMachineChoice();
 
 // The person's choice when it is "follow Windows": stored as such, because an empty choice means
 // "none yet" and takes the machine's, which may not be Windows' own language.
@@ -58,7 +63,7 @@ bool Resolve(const std::wstring &user, const std::wstring &machine, Lang *lang);
 // "follow Windows". With no choice of the person's this is the machine's, the language in use.
 std::wstring ShownChoice(const std::wstring &user, const std::wstring &machine);
 
-// The person's choice, else the machine's, else the system's.
+// The person's choice, else the machine's (or the kept copy of it), else the system's.
 Lang Preferred();
 
 // Makes `lang` the language Tr reads, loading its strings from this module's resources (or from

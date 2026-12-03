@@ -529,8 +529,8 @@ DWORD WriteInstallRecord(const std::wstring &dir) {
     return WriteString(paths::kRegistryKey, L"InstallDir", dir);
 }
 
-DWORD RemoveInstallRecord(bool keepRestore, bool keepLanguage) {
-    if (!keepRestore && !keepLanguage) {
+DWORD RemoveInstallRecord(bool keepRestore) {
+    if (!keepRestore) {
         const LSTATUS e = RegDeleteTreeW(HKEY_LOCAL_MACHINE, paths::kRegistryKey);
         return e == ERROR_FILE_NOT_FOUND ? ERROR_SUCCESS : (DWORD)e;
     }
@@ -539,22 +539,18 @@ DWORD RemoveInstallRecord(bool keepRestore, bool keepLanguage) {
                               KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_ENUMERATE_SUB_KEYS | DELETE | KEY_WOW64_64KEY, &h);
     if (e == ERROR_FILE_NOT_FOUND) return ERROR_SUCCESS;
     if (e != ERROR_SUCCESS) return (DWORD)e;
-    // Names first, then deletions, so the enumeration is not disturbed. "Language" is the value
-    // i18n::MachineChoice reads: the language the installer was shown in.
+    // Names first, then deletions, so the enumeration is not disturbed.
     std::vector<std::wstring> keys, values;
-    size_t kept = 0;
     wchar_t name[256];
     for (DWORD i = 0;; ++i) {
         DWORD n = ARRAYSIZE(name);
         if (RegEnumKeyExW(h, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
-        if (keepRestore && _wcsicmp(name, L"Restore") == 0) ++kept;
-        else keys.push_back(name);
+        if (_wcsicmp(name, L"Restore") != 0) keys.push_back(name);
     }
     for (DWORD i = 0;; ++i) {
         DWORD n = ARRAYSIZE(name);
         if (RegEnumValueW(h, i, name, &n, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
-        if (keepLanguage && _wcsicmp(name, L"Language") == 0) ++kept;
-        else values.push_back(name);
+        values.push_back(name);
     }
     DWORD first = ERROR_SUCCESS;
     for (const std::wstring &k : keys) {
@@ -566,11 +562,6 @@ DWORD RemoveInstallRecord(bool keepRestore, bool keepLanguage) {
         if (e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND && first == ERROR_SUCCESS) first = (DWORD)e;
     }
     RegCloseKey(h);
-    // Nothing to keep after all: the key goes too, as it does when nothing is kept.
-    if (!kept && first == ERROR_SUCCESS) {
-        e = RegDeleteKeyExW(HKEY_LOCAL_MACHINE, paths::kRegistryKey, KEY_WOW64_64KEY, 0);
-        if (e != ERROR_SUCCESS && e != ERROR_FILE_NOT_FOUND) first = (DWORD)e;
-    }
     return first;
 }
 

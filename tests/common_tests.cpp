@@ -292,6 +292,32 @@ TEST(FollowingWindowsOutranksTheInstallersLanguage) {
     CHECK(i18n::ShownChoice(L"", L"").empty());
 }
 
+TEST(TheInstallersLanguageKeptByAnUninstallIsReadBack) {
+    // In a sandbox, whose data folder stands in for %ProgramData%\AnimeLogon.
+    wchar_t temp[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, temp);
+    const std::wstring box = std::wstring(temp) + L"kept-language-" + std::to_wstring(GetCurrentProcessId());
+    paths::UseSandbox(box + L"\\");
+    const std::wstring file = i18n::KeptMachineChoicePath();
+    CHECK(file == box + L"\\ProgramData\\AnimeLogon\\installer-language.txt");
+    CHECK(i18n::KeptMachineChoice().empty());  // none kept
+    paths::CreateDirectories(paths::DataDir());
+    auto keep = [&](const char *text) {
+        HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        DWORD wrote = 0;
+        WriteFile(h, text, (DWORD)strlen(text), &wrote, nullptr);
+        CloseHandle(h);
+    };
+    keep("ja");
+    CHECK(i18n::KeptMachineChoice() == L"ja");
+    keep("zh-hant\r\n");
+    CHECK(i18n::KeptMachineChoice() == L"zh-Hant");
+    keep("ko");
+    CHECK(i18n::KeptMachineChoice().empty());  // not a language AnimeLogon has
+    paths::UseSandbox(L"");
+    secure::RemoveTree(box);
+}
+
 TEST(StringsFallBackToSimplifiedChineseAndFillTheirPlaces) {
     i18n::UseText(i18n::Lang::En, R"({"a": "One {n} of {total}", "esc": "q\"é\n"})",
                   u8R"({"a": "第 {n} 个", "only.zh": "仅中文", "label.面板 {n}": "面板 {n}", "label.颜色": "颜色"})");
