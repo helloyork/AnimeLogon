@@ -377,7 +377,12 @@ void Library::RereadSettings() {
     stamp_ = stores_.SettingsStamp();
     std::wstring why;
     const bool was = read_;
-    read_ = stores_.TryReadSettings(&set_, &why);
+    animelogon::Settings fresh;
+    read_ = stores_.TryReadSettings(&fresh, &why);
+    // A file that cannot be read now keeps what it held when last read or written here: the theme on
+    // the logon screen, the themes in turn, are still shown as the file has them, not as the defaults
+    // that stood in for it.
+    set_ = read_ ? std::move(fresh) : kept_;
     // Said when it stops being read, not again at each try after.
     if (!read_ && was) ALOG(L"%s -- the settings are not saved until it can be read", why.c_str());
     kept_ = set_;

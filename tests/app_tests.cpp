@@ -1831,6 +1831,24 @@ TEST(AppRefusesToSaveSettingsItCouldNotRead) {
     CHECK(ParseSettings(s.written).theme == kThemeU);
 }
 
+// settings.ini read once and then not -- grown too large, held by another program -- still shows what it
+// held: the theme on the logon screen and the recent themes are not the defaults that stood in for it.
+TEST(AppShowsWhatSettingsHeldWhileTheyCannotBeRead) {
+    FakeStores s = Stores();
+    s.settings = L"theme = " + kThemeT + L"\r\ntheme_chosen = 4\r\nrecent = " + kThemeT + L"," + kThemeU + L"\r\n";
+    app::Library l(s);
+    CHECK(l.settingsRead() && l.settings().theme == kThemeT);
+    s.unreadable = true;
+    ++s.stamp;
+    CHECK(l.SettingsChanged());
+    l.Reload();
+    CHECK(!l.settingsRead() && l.settings().theme == kThemeT && l.settings().themeChosen == 4);
+    CHECK(l.settings().recent == (std::vector<std::wstring>{kThemeT, kThemeU}));
+    // Still not saved over, and what it held comes back after the refused change.
+    CHECK(l.Apply(kThemeU, L"") && !l.Save() && l.refusal() == app::Library::Refusal::Unreadable && s.writes == 0);
+    CHECK(l.settings().theme == kThemeT);
+}
+
 // Nor is it written past kMaxSettingsBytes, which nothing would read: the edit that would take it there
 // is undone; one that takes it back under is saved.
 TEST(AppRefusesToSaveSettingsPastTheirLimit) {

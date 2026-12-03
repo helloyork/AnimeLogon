@@ -149,7 +149,8 @@ public:
     // Why the last Save was refused; None after one that was not.
     Refusal refusal() const { return refusal_; }
     // Whether settings.ini was read when it was last read: false while what is held here stands in for
-    // a file that could not be.
+    // a file that could not be -- what it held when last read or written here, or, when it never was,
+    // the defaults.
     bool settingsRead() const { return read_; }
     // Whether settings.ini has been written since it was last read or written here: by another
     // window, the icon in the notification area, the installer, or by hand.
