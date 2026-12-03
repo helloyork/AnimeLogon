@@ -110,15 +110,8 @@ TEST(LockPreviewPressesAButtonAndWakesElsewhere) {
 }
 
 TEST(LockPreviewShowsWhatIsAskedOfTheMachine) {
-    // The display turning off is only said; so is another theme.
-    auto off = Open(Compile(Square(L"on:click={Screen.displayOff()}")));
+    // Another theme is only said. (A component cannot turn the display off: there is nothing to show.)
     float x = 0, y = 0;
-    CHECK(off && Middle(*off, &x, &y));
-    if (off) {
-        off->Pointer(Input::Down, Device::Mouse, x, y, 0);
-        const app::LockSession::Answer a = off->Pointer(Input::Up, Device::Mouse, x, y, 0);
-        CHECK(a.dark && !a.wake);
-    }
     auto next = Open(Compile(Square(L"on:click={Theme.next()}")));
     CHECK(next && Middle(*next, &x, &y));
     if (next) {

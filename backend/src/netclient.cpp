@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "animelogon/components.h"
 #include "animelogon/paths.h"
 #include "animelogon/text.h"
 
@@ -181,6 +182,16 @@ void NetworkClient::Read() {
     }
 }
 
+void NetworkClient::Receive(Message m) {
+    std::lock_guard<std::mutex> hold(lock_);
+    inbox_.push_back(std::move(m));
+    SetEvent(arrived_);
+}
+
+bool NetworkClient::Knows(const std::wstring &component) const {
+    return IsComponentId(component) && (policies_.count(component) || asked_.count(component));
+}
+
 void NetworkClient::Policy(const std::wstring &component, const expr::Value &policy) {
     policies_[component] = policy;
     Message m;
@@ -200,6 +211,7 @@ void NetworkClient::Request(const std::wstring &component, const Message &in) {
         case backend::Kind::Fetch:
         case backend::Kind::WsOpen: {
             if (!Running()) return Answer(component, in.id, L"offline", L"there is no network process");
+            asked_.insert(component);  // what the network process says of it may be logged, even once answered
             const uint64_t n = ++next_;
             routes_[n] = {component, in.id, in.kind == backend::Kind::Fetch ? Kind::Fetch : Kind::Opening, Now()};
             Message m;
@@ -245,7 +257,10 @@ std::vector<std::pair<std::wstring, Message>> NetworkClient::Take() {
     }
     for (Message &m : came) {
         if (m.kind == backend::Kind::Log) {
-            out_.emplace_back(m.component, std::move(m));
+            // A line about a component goes to that component's log, a file the agent names after it:
+            // only a component id this client was told of passes, so a network process broken into
+            // cannot name a file anywhere else (..\..\) or speak for a component it does not serve.
+            if (Knows(m.component)) out_.emplace_back(m.component, std::move(m));
             continue;
         }
         const auto it = routes_.find(m.id);

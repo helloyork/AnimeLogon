@@ -84,7 +84,7 @@ struct Host::State {
         // Importing holds the package's pictures, their decoded pixels and the textures at once.
         const unsigned long long memoryLimit = (importing ? 2048ull : 1024ull) * 1024 * 1024;
         sandbox::Options o;
-        o.program = paths::ModuleDir() + L"\\scene.exe";
+        o.program = paths::ModuleDir() + L"scene.exe";
         for (HANDLE h : handles) o.arguments += (o.arguments.empty() ? L"" : L" ") + std::to_wstring(reinterpret_cast<uintptr_t>(h));
         for (size_t i = 0; i < placeholders; ++i) o.arguments += L" 0";
         o.inherit = handles;

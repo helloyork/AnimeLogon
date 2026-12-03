@@ -158,16 +158,22 @@ SYSTEMTIME At(WORD year, WORD month, WORD day, WORD hour, WORD minute) {
     return t;
 }
 
+// The built-in `id` is evaluated at `when`, as the lock screen evaluates it then; skin::Resolve would
+// evaluate it at this moment, whatever day the tests run on.
 bool Draws(const std::wstring &id, const skin::Values &values, const SYSTEMTIME &when, const RegionalFormat &format) {
     skin::Skin s;
-    if (!BuiltInComponent(id, &s)) return false;
+    if (!BuiltInComponent(id, &s) || !s.format2) return false;
     Picture background, out;
     background.width = 480;
     background.height = 270;
     background.bgra.assign((size_t)480 * 270 * 4, 255);
     for (size_t i = 0; i < background.bgra.size(); i += 4) background.bgra[i] = background.bgra[i + 1] = background.bgra[i + 2] = 96;
+    alc::Moment m;
+    m.local = when;
+    m.format = format;
+    m.locked = true;
     SkinPreview preview;
-    if (!preview.Render(background, skin::Resolve(s, values), ClockStyle{}, format, when, &out)) return false;
+    if (!preview.Render(background, alc::Instance(s.format2, values).Render(m), ClockStyle{}, format, when, &out)) return false;
     for (size_t i = 0; i < out.bgra.size(); i += 4)
         if (out.bgra[i] != 96 || out.bgra[i + 1] != 96 || out.bgra[i + 2] != 96) return true;
     return false;
@@ -257,6 +263,27 @@ TEST(CountdownLooksAsIn10) {
     // Past: nothing, as before.
     CHECK(!Draws(L"countdown", {{L"target", L"2026-11-26"}}, friday, StandardFormat(L"en-US")));
     CHECK(Draws(L"countdown", {}, friday, StandardFormat(L"en-US")));
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
+// A countdown added to a theme starts with the next 1 January after the day it is added
+// (StartingValues), so that it shows its days on any day, also once its default date has passed and a
+// countdown left at it shows nothing. No other component is given anything.
+TEST(CountdownStartsWithADayAhead) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    CHECK(StartingValues(L"countdown", Day(2026, 12, 2)) == (skin::Values{{L"target", L"2027-01-01"}}));
+    CHECK(StartingValues(L"countdown", Day(2026, 12, 31)) == (skin::Values{{L"target", L"2027-01-01"}}));
+    CHECK(StartingValues(L"countdown", Day(2027, 1, 1)) == (skin::Values{{L"target", L"2028-01-01"}}));
+    for (const std::wstring &id : BuiltInComponents())
+        if (id != L"countdown") CHECK(StartingValues(id, Day(2027, 1, 1)).empty());
+    const RegionalFormat english = StandardFormat(L"en-US");
+    CHECK(!Draws(L"countdown", {}, Day(2027, 3, 5), english));
+    for (const SYSTEMTIME &day : {Day(2026, 12, 31), Day(2027, 1, 1), Day(2027, 3, 5), Day(2040, 12, 31)}) {
+        const skin::Values start = StartingValues(L"countdown", day);
+        skin::Skin countdown;
+        CHECK(BuiltInComponent(L"countdown", &countdown) && skin::Accepts(countdown, L"target", start.at(L"target")));
+        CHECK(Draws(L"countdown", start, day, english));
+    }
     if (SUCCEEDED(co)) CoUninitialize();
 }
 

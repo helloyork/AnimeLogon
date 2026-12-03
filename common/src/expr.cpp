@@ -1092,6 +1092,10 @@ private:
                     for (const wchar_t *field : {L"year", L"month", L"day"}) watch_->Field(time.table(), field);
                 const Value year = time.table()->Field(L"year"), month = time.table()->Field(L"month"), day = time.table()->Field(L"day");
                 if (year.type() != Value::Type::Number || month.type() != Value::Type::Number || day.type() != Value::Type::Number) return {};
+                // Converting a double outside an integer's range is undefined: only a calendar date is
+                // counted from.
+                const auto within = [](double v, double low, double high) { return std::isfinite(v) && v >= low && v <= high; };
+                if (!within(year.number(), 1, 9999) || !within(month.number(), 1, 12) || !within(day.number(), 1, 31)) return {};
                 const long long today = DaysFromCivil((long long)year.number(), (unsigned)month.number(), (unsigned)day.number());
                 return Value::Number((double)(to - today));
             }
@@ -1121,6 +1125,10 @@ private:
                 const double count = static_cast<double>(starts.size());
                 double i, j = -1;
                 if (!number(1, &i) || (args.size() > 2 && !number(2, &j))) return {};
+                // A NaN passes none of the comparisons below and would reach the index as an undefined
+                // size_t (0/0 crashed the overlay); infinities have no position either. Lua refuses
+                // both ("no integer representation"); here they are nil.
+                if (!std::isfinite(i) || !std::isfinite(j)) return {};
                 i = std::floor(i), j = std::floor(j);
                 if (i < 0) i = std::max(count + i + 1, 1.0);
                 else if (i == 0) i = 1;

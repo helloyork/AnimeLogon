@@ -551,11 +551,12 @@ bool Pictures::Component(const std::wstring &ref, UINT width, UINT height, Pictu
     skin::Skin skin;
     if (!width || !height || !library_.LoadSkin(ref, &skin)) return false;
     skin.sampled = true;
-    // Its words as the logon screen writes them, with the clock settings and this person's format.
-    const RegionalFormat format = UserFormat();
-    const skin::Resolved resolved = skin::Resolve(skin, {}, library_.settings().clock, format);
     SYSTEMTIME now{};
     GetLocalTime(&now);
+    // Its words as the logon screen writes them, with the clock settings and this person's format;
+    // with the values it starts with once added (a countdown's date still ahead), which nothing writes.
+    const RegionalFormat format = UserFormat();
+    const skin::Resolved resolved = skin::Resolve(skin, StartingValues(ref, now), library_.settings().clock, format);
     FILETIME utc{};
     GetSystemTimeAsFileTime(&utc);
     const data::Snapshot sample = data::Sample((uint64_t)utc.dwHighDateTime << 32 | utc.dwLowDateTime);

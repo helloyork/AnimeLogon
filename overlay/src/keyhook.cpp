@@ -63,6 +63,13 @@ LRESULT CALLBACK Proc(int code, WPARAM wp, LPARAM lp) {
 }
 
 DWORD WINAPI ThreadMain(LPVOID) {
+    // Windows calls a low-level hook on the thread that set it and waits for it only so long
+    // (LowLevelHooksTimeout); a callback that misses it too often has its hook removed without a
+    // word, and from then on the wake key reaches the password box. On a busy machine -- a video
+    // decoding, a scene or a web wallpaper drawing at the same time -- a thread of normal priority may
+    // not be scheduled in time, so this one, which does almost nothing, runs above everything else.
+    if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL))
+        ALOG(L"keyhook: the hook thread's priority could not be raised (%lu)", GetLastError());
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Proc, GetModuleHandleW(nullptr), 0);
     if (!g_hook) ALOG(L"keyhook: SetWindowsHookEx failed (%lu) -- the wake key will reach the box", GetLastError());
     g_installed.store(g_hook != nullptr);

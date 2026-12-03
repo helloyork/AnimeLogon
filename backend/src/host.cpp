@@ -116,6 +116,23 @@ void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap) {
     CloseHandle(h);
 }
 
+LogPace::Verdict LogPace::Next(double now) {
+    if (now - since_ >= 1.0) {
+        since_ = now;
+        lines_ = 0;
+    }
+    ++lines_;
+    if (lines_ <= kLinesPerSecond) return Verdict::Write;
+    return lines_ == kLinesPerSecond + 1 ? Verdict::Say : Verdict::Drop;
+}
+
+void LogPace::Cut(std::wstring *line) {
+    if (line->size() <= kMaxLine) return;
+    size_t keep = kMaxLine;
+    if ((*line)[keep - 1] >= 0xD800 && (*line)[keep - 1] <= 0xDBFF) --keep;  // half a pair is not kept
+    line->resize(keep);
+}
+
 expr::Value SettingsOf(const alc::Component &component, const std::map<std::wstring, std::wstring> &values, std::wstring_view language) {
     // The very table the markup's Settings is (alcrender.cpp, Roots): groups as tables, defaults that
     // follow another setting followed, places named.
@@ -647,6 +664,22 @@ void Manager::Tick() {
                         report_(m);
                         break;
                     case Kind::Log:
+                        // What it printed: never the manager's own words (ok), and written down at a
+                        // pace it cannot get round (LogPace).
+                        m.ok = false;
+                        switch (e.logs.Next(now)) {
+                            case LogPace::Verdict::Write:
+                                LogPace::Cut(&m.text);
+                                report_(m);
+                                break;
+                            case LogPace::Verdict::Say:
+                                m.text = Format(L"(it printed more than %d lines in a second: the rest of that second's are left out)",
+                                                LogPace::kLinesPerSecond);
+                                report_(m);
+                                break;
+                            case LogPace::Verdict::Drop: break;
+                        }
+                        break;
                     case Kind::Emit:
                         report_(m);
                         break;

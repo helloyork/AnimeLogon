@@ -9,8 +9,8 @@
 // Before it is woken, the components that take input work as on the lock screen (app/src/locksession.h):
 // once they are in, each is shown live, its buttons pressed, hovered and dragged with the lock screen's
 // own rules, and only a press nothing takes -- or a key no component takes -- wakes it. What they ask
-// of the machine is only shown: a slider moves, the display goes dark until the next input, another
-// theme is shown for theme.next; nothing reaches the machine.
+// of the machine is only shown: a slider moves, another theme is shown for theme.next; nothing
+// reaches the machine.
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { Speaker216Regular, SpeakerMute16Regular } from '@fluentui/react-icons';
 import { t as tr } from '../i18n';
@@ -23,7 +23,7 @@ import { setState, shapeOf, themeOf, useStore, wallSlices, type Slice } from '..
 import { Button, cx } from '../ui/controls';
 
 // What an input came to (host.cpp LockInput), by the number it was sent with.
-interface Answer { wake: boolean; dark: boolean; took: boolean; theme: string }
+interface Answer { wake: boolean; took: boolean; theme: string }
 let asked = 0;
 const answers = new Map<number, (a: Answer) => void>();
 listen(m => {
@@ -252,9 +252,9 @@ function EnteringPart({ p, go, woke, leave, gone }: { p: Entering; go: boolean; 
 
 // What a component's long press did, as a live frame's response says it (host.cpp lock/<theme>/live/).
 function answerOf(r: Response): Answer | null {
-  const wake = r.headers.get('X-Live-Wake') === '1', dark = r.headers.get('X-Live-Dark') === '1';
+  const wake = r.headers.get('X-Live-Wake') === '1';
   const theme = r.headers.get('X-Live-Theme') || '';
-  return wake || dark || theme ? { wake, dark, took: false, theme } : null;
+  return wake || theme ? { wake, took: false, theme } : null;
 }
 
 // A component that takes input, live: the native side draws it as it is each moment, with the pointer
@@ -466,15 +466,12 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     const timer = window.setTimeout(() => setSettled(true), last * 1000 + 50);
     return () => clearTimeout(timer);
   }, [go, parts, settled]);
-  // The display "turned off" by a component: dark until the next press or key, which only lights it.
-  const [dark, setDark] = useState(false);
-  const state = useRef({ woke, dark, input, liveQuery });
-  state.current = { woke, dark, input, liveQuery };
+  const state = useRef({ woke, input, liveQuery });
+  state.current = { woke, input, liveQuery };
   const answer = (a: Answer) => {
     if (state.current.woke) return;
     if (a.theme) setState({ lock: { theme: a.theme, ratio } });
     else if (a.wake) setWoke(true);
-    else if (a.dark) setDark(true);
   };
   const where = (e: { clientX: number; clientY: number }) => {
     const r = frame.current?.getBoundingClientRect();
@@ -504,7 +501,6 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
       e.preventDefault();
       if (e.key === 'Escape') return close();
       if (e.repeat) return;  // a key held down is one press
-      if (state.current.dark) return setDark(false);
       if (!state.current.input || state.current.woke) return setWoke(true);
       // One key press a time the screen comes up may go to a component that takes it.
       lastInput = performance.now();
@@ -539,7 +535,6 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
     <div ref={root} className={cx('lock', input && !woke && 'lock-input')} role="dialog" aria-label={tr('lock.label')} tabIndex={-1}
       onPointerDown={e => {
         if (woke) return tell(e, true);
-        if (dark) return setDark(false);  // a press at a dark display only lights it
         const page = forPage(e);
         if (!input || e.button !== 0 || !e.isPrimary) return page ? toPage(e) : wakeNow();
         lastInput = performance.now();
@@ -573,7 +568,7 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
         if (input && !woke && e.isPrimary) void inputs('leave', {});
       }}
       onWheel={e => {
-        if (!input || woke || dark || !e.deltaY) return;
+        if (!input || woke || !e.deltaY) return;
         lastInput = performance.now();
         void inputs('wheel', { ...where(e), wheel: e.deltaY < 0 ? 1 : -1 }).then(answer);
       }}
@@ -613,7 +608,6 @@ export function LockPreview({ theme: id, ratio }: { theme: string; ratio?: numbe
           ))}
           {plugin && <canvas ref={characters} className="lock-characters" style={fade(started, 0)} />}
         </div>
-        {dark && <div className="lock-dark" />}
       </div>
       <div className="lock-hint">{woke ? tr('lock.hint.awake') : tr('lock.hint.wake')}</div>
       <div className="lock-actions">

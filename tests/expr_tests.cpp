@@ -1,5 +1,6 @@
 // The expressions of format 2 components: Lua's expression syntax, evaluated by our own code.
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 
@@ -144,6 +145,34 @@ TEST(expr_builtins) {
     CHECK(Text(L"tostring(nil)") == L"nil");
     CHECK(Text(L"tonumber('42') + 1") == L"43");
     CHECK(Run(L"tonumber('x')").nil());
+}
+
+// A position that is no number at all (0/0, or an infinity) gives nil rather than an index read
+// out of the text: 0/0 used to crash the overlay that evaluated it.
+TEST(expr_sub_refuses_positions_that_are_not_finite) {
+    CHECK(Run(L"sub('abcdef', 0/0)").nil());
+    CHECK(Run(L"sub('abcdef', 1, 0/0)").nil());
+    CHECK(Run(L"sub('abcdef', 0/0, 0/0)").nil());
+    CHECK(Run(L"sub('abcdef', 1/0)").nil());
+    CHECK(Run(L"sub('abcdef', -1/0)").nil());
+    CHECK(Run(L"sub('abcdef', 2, 1/0)").nil());
+    CHECK(Run(L"sub('abcdef', 2, -1/0)").nil());
+    CHECK(Text(L"sub('abcdef', 2, 1e300)") == L"bcdef");  // finite, however large, still clamps
+    CHECK(Text(L"sub('abcdef', -1e300)") == L"abcdef");
+    CHECK(Text(L"sub('abcdef', 1e300)") == L"");
+}
+
+// days() counts from Time's date only when it is a calendar date.
+TEST(expr_days_reads_only_a_calendar_date) {
+    MapScope scope;
+    scope.names[L"Time"] = Value::Of(Record({{L"year", Value::Number(2026)}, {L"month", Value::Number(12)}, {L"day", Value::Number(2)}}));
+    CHECK(Text(L"days('2026-12-12')", scope) == L"10");
+    scope.names[L"Time"] = Value::Of(Record({{L"year", Value::Number(std::nan(""))}, {L"month", Value::Number(12)}, {L"day", Value::Number(2)}}));
+    CHECK(Run(L"days('2026-12-12')", scope).nil());
+    scope.names[L"Time"] = Value::Of(Record({{L"year", Value::Number(1e300)}, {L"month", Value::Number(12)}, {L"day", Value::Number(2)}}));
+    CHECK(Run(L"days('2026-12-12')", scope).nil());
+    scope.names[L"Time"] = Value::Of(Record({{L"year", Value::Number(2026)}, {L"month", Value::Number(-1)}, {L"day", Value::Number(2)}}));
+    CHECK(Run(L"days('2026-12-12')", scope).nil());
 }
 
 TEST(expr_paths_name_what_is_read) {

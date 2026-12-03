@@ -258,12 +258,24 @@ bool ReadAt(HANDLE h, uint64_t at, void *out, DWORD bytes) {
 
 uint32_t Be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
+// How far one file's boxes are looked through: a file is the user's choice but its boxes are not to be
+// trusted, and a gigabyte of empty 8-byte boxes would take a hundred million reads. A real MP4 has a
+// handful at each level (a fragmented one, a pair a second or so); one past this many is taken as
+// playable, as one that cannot be read is.
+constexpr size_t kMaxBoxes = 100000;
+
+struct BoxScan {
+    size_t boxes = 0;
+    const std::atomic<bool> *cancel = nullptr;  // the import's: it stops the scan as well
+    bool Going() const { return boxes < kMaxBoxes && !(cancel && cancel->load()); }
+};
+
 // Whether an MP4 or QuickTime file has a track in a format Chromium as CEF builds it cannot decode:
 // the sample entries (stsd) of its tracks, found by walking the boxes down to them.
-bool HasUnplayableTrack(HANDLE h, uint64_t start, uint64_t end, int depth) {
+bool HasUnplayableTrack(HANDLE h, uint64_t start, uint64_t end, int depth, BoxScan *scan) {
     static const uint32_t kUnplayable[] = {0x61766331 /*avc1*/, 0x61766333 /*avc3*/, 0x68766331 /*hvc1*/,
                                            0x68657631 /*hev1*/, 0x6D703461 /*mp4a*/};
-    for (uint64_t at = start; at + 8 <= end && depth < 8;) {
+    for (uint64_t at = start; at + 8 <= end && depth < 8 && scan->Going(); ++scan->boxes) {
         uint8_t head[16];
         if (!ReadAt(h, at, head, 8)) return false;
         uint64_t size = Be32(head);
@@ -283,7 +295,7 @@ bool HasUnplayableTrack(HANDLE h, uint64_t start, uint64_t end, int depth) {
         case 0x6D646961:  // mdia
         case 0x6D696E66:  // minf
         case 0x7374626C:  // stbl
-            if (HasUnplayableTrack(h, at + header, at + size, depth + 1)) return true;
+            if (HasUnplayableTrack(h, at + header, at + size, depth + 1, scan)) return true;
             break;
         case 0x73747364: {  // stsd: version and flags, a count, then the entries
             uint8_t count[8];
@@ -332,10 +344,21 @@ void TrialSize(int *width, int *height, float *scale) {
 // The page drawn by web.exe in the sandbox, as the logon screen would show it: the first frame with
 // something on it, given kSettleMs to settle; a page that shows one colour all over, once it has kept
 // it for web::Sight::kSteadyMs; or, when neither comes before kTrialMs, the last frame it drew.
-// `drawn` (and the result) say whether it drew a frame at all.
+// `drawn` (and the result) say whether it drew a frame at all, and `missed` why not, for the person
+// importing it.
+enum class Missed { Nothing, Runtime, Device, Stopped };
 bool Trial(const std::wstring &pak, const std::wstring &page, const std::string &properties, int width, int height,
-           float scale, const std::atomic<bool> &cancel, std::vector<uint8_t> *still, bool *drawn, std::wstring *why) {
+           float scale, const std::atomic<bool> &cancel, std::vector<uint8_t> *still, bool *drawn, Missed *missed, std::wstring *why) {
+    *missed = Missed::Nothing;
+    // A build without the runtime (web.exe beside the settings app is what draws the page).
+    const std::wstring program = web::Program();
+    const std::wstring runtime = program.substr(0, program.find_last_of(L'\\')) + L"\\libcef.dll";
+    if (GetFileAttributesW(program.c_str()) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(runtime.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        *missed = Missed::Runtime;
+        return *why = L"the web wallpaper runtime is not installed: " + program, false;
+    }
     ComPtr<ID3D11Device> device;
+    *missed = Missed::Device;
     if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
                                  D3D11_SDK_VERSION, &device, nullptr, nullptr)))
         return *why = L"no graphics device", false;
@@ -347,6 +370,7 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
         (description.VendorId == 0x1414 && description.DeviceId == 0x8c))
         return *why = L"only the Basic Render Driver", false;
     // The run's own directory, on the install drive where there is room for it there (D211).
+    *missed = Missed::Stopped;
     const std::wstring scratch = NewImportDir(true);
     if (scratch.empty()) return *why = L"no directory to run in", false;
     web::Options options;
@@ -361,15 +385,19 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
     options.locale = lang == i18n::Lang::ZhHans || lang == i18n::Lang::ZhHant ? web::kChinese : web::kEnglish;
     web::Host host;
     std::vector<uint8_t> latest;
-    bool settled = false;
+    bool settled = false, stopped = true;
     if (host.Start(device.Get(), options, why)) {
+        stopped = false;
         const ULONGLONG start = GetTickCount64();
         web::Sight sight;
         for (;;) {
             const ULONGLONG now = GetTickCount64();
             if (cancel || now - start > kTrialMs) break;
             // Chromium's first start on a machine takes a while to answer.
-            if (host.Failed(why, 5000) != web::Failure::None) break;
+            if (host.Failed(why, 5000) != web::Failure::None) {
+                stopped = true;
+                break;
+            }
             host.Poll();
             // A frame with something on it is kept; one of a single colour only until one has come.
             std::vector<uint8_t> bmp;
@@ -382,17 +410,20 @@ bool Trial(const std::wstring &pak, const std::wstring &page, const std::string 
             }
             Sleep(10);
         }
-        ALOG(L"import: web trial %s after %llu ms, %ld frame(s)%s",
+        const std::wstring said = latest.empty() ? host.Said() : std::wstring();
+        ALOG(L"import: web trial %s after %llu ms, %ld frame(s)%s%s%s",
              latest.empty()   ? L"drew nothing"
              : !settled       ? L"ran out of time"
              : sight.content() ? L"settled"
                               : L"settled on one colour",
-             GetTickCount64() - start, host.Frames(), host.SoftwareFrames() ? L", drawn without the graphics card" : L"");
+             GetTickCount64() - start, host.Frames(), host.SoftwareFrames() ? L", drawn without the graphics card" : L"",
+             said.empty() ? L"" : L": ", said.c_str());
     }
     host.Stop();
     secure::RemoveTree(scratch);
     // Any frame is the page as it shows: when it has not settled in time, the last one.
     *drawn = !latest.empty();
+    *missed = *drawn ? Missed::Nothing : stopped ? Missed::Stopped : Missed::Nothing;
     *still = std::move(latest);
     return *drawn;
 }
@@ -480,7 +511,9 @@ Result StagePack(const std::wstring &wallpaperDir, const webpak::Index &index, c
         for (const webpak::Entry &e : index.entries) paths.push_back(e.path);
         const size_t n = CountUnplayable(paths, [&](const std::string &path) {
             const webpak::Entry *e = webpak::Find(index, path);
-            return e && HasUnplayableTrack(h, e->offset, e->offset + e->size, 0);
+            BoxScan scan;
+            scan.cancel = &cancel;
+            return e && HasUnplayableTrack(h, e->offset, e->offset + e->size, 0, &scan);
         });
         CloseHandle(h);
         if (n) {
@@ -504,12 +537,18 @@ Result StagePack(const std::wstring &wallpaperDir, const webpak::Index &index, c
     TrialSize(&width, &height, &scale);
     std::vector<uint8_t> still;
     bool drawn = false;
-    if (!Trial(pak, FromUtf8(entry.path), ws::Properties(check, {}), width, height, scale, cancel, &still, &drawn, &why))
+    Missed missed = Missed::Nothing;
+    if (!Trial(pak, FromUtf8(entry.path), ws::Properties(check, {}), width, height, scale, cancel, &still, &drawn, &missed, &why))
         ALOG(L"import: %s was not drawn: %s", sourceName.c_str(), why.c_str());
     if (cancel) return Error(i18n::Tr("error.cancelled"));
     if (!drawn) {
         if (still.empty()) still = standIn(width, height);
-        warnings.push_back(i18n::Tr("web_import.no_still"));
+        // Why, as it is: the runtime missing, no graphics card to draw with, web.exe stopping, or the
+        // page drawing nothing in time.
+        warnings.push_back(i18n::Tr(missed == Missed::Runtime  ? "web_import.no_still_runtime"
+                                    : missed == Missed::Device ? "web_import.no_still_device"
+                                    : missed == Missed::Stopped ? "web_import.no_still_stopped"
+                                                                : "web_import.no_still"));
     }
     if (still.empty() || !WriteNew(wallpaperDir + L"\\still.bmp", still.data(), still.size()))
         return Error(i18n::Tr("error.temp_file"));
@@ -713,7 +752,8 @@ size_t UnplayableMedia(const std::wstring &folder, const std::vector<std::string
         HANDLE h = OpenRead(folder + L"\\" + native);
         if (h == INVALID_HANDLE_VALUE) return false;
         LARGE_INTEGER size{};
-        const bool found = GetFileSizeEx(h, &size) && HasUnplayableTrack(h, 0, (uint64_t)size.QuadPart, 0);
+        BoxScan scan;
+        const bool found = GetFileSizeEx(h, &size) && HasUnplayableTrack(h, 0, (uint64_t)size.QuadPart, 0, &scan);
         CloseHandle(h);
         return found;
     });
