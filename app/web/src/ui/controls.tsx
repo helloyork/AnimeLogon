@@ -305,10 +305,12 @@ export function SearchSelect({ id, label, options, value, onChange, size = 'sm',
     if (optionValue === ACTION) action?.run();
     else if (optionValue !== value) onChange(optionValue);
   };
+  // The chosen entry, too long for the field (a font's full name), is cut with an ellipsis
+  // (fluent.css) and shows whole when pointed at, as Select's does.
   return (
     <FluentCombobox id={id} aria-label={label} className={cx('select', size === 'sm' && 'sm')} size={size === 'sm' ? 'small' : 'medium'}
       expandIcon={<ChevronDown12Regular />} listbox={{ className: 'listbox' }} positioning={{ position: 'below', align: 'start', offset: 4 }}
-      value={query ?? current} selectedOptions={[value]} placeholder={placeholder}
+      value={query ?? current} title={query === null ? current : undefined} selectedOptions={[value]} placeholder={placeholder}
       onChange={e => setQuery(e.target.value)} onOpenChange={(_, d) => !d.open && setQuery(null)}
       onOptionSelect={(_, d) => pick(d.optionValue)}>
       {action && (
