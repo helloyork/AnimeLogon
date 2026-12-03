@@ -1,5 +1,6 @@
 #include "animelogon/backendwire.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -9,6 +10,9 @@
 
 namespace animelogon::backend {
 namespace {
+
+// The most room a list is given before its values are read; past it the list grows as they arrive.
+constexpr size_t kReserveAtMost = 64;
 
 bool KnownKind(uint8_t k) {
     switch ((Kind)k) {
@@ -111,6 +115,12 @@ public:
         *n = (size_t)v;
         return true;
     }
+    // A count of values still to come, which the values left in this message's budget must cover.
+    bool ValueCount(size_t *n) {
+        if (!Count(n)) return false;
+        if (*n > kMaxValues - values_) return Fail(L"too many values");
+        return true;
+    }
     bool Bytes(std::string *out) {
         size_t n = 0;
         if (!Count(&n)) return false;
@@ -159,11 +169,17 @@ public:
             case 'X': {
                 auto t = std::make_shared<expr::Table>();
                 size_t n = 0;
-                if (!Count(&n)) return false;
-                t->list.resize(n);
-                for (size_t i = 0; i < n; ++i)
-                    if (!Value(&t->list[i], depth + 1)) return false;
-                if (!Count(&n)) return false;
+                if (!ValueCount(&n)) return false;
+                // The list grows as its values are read and is never sized from the count, which is only
+                // the sender's word: a table at every level asking for as many values as the message has
+                // bytes would otherwise ask for gigabytes before one value was read.
+                t->list.reserve(std::min(n, kReserveAtMost));
+                for (size_t i = 0; i < n; ++i) {
+                    expr::Value item;
+                    if (!Value(&item, depth + 1)) return false;
+                    t->list.push_back(std::move(item));
+                }
+                if (!ValueCount(&n)) return false;
                 std::wstring last;
                 for (size_t i = 0; i < n; ++i) {
                     std::wstring key;
@@ -294,10 +310,13 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
         if (!r.Value(&inst.settings)) return done(false);
         m.instances.push_back(std::move(inst));
     }
-    if (!r.Number(&m.id) || !r.Text(&m.function) || !r.Text(&m.caller) || !r.Count(&n)) return done(false);
-    m.values.resize(n);
-    for (size_t i = 0; i < n; ++i)
-        if (!r.Value(&m.values[i])) return done(false);
+    if (!r.Number(&m.id) || !r.Text(&m.function) || !r.Text(&m.caller) || !r.ValueCount(&n)) return done(false);
+    m.values.reserve(std::min(n, kReserveAtMost));  // grown as read, as a table's list is
+    for (size_t i = 0; i < n; ++i) {
+        expr::Value v;
+        if (!r.Value(&v)) return done(false);
+        m.values.push_back(std::move(v));
+    }
     if (!r.Flag(&m.ok) || !r.Text(&m.text) || !r.Byte(&block) || !r.Byte(&from)) return done(false);
     if (block > 1 || from > 3 || from == 2) return done(r.Fail(L"not a block or source"));
     m.block = (Block)block;

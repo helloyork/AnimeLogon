@@ -56,6 +56,29 @@ bool LoadScript(const std::wstring &directory, bool trusted, Script *out, std::w
 // (replacing the one before) and a new one starts.
 constexpr size_t kLogCap = 256 * 1024;
 void AppendLog(const std::wstring &file, const std::wstring &line, size_t cap = kLogCap);
+// How fast what one backend prints is written down by its parent -- the service on the start-up
+// screen, to its own disk. The script's runtime cuts a run short after kMaxLogLines, but a sandbox
+// broken into sends what it likes, so the parent keeps a pace of its own: past kLinesPerSecond in one
+// second the rest of that second's lines are left out, with one line saying so in their place; and a
+// line is cut at kMaxLine characters (what a script prints is at most 4096 bytes, luaenv.cpp).
+class LogPace {
+public:
+    static constexpr int kLinesPerSecond = 200;
+    static constexpr size_t kMaxLine = 4096;
+    enum class Verdict {
+        Write,  // the line
+        Say,    // the line that says the rest of this second's are left out, instead of this one
+        Drop,   // nothing
+    };
+    // One more line at `now`, in seconds.
+    Verdict Next(double now);
+    // `line` cut to kMaxLine characters, a surrogate pair kept whole.
+    static void Cut(std::wstring *line);
+
+private:
+    double since_ = -1e300;  // the second lines are counted in
+    int lines_ = 0;
+};
 // The line a component's log gets when its backend or its frontend scripts fail -- crash, or run or
 // wait too long: what the health files count (Health). `side` is "backend" or "frontend"; `inRow` how
 // many in a row that makes, 0 where the writer does not count them (the agent: the service counts).
@@ -253,6 +276,7 @@ private:
         int signals = 0;
         double picturesSince = 0;            // and the pictures it made
         int pictures = 0;
+        LogPace logs;                        // and the lines it printed
     };
 
     void Start(const Run &run);

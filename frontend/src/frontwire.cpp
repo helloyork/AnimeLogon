@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -17,6 +18,7 @@ constexpr size_t kMaxPlacements = 64;    // placements in one Start or Add
 constexpr size_t kMaxModules = 64;
 constexpr size_t kMaxListed = 64;        // values in one message's list of arguments or answers
 constexpr size_t kMaxChanges = 256;      // changes in one Vars or Keep
+constexpr size_t kReserveAtMost = 64;    // room a table's list is given before its values are read
 
 bool Known(uint8_t k) {
     switch ((Kind)k) {
@@ -170,11 +172,17 @@ public:
             case 'X': {
                 auto t = std::make_shared<expr::Table>();
                 size_t n = 0;
-                if (!Count(&n, kMaxValues)) return false;
-                t->list.resize(n);
-                for (size_t i = 0; i < n; ++i)
-                    if (!Value(&t->list[i], depth + 1)) return false;
-                if (!Count(&n, kMaxValues)) return false;
+                if (!Count(&n, kMaxValues - values_)) return false;
+                // The list grows as its values are read and is never sized from the count, which is only
+                // the sender's word: a table at every level asking for as many values as the message has
+                // bytes would otherwise ask for hundreds of megabytes before one value was read.
+                t->list.reserve(std::min(n, kReserveAtMost));
+                for (size_t i = 0; i < n; ++i) {
+                    expr::Value item;
+                    if (!Value(&item, depth + 1)) return false;
+                    t->list.push_back(std::move(item));
+                }
+                if (!Count(&n, kMaxValues - values_)) return false;
                 std::wstring last;
                 for (size_t i = 0; i < n; ++i) {
                     std::wstring key;
@@ -309,9 +317,12 @@ bool Decode(std::string_view bytes, Message *out, std::wstring *why) {
     if (!r.Value(&m.store) || !r.Value(&m.data) || !r.Flag(&m.locked) || !r.Text(&m.user, 256) || !r.Flag(&m.ready) ||
         !r.Value(&m.locale) || !r.Value(&m.clock) || !r.Text(&m.text, kMaxText) || !r.Number(&m.token) || !r.Flag(&m.ok) || !r.Count(&n, kMaxListed))
         return done(false);
-    m.values.resize(n);
-    for (size_t i = 0; i < n; ++i)
-        if (!r.Value(&m.values[i])) return done(false);
+    m.values.reserve(n);  // at most kMaxListed
+    for (size_t i = 0; i < n; ++i) {
+        expr::Value v;
+        if (!r.Value(&v)) return done(false);
+        m.values.push_back(std::move(v));
+    }
     if (!r.Count(&n, kMaxChanges)) return done(false);
     for (size_t i = 0; i < n; ++i) {
         Change c;
