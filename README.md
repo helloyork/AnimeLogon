@@ -334,6 +334,8 @@ Planned:
 - CI builds x64 and ARM64 for every pull request.
 - Do not commit video or image files, or code under a licence incompatible with the MPL 2.0.
 - Contributions are licensed under the MPL 2.0, as the rest of the code is.
+- Report security vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes, not in
+  issues.
 
 ## License
 
