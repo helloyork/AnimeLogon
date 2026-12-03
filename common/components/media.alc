@@ -331,9 +331,9 @@
     </div>
   {/if}
   {#if Media.progress}
-    <div class="row" style="--gap: {Settings.state_icon.gap}rem">
+    <div class="row" style="--gap: {Settings.state_icon.gap}rem"><div class="line">
       {#if Settings.content.icon}
-        {#if (Media.glyph or '') ~= ''}<span class="text" class:capped={Settings.state_icon.max > 0} style:max-width={Settings.state_icon.max > 0 and (Settings.state_icon.max .. 'rem') or nil} style:font-family={Settings.state_icon.font ~= '' and ('"' .. Settings.state_icon.font .. '"') or nil}
+        {#if (Media.glyph or '') ~= ''}<span class="text icon" class:capped={Settings.state_icon.max > 0} style:max-width={Settings.state_icon.max > 0 and (Settings.state_icon.max .. 'rem') or nil} style:font-family={Settings.state_icon.font ~= '' and ('"' .. Settings.state_icon.font .. '"') or nil}
         style="font-weight: {Settings.state_icon.weight}; font-size: {Settings.state_icon.size}rem; color: {Settings.state_icon.color}; opacity: {Settings.state_icon.opacity}; letter-spacing: {Settings.state_icon.tracking}em; vertical-align: {Settings.state_icon.rise}rem; font-variant-numeric: {Settings.state_icon.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.state_icon.style}; text-transform: {Settings.state_icon.case == 'upper' and 'uppercase' or Settings.state_icon.case == 'lower' and 'lowercase' or 'none'}">{Media.glyph}</span>{/if}
       {/if}
       {#if Settings.content.progress}
@@ -349,7 +349,7 @@
         style="font-weight: {Settings.duration.weight}; font-size: {Settings.duration.size}rem; color: {Settings.duration.color}; opacity: {Settings.duration.opacity}; letter-spacing: {Settings.duration.tracking}em; vertical-align: {Settings.duration.rise}rem; font-variant-numeric: {Settings.duration.figures == 'tabular' and 'tabular-nums' or 'normal'}; font-style: {Settings.duration.style}; text-transform: {Settings.duration.case == 'upper' and 'uppercase' or Settings.duration.case == 'lower' and 'lowercase' or 'none'}; --space: {Settings.duration.space}rem">{" / " .. Media.durationText}</span>{/if}
         {/if}
       {/if}
-    </div>
+    </div></div>
   {/if}
 </div>
 
@@ -377,8 +377,15 @@
   .row > .hang:only-child { width: auto; left: 0; }
   .row > .hang:only-child > .hung { transform: none; }
 
-  /* The progress bar: a track and the part played, centred on the words' middle. */
-  .bar { display: inline-block; position: relative; overflow: hidden; vertical-align: middle; margin-left: var(--space, 0); }
+  /* The progress line: the state's icon, the bar and the time, each centred on the line's middle,
+     so that the bar runs through the middle of the figures beside it, not along their baseline. The
+     figures' boxes are their capitals' height; the icon's is its whole line, as an icon's ink is
+     drawn in the middle of its font's line rather than on its baseline. */
+  .line { display: inline-flex; align-items: center; white-space: nowrap; }
+  .line > .text:first-child { margin-left: 0; }
+  .icon { text-box: normal; line-height: 1; }
+  /* The progress bar: a track and the part played. */
+  .bar { display: inline-block; position: relative; overflow: hidden; flex: none; margin-left: var(--space, 0); }
   .bar > .track, .bar > .fill { position: absolute; top: 0; bottom: 0; left: 0; border-radius: inherit; }
   .bar > .track { right: 0; }
 
