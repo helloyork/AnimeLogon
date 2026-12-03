@@ -1946,8 +1946,8 @@ void Library::WriteOpen(json::Writer &w) const {
             std::wstring label = plugin::LabelOf(part, lang);
             for (const plugin::Setting &s : part.settings)
                 if (s.unique)
-                    for (const skin::Option &o : s.base.options)
-                        if (o.value == in.values.at(s.base.id)) label += L" \u00b7 " + plugin::OptionOf(s, o, lang);
+                    for (const skin::Option &option : s.base.options)
+                        if (option.value == in.values.at(s.base.id)) label += L" \u00b7 " + plugin::OptionOf(s, option, lang);
             w.BeginObject().Member(L"key", in.id).Member(L"label", label).Member(L"modified", placed);
             w.Member(L"page", part.page == plugin::Page::Lock ? L"lock" : L"sign-in").Member(L"aspect", part.aspect);
             w.Member(L"auto", !placed).Member(L"removable", in.added);
@@ -2153,8 +2153,8 @@ void Library::WriteOpen(json::Writer &w) const {
                 const skin::Adjustment *only = StandsFor(skin, parts, s);
                 w.BeginObject();
                 // A format 2 place is kept as text ("lat,lon"); the page searches for it by name.
-                const alc::Setting *own = skin.format2 ? skin.format2->FindSetting(s.id) : nullptr;
-                const bool place = own && own->kind == alc::SettingKind::Place;
+                const alc::Setting *declared = skin.format2 ? skin.format2->FindSetting(s.id) : nullptr;
+                const bool place = declared && declared->kind == alc::SettingKind::Place;
                 w.Member(L"id", s.id).Member(L"kind", place ? L"place" : KindName(s.kind)).Member(L"label", Said(skin, s.label));
                 w.Member(L"detail", Said(skin, s.detail)).Member(L"folded", Folded(skin, s.id));
                 w.Member(L"content", Content(skin, s));
