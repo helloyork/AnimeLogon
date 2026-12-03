@@ -31,6 +31,7 @@ export type Dialog = { id: number } & (
   | { kind: 'import'; from?: number }  // what to import; `from` is the dialog it was opened from
   | { kind: 'pluginWarning'; plugins: PluginArriving[] }  // before a plugin's program comes in
   | { kind: 'capabilities'; what: 'component' | 'theme'; count: number; components: ComponentCapabilities[] }  // what components coming in can do
+  | { kind: 'pictures'; theme: string; count: number; purpose: 'export' | 'workshop'; op: string }  // whether a theme's pictures go with it
   | { kind: 'componentLog'; component: string; name: string }  // a component's logs (state.componentLog)
 );
 
@@ -660,6 +661,7 @@ function receive(m: FromNative) {
     case 'show': show(m.what); break;
     case 'pluginWarning': openDialog({ kind: 'pluginWarning', plugins: m.plugins }); break;
     case 'capabilities': openDialog({ kind: 'capabilities', what: m.what, count: m.count, components: m.components }); break;
+    case 'pictures': openDialog({ kind: 'pictures', theme: m.theme, count: m.count, purpose: m.purpose, op: m.op }); break;
     case 'workshop': {
       const { type: _type, ...found } = m;
       setState({ workshop: found });

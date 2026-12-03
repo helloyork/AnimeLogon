@@ -153,6 +153,9 @@ export function edit(op: string, args: Record<string, unknown> = {}) {
 export const setValue = (inst: string, key: string, value: string | number) => edit('set', { instance: inst, key, value: String(value) });
 // A font file the person picks, kept in the library and made the value of `key` (a font).
 export const importFont = (inst: string, key: string) => edit('importFont', { instance: inst, key });
+// A picture the person picks, kept in the library and made the value of `key`, a format 2 component's
+// <picture> setting (app/src/host.cpp ImportPicture).
+export const importPicture = (inst: string, key: string) => edit('importPicture', { instance: inst, key });
 // A sound file the person picks, kept in the library and made the value of a plugin's sound setting.
 export const importSound = (inst: string, key: string) => edit('importSound', { instance: inst, key });
 // A picture, video or sound the person picks for a web wallpaper's file setting (app/src/host.cpp ImportPageFile).

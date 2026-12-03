@@ -404,10 +404,13 @@ public:
             view->SetData(sample);
             if (c.skin.format2) {
                 auto instance = std::make_shared<alc::Instance>(c.skin.format2, c.values, alc::FolderImages(ComponentDir(c.component)));
-                // The pictures its <picture> settings name, from the library, as the lock screen reads them.
+                // The pictures its <picture> settings name, from the library, as the lock screen reads them
+                // (resolve.h ThemeStore::LoadPicture: the library's reader, files::LoadPicture, on disk).
+                // A theme shared without its pictures is drawn from settings that name none
+                // (library.h WithoutPictures).
                 std::shared_ptr<std::map<std::wstring, data::Picture>> chosen;
                 for (const std::wstring &id : instance->pictures())
-                    if (data::Picture p; files::LoadPicture(id, &p)) {
+                    if (data::Picture p; store.LoadPicture(id, &p, nullptr)) {
                         if (!chosen) chosen = std::make_shared<std::map<std::wstring, data::Picture>>();
                         (*chosen)[alc::PictureValue(id)] = std::move(p);
                     }
