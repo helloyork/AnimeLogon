@@ -1924,6 +1924,16 @@ void Library::WriteOpen(json::Writer &w) const {
     w.Member(L"ref", edited.wallpaper).Member(L"name", WallpaperName(edited.wallpaper));
     w.Member(L"kind", WallpaperKindName(*this, edited.wallpaper)).Member(L"meta", WallpaperMeta(edited.wallpaper));
     w.Member(L"modified", o.wallpaper.has_value()).Member(L"audio", wp && wp->hasAudio);
+    // A scene or web wallpaper the logon screen stopped after it failed there: how many locks in a row,
+    // the last one's time and reason. At wallhealth::kMaxFailures it shows only its still picture
+    // until it is tried again (--retry-wallpaper) or another wallpaper takes its place.
+    if (wp && (wp->kind == WallpaperKind::Web || wp->kind == WallpaperKind::Scene)) {
+        const std::map<std::wstring, wallhealth::Entry> health = stores_.WallpaperHealth();
+        if (const auto it = health.find(wp->id); it != health.end() && it->second.failures > 0) {
+            w.Key(L"health").BeginObject().Member(L"failures", it->second.failures).Member(L"stopped", it->second.failures >= wallhealth::kMaxFailures);
+            w.Member(L"when", it->second.when).Member(L"why", it->second.why).EndObject();
+        }
+    }
     // Its own size in pixels, which the page places it by (the focal point's marker).
     w.Member(L"width", wp ? wp->width : 0).Member(L"height", wp ? wp->height : 0);
     scenegraph::Document doc;

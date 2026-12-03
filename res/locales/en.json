@@ -576,6 +576,9 @@
   "inspector.greeting.add": "Add audio file…",
   "inspector.greeting.add_scene": "Add from scene",
   "inspector.greeting.reset": "Use the theme's own greeting",
+  "inspector.health.failed": "Didn't show on the last lock, so only its still picture was shown ({n} in a row). It's tried again on the next lock, and turned off after 3 in a row.",
+  "inspector.health.stopped": "Turned off: didn't show on the lock screen 3 times in a row, so only its still picture is shown.",
+  "inspector.health.retry": "Try again",
   "inspector.music": "Background music",
   "inspector.music.source": "Source",
   "inspector.music.source.detail": "Loops on the lock screen. With multiple displays, only the theme on the main display plays its background music.",
@@ -1136,6 +1139,8 @@
   "msg.steam.updated": "Updated “{name}”",
   "msg.switch_failed": "That didn't work. Make sure AnimeLogon is installed and you have administrator rights.",
   "msg.temp_dir": "The temporary folder {path} couldn't be created.",
+  "msg.wallpaper_retry": "The lock screen will try this wallpaper again next time.",
+  "msg.wallpaper_retry_failed": "Couldn't turn this wallpaper back on.",
   "msg.workshop_missing": "The selected wallpaper can't be found. It may have been removed from Wallpaper Engine.",
   "msg.write_failed": "That didn't work: the protected folder couldn't be written to.",
 

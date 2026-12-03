@@ -20,7 +20,9 @@
 #include "animelogon/components.h"
 #include "animelogon/library.h"
 #include "animelogon/music.h"
+#include "animelogon/paths.h"
 #include "animelogon/resolve.h"
+#include "animelogon/secure.h"
 #include "animelogon/settings.h"
 #include "animelogon/text.h"
 #include "animelogon/theme.h"
@@ -39,6 +41,17 @@ namespace {
 
 const std::wstring kWeb = L"7e7e7e7e7e7e7e7e";
 const std::wstring kTheme = L"7a7a7a7a7a7a7a7a";
+
+// A new directory under the temporary folder, for a sandbox's data.
+std::wstring Scratch() {
+    wchar_t temp[MAX_PATH + 1];
+    GetTempPathW(ARRAYSIZE(temp), temp);
+    std::wstring dir = temp;
+    while (!dir.empty() && dir.back() == L'\\') dir.pop_back();
+    dir += L"\\animelogon-test-" + RandomHex(6);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
 
 std::wstring TempDir(const wchar_t *name) {
     wchar_t base[MAX_PATH]{};
@@ -222,6 +235,61 @@ TEST(WallpaperHealthCountsLocksInARow) {
     // Not shown any more: forgotten, and shown again it starts afresh.
     health.Keep(plan::Plan{});
     CHECK(health.Failures(id) == 0 && !health.Blocked(id));
+}
+
+// scene-health.ini: lines from before the time and reason were kept still read; a reason keeps its
+// commas, loses its line breaks and is cut to length; lines of the wrong shape are skipped.
+TEST(WallpaperHealthFileReadsOldAndNewLines) {
+    namespace wh = animelogon::wallhealth;
+    const std::wstring a = L"7f00000000000001", b = L"7f00000000000002", c = L"7f00000000000003";
+    auto entries = wh::Parse("7f00000000000001=2,1\n7f00000000000002=3,0,2026-12-03T09:30:00,web.exe stopped (code 5, at once)\r\n"
+                             "nonsense\n7f00000000000003=4,0\nDEFAULT=1,0\n7f00000000000003=1,0,yesterday,why");
+    CHECK(entries.size() == 3);
+    CHECK(entries[a].failures == 2 && entries[a].blocked && entries[a].when.empty() && entries[a].why.empty());
+    CHECK(entries[b].failures == 3 && !entries[b].blocked && entries[b].when == L"2026-12-03T09:30:00" &&
+          entries[b].why == L"web.exe stopped (code 5, at once)");
+    // A time of the wrong shape is no time; the reason stays.
+    CHECK(entries[c].failures == 1 && entries[c].when.empty() && entries[c].why == L"why");
+    CHECK(wh::Parse(wh::Serialize(entries)).size() == 3 && wh::Parse(wh::Serialize(entries))[b].why == entries[b].why);
+    entries[a].why = L"first\nsecond " + std::wstring(400, L'x');
+    const auto back = wh::Parse(wh::Serialize(entries));
+    CHECK(back.at(a).why.size() == wh::kMaxWhy && back.at(a).why.compare(0, 13, L"first second ") == 0);
+}
+
+// A retry the settings app asks for (the file changed under the overlay) is taken in at the next lock;
+// counts an overlay could not write (one that is not elevated) stand while the file is as it read it.
+TEST(WallpaperHealthTakesInARetry) {
+    namespace wh = animelogon::wallhealth;
+    const std::wstring scratch = Scratch(), id = L"7f00000000000001", other = L"7f00000000000002";
+    paths::UseSandbox(scratch + L"\\box\\");
+    CHECK(paths::CreateDirectories(paths::DataDir()));
+    {
+        std::map<std::wstring, wh::Entry> file;
+        file[id] = {3, false, L"2026-12-03T09:30:00", L"the page showed nothing within fifteen seconds"};
+        file[other] = {1, true, L"2026-12-03T09:31:00", L"web.exe reached its memory limit"};
+        Put(wh::Path(), wh::Serialize(file));
+        WallpaperHealth health;
+        plan::Plan p;
+        for (const std::wstring &w : {id, other}) {
+            plan::Display d;
+            d.wallpaper.source = plan::Source::Web;
+            d.wallpaper.id = w;
+            p.displays.push_back(d);
+        }
+        health.Keep(p);
+        CHECK(health.Failures(id) == 3 && !health.Blocked(id) && health.Failures(other) == 1 && health.Blocked(other));
+        CHECK(health.Unlocked() && health.Fail(other, L"again") == 2);
+        health.Keep(p);
+        CHECK(health.Failures(other) == 2);
+        // As --retry-wallpaper leaves it: the next lock tries it again; the rest is as the file says.
+        file.erase(id);
+        Put(wh::Path(), wh::Serialize(file));
+        CHECK(health.Failures(id) == 3);  // read at a lock, not in between
+        health.Keep(p);
+        CHECK(health.Failures(id) == 0 && health.Failures(other) == 1 && health.Blocked(other));
+    }
+    paths::UseSandbox(L"");
+    secure::RemoveTree(scratch);
 }
 
 TEST(PageShowsSomethingOnceNotOneColour) {
