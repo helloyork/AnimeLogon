@@ -627,7 +627,7 @@ An image's size and look are CSS:
 | A picture in the Store | One a backend made with `picture()`, or a `<fetch type="image">` fetched; see [Network and fetching](#network-picture). |
 | A `<picture>` setting | The picture the person chose for this placement, such as `Settings.photo`; see [Kinds of setting](#settings-kinds). |
 
-The cover and the account picture are at most 512 pixels on their longer side. They come from the person's own session, so they are there only on their own lock screen, never on the start-up screen. A `<picture>` setting's picture is at most 2048 pixels on its longer side and keeps its transparency; it is part of the theme, so it shows on the start-up screen too. With none chosen it is `nil`, except in the component library and on the theme page's stage, which show a sample picture in its place. Without a picture the value is `nil` and the image shows nothing, so give it something in its place:
+The cover and the account picture are at most 512 pixels on their longer side. They come from the person's own session, so they are there only on their own lock screen, never on the start-up screen. A `<picture>` setting's picture is at most 2048 pixels on its longer side and keeps its transparency; it is part of the theme, so it shows on the start-up screen too. With none chosen it is `nil`, except in the component library and in the preview on the theme page, which show a sample picture in its place. Without a picture the value is `nil` and the image shows nothing, so give it something in its place:
 
 ```svelte
 {#if Media.cover}
@@ -904,6 +904,7 @@ Two values are the same when their type and what they hold are: the number `1` a
 {@const width = (Battery.level or 0) * 4}
 <span class="bar" style:width={width .. "em"}></span>
 ```
+
 <a id="expressions-limits"></a>
 
 ### Limits of one evaluation
@@ -916,7 +917,6 @@ These limits keep a component from running away; a normal component comes nowher
 - The words one evaluation shows hold at most 65,536 characters together, the `content` of `::before` and `::after` included; the rest are not shown.
 
 The limits of CSS are in the [CSS reference](css.md).
-
 
 <a id="expressions-updates"></a>
 
@@ -1349,7 +1349,7 @@ Settings reach styles through expressions: `style:property={…}` sets one prope
 | `<place>` | a table `{lat, lon, id, name, names, tz}`; see [Places](#settings-places); the page shows a city search box | `default` is required, such as `"31.23,121.47"` |
 | `<picture>` | a picture the person chooses from their own computer, as a [picture from data](#graphics-image) for an `<img>`'s `src`: `"file#<64 hex digits>"` while one is chosen, `nil` while none is; the page shows a thumbnail with buttons to choose and remove one | no `default`: write `src={Settings.photo or "assets/frame.png"}` to show an asset while none is chosen |
 
-A `<picture>` keeps the id of the picture AnimeLogon keeps for it: the settings app decodes the file the person chooses (its first frame, turned upright by its EXIF orientation, its transparency kept, its longer side at most 2048 pixels) and the lock screen draws those pixels. Neither your markup nor your scripts ever see the picture itself, only the string; a `<fetch>` may not name a `<picture>`. While none is chosen it is `nil` on the lock screen, at startup, in the lock-screen preview and on the theme library's pictures; the component library and the theme page's stage show a sample picture there (a sky over hills, drawn by AnimeLogon), so that the component can be seen and placed before a picture is chosen. Write `{#if Settings.photo}` around what needs one.
+A `<picture>` keeps the id of the picture AnimeLogon keeps for it: the settings app decodes the file the person chooses (its first frame, turned upright by its EXIF orientation, its transparency kept, its longer side at most 2048 pixels) and the lock screen draws those pixels. Neither your markup nor your scripts ever see the picture itself, only the string; a `<fetch>` may not name a `<picture>`. While none is chosen it is `nil` on the lock screen, at startup, in the lock-screen preview and on the theme library's pictures; the component library and the preview on the theme page show a sample picture there (a sky over hills, drawn by AnimeLogon), so that the component can be seen and placed before a picture is chosen. Write `{#if Settings.photo}` around what needs one.
 
 ```svelte
 <settings>
@@ -2860,8 +2860,6 @@ A Feed module gives its sample as `sample`, and a list as `<item>`s whose attrib
     <item title="Call home"/>
   </list>
 </feed>
-No file name in a component or theme package, and no part of its path, is a name Windows keeps for a device: `con`, `prn`, `aux`, `nul`, `com1` to `com9` and `lpt1` to `lpt9`, in any case, with or without an extension (such as `nul.png` or `components/con.alcomp`). Windows 10 cannot make such a file, so the import refuses it and says why.
-
 ```
 
 - A sample is written as the value it stands for: a toggle's `true` or `false`, a number, a place's `"lat,lon"` or `"lat,lon,name"`, any other module's text as it is.
@@ -2877,6 +2875,8 @@ parser pack my-component my-component.alcomp
 ```
 
 `parser` checks the folder as an import would, then writes the `.alcomp` file. A component's folder can also be shared as it is, for others to import its `component.alc`.
+
+No file name in a component or theme package, and no part of its path, is a name Windows keeps for a device: `con`, `prn`, `aux`, `nul`, `com1` to `com9` and `lpt1` to `lpt9`, in any case, with or without an extension (such as `nul.png` or `components/con.alcomp`). Windows 10 cannot make such a file, so the import refuses it and says why.
 
 A component is installed by:
 
