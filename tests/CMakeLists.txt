@@ -299,3 +299,6 @@ target_sources(animelogon_tests PRIVATE sessiondata_tests.cpp)
 # events waiting for listeners, and animelogon.exe push and listen against the service over a pipe.
 target_sources(animelogon_tests PRIVATE channels_tests.cpp ${PROJECT_SOURCE_DIR}/app/src/callcli.cpp
                                         ${PROJECT_SOURCE_DIR}/overlay/src/namespaces.cpp)
+# A component's <picture> setting: its value, the library's pictures and their reader, the elevated
+# helper's --commit-file picture, pictures in theme packages, and the picture drawn.
+target_sources(animelogon_tests PRIVATE picture_setting_tests.cpp)
