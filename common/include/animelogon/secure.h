@@ -43,6 +43,12 @@ bool RootIsOpen(const std::wstring &root, std::wstring *who);
 // whatever its DACL. For settings.ini, which Users may rewrite but never create.
 bool IsAdminOwnedFile(const std::wstring &file, std::wstring *why);
 
+// The account a process runs as, as a SID string ("S-1-5-21-..."), or "" when it cannot be read.
+// `process` needs PROCESS_QUERY_LIMITED_INFORMATION; its token is read only if this process may query
+// it, which its own account and an elevated administrator may, and another standard account may not.
+// For telling whether the program at the other end of a pipe is the same person's.
+std::wstring ProcessUser(HANDLE process);
+
 // Elevated callers only. Creates `dir` (and parents) or takes it back, then applies `sddl`.
 // A directory someone else could change is emptied first, without following links -- with
 // kImportDirSddl, which lets Users add to it, every time.
