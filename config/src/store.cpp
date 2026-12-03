@@ -742,10 +742,25 @@ bool ReadStagedMedia(const std::wstring &dir, files::Kind kind, StagedMedia *s, 
     return true;
 }
 
+// The one kind of file that can share its bytes, and so its id and its .ini, with another: a picture
+// for a component (.picture) is a canonical bitmap, which a page's picture chosen as a .bmp can be byte
+// for byte. Whichever came second would rewrite the .ini under the first and leave it unreadable, so
+// the second is refused instead.
+bool KeptAsTheOtherBitmap(const Target &t, const std::wstring &id, files::Kind kind, const std::wstring &format,
+                          std::wstring *why) {
+    if (kind == files::Kind::Picture ? !Exists(In(t, files::MediaPath(id, L"bmp")))
+                                     : format != L"bmp" || !Exists(In(t, files::PicturePath(id))))
+        return false;
+    Fail(why, L"file " + id + (kind == files::Kind::Picture ? L" is kept already as a picture for a web wallpaper's page"
+                                                             : L" is kept already as a picture for a component"));
+    return true;
+}
+
 // Keeps a staged picture or video in files\ unless the library has it already.
 bool KeepMedia(const Target &t, const StagedMedia &s, std::wstring *why) {
     const std::wstring &id = s.info.id;
     const std::wstring media = In(t, files::MediaPath(id, s.info.format)), ini = In(t, files::InfoPath(id));
+    if (KeptAsTheOtherBitmap(t, id, s.info.kind, s.info.format, why)) return false;
     if (HasFile(t, id, files::MediaPath(id, s.info.format))) {
         ALOG(L"file: %s is in the library already", id.c_str());
         return true;
@@ -805,6 +820,7 @@ bool KeepPicture(const Target &t, const StagedPicture &s, bool *wrote, std::wstr
     *wrote = false;
     const std::wstring &id = s.info.id;
     const std::wstring picture = In(t, files::PicturePath(id)), ini = In(t, files::InfoPath(id));
+    if (KeptAsTheOtherBitmap(t, id, files::Kind::Picture, L"", why)) return false;
     if (HasFile(t, id, files::PicturePath(id))) {
         ALOG(L"file: %s is in the library already", id.c_str());
         return true;

@@ -408,6 +408,52 @@ TEST(CommitFilePictureKeepsAPictureOnceAndRefusesTheRest) {
     secure::RemoveTree(root);
 }
 
+// A picture for a component is a canonical bitmap, which a picture chosen for a web wallpaper's page
+// as a .bmp can be byte for byte: the two then share an id, and the library has one .ini for an id.
+// Whichever comes second is refused, and the first stays as it was kept.
+TEST(APictureAndAPagesBitmapOfTheSameBytesDoNotOverwriteEachOther) {
+    const std::wstring root = ScratchDir(L"collide");
+    const std::vector<uint8_t> file = PictureFile(8, 8, Pixels(8, 8, 10, 20, 30, 255));
+    files::File picture;
+    picture.kind = files::Kind::Picture;
+    picture.name = L"photo.png";
+    picture.width = picture.height = 8;
+    files::File media;
+    media.kind = files::Kind::Image;
+    media.name = L"page.bmp";
+    media.format = L"bmp";
+    auto stage = [&](bool asPicture) {
+        const std::wstring d = ImportDir(root);
+        WriteAll(d + (asPicture ? L"\\picture.bmp" : L"\\media.bin"), file);
+        WriteAll(d + L"\\file.ini", files::Serialize(asPicture ? picture : media));
+        return d;
+    };
+    for (const bool pictureFirst : {true, false}) {
+        scratch::PlainTarget target(root + (pictureFirst ? L"\\picture-first" : L"\\page-first"));
+        std::wstring id;
+        CHECK(store::CommitFile(target, stage(pictureFirst), pictureFirst ? L"picture" : L"image", &id) == commit::kOk);
+        CHECK(id == Sha256Of(file.data(), file.size()));
+        CHECK(store::CommitFile(target, stage(!pictureFirst), pictureFirst ? L"image" : L"picture") == commit::kFailed);
+        files::File kept;
+        CHECK(files::Parse(scratch::ReadText(store::In(target, files::InfoPath(id)), files::kMaxInfoBytes), &kept));
+        CHECK(kept.kind == (pictureFirst ? files::Kind::Picture : files::Kind::Image));
+        CHECK(Exists(store::In(target, files::PicturePath(id))) == pictureFirst);
+        CHECK(Exists(store::In(target, files::MediaPath(id, L"bmp"))) == !pictureFirst);
+    }
+    // Pictures of other formats never share bytes with one for a component, and are kept as before.
+    scratch::PlainTarget target(root + L"\\png");
+    std::vector<uint8_t> png;
+    std::wstring why;
+    const std::vector<uint8_t> pixels = Pixels(8, 8, 10, 20, 30, 255);
+    CHECK(image::EncodePremultipliedPng(8, 8, pixels.data(), pixels.size(), &png, &why));
+    CHECK(store::CommitFile(target, stage(true), L"picture") == commit::kOk);
+    const std::wstring d = ImportDir(root);
+    media.format = L"png";
+    CHECK(WriteAll(d + L"\\media.bin", png) && WriteAll(d + L"\\file.ini", files::Serialize(media)));
+    CHECK(store::CommitFile(target, d, L"image") == commit::kOk);
+    secure::RemoveTree(root);
+}
+
 // The settings app stages a picture chosen as the person: decoded, upright, its transparency kept,
 // at most 2048 pixels on its longer side, as picture.bmp and file.ini under the id the helper then
 // keeps it as; a file Windows cannot decode is refused with words for the person, and a HEIF or AVIF
